@@ -4,7 +4,7 @@ Snapshot of `dev` at `42629c9` (November 25, 2026). This lists every node Bluepr
 has, what it does, whether it earns its place, and what is missing for the
 workflows Blueprints is meant to produce. Nothing here is built yet. The owner
 accepted all five recommendations in §5 on November 25, 2026. The work happens on
-the `claude/blueprint-workflow-nodes` feature branch.
+the `feature/blueprint-workflow-nodes` feature branch.
 
 **Goal.** A Blueprint automates a repetitive task with local models. Small,
 specialized steps (a model or LoRA per narrow job, plain rules for everything
