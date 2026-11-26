@@ -209,14 +209,24 @@ void BlueprintNodeFields::loadOptions() {
         m_childPick->addItem("Choose a blueprint", "");
         const auto chosen = sameOperation ? m_original["blueprint"].toString() : QString();
         const auto pinned = m_original["revision"].toInteger();
+        const auto add = [this](const QString &title, const QString &id, qint64 revision, const QString &name) {
+            m_childPick->addItem(title, id);
+            m_childPick->setItemData(m_childPick->count() - 1, revision, Qt::UserRole + 1);
+            m_childPick->setItemData(m_childPick->count() - 1, name, Qt::UserRole + 2);
+        };
         for (const auto &value : m_preview.published()) {
             const auto entry = value.toObject();
             const auto id = entry["id"].toString();
             if (id == m_currentBlueprint) continue;
-            const auto revision = id == chosen && pinned > 0 ? pinned : entry["revision"].toInteger();
-            m_childPick->addItem(QString("%1 · Rev %2").arg(entry["name"].toString()).arg(revision), id);
-            m_childPick->setItemData(m_childPick->count() - 1, revision, Qt::UserRole + 1);
-            m_childPick->setItemData(m_childPick->count() - 1, entry["name"].toString(), Qt::UserRole + 2);
+            const auto name = entry["name"].toString();
+            const auto latest = entry["revision"].toInteger();
+            if (id == chosen && pinned > 0 && pinned != latest) {
+                // The node keeps its pinned revision until the person chooses the newer one.
+                add(QString("%1 · Rev %2 (pinned)").arg(name).arg(pinned), id, pinned, name);
+                add(QString("%1 · Rev %2 (latest)").arg(name).arg(latest), id, latest, name);
+            } else {
+                add(QString("%1 · Rev %2").arg(name).arg(latest), id, latest, name);
+            }
         }
         if (!chosen.isEmpty() && m_childPick->findData(chosen) < 0) {
             m_childPick->addItem("Unavailable · " + m_original["blueprintName"].toString(chosen), chosen);

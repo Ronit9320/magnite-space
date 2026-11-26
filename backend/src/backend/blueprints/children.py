@@ -53,7 +53,7 @@ def _check_ports(node: WorkflowNode, expected_in: dict, expected_out: dict) -> l
                 parts.append("not in the child: " + ", ".join(extra))
             issues.append(Issue(code="child_contract", node_id=node.id, path=direction,
                                 message=f"The {direction} no longer match the child revision ({'; '.join(parts)}). "
-                                        "Pick the blueprint again to update them."))
+                                        "Choose the child's latest revision in the inspector to update them."))
             continue
         for name, schema in expected.items():
             ok = (_compatible(declared[name], schema) if direction == "inputs"

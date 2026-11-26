@@ -1297,6 +1297,25 @@ int runLiveBlueprintChecks(const QString &captures) {
                              QJsonDocument(session.run(w5Run)).toJson(QJsonDocument::Compact).left(2500).constData());
             check(written.contains("<one.md>") && written.contains("<two.md>"),
                   "W5: For each labels every file in a folder and one approved write saves the report");
+
+            // A node pinned to an older child revision can move to the latest one without losing its wires.
+            auto revised = child;
+            revised["dirty"] = true;
+            const auto second = publish(revised);
+            if (check(second["revision"].toInteger() == child["revision"].toInteger() + 1, "the child publishes again")) {
+                BlueprintNodeFields pinned(session, "workflow", each);
+                auto *pick = pinned.findChild<QComboBox *>("Blueprint");
+                const auto pinnedText = QString("Label item · Rev %1 (pinned)").arg(child["revision"].toInteger());
+                const auto latestText = QString("Label item · Rev %1 (latest)").arg(second["revision"].toInteger());
+                check(pick && pick->currentText() == pinnedText && pick->findText(latestText) >= 0,
+                      "the picker keeps the pinned revision and offers the latest one");
+                int edits = 0;
+                QObject::connect(&pinned, &BlueprintNodeFields::edited, [&] { ++edits; });
+                if (pick) pick->setCurrentIndex(pick->findText(latestText));
+                check(until([&] { return edits > 0; })
+                          && pinned.node()["revision"].toInteger() == second["revision"].toInteger(),
+                      "choosing the latest revision updates the node's pin");
+            }
         }
     }
 
