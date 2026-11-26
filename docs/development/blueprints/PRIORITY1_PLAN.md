@@ -8,7 +8,7 @@
 
 **Tech Stack:** Python 3.12, FastAPI, Pydantic 2, SQLite (`blueprints.db`), llama-cpp-python 0.3.35, Torch/Transformers/PEFT, Qt 6 Widgets (C++20).
 
-**Spec:** `docs/development/blueprints/NODE_INVENTORY.md` (§4 Priority 1 and §5 Decisions). Executors read both.
+**Spec:** `docs/development/blueprints/NODE_INVENTORY.md` (§4 Priority 1 and §5 Decisions). This plan is Phase 1 of `NODE_ARCHITECTURE.md`, which defines the three anchor examples and every node's architecture. Executors read all three.
 
 **Editor baseline:** the Blueprints editor redesign merged from `dev` (`0a4dbfd`), plus the editor polish and theme base merged in `c05506b`. Its spec, `docs/superpowers/specs/2026-11-25-blueprints-editor-redesign-design.md`, governs every UI step here. Nodes are added instantly from the **node library dock** or the **quick-add menu** with `BlueprintPreview::makeNode` defaults, with no setup dialog. They are finished in the in-place **inspector** (`BlueprintInspector` hosting `BlueprintNodeFields`, `BlueprintBindingFields` and `BlueprintDatasetFields`) and drawn by `NodeItem` on the graphics canvas (`BlueprintView` / `BlueprintScene`).
 
