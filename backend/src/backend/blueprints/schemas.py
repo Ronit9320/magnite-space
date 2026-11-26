@@ -342,11 +342,22 @@ class StepSummary(BaseModel):
     error: Issue | None = None
 
 
+class ItemSummary(BaseModel):
+    """One item of a For each step."""
+    index: int
+    status: Literal["passed", "failed", "skipped"]
+    duration_ms: float = 0
+    error: Issue | None = None
+
+
 class Step(StepSummary):
     inputs: dict[PortName, Value] = Field(default_factory=dict)
     outputs: dict[PortName, Value] = Field(default_factory=dict)
-    # A Workflow step's child steps, in order.
+    # A Workflow step's child steps, in order (for For each, the first failed item's).
     children: list[Step] | None = None
+    # For each: one summary per item, and {"done", "total"} while it runs.
+    items: list[ItemSummary] | None = None
+    progress: dict[str, int] | None = None
 
 
 class ChildSnapshot(BaseModel):

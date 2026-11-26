@@ -213,5 +213,131 @@ class RunBlueprintTests(WorkflowTestCase):
         self.assertNotEqual(next(step for step in run["steps"] if step["node_id"] == "result")["status"], "passed")
 
 
+
+def for_each_node(child_id, *, on_error="stop", max_items=None, node_id="each"):
+    fields = {"blueprint_id": child_id, "revision": 1, "item_input": "item", "on_error": on_error}
+    if max_items is not None:
+        fields["max_items"] = max_items
+    return node(node_id, "workflow", "for-each", inputs={"items": {"type": "array", "items": S}},
+                outputs={"results": {"type": "array", "items": S}, "errors": {"type": "array", "items": O}},
+                **fields)
+
+
+def strict_child():
+    """Rejects any item shorter than two characters, then labels it."""
+    graph = child_graph()
+    graph["nodes"].insert(1, node("check", "transform", "validate", inputs={"value": S}, outputs={"value": S},
+                                  parameters={"schema": {"type": "string", "minLength": 2}}))
+    graph["edges"] = [edge("item", "check"), edge("check", "fill", in_port="item"), edge("fill", "label")]
+    return graph
+
+
+class ForEachTests(WorkflowTestCase):
+    def run_each(self, child, items, **options):
+        workflow = for_each_node(child["id"], **options)
+        graph = blueprint(
+            node("request", "input", "input", outputs={"value": workflow["inputs"]["items"]}),
+            workflow,
+            node("result", "output", "output", inputs={"value": workflow["outputs"]["results"]},
+                 outputs={"value": workflow["outputs"]["results"]}),
+            node("problems", "output", "output", inputs={"value": workflow["outputs"]["errors"]},
+                 outputs={"value": workflow["outputs"]["errors"]}),
+            edges=[edge("request", "each", in_port="items"), edge("each", "result", out_port="results"),
+                   edge("each", "problems", out_port="errors")], name="Every item")
+        run = self.finish(self.start(self.save(graph), {"request": items}))
+        return run, next(step for step in run["steps"] if step["node_id"] == "each")
+
+    def test_for_each_maps_items_in_order(self):
+        run, step = self.run_each(self.save(child_graph()), ["a", "b", "c"])
+        self.assertEqual(run["status"], "passed", run.get("error"))
+        self.assertEqual(run["results"], {"result": ["<a>", "<b>", "<c>"], "problems": []})
+        self.assertEqual([item["status"] for item in step["items"]], ["passed"] * 3)
+        self.assertEqual([item["index"] for item in step["items"]], [0, 1, 2])
+        self.assertEqual(step["progress"], {"done": 3, "total": 3})
+
+    def test_for_each_skip_collects_errors(self):
+        run, step = self.run_each(self.save(strict_child()), ["aa", "b", "cc"], on_error="skip")
+        self.assertEqual(run["status"], "passed", run.get("error"))
+        self.assertEqual(run["results"]["result"], ["<aa>", "<cc>"])
+        errors = run["results"]["problems"]
+        self.assertEqual([(error["index"], error["code"]) for error in errors], [(1, "invalid_value")])
+        self.assertIn("2 characters", errors[0]["message"])
+        self.assertEqual([item["status"] for item in step["items"]], ["passed", "failed", "passed"])
+
+    def test_for_each_stop_fails_at_first_error(self):
+        run, step = self.run_each(self.save(strict_child()), ["aa", "b", "cc"])
+        self.assertEqual(run["status"], "failed")
+        self.assertEqual((run["error"]["node_id"], run["error"]["code"]), ("each", "invalid_value"))
+        self.assertIn("Item 2", run["error"]["message"])
+        self.assertEqual([item["status"] for item in step["items"]], ["passed", "failed", "skipped"])
+        self.assertEqual([(s["node_id"], s["status"]) for s in step["children"]], [("item", "passed"), ("check", "failed")])
+
+    def test_for_each_limit(self):
+        run, step = self.run_each(self.save(child_graph()), ["x"] * 201)
+        self.assertEqual(run["status"], "failed")
+        self.assertIn("201 items", run["error"]["message"])
+        self.assertFalse(step.get("items"))
+
+    def test_for_each_rejects_approval_children(self):
+        files_child = blueprint(
+            node("item", "input", "input", outputs={"value": S}),
+            node("read", "files", "read-files", inputs={"folder": S}, outputs={"files": A}),
+            node("label", "output", "output", inputs={"value": A}, outputs={"value": A}),
+            edges=[edge("item", "read", in_port="folder"), edge("read", "label", out_port="files")], name="Reads")
+        child = self.save(files_child)
+        workflow = for_each_node(child["id"])
+        workflow["outputs"]["results"] = {"type": "array", "items": A}
+        graph = blueprint(
+            node("request", "input", "input", outputs={"value": workflow["inputs"]["items"]}), workflow,
+            node("result", "output", "output", inputs={"value": workflow["outputs"]["results"]},
+                 outputs={"value": workflow["outputs"]["results"]}),
+            edges=[edge("request", "each", in_port="items"), edge("each", "result", out_port="results")])
+        issues = self.issues(self.start(self.save(graph), {"request": ["inbox"]}))
+        self.assertTrue(any(issue["code"] == "child_contract" and "outside For each" in issue["message"]
+                            for issue in issues), issues)
+
+
+class ForEachSessionTests(unittest.TestCase):
+    def test_for_each_reuses_one_model_load(self):
+        from threading import Event
+
+        from backend.blueprints.execute import ExecutionContext, run_for_each
+        from backend.blueprints.schemas import (
+            Bindings, Blueprint, ChildSnapshot, ModelSnapshot, RunRequest, WorkflowNode,
+        )
+
+        child = Blueprint.model_validate(blueprint(
+            node("item", "input", "input", outputs={"value": S}),
+            node("ask", "model", "generate", inputs={"prompt": S}, outputs={"value": S},
+                 binding={"model_id": "local:m"}, response="text"),
+            node("label", "output", "output", inputs={"value": S}, outputs={"value": S}),
+            edges=[edge("item", "ask", in_port="prompt"), edge("ask", "label")]))
+        bindings = Bindings(models={"ask": ModelSnapshot(id="local:m", ref="m", path="/m")})
+
+        class Session:
+            loads = 0
+
+            def __init__(self):
+                self.loaded = None
+
+            def generate(self, node, inputs, bindings, stop):
+                if self.loaded != bindings.models[node.id].path:
+                    Session.loads += 1
+                    self.loaded = bindings.models[node.id].path
+                return {"value": inputs["prompt"].upper()}
+
+        workflow = WorkflowNode.model_validate(for_each_node("c"))
+        ctx = ExecutionContext(request=RunRequest(mode="local"), bindings=Bindings(),
+                               children={"each": ChildSnapshot(blueprint_id="c", revision=1, blueprint=child,
+                                                               bindings=bindings)},
+                               session=Session(), stop=Event(), approve=lambda *_: {})
+        progress = []
+        ctx.progress = lambda done, total: progress.append((done, total))
+        outputs, items, _ = run_for_each(workflow, {"items": list("abcde")}, ctx)
+        self.assertEqual(outputs["results"], list("ABCDE"))
+        self.assertEqual(Session.loads, 1)
+        self.assertEqual(progress[-1], (5, 5))
+
+
 if __name__ == "__main__":
     unittest.main()

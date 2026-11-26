@@ -11,7 +11,7 @@ from uuid import uuid4
 from backend.blueprints.bindings import BindingResolver
 from backend.blueprints.children import child_graphs, resolve_children
 from backend.blueprints.execute import (  # noqa: F401  (compare is part of this module's interface)
-    ExecutionContext, _json, compare, execute_node, run_workflow,
+    ExecutionContext, _json, compare, execute_node, run_for_each, run_workflow,
 )
 from backend.blueprints.graph import Graph, graph_for, node_test_graph, validate_ports, validate_request
 from backend.blueprints.runtime import BlueprintSession, check_runtime
@@ -242,6 +242,22 @@ class BlueprintRunner:
                 with self._lock:
                     self._working = False
 
+    def _progress(self, job: _Job, step: Step):
+        """Publish a For each step's progress, at most every 250 ms and always for the last item."""
+        last = [0.0]
+
+        def publish(done: int, total: int) -> None:
+            at = monotonic()
+            if done < total and at - last[0] < 0.25:
+                return
+            last[0] = at
+            with self._lock:
+                if job.stop.is_set() or job.run.status != "running":
+                    return
+                current = job.steps[step.node_id]
+                self._set_step(job, current.model_copy(update={"progress": {"done": done, "total": total}}))
+        return publish
+
     def _run_graph(self, job: _Job, session: BlueprintSession | None) -> None:
         with self._lock:
             if not self._can_continue(job):
@@ -275,7 +291,12 @@ class BlueprintRunner:
                 display_inputs = inputs if node.kind != "input" else {"value": job.snapshot.request.inputs[node.id]}
                 step = step.model_copy(update={"inputs": display_inputs})
                 validate_ports(inputs, node.inputs, node_id, "inputs")
-                if isinstance(node, WorkflowNode):
+                if isinstance(node, WorkflowNode) and node.operation == "for-each":
+                    ctx.progress = self._progress(job, step)
+                    outputs, items, children = run_for_each(node, inputs, ctx)
+                    step = job.steps[node_id].model_copy(update={"inputs": display_inputs, "items": items,
+                                                                 "children": children or None})
+                elif isinstance(node, WorkflowNode):
                     outputs, children = run_workflow(node, inputs, ctx)
                     step = step.model_copy(update={"children": children})
                 else:
@@ -297,8 +318,11 @@ class BlueprintRunner:
                 results_json = _json(results) if last else None
             except Problems as exc:
                 issue = exc.issues[0]
-                if exc.steps:
-                    step = step.model_copy(update={"children": exc.steps})
+                if isinstance(node, WorkflowNode):
+                    # Keep the progress the step reached, its item summaries and the failed child steps.
+                    step = job.steps[node_id].model_copy(update={
+                        "inputs": step.inputs, "children": exc.steps or None,
+                        "items": getattr(exc, "items", None)})
             except ValueError as exc:
                 issue = Issue(code="operation_failed", node_id=node_id, message=str(exc))
 

@@ -14,7 +14,7 @@ from backend.blueprints.knowledge import filter_rows, search, sort_rows
 from backend.blueprints.order import order_clause, price_order
 from backend.blueprints.schemas import (
     AdapterNode, Bindings, ChildSnapshot, DatasetNode, FilesNode, GenerationNode, InlineRows, Issue,
-    KnowledgeNode, Problems, RunRequest, Step, ToolNode, ValueSchema, WorkflowNode, checked_json,
+    ItemSummary, KnowledgeNode, Problems, RunRequest, Step, ToolNode, ValueSchema, WorkflowNode, checked_json,
 )
 from backend.blueprints.store import now
 from backend.tooling import pi_bridge
@@ -197,9 +197,52 @@ def execute_node(node, inputs: dict, ctx: ExecutionContext) -> dict:
 
 def run_workflow(node: WorkflowNode, inputs: dict, ctx: ExecutionContext) -> tuple[dict, list[Step]]:
     """A Workflow step's outputs and its child steps."""
+    if node.operation == "for-each":
+        outputs, _items, steps = run_for_each(node, inputs, ctx)
+        return outputs, steps
+    return run_subgraph(ctx.children[node.id], inputs, ctx, owner=node.id)
+
+
+def run_for_each(node: WorkflowNode, inputs: dict, ctx: ExecutionContext
+                 ) -> tuple[dict, list[ItemSummary], list[Step]]:
+    """Run the child once per item, in order. Returns {"results", "errors"}, one summary per item, and the
+    child steps of the first failed item. With on_error "stop" the first failure fails the step (Problems
+    carries `items` and `steps`); with "skip" it is recorded in errors and the rest still run."""
+    items = inputs["items"]
+    if len(items) > node.max_items:
+        raise Problems([Issue(code="too_many_items", node_id=node.id, path="inputs.items",
+                              message=f"For each received {len(items)} items; its limit is {node.max_items}")])
     child = ctx.children[node.id]
-    outputs, steps = run_subgraph(child, inputs, ctx, owner=node.id)
-    return outputs, steps
+    shared = {key: value for key, value in inputs.items() if key != "items"}
+    results, errors, summaries, failed_steps = [], [], [], []
+    ctx.progress(0, len(items))
+    for index, item in enumerate(items):
+        if ctx.stop.is_set():
+            break
+        clock = monotonic()
+        try:
+            outputs, _steps = run_subgraph(child, {**shared, node.item_input: item}, ctx, owner=node.id)
+        except Problems as exc:
+            issue = exc.issues[0]
+            summaries.append(ItemSummary(index=index, status="failed", duration_ms=(monotonic() - clock) * 1000,
+                                         error=issue))
+            if not failed_steps:
+                failed_steps = exc.steps
+            if node.on_error == "stop":
+                summaries += [ItemSummary(index=later, status="skipped") for later in range(index + 1, len(items))]
+                ctx.progress(index + 1, len(items))
+                failure = Problems([issue.model_copy(update={"message": f"Item {index + 1}: {issue.message}"})],
+                                   steps=exc.steps)
+                failure.items = summaries
+                raise failure from exc
+            errors.append({"index": index, "code": issue.code, "message": issue.message})
+        else:
+            if ctx.stop.is_set():
+                break
+            results.append(next(iter(outputs.values())))
+            summaries.append(ItemSummary(index=index, status="passed", duration_ms=(monotonic() - clock) * 1000))
+        ctx.progress(index + 1, len(items))
+    return {"results": results, "errors": errors}, summaries, failed_steps
 
 
 def _child_issue(issue: Issue, owner: str) -> Issue:

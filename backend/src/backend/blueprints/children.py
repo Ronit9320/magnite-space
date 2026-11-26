@@ -64,6 +64,19 @@ def _check_ports(node: WorkflowNode, expected_in: dict, expected_out: dict) -> l
     return issues
 
 
+def _asks_for_approval(blueprint: Blueprint, store, seen: set) -> bool:
+    """Whether a blueprint, or any child revision it runs, has a Tool or Files step."""
+    for node in blueprint.nodes:
+        if node.kind in ("tool", "files"):
+            return True
+        if isinstance(node, WorkflowNode) and (node.blueprint_id, node.revision) not in seen:
+            seen.add((node.blueprint_id, node.revision))
+            saved = store.revision(node.blueprint_id, node.revision)
+            if saved is not None and _asks_for_approval(saved.blueprint, store, seen):
+                return True
+    return False
+
+
 def resolve_children(graph: Graph, store, resolver, *, path: tuple[str, ...] = (),
                      depth: int = 1) -> dict[str, ChildSnapshot]:
     """Load, check and bind every child revision under graph. `path` holds the calling blueprint ids."""
@@ -94,6 +107,10 @@ def resolve_children(graph: Graph, store, resolver, *, path: tuple[str, ...] = (
             continue
         except ValueError as exc:
             fail("child_contract", str(exc))
+            continue
+        if node.operation == "for-each" and _asks_for_approval(saved.blueprint, store, set()):
+            fail("child_contract", f"'{saved.blueprint.name}' reads or writes files or runs tools, which would ask "
+                                   "for approval once per item. Move file and tool steps outside For each.")
             continue
         port_issues = _check_ports(node, expected_in, expected_out)
         if port_issues:
