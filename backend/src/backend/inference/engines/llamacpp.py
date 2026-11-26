@@ -47,10 +47,12 @@ class LlamaCppEngine(BaseEngine):
             return self.model_ref
 
         if os.path.isdir(self.model_ref):
-            files = sorted(Path(self.model_ref).rglob("*.gguf"), key=lambda p: p.stat().st_size)
-            if not files:
+            from backend.models.resolution import gguf_file
+
+            found = gguf_file(Path(self.model_ref))
+            if found is None:
                 raise ValueError("This model has no GGUF weights. Select the torch engine or a GGUF model.")
-            return str(files[0])
+            return str(found)
 
         # model_ref is an HF repo id; download a gguf file from it.
         from huggingface_hub import hf_hub_download, list_repo_files

@@ -72,6 +72,35 @@ def tokenizer_fingerprint(path: Path) -> str:
 
 
 @dataclass
+class GgufInfo:
+    context: int
+    template: str
+    architecture: str
+
+    @property
+    def reasoning(self) -> bool:
+        return "enable_thinking" in self.template
+
+
+def gguf_info(path: str) -> GgufInfo:
+    """Read a GGUF file's metadata without loading its weights."""
+    from llama_cpp import Llama
+
+    llm = Llama(model_path=path, vocab_only=True, verbose=False)
+    try:
+        metadata = dict(llm.metadata or {})
+    finally:
+        llm.close()
+    architecture = str(metadata.get("general.architecture", ""))
+    try:
+        context = int(metadata.get(f"{architecture}.context_length", 2048))
+    except (TypeError, ValueError):
+        context = 2048
+    return GgufInfo(context=context, template=str(metadata.get("tokenizer.chat_template", "")),
+                    architecture=architecture)
+
+
+@dataclass
 class Checkpoint:
     model: ModelSnapshot
     tokenizer: object

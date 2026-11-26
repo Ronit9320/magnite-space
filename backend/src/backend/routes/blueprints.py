@@ -16,7 +16,7 @@ from fastapi.routing import APIRoute
 from backend.blueprints.bindings import BindingResolver
 from backend.blueprints.graph import graph_for
 from backend.blueprints.runner import BlueprintRunner, RunnerUnavailable
-from backend.blueprints.runtime import check_adapter, read_checkpoint
+from backend.blueprints.runtime import check_adapter, gguf_info, read_checkpoint
 from backend.blueprints.schemas import (
     SQLITE_MAX_INTEGER, Blueprint, BlueprintSummary, GenerationNode, NodeId, NodeTestRequest, Problems, RegistryId, Revision, Run, RunRequest,
     RunSummary, RunSurface, ToolNode, ValidationResult,
@@ -144,10 +144,17 @@ def blueprint_checkpoints():
     records = resolver.models.list_synced(source="huggingface") + resolver.models.list_synced(source="local")
     for record in records:
         try:
-            resolver.model(record.id)
+            model = resolver.model(record.id)
         except (ValueError, OSError):
             continue
-        models.append({"id": record.id, "name": record.name, "thinking": _template_thinks(record.path)})
+        if model.format == "gguf":
+            try:
+                thinking = gguf_info(model.path).reasoning
+            except (ImportError, ValueError, OSError, RuntimeError):
+                continue  # llama.cpp is missing or the file is unreadable: it cannot run here.
+        else:
+            thinking = _template_thinks(record.path)
+        models.append({"id": record.id, "name": record.name, "thinking": thinking, "format": model.format})
     return models
 
 
@@ -169,6 +176,10 @@ def blueprint_checkpoint(model_id: RegistryId):
     resolver = blueprint_runner().resolver
     try:
         model = resolver.model(model_id)
+        if model.format == "gguf":
+            info = gguf_info(model.path)
+            # llama.cpp fixes adapters at load time, so GGUF nodes never switch LoRA weights.
+            return {"format": "gguf", "adapters": [], "reasoning": info.reasoning, "context_tokens": info.context}
         checkpoint = read_checkpoint(model)
     except (ValueError, OSError, ImportError, RuntimeError) as exc:
         raise HTTPException(422, detail=str(exc)) from exc
@@ -181,7 +192,8 @@ def blueprint_checkpoint(model_id: RegistryId):
         except (ValueError, OSError, ImportError):
             continue
         compatible.append({"id": record.id, "name": record.name})
-    return {"adapters": compatible, "reasoning": checkpoint.reasoning, "context_tokens": checkpoint.context}
+    return {"format": "transformers", "adapters": compatible, "reasoning": checkpoint.reasoning,
+            "context_tokens": checkpoint.context}
 
 
 @router.post("/import", response_model=Revision, status_code=201, response_model_exclude_none=True)

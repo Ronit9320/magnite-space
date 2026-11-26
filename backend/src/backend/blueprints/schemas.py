@@ -267,7 +267,9 @@ class DatasetSnapshot(BaseModel):
 class ModelSnapshot(BaseModel):
     id: str
     ref: str
+    # Transformers: the checkpoint folder. GGUF: the .gguf file, run through llama.cpp.
     path: str
+    format: Literal["transformers", "gguf"] = "transformers"
     tokenizer: str | None = None
     tokenizer_sha256: str | None = None
     architecture: str | None = None
