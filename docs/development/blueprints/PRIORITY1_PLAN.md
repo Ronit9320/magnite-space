@@ -10,14 +10,18 @@
 
 **Spec:** `docs/development/blueprints/NODE_INVENTORY.md` (§4 Priority 1 and §5 Decisions). Executors read both.
 
-**Editor baseline:** the Blueprints editor redesign merged from `dev` (`0a4dbfd`). Its spec, `docs/superpowers/specs/2026-11-25-blueprints-editor-redesign-design.md`, governs every UI step here. Nodes are added instantly from the **node library dock** or the **quick-add menu** with `BlueprintPreview::makeNode` defaults, with no setup dialog. They are finished in the in-place **inspector** (`BlueprintInspector` hosting `BlueprintNodeFields`, `BlueprintBindingFields` and `BlueprintDatasetFields`) and drawn by `NodeItem` on the graphics canvas (`BlueprintView` / `BlueprintScene`).
+**Editor baseline:** the Blueprints editor redesign merged from `dev` (`0a4dbfd`), plus the editor polish and theme base merged in `c05506b`. Its spec, `docs/superpowers/specs/2026-11-25-blueprints-editor-redesign-design.md`, governs every UI step here. Nodes are added instantly from the **node library dock** or the **quick-add menu** with `BlueprintPreview::makeNode` defaults, with no setup dialog. They are finished in the in-place **inspector** (`BlueprintInspector` hosting `BlueprintNodeFields`, `BlueprintBindingFields` and `BlueprintDatasetFields`) and drawn by `NodeItem` on the graphics canvas (`BlueprintView` / `BlueprintScene`).
 
 What that means for new nodes:
 - **Editing:** fields emit `edited()`. The inspector emits `nodeChanged(node, portsChanged)`, and `BlueprintPanel::changeNode(node, reconcilePorts)` applies it, asking before a port change drops wires.
 - **Old dialogs:** the Configure node, Change binding and Choose dataset dialogs survive only as right-click routes and host the same field widgets, so new fields appear there without extra work.
 - **Problems:** a node that still needs something shows the warning mark (`BlueprintScene::warningLines`), and `BlueprintPreview::issues` feeds the top bar's issue count.
 - **Running:** **Run** starts from the canvas (`BlueprintPanel::runFromCanvas`). Nodes show run states, a toast reports the result, and the **Test cases** and **Run history** views hold the full trace (`refreshRun`).
-- **Details:** the details window explains each operation from `:/blueprints/node-docs.json`.
+- **Details:** the details window explains each operation from `:/blueprints/node-docs.json`. Its footer offers **Add** for a library entry, and **Edit settings** and **Test this node** (`showTest`, a node test in Test cases) for a canvas node.
+- **Help text:** the inspector slides in at `BlueprintInspector::panelWidth` (360 px) and calls `setHelpShown(false)`, so it shows no operation descriptions or port notes. A node's explanation lives only in its `node-docs.json` entry (details window) and its one-line catalog description (quick-add row and library dock).
+- **Quick-add from a wire:** dropping a wire on empty canvas calls `openForWire`, which lists only entries whose `connectedInput` accepts the wire, each with the input it connects to.
+- **Run trace:** each step in Test cases and Run history is a rounded `blueprintStepCard` with a tinted status pill (`statusLabel`, tones ok / err / warn / run / idle) and `blueprintCodeBlock` input/output blocks; Run history rows are `blueprintHistoryRow` cards.
+- **Theme base:** the app runs on Fusion, `console.qss` starts with a borderless base layer, fields and buttons have no outline, lines between regions use `@divider` (`Theme::divider()`), and `WheelGuard` stops the wheel changing unfocused fields app-wide. `--ui-check` runs a frame audit (`testing/frameaudit.h`) over every window it shows.
 
 ## Global Constraints
 
@@ -30,7 +34,8 @@ What that means for new nodes:
 - Operation ids are global keys (catalog, `node-docs.json`, saved node templates, `operationId`), so new ones are specific: `read-files`, `write-file`, `run-blueprint`, `for-each`.
 - Every new non-legacy operation gets a `node-docs.json` entry (`about`, `example` with input/output labels and values, `tips`, per-port notes keyed `in.<port>` / `out.<port>`), and its id is added to the live-operation list in `checkDetails` (`blueprint_editor_tests.cpp`).
 - A new node family needs a colour token with dark and light values in `theme.h`, added to both family lists in `Theme::selfCheck()` (`theme.cpp`), which check validity and contrast.
-- New inspector fields pass the existing text-fit checks at Default and Large interface sizes, in dark and light themes, at the compact 1024×680 window.
+- New inspector fields pass the existing text-fit checks in the 360 px inspector at Default and Large interface sizes, in dark and light themes, at the compact 1024×680 window. New catalog descriptions fit one quick-add row.
+- New widgets follow the theme base: shared `Button`/`ComboBox`/`SpinBox` components, no `setFrameShape` calls, no outlines, `@divider` (never `@surfaceBorder`) for separating lines. The `--ui-check` frame audit must report no platform-drawn frames.
 - The new operations join the live catalog in `BlueprintPreview` (as Model, Knowledge and Template did), so they appear in live mode only. The fixture (offline) preview catalog does not change, and the fixture design check must still pass.
 - New operations must work through all three entry points: the library dock (grouped by `BlueprintStyle::nodeFamily`), quick-add search, and inspector editing. `legacyOnly` operations are hidden from the dock and quick-add automatically.
 - No hex colors in widget code or QSS; use `Theme` tokens. New icons are Lucide SVGs with `stroke="currentColor"`, listed in `app/resources.qrc` and `Theme::selfCheck()`.
@@ -245,15 +250,17 @@ GGUF misuse (an adapter on a GGUF node, or Reasoning without a thinking template
 - [ ] **Step 1: Catalog and docs.** `read-files`: settings `pattern` (default `*`, placeholder `*.md`) and `max_files` (default `200`). `write-file`: `format` options Text / JSON / CSV / Markdown, `overwrite` options No / Yes, and a `value` input port with `chooseType: true`, so a dropped wire sets its type. Add both `node-docs.json` entries and both ids to `checkDetails`.
 - [ ] **Step 2: Multi-setting support** in `BlueprintNodeFields::loadOptions`, `makeNode` and `BlueprintPreview::settingError`: `max_files` must be 1–1000.
 - [ ] **Step 3: Approval card.** Action kind `read-files` shows "Read files" with Folder, Pattern, and Files (count + sample). Action kind `write` shows "Write file" with Path, Size, Overwrite, and a collapsible Preview.
-- [ ] **Step 4: Canvas approval panel.** Implement it in `showCanvasRun`. Existing Tool approval runs started from the canvas use it too.
+- [ ] **Step 4: Canvas approval panel.** Implement it in `showCanvasRun`. Existing Tool approval runs started from the canvas use it too. The panel is a card on the theme base (no outline; `@divider` between stacked approvals) and must pass the frame audit.
 - [ ] **Step 5: Editor checks.**
   - The library dock's Tools group lists "Read files" and "Write a file", and quick-add "read" finds Read files.
   - A new Read files node shows the "Folder is not connected" warning, and the top bar counts it.
-  - The details window opens for both operations with their `about` text.
+  - The details window opens for both operations with their `about` text and per-port notes (the inspector shows none).
+  - Dropping a text wire on empty canvas opens quick-add with Write a file, showing it connects to "Value".
   - Capture the inspector for both operations in dark and light.
 - [ ] **Step 6: Live checks.**
   - `canvas run shows approvals on the canvas`: run the existing fixed-approval graph with **Run** from the Build view; the `blueprintCanvasApproval` panel shows "Run command" with **Approve once**; approving completes the run and the toast reports it.
   - `files node reads a folder and writes a report after approvals`: in the clean profile, make `tool-workspace/inbox` with two `.md` files; run Read files → Write a file (`json`) from the canvas; approve both through the canvas panel; assert `report.json` contains both names.
+  - **Test this node** from the details window on the Read files node opens Test cases, where its approval card appears in the step card; approving shows the file rows in the step's output block.
 - [ ] **Step 7: Build (two capped commands); theme, design and live checks.** PASS.
 - [ ] **Step 8: Commit** `Add Files nodes to the Blueprint editor and approve runs from the canvas`.
 
@@ -370,14 +377,15 @@ GGUF misuse (an adapter on a GGUF node, or Reasoning without a thinking template
   - Add both `node-docs.json` entries and both ids to `checkDetails`.
 - [ ] **Step 2: Progress and trace.**
   - **Canvas:** during a canvas run, `showCanvasRun` reads each running step's `progress` and calls `setRunProgress`.
-  - **Test cases and Run history:** a running For each shows "Item <done> of <total>". Expanding the step lists the items with status and duration, and the failed item's child steps. A Run blueprint step lists its child steps, indented.
-  - **Details window:** the **Last run** tab shows the node's `results`/`errors` output as it does for any node.
+  - **Test cases and Run history:** a running For each's step card shows "Item <done> of <total>" beside its status pill. Opening the card lists the items as compact rows, each with a `statusLabel` pill and duration, and the failed item's child steps. A Run blueprint step card lists its child steps as indented step cards inside its details, using the same pills and code blocks.
+  - **Details window:** the **Last run** tab shows the node's `results`/`errors` output as it does for any node. **Test this node** on a For each whose child needs approvals shows the backend's rejection as the step's error, not a stuck run.
 - [ ] **Step 3: Live checks.**
   - Editor:
     - The library dock shows a Workflows chip and group with both operations, tinted with the new family token.
     - A new Run a blueprint node shows "needs a blueprint to run" as a warning and in the top bar count until one is picked.
     - Picking a child sets the node's pins from the child.
     - Picking a different child while wires are attached asks before dropping them.
+    - Dropping an array wire on empty canvas opens quick-add with For each item, showing it connects to "Items"; Run a blueprint is not offered.
   - **W4:** a child "Label item" (Input → Template → Output) and a parent with a Dataset of 3 rows → For each → Output. **Run** from the canvas; assert three results in order, the node showed progress during the run, and the trace text "Item 3 of 3" in Run history.
   - **W5:** a child "Summarize file" (Input object → Get field `text` → Template → Output) and a parent Input folder → Read files → For each → Write a file (`markdown`). Run from the canvas and approve both actions in the canvas approval panel; assert the report file contains both file names.
   - Capture the inspector for both Workflow operations in dark and light.
