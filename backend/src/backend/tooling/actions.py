@@ -48,7 +48,29 @@ class CommandAction(BaseModel):
     arguments: list[Argument] = Field(max_length=32)
 
 
-PROPOSAL = TypeAdapter(Annotated[OpenAction | ReadAction | CommandAction, Field(discriminator="action")])
+class ReadFilesAction(BaseModel):
+    """Read the text of every file in one folder that matches a pattern, after one approval."""
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+    action: Literal["read-files"]
+    target: Target
+    pattern: Annotated[Argument, Field(min_length=1, max_length=256)] = "*"
+    limit: Annotated[int, Field(ge=1, le=1000)] = 200
+
+
+WRITE_LIMIT = 16 * 1024**2
+
+
+class WriteAction(BaseModel):
+    """Write text to one file. An existing file is replaced only when overwrite is set."""
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+    action: Literal["write"]
+    target: Target
+    content: str
+    overwrite: bool = False
+
+
+PROPOSAL = TypeAdapter(Annotated[OpenAction | ReadAction | CommandAction | ReadFilesAction | WriteAction,
+                                 Field(discriminator="action")])
 
 
 @dataclass(frozen=True)
@@ -71,15 +93,25 @@ class PathIdentity:
 
 @dataclass(frozen=True)
 class PreparedAction:
-    action: Literal["open", "read", "command"]
+    action: Literal["open", "read", "command", "read-files", "write"]
     target: str
     arguments: tuple[str, ...]
     directory: Path
     paths: tuple[PathIdentity, ...]
+    pattern: str = ""
+    files: tuple[Path, ...] = ()
+    content: str | None = None
+    overwrite: bool = False
 
     def display(self) -> dict:
         if self.action in ("open", "read"):
             return {"action": self.action, "target": self.target}
+        if self.action == "read-files":
+            return {"action": "read-files", "target": self.target, "pattern": self.pattern,
+                    "files": len(self.files), "sample": [_name(self, f) for f in self.files[:5]]}
+        if self.action == "write":
+            return {"action": "write", "target": self.target, "bytes": len(self.content.encode("utf-8")),
+                    "preview": self.content[:400], "overwrite": self.overwrite}
         return {"action": "command", "executable": self.target, "arguments": list(self.arguments),
                 "working_directory": str(self.directory)}
 
@@ -98,8 +130,54 @@ def _resolve_path(value: str, directory: Path) -> Path:
     return (directory / Path(value).expanduser()).resolve(strict=True)
 
 
+def _name(action: PreparedAction, path: Path) -> str:
+    return path.relative_to(action.target).as_posix()
+
+
+def _prepare_read_files(action: ReadFilesAction, directory: Path) -> PreparedAction:
+    folder = _resolve_path(action.target, directory)
+    if not folder.is_dir():
+        raise ValueError("Read files requires a folder")
+    if Path(action.pattern).is_absolute() or ".." in Path(action.pattern).parts:
+        raise ValueError("The file pattern must stay inside the folder")
+    files = sorted((path for path in folder.glob(action.pattern) if path.is_file()),
+                   key=lambda path: path.relative_to(folder).as_posix())
+    if len(files) > action.limit:
+        raise ValueError(f"{len(files)} files match '{action.pattern}'; the limit is {action.limit}")
+    paths = (PathIdentity.read(folder),) + tuple(PathIdentity.read(path.resolve()) for path in files)
+    return PreparedAction("read-files", str(folder), (), directory, paths, pattern=action.pattern,
+                          files=tuple(files))
+
+
+def _prepare_write(action: WriteAction, directory: Path) -> PreparedAction:
+    ensure_utf8(action.content, "File content")
+    if len(action.content.encode("utf-8")) > WRITE_LIMIT:
+        raise ValueError("Written content is limited to 16 MiB")
+    raw = Path(action.target).expanduser()
+    try:
+        parent = _resolve_path(str(raw.parent), directory)
+    except FileNotFoundError as exc:
+        raise ValueError("Write requires an existing folder") from exc
+    if not parent.is_dir() or raw.name in ("", ".", ".."):
+        raise ValueError("Write requires a file name in an existing folder")
+    target = parent / raw.name
+    paths = (PathIdentity.read(parent),)
+    if target.exists() or target.is_symlink():
+        if not action.overwrite:
+            raise ValueError(f"'{target}' already exists; allow overwriting to replace it")
+        if target.is_symlink() or not target.is_file():
+            raise ValueError("Write can only replace a regular file")
+        paths += (PathIdentity.read(target),)
+    return PreparedAction("write", str(target), (), directory, paths, content=action.content,
+                          overwrite=action.overwrite)
+
+
 def prepare(proposal, directory: Path) -> PreparedAction:
     action = PROPOSAL.validate_python(proposal)
+    if isinstance(action, ReadFilesAction):
+        return _prepare_read_files(action, directory)
+    if isinstance(action, WriteAction):
+        return _prepare_write(action, directory)
     if isinstance(action, ReadAction):
         path = _resolve_path(action.target, directory)
         if not (path.is_file() or path.is_dir()):
@@ -166,6 +244,8 @@ class ActionResult:
     outcome: str
     exit_code: int | None = None
     output: str | None = None
+    # Structured results (Read files rows). Like output, never written to the audit record.
+    data: list | dict | None = None
 
 
 def _collect(stream, chunks: list[bytes]) -> None:
@@ -213,12 +293,62 @@ def _read(path: Path) -> str:
     return text + (f"\n[... truncated at {OUTPUT_LIMIT} bytes ...]" if len(data) > OUTPUT_LIMIT else "")
 
 
+READ_FILES_LIMIT = 16 * 1024**2
+_EXTRACTED = ("pdf", "html", "htm")
+
+
+def _read_files(action: PreparedAction, stop: Event) -> ActionResult:
+    from backend.rag.chunking import extract_text
+
+    rows, total = [], 0
+    for path in action.files:
+        if stop.is_set():
+            return ActionResult("cancelled")
+        row = {"path": str(path), "name": _name(action, path)}
+        with path.open("rb") as handle:
+            head = handle.read(4096)
+        suffix = path.suffix.lower().lstrip(".")
+        if suffix in _EXTRACTED:
+            # PDF and HTML go through the Knowledge extractors; other files keep their own text.
+            row["text"] = extract_text(str(path), "html" if suffix == "htm" else suffix)
+        elif b"\0" in head:
+            row.update(text="", skipped="binary")
+        else:
+            row["text"] = path.read_bytes().decode("utf-8", "replace")
+        total += len(row["text"].encode("utf-8"))
+        if total > READ_FILES_LIMIT:
+            raise ValueError("The matching files hold more than 16 MiB of text together")
+        rows.append(row)
+    return ActionResult("completed", output=f"Read {len(rows)} files", data=rows)
+
+
+def _write(action: PreparedAction) -> ActionResult:
+    target = Path(action.target)
+    if not action.overwrite and (target.exists() or target.is_symlink()):
+        raise ValueError("The file appeared after approval")
+    data = action.content.encode("utf-8")
+    temporary = target.with_name(f".{target.name}.{os.getpid()}.part")
+    try:
+        with open(temporary, "xb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, target)
+    finally:
+        temporary.unlink(missing_ok=True)
+    return ActionResult("completed", output=f"Wrote {len(data)} bytes")
+
+
 def execute(action: PreparedAction, stop: Event) -> ActionResult:
     """Dispatch an approved action. Command output goes only to the caller, not to audit records."""
     for identity in action.paths:
         identity.verify()
     if stop.is_set():
         return ActionResult("cancelled")
+    if action.action == "read-files":
+        return _read_files(action, stop)
+    if action.action == "write":
+        return _write(action)
     if action.action == "read":
         return ActionResult("completed", output=_read(Path(action.target)))
     if action.action == "open":

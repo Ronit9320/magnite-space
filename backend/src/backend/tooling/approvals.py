@@ -43,7 +43,7 @@ class Approval(BaseModel):
     id: str
     run_id: str
     node_id: str
-    kind: Literal["open", "read", "command"]
+    kind: Literal["open", "read", "command", "read-files", "write"]
     fingerprint: str
     status: ApprovalStatus = "pending"
     created_at: datetime
@@ -63,6 +63,14 @@ class ApprovalConflict(ValueError):
 class _Pending:
     action: actions.PreparedAction
     deadline: float
+
+
+def fingerprint(run_id: str, node_id: str, identifier: str, action: actions.PreparedAction) -> str:
+    """What a decision must match: the shown action, every path identity, and the full content."""
+    content = hashlib.sha256(action.content.encode("utf-8")).hexdigest() if action.content is not None else None
+    data = json.dumps([run_id, node_id, identifier, action.display(),
+                       [path.identity for path in action.paths], content], ensure_ascii=True, sort_keys=True)
+    return hashlib.sha256(data.encode()).hexdigest()
 
 
 def _now() -> datetime:
@@ -137,11 +145,9 @@ class ToolBroker:
         """Only a worker that owns a resolved proposal may claim and execute it."""
         action = actions.prepare(proposal, directory)
         identifier = uuid4().hex
-        data = json.dumps([run_id, node_id, identifier, action.display(),
-                           [path.identity for path in action.paths]], ensure_ascii=True, sort_keys=True)
         created = _now()
         item = Approval(id=identifier, run_id=run_id, node_id=node_id, kind=action.action,
-                        fingerprint=hashlib.sha256(data.encode()).hexdigest(), created_at=created,
+                        fingerprint=fingerprint(run_id, node_id, identifier, action), created_at=created,
                         expires_at=created + timedelta(seconds=self.ttl))
         pending = _Pending(action, monotonic() + self.ttl)
         with self._condition:
@@ -178,6 +184,8 @@ class ToolBroker:
             if result is not None and result.output is not None:
                 # Returned to the requesting run only; the audit record keeps the outcome code.
                 receipt["output"] = result.output
+            if result is not None and result.data is not None:
+                receipt["data"] = result.data
             return receipt
         finally:
             with self._condition:
