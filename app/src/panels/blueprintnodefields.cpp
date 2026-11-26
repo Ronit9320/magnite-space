@@ -11,6 +11,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPlainTextEdit>
+#include <QPointer>
 #include <QRegularExpression>
 #include <QScrollArea>
 #include <QSet>
@@ -141,6 +142,10 @@ void BlueprintNodeFields::loadOptions() {
     m_text = nullptr;
     m_choice = nullptr;
     m_settings.clear();
+    m_childPick = nullptr;
+    m_itemPick = nullptr;
+    m_childGraph = {};
+    ++m_childFetch;
     m_error->hide();
     if (m_fields) {
         m_options->removeWidget(m_fields);
@@ -194,6 +199,46 @@ void BlueprintNodeFields::loadOptions() {
         }
     }
 
+    const bool workflow = code == "run-blueprint" || code == "for-each";
+    if (workflow && m_preview.live()) {
+        m_childPick = new ComboBox;
+        m_childPick->setObjectName("Blueprint");
+        m_childPick->setAccessibleName("Blueprint");
+        m_childPick->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        m_childPick->setMinimumContentsLength(12);
+        m_childPick->addItem("Choose a blueprint", "");
+        const auto chosen = sameOperation ? m_original["blueprint"].toString() : QString();
+        const auto pinned = m_original["revision"].toInteger();
+        for (const auto &value : m_preview.published()) {
+            const auto entry = value.toObject();
+            const auto id = entry["id"].toString();
+            if (id == m_currentBlueprint) continue;
+            const auto revision = id == chosen && pinned > 0 ? pinned : entry["revision"].toInteger();
+            m_childPick->addItem(QString("%1 · Rev %2").arg(entry["name"].toString()).arg(revision), id);
+            m_childPick->setItemData(m_childPick->count() - 1, revision, Qt::UserRole + 1);
+            m_childPick->setItemData(m_childPick->count() - 1, entry["name"].toString(), Qt::UserRole + 2);
+        }
+        if (!chosen.isEmpty() && m_childPick->findData(chosen) < 0) {
+            m_childPick->addItem("Unavailable · " + m_original["blueprintName"].toString(chosen), chosen);
+            m_childPick->setItemData(m_childPick->count() - 1, pinned, Qt::UserRole + 1);
+        }
+        m_childPick->setCurrentIndex(qMax(0, m_childPick->findData(chosen)));
+        Surface::field(body, "Blueprint", m_childPick);
+        connect(m_childPick, &QComboBox::currentIndexChanged, this, [this] { pickChild(true); });
+        if (code == "for-each") {
+            m_itemPick = new ComboBox;
+            m_itemPick->setObjectName("Item goes to");
+            m_itemPick->setAccessibleName("Item goes to");
+            const auto item = m_original["itemInput"].toString();
+            if (!item.isEmpty()) m_itemPick->addItem(item, item);
+            Surface::field(body, "Item goes to", m_itemPick);
+            connect(m_itemPick, &QComboBox::currentIndexChanged, this, [this] {
+                if (!m_childGraph.isEmpty()) emit edited();
+            });
+        }
+        // Load the pinned child quietly, for the item Input choices and the derived ports.
+        if (!chosen.isEmpty()) pickChild(false);
+    }
     for (const auto &value : spec["settings"].toArray()) {
         const auto setting = value.toObject();
         const auto key = setting["key"].toString();
@@ -221,6 +266,7 @@ void BlueprintNodeFields::loadOptions() {
     }
 
     for (const auto &side : {QString("in"), QString("out")}) {
+        if (workflow) break;  // A Workflow step's ports come from its child; the pin rows show them.
         auto ports = spec[side].toArray();
         // A saved checkpoint or imported transform can declare named ports
         // beyond the defaults used for newly created nodes.
@@ -432,7 +478,22 @@ QJsonObject BlueprintNodeFields::build(QString *error, QWidget **focus) const {
     }
     const auto contracts = m_preview.fixtures()["contracts"].toObject();
     // An operation the catalog doesn't describe has no port editors; its ports stay as they were.
-    const bool knownOperation = !m_preview.operation(code).isEmpty();
+    const bool workflowStep = code == "run-blueprint" || code == "for-each";
+    const bool knownOperation = !m_preview.operation(code).isEmpty() && !workflowStep;
+    if (workflowStep && m_childPick) {
+        const auto child = m_childPick->currentData().toString();
+        node["blueprint"] = child;
+        node["revision"] = child.isEmpty() ? 0 : m_childPick->currentData(Qt::UserRole + 1).toLongLong();
+        node["blueprintName"] = m_childPick->currentData(Qt::UserRole + 2).toString();
+        if (m_itemPick) node["itemInput"] = m_itemPick->currentData().toString();
+        if (!m_childGraph.isEmpty()) {
+            const auto [in, out] = BlueprintPreview::childPorts(m_childGraph, code, node["itemInput"].toString());
+            if (in.isEmpty() && out.isEmpty() && code == "for-each")
+                return fail("For each needs a blueprint with one Output node and an Input for each item.", m_childPick);
+            node["in"] = in;
+            node["out"] = out;
+        }
+    }
     for (const auto &direction : {QString("in"), QString("out")}) {
         if (!knownOperation) continue;
         QJsonArray ports;
@@ -563,4 +624,47 @@ bool BlueprintNodeFields::portsChanged() const {
 void BlueprintNodeFields::fail(const QString &message) {
     m_error->setText(message);
     m_error->show();
+}
+
+void BlueprintNodeFields::setCurrentBlueprint(const QString &id) {
+    if (m_currentBlueprint == id) return;
+    m_currentBlueprint = id;
+    loadOptions();
+}
+
+void BlueprintNodeFields::pickChild(bool announce) {
+    const auto id = m_childPick ? m_childPick->currentData().toString() : QString();
+    m_childGraph = {};
+    const int ticket = ++m_childFetch;
+    if (id.isEmpty()) {
+        refreshItemInputs();
+        if (announce) emit edited();
+        return;
+    }
+    const auto revision = m_childPick->currentData(Qt::UserRole + 1).toLongLong();
+    // The ports apply once the revision arrives, so the host sees the port change and asks before
+    // dropping wires.
+    m_preview.getBlueprint(id, true, [guard = QPointer(this), ticket, announce](const QJsonObject &graph,
+                                                                                const QString &error) {
+        if (!guard || ticket != guard->m_childFetch) return;
+        if (graph.isEmpty()) {
+            guard->fail(error.isEmpty() ? "The chosen blueprint could not be loaded." : error);
+            return;
+        }
+        guard->m_childGraph = graph;
+        guard->refreshItemInputs();
+        if (announce) emit guard->edited();
+    }, revision);
+}
+
+void BlueprintNodeFields::refreshItemInputs() {
+    if (!m_itemPick) return;
+    const auto previous = m_itemPick->currentData().toString();
+    const QSignalBlocker blocked(m_itemPick);
+    m_itemPick->clear();
+    for (const auto &value : m_childGraph["nodes"].toArray()) {
+        const auto node = value.toObject();
+        if (node["kind"] == "input") m_itemPick->addItem(node["name"].toString(node["id"].toString()), node["id"]);
+    }
+    m_itemPick->setCurrentIndex(qMax(0, m_itemPick->findData(previous)));
 }

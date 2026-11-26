@@ -107,6 +107,14 @@ QJsonObject apiNode(const QJsonObject &node) {
         body["adapter_id"] = node["adapter"];
     } else if (kind == "agent") {
         body["instructions"] = node["setting"].toString();
+    } else if (kind == "workflow") {
+        body["blueprint_id"] = node["blueprint"];
+        body["revision"] = node["revision"].toInteger();
+        if (op == "for-each") {
+            body["item_input"] = node["itemInput"];
+            body["on_error"] = node["on_error"].toString("stop");
+            body["max_items"] = node["max_items"].toString("200").trimmed().toInt();
+        }
     } else if (kind == "files") {
         if (op == "read-files") {
             body["pattern"] = node["pattern"].toString("*");
@@ -209,6 +217,15 @@ QJsonObject editorNode(const QJsonObject &node, const QJsonObject &layout, int i
     if (node["operation"] == "constant")
         result["setting"] = BlueprintPreview::jsonText(node["parameters"].toObject()["value"]);
     if (node["kind"] == "agent") result["setting"] = node["instructions"].toString();
+    if (node["kind"] == "workflow") {
+        result["blueprint"] = node["blueprint_id"];
+        result["revision"] = node["revision"];
+        if (node["operation"] == "for-each") {
+            result["itemInput"] = node["item_input"];
+            result["on_error"] = node["on_error"].toString("stop");
+            result["max_items"] = QString::number(node["max_items"].toInt(200));
+        }
+    }
     if (node["kind"] == "files") {
         if (node["operation"] == "read-files") {
             result["pattern"] = node["pattern"].toString("*");
@@ -277,6 +294,27 @@ QJsonObject runSummary(const QJsonObject &raw) {
     if (raw["error"].isObject()) record["error"] = issuesText(QJsonArray{raw["error"]});
     if (raw["tool_chat"].isBool()) record["toolChat"] = raw["tool_chat"];
     return record;
+}
+
+// A Workflow step's child steps for the trace: name, status, duration and error, with their own children.
+QJsonArray childSteps(const QJsonArray &raw, const QJsonObject &child) {
+    const auto nodes = child["blueprint"].toObject()["nodes"].toArray();
+    const auto grandchildren = child["children"].toObject();
+    QJsonArray result;
+    for (const auto &value : raw) {
+        const auto step = value.toObject();
+        const auto id = step["node_id"].toString();
+        const auto node = findById(nodes, id);
+        QJsonObject entry{{"id", id}, {"name", node["name"].toString(titleCase(id))}, {"kind", node["kind"]},
+                          {"operation", node["operation"]}, {"status", step["status"]},
+                          {"inputs", step["inputs"]}, {"output", step["outputs"]}};
+        if (step["duration_ms"].isDouble()) entry["duration"] = qRound64(step["duration_ms"].toDouble());
+        if (step["error"].isObject()) entry["error"] = step["error"].toObject()["message"];
+        if (step["children"].isArray())
+            entry["children"] = childSteps(step["children"].toArray(), grandchildren[id].toObject());
+        result.append(entry);
+    }
+    return result;
 }
 
 QJsonObject displayRun(const QJsonObject &raw, const QJsonArray &approvals) {
@@ -348,6 +386,11 @@ QJsonObject displayRun(const QJsonObject &raw, const QJsonArray &approvals) {
         entry["output"] = step["outputs"];
         if (step["duration_ms"].isDouble()) entry["duration"] = qRound64(step["duration_ms"].toDouble());
         if (step["error"].isObject()) entry["error"] = issuesText(QJsonArray{step["error"]}, {{id, QString{}}});
+        if (step["children"].isArray())
+            entry["children"] = childSteps(step["children"].toArray(),
+                                           raw["snapshot"].toObject()["children"].toObject()[id].toObject());
+        if (step["items"].isArray()) entry["items"] = step["items"];
+        if (step["progress"].isObject()) entry["progress"] = step["progress"];
         steps.append(entry);
     }
     record["steps"] = steps;

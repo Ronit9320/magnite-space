@@ -142,5 +142,17 @@
     "example": {"inputLabel": "Value", "input": "[{\"name\": \"order.md\", \"queue\": \"billing\"}]", "outputLabel": "report.csv", "output": "name,queue\norder.md,billing"},
     "tips": ["CSV needs an array of objects; the header lists every key.", "An existing file is replaced only when Overwrite is Yes.", "Build the path with Fill a text template to add a date or a name."],
     "ports": {"in.value": "What to save. Its type follows the wire you connect.", "in.path": "The file to write, relative to the working directory or absolute. Its folder must exist.", "out.receipt": "The approval result and the number of bytes written."}
+  },
+  "run-blueprint": {
+    "about": "Runs a saved blueprint as one step. Its pins are the child's Input and Output nodes, so small tested blueprints become parts of bigger ones.",
+    "example": {"inputLabel": "Email", "input": "My order arrived broken", "outputLabel": "Triage", "output": "{\"queue\": \"returns\", \"priority\": 4}"},
+    "tips": ["It runs the revision you picked; publishing the child again does not change it until you pick again.", "Approvals the child asks for appear on this step.", "Workflows can be nested three levels deep."],
+    "ports": {}
+  },
+  "for-each": {
+    "about": "Runs a saved blueprint once for every item in a list, in order, and collects the results. Failed items stop the run or are listed in Errors.",
+    "example": {"inputLabel": "Items", "input": "[\"a.md\", \"b.md\", \"c.md\"]", "outputLabel": "Results", "output": "[summary of a, summary of b, summary of c]"},
+    "tips": ["Item goes to chooses which child Input receives each item; other child Inputs get the same value every time.", "Read and write files outside For each: steps that need approval cannot run once per item.", "The limit protects against huge lists; raise it up to 1000."],
+    "ports": {"in.items": "The list to go through.", "out.results": "One result per item that passed, in order.", "out.errors": "The index, code and message of each item that failed."}
   }
 }

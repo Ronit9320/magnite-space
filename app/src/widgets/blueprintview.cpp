@@ -430,10 +430,22 @@ void BlueprintView::setRunStates(const QHash<QString, QString> &statusByNode, co
     applyRunStates();
 }
 
-void BlueprintView::clearRunStates() { setRunStates({}, {}); }
+void BlueprintView::setRunProgress(const QHash<QString, QPair<int, int>> &doneAndTotalByNode) {
+    m_progress = doneAndTotalByNode;
+    applyRunStates();
+}
+
+void BlueprintView::clearRunStates() {
+    m_progress.clear();
+    setRunStates({}, {});
+}
 
 void BlueprintView::applyRunStates() {
-    for (auto *node : m_scene->nodes()) node->setRunStatus(m_status.value(node->id()));
+    for (auto *node : m_scene->nodes()) {
+        node->setRunStatus(m_status.value(node->id()));
+        const auto progress = m_progress.value(node->id(), {-1, -1});
+        node->setProgress(progress.second >= 0 ? QString("%1 / %2").arg(progress.first).arg(progress.second) : QString());
+    }
     for (auto *wire : m_scene->wires())
         wire->setActive(!m_activeNode.isEmpty() && wire->edge()["to"].toString() == m_activeNode);
 }

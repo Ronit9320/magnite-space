@@ -34,6 +34,8 @@ public:
     void setBindingShown(bool shown);
     // Leaves out the descriptions and port notes (a host whose info panel explains the node).
     void setHelpShown(bool shown);
+    // The blueprint being edited, which a Workflow step cannot run.
+    void setCurrentBlueprint(const QString &id);
 
 signals:
     void edited();
@@ -77,6 +79,14 @@ private:
     QJsonObject m_resourcePort;
     QString m_resourceSide;
     QPlainTextEdit *m_text = nullptr;
+    // Workflow steps: the child blueprint, its loaded revision (an editor graph), and the item Input.
+    void pickChild(bool announce);
+    void refreshItemInputs();
+    ComboBox *m_childPick = nullptr;
+    ComboBox *m_itemPick = nullptr;
+    QJsonObject m_childGraph;
+    QString m_currentBlueprint;
+    int m_childFetch = 0;
     // Operations with several settings (spec "settings"): node key → its field.
     QList<QPair<QString, QWidget *>> m_settings;
     QList<PortEditor> m_ports;

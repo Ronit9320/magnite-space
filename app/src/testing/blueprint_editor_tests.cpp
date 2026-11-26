@@ -77,7 +77,7 @@ void checkStyle() {
     check(BlueprintStyle::nodeFamily("dataset") == "sources" && BlueprintStyle::nodeFamily("reasoning") == "models"
               && BlueprintStyle::nodeFamily("tool") == "tools" && BlueprintStyle::nodeFamily("unheard-of") == "transform",
           "node kinds map to families, unknown kinds as Transform");
-    check(BlueprintStyle::families() == QStringList({"sources", "transform", "knowledge", "models", "tools", "output"})
+    check(BlueprintStyle::families() == QStringList({"sources", "transform", "knowledge", "workflows", "models", "tools", "output"})
               && BlueprintStyle::familyLabel("models") == "Models" && BlueprintStyle::familyLabel("sources") == "Sources",
           "families are ordered and labelled");
     check(BlueprintStyle::nodeIcon("dataset") == "database" && BlueprintStyle::nodeIcon("unheard-of") == "cpu",
@@ -1518,7 +1518,8 @@ void checkDetails(BlueprintPreview &preview) {
     }
     // The live catalog on dev adds these; the fixture preview cannot build it without a backend.
     for (const auto &id : {"generate", "reason", "constant", "build-object", "template", "compare", "choose",
-                           "validate", "filter", "sort", "search", "read-files", "write-file"})
+                           "validate", "filter", "sort", "search", "read-files", "write-file", "run-blueprint",
+                           "for-each"})
         if (docs[id].toObject()["about"].toString().isEmpty()) missing << id;
     check(missing.isEmpty(), "every library operation has an explanation");
     if (!missing.isEmpty()) fprintf(stderr, "[blueprint-editor] missing docs: %s\n", qPrintable(missing.join(", ")));
@@ -1904,6 +1905,70 @@ void checkFilesNodes(const QString &captures) {
     }
 }
 
+// Workflow nodes: their own family, a warning until a blueprint is chosen, ports derived from the
+// child, an array wire that only For each accepts, and progress on the node while it runs.
+void checkWorkflowNodes() {
+    BackendClient offline;
+    BlueprintPreview live(offline, nullptr);
+    QStringList workflows;
+    for (const auto &[group, entries] : BlueprintLibraryDock::groups(live, {}, {}))
+        for (const auto &entry : entries)
+            if (group == "workflows") workflows << entry.operation;
+    check(workflows.contains("run-blueprint") && workflows.contains("for-each"),
+          "the Workflows group lists Run a blueprint and For each item");
+    check(BlueprintStyle::families().contains("workflows") && BlueprintStyle::familyLabel("workflows") == "Workflows"
+              && BlueprintStyle::familyColor("workflows") == QColor(Theme::blueprintFamilyWorkflows()),
+          "Workflow nodes have their own family, label and colour token");
+
+    const auto run = live.makeNode("run-blueprint", "run", 0, 0);
+    const QJsonObject lone{{"id", "wf"}, {"nodes", QJsonArray{run}}, {"edges", QJsonArray{}}};
+    check(run["in"].toArray().isEmpty() && live.issues(lone).join("\n").contains("needs a blueprint to run"),
+          "a new Run a blueprint node has no pins and counts as an issue until a blueprint is chosen");
+
+    // A child revision as the editor loads it: Input "item" (text) → … → Output "label" (text).
+    const auto textPort = [](const QString &id) {
+        return QJsonObject{{"id", id}, {"name", "Value"}, {"type", "text"}, {"schema", QJsonObject{{"type", "string"}}}};
+    };
+    const QJsonObject child{{"nodes", QJsonArray{
+        QJsonObject{{"id", "item"}, {"name", "Item"}, {"kind", "input"}, {"out", QJsonArray{textPort("value")}}},
+        QJsonObject{{"id", "label"}, {"name", "Label"}, {"kind", "output"}, {"in", QJsonArray{textPort("value")}},
+                    {"out", QJsonArray{textPort("value")}}}}}};
+    const auto [runIn, runOut] = BlueprintPreview::childPorts(child, "run-blueprint", {});
+    check(runIn.size() == 1 && runIn.first().toObject()["id"] == "item" && runIn.first().toObject()["type"] == "text"
+              && runOut.size() == 1 && runOut.first().toObject()["id"] == "label",
+          "Run a blueprint takes one pin per child Input and Output, with the child's types");
+    const auto [eachIn, eachOut] = BlueprintPreview::childPorts(child, "for-each", "item");
+    check(eachIn.size() == 1 && eachIn.first().toObject()["id"] == "items"
+              && eachIn.first().toObject()["schema"].toObject()["items"].toObject()["type"] == "string"
+              && eachOut.size() == 2 && eachOut.at(0).toObject()["id"] == "results" && eachOut.at(1).toObject()["id"] == "errors",
+          "For each takes a list of the item Input's type and returns results and errors");
+    check(BlueprintPreview::childPorts(child, "for-each", "missing").first.isEmpty(),
+          "For each needs an item Input the child has");
+
+    const auto rows = live.makeNode("dataset-rows", "rows", -200, 0);
+    const auto each = live.makeNode("for-each", "each", 0, 0);
+    const QJsonObject pair{{"id", "wf"}, {"nodes", QJsonArray{rows, each, run}}, {"edges", QJsonArray{}}};
+    check(live.dropError(pair, QJsonObject{{"from", "rows"}, {"out", "rows"}, {"to", "each"}, {"in", "items"}}).isEmpty()
+              && each["max_items"] == "200" && each["on_error"] == "stop",
+          "an array wire connects to For each item's Items; it starts with a 200-item limit and stops on failure");
+
+    auto pinned = run;
+    pinned["blueprint"] = "child";
+    pinned["revision"] = 3;
+    pinned["blueprintName"] = "Label item";
+    pinned["in"] = runIn;
+    pinned["out"] = runOut;
+    BlueprintScene scene(live);
+    scene.setGraph(QJsonObject{{"id", "wf"}, {"nodes", QJsonArray{pinned}}, {"edges", QJsonArray{}}});
+    auto *item = scene.node("run");
+    check(item && item->pin(false, "item") && item->pin(true, "label"), "a picked child's pins appear on the node");
+    if (item) {
+        item->setRunStatus("running");
+        item->setProgress("12 / 200");
+        check(item->progress() == "12 / 200", "a running For each shows its progress on the node");
+    }
+}
+
 // Model, Reasoning and LoRA settings at both interface sizes, in fixture and live mode (the live
 // fields only appear with a backend, so a client that never connects stands in for one).
 void checkModelInspectorFit(BlueprintPreview &fixture, const QString &captures) {
@@ -1911,7 +1976,8 @@ void checkModelInspectorFit(BlueprintPreview &fixture, const QString &captures) 
     BlueprintPreview live(offline, nullptr);
     const int storedSize = QSettings().value("appearance/interfaceSize", 1).toInt();
     for (auto *preview : {&fixture, &live}) {
-        for (const QString operation : {"generate", "reason", "lora", "build-object", "read-files", "write-file"}) {
+        for (const QString operation : {"generate", "reason", "lora", "build-object", "read-files", "write-file",
+                                        "run-blueprint", "for-each"}) {
             auto node = preview->makeNode(operation, "m", 0, 0);
             const QJsonObject graph{{"id", "fit"}, {"nodes", QJsonArray{node}}, {"edges", QJsonArray{}}};
             for (const int size : {1, 2}) {
@@ -1964,6 +2030,7 @@ int runBlueprintEditorChecks(const QString &captures) {
     checkInspector(preview);
     checkLibrary(preview);
     checkFilesNodes(captures);
+    checkWorkflowNodes();
     checkQuickAdd(preview);
     checkCanvasRun(preview);
     checkDetails(preview);

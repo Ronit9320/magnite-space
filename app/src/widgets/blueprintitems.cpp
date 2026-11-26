@@ -28,6 +28,8 @@ QPointF portCenter(const QJsonObject &node, bool output, int index) {
 }
 
 QString previewLine(const QJsonObject &node) {
+    if (node["kind"] == "workflow" && !node["blueprint"].toString().isEmpty())
+        return QString("%1 · Rev %2").arg(node["blueprintName"].toString("Blueprint")).arg(node["revision"].toInteger());
     const auto text = node["template"].toString().simplified();
     if (!text.isEmpty()) return text;
     const auto model = node["model"].toString();
@@ -221,6 +223,12 @@ NodeItem::NodeItem(const QJsonObject &node, const QJsonObject &operation, const 
     m_operationLabel = operation["label"].toString();
     if (m_operationLabel.isEmpty()) m_operationLabel = preview.nodeKindLabel(kind);
     m_previewText = previewLine(node);
+    if (kind == "workflow" && !node["blueprint"].toString().isEmpty()) {
+        // Name the child as the library knows it now; the node keeps only its id and revision.
+        for (const auto &value : preview.published())
+            if (value.toObject()["id"] == node["blueprint"])
+                m_previewText = QString("%1 · Rev %2").arg(value.toObject()["name"].toString()).arg(node["revision"].toInteger());
+    }
     for (const bool output : {false, true}) {
         int row = 0;
         for (const auto &value : node[output ? "out" : "in"].toArray()) {
@@ -247,6 +255,12 @@ void NodeItem::setWarning(const QString &text) {
 void NodeItem::setRunStatus(const QString &status) {
     if (m_runStatus == status) return;
     m_runStatus = status;
+    update();
+}
+
+void NodeItem::setProgress(const QString &text) {
+    if (m_progress == text) return;
+    m_progress = text;
     update();
 }
 
@@ -399,7 +413,9 @@ void NodeItem::paint(QPainter *painter, const QStyleOptionGraphicsItem *, QWidge
         const QRectF at(12, BlueprintStyle::headerHeight + count * BlueprintStyle::pinRowHeight,
                         box.width() - 24, BlueprintStyle::previewHeight);
         painter->setPen(QColor(Theme::textMuted()));
-        painter->drawText(at, Qt::AlignVCenter,
-                          metrics.elidedText(m_previewText, Qt::ElideRight, qFloor(at.width())));
+        // A running For each shows how far it got in place of the child's name.
+        const bool counting = !m_progress.isEmpty() && m_runStatus == "running";
+        painter->drawText(at, Qt::AlignVCenter, metrics.elidedText(counting ? m_progress : m_previewText,
+                                                                   Qt::ElideRight, qFloor(at.width())));
     }
 }

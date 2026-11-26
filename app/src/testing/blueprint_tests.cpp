@@ -1152,6 +1152,154 @@ int runLiveBlueprintChecks(const QString &captures) {
         }
     }
 
+    {
+        // W4 and W5: one small child, "Label item" (a row → "<name>"), reused for every dataset row and
+        // for every file in a folder.
+        const QJsonObject text{{"type", "string"}}, object{{"type", "object"}}, array{{"type", "array"}};
+        const auto port = [](const QString &id, const QString &type, const QJsonObject &schema) {
+            return QJsonObject{{"id", id}, {"name", id}, {"type", type}, {"schema", schema}};
+        };
+        const auto with = [](QJsonObject node, const QJsonArray &in, const QJsonArray &out) {
+            node["in"] = in;
+            node["out"] = out;
+            return node;
+        };
+        const auto publish = [&](QJsonObject graph) {
+            QJsonObject published;
+            QString error;
+            bool done = false;
+            session.publish(graph, [&](const auto &result, const auto &message) {
+                published = result;
+                error = message;
+                done = true;
+            });
+            until([&] { return done; }, 15000);
+            if (published.isEmpty()) std::fprintf(stderr, "[blueprints-live] publish failed: %s\n", qPrintable(error));
+            return published;
+        };
+        auto field = with(session.makeNode("field", "name", 200, 0), {port("value", "object", object)},
+                          {port("value", "text", text)});
+        field["setting"] = "name";
+        auto fill = with(session.makeNode("template", "fill", 400, 0), {port("name", "text", text)},
+                         {port("value", "text", text)});
+        fill["setting"] = "<{name}>";
+        const auto child = publish(QJsonObject{{"id", BlueprintPreview::id()}, {"name", "Label item"}, {"revision", 0},
+            {"dirty", true}, {"nodes", QJsonArray{
+                with(session.makeNode("input", "item", 0, 0), {}, {port("value", "object", object)}), field, fill,
+                with(session.makeNode("output", "label", 600, 0), {port("value", "text", text)},
+                     {port("value", "text", text)})}},
+            {"edges", QJsonArray{edge("item", "value", "name", "value"), edge("name", "value", "fill", "name"),
+                                 edge("fill", "value", "label", "value")}}});
+        if (check(!child.isEmpty(), "the Label item child publishes")) {
+            BlueprintNodeFields fields(session, "workflow", session.makeNode("run-blueprint", "run", 0, 0));
+            int edits = 0;
+            QObject::connect(&fields, &BlueprintNodeFields::edited, [&] { ++edits; });
+            if (auto *pick = fields.findChild<QComboBox *>("Blueprint"))
+                pick->setCurrentIndex(pick->findData(child["id"].toString()));
+            check(until([&] { return edits > 0 && fields.node()["in"].toArray().first().toObject()["id"] == "item"; })
+                      && fields.node()["out"].toArray().first().toObject()["id"] == "label" && fields.portsChanged(),
+                  "picking a child sets the node's pins from the child once its revision loads");
+
+            const auto [eachIn, eachOut] = BlueprintPreview::childPorts(child, "for-each", "item");
+            auto each = with(session.makeNode("for-each", "each", 200, 0), eachIn, eachOut);
+            each["blueprint"] = child["id"];
+            each["revision"] = child["revision"];
+            each["itemInput"] = "item";
+            const auto results = with(session.makeNode("output", "result", 400, 0), {port("value", "array", eachOut.first().toObject()["schema"].toObject())},
+                                      {port("value", "array", eachOut.first().toObject()["schema"].toObject())});
+            auto rows = session.makeNode("dataset-rows", "rows", 0, 0);
+            rows["setting"] = R"([{"name": "a"}, {"name": "b"}, {"name": "c"}])";
+            const auto w4 = publish(QJsonObject{{"id", BlueprintPreview::id()}, {"name", "Label every row"}, {"revision", 0},
+                {"dirty", true}, {"nodes", QJsonArray{rows, each, results}},
+                {"edges", QJsonArray{edge("rows", "rows", "each", "items"), edge("each", "results", "result", "value")}}});
+            QString w4Run;
+            if (!w4.isEmpty())
+                session.runLive(w4, QJsonObject{}, {}, false, [&](const auto &run, const auto &) { w4Run = run["id"].toString(); });
+            QElapsedTimer sinceLoad;
+            sinceLoad.start();
+            const auto settled = [&](const QString &id) {
+                return until([&] {
+                    if (sinceLoad.elapsed() > 400) {
+                        sinceLoad.restart();
+                        session.loadRun(id);
+                    }
+                    const auto status = session.run(id)["status"].toString();
+                    return status == "passed" || status == "failed";
+                }, 20000);
+            };
+            const bool w4Done = until([&] { return !w4Run.isEmpty(); }) && settled(w4Run);
+            const auto w4Record = session.run(w4Run);
+            QJsonObject eachStep;
+            for (const auto &value : w4Record["steps"].toArray())
+                if (value.toObject()["id"] == "each") eachStep = value.toObject();
+            check(w4Done && w4Record["status"] == "passed"
+                      && w4Record["result"].toObject()["result"].toArray() == QJsonArray{"<a>", "<b>", "<c>"}
+                      && eachStep["items"].toArray().size() == 3
+                      && eachStep["progress"].toObject()["done"] == 3,
+                  "W4: For each labels every dataset row in order and records each item");
+            if (w4Done) {
+                panel.openRun(w4Run);
+                pump(200);
+                for (auto *step : panel.findChildren<QPushButton *>("blueprintStep"))
+                    if (step->isVisible() && step->property("blueprintStep") == "each" && !step->isChecked()) step->click();
+                pump(100);
+                check(visibleText(panel, "Item 3 of 3") && visibleText(panel, "Item 2"),
+                      "W4: the run trace shows the item count and every item");
+                capture(panel, "live-for-each-trace-dark");
+            }
+
+            // W5: the same child over every Markdown file in a folder, then one report file.
+            const QDir workspace(QDir(home.path()).filePath("tool-workspace"));
+            auto folder = with(session.makeNode("input", "folder", 0, 0), {}, {port("value", "text", text)});
+            auto read = session.makeNode("read-files", "read", 200, 0);
+            read["pattern"] = "*.md";
+            auto eachFile = each;
+            eachFile["x"] = 400;
+            auto name = session.makeNode("constant", "path", 400, 200);
+            name["setting"] = "\"labels.md\"";
+            auto write = with(session.makeNode("write-file", "write", 600, 0),
+                              {port("value", "array", eachOut.first().toObject()["schema"].toObject()), port("path", "text", text)},
+                              {port("receipt", "receipt", object)});
+            write["format"] = "markdown";
+            const auto receipt = with(session.makeNode("output", "result", 800, 0), {port("value", "receipt", object)},
+                                      {port("value", "receipt", object)});
+            const auto w5 = publish(QJsonObject{{"id", BlueprintPreview::id()}, {"name", "Label every file"}, {"revision", 0},
+                {"dirty", true}, {"nodes", QJsonArray{folder, read, eachFile, name, write, receipt}},
+                {"edges", QJsonArray{edge("folder", "value", "read", "folder"), edge("read", "files", "each", "items"),
+                                     edge("each", "results", "write", "value"), edge("path", "value", "write", "path"),
+                                     edge("write", "receipt", "result", "value")}}});
+            QString w5Run;
+            if (!w5.isEmpty())
+                session.runLive(w5, QJsonObject{{"folder", "inbox"}}, {}, false,
+                                [&](const auto &run, const auto &) { w5Run = run["id"].toString(); });
+            const auto approve = [&](const QString &type) {
+                QJsonObject waiting;
+                const bool found = until([&] {
+                    if (sinceLoad.elapsed() > 400) {
+                        sinceLoad.restart();
+                        session.loadRun(w5Run);
+                    }
+                    for (const auto &value : session.run(w5Run)["decisions"].toArray())
+                        if (value.toObject()["status"] == "waiting" && value.toObject()["type"] == type)
+                            waiting = value.toObject();
+                    return !waiting.isEmpty();
+                }, 15000);
+                if (found) session.decide(w5Run, true, waiting);
+                return found;
+            };
+            const bool w5Approved = until([&] { return !w5Run.isEmpty(); }) && approve("Read files") && approve("Write a file");
+            QFile labels(workspace.filePath("labels.md"));
+            const bool w5Done = w5Approved && settled(w5Run) && session.run(w5Run)["status"] == "passed"
+                                && labels.open(QIODevice::ReadOnly);
+            const auto written = w5Done ? QString::fromUtf8(labels.readAll()) : QString();
+            if (!w5Done)
+                std::fprintf(stderr, "[blueprints-live] W5 run: %s\n",
+                             QJsonDocument(session.run(w5Run)).toJson(QJsonDocument::Compact).left(2500).constData());
+            check(written.contains("<one.md>") && written.contains("<two.md>"),
+                  "W5: For each labels every file in a folder and one approved write saves the report");
+        }
+    }
+
     const auto testModel = qEnvironmentVariable("MAGNITE_BLUEPRINTS_LIVE_MODEL");
     const auto adapterModel = qEnvironmentVariable("MAGNITE_BLUEPRINTS_ACCEPTANCE_MODEL");
     if (!adapterModel.isEmpty())

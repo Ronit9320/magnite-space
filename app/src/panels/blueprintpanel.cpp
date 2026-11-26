@@ -324,6 +324,56 @@ QWidget *approvalView(BlueprintPreview *preview, const QJsonObject &run, const Q
     return pane;
 }
 
+// One line of a Workflow step's trace: a name, a status pill, a duration and any error, indented by depth.
+void addTraceRow(QVBoxLayout *layout, const QString &name, const QString &status, qint64 duration,
+                 const QString &error, int depth) {
+    auto *row = new QHBoxLayout;
+    row->setContentsMargins(depth * 16, 2, 0, 2);
+    row->setSpacing(8);
+    row->addWidget(label(name, "blueprintCode"), 1);
+    row->addWidget(statusLabel(status));
+    row->addWidget(label(BlueprintPreview::duration(duration), "cardMeta"));
+    layout->addLayout(row);
+    if (!error.isEmpty()) {
+        auto *text = wrapped(error, "blueprintStepError");
+        text->setContentsMargins(depth * 16, 0, 0, 0);
+        layout->addWidget(text);
+    }
+}
+
+void addChildSteps(QVBoxLayout *layout, const QJsonArray &steps, int depth) {
+    for (const auto &value : steps) {
+        const auto step = value.toObject();
+        addTraceRow(layout, step["name"].toString(), step["status"].toString(), step["duration"].toInteger(-1),
+                    step["error"].toString(), depth);
+        addChildSteps(layout, step["children"].toArray(), depth + 1);
+    }
+}
+
+// For each items and child steps inside a Workflow step's card.
+void addWorkflowTrace(QVBoxLayout *details, const QJsonObject &step) {
+    const auto items = step["items"].toArray();
+    if (!items.isEmpty()) {
+        details->addWidget(label("Items", "blueprintCodeCaption"));
+        constexpr int shown = 200;
+        for (int i = 0; i < qMin(items.size(), qsizetype(shown)); ++i) {
+            const auto item = items.at(i).toObject();
+            addTraceRow(details, QString("Item %1").arg(item["index"].toInt() + 1), item["status"].toString(),
+                        item["status"] == "skipped" ? -1 : qRound64(item["duration_ms"].toDouble()),
+                        item["error"].toObject()["message"].toString(), 0);
+        }
+        if (items.size() > shown) details->addWidget(label(QString("and %1 more").arg(items.size() - shown), "cardMeta"));
+        details->addSpacing(6);
+    }
+    const auto children = step["children"].toArray();
+    if (!children.isEmpty()) {
+        details->addWidget(label(items.isEmpty() ? "Steps in the blueprint" : "Steps of the failed item",
+                                 "blueprintCodeCaption"));
+        addChildSteps(details, children, 0);
+        details->addSpacing(6);
+    }
+}
+
 QString inputHint(const QJsonObject &contracts, bool nodeOnly) {
     if (contracts.isEmpty()) return "This run needs no inputs.";
     if (contracts.size() == 1 && contracts.begin().value().toObject()["type"] == "string")
@@ -2120,6 +2170,14 @@ void BlueprintPanel::showCanvasRun(const QJsonObject &run) {
     const int cursor = run["cursor"].toInt(-1);
     if (cursor >= 0 && cursor < steps.size()) active = steps.at(cursor).toObject()["id"].toString();
     m_canvas->setRunStates(states, active);
+    QHash<QString, QPair<int, int>> progress;
+    for (const auto &value : steps) {
+        const auto step = value.toObject();
+        const auto counts = step["progress"].toObject();
+        if (step["status"] == "running" && counts.contains("total"))
+            progress.insert(step["id"].toString(), {counts["done"].toInt(), counts["total"].toInt()});
+    }
+    m_canvas->setRunProgress(progress);
     showCanvasApprovals(run);
     if (!running(run) && m_toastedRun != m_canvasRunId) {
         m_toastedRun = m_canvasRunId;
@@ -2440,6 +2498,10 @@ void BlueprintPanel::refreshRun() {
         button->setCheckable(true);
         button->setChecked(m_expanded.value(id));
         row->addWidget(button, 1);
+        const auto counts = step["progress"].toObject();
+        if (counts.contains("total"))
+            row->addWidget(label(QString("Item %1 of %2").arg(counts["done"].toInt()).arg(counts["total"].toInt()),
+                                 "cardMeta"));
         row->addWidget(label(BlueprintPreview::duration(step["duration"].toInteger(-1)), "blueprintCode"));
         auto *arrow = label(button->isChecked() ? "⌄" : "›", "cardMeta");
         row->addWidget(arrow);
@@ -2456,6 +2518,7 @@ void BlueprintPanel::refreshRun() {
             const auto item = value.toObject();
             if (item["stepId"] == step["id"]) details->addWidget(approvalView(m_preview, run, item));
         }
+        addWorkflowTrace(details, step);
         auto *io = new QHBoxLayout;
         auto *input = new QVBoxLayout;
         auto *output = new QVBoxLayout;
