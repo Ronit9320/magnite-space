@@ -148,5 +148,70 @@ class ChildResolutionTests(WorkflowTestCase):
 
 
 
+class RunBlueprintTests(WorkflowTestCase):
+    def test_run_workflow_returns_child_outputs_and_trace(self):
+        child = self.save(child_graph())
+        parent = self.save(parent_graph(run_node(child["id"], 1)))
+        run = self.finish(self.start(parent, {"request": "a"}))
+        self.assertEqual(run["status"], "passed", run.get("error"))
+        self.assertEqual(run["results"], {"result": "<a>"})
+        step = next(step for step in run["steps"] if step["node_id"] == "run")
+        self.assertEqual([(s["node_id"], s["status"]) for s in step["children"]],
+                         [("item", "passed"), ("fill", "passed"), ("label", "passed")])
+        self.assertEqual(step["children"][1]["outputs"], {"value": "<a>"})
+
+    def test_child_failure_reports_child_node(self):
+        graph = child_graph()
+        graph["nodes"].insert(1, node("check", "transform", "validate", inputs={"value": S}, outputs={"value": S},
+                                      parameters={"schema": {"type": "string", "minLength": 3}}))
+        graph["edges"] = [edge("item", "check"), edge("check", "fill", in_port="item"), edge("fill", "label")]
+        child = self.save(graph)
+        parent = self.save(parent_graph(run_node(child["id"], 1)))
+        run = self.finish(self.start(parent, {"request": "a"}))
+        self.assertEqual(run["status"], "failed")
+        self.assertEqual((run["error"]["code"], run["error"]["node_id"]), ("invalid_value", "run"))
+        self.assertTrue(run["error"]["path"].startswith("child:check"), run["error"])
+        step = next(step for step in run["steps"] if step["node_id"] == "run")
+        self.assertEqual([(s["node_id"], s["status"]) for s in step["children"]],
+                         [("item", "passed"), ("check", "failed")])
+
+    def test_nested_workflows_run_inline(self):
+        inner = self.save(child_graph())
+        middle = self.save(parent_graph(run_node(inner["id"], 1), name="Middle"))
+        outer = self.save(parent_graph(run_node(middle["id"], 1, inputs={"request": S}, outputs={"result": S}),
+                                       value_in="request", value_out="result", name="Outer"))
+        run = self.finish(self.start(outer, {"request": "b"}))
+        self.assertEqual((run["status"], run["results"]), ("passed", {"result": "<b>"}))
+        middle_steps = next(step for step in run["steps"] if step["node_id"] == "run")["children"]
+        self.assertEqual(next(s for s in middle_steps if s["node_id"] == "run")["children"][1]["outputs"],
+                         {"value": "<b>"})
+
+    def test_cancel_during_child_stops_run(self):
+        from backend.blueprints import graph as graph_module
+
+        graph = child_graph()
+        graph["nodes"].insert(2, node("again", "transform", "template", inputs={"item": S}, outputs={"value": S},
+                                      parameters={"template": "{item}!"}))
+        graph["edges"] = [edge("item", "fill", in_port="item"), edge("fill", "again", in_port="item"),
+                          edge("again", "label")]
+        child = self.save(graph)
+        parent = self.save(parent_graph(run_node(child["id"], 1)))
+        original = graph_module.render_template
+        started = __import__("threading").Event()
+
+        def slow(template, values):
+            started.set()
+            time.sleep(0.6)
+            return original(template, values)
+
+        with patch("backend.blueprints.execute.render_template", side_effect=slow):
+            response = self.start(parent, {"request": "a"})
+            self.assertTrue(started.wait(5))
+            self.client.post(f"/blueprints/runs/{response.json()['id']}/cancel")
+            run = self.finish(response)
+        self.assertEqual(run["status"], "cancelled")
+        self.assertNotEqual(next(step for step in run["steps"] if step["node_id"] == "result")["status"], "passed")
+
+
 if __name__ == "__main__":
     unittest.main()

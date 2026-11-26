@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-import json
 import logging
 from pathlib import Path
 from threading import Event, RLock
@@ -11,18 +10,14 @@ from uuid import uuid4
 
 from backend.blueprints.bindings import BindingResolver
 from backend.blueprints.children import child_graphs, resolve_children
-from backend.blueprints.files import format_content
-from backend.blueprints.graph import (
-    Graph, graph_for, node_test_graph, render_template, validate_ports, validate_request, validate_value,
+from backend.blueprints.execute import (  # noqa: F401  (compare is part of this module's interface)
+    ExecutionContext, _json, compare, execute_node, run_workflow,
 )
-from backend.blueprints.knowledge import filter_rows, search, sort_rows
-from backend.blueprints.order import order_clause, price_order
+from backend.blueprints.graph import Graph, graph_for, node_test_graph, validate_ports, validate_request
 from backend.blueprints.runtime import BlueprintSession, check_runtime
 from backend.blueprints.schemas import (
-    AdapterNode, Blueprint, DatasetNode, FilesNode, GenerationNode, InlineRows, Issue, KnowledgeNode,
-    NodeTestRequest,
-    Problems, Revision, RunRequest, RunSnapshot,
-    RunStatus, RunSummary, RunSurface, Step, StepStatus, ToolNode, ValueSchema, checked_json,
+    Blueprint, FilesNode, Issue, NodeTestRequest, Problems, Revision, RunRequest, RunSnapshot,
+    RunStatus, RunSummary, RunSurface, Step, StepStatus, ToolNode, WorkflowNode,
 )
 from backend.blueprints.store import BlueprintStore, now
 from backend.inference.engines.base import BaseEngine
@@ -34,7 +29,6 @@ from backend.tooling.approvals import ToolBroker
 
 logger = logging.getLogger(__name__)
 _MAX_ACTIVE = 8
-_MAX_TRACE_BYTES = 32 * 1024**2
 
 
 class RunnerUnavailable(RuntimeError):
@@ -50,103 +44,6 @@ class _Job:
     tool_engine: BaseEngine | None = None
     stop: Event = field(default_factory=Event)
     step_started: float | None = None
-
-
-def _json(value) -> str:
-    return json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
-
-
-def _transform(node, value):
-    match node.operation:
-        case "pass":
-            return value
-        case "parse-json":
-            try:
-                return checked_json(json.loads(value))
-            except (ValueError, RecursionError) as exc:
-                raise ValueError(f"Cannot parse JSON: {exc}") from exc
-        case "field":
-            name = node.parameters["field"]
-            if name not in value:
-                raise ValueError(f"Object has no field '{name}'")
-            return value[name]
-        case "first":
-            if not value:
-                raise ValueError("Cannot get the first item of an empty array")
-            return value[0]
-        case "count":
-            return len(value)
-        case "format":
-            return value if isinstance(value, str) else _json(value)
-    raise RuntimeError(f"Unsupported transform '{node.operation}'")
-
-
-def compare(operator: str, left, right) -> bool:
-    match operator:
-        case "equals" | "not-equals":
-            # JSON equality: true is not 1, and 1 equals 1.0.
-            same = type(left) is bool or type(right) is bool
-            equal = left == right and (not same or type(left) is type(right))
-            return equal if operator == "equals" else not equal
-        case "greater":
-            return left > right
-        case "greater-or-equal":
-            return left >= right
-        case "less":
-            return left < right
-        case "less-or-equal":
-            return left <= right
-        case "contains":
-            return right in left
-    raise RuntimeError(f"Unsupported comparison '{operator}'")
-
-
-def _execute(node, inputs, snapshot: RunSnapshot, stop: Event, session):
-    if node.kind == "input":
-        return {"value": snapshot.request.inputs[node.id]}
-    if isinstance(node, DatasetNode):
-        data = node.binding
-        rows = data.rows if isinstance(data, InlineRows) else snapshot.bindings.datasets[data.dataset_id].rows
-        return {"rows": rows}
-    if node.kind == "output":
-        return {"value": inputs["value"]}
-    if isinstance(node, AdapterNode):
-        return {"adapter": node.adapter_id}
-    if isinstance(node, KnowledgeNode):
-        try:
-            results, context = search(inputs["query"], node.top_k, node.min_score)
-        except (RuntimeError, ValueError) as exc:
-            raise Problems([Issue(code="knowledge_unavailable", node_id=node.id, message=str(exc))]) from exc
-        return {"results": results, "context": context}
-    if node.kind == "transform":
-        if node.operation == "constant":
-            return {"value": node.parameters["value"]}
-        if node.operation == "build-object":
-            return {"value": inputs}
-        if node.operation == "template":
-            return {"value": render_template(node.parameters["template"], inputs)}
-        if node.operation == "compare":
-            return {"value": compare(node.parameters["operator"], inputs["left"], inputs["right"])}
-        if node.operation == "choose":
-            return {"value": inputs["if_true"] if inputs["condition"] else inputs["if_false"]}
-        if node.operation == "filter":
-            rules = node.parameters
-            return {"rows": filter_rows(inputs["rows"], rules["field"], rules["operator"], rules["value"], node.id)}
-        if node.operation == "sort":
-            return {"rows": sort_rows(inputs["rows"], node.parameters["field"], node.parameters["descending"], node.id)}
-        if node.operation == "validate":
-            validate_value(inputs["value"], ValueSchema.model_validate(node.parameters["schema"]), node.id, "inputs.value")
-            return {"value": inputs["value"]}
-        if node.operation == "order-clause":
-            return {"value": order_clause(inputs["message"], inputs["index"])}
-        if node.operation == "order-price":
-            return {"value": price_order(inputs["clause"], inputs["fields"])}
-        return {"value": _transform(node, inputs["value"])}
-    if isinstance(node, GenerationNode) and session is not None:
-        return session.generate(node, inputs, snapshot.bindings, stop)
-    fixture = snapshot.request.fixtures[node.id]
-    stop.wait(fixture.delay_ms / 1000)
-    return fixture.outputs
 
 
 def _finished_step(step: Step, status: StepStatus, at, duration: float | None,
@@ -345,49 +242,6 @@ class BlueprintRunner:
                 with self._lock:
                     self._working = False
 
-    def _run_tool(self, node: ToolNode, value, job: _Job) -> dict:
-        directory = Path(job.snapshot.request.working_directory)
-
-        def approve(proposal):
-            return self.broker.perform(job.run.id, node.id, proposal, directory, job.stop)
-
-        if node.operation == "agent":
-            try:
-                return {"receipt": {"text": pi_bridge.run(value, job.tool_engine, approve, job.stop,
-                                                          working_directory=str(directory))}}
-            except (ValueError, OSError, RuntimeError) as exc:
-                raise Problems([Issue(code="pi_failed", node_id=node.id, message=str(exc))]) from exc
-        try:
-            result = approve(value)
-        except (ValueError, OSError, RuntimeError) as exc:
-            raise Problems([Issue(code="invalid_tool_action", node_id=node.id,
-                                  message="Invalid tool action or unavailable target")]) from exc
-        if result["status"] != "completed":
-            raise Problems([Issue(code="tool_" + result["status"], node_id=node.id,
-                                  message="Tool action ended with status " + result["status"])])
-        return {"receipt": {"decision": "approved", **result}}
-
-    def _run_files(self, node: FilesNode, inputs: dict, job: _Job) -> dict:
-        directory = Path(job.snapshot.request.working_directory)
-        if node.operation == "read-files":
-            proposal = {"action": "read-files", "target": inputs["folder"], "pattern": node.pattern,
-                        "limit": node.max_files}
-        else:
-            proposal = {"action": "write", "target": inputs["path"],
-                        "content": format_content(inputs["value"], node.format), "overwrite": node.overwrite}
-        try:
-            result = self.broker.perform(job.run.id, node.id, proposal, directory, job.stop)
-        except (ValueError, OSError, RuntimeError) as exc:
-            message = str(exc) if isinstance(exc, ValueError) and str(exc) else "The file or folder is unavailable"
-            raise Problems([Issue(code="invalid_file_action", node_id=node.id, message=message)]) from exc
-        if result["status"] != "completed":
-            raise Problems([Issue(code="tool_" + result["status"], node_id=node.id,
-                                  message="File action ended with status " + result["status"])])
-        if node.operation == "read-files":
-            return {"files": result.get("data", [])}
-        receipt = {key: value for key, value in result.items() if key != "data"}
-        return {"receipt": {"decision": "approved", "path": proposal["target"], **receipt}}
-
     def _run_graph(self, job: _Job, session: BlueprintSession | None) -> None:
         with self._lock:
             if not self._can_continue(job):
@@ -396,7 +250,12 @@ class BlueprintRunner:
             self.store.transition(running, [], run_event=True)
             job.run = running
         results = {}
-        trace_bytes = 0
+        directory = job.snapshot.request.working_directory
+        ctx = ExecutionContext(
+            request=job.snapshot.request, bindings=job.snapshot.bindings, children=job.snapshot.children,
+            session=session, stop=job.stop, tool_engine=job.tool_engine,
+            approve=lambda node_id, proposal: self.broker.perform(job.run.id, node_id, proposal,
+                                                                  Path(directory), job.stop))
         for index, node_id in enumerate(job.graph.order):
             node = job.graph.nodes[node_id]
             inputs = job.snapshot.test_inputs if job.run.test_node else {
@@ -412,21 +271,20 @@ class BlueprintRunner:
                 self._set_step(job, step)
             issue = None
             try:
-                trace_bytes = _trace_size(trace_bytes, inputs, node_id, "inputs")
+                ctx.count(inputs, node_id, "inputs")
                 display_inputs = inputs if node.kind != "input" else {"value": job.snapshot.request.inputs[node.id]}
                 step = step.model_copy(update={"inputs": display_inputs})
                 validate_ports(inputs, node.inputs, node_id, "inputs")
-                if isinstance(node, ToolNode) and job.run.mode == "local":
-                    outputs = self._run_tool(node, inputs["value"], job)
-                elif isinstance(node, FilesNode):
-                    outputs = self._run_files(node, inputs, job)
+                if isinstance(node, WorkflowNode):
+                    outputs, children = run_workflow(node, inputs, ctx)
+                    step = step.model_copy(update={"children": children})
                 else:
-                    outputs = _execute(node, inputs, job.snapshot, job.stop, session)
+                    outputs = execute_node(node, inputs, ctx)
                 if job.stop.is_set():
                     with self._lock:
                         self._can_continue(job)
                     return
-                trace_bytes = _trace_size(trace_bytes, outputs, node_id, "outputs")
+                ctx.count(outputs, node_id, "outputs")
                 step = step.model_copy(update={"outputs": outputs})
                 validate_ports(outputs, node.outputs, node_id, "outputs")
                 if isinstance(node, ToolNode) and node.operation == "approval" and job.run.mode == "fixture":
@@ -439,6 +297,8 @@ class BlueprintRunner:
                 results_json = _json(results) if last else None
             except Problems as exc:
                 issue = exc.issues[0]
+                if exc.steps:
+                    step = step.model_copy(update={"children": exc.steps})
             except ValueError as exc:
                 issue = Issue(code="operation_failed", node_id=node_id, message=str(exc))
 
@@ -455,14 +315,6 @@ class BlueprintRunner:
                     return
                 self._set_step(job, step)
                 job.step_started = None
-
-
-def _trace_size(used: int, values, node_id: str, path: str) -> int:
-    size = used + len(_json(values).encode("utf-8"))
-    if size > _MAX_TRACE_BYTES:
-        raise Problems([Issue(code="trace_limit", node_id=node_id, path=path,
-                              message="Run inputs and outputs exceed the 32 MiB trace limit")])
-    return size
 
 
 def _validate_receipt(node_id: str, receipt: dict) -> None:

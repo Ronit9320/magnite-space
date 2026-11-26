@@ -561,12 +561,12 @@ class BlueprintApiTests(unittest.TestCase):
             edge("request", "docs", in_port="query"), edge("docs", "result", "context")]))
         found = [{"document": "policy.md", "document_id": "d1", "chunk": 0, "text": "Refunds take 5 days.",
                   "score": 0.81}]
-        with patch("backend.blueprints.runner.search", return_value=(found, "[1] policy.md: Refunds take 5 days.")) as call:
+        with patch("backend.blueprints.execute.search", return_value=(found, "[1] policy.md: Refunds take 5 days.")) as call:
             result, _ = self.terminal(self.start(saved, {"inputs": {"request": "refund time"}}))
         self.assertEqual(call.call_args.args, ("refund time", 2, None))
         self.assertEqual(result["results"]["result"], "[1] policy.md: Refunds take 5 days.")
         self.assertEqual(result["steps"][1]["outputs"]["results"], found)
-        with patch("backend.blueprints.runner.search", side_effect=ValueError("No documents are indexed.")):
+        with patch("backend.blueprints.execute.search", side_effect=ValueError("No documents are indexed.")):
             result, _ = self.terminal(self.start(saved, {"inputs": {"request": "refund time"}}))
         self.assertEqual((result["error"]["node_id"], result["error"]["code"]), ("docs", "knowledge_unavailable"))
         bad = node("docs", "knowledge", "search", inputs={"query": STRING}, outputs={"results": results})

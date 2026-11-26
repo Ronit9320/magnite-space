@@ -1,0 +1,259 @@
+"""Run one Blueprint step, or a whole child workflow inline, for the runner's single worker."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field, replace
+import json
+from threading import Event
+from time import monotonic
+from typing import Callable
+
+from backend.blueprints.files import format_content
+from backend.blueprints.graph import graph_for, render_template, validate_ports, validate_value
+from backend.blueprints.knowledge import filter_rows, search, sort_rows
+from backend.blueprints.order import order_clause, price_order
+from backend.blueprints.schemas import (
+    AdapterNode, Bindings, ChildSnapshot, DatasetNode, FilesNode, GenerationNode, InlineRows, Issue,
+    KnowledgeNode, Problems, RunRequest, Step, ToolNode, ValueSchema, WorkflowNode, checked_json,
+)
+from backend.blueprints.store import now
+from backend.tooling import pi_bridge
+
+MAX_TRACE_BYTES = 32 * 1024**2
+
+
+@dataclass
+class ExecutionContext:
+    """What a step needs from its run: the request and bindings of the graph it belongs to, the shared
+    model session and stop event, and the approval broker (node id, proposal → receipt)."""
+    request: RunRequest
+    bindings: Bindings
+    children: dict[str, ChildSnapshot]
+    session: object | None
+    stop: Event
+    approve: Callable[[str, dict], dict]
+    progress: Callable[[int, int], None] = lambda done, total: None
+    tool_engine: object | None = None
+    # Bytes of inputs and outputs recorded so far, shared by a run and all its child workflows.
+    trace: list[int] = field(default_factory=lambda: [0])
+
+    def count(self, values, node_id: str, path: str) -> None:
+        self.trace[0] += len(_json(values).encode("utf-8"))
+        if self.trace[0] > MAX_TRACE_BYTES:
+            raise Problems([Issue(code="trace_limit", node_id=node_id, path=path,
+                                  message="Run inputs and outputs exceed the 32 MiB trace limit")])
+
+
+def _json(value) -> str:
+    return json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+
+
+def _transform(node, value):
+    match node.operation:
+        case "pass":
+            return value
+        case "parse-json":
+            try:
+                return checked_json(json.loads(value))
+            except (ValueError, RecursionError) as exc:
+                raise ValueError(f"Cannot parse JSON: {exc}") from exc
+        case "field":
+            name = node.parameters["field"]
+            if name not in value:
+                raise ValueError(f"Object has no field '{name}'")
+            return value[name]
+        case "first":
+            if not value:
+                raise ValueError("Cannot get the first item of an empty array")
+            return value[0]
+        case "count":
+            return len(value)
+        case "format":
+            return value if isinstance(value, str) else _json(value)
+    raise RuntimeError(f"Unsupported transform '{node.operation}'")
+
+
+def compare(operator: str, left, right) -> bool:
+    match operator:
+        case "equals" | "not-equals":
+            # JSON equality: true is not 1, and 1 equals 1.0.
+            same = type(left) is bool or type(right) is bool
+            equal = left == right and (not same or type(left) is type(right))
+            return equal if operator == "equals" else not equal
+        case "greater":
+            return left > right
+        case "greater-or-equal":
+            return left >= right
+        case "less":
+            return left < right
+        case "less-or-equal":
+            return left <= right
+        case "contains":
+            return right in left
+    raise RuntimeError(f"Unsupported comparison '{operator}'")
+
+
+def _execute(node, inputs, ctx: ExecutionContext):
+    if node.kind == "input":
+        return {"value": ctx.request.inputs[node.id]}
+    if isinstance(node, DatasetNode):
+        data = node.binding
+        rows = data.rows if isinstance(data, InlineRows) else ctx.bindings.datasets[data.dataset_id].rows
+        return {"rows": rows}
+    if node.kind == "output":
+        return {"value": inputs["value"]}
+    if isinstance(node, AdapterNode):
+        return {"adapter": node.adapter_id}
+    if isinstance(node, KnowledgeNode):
+        try:
+            results, context = search(inputs["query"], node.top_k, node.min_score)
+        except (RuntimeError, ValueError) as exc:
+            raise Problems([Issue(code="knowledge_unavailable", node_id=node.id, message=str(exc))]) from exc
+        return {"results": results, "context": context}
+    if node.kind == "transform":
+        if node.operation == "constant":
+            return {"value": node.parameters["value"]}
+        if node.operation == "build-object":
+            return {"value": inputs}
+        if node.operation == "template":
+            return {"value": render_template(node.parameters["template"], inputs)}
+        if node.operation == "compare":
+            return {"value": compare(node.parameters["operator"], inputs["left"], inputs["right"])}
+        if node.operation == "choose":
+            return {"value": inputs["if_true"] if inputs["condition"] else inputs["if_false"]}
+        if node.operation == "filter":
+            rules = node.parameters
+            return {"rows": filter_rows(inputs["rows"], rules["field"], rules["operator"], rules["value"], node.id)}
+        if node.operation == "sort":
+            return {"rows": sort_rows(inputs["rows"], node.parameters["field"], node.parameters["descending"], node.id)}
+        if node.operation == "validate":
+            validate_value(inputs["value"], ValueSchema.model_validate(node.parameters["schema"]), node.id, "inputs.value")
+            return {"value": inputs["value"]}
+        if node.operation == "order-clause":
+            return {"value": order_clause(inputs["message"], inputs["index"])}
+        if node.operation == "order-price":
+            return {"value": price_order(inputs["clause"], inputs["fields"])}
+        return {"value": _transform(node, inputs["value"])}
+    if isinstance(node, GenerationNode) and ctx.session is not None:
+        return ctx.session.generate(node, inputs, ctx.bindings, ctx.stop)
+    fixture = ctx.request.fixtures[node.id]
+    ctx.stop.wait(fixture.delay_ms / 1000)
+    return fixture.outputs
+
+
+
+def _run_tool(node: ToolNode, value, ctx: ExecutionContext) -> dict:
+    def approve(proposal):
+        return ctx.approve(node.id, proposal)
+
+    if node.operation == "agent":
+        try:
+            return {"receipt": {"text": pi_bridge.run(value, ctx.tool_engine, approve, ctx.stop,
+                                                      working_directory=ctx.request.working_directory)}}
+        except (ValueError, OSError, RuntimeError) as exc:
+            raise Problems([Issue(code="pi_failed", node_id=node.id, message=str(exc))]) from exc
+    try:
+        result = approve(value)
+    except (ValueError, OSError, RuntimeError) as exc:
+        raise Problems([Issue(code="invalid_tool_action", node_id=node.id,
+                              message="Invalid tool action or unavailable target")]) from exc
+    if result["status"] != "completed":
+        raise Problems([Issue(code="tool_" + result["status"], node_id=node.id,
+                              message="Tool action ended with status " + result["status"])])
+    return {"receipt": {"decision": "approved", **result}}
+
+
+def _run_files(node: FilesNode, inputs: dict, ctx: ExecutionContext) -> dict:
+    if node.operation == "read-files":
+        proposal = {"action": "read-files", "target": inputs["folder"], "pattern": node.pattern,
+                    "limit": node.max_files}
+    else:
+        proposal = {"action": "write", "target": inputs["path"],
+                    "content": format_content(inputs["value"], node.format), "overwrite": node.overwrite}
+    try:
+        result = ctx.approve(node.id, proposal)
+    except (ValueError, OSError, RuntimeError) as exc:
+        message = str(exc) if isinstance(exc, ValueError) and str(exc) else "The file or folder is unavailable"
+        raise Problems([Issue(code="invalid_file_action", node_id=node.id, message=message)]) from exc
+    if result["status"] != "completed":
+        raise Problems([Issue(code="tool_" + result["status"], node_id=node.id,
+                              message="File action ended with status " + result["status"])])
+    if node.operation == "read-files":
+        return {"files": result.get("data", [])}
+    receipt = {key: value for key, value in result.items() if key != "data"}
+    return {"receipt": {"decision": "approved", "path": proposal["target"], **receipt}}
+
+
+def execute_node(node, inputs: dict, ctx: ExecutionContext) -> dict:
+    """One step's outputs. Workflow steps go through run_workflow, which also returns their child trace."""
+    if isinstance(node, ToolNode) and ctx.request.mode == "local":
+        return _run_tool(node, inputs["value"], ctx)
+    if isinstance(node, FilesNode):
+        return _run_files(node, inputs, ctx)
+    if isinstance(node, WorkflowNode):
+        return run_workflow(node, inputs, ctx)[0]
+    return _execute(node, inputs, ctx)
+
+
+def run_workflow(node: WorkflowNode, inputs: dict, ctx: ExecutionContext) -> tuple[dict, list[Step]]:
+    """A Workflow step's outputs and its child steps."""
+    child = ctx.children[node.id]
+    outputs, steps = run_subgraph(child, inputs, ctx, owner=node.id)
+    return outputs, steps
+
+
+def _child_issue(issue: Issue, owner: str) -> Issue:
+    path = f"child:{issue.node_id}" + (f"/{issue.path}" if issue.path else "")
+    return issue.model_copy(update={"node_id": owner, "path": path})
+
+
+def run_subgraph(child: ChildSnapshot, inputs: dict, ctx: ExecutionContext, *, owner: str
+                 ) -> tuple[dict, list[Step]]:
+    """Run a child revision inline in this worker and model session.
+
+    Returns the Output values keyed by Output node id and the child's finished steps. A failure raises
+    Problems on `owner` (the Workflow node) with `path = child:<child node id>`; the child steps travel
+    in `Problems.steps`. Approvals the child asks for are shown on `owner`."""
+    graph = graph_for(child.blueprint)
+    request = RunRequest(mode="local", inputs={key: inputs[key] for key in inputs
+                                                if key in graph.nodes and graph.nodes[key].kind == "input"},
+                         working_directory=ctx.request.working_directory)
+    inner = replace(ctx, request=request, bindings=child.bindings, children=child.children,
+                    approve=lambda _node_id, proposal: ctx.approve(owner, proposal))
+    steps: list[Step] = []
+    outputs: dict[str, dict] = {}
+    for node_id in graph.order:
+        if ctx.stop.is_set():
+            return {}, steps
+        node = graph.nodes[node_id]
+        node_inputs = {port: outputs[source][source_port]
+                       for port, (source, source_port) in graph.sources[node_id].items() if port in node.inputs}
+        started, clock = now(), monotonic()
+        step = Step(node_id=node_id, status="running", started_at=started,
+                    inputs=node_inputs if node.kind != "input" else {"value": request.inputs.get(node_id)})
+        try:
+            inner.count(node_inputs, owner, "inputs")
+            validate_ports(node_inputs, node.inputs, node_id, "inputs")
+            if isinstance(node, WorkflowNode):
+                result, grandchildren = run_workflow(node, node_inputs, inner)
+                step = step.model_copy(update={"children": grandchildren})
+            else:
+                result = execute_node(node, node_inputs, inner)
+            if ctx.stop.is_set():
+                return {}, steps
+            inner.count(result, owner, "outputs")
+            step = step.model_copy(update={"outputs": result})
+            validate_ports(result, node.outputs, node_id, "outputs")
+        except (Problems, ValueError) as exc:
+            issue = exc.issues[0] if isinstance(exc, Problems) else Issue(
+                code="operation_failed", node_id=node_id, message=str(exc))
+            if isinstance(exc, Problems) and exc.steps:
+                step = step.model_copy(update={"children": exc.steps})
+            steps.append(step.model_copy(update={"status": "failed", "finished_at": now(),
+                                                  "duration_ms": (monotonic() - clock) * 1000, "error": issue}))
+            raise Problems([_child_issue(issue, owner)], steps=steps) from exc
+        steps.append(step.model_copy(update={"status": "passed", "finished_at": now(),
+                                              "duration_ms": (monotonic() - clock) * 1000}))
+        outputs[node_id] = result
+    return {node_id: outputs[node_id]["value"] for node_id in graph.order
+            if graph.nodes[node_id].kind == "output"}, steps

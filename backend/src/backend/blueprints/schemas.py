@@ -245,9 +245,11 @@ class Issue(BaseModel):
 
 
 class Problems(ValueError):
-    def __init__(self, issues: list[Issue]):
+    def __init__(self, issues: list[Issue], steps: list | None = None):
         super().__init__(issues[0].message)
         self.issues = issues
+        # The finished steps of a child workflow that failed, for the parent step's trace.
+        self.steps = steps or []
 
 
 class ValidationResult(BaseModel):
@@ -343,6 +345,8 @@ class StepSummary(BaseModel):
 class Step(StepSummary):
     inputs: dict[PortName, Value] = Field(default_factory=dict)
     outputs: dict[PortName, Value] = Field(default_factory=dict)
+    # A Workflow step's child steps, in order.
+    children: list[Step] | None = None
 
 
 class ChildSnapshot(BaseModel):

@@ -19,7 +19,7 @@ from backend.blueprints.runner import BlueprintRunner, RunnerUnavailable
 from backend.blueprints.runtime import check_adapter, gguf_info, read_checkpoint
 from backend.blueprints.schemas import (
     SQLITE_MAX_INTEGER, Blueprint, BlueprintSummary, GenerationNode, NodeId, NodeTestRequest, Problems, RegistryId, Revision, Run, RunRequest,
-    RunSummary, RunSurface, ToolNode, ValidationResult,
+    RunSummary, RunSurface, ValidationResult,
 )
 from backend.blueprints.store import BlueprintStore, RevisionConflict
 from backend.blueprints.training import NodeAdapterRequest, NodeTrainingRequest, start_node_training
