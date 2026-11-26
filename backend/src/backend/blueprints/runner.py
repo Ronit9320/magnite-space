@@ -10,6 +10,7 @@ from time import monotonic
 from uuid import uuid4
 
 from backend.blueprints.bindings import BindingResolver
+from backend.blueprints.children import child_graphs, resolve_children
 from backend.blueprints.files import format_content
 from backend.blueprints.graph import (
     Graph, graph_for, node_test_graph, render_template, validate_ports, validate_request, validate_value,
@@ -241,10 +242,14 @@ class BlueprintRunner:
     def _start(self, revision, request, graph, *, surface, test_inputs=None, tool_chat=False) -> RunSummary:
         bindings = self.resolver.resolve(graph)
         tool_engine, tool_model = None, None
+        children = {}
         if request.mode == "local":
+            children = resolve_children(graph, self.store, self.resolver, path=(revision.id,))
             check_runtime(graph, bindings)
+            for child_graph, child_bindings in child_graphs(children):
+                check_runtime(child_graph, child_bindings)
             tool_engine = self._tool_engine(graph)
-            if any(isinstance(n, (ToolNode, FilesNode)) for n in graph.nodes.values()):
+            if any(isinstance(n, (ToolNode, FilesNode)) for n in graph.nodes.values()) or children:
                 try:
                     path = request.working_directory
                     if path is None:
@@ -258,7 +263,7 @@ class BlueprintRunner:
                 if tool_engine is not None:
                     tool_model = {"engine": tool_engine.name, "model": tool_engine.model_ref}
         snapshot = RunSnapshot(blueprint=revision.blueprint, bindings=bindings, request=request,
-                               tool_model=tool_model, test_inputs=test_inputs)
+                               tool_model=tool_model, test_inputs=test_inputs, children=children)
         run = RunSummary(id=uuid4().hex, blueprint_id=revision.id, revision=revision.revision,
                          name=revision.blueprint.name, mode=request.mode, surface=surface, created_at=now(),
                          test_node=graph.order[0] if test_inputs is not None else None, tool_chat=tool_chat)

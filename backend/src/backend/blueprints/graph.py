@@ -9,7 +9,7 @@ from pydantic import ValidationError
 
 from backend.blueprints.schemas import (
     AdapterNode, AgentNode, Blueprint, BlueprintNode, DatasetNode, FilesNode, GenerationNode, InlineRows, Issue,
-    KnowledgeNode,
+    KnowledgeNode, WorkflowNode,
     Problems, RunRequest, ToolNode, TransformNode, ValueSchema,
 )
 
@@ -95,6 +95,19 @@ def _node_contract(node, issues):
                 issues.extend(exc.issues)
     elif isinstance(node, KnowledgeNode):
         _signature(issues, node, {"query": "string"}, {"results": "array", "context": "string"})
+    elif isinstance(node, WorkflowNode):
+        # The ports mirror the child revision; children.resolve_children checks them against it.
+        if node.operation == "for-each":
+            if node.outputs.keys() != {"results", "errors"} or any(
+                    port.type != "array" for port in node.outputs.values()):
+                issues.append(Issue(code="invalid_ports", node_id=node.id, path="outputs",
+                                    message="For each outputs 'results' and 'errors' arrays"))
+            if "items" not in node.inputs or node.inputs["items"].type != "array":
+                issues.append(Issue(code="invalid_ports", node_id=node.id, path="inputs.items",
+                                    message="For each needs an 'items' array input"))
+            if node.item_input is None:
+                issues.append(Issue(code="invalid_parameters", node_id=node.id, path="item_input",
+                                    message="Choose which child Input receives each item"))
     elif isinstance(node, FilesNode):
         if node.operation == "read-files":
             _signature(issues, node, {"folder": "string"}, {"files": "array"})
@@ -335,6 +348,9 @@ def validate_request(graph: Graph, request: RunRequest) -> None:
         issues.extend(Issue(code="local_only", node_id=node.id,
                             message="Files steps read and write real files, so they run only locally")
                       for node in graph.nodes.values() if isinstance(node, FilesNode))
+        issues.extend(Issue(code="local_only", node_id=node.id,
+                            message="Workflow steps run saved blueprints, so they run only locally")
+                      for node in graph.nodes.values() if isinstance(node, WorkflowNode))
     if issues:
         raise Problems(issues)
 

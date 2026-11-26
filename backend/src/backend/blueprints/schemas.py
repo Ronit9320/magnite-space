@@ -174,6 +174,17 @@ class FilesNode(Node):
     overwrite: bool = False
 
 
+class WorkflowNode(Node):
+    """Run a saved blueprint revision inline, once (run-blueprint) or once per item (for-each)."""
+    kind: Literal["workflow"]
+    operation: Literal["run-blueprint", "for-each"]
+    blueprint_id: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{1,64}$")]
+    revision: Annotated[int, Field(ge=1, le=SQLITE_MAX_INTEGER)]
+    item_input: NodeId | None = None
+    on_error: Literal["stop", "skip"] = "stop"
+    max_items: Annotated[int, Field(ge=1, le=1000)] = 200
+
+
 class AgentNode(Node):
     """Retired Pi Agent node. Graph validation rejects it with a repair message."""
     kind: Literal["agent"]
@@ -183,7 +194,7 @@ class AgentNode(Node):
 
 BlueprintNode = Annotated[
     InputNode | DatasetNode | TransformNode | ModelNode | ReasoningNode | OutputNode | ToolNode
-    | AdapterNode | KnowledgeNode | AgentNode | FilesNode,
+    | AdapterNode | KnowledgeNode | AgentNode | FilesNode | WorkflowNode,
     Field(discriminator="kind"),
 ]
 
@@ -334,12 +345,22 @@ class Step(StepSummary):
     outputs: dict[PortName, Value] = Field(default_factory=dict)
 
 
+class ChildSnapshot(BaseModel):
+    """A child revision a Workflow node runs, frozen with its bindings when the run is queued."""
+    blueprint_id: str
+    revision: int
+    blueprint: Blueprint
+    bindings: Bindings
+    children: dict[NodeId, ChildSnapshot] = Field(default_factory=dict)
+
+
 class RunSnapshot(BaseModel):
     blueprint: Blueprint
     bindings: Bindings
     request: RunRequest
     tool_model: dict[str, str] | None = None
     test_inputs: dict[PortName, Value] | None = None
+    children: dict[NodeId, ChildSnapshot] = Field(default_factory=dict)
 
 
 class Run(RunSummary):
