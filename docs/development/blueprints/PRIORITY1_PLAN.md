@@ -10,6 +10,8 @@
 
 **Spec:** `docs/development/blueprints/NODE_INVENTORY.md` (§4 Priority 1 and §5 Decisions). Executors read both.
 
+**Editor baseline:** the Blueprints editor redesign merged from `dev` (`0a4dbfd`). Its spec, `docs/superpowers/specs/2026-11-25-blueprints-editor-redesign-design.md`, governs every UI step here. Nodes are added instantly from the **node library dock** or the **quick-add menu** with `BlueprintPreview::makeNode` defaults, with no setup dialog. They are finished in the in-place **inspector** (`BlueprintNodeFields`, `BlueprintBindingFields`) and drawn by `NodeItem` on the graphics canvas. A node that still needs configuration shows the warning mark through `BlueprintScene::warningLines`.
+
 ## Global Constraints
 
 - All work on branch `feature/blueprint-workflow-nodes`. Never commit to `dev` or `master`.
@@ -18,6 +20,7 @@
 - Backend tests: `PYTHONPATH=backend/src:backend/tests .venv/bin/python -m unittest <module> -v`; the full suite is `PYTHONPATH=backend/src .venv/bin/python -m unittest discover -s backend/tests`.
 - Storage changes are additive only: new node kinds and optional fields in the JSON stored in `blueprints.db`. Do not bump `DATA_SCHEMA` (currently 2) or the SQLite `user_version` (currently 1).
 - Removed operations leave **Add node** only. Graphs that contain them must still load; the backend reports a `retired_node` issue where the inventory says so.
+- New operations must work through all three entry points: the library dock (grouped by `BlueprintStyle::nodeFamily`), quick-add search, and inspector editing. `legacyOnly` operations are hidden from the dock and quick-add automatically.
 - No hex colors in widget code or QSS; use `Theme` tokens. New icons are Lucide SVGs with `stroke="currentColor"`, listed in `app/resources.qrc` and `Theme::selfCheck()`.
 - Every external effect (reading or writing a file) requires a per-action approval through `ToolBroker.perform`, exactly like commands.
 - Limits: at most 64 nodes per graph (existing); workflow nesting depth at most 3; `for-each` at most 1,000 items (default 200); `read` at most 1,000 files (default 200); written content at most 16 MiB; existing run trace limit 32 MiB.
@@ -55,11 +58,15 @@ parsing moves to the Priority 3 data helpers. Everything else in Priority 1 and
 | `backend/src/backend/tooling/approvals.py` | New kinds; `data` in the receipt | 5 |
 | `backend/src/backend/models/resolution.py` | `gguf_file(path)` shared with the llama.cpp engine | 2 |
 | `backend/src/backend/routes/blueprints.py` | Checkpoint list and detail for GGUF | 2 |
-| `app/resources/blueprints/node-catalog.json`, `app/src/panels/blueprintpreview.cpp` | Catalog: removals, Workflow and Files cards | 1, 7, 11 |
+| `app/resources/blueprints/node-catalog.json`, `app/src/panels/blueprintpreview.cpp` | Catalog: removals, Workflow and Files operations | 1, 7, 11 |
+| `app/src/widgets/blueprintstyle.cpp` | `nodeFamily`, `familyLabel`, family list, `nodeIcon` for `files` and `workflow` | 7, 11 |
 | `app/src/panels/blueprintbackend.cpp` | Map new node fields to and from the API; child traces | 7, 11 |
-| `app/src/panels/blueprintnodedialog.cpp` | Blueprint picker and derived ports for Workflow; Files settings | 7, 11 |
-| `app/src/panels/blueprintpanel.cpp`, `app/src/widgets/blueprintcanvas.cpp` | Adapter name on Model nodes; approval labels; item progress and child steps in the trace | 1, 4, 7, 11 |
-| `app/src/testing/blueprint_tests.cpp` | Live checks for each task's UI | 1, 4, 7, 11, 12 |
+| `app/src/panels/blueprintnodefields.cpp` | Inspector fields: multi-setting operations, Files settings, Workflow blueprint picker and derived ports | 7, 11 |
+| `app/src/panels/blueprintbindingfields.cpp` | Checkpoint picker labels and the GGUF adapter state | 4 |
+| `app/src/widgets/blueprintitems.cpp` (`previewLine`), `blueprintscene.cpp` (`warningLines`) | Node face text (checkpoint · adapter, child name · Rev n); needs-input warnings | 1, 11 |
+| `app/src/panels/blueprintpanel.cpp` | `approvalView` labels; item progress and child steps in the run trace | 7, 11 |
+| `app/src/testing/blueprint_editor_tests.cpp` | Library dock, quick-add and inspector checks | 1, 7, 11 |
+| `app/src/testing/blueprint_tests.cpp` | Live backend checks for each task's UI | 4, 7, 11, 12 |
 | `backend/tests/test_blueprint_workflows.py`, `test_blueprint_files.py`, `test_blueprint_gguf.py` (new) | Backend tests per area | 2–10 |
 
 ---
@@ -69,9 +76,9 @@ parsing moves to the Priority 3 data helpers. Everything else in Priority 1 and
 **Files:**
 - Modify: `app/resources/blueprints/node-catalog.json` (`pass`, `format`)
 - Modify: `app/src/panels/blueprintpreview.cpp` (live types and catalog, ~lines 186–305)
-- Modify: `app/src/widgets/blueprintcanvas.cpp` (`drawNode` detail line)
+- Modify: `app/src/widgets/blueprintitems.cpp` (`previewLine`)
 - Modify: `backend/src/backend/blueprints/graph.py` (`graph_for`), `runner.py` (`start`), `routes/tooling.py`
-- Test: `backend/tests/test_blueprints.py`, `app/src/testing/blueprint_tests.cpp`
+- Test: `backend/tests/test_blueprints.py`, `app/src/testing/blueprint_editor_tests.cpp`
 
 **Interfaces:**
 - Produces: `graph_for(blueprint: Blueprint, *, allow_agent: bool = False) -> Graph`. A ToolNode with `operation == "agent"` adds `Issue(code="retired_node", node_id=..., message="The Blueprint agent step was removed. Use Tool mode in Conversation for agent tasks.")` unless `allow_agent`. `BlueprintRunner.start(..., tool_chat=True)` passes `allow_agent=True`.
@@ -80,8 +87,8 @@ parsing moves to the Priority 3 data helpers. Everything else in Priority 1 and
 - [ ] **Step 2: Run it.** `... -m unittest test_blueprints.BlueprintApiTests.test_agent_step_is_retired_outside_tool_chat -v` → FAIL (`valid` is true).
 - [ ] **Step 3: Implement `allow_agent`** in `graph_for`, and thread `tool_chat` through `BlueprintRunner.start` → `graph_for(..., allow_agent=tool_chat)`.
 - [ ] **Step 4: Run it, then `test_tool_approvals`.** Both PASS.
-- [ ] **Step 5: Editor removals.** Add `"legacyOnly": true` to `pass` and `format` in `node-catalog.json`. In `blueprintpreview.cpp`, delete the `adapter` node type, set `"legacyOnly", true` on the `lora` operation, and remove `adapterPort` from the `generate`/`reason` input ports (old nodes keep theirs). In `drawNode`, when a model/reasoning node has a non-empty `adapter`, draw the detail as `"<checkpoint name> · <adapter name>"`.
-- [ ] **Step 6: Update the live checks.** In `blueprint_tests.cpp`, change the Add node card assertion to 8 cards, with no `"Add Adapter"` and no `"Add Pi Agent"`. Add a check that the Transform operation list in Configure has no "Pass through" or "Format as text". Keep the existing linked-adapter acceptance test, which still opens an old graph with an Adapter node.
+- [ ] **Step 5: Editor removals.** Add `"legacyOnly": true` to `pass` and `format` in `node-catalog.json`. In `blueprintpreview.cpp`, set `"legacyOnly", true` on the `lora` operation, and remove `adapterPort` from the `generate`/`reason` input ports (old nodes keep theirs). In `previewLine`, when a node has both `model` and `adapter`, return `"<checkpoint label> · <adapter name>"`.
+- [ ] **Step 6: Update the editor checks.** In `blueprint_editor_tests.cpp`, assert that the library dock lists none of "Pass through", "Format as text", "Attach trained LoRA" or "Retired Pi Agent", and that quick-add searches for "pass", "format" and "lora" return no rows. Keep the existing check that an old graph with an Adapter node and a Pass through node opens and draws both. The live linked-adapter acceptance test in `blueprint_tests.cpp` stays.
 - [ ] **Step 7: Build and check.** Use the two capped build commands. `./build/magnite-app --theme-check` → `0 failure(s)`. `QT_QPA_PLATFORM=offscreen MAGNITE_BLUEPRINTS_DESIGN_CHECK=1 ./build/magnite-app --ui-check <dir>` → `PASS (0 failures)`.
 - [ ] **Step 8: Commit** `Retire Pass through, Format as text, the Adapter card and the agent step`.
 
@@ -136,15 +143,15 @@ parsing moves to the Priority 3 data helpers. Everything else in Priority 1 and
 ### Task 4: GGUF in the editor
 
 **Files:**
-- Modify: `app/src/panels/blueprintnodedialog.cpp` (`refreshBindings`), `blueprintpanel.cpp` (`editLiveBinding`), `blueprintbackend.cpp` (`refreshOptions`)
+- Modify: `app/src/panels/blueprintnodefields.cpp` (`refreshBindings`), `blueprintbindingfields.cpp` (checkpoint and adapter pickers), `blueprintbackend.cpp` (`refreshOptions`)
 - Test: `app/src/testing/blueprint_tests.cpp`
 
 **Interfaces:**
 - Consumes: checkpoint list `format`; checkpoint detail `format`, `adapters` (Task 2).
 
-- [ ] **Step 1: Picker labels.** In both checkpoint pickers, append ` · GGUF` to GGUF entries. Reasoning pickers keep disabling entries whose `thinking` is false.
-- [ ] **Step 2: Adapter state.** In `editLiveBinding`, when the detail `format` is `gguf`, disable the adapter combo with the note "GGUF models run without LoRA adapters. Use a Transformers checkpoint to attach one."
-- [ ] **Step 3: Live check.** If a GGUF model is registered, assert it appears in the Configure checkpoint picker with ` · GGUF`. Otherwise print a skip line.
+- [ ] **Step 1: Picker labels.** In both checkpoint pickers (node fields and binding fields), append ` · GGUF` to GGUF entries. Reasoning pickers keep disabling entries whose `thinking` is false.
+- [ ] **Step 2: Adapter state.** In `BlueprintBindingFields`, when the checkpoint detail `format` is `gguf`, disable the adapter combo with the note "GGUF models run without LoRA adapters. Use a Transformers checkpoint to attach one." Replace the note "Download a Transformers checkpoint…" with "Download a Transformers or GGUF checkpoint in the model library, then select it here."
+- [ ] **Step 3: Live check.** If a GGUF model is registered, assert that the inspector's checkpoint picker lists it with ` · GGUF`. Otherwise print a skip line.
 - [ ] **Step 4: Build (two capped commands); theme check; design check.** PASS.
 - [ ] **Step 5: Commit** `Show GGUF checkpoints in Blueprint model pickers`.
 
@@ -204,20 +211,21 @@ parsing moves to the Priority 3 data helpers. Everything else in Priority 1 and
 ### Task 7: Files in the editor
 
 **Files:**
-- Modify: `app/src/panels/blueprintpreview.cpp` (type `files` "Files" / "Read folders and write results."; operations `read`, `write`)
+- Modify: `app/src/panels/blueprintpreview.cpp` (type `files` "Files" / "Read folders and write results."; operations `read` "Read files", `write` "Write a file")
+- Modify: `app/src/widgets/blueprintstyle.cpp` (`nodeFamily("files")` → `"tools"`; `nodeIcon("files")` → `folder-open`)
 - Modify: `blueprintbackend.cpp` (`apiNode`/`editorNode` for `pattern`, `max_files`, `format`, `overwrite`; approval type labels)
-- Modify: `blueprintnodedialog.cpp`, `blueprintpanel.cpp` (`approvalView` fields), `blueprintcanvas.cpp` (`nodeIcon`)
+- Modify: `blueprintnodefields.cpp` (multi-setting operations), `blueprintpanel.cpp` (`approvalView` fields)
 - Add: `app/resources/icons/folder-open.svg` (Lucide), registered in `resources.qrc` and `Theme::selfCheck`
-- Test: `app/src/testing/blueprint_tests.cpp`
+- Test: `app/src/testing/blueprint_editor_tests.cpp`, `blueprint_tests.cpp`
 
 **Interfaces:**
 - Consumes: the `FilesNode` API fields (Task 6); approval display fields (Task 5).
-- Produces: the node dialog supports more than one setting per operation through `spec["settings"]`, an array of `{key, label, default, options?, placeholder?}`. `node[key]` holds each value. The single `setting` stays for existing operations.
+- Produces: `BlueprintNodeFields` supports more than one setting per operation through `spec["settings"]`, an array of `{key, label, default, options?, placeholder?}`. `node[key]` holds each value, `makeNode` fills the defaults, and each edit emits `edited()` like the existing single `setting`.
 
 - [ ] **Step 1: Catalog.** Read: settings `pattern` (default `*`, placeholder `*.md`) and `max_files` (default `200`). Write: `format` options Text / JSON / CSV / Markdown, and `overwrite` options No / Yes.
-- [ ] **Step 2: Multi-setting support** in `NodeDialog::loadOptions` / `commit` and in `BlueprintPreview::settingError`: `max_files` must be 1–1000.
+- [ ] **Step 2: Multi-setting support** in `BlueprintNodeFields::loadOptions`, `makeNode` and `BlueprintPreview::settingError`: `max_files` must be 1–1000.
 - [ ] **Step 3: Approval card.** `read-files` shows "Read files" with Folder, Pattern, and Files (count + sample). `write` shows "Write file" with Path, Size, Overwrite, and a collapsible Preview.
-- [ ] **Step 4: Live check** update the Add node assertion to 9 cards, including "Add Files". Then add `files node reads a folder and writes a report after approvals`. In the clean profile, make `tool-workspace/inbox` with two `.md` files and run Read → Write (`json`). Approve both through the visible cards and assert `report.json` contains both names. Add a dialog-tour capture for both Files operations.
+- [ ] **Step 4: Editor and live checks.** Editor: the library dock's Tools group lists "Read files" and "Write a file"; quick-add "read" finds Read files; a new Read files node shows its folder warning until connected. Live: `files node reads a folder and writes a report after approvals`. In the clean profile, make `tool-workspace/inbox` with two `.md` files and run Read → Write (`json`). Approve both through the visible cards and assert `report.json` contains both names. Capture the inspector for both Files operations.
 - [ ] **Step 5: Build (two capped commands); theme, design and live checks.** PASS.
 - [ ] **Step 6: Commit** `Add the Files card to the Blueprint editor`.
 
@@ -313,21 +321,23 @@ parsing moves to the Priority 3 data helpers. Everything else in Priority 1 and
 
 **Files:**
 - Modify: `app/src/panels/blueprintpreview.cpp` (type `workflow` "Workflow" / "Reuse a saved blueprint."; operations `run` "Run a blueprint", `for-each` "For each item")
-- Modify: `blueprintnodedialog.cpp` (blueprint picker → derived ports), `blueprintbackend.cpp` (`apiNode`/`editorNode`; `displayRun` maps `children`, `items`, `progress`)
-- Modify: `blueprintpanel.cpp` (`refreshRun` shows "Item 12 of 200", an expandable item list, and child steps nested under the parent step), `blueprintcanvas.cpp` (icon `layers`; detail "<child name> · Rev n")
-- Test: `app/src/testing/blueprint_tests.cpp`
+- Modify: `app/src/widgets/blueprintstyle.cpp` (new family `workflows`, labelled "Workflows", added to the family list after `knowledge`; `nodeIcon("workflow")` → `layers`)
+- Modify: `blueprintnodefields.cpp` (blueprint picker → derived ports), `blueprintbackend.cpp` (`apiNode`/`editorNode`; `displayRun` maps `children`, `items`, `progress`)
+- Modify: `blueprintitems.cpp` (`previewLine` → "<child name> · Rev n"), `blueprintscene.cpp` (`warningLines` adds "Choose a blueprint" when `blueprint_id` is empty)
+- Modify: `blueprintpanel.cpp` (`refreshRun` shows "Item 12 of 200", an expandable item list, and child steps nested under the parent step)
+- Test: `app/src/testing/blueprint_editor_tests.cpp`, `blueprint_tests.cpp`
 
 **Interfaces:**
 - Consumes: the `WorkflowNode` fields and `child_ports` rules (Task 8); `Step.children`, `Step.items`, `Step.progress` (Tasks 9–10).
 - Produces: `BlueprintPreview::childPorts(const QJsonObject &revision, const QString &operation, const QString &itemInput) -> QPair<QJsonArray, QJsonArray>`, mirroring the backend `child_ports` rules for the dialog.
 
-- [ ] **Step 1: Configure dialog.** For `run` and `for-each`, show a "Blueprint" combo of published revisions ("Name · Rev n"). On selection, fetch the revision with `getBlueprint(id, true, cb, revision)` and set the ports from `childPorts` as read-only rows. For-each adds "Item goes to" (a combo of the child's Input nodes), "If an item fails" (Stop / Skip and continue) and "Item limit".
+- [ ] **Step 1: Inspector fields.** For `run` and `for-each`, show a "Blueprint" combo of published revisions ("Name · Rev n"), excluding the blueprint being edited. On selection, fetch the revision with `getBlueprint(id, true, cb, revision)` and set the ports from `childPorts` as read-only rows, which redraws the node's pins and emits `edited()`. For-each adds "Item goes to" (a combo of the child's Input nodes), "If an item fails" (Stop / Skip and continue) and "Item limit".
 - [ ] **Step 2: Trace.** A running For each shows "Item <done> of <total>". Expanding the step lists the items with status and duration, and the failed item's child steps. A Run blueprint step lists its child steps, indented.
 - [ ] **Step 3: Live checks.**
-  - Update the Add node assertion to 10 cards, including "Add Workflow".
+  - Editor: the library dock shows a Workflows chip and group with both operations; a new Run a blueprint node shows "Choose a blueprint" until one is picked.
   - **W4:** a child "Label item" (Input → Template → Output) and a parent with a Dataset of 3 rows → For each → Output. Assert three results in order and the trace text "Item 3 of 3".
   - **W5:** a child "Summarize file" (Input object → Get field `text` → Template → Output) and a parent Input folder → Files read → For each → Files write (`markdown`). Approve both actions and assert the report file contains both file names.
-  - Add a dialog-tour capture of both Workflow operations.
+  - Capture the inspector for both Workflow operations.
 - [ ] **Step 4: Build (two capped commands); theme, design and live checks.** PASS.
 - [ ] **Step 5: Commit** `Add Workflow nodes and For each traces to the Blueprint editor`.
 
@@ -351,3 +361,4 @@ parsing moves to the Priority 3 data helpers. Everything else in Priority 1 and
 - Cross-track needs: Task 10's admission rule uses Task 6's `FilesNode`; Task 11's W5 check uses Task 7. So run 5 → 6 → 7 before 10.
 - Task 12 comes last.
 - Builds use the two capped commands, so tasks with a C++ step (1, 4, 7, 11) never build in parallel.
+- Editor checks run with `MAGNITE_BLUEPRINTS_DESIGN_CHECK=1 --ui-check <dir>`, which runs `runBlueprintChecks` and `runBlueprintEditorChecks`; both must print `PASS (0 failures)`.
