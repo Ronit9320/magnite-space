@@ -164,6 +164,16 @@ class KnowledgeNode(Node):
     min_score: Annotated[float, Field(ge=0, le=1)] | None = None
 
 
+class FilesNode(Node):
+    """Read a folder's files or write one file. Each read or write needs a person's approval."""
+    kind: Literal["files"]
+    operation: Literal["read-files", "write-file"]
+    pattern: Annotated[Text, Field(min_length=1, max_length=256)] = "*"
+    max_files: Annotated[int, Field(ge=1, le=1000)] = 200
+    format: Literal["text", "json", "csv", "markdown"] = "text"
+    overwrite: bool = False
+
+
 class AgentNode(Node):
     """Retired Pi Agent node. Graph validation rejects it with a repair message."""
     kind: Literal["agent"]
@@ -173,7 +183,7 @@ class AgentNode(Node):
 
 BlueprintNode = Annotated[
     InputNode | DatasetNode | TransformNode | ModelNode | ReasoningNode | OutputNode | ToolNode
-    | AdapterNode | KnowledgeNode | AgentNode,
+    | AdapterNode | KnowledgeNode | AgentNode | FilesNode,
     Field(discriminator="kind"),
 ]
 

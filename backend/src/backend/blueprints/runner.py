@@ -10,6 +10,7 @@ from time import monotonic
 from uuid import uuid4
 
 from backend.blueprints.bindings import BindingResolver
+from backend.blueprints.files import format_content
 from backend.blueprints.graph import (
     Graph, graph_for, node_test_graph, render_template, validate_ports, validate_request, validate_value,
 )
@@ -17,7 +18,8 @@ from backend.blueprints.knowledge import filter_rows, search, sort_rows
 from backend.blueprints.order import order_clause, price_order
 from backend.blueprints.runtime import BlueprintSession, check_runtime
 from backend.blueprints.schemas import (
-    AdapterNode, Blueprint, DatasetNode, GenerationNode, InlineRows, Issue, KnowledgeNode, NodeTestRequest,
+    AdapterNode, Blueprint, DatasetNode, FilesNode, GenerationNode, InlineRows, Issue, KnowledgeNode,
+    NodeTestRequest,
     Problems, Revision, RunRequest, RunSnapshot,
     RunStatus, RunSummary, RunSurface, Step, StepStatus, ToolNode, ValueSchema, checked_json,
 )
@@ -242,7 +244,7 @@ class BlueprintRunner:
         if request.mode == "local":
             check_runtime(graph, bindings)
             tool_engine = self._tool_engine(graph)
-            if any(isinstance(n, ToolNode) for n in graph.nodes.values()):
+            if any(isinstance(n, (ToolNode, FilesNode)) for n in graph.nodes.values()):
                 try:
                     path = request.working_directory
                     if path is None:
@@ -360,6 +362,27 @@ class BlueprintRunner:
                                   message="Tool action ended with status " + result["status"])])
         return {"receipt": {"decision": "approved", **result}}
 
+    def _run_files(self, node: FilesNode, inputs: dict, job: _Job) -> dict:
+        directory = Path(job.snapshot.request.working_directory)
+        if node.operation == "read-files":
+            proposal = {"action": "read-files", "target": inputs["folder"], "pattern": node.pattern,
+                        "limit": node.max_files}
+        else:
+            proposal = {"action": "write", "target": inputs["path"],
+                        "content": format_content(inputs["value"], node.format), "overwrite": node.overwrite}
+        try:
+            result = self.broker.perform(job.run.id, node.id, proposal, directory, job.stop)
+        except (ValueError, OSError, RuntimeError) as exc:
+            message = str(exc) if isinstance(exc, ValueError) and str(exc) else "The file or folder is unavailable"
+            raise Problems([Issue(code="invalid_file_action", node_id=node.id, message=message)]) from exc
+        if result["status"] != "completed":
+            raise Problems([Issue(code="tool_" + result["status"], node_id=node.id,
+                                  message="File action ended with status " + result["status"])])
+        if node.operation == "read-files":
+            return {"files": result.get("data", [])}
+        receipt = {key: value for key, value in result.items() if key != "data"}
+        return {"receipt": {"decision": "approved", "path": proposal["target"], **receipt}}
+
     def _run_graph(self, job: _Job, session: BlueprintSession | None) -> None:
         with self._lock:
             if not self._can_continue(job):
@@ -390,6 +413,8 @@ class BlueprintRunner:
                 validate_ports(inputs, node.inputs, node_id, "inputs")
                 if isinstance(node, ToolNode) and job.run.mode == "local":
                     outputs = self._run_tool(node, inputs["value"], job)
+                elif isinstance(node, FilesNode):
+                    outputs = self._run_files(node, inputs, job)
                 else:
                     outputs = _execute(node, inputs, job.snapshot, job.stop, session)
                 if job.stop.is_set():

@@ -8,7 +8,8 @@ import re
 from pydantic import ValidationError
 
 from backend.blueprints.schemas import (
-    AdapterNode, AgentNode, Blueprint, BlueprintNode, DatasetNode, GenerationNode, InlineRows, Issue, KnowledgeNode,
+    AdapterNode, AgentNode, Blueprint, BlueprintNode, DatasetNode, FilesNode, GenerationNode, InlineRows, Issue,
+    KnowledgeNode,
     Problems, RunRequest, ToolNode, TransformNode, ValueSchema,
 )
 
@@ -94,6 +95,11 @@ def _node_contract(node, issues):
                 issues.extend(exc.issues)
     elif isinstance(node, KnowledgeNode):
         _signature(issues, node, {"query": "string"}, {"results": "array", "context": "string"})
+    elif isinstance(node, FilesNode):
+        if node.operation == "read-files":
+            _signature(issues, node, {"folder": "string"}, {"files": "array"})
+        else:
+            _signature(issues, node, {"value": None, "path": "string"}, {"receipt": "object"})
     elif isinstance(node, AgentNode):
         # Kept parseable so older graphs open and can be repaired in the editor.
         issues.append(Issue(code="retired_node", node_id=node.id,
@@ -325,6 +331,10 @@ def validate_request(graph: Graph, request: RunRequest) -> None:
     else:
         fixture_nodes = set()
     issues.extend(check_keys(request.fixtures, fixture_nodes, "fixtures"))
+    if request.mode != "local":
+        issues.extend(Issue(code="local_only", node_id=node.id,
+                            message="Files steps read and write real files, so they run only locally")
+                      for node in graph.nodes.values() if isinstance(node, FilesNode))
     if issues:
         raise Problems(issues)
 

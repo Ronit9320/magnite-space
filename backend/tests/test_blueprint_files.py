@@ -105,6 +105,107 @@ class FileActionPrepareTests(unittest.TestCase):
         self.assertEqual(first, fingerprint("run", "node", "id", prepare(same_preview + "a")))
 
 
+S = {"type": "string"}
+A = {"type": "array"}
+O = {"type": "object"}
+
+
+def files_graph(fmt="json", pattern="*.md"):
+    return {"version": 1, "name": "Folder report", "nodes": [
+        {"id": "folder", "kind": "input", "operation": "input", "outputs": {"value": S}},
+        {"id": "read", "kind": "files", "operation": "read-files", "inputs": {"folder": S},
+         "outputs": {"files": A}, "pattern": pattern, "max_files": 10},
+        {"id": "name", "kind": "transform", "operation": "constant", "outputs": {"value": S},
+         "parameters": {"value": "report." + fmt}},
+        {"id": "write", "kind": "files", "operation": "write-file", "inputs": {"value": A, "path": S},
+         "outputs": {"receipt": O}, "format": fmt},
+        {"id": "result", "kind": "output", "operation": "output", "inputs": {"value": O}, "outputs": {"value": O}},
+    ], "edges": [
+        {"source": {"node": "folder", "port": "value"}, "target": {"node": "read", "port": "folder"}},
+        {"source": {"node": "read", "port": "files"}, "target": {"node": "write", "port": "value"}},
+        {"source": {"node": "name", "port": "value"}, "target": {"node": "write", "port": "path"}},
+        {"source": {"node": "write", "port": "receipt"}, "target": {"node": "result", "port": "value"}},
+    ]}
+
+
+class FilesNodeTests(_BrokerRuns):
+    def run_graph(self, graph, inputs, mode="local"):
+        saved = self.client.post("/blueprints", json=graph)
+        self.assertEqual(saved.status_code, 201, saved.text)
+        return self.client.post(f"/blueprints/{saved.json()['id']}/runs", json={
+            "mode": mode, "working_directory": str(self.home), "inputs": inputs})
+
+    def test_read_then_write_pipeline(self):
+        inbox = self.home / "inbox"
+        inbox.mkdir()
+        (inbox / "one.md").write_text("first")
+        (inbox / "two.md").write_text("second")
+        response = self.run_graph(files_graph(), {"folder": "inbox"})
+        self.assertEqual(response.status_code, 202, response.text)
+        path = f"/blueprints/runs/{response.json()['id']}"
+        read = self.pending(path)
+        self.assertEqual((read["kind"], read["node_id"]), ("read-files", "read"))
+        self.assertEqual(self.decide(path, read).status_code, 200)
+        write = self.wait_for(lambda: next((item for item in self.client.get(path + "/approvals").json()
+                                            if item["status"] == "pending" and item["kind"] == "write"), None))
+        self.assertEqual(self.decide(path, write).status_code, 200)
+        run = self.terminal(path)
+        self.assertEqual(run["status"], "passed", run.get("error"))
+        rows = json.loads((self.home / "report.json").read_text())
+        self.assertEqual([row["name"] for row in rows], ["one.md", "two.md"])
+        self.assertEqual(run["results"]["result"]["status"], "completed")
+
+    def test_files_nodes_run_only_locally(self):
+        response = self.run_graph(files_graph(), {"folder": "inbox"}, mode="fixture")
+        self.assertEqual(response.status_code, 422)
+        self.assertIn("local_only", response.text)
+
+    def test_files_node_contracts(self):
+        graph = files_graph()
+        graph["nodes"][1]["outputs"] = {"rows": A}
+        graph["edges"][1]["source"]["port"] = "rows"
+        issues = self.client.post("/blueprints/validate", json=graph).json()["issues"]
+        self.assertTrue(any(issue["code"] == "invalid_ports" and issue["node_id"] == "read" for issue in issues))
+        graph = files_graph()
+        graph["nodes"][1]["max_files"] = 1001
+        self.assertEqual(self.client.post("/blueprints/validate", json=graph).status_code, 422)
+
+    def test_too_many_files_fails_the_step_with_the_count(self):
+        for name in ("a.md", "b.md"):
+            (self.home / name).write_text(name)
+        graph = files_graph()
+        graph["nodes"][1]["max_files"] = 1
+        response = self.run_graph(graph, {"folder": "."})
+        run = self.terminal(f"/blueprints/runs/{response.json()['id']}")
+        self.assertEqual(run["status"], "failed")
+        self.assertIn("2 files match", run["error"]["message"])
+
+
+class FormatContentTests(unittest.TestCase):
+    def test_format_content_csv_union_header(self):
+        from backend.blueprints.files import format_content
+
+        self.assertEqual(format_content([{"a": 1}, {"b": 2, "a": 3}], "csv"), "a,b\r\n1,\r\n3,2\r\n")
+        self.assertEqual(format_content([{"a": {"x": 1}, "b": "q,\"r"}], "csv"), 'a,b\r\n"{""x"": 1}","q,""r"\r\n')
+        with self.assertRaisesRegex(ValueError, "array of objects"):
+            format_content(["a"], "csv")
+
+    def test_format_content_markdown_table(self):
+        from backend.blueprints.files import format_content
+
+        table = format_content([{"name": "a|b", "n": 1}, {"name": "c", "n": 2}], "markdown")
+        self.assertEqual(table.splitlines(), ["| name | n |", "| --- | --- |", "| a\\|b | 1 |", "| c | 2 |"])
+        self.assertEqual(format_content("# Title", "markdown"), "# Title")
+        self.assertEqual(format_content({"k": 1}, "markdown"), '```json\n{\n  "k": 1\n}\n```')
+
+    def test_format_content_text_and_json(self):
+        from backend.blueprints.files import format_content
+
+        self.assertEqual(format_content("plain", "text"), "plain")
+        self.assertEqual(format_content({"k": "é"}, "text"), '{"k": "é"}')
+        self.assertEqual(format_content([1], "json"), "[\n  1\n]")
+
+
 def _never():
     from threading import Event
 
