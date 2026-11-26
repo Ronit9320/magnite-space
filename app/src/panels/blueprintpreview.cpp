@@ -193,6 +193,8 @@ BlueprintPreview::BlueprintPreview(BackendClient *backend, QObject *parent, bool
                 {"detail", "Attach trained LoRA weights."}});
             types.append(QJsonObject{{"id", "knowledge"}, {"label", "Knowledge"},
                 {"detail", "Search your local documents."}});
+            types.append(QJsonObject{{"id", "files"}, {"label", "Files"},
+                {"detail", "Read folders and write results."}});
         }
         m_fixtures["nodeTypes"] = types;
         contracts["null"] = QJsonObject{{"label", "Null"}, {"schema", QJsonObject{{"type", "null"}}}};
@@ -298,6 +300,26 @@ BlueprintPreview::BlueprintPreview(BackendClient *backend, QObject *parent, bool
             {"setting", QJsonObject{{"label", "Number of passages"}, {"placeholder", "Blank uses the Knowledge panel setting"}}},
             {"in", QJsonArray{port("query", "Query", "text")}},
             {"out", QJsonArray{port("results", "Results", "array"), port("context", "Context", "text")}}});
+        // Files steps: several settings each (spec "settings"), every read or write approved by a person.
+        const auto option = [](const QString &value, const QString &title) { return QJsonArray{value, title}; };
+        catalog.append(QJsonObject{{"id", "read-files"}, {"kind", "files"}, {"label", "Read files"},
+            {"detail", "Read the text of every matching file in a folder, after one approval."},
+            {"settings", QJsonArray{
+                QJsonObject{{"key", "pattern"}, {"label", "Pattern"}, {"default", "*"}, {"placeholder", "*.md"}},
+                QJsonObject{{"key", "max_files"}, {"label", "File limit"}, {"default", "200"}, {"placeholder", "1 to 1000"}}}},
+            {"in", QJsonArray{port("folder", "Folder", "text")}},
+            {"out", QJsonArray{port("files", "Files", "array")}}});
+        auto writeValue = port("value", "Value", "text");
+        writeValue["chooseType"] = true;
+        catalog.append(QJsonObject{{"id", "write-file"}, {"kind", "files"}, {"label", "Write a file"},
+            {"detail", "Save a value as text, JSON, CSV or Markdown, after approving the exact path."},
+            {"settings", QJsonArray{
+                QJsonObject{{"key", "format"}, {"label", "Format"}, {"default", "text"}, {"options", QJsonArray{
+                    option("text", "Text"), option("json", "JSON"), option("csv", "CSV"), option("markdown", "Markdown")}}},
+                QJsonObject{{"key", "overwrite"}, {"label", "Overwrite"}, {"default", "no"}, {"options", QJsonArray{
+                    option("no", "No, keep an existing file"), option("yes", "Yes, replace it")}}}}},
+            {"in", QJsonArray{writeValue, port("path", "Path", "text")}},
+            {"out", QJsonArray{port("receipt", "Receipt", "receipt")}}});
         for (const auto &op : {QString("order-clause"), QString("order-price")})
             catalog.append(QJsonObject{{"id", op}, {"kind", "transform"}, {"label", op == "order-clause"
                 ? "Look up order clause" : "Validate and price order"}, {"legacyOnly", true}});
@@ -467,6 +489,14 @@ QString BlueprintPreview::settingError(const QJsonObject &node) const {
         if (!error.isEmpty()) return error;
     }
     if (code == "pi-reply" && value.size() > 16000) return "Use at most 16,000 characters for agent instructions.";
+    if (code == "read-files") {
+        bool number = false;
+        const int limit = node["max_files"].toString().trimmed().toInt(&number);
+        if (!number || limit < 1 || limit > 1000) return "Enter a file limit from 1 to 1000.";
+        const auto pattern = node["pattern"].toString().trimmed();
+        if (pattern.isEmpty()) return "Enter a file pattern such as * or *.md.";
+        if (pattern.size() > 256) return "Use at most 256 characters for the file pattern.";
+    }
     if (code == "template") {
         if (value.trimmed().isEmpty()) return "Enter the template text.";
         QSet<QString> keys;
@@ -555,12 +585,14 @@ QJsonObject BlueprintPreview::makeNode(const QString &operationKey, const QStrin
     const auto kind = spec["kind"].toString();
     const auto contracts = m_fixtures["contracts"].toObject();
     QJsonObject node{{"id", nodeId}, {"kind", kind}, {"operation", operationKey},
-        // Transform and Knowledge cards cover many operations, so name the node after what it does.
-        {"name", kind == "transform" || kind == "knowledge" ? spec["label"].toString() : nodeKindLabel(kind)},
+        // Transform, Knowledge and Files cards cover several operations, so name the node after what it does.
+        {"name", kind == "transform" || kind == "knowledge" || kind == "files" ? spec["label"].toString() : nodeKindLabel(kind)},
         {"x", x}, {"y", y}};
     if (!live() && kind == "model") node["model"] = "qwen";
     const auto setting = spec["setting"].toObject();
     if (!setting.isEmpty()) node["setting"] = setting["default"].toString();
+    for (const auto &value : spec["settings"].toArray())
+        node[value.toObject()["key"].toString()] = value.toObject()["default"].toString();
     for (const auto &side : {QString("in"), QString("out")}) {
         QJsonArray ports;
         for (const auto &value : spec[side].toArray()) {

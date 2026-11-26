@@ -6,6 +6,7 @@
 #include "panels/blueprintnodefields.h"
 #include "panels/blueprintpanel.h"
 #include "panels/blueprintpreview.h"
+#include "panels/blueprinttopbar.h"
 #include "panels/blueprintquickadd.h"
 #include "panels/chatpanel.h"
 #include "theme.h"
@@ -18,6 +19,7 @@
 #include <QDialog>
 #include <QDir>
 #include <QElapsedTimer>
+#include <QFile>
 #include <QEventLoop>
 #include <QLabel>
 #include <QLineEdit>
@@ -1041,6 +1043,112 @@ int runLiveBlueprintChecks(const QString &captures) {
             check(waitForState(session, approvedId, "passed") &&
                 session.run(approvedId)["decisions"].toArray().first().toObject()["status"] == "completed",
                 "Approve once completes the exact command through the broker");
+        }
+
+        // The same request started with Run on the canvas is approved on the canvas.
+        if (auto *build = visibleButton(panel, "Build")) build->click();
+        pump();
+        auto *bar = panel.findChild<BlueprintTopBar *>();
+        if (auto *run = bar ? visibleButton(*bar, "Run") : nullptr) run->click();
+        const auto canvasApproval = [&]() -> QWidget * {
+            for (auto *widget : panel.findChildren<QWidget *>("blueprintCanvasApproval"))
+                if (widget->isVisible()) return widget;
+            return nullptr;
+        };
+        if (check(until([&] {
+                auto *approval = canvasApproval();
+                return approval && visibleText(*approval, "Run command") && visibleButton(*approval, "Approve once");
+            }), "canvas run shows approvals on the canvas")) {
+            const auto canvasRun = session.runs(graphId).first().toObject()["id"].toString();
+            capture(panel, "live-canvas-approval-dark");
+            visibleButton(*canvasApproval(), "Approve once")->click();
+            check(waitForState(session, canvasRun, "passed") &&
+                      until([&] { return !canvasApproval() && visibleText(panel, "Completed"); }),
+                  "approving on the canvas completes the run and the toast reports it");
+        }
+    }
+
+    {
+        // Read files → Write a file in the clean profile, with both actions approved.
+        const QDir workspace(QDir(home.path()).filePath("tool-workspace"));
+        QDir().mkpath(workspace.filePath("inbox"));
+        for (const auto &[name, text] : {std::pair{"one.md", "first"}, std::pair{"two.md", "second"}}) {
+            QFile file(workspace.filePath(QString("inbox/") + name));
+            if (file.open(QIODevice::WriteOnly)) file.write(text);
+        }
+        const auto typed = [](QJsonObject node, const QString &side, const QString &id, const QString &type,
+                              const QJsonObject &schema) {
+            auto ports = node[side].toArray();
+            for (int i = 0; i < ports.size(); ++i) {
+                auto port = ports.at(i).toObject();
+                if (port["id"] != id) continue;
+                port["type"] = type;
+                port["schema"] = schema;
+                ports.replace(i, port);
+            }
+            node[side] = ports;
+            return node;
+        };
+        const QJsonObject text{{"type", "string"}}, array{{"type", "array"}}, object{{"type", "object"}};
+        auto name = session.makeNode("constant", "name", 220, 180);
+        name["setting"] = "\"report.json\"";
+        auto write = typed(session.makeNode("write-file", "write", 440, 0), "in", "value", "array", array);
+        write["format"] = "json";
+        QJsonObject files{{"id", BlueprintPreview::id()}, {"name", "Folder report check"}, {"revision", 0}, {"dirty", true},
+            {"nodes", QJsonArray{typed(session.makeNode("input", "folder", 0, 0), "out", "value", "text", text),
+                                 session.makeNode("read-files", "read", 220, 0), name, write,
+                                 typed(typed(session.makeNode("output", "result", 660, 0), "in", "value", "receipt", object),
+                                       "out", "value", "receipt", object)}},
+            {"edges", QJsonArray{edge("folder", "value", "read", "folder"), edge("read", "files", "write", "value"),
+                                 edge("name", "value", "write", "path"), edge("write", "receipt", "result", "value")}}};
+        QJsonObject published;
+        QString publishError;
+        bool publishDone = false;
+        session.publish(files, [&](const auto &result, const auto &error) {
+            published = result;
+            publishError = error;
+            publishDone = true;
+        });
+        if (check(until([&] { return publishDone; }, 15000) && !published.isEmpty(),
+                  qPrintable("the Files check blueprint publishes " + publishError))) {
+            QString filesRun;
+            session.runLive(published, QJsonObject{{"folder", "inbox"}}, {}, false,
+                            [&](const auto &run, const auto &) { filesRun = run["id"].toString(); });
+            // Nothing on screen watches this run, so reload it while waiting.
+            QElapsedTimer sinceLoad;
+            sinceLoad.start();
+            const auto reload = [&] {
+                if (sinceLoad.elapsed() < 400) return;
+                sinceLoad.restart();
+                session.loadRun(filesRun);
+            };
+            const auto approveNext = [&](const QString &type) {
+                QJsonObject waiting;
+                const bool found = until([&] {
+                    reload();
+                    for (const auto &value : session.run(filesRun)["decisions"].toArray())
+                        if (value.toObject()["status"] == "waiting" && value.toObject()["type"] == type)
+                            waiting = value.toObject();
+                    return !waiting.isEmpty();
+                }, 15000);
+                if (found) session.decide(filesRun, true, waiting);
+                return found;
+            };
+            const bool approved = until([&] { return !filesRun.isEmpty(); }) && approveNext("Read files")
+                                  && approveNext("Write a file");
+            QFile report(workspace.filePath("report.json"));
+            const bool written = approved && until([&] {
+                                     reload();
+                                     return session.run(filesRun)["status"] == "passed";
+                                 }, 20000)
+                                 && report.open(QIODevice::ReadOnly);
+            const auto rows = written ? QJsonDocument::fromJson(report.readAll()).array() : QJsonArray{};
+            const bool ok = rows.size() == 2 && rows.at(0).toObject()["name"] == "one.md"
+                            && rows.at(1).toObject()["name"] == "two.md";
+            if (!ok)
+                std::fprintf(stderr, "[blueprints-live] files run %s: approved=%d %s\n", qPrintable(filesRun), approved,
+                             QJsonDocument(session.run(filesRun)).toJson(QJsonDocument::Compact).left(3000).constData());
+            check(ok, "files node reads a folder and writes a report after approvals");
         }
     }
 

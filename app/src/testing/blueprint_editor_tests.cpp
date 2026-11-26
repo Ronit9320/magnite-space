@@ -1467,6 +1467,39 @@ void checkCanvasRun(BlueprintPreview &preview) {
         if (step.toObject()["status"] == "failed") failedNode = step.toObject()["id"].toString();
     check(failed && !failedNode.isEmpty() && statuses().value(failedNode) == "failed", "a failed step is marked on the canvas");
 
+    // A run that needs an approval asks for it on the canvas, not only in Test cases.
+    bool approvalChosen = false;
+    QTimer::singleShot(0, &panel, [&] {
+        auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+        if (!menu) return;
+        for (auto *action : menu->actions())
+            if (action->data() == "approval") {
+                approvalChosen = true;
+                menu->setActiveAction(action);
+                QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+                QCoreApplication::sendEvent(menu, &enter);
+                return;
+            }
+        menu->close();
+    });
+    if (auto *options = visibleNamed<QPushButton>(*bar, "Run options")) options->click();
+    pump(50);
+    if (auto *run = visibleButton(*bar, "Run")) run->click();
+    const auto approvals = [&]() -> FloatingPanel * {
+        for (auto *panelWidget : view->findChildren<FloatingPanel *>())
+            if (panelWidget->isVisible() && panelWidget->objectName() == "blueprintCanvasApproval") return panelWidget;
+        return nullptr;
+    };
+    const bool asked = approvalChosen && waitFor([&] { return approvals() && visibleButton(*approvals(), "Approve once"); });
+    check(asked && bar->view() == BlueprintTopBar::View::Build,
+          "a canvas run waiting for approval shows Approve once and Deny on the canvas");
+    if (asked) {
+        const auto approvalRun = latest();
+        visibleButton(*approvals(), "Approve once")->click();
+        check(waitForState(preview, approvalRun, "passed") && waitFor([&] { return !approvals(); }),
+              "approving on the canvas finishes the run and closes the approval panel");
+    }
+
     open("Other blueprint");
     check(view->graphScene()->node("in") && !anyStatus("passed") && !anyStatus("failed") && !anyStatus("running"),
           "run marks clear when another blueprint opens");
@@ -1485,7 +1518,7 @@ void checkDetails(BlueprintPreview &preview) {
     }
     // The live catalog on dev adds these; the fixture preview cannot build it without a backend.
     for (const auto &id : {"generate", "reason", "constant", "build-object", "template", "compare", "choose",
-                           "validate", "filter", "sort", "search"})
+                           "validate", "filter", "sort", "search", "read-files", "write-file"})
         if (docs[id].toObject()["about"].toString().isEmpty()) missing << id;
     check(missing.isEmpty(), "every library operation has an explanation");
     if (!missing.isEmpty()) fprintf(stderr, "[blueprint-editor] missing docs: %s\n", qPrintable(missing.join(", ")));
@@ -1797,6 +1830,80 @@ void checkReviewFixes(BlueprintPreview &preview) {
     preview.deleteBlueprint("refit-check");
 }
 
+// Files nodes: in the Tools group and quick-add, warn until their folder or path is wired,
+// accept a dropped wire on Value, and keep several settings on one node.
+void checkFilesNodes(const QString &captures) {
+    BackendClient offline;
+    BlueprintPreview live(offline, nullptr);
+    QStringList tools;
+    for (const auto &[group, entries] : BlueprintLibraryDock::groups(live, {}, {}))
+        for (const auto &entry : entries)
+            if (group == "tools") tools << entry.operation;
+    check(tools.contains("read-files") && tools.contains("write-file"), "the Tools group lists Read files and Write a file");
+    bool found = false;
+    for (const auto &[group, entries] : BlueprintLibraryDock::groups(live, "read", {}))
+        for (const auto &entry : entries) found |= entry.operation == "read-files";
+    check(found, "quick-add search for \"read\" finds Read files");
+    check(BlueprintStyle::nodeFamily("files") == "tools" && BlueprintStyle::nodeIcon("files") == "folder",
+          "Files nodes use the Tools family colour and a folder icon");
+
+    const auto read = live.makeNode("read-files", "read", 0, 0);
+    check(read["pattern"] == "*" && read["max_files"] == "200" && read["in"].toArray().first().toObject()["id"] == "folder",
+          "a new Read files node starts with pattern * and a 200-file limit");
+    const QJsonObject lone{{"id", "files"}, {"nodes", QJsonArray{read}}, {"edges", QJsonArray{}}};
+    check(live.issues(lone).join("\n").contains("needs a connection to Folder"),
+          "a new Read files node counts as an issue until its folder is connected");
+    auto bad = read;
+    bad["max_files"] = "5000";
+    check(!live.settingError(bad).isEmpty() && live.settingError(read).isEmpty(), "the file limit must be 1 to 1000");
+
+    const auto write = live.makeNode("write-file", "write", 200, 0);
+    const auto text = live.makeNode("constant", "text", -200, 0);
+    check(write["format"] == "text" && write["overwrite"] == "no" && write["in"].toArray().first().toObject()["id"] == "value",
+          "a new Write a file node writes text, never overwrites, and takes its value first");
+    const QJsonObject pair{{"id", "files"}, {"nodes", QJsonArray{text, write}}, {"edges", QJsonArray{}}};
+    check(live.dropError(pair, QJsonObject{{"from", "text"}, {"out", "value"}, {"to", "write"}, {"in", "value"}}).isEmpty(),
+          "a dropped text wire connects to Write a file's Value");
+    const auto docs = BlueprintDetails::docs();
+    check(!docs["read-files"].toObject()["ports"].toObject()["in.folder"].toString().isEmpty()
+              && !docs["write-file"].toObject()["ports"].toObject()["in.path"].toString().isEmpty(),
+          "the details window explains each Files port, since the inspector shows no port notes");
+
+    BlueprintNodeFields fields(live, "files", write);
+    auto *format = fields.findChild<QComboBox *>("Format");
+    auto *overwrite = fields.findChild<QComboBox *>("Overwrite");
+    check(format && overwrite, "Write a file shows Format and Overwrite settings");
+    if (format && overwrite) {
+        int edits = 0;
+        QObject::connect(&fields, &BlueprintNodeFields::edited, [&] { ++edits; });
+        format->setCurrentIndex(format->findData("csv"));
+        overwrite->setCurrentIndex(overwrite->findData("yes"));
+        const auto edited = fields.node();
+        check(edits == 2 && edited["format"] == "csv" && edited["overwrite"] == "yes",
+              "each Files setting edit is reported and kept on the node");
+    }
+    if (!captures.isEmpty()) {
+        QDir().mkpath(captures);
+        for (const bool dark : {true, false}) {
+            Theme::setDark(dark);
+            for (const auto &node : {read, write}) {
+                FloatingPanel host;
+                host.setFixedSize(BlueprintInspector::panelWidth + 2 * FloatingPanel::shadowMargin(), 1000);
+                auto *layout = new QVBoxLayout(&host);
+                auto *inspector = new BlueprintInspector(live);
+                layout->addWidget(inspector);
+                inspector->setNode(QJsonObject{{"id", "f"}, {"nodes", QJsonArray{node}}, {"edges", QJsonArray{}}},
+                                   node["id"].toString());
+                host.show();
+                pump(60);
+                host.grab().save(QDir(captures).filePath(QString("blueprints-%1-inspector-%2.png")
+                    .arg(node["operation"].toString(), dark ? "dark" : "light")));
+            }
+        }
+        Theme::setDark(true);
+    }
+}
+
 // Model, Reasoning and LoRA settings at both interface sizes, in fixture and live mode (the live
 // fields only appear with a backend, so a client that never connects stands in for one).
 void checkModelInspectorFit(BlueprintPreview &fixture, const QString &captures) {
@@ -1804,7 +1911,7 @@ void checkModelInspectorFit(BlueprintPreview &fixture, const QString &captures) 
     BlueprintPreview live(offline, nullptr);
     const int storedSize = QSettings().value("appearance/interfaceSize", 1).toInt();
     for (auto *preview : {&fixture, &live}) {
-        for (const QString operation : {"generate", "reason", "lora", "build-object"}) {
+        for (const QString operation : {"generate", "reason", "lora", "build-object", "read-files", "write-file"}) {
             auto node = preview->makeNode(operation, "m", 0, 0);
             const QJsonObject graph{{"id", "fit"}, {"nodes", QJsonArray{node}}, {"edges", QJsonArray{}}};
             for (const int size : {1, 2}) {
@@ -1856,6 +1963,7 @@ int runBlueprintEditorChecks(const QString &captures) {
     checkFieldWidgets(preview);
     checkInspector(preview);
     checkLibrary(preview);
+    checkFilesNodes(captures);
     checkQuickAdd(preview);
     checkCanvasRun(preview);
     checkDetails(preview);

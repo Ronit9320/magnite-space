@@ -130,5 +130,17 @@
     "example": {"inputLabel": "Query", "input": "refund policy", "outputLabel": "Context", "output": "Refunds are issued within 14 days…"},
     "tips": ["Connect Context to a Model prompt.", "Use Results when you need scores and sources."],
     "ports": {"in.query": "What to look for.", "out.results": "Passages with scores and sources.", "out.context": "The passages as one block of text."}
+  },
+  "read-files": {
+    "about": "Reads every file in a folder that matches a pattern and returns one row per file with its path, name and text. You approve the folder once before anything is read.",
+    "example": {"inputLabel": "Folder", "input": "inbox", "outputLabel": "Files", "output": "[{\"name\": \"order.md\", \"text\": \"Ship 3 boxes\"}]"},
+    "tips": ["The folder is relative to the run's working directory.", "PDF and HTML become text; binary files come back with empty text.", "Connect Files to For each item to handle them one by one."],
+    "ports": {"in.folder": "The folder to read, relative to the working directory or absolute.", "out.files": "One row per matching file: path, name and text."}
+  },
+  "write-file": {
+    "about": "Saves a value to one file as text, JSON, CSV or Markdown. You approve the exact path and see a preview before it is written.",
+    "example": {"inputLabel": "Value", "input": "[{\"name\": \"order.md\", \"queue\": \"billing\"}]", "outputLabel": "report.csv", "output": "name,queue\norder.md,billing"},
+    "tips": ["CSV needs an array of objects; the header lists every key.", "An existing file is replaced only when Overwrite is Yes.", "Build the path with Fill a text template to add a date or a name."],
+    "ports": {"in.value": "What to save. Its type follows the wire you connect.", "in.path": "The file to write, relative to the working directory or absolute. Its folder must exist.", "out.receipt": "The approval result and the number of bytes written."}
   }
 }

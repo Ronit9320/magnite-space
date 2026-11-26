@@ -140,6 +140,7 @@ void BlueprintNodeFields::loadOptions() {
     m_binding = nullptr;
     m_text = nullptr;
     m_choice = nullptr;
+    m_settings.clear();
     m_error->hide();
     if (m_fields) {
         m_options->removeWidget(m_fields);
@@ -191,6 +192,32 @@ void BlueprintNodeFields::loadOptions() {
             Surface::field(body, title, m_line);
             watchLine(m_line);
         }
+    }
+
+    for (const auto &value : spec["settings"].toArray()) {
+        const auto setting = value.toObject();
+        const auto key = setting["key"].toString();
+        const auto title = setting["label"].toString();
+        const auto initial = sameOperation ? m_original[key].toString(setting["default"].toString())
+                                           : setting["default"].toString();
+        QWidget *field;
+        if (setting["options"].isArray()) {
+            auto *combo = new ComboBox;
+            for (const auto &item : setting["options"].toArray())
+                combo->addItem(item.toArray().at(1).toString(), item.toArray().at(0).toString());
+            combo->setCurrentIndex(qMax(0, combo->findData(initial)));
+            connect(combo, &QComboBox::currentIndexChanged, this, &BlueprintNodeFields::edited);
+            field = combo;
+        } else {
+            auto *line = new QLineEdit(initial);
+            line->setPlaceholderText(setting["placeholder"].toString());
+            watchLine(line);
+            field = line;
+        }
+        field->setObjectName(title);
+        field->setAccessibleName(title);
+        Surface::field(body, title, field);
+        m_settings.append({key, field});
     }
 
     for (const auto &side : {QString("in"), QString("out")}) {
@@ -391,6 +418,10 @@ QJsonObject BlueprintNodeFields::build(QString *error, QWidget **focus) const {
     if (m_line) node["setting"] = m_line->text();
     if (m_text) node["setting"] = m_text->toPlainText();
     if (m_choice) node["setting"] = m_choice->currentData().toString();
+    for (const auto &[key, field] : m_settings) {
+        if (auto *combo = qobject_cast<QComboBox *>(field)) node[key] = combo->currentData().toString();
+        else if (auto *line = qobject_cast<QLineEdit *>(field)) node[key] = line->text().trimmed();
+    }
     if (m_binding) {
         const auto choice = m_binding->currentData().toString();
         if (code == "lora") node["adapter"] = choice;
@@ -469,7 +500,10 @@ QJsonObject BlueprintNodeFields::build(QString *error, QWidget **focus) const {
             return fail("Plain text requires one text output. Change the response format in Change binding for typed outputs.");
     }
     const auto settingError = m_preview.settingError(node);
-    if (!settingError.isEmpty()) return fail(settingError, m_line ? static_cast<QWidget *>(m_line) : m_text);
+    if (!settingError.isEmpty())
+        return fail(settingError, m_line ? static_cast<QWidget *>(m_line)
+                                  : m_text ? static_cast<QWidget *>(m_text)
+                                  : m_settings.isEmpty() ? nullptr : m_settings.first().second);
     if (error) error->clear();
     return node;
 }

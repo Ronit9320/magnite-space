@@ -77,6 +77,8 @@ private:
     QJsonObject m_resourcePort;
     QString m_resourceSide;
     QPlainTextEdit *m_text = nullptr;
+    // Operations with several settings (spec "settings"): node key → its field.
+    QList<QPair<QString, QWidget *>> m_settings;
     QList<PortEditor> m_ports;
     bool m_bindingShown = true;
 };
