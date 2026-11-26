@@ -22,7 +22,7 @@ editable draft that summarizes a request and returns a structured review record.
    **Connect** to select both ports. Expand a node in **Workflow nodes** to
    see incoming and outgoing links. Selecting a link in the tree reveals the
    node at its other end.
-2. For a Model or Reasoning node, choose a downloaded Transformers checkpoint
+2. For a Model or Reasoning node, choose a downloaded Transformers or GGUF checkpoint
    in **Configure**. Use **Change binding** for the system prompt, response
    format, and output token budget. A Reasoning node requires a checkpoint
    with explicit thinking support. To reuse trained weights, configure an
@@ -89,6 +89,37 @@ uses **Plain text** responses and holds the instructions in its system prompt.
 The Tool approval node handles explicit actions. Workflows run from
 **Test & run** or Blueprint mode in Conversation.
 
+## Batch work: files and reusable blueprints
+
+**Files** steps read and write real files, so they run only in local mode and
+each read or write asks for approval:
+
+- **Read files** takes a folder and returns one row per matching file with its
+  `path`, `name` and `text`. One approval covers the folder; the card shows
+  the pattern, the number of files and the first names. PDF and HTML files
+  become text; binary files come back with empty text and `skipped: "binary"`.
+  At most 1,000 files (default 200) and 16 MiB of text.
+- **Write a file** saves a value as text, JSON, CSV or Markdown to a path in an
+  existing folder. The approval card shows the exact path, size and a preview.
+  An existing file is replaced only when **Overwrite** is Yes. At most 16 MiB.
+
+**Workflow** steps reuse saved blueprints:
+
+- **Run a blueprint** runs a saved revision inline as one step. Its pins are
+  the child's Input and Output nodes. The step pins the revision you picked,
+  so publishing the child again does not change it.
+- **For each item** runs a saved revision once per item of a list, in order,
+  and returns `results` and `errors`. **If an item fails** stops the run, or
+  skips the item and records it in `errors`. At most 1,000 items (default
+  200). Its child cannot contain Files or Tool steps; read and write files
+  outside For each.
+
+Workflows nest at most three levels deep, and a blueprint cannot call itself.
+Runs with Tool, Files or Workflow steps start only from the desktop app.
+Approvals that a child asks for appear on the parent step, in Test cases, and
+on the canvas. While a For each step runs, the canvas shows `12 / 200` on the
+node and the run trace lists every item.
+
 ## Supported runtimes and checkpoints
 
 The results below refer to local inference in the desktop. A supported engine
@@ -100,13 +131,15 @@ format. Exact acceptance evidence and platform coverage are in the
 | --- | --- | --- | --- |
 | Torch/PEFT with SmolLM2-135M-Instruct | Local text | Model with a trained LoRA verified on Linux CPU. Its template lacks explicit thinking. | Eligible when loaded and Pi is available |
 | Torch/PEFT with Qwen3-0.6B | Local text | Reasoning with a typed JSON result verified on Linux CPU | Real ad hoc Pi reply verified on Linux CPU |
-| llama.cpp with GGUF | Local chat and Playground | Use a Transformers checkpoint for Model and Reasoning nodes | Eligible when loaded and Pi is available |
+| llama.cpp with GGUF | Local chat and Playground | Model and Reasoning nodes run GGUF files through llama.cpp with greedy decoding, up to an 8,192-token context. No LoRA adapters; Reasoning needs a chat template with a thinking mode | Eligible when loaded and Pi is available |
 | Local vLLM | Local text | Use Torch/PEFT for Model and Reasoning nodes | Eligible when loaded and Pi is available |
-| Ollama | Local text | Use a Transformers checkpoint for Model and Reasoning nodes | Use a supported loaded engine for Pi |
-| Package without optional ML dependencies | GGUF with llama.cpp | Input, Dataset, Transform, Output, and fixed approval steps are available. Use a package with ML support for Model, Reasoning, or adapter training. | Pi can use a supported loaded GGUF model |
+| Ollama | Local text | Use a Transformers or GGUF checkpoint for Model and Reasoning nodes | Use a supported loaded engine for Pi |
+| Package without optional ML dependencies | GGUF with llama.cpp | Model and Reasoning nodes run GGUF checkpoints. Use a package with ML support for Transformers checkpoints, adapters or training. | Pi can use a supported loaded GGUF model |
 
 Use a complete unquantized Safetensors checkpoint for a decoder-only
-Transformers model, including its local tokenizer files.
+Transformers model, including its local tokenizer files, or a GGUF file. When a
+registered model has both, the Transformers weights are used. A GGUF without a
+chat template runs Model steps with a plain prompt.
 Adapters need PEFT LoRA weights with the same base checkpoint, compatible
 tokenizer, and no shared bias. The readiness check estimates required memory
 from the checkpoint weights, device, and output budget. If the estimate exceeds

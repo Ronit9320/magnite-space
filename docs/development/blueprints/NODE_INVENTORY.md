@@ -113,6 +113,10 @@ nothing in the current set can do them.
 
 ### Priority 1: batch work (unblocks W4, W5, W8)
 
+**Built** on `feature/blueprint-workflow-nodes` (November 2026) as `PRIORITY1_PLAN.md`
+describes: Read files, Write a file, Run a blueprint, For each item, GGUF checkpoints
+in Model and Reasoning, and the removals in §5. W4 and W5 run in the live check.
+
 | Addition | Contract | Notes |
 | --- | --- | --- |
 | Run blueprint (sub-workflow) | Named inputs → the called Blueprint's outputs. Pins a saved revision. | Lets big pipelines be built from tested small ones. Also the basis for For each. |
