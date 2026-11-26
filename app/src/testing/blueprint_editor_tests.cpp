@@ -1163,6 +1163,36 @@ void checkLibrary(BlueprintPreview &preview) {
             ops[group] << entry.operation;
         }
     check(!all.isEmpty() && !legacy, "legacy operations never appear in the library");
+    {
+        // Retired in the node inventory decisions: hidden from the library and quick-add search,
+        // in fixture and live catalogs, while older graphs that use them still draw.
+        BackendClient offline;
+        BlueprintPreview live(offline, nullptr);
+        bool retiredListed = false, retiredFound = false;
+        for (auto *catalog : {&preview, &live}) {
+            for (const auto &[group, entries] : BlueprintLibraryDock::groups(*catalog, {}, {}))
+                for (const auto &entry : entries)
+                    retiredListed |= QStringList{"pass", "format", "lora", "pi-reply", "agent"}.contains(entry.operation);
+            for (const QString query : {"pass", "format", "lora", "Attach trained", "Retired Pi"})
+                for (const auto &[group, entries] : BlueprintLibraryDock::groups(*catalog, query, {}))
+                    for (const auto &entry : entries)
+                        retiredFound |= QStringList{"pass", "format", "lora", "pi-reply"}.contains(entry.operation);
+        }
+        check(!retiredListed, "Pass through, Format as text, the Adapter node and agent steps are not in the library");
+        check(!retiredFound, "quick-add search finds none of the retired operations");
+        QJsonArray modelIn;
+        for (const auto &value : live.fixtures()["operations"].toArray())
+            if (value.toObject()["id"] == "generate") modelIn = value.toObject()["in"].toArray();
+        check(!modelIn.isEmpty() && std::none_of(modelIn.cbegin(), modelIn.cend(), [](const auto &port) {
+                  return port.toObject()["type"] == "adapter-ref"; }),
+              "new Model nodes have no LoRA adapter pin; the adapter is chosen in the binding");
+        auto oldAdapter = live.makeNode("lora", "old-lora", 0, 0);
+        auto oldPass = live.makeNode("pass", "old-pass", 0, 140);
+        BlueprintScene scene(live);
+        scene.setGraph(QJsonObject{{"id", "old"}, {"nodes", QJsonArray{oldAdapter, oldPass}}, {"edges", QJsonArray{}}});
+        check(!oldAdapter.isEmpty() && !oldPass.isEmpty() && scene.node("old-lora") && scene.node("old-pass"),
+              "an older graph with an Adapter node and a Pass through node still draws both");
+    }
     check(ops["sources"].contains("input") && ops["sources"].contains("dataset-rows") && ops["transform"].contains("count"),
           "operations are grouped by family");
     const auto json = BlueprintLibraryDock::groups(preview, "parse text", {});
@@ -1454,7 +1484,7 @@ void checkDetails(BlueprintPreview &preview) {
         if (docs[id].toObject()["about"].toString().isEmpty()) missing << id;
     }
     // The live catalog on dev adds these; the fixture preview cannot build it without a backend.
-    for (const auto &id : {"generate", "reason", "lora", "constant", "build-object", "template", "compare", "choose",
+    for (const auto &id : {"generate", "reason", "constant", "build-object", "template", "compare", "choose",
                            "validate", "filter", "sort", "search"})
         if (docs[id].toObject()["about"].toString().isEmpty()) missing << id;
     check(missing.isEmpty(), "every library operation has an explanation");

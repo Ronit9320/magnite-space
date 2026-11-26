@@ -31,7 +31,10 @@ QString previewLine(const QJsonObject &node) {
     const auto text = node["template"].toString().simplified();
     if (!text.isEmpty()) return text;
     const auto model = node["model"].toString();
-    if (!model.isEmpty()) return BlueprintPreview::modelLabel(model);
+    if (!model.isEmpty()) {
+        const auto adapter = node["adapter"].toString();
+        return BlueprintPreview::modelLabel(model) + (adapter.isEmpty() ? QString() : " · " + adapter);
+    }
     const auto sample = node["sample"];
     if (sample.isString() && !sample.toString().isEmpty()) return sample.toString().simplified();
     for (const auto &value : node["in"].toArray()) {

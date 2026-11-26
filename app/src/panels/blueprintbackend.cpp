@@ -180,7 +180,6 @@ QJsonObject editorNode(const QJsonObject &node, const QJsonObject &layout, int i
         result["maxTokens"] = node["max_tokens"];
         result["response"] = node["response"];
         result["prompt"] = node["system_prompt"];
-        addAdapterInput(result);
     } else if (binding["source"] == "local") {
         result["dataset"] = binding["dataset_id"];
         result["setting"] = "[]";
@@ -222,6 +221,14 @@ QJsonObject editorGraph(const QJsonObject &revision, const QJsonObject &layout =
         const auto from = edge["source"].toObject();
         const auto to = edge["target"].toObject();
         edges.append(QJsonObject{{"from", from["node"]}, {"out", from["port"]}, {"to", to["node"]}, {"in", to["port"]}});
+        // Older graphs link an Adapter node to a model node's LoRA adapter pin; keep that pin.
+        if (to["port"] == "adapter")
+            for (int i = 0; i < nodes.size(); ++i)
+                if (nodes[i].toObject()["id"] == to["node"]) {
+                    auto target = nodes[i].toObject();
+                    addAdapterInput(target);
+                    nodes[i] = target;
+                }
     }
     return {{"id", revision["id"]}, {"revision", revision["revision"]}, {"name", doc["name"]},
         {"description", layout["description"].toString()}, {"nodes", nodes}, {"edges", edges}, {"dirty", false}};

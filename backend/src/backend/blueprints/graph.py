@@ -239,7 +239,8 @@ def node_test_graph(node: BlueprintNode) -> Graph:
     return Graph({node.id: node}, [node.id], {node.id: {}})
 
 
-def graph_for(blueprint: Blueprint) -> Graph:
+def graph_for(blueprint: Blueprint, *, allow_agent: bool = False) -> Graph:
+    """Check a blueprint and order its nodes. Only Tool mode's own graph may hold the agent step."""
     issues = []
     nodes = {}
     for node in blueprint.nodes:
@@ -247,6 +248,10 @@ def graph_for(blueprint: Blueprint) -> Graph:
             issues.append(Issue(code="duplicate_node", node_id=node.id, message="Node ID must be unique"))
         nodes[node.id] = node
         _node_contract(node, issues)
+        if isinstance(node, ToolNode) and node.operation == "agent" and not allow_agent:
+            issues.append(Issue(code="retired_node", node_id=node.id,
+                                message="The Blueprint agent step was removed. Use Tool mode in Conversation "
+                                        "for agent tasks."))
         if isinstance(node, DatasetNode) and isinstance(node.binding, InlineRows) and "rows" in node.outputs:
             try:
                 validate_value(node.binding.rows, node.outputs["rows"], node.id, "binding.rows")

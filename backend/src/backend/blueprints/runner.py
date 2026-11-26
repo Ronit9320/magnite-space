@@ -217,7 +217,7 @@ class BlueprintRunner:
 
     def start(self, revision: Revision, request: RunRequest, *, surface: RunSurface = "blueprints",
               tool_chat: bool = False) -> RunSummary:
-        graph = graph_for(revision.blueprint)
+        graph = graph_for(revision.blueprint, allow_agent=tool_chat)
         validate_request(graph, request)
         return self._start(revision, request, graph, surface=surface, tool_chat=tool_chat)
 

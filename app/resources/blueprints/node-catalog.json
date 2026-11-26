@@ -28,7 +28,7 @@
       "out": [{"id": "rows", "name": "Rows", "type": "array"}]
     },
     {
-      "id": "pass", "kind": "transform", "label": "Pass through",
+      "id": "pass", "kind": "transform", "label": "Pass through", "legacyOnly": true,
       "detail": "Forward the input value unchanged.",
       "sameType": true,
       "in": [{"id": "value", "name": "Value", "type": "text", "chooseType": true}],
@@ -60,7 +60,7 @@
       "out": [{"id": "value", "name": "Count", "type": "integer"}]
     },
     {
-      "id": "format", "kind": "transform", "label": "Format as text",
+      "id": "format", "kind": "transform", "label": "Format as text", "legacyOnly": true,
       "detail": "Convert a value to text. Structured values are formatted as JSON.",
       "in": [{"id": "value", "name": "Value", "type": "object", "chooseType": true}],
       "out": [{"id": "value", "name": "Text", "type": "text"}]

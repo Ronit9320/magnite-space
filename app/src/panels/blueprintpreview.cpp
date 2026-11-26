@@ -218,9 +218,9 @@ BlueprintPreview::BlueprintPreview(BackendClient *backend, QObject *parent, bool
         }
         const QJsonArray modelIn{QJsonObject{{"id", "value"}, {"name", "Input"}, {"type", "text"}, {"chooseType", true}}};
         const QJsonArray modelOut{QJsonObject{{"id", "value"}, {"name", "Result"}, {"type", "text"}, {"chooseType", true}}};
+        // Adapters are chosen in the binding; only older graphs keep a LoRA adapter pin.
         const QJsonObject adapterPort{{"id", "adapter"}, {"name", "LoRA adapter"}, {"type", "adapter-ref"}};
-        auto modelPorts = modelIn;
-        modelPorts.append(adapterPort);
+        const auto modelPorts = modelIn;
         catalog.append(QJsonObject{{"id", "generate"}, {"kind", "model"}, {"label", "Generate a response"},
             {"detail", "Send named inputs to a local Transformers checkpoint. Return typed JSON or a single plain-text result."},
             {"in", modelPorts}, {"out", modelOut}});
@@ -229,7 +229,7 @@ BlueprintPreview::BlueprintPreview(BackendClient *backend, QObject *parent, bool
             {"in", modelPorts}, {"out", modelOut}});
         catalog.append(QJsonObject{{"id", "lora"}, {"kind", "adapter"}, {"label", "Attach trained LoRA"},
             {"detail", "Select local adapter weights and connect them to the LoRA adapter port of a compatible checkpoint."},
-            {"out", QJsonArray{adapterPort}}});
+            {"legacyOnly", true}, {"out", QJsonArray{adapterPort}}});
         // Retired: kept so older graphs still draw and show the repair message.
         catalog.append(QJsonObject{{"id", "pi-reply"}, {"kind", "agent"}, {"label", "Retired Pi Agent"},
             {"detail", "This node was removed. Replace it with a Model node that has Plain text responses and put its instructions in the system prompt."},

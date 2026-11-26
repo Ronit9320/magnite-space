@@ -286,6 +286,11 @@ bool runModelBlueprintAcceptance(BlueprintPreview &session, BlueprintPanel &pane
     auto linkedNodes = linked["nodes"].toArray();
     auto linkedModel = linkedNodes.at(1).toObject();
     linkedModel.remove("adapter");
+    // An older graph: its Model node still has the LoRA adapter pin the Adapter node links to.
+    auto linkedIn = linkedModel["in"].toArray();
+    linkedIn.append(QJsonObject{{"id", "adapter"}, {"name", "LoRA adapter"}, {"type", "adapter-ref"},
+                                {"schema", QJsonObject{{"type", "string"}}}});
+    linkedModel["in"] = linkedIn;
     linkedNodes.replace(1, linkedModel);
     linkedNodes.append(session.makeNode("lora", "lora", 230, 180));
     auto linkedEdges = linked["edges"].toArray();
