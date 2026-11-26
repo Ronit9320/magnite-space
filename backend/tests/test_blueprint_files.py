@@ -155,6 +155,20 @@ class FilesNodeTests(_BrokerRuns):
         self.assertEqual([row["name"] for row in rows], ["one.md", "two.md"])
         self.assertEqual(run["results"]["result"]["status"], "completed")
 
+    def test_file_steps_require_an_authenticated_launch(self):
+        from fastapi.testclient import TestClient
+        from backend.local_access import LocalAccessMiddleware
+        from backend.server import app
+
+        saved = self.client.post("/blueprints", json=files_graph()).json()
+        client = TestClient(LocalAccessMiddleware(app, None), base_url="http://127.0.0.1")
+        self.addCleanup(client.close)
+        self.assertEqual(client.post(f"/blueprints/{saved['id']}/runs", json={
+            "mode": "local", "inputs": {"folder": "."}}).status_code, 403)
+        read = files_graph()["nodes"][1]
+        self.assertEqual(client.post(f"/blueprints/{saved['id']}/node-tests", json={
+            "name": "Read", "node": read, "inputs": {"folder": "."}}).status_code, 403)
+
     def test_files_nodes_run_only_locally(self):
         response = self.run_graph(files_graph(), {"folder": "inbox"}, mode="fixture")
         self.assertEqual(response.status_code, 422)

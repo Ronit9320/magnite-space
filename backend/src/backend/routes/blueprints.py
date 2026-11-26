@@ -99,6 +99,15 @@ def require_tool_auth(request: Request) -> None:
         raise HTTPException(403, detail="Tool runs require an authenticated Magnite backend launch")
 
 
+# Steps that can act outside the app: Tool and Files steps, and Workflow steps, whose saved
+# children may hold either.
+_EXTERNAL_KINDS = ("tool", "files", "workflow")
+
+
+def _acts_outside(node) -> bool:
+    return node.kind in _EXTERNAL_KINDS
+
+
 def _generation_node(revision: Revision, node_id: str) -> GenerationNode:
     for node in revision.blueprint.nodes:
         if node.id == node_id and isinstance(node, GenerationNode):
@@ -301,7 +310,7 @@ def export_blueprint(blueprint_id: str, revision: RevisionQuery = None):
 @router.post("/{blueprint_id}/runs", response_model=RunSummary, status_code=202)
 def start_run(blueprint_id: str, body: RunRequest, request: Request, surface: RunSurface = "blueprints"):
     revision = _revision(blueprint_id, body.revision)
-    if body.mode == "local" and any(isinstance(node, ToolNode) for node in revision.blueprint.nodes):
+    if body.mode == "local" and any(_acts_outside(node) for node in revision.blueprint.nodes):
         require_tool_auth(request)
     try:
         return blueprint_runner().start(revision, body, surface=surface)
@@ -313,7 +322,7 @@ def start_run(blueprint_id: str, body: RunRequest, request: Request, surface: Ru
 
 @router.post("/{blueprint_id}/node-tests", response_model=RunSummary, status_code=202)
 def test_blueprint_node(blueprint_id: NodeId, body: NodeTestRequest, request: Request):
-    if isinstance(body.node, ToolNode):
+    if _acts_outside(body.node):
         require_tool_auth(request)
     runner = blueprint_runner()
     saved = runner.store.revision(blueprint_id)
