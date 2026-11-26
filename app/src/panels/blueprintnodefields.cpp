@@ -6,6 +6,7 @@
 #include "widgets/surface.h"
 
 #include <QEvent>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
@@ -157,7 +158,7 @@ void BlueprintNodeFields::loadOptions() {
     if (m_bindingShown && m_preview.live() && (code == "generate" || code == "reason" || code == "lora")) {
         m_binding = new ComboBox;
         m_binding->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-        m_binding->setMinimumContentsLength(20);
+        m_binding->setMinimumContentsLength(12);
         const bool adapter = code == "lora";
         const QString key = adapter ? "adapter" : "model";
         refreshBindings(m_original["kind"] == spec["kind"] ? m_original[key].toString() : QString{});
@@ -208,8 +209,20 @@ void BlueprintNodeFields::loadOptions() {
         if (ports.isEmpty()) continue;
         const QString direction = side == "in" ? "Input" : "Output";
         const bool editable = editableKeys(code, side);
-        body->addWidget(caption(direction + " ports", "headingLabel"));
-        if (editable) body->addWidget(caption("Key, display label, and data type."));
+        const bool dataPorts = std::any_of(ports.begin(), ports.end(), [](const QJsonValue &value) {
+            return value.toObject()["type"] != "adapter-ref";
+        });
+        if (!dataPorts && !m_helpShown) {
+            // Only the LoRA connection: nothing to edit here, the Inputs and Outputs rows show it.
+            for (const auto &value : ports) {
+                m_resourcePort = sameOperation ? findPort(m_original[side].toArray(), value.toObject()["id"].toString()) : QJsonObject{};
+                if (m_resourcePort.isEmpty()) m_resourcePort = value.toObject();
+                m_resourceSide = side;
+            }
+            continue;
+        }
+        body->addWidget(caption(direction + " ports", m_helpShown ? "headingLabel" : "cardMeta"));
+        if (editable && m_helpShown) body->addWidget(caption("Key, display label, and data type."));
         auto *rows = new QVBoxLayout;
         body->addLayout(rows);
         for (const auto &value : ports) {
@@ -217,9 +230,9 @@ void BlueprintNodeFields::loadOptions() {
             auto port = sameOperation ? findPort(m_original[side].toArray(), definition["id"].toString()) : QJsonObject{};
             if (port.isEmpty()) port = definition;
             if (port["type"] == "adapter-ref") {
-                auto *note = caption(side == "in" ? "Optional connection from an Adapter node."
-                                                   : "Connect this LoRA output to a Model or Reasoning node.");
-                rows->addWidget(note);
+                if (m_helpShown)
+                    rows->addWidget(caption(side == "in" ? "Optional connection from an Adapter node."
+                                                         : "Connect this LoRA output to a Model or Reasoning node."));
                 m_resourcePort = port;
                 m_resourceSide = side;
                 continue;
@@ -296,9 +309,15 @@ void BlueprintNodeFields::refreshBindings(const QString &selection) {
 
 void BlueprintNodeFields::appendPort(QVBoxLayout *rows, const QString &side, const QJsonObject &port, bool chooseType,
                                      bool editable) {
+    // An editable port takes two lines (key and label, then type and remove), so each box keeps
+    // room for its text; a fixed port is one line of label and type.
     auto *row = new QWidget;
-    auto *layout = new QHBoxLayout(row);
-    layout->setContentsMargins(0, 0, 0, 0);
+    auto *layout = new QGridLayout(row);
+    layout->setContentsMargins(0, 0, 0, editable ? 4 : 0);
+    layout->setHorizontalSpacing(6);
+    layout->setVerticalSpacing(6);
+    layout->setColumnStretch(0, 1);
+    layout->setColumnStretch(1, 1);
     rows->addWidget(row);
     const QString direction = side == "in" ? "Input" : "Output";
     QLineEdit *key = nullptr;
@@ -307,14 +326,16 @@ void BlueprintNodeFields::appendPort(QVBoxLayout *rows, const QString &side, con
         key->setMaxLength(64);
         key->setAccessibleName(direction + " port key");
         key->setToolTip("Key used in JSON and connections");
-        layout->addWidget(key, 1);
+        key->setPlaceholderText("Key");
+        layout->addWidget(key, 0, 0);
         watchLine(key);
     }
     auto *name = new QLineEdit(port["name"].toString());
     name->setMaxLength(60);
-    name->setPlaceholderText(port["name"].toString());
+    name->setPlaceholderText(m_preview.portLabel(port));
     name->setAccessibleName(direction + " port name");
-    layout->addWidget(name, 1);
+    name->setToolTip("Label shown on the node");
+    layout->addWidget(name, 0, editable ? 1 : 0);
     watchLine(name);
     auto *type = new ComboBox;
     type->setAccessibleName(direction + " port type");
@@ -333,12 +354,14 @@ void BlueprintNodeFields::appendPort(QVBoxLayout *rows, const QString &side, con
         type->addItem(contracts.value(selected).toObject()["label"].toString(), selected);
     type->setCurrentIndex(type->findData(selected));
     type->setEnabled(chooseType);
-    layout->addWidget(type);
+    if (editable) layout->addWidget(type, 1, 0);
+    else layout->addWidget(type, 0, 1);
     connect(type, &QComboBox::currentIndexChanged, this, &BlueprintNodeFields::edited);
     if (editable) {
-        auto *remove = new Button("−");
+        auto *remove = new Button("Remove");
+        remove->setFlat(true);
         remove->setAccessibleName("Remove " + direction.toLower() + " port");
-        layout->addWidget(remove);
+        layout->addWidget(remove, 1, 1, Qt::AlignLeft);
         connect(remove, &Button::clicked, row, [this, row] {
             m_ports.removeIf([row](const auto &editor) { return editor.row == row; });
             row->hide();
@@ -451,6 +474,13 @@ QJsonObject BlueprintNodeFields::build(QString *error, QWidget **focus) const {
 }
 
 QWidget *BlueprintNodeFields::firstField() const { return m_operation; }
+
+void BlueprintNodeFields::setHelpShown(bool shown) {
+    if (m_helpShown == shown) return;
+    m_helpShown = shown;
+    m_detail->setVisible(shown);
+    loadOptions();
+}
 
 void BlueprintNodeFields::setBindingShown(bool shown) {
     if (m_bindingShown == shown) return;
