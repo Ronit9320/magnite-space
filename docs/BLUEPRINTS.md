@@ -98,7 +98,7 @@ each read or write asks for approval:
   `path`, `name` and `text`. One approval covers the folder; the card shows
   the pattern, the number of files and the first names. PDF and HTML files
   become text; binary files come back with empty text and `skipped: "binary"`.
-  At most 1,000 files (default 200) and 16 MiB of text.
+  At most 1,000 files (default 200) and 8 MiB of text, so the rows fit the run trace when the next step records them again.
 - **Write a file** saves a value as text, JSON, CSV or Markdown to a path in an
   existing folder. The approval card shows the exact path, size and a preview.
   An existing file is replaced only when **Overwrite** is Yes. At most 16 MiB.
@@ -118,7 +118,7 @@ Workflows nest at most three levels deep, and a blueprint cannot call itself.
 Runs with Tool, Files or Workflow steps start only from the desktop app.
 Approvals that a child asks for appear on the parent step, in Test cases, and
 on the canvas. While a For each step runs, the canvas shows `12 / 200` on the
-node and the run trace lists every item.
+node, and the run trace lists the items (the first 200, then a count of the rest).
 
 ## Supported runtimes and checkpoints
 

@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from backend.tooling import actions
 from backend.tooling.approvals import fingerprint
@@ -89,6 +91,60 @@ class FileActionPrepareTests(unittest.TestCase):
         self.assertEqual(actions.execute(prepared, _never()).outcome, "completed")
         self.assertEqual((self.folder / "report.md").read_text(), "new")
 
+    def test_read_files_skips_links_that_leave_the_folder(self):
+        inbox, outside = self.folder / "inbox", self.folder / "outside"
+        inbox.mkdir()
+        outside.mkdir()
+        (outside / "secret.txt").write_text("secret")
+        (inbox / "note.txt").write_text("note")
+        (inbox / "link.txt").symlink_to(outside / "secret.txt")
+        (inbox / "sub").symlink_to(outside, target_is_directory=True)
+        for pattern in ("*", "sub/*", "**/*.txt"):
+            prepared = actions.prepare({"action": "read-files", "target": "inbox", "pattern": pattern}, self.folder)
+            rows = actions.execute(prepared, _never()).data
+            self.assertNotIn("secret", json.dumps(rows), pattern)
+        for pattern in ("../outside/*", "/etc/*"):
+            with self.assertRaisesRegex(ValueError, "inside the folder"):
+                actions.prepare({"action": "read-files", "target": "inbox", "pattern": pattern}, self.folder)
+
+    def test_read_files_reads_the_file_it_pinned(self):
+        inbox = self.folder / "inbox"
+        inbox.mkdir()
+        (inbox / "a.txt").write_text("approved")
+        (inbox / "b.txt").write_text("other")
+        link = inbox / "pick.txt"
+        link.symlink_to(inbox / "a.txt")
+        prepared = actions.prepare({"action": "read-files", "target": "inbox", "pattern": "pick.txt"}, self.folder)
+        link.unlink()
+        link.symlink_to(inbox / "b.txt")  # Retargeted after approval: the pinned file is still a.txt.
+        rows = actions.execute(prepared, _never()).data
+        self.assertEqual([row["text"] for row in rows], ["approved"])
+
+    def test_unreadable_documents_become_rows(self):
+        (self.folder / "scan.pdf").write_bytes(b"%PDF-1.4 not really a pdf")
+        (self.folder / "ok.txt").write_text("fine")
+        prepared = actions.prepare({"action": "read-files", "target": ".", "pattern": "*"}, self.folder)
+        rows = {row["name"]: row for row in actions.execute(prepared, _never()).data}
+        self.assertEqual(rows["ok.txt"]["text"], "fine")
+        self.assertEqual((rows["scan.pdf"]["text"], rows["scan.pdf"]["skipped"]), ("", "unreadable"))
+        self.assertTrue(rows["scan.pdf"]["error"])
+
+    def test_huge_matches_stop_counting(self):
+        with patch.object(actions, "MATCH_SCAN_LIMIT", 5):
+            for index in range(8):
+                (self.folder / f"{index}.txt").write_text("x")
+            with self.assertRaisesRegex(ValueError, "More than 5 files match"):
+                actions.prepare({"action": "read-files", "target": ".", "limit": 1000}, self.folder)
+
+    def test_write_never_deletes_a_file_it_did_not_create(self):
+        stale = self.folder / f".report.md.{os.getpid()}.part"
+        stale.write_text("someone else's")
+        prepared = actions.prepare({"action": "write", "target": "report.md", "content": "new"}, self.folder)
+        self.assertEqual(actions.execute(prepared, _never()).outcome, "completed")
+        self.assertEqual((self.folder / "report.md").read_text(), "new")
+        self.assertEqual(stale.read_text(), "someone else's")
+        self.assertEqual(sorted(p.name for p in self.folder.iterdir()), sorted([stale.name, "report.md"]))
+
     def test_write_limits_content_to_16_mib(self):
         with self.assertRaisesRegex(ValueError, "16 MiB"):
             actions.prepare({"action": "write", "target": "big.txt", "content": "x" * (16 * 1024**2 + 1)},
@@ -168,6 +224,18 @@ class FilesNodeTests(_BrokerRuns):
         read = files_graph()["nodes"][1]
         self.assertEqual(client.post(f"/blueprints/{saved['id']}/node-tests", json={
             "name": "Read", "node": read, "inputs": {"folder": "."}}).status_code, 403)
+
+    def test_a_failed_read_says_why(self):
+        inbox = self.home / "inbox"
+        inbox.mkdir()
+        (inbox / "big.md").write_text("x" * 50)
+        with patch.object(actions, "READ_FILES_LIMIT", 10):
+            response = self.run_graph(files_graph(), {"folder": "inbox"})
+            path = f"/blueprints/runs/{response.json()['id']}"
+            self.assertEqual(self.decide(path, self.pending(path)).status_code, 200)
+            run = self.terminal(path)
+        self.assertEqual(run["status"], "failed")
+        self.assertIn("more than", run["error"]["message"])
 
     def test_files_nodes_run_only_locally(self):
         response = self.run_graph(files_graph(), {"folder": "inbox"}, mode="fixture")

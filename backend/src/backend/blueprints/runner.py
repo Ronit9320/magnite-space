@@ -293,7 +293,10 @@ class BlueprintRunner:
                 validate_ports(inputs, node.inputs, node_id, "inputs")
                 if isinstance(node, WorkflowNode) and node.operation == "for-each":
                     ctx.progress = self._progress(job, step)
-                    outputs, items, children = run_for_each(node, inputs, ctx)
+                    try:
+                        outputs, items, children = run_for_each(node, inputs, ctx)
+                    finally:
+                        ctx.progress = lambda done, total: None
                     step = job.steps[node_id].model_copy(update={"inputs": display_inputs, "items": items,
                                                                  "children": children or None})
                 elif isinstance(node, WorkflowNode):

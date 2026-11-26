@@ -99,7 +99,9 @@ class PreparedAction:
     directory: Path
     paths: tuple[PathIdentity, ...]
     pattern: str = ""
+    # Read files: each file's resolved path (what is read) and its name relative to the folder.
     files: tuple[Path, ...] = ()
+    names: tuple[str, ...] = ()
     content: str | None = None
     overwrite: bool = False
 
@@ -108,7 +110,7 @@ class PreparedAction:
             return {"action": self.action, "target": self.target}
         if self.action == "read-files":
             return {"action": "read-files", "target": self.target, "pattern": self.pattern,
-                    "files": len(self.files), "sample": [_name(self, f) for f in self.files[:5]]}
+                    "files": len(self.files), "sample": list(self.names[:5])}
         if self.action == "write":
             return {"action": "write", "target": self.target, "bytes": len(self.content.encode("utf-8")),
                     "preview": self.content[:400], "overwrite": self.overwrite}
@@ -130,8 +132,8 @@ def _resolve_path(value: str, directory: Path) -> Path:
     return (directory / Path(value).expanduser()).resolve(strict=True)
 
 
-def _name(action: PreparedAction, path: Path) -> str:
-    return path.relative_to(action.target).as_posix()
+# Stop scanning a folder once this many files match, so a broad pattern cannot stall the worker.
+MATCH_SCAN_LIMIT = 10_000
 
 
 def _prepare_read_files(action: ReadFilesAction, directory: Path) -> PreparedAction:
@@ -140,13 +142,25 @@ def _prepare_read_files(action: ReadFilesAction, directory: Path) -> PreparedAct
         raise ValueError("Read files requires a folder")
     if Path(action.pattern).is_absolute() or ".." in Path(action.pattern).parts:
         raise ValueError("The file pattern must stay inside the folder")
-    files = sorted((path for path in folder.glob(action.pattern) if path.is_file()),
-                   key=lambda path: path.relative_to(folder).as_posix())
-    if len(files) > action.limit:
-        raise ValueError(f"{len(files)} files match '{action.pattern}'; the limit is {action.limit}")
-    paths = (PathIdentity.read(folder),) + tuple(PathIdentity.read(path.resolve()) for path in files)
+    matches: dict[str, Path] = {}
+    for path in folder.glob(action.pattern):
+        if not path.is_file():
+            continue
+        resolved = path.resolve()
+        # A link that leads outside the approved folder is left out: the person approved this folder only.
+        if folder not in resolved.parents:
+            continue
+        matches[path.relative_to(folder).as_posix()] = resolved
+        if len(matches) > MATCH_SCAN_LIMIT:
+            raise ValueError(f"More than {MATCH_SCAN_LIMIT} files match '{action.pattern}'; "
+                             f"the limit is {action.limit}")
+    if len(matches) > action.limit:
+        raise ValueError(f"{len(matches)} files match '{action.pattern}'; the limit is {action.limit}")
+    names = tuple(sorted(matches))
+    files = tuple(matches[name] for name in names)
+    paths = (PathIdentity.read(folder),) + tuple(PathIdentity.read(path) for path in files)
     return PreparedAction("read-files", str(folder), (), directory, paths, pattern=action.pattern,
-                          files=tuple(files))
+                          files=files, names=names)
 
 
 def _prepare_write(action: WriteAction, directory: Path) -> PreparedAction:
@@ -293,7 +307,8 @@ def _read(path: Path) -> str:
     return text + (f"\n[... truncated at {OUTPUT_LIMIT} bytes ...]" if len(data) > OUTPUT_LIMIT else "")
 
 
-READ_FILES_LIMIT = 16 * 1024**2
+# Half the 32 MiB run trace, so the rows can still pass on to the next step, which records them again.
+READ_FILES_LIMIT = 8 * 1024**2
 _EXTRACTED = ("pdf", "html", "htm")
 
 
@@ -301,23 +316,27 @@ def _read_files(action: PreparedAction, stop: Event) -> ActionResult:
     from backend.rag.chunking import extract_text
 
     rows, total = [], 0
-    for path in action.files:
+    for path, name in zip(action.files, action.names):
         if stop.is_set():
             return ActionResult("cancelled")
-        row = {"path": str(path), "name": _name(action, path)}
+        # Read the pinned, resolved file, never a link that may have been retargeted since approval.
+        row = {"path": str(Path(action.target) / name), "name": name}
         with path.open("rb") as handle:
             head = handle.read(4096)
         suffix = path.suffix.lower().lstrip(".")
         if suffix in _EXTRACTED:
             # PDF and HTML go through the Knowledge extractors; other files keep their own text.
-            row["text"] = extract_text(str(path), "html" if suffix == "htm" else suffix)
+            try:
+                row["text"] = extract_text(str(path), "html" if suffix == "htm" else suffix)
+            except Exception as exc:  # A scanned, damaged or unsupported document is one row, not a failed step.
+                row.update(text="", skipped="unreadable", error=str(exc) or type(exc).__name__)
         elif b"\0" in head:
             row.update(text="", skipped="binary")
         else:
             row["text"] = path.read_bytes().decode("utf-8", "replace")
         total += len(row["text"].encode("utf-8"))
         if total > READ_FILES_LIMIT:
-            raise ValueError("The matching files hold more than 16 MiB of text together")
+            raise ValueError(f"The matching files hold more than {READ_FILES_LIMIT // 1024**2} MiB of text together")
         rows.append(row)
     return ActionResult("completed", output=f"Read {len(rows)} files", data=rows)
 
@@ -327,15 +346,19 @@ def _write(action: PreparedAction) -> ActionResult:
     if not action.overwrite and (target.exists() or target.is_symlink()):
         raise ValueError("The file appeared after approval")
     data = action.content.encode("utf-8")
-    temporary = target.with_name(f".{target.name}.{os.getpid()}.part")
+    import tempfile
+
+    descriptor, name = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".part")
+    temporary = Path(name)
     try:
-        with open(temporary, "xb") as handle:
+        with os.fdopen(descriptor, "wb") as handle:
             handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(temporary, target)
-    finally:
-        temporary.unlink(missing_ok=True)
+    except BaseException:
+        temporary.unlink(missing_ok=True)  # Only the temp file this call created.
+        raise
     return ActionResult("completed", output=f"Wrote {len(data)} bytes")
 
 

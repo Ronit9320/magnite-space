@@ -177,7 +177,7 @@ def _run_files(node: FilesNode, inputs: dict, ctx: ExecutionContext) -> dict:
         raise Problems([Issue(code="invalid_file_action", node_id=node.id, message=message)]) from exc
     if result["status"] != "completed":
         raise Problems([Issue(code="tool_" + result["status"], node_id=node.id,
-                              message="File action ended with status " + result["status"])])
+                              message=result.get("reason") or "File action ended with status " + result["status"])])
     if node.operation == "read-files":
         return {"files": result.get("data", [])}
     receipt = {key: value for key, value in result.items() if key != "data"}
@@ -221,7 +221,10 @@ def run_for_each(node: WorkflowNode, inputs: dict, ctx: ExecutionContext
             break
         clock = monotonic()
         try:
-            outputs, _steps = run_subgraph(child, {**shared, node.item_input: item}, ctx, owner=node.id)
+            # Each item's child steps are dropped once it passes, so they get their own budget instead of
+            # filling the run's trace limit; the item's values still count through results and errors.
+            item_ctx = replace(ctx, trace=[0])
+            outputs, _steps = run_subgraph(child, {**shared, node.item_input: item}, item_ctx, owner=node.id)
         except Problems as exc:
             issue = exc.issues[0]
             summaries.append(ItemSummary(index=index, status="failed", duration_ms=(monotonic() - clock) * 1000,
@@ -261,8 +264,10 @@ def run_subgraph(child: ChildSnapshot, inputs: dict, ctx: ExecutionContext, *, o
     request = RunRequest(mode="local", inputs={key: inputs[key] for key in inputs
                                                 if key in graph.nodes and graph.nodes[key].kind == "input"},
                          working_directory=ctx.request.working_directory)
+    # Progress belongs to the top-level For each step that asked for it, never to a nested one.
     inner = replace(ctx, request=request, bindings=child.bindings, children=child.children,
-                    approve=lambda _node_id, proposal: ctx.approve(owner, proposal))
+                    approve=lambda _node_id, proposal: ctx.approve(owner, proposal),
+                    progress=lambda done, total: None)
     steps: list[Step] = []
     outputs: dict[str, dict] = {}
     for node_id in graph.order:
@@ -275,7 +280,7 @@ def run_subgraph(child: ChildSnapshot, inputs: dict, ctx: ExecutionContext, *, o
         step = Step(node_id=node_id, status="running", started_at=started,
                     inputs=node_inputs if node.kind != "input" else {"value": request.inputs.get(node_id)})
         try:
-            inner.count(node_inputs, owner, "inputs")
+            inner.count(node_inputs, node_id, "inputs")
             validate_ports(node_inputs, node.inputs, node_id, "inputs")
             if isinstance(node, WorkflowNode):
                 result, grandchildren = run_workflow(node, node_inputs, inner)
@@ -284,7 +289,7 @@ def run_subgraph(child: ChildSnapshot, inputs: dict, ctx: ExecutionContext, *, o
                 result = execute_node(node, node_inputs, inner)
             if ctx.stop.is_set():
                 return {}, steps
-            inner.count(result, owner, "outputs")
+            inner.count(result, node_id, "outputs")
             step = step.model_copy(update={"outputs": result})
             validate_ports(result, node.outputs, node_id, "outputs")
         except (Problems, ValueError) as exc:

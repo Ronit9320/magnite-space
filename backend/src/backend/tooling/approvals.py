@@ -161,11 +161,14 @@ class ToolBroker:
         try:
             item = self._await_claim(item, pending, stop)
             result = None
+            reason = None
             if item.status == "executing":
                 try:
                     result = actions.execute(action, stop)
                     outcome = result.outcome
-                except (OSError, ValueError, RuntimeError):
+                except ValueError as exc:
+                    outcome, reason = "dispatch_failed", str(exc)
+                except (OSError, RuntimeError):
                     outcome = "dispatch_failed"
                 with connection(self.db) as conn:
                     conn.execute("BEGIN IMMEDIATE")
@@ -179,6 +182,9 @@ class ToolBroker:
                         _write(conn, current)
                     item = current
             receipt = {"status": item.status, "outcome": item.outcome, "approval_id": item.id}
+            if reason:
+                # The action's own explanation, for the run only; the audit keeps the outcome code.
+                receipt["reason"] = reason
             if result is not None and result.exit_code is not None:
                 receipt["exit_code"] = result.exit_code
             if result is not None and result.output is not None:

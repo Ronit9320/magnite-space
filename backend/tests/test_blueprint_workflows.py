@@ -278,6 +278,40 @@ class ForEachTests(WorkflowTestCase):
         self.assertIn("201 items", run["error"]["message"])
         self.assertFalse(step.get("items"))
 
+    def test_progress_stays_on_its_own_step(self):
+        label = self.save(child_graph())
+        # A child that runs its own For each over a list.
+        inner = for_each_node(label["id"], node_id="inner")
+        lister = self.save(blueprint(
+            node("list", "input", "input", outputs={"value": inner["inputs"]["items"]}), inner,
+            node("labels", "output", "output", inputs={"value": inner["outputs"]["results"]},
+                 outputs={"value": inner["outputs"]["results"]}),
+            edges=[edge("list", "inner", in_port="items"), edge("inner", "labels", out_port="results")],
+            name="Lister"))
+        first = for_each_node(label["id"], node_id="first")
+        later = run_node(lister["id"], 1, inputs={"list": inner["inputs"]["items"]},
+                         outputs={"labels": inner["outputs"]["results"]}, node_id="later")
+        graph = blueprint(
+            node("few", "input", "input", outputs={"value": first["inputs"]["items"]}), first,
+            node("many", "input", "input", outputs={"value": later["inputs"]["list"]}), later,
+            node("a", "output", "output", inputs={"value": first["outputs"]["results"]},
+                 outputs={"value": first["outputs"]["results"]}),
+            node("b", "output", "output", inputs={"value": later["outputs"]["labels"]},
+                 outputs={"value": later["outputs"]["labels"]}),
+            edges=[edge("few", "first", in_port="items"), edge("first", "a", out_port="results"),
+                   edge("many", "later", in_port="list"), edge("later", "b", out_port="labels")])
+        run = self.finish(self.start(self.save(graph), {"few": ["x", "y", "z"], "many": list("abcde")}))
+        self.assertEqual(run["status"], "passed", run.get("error"))
+        steps = {step["node_id"]: step for step in run["steps"]}
+        self.assertEqual(steps["first"]["progress"], {"done": 3, "total": 3})
+        self.assertIsNone(steps["later"].get("progress"))
+
+    def test_for_each_budget_counts_only_what_the_trace_keeps(self):
+        big = ["x" * 100_000 + str(index) for index in range(50)]
+        run, step = self.run_each(self.save(child_graph()), big)
+        self.assertEqual(run["status"], "passed", run.get("error"))
+        self.assertEqual(len(run["results"]["result"]), 50)
+
     def test_for_each_rejects_approval_children(self):
         files_child = blueprint(
             node("item", "input", "input", outputs={"value": S}),
