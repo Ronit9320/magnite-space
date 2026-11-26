@@ -380,3 +380,10 @@ whose fields take wires. Request approval becomes legacy-only; old graphs still 
   pre-approved), saves corrected rows, queues an adapter, and the Evaluate view compares the two revisions.
 
 Each phase is written up as its own plan, like `PRIORITY1_PLAN.md`, before any code for it.
+
+## After the phases: connecting blueprints
+
+Example C is six blueprints that call each other. Once the phases are built, add a view that shows and
+edits those connections directly: every blueprint as a card, Run blueprint and For each calls as links
+between them (with the pinned revision), and a way to open, re-pin or replace a child from there.
+Requested by the owner on November 27, 2026; designed after Phase 1 is complete.
