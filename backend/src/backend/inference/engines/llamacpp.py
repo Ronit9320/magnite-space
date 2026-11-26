@@ -114,6 +114,28 @@ class LlamaCppEngine(BaseEngine):
         # create_completion adds BOS itself.
         return prompt[len(bos_text):] if bos_text and prompt.startswith(bos_text) else prompt
 
+    def generate_blueprint(self, messages: list[dict], *, max_tokens: int, reasoning: bool, stop) -> str:
+        """Greedy completion of a Blueprint step through the model's own chat template."""
+        prompt = self._render(messages, enable_thinking=reasoning)
+        if prompt is None:
+            if reasoning:
+                raise ValueError("This GGUF model has no chat template with a thinking mode")
+            # No embedded template: a plain prompt, so base and toy models still run.
+            prompt = "\n\n".join(m["content"] for m in messages) + "\n\n"
+        prompt_tokens = len(self._llm.tokenize(prompt.encode("utf-8")))
+        if prompt_tokens + max_tokens > self.n_ctx:
+            raise ValueError(f"Prompt ({prompt_tokens} tokens) and output budget ({max_tokens} tokens) "
+                             f"exceed the model context ({self.n_ctx} tokens)")
+        if stop.is_set():
+            raise RuntimeError("Blueprint generation cancelled")
+        text = "".join(self._complete(prompt, stop, templated=True, temperature=0, top_p=1.0,
+                                      max_tokens=max_tokens))
+        if reasoning:
+            if "</think>" not in text:
+                raise ValueError("The reasoning model did not finish its thinking within the token budget")
+            text = text.rsplit("</think>", 1)[1]
+        return text.strip()
+
     def render_tool_prompt(self, messages, tools):
         from backend.inference.engines.torch import tools_rendered
 

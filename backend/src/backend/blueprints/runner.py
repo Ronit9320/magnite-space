@@ -15,7 +15,7 @@ from backend.blueprints.graph import (
 )
 from backend.blueprints.knowledge import filter_rows, search, sort_rows
 from backend.blueprints.order import order_clause, price_order
-from backend.blueprints.runtime import TorchBlueprintSession, check_runtime
+from backend.blueprints.runtime import BlueprintSession, check_runtime
 from backend.blueprints.schemas import (
     AdapterNode, Blueprint, DatasetNode, GenerationNode, InlineRows, Issue, KnowledgeNode, NodeTestRequest,
     Problems, Revision, RunRequest, RunSnapshot,
@@ -320,7 +320,7 @@ class BlueprintRunner:
         del self._jobs[run.id]
 
     def _work(self, job: _Job) -> None:
-        session = TorchBlueprintSession() if job.run.mode == "local" else None
+        session = BlueprintSession() if job.run.mode == "local" else None
         with self._lock:
             self._working = True
         try:
@@ -360,7 +360,7 @@ class BlueprintRunner:
                                   message="Tool action ended with status " + result["status"])])
         return {"receipt": {"decision": "approved", **result}}
 
-    def _run_graph(self, job: _Job, session: TorchBlueprintSession | None) -> None:
+    def _run_graph(self, job: _Job, session: BlueprintSession | None) -> None:
         with self._lock:
             if not self._can_continue(job):
                 return
