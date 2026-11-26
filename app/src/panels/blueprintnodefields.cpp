@@ -295,6 +295,7 @@ void BlueprintNodeFields::refreshBindings(const QString &selection) {
         const auto option = value.toObject();
         auto title = option["name"].toString();
         if (adapter && option["base_model"].isString()) title += " · " + option["base_model"].toString();
+        if (!adapter && option["format"] == "gguf") title += " · GGUF";
         // Reasoning needs a checkpoint whose chat template can switch thinking on.
         const bool unsupported = reasoning && option["thinking"] == false;
         m_binding->addItem(unsupported ? title + " · no thinking" : title, option["id"].toString());

@@ -3,6 +3,7 @@
 
 #include "backend_client.h"
 #include "backend_manager.h"
+#include "panels/blueprintnodefields.h"
 #include "panels/blueprintpanel.h"
 #include "panels/blueprintpreview.h"
 #include "panels/blueprintquickadd.h"
@@ -1048,6 +1049,24 @@ int runLiveBlueprintChecks(const QString &captures) {
     if (!adapterModel.isEmpty())
         check(runModelBlueprintAcceptance(session, panel, chat, adapterModel, testModel, captures),
               "clean-profile model and adapter acceptance");
+    {
+        // GGUF models run in Model and Reasoning nodes; the picker names their format.
+        session.refreshOptions();
+        until([&] { return !session.fixtures()["models"].toArray().isEmpty(); }, 5000);
+        QString gguf;
+        for (const auto &value : session.fixtures()["models"].toArray())
+            if (value.toObject()["format"] == "gguf") gguf = value.toObject()["name"].toString();
+        if (gguf.isEmpty()) {
+            std::printf("[blueprints] skip: no GGUF model is registered for the picker check\n");
+        } else {
+            BlueprintNodeFields fields(session, "model", session.makeNode("generate", "gguf-pick", 0, 0));
+            auto *picker = fields.findChild<QComboBox *>();
+            bool listed = false;
+            for (auto *combo : fields.findChildren<QComboBox *>())
+                for (int i = 0; i < combo->count(); ++i) listed |= combo->itemText(i) == gguf + " · GGUF";
+            check(picker && listed, "the inspector's checkpoint picker lists GGUF models with their format");
+        }
+    }
     if (!testModel.isEmpty()) {
         struct CheckpointCheck { QJsonObject info; QString error; bool ready = false; };
         auto checkpoint = std::make_shared<CheckpointCheck>();

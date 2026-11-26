@@ -136,7 +136,8 @@ void BlueprintBindingFields::loadLiveModels() {
         for (const auto &value : m_preview.fixtures()["models"].toArray()) {
             const auto entry = value.toObject();
             const bool unsupported = m_reasoning && entry["thinking"] == false;
-            m_models->addItem(entry["name"].toString() + (unsupported ? " · no thinking" : ""), entry["id"].toString());
+            const QString format = entry["format"] == "gguf" ? " · GGUF" : "";
+            m_models->addItem(entry["name"].toString() + format + (unsupported ? " · no thinking" : ""), entry["id"].toString());
             if (unsupported) BlueprintPreview::disableItem(m_models, m_models->count() - 1);
         }
         m_models->setCurrentIndex(qMax(0, m_models->findData(selected.isEmpty() ? m_node["model"].toString() : selected)));
@@ -154,7 +155,7 @@ void BlueprintBindingFields::refreshLive() {
     m_adapters->setEnabled(false);
     setReady(false);
     if (model.isEmpty()) {
-        m_note->setText("Download a Transformers checkpoint in the model library, then select it here.");
+        m_note->setText("Download a Transformers or GGUF checkpoint in the model library, then select it here.");
         return;
     }
     m_note->setText("Checking this checkpoint…");
@@ -169,6 +170,13 @@ void BlueprintBindingFields::refreshLive() {
         const int context = info["context_tokens"].toInt();
         guard->m_note->setText(QString("%1 context tokens%2").arg(context).arg(supported ? " · Explicit thinking available" : ""));
         guard->m_budget->setMaximum(qBound(1, context - 1, 32768));
+        if (info["format"] == "gguf") {
+            // llama.cpp fixes adapters when the model loads, so GGUF nodes never switch LoRA weights.
+            guard->m_note->setText(QString("%1 context tokens · GGUF models run without LoRA adapters. "
+                                           "Use a Transformers checkpoint to attach one.").arg(context));
+            guard->setReady(true);
+            return;
+        }
         {
             const QSignalBlocker blocker(guard->m_adapters);
             guard->m_adapters->clear();

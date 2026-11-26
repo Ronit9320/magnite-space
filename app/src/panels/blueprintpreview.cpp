@@ -222,10 +222,10 @@ BlueprintPreview::BlueprintPreview(BackendClient *backend, QObject *parent, bool
         const QJsonObject adapterPort{{"id", "adapter"}, {"name", "LoRA adapter"}, {"type", "adapter-ref"}};
         const auto modelPorts = modelIn;
         catalog.append(QJsonObject{{"id", "generate"}, {"kind", "model"}, {"label", "Generate a response"},
-            {"detail", "Send named inputs to a local Transformers checkpoint. Return typed JSON or a single plain-text result."},
+            {"detail", "Send named inputs to a local Transformers or GGUF checkpoint. Return typed JSON or a single plain-text result."},
             {"in", modelPorts}, {"out", modelOut}});
         catalog.append(QJsonObject{{"id", "reason"}, {"kind", "reasoning"}, {"label", "Reason through a task"},
-            {"detail", "Use a Transformers checkpoint with explicit thinking. The output contains the final answer."},
+            {"detail", "Use a Transformers or GGUF checkpoint with explicit thinking. The output contains the final answer."},
             {"in", modelPorts}, {"out", modelOut}});
         catalog.append(QJsonObject{{"id", "lora"}, {"kind", "adapter"}, {"label", "Attach trained LoRA"},
             {"detail", "Select local adapter weights and connect them to the LoRA adapter port of a compatible checkpoint."},

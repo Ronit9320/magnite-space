@@ -60,7 +60,7 @@
     "ports": {"in.value": "The action to review.", "out.receipt": "The recorded decision."}
   },
   "generate": {
-    "about": "Sends its inputs to a local Transformers checkpoint and returns the answer as typed JSON or plain text.",
+    "about": "Sends its inputs to a local Transformers or GGUF checkpoint and returns the answer as typed JSON or plain text.",
     "example": {"inputLabel": "Input", "input": "Summarise: the order arrived late.", "outputLabel": "Result", "output": "Late delivery complaint."},
     "tips": ["Choose the checkpoint in the inspector; the node warns until one is set.", "Plain text needs a single text output.", "Connect an Attach trained LoRA node to specialise the model."],
     "ports": {"in.value": "What the model reads.", "in.adapter": "Optional LoRA adapter weights.", "out.value": "The model's answer."}
