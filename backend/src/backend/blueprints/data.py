@@ -394,6 +394,158 @@ def _now_run(node, inputs, ctx):
     return {"value": clock.strftime(pattern)}
 
 
+# Split text
+
+_SPLIT_MODES = ("lines", "paragraphs", "sentences", "chunks", "separator")
+MAX_PIECES = 10_000
+
+
+def _split_check(node):
+    params = node.parameters
+    mode = params.get("mode")
+    if mode not in _SPLIT_MODES:
+        return "Split by lines, paragraphs, sentences, chunks or a separator"
+    if mode == "chunks":
+        size, overlap = params.get("size"), params.get("overlap", 0)
+        if type(size) is not int or not 100 <= size <= 100_000:
+            return "Chunks are 100 to 100,000 characters"
+        if type(overlap) is not int or not 0 <= overlap <= size // 2:
+            return "Overlap is at most half the chunk size"
+    if mode == "separator" and (not isinstance(params.get("separator"), str) or not params["separator"]):
+        return "Enter the separator to split on"
+    return _allowed(node, {"mode", "size", "overlap", "separator"})
+
+
+def _chunks(text: str, size: int, overlap: int) -> list[str]:
+    pieces, start = [], 0
+    while start < len(text):
+        end = min(start + size, len(text))
+        if end < len(text):
+            cut = text.rfind(" ", start + 1, end)
+            if cut > start:
+                end = cut  # Break between words when the chunk has a space.
+        pieces.append(text[start:end].strip())
+        if end >= len(text):
+            break
+        next_start = max(end - overlap, start + 1)
+        if overlap:
+            space = text.find(" ", next_start, end)
+            next_start = space + 1 if space != -1 else next_start
+        start = next_start
+    return pieces
+
+
+def _split_run(node, inputs, ctx):
+    text, params = inputs["value"], node.parameters
+    mode = params["mode"]
+    if mode == "lines":
+        pieces = [line.strip() for line in text.splitlines()]
+    elif mode == "paragraphs":
+        pieces = [part.strip() for part in re.split(r"\n\s*\n", text)]
+    elif mode == "sentences":
+        pieces = [part.strip() for part in re.split(r"(?<=[.!?])\s+", text)]
+    elif mode == "separator":
+        pieces = text.split(params["separator"])
+    else:
+        pieces = _chunks(text, params["size"], params.get("overlap", 0))
+    pieces = [piece for piece in pieces if piece.strip()]
+    if len(pieces) > MAX_PIECES:
+        _fail(node.id, "inputs.value", f"The text splits into {len(pieces):,} pieces; the limit is 10,000")
+    return {"pieces": pieces}
+
+
+# Join
+
+_PLACEHOLDER = re.compile(r"\{\{|\}\}|\{([A-Za-z_][A-Za-z0-9_-]{0,63})\}")
+
+
+def _join_check(node):
+    if not isinstance(node.parameters.get("separator", "\n"), str):
+        return "The separator is text"
+    template = node.parameters.get("item_template")
+    if template is not None and (not isinstance(template, str) or not template):
+        return "The item template is text such as - {title}"
+    return _allowed(node, {"separator", "item_template"})
+
+
+def _join_run(node, inputs, ctx):
+    template = node.parameters.get("item_template")
+    parts = []
+    for index, item in enumerate(inputs["items"]):
+        if template is None:
+            parts.append(to_json(item))
+            continue
+
+        def fill(match, item=item, index=index):
+            name = match.group(1)
+            if name is None:
+                return match.group(0)[0]
+            if isinstance(item, dict):
+                if name not in item:
+                    _fail(node.id, f"inputs.items[{index}].{name}", "This field is missing")
+                return to_json(item[name])
+            if name == "item":
+                return to_json(item)
+            _fail(node.id, f"inputs.items[{index}]", f"Only {{item}} can be used for items that are not objects")
+        parts.append(_PLACEHOLDER.sub(fill, template))
+    return {"value": node.parameters.get("separator", "\n").join(parts)}
+
+
+# Extract with pattern
+
+MAX_PATTERN_INPUT = 1024 * 1024
+PATTERN_TIMEOUT = 1.0
+
+
+def _compile(params):
+    import regex
+
+    pattern = params.get("pattern")
+    if not isinstance(pattern, str) or not pattern or len(pattern) > 512:
+        raise ValueError("Enter a pattern of at most 512 characters")
+    try:
+        return regex.compile(pattern, regex.IGNORECASE if params.get("ignore_case") else 0)
+    except regex.error as exc:
+        raise ValueError(f"The pattern is not valid: {exc}") from exc
+
+
+def _extract_check(node):
+    if node.parameters.get("mode") not in ("first", "all", "groups"):
+        return "Extract the first match, all matches, or named groups"
+    if not isinstance(node.parameters.get("ignore_case", False), bool):
+        return "Ignore case is true or false"
+    try:
+        compiled = _compile(node.parameters)
+    except ValueError as exc:
+        return str(exc)
+    if node.parameters["mode"] == "groups" and not compiled.groupindex:
+        return "Name the groups to extract, such as (?P<city>\\w+)"
+    return _allowed(node, {"pattern", "mode", "ignore_case", "default"})
+
+
+def _extract_run(node, inputs, ctx):
+    text, params = inputs["value"], node.parameters
+    if len(text) > MAX_PATTERN_INPUT:
+        _fail(node.id, "inputs.value", "Extract reads at most 1 MiB of text")
+    compiled = _compile(params)
+    try:
+        if params["mode"] == "all":
+            found = [match.group(1) if compiled.groups else match.group(0)
+                     for match in compiled.finditer(text, timeout=PATTERN_TIMEOUT)]
+            return {"value": found}
+        match = compiled.search(text, timeout=PATTERN_TIMEOUT)
+    except TimeoutError:
+        _fail(node.id, "parameters.pattern", "The pattern took longer than 1 second; make it more specific",
+              code="pattern_timeout")
+    if match is None:
+        if "default" in params:
+            return {"value": params["default"]}
+        _fail(node.id, "inputs.value", "The pattern did not match", code="no_match")
+    if params["mode"] == "groups":
+        return {"value": {name: match.group(name) for name in compiled.groupindex}}
+    return {"value": match.group(0)}
+
+
 OPERATIONS: dict[str, Operation] = {
     "field": Operation(lambda node: {"value": None}, {"value": None}, _field_check, _field_run),
     "pick": Operation(lambda node: {"value": "array"}, {"value": None}, _pick_check, _pick_run),
@@ -403,6 +555,9 @@ OPERATIONS: dict[str, Operation] = {
     "summarize": Operation(lambda node: {"rows": "array"}, {"value": None}, _summarize_check, _summarize_run),
     "calculate": Operation(lambda node: None, {"value": None}, _calculate_check, _calculate_run),
     "now": Operation(lambda node: {}, {"value": "string"}, _now_check, _now_run),
+    "split": Operation(lambda node: {"value": "string"}, {"pieces": "array"}, _split_check, _split_run),
+    "join": Operation(lambda node: {"items": "array"}, {"value": "string"}, _join_check, _join_run),
+    "extract": Operation(lambda node: {"value": "string"}, {"value": None}, _extract_check, _extract_run),
 }
 
 

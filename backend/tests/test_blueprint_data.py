@@ -178,5 +178,61 @@ class SummarizeCalculateNowTests(DataTestCase):
         self.assertRegex(date, r"^\d{4}-\d{2}-\d{2}$")
 
 
+
+class TextTests(DataTestCase):
+    def test_split_modes_and_limits(self):
+        text = "One. Two!\nThree?\n\nFour"
+        split = lambda params, value=text: self.result("split", params, {"value": S}, {"pieces": A},
+                                                       {"value": value})["out_pieces"]
+        self.assertEqual(split({"mode": "lines"}), ["One. Two!", "Three?", "Four"])
+        self.assertEqual(split({"mode": "paragraphs"}), ["One. Two!\nThree?", "Four"])
+        self.assertEqual(split({"mode": "sentences"}), ["One.", "Two!", "Three?", "Four"])
+        self.assertEqual(split({"mode": "separator", "separator": "?"}), ["One. Two!\nThree", "\n\nFour"])
+        words = " ".join(f"w{index:03d}" for index in range(60))  # 299 characters
+        chunks = split({"mode": "chunks", "size": 100, "overlap": 20}, words)
+        self.assertTrue(all(len(chunk) <= 100 for chunk in chunks))
+        self.assertIn(chunks[1].split(" ")[0], chunks[0])  # Chunks overlap by up to 20 characters.
+        self.assertEqual(" ".join(chunks).count("w059"), 1)
+        error = self.failure("split", {"mode": "lines"}, {"value": S}, {"pieces": A}, {"value": "x\n" * 10_001})
+        self.assertIn("10,000", error["message"])
+        self.assertTrue(self.invalid("split", {"mode": "chunks", "size": 50}, {"value": S}, {"pieces": A}))
+
+    def test_join_with_and_without_template(self):
+        join = lambda params, items: self.result("join", params, {"items": A}, {"value": S},
+                                                 {"items": items})["out_value"]
+        self.assertEqual(join({"separator": ", "}, ["a", 1, {"k": 2}]), 'a, 1, {"k": 2}')
+        self.assertEqual(join({"separator": "\n", "item_template": "- {title} ({year})"},
+                              [{"title": "A", "year": 2020}, {"title": "B", "year": 2021}]),
+                         "- A (2020)\n- B (2021)")
+        self.assertEqual(join({"separator": "|", "item_template": "<{item}>"}, ["x", "y"]), "<x>|<y>")
+        error = self.failure("join", {"separator": "", "item_template": "{title}"}, {"items": A}, {"value": S},
+                             {"items": [{"name": "A"}]})
+        self.assertEqual(error["path"], "inputs.items[0].title")
+
+    def test_extract_modes(self):
+        kinds = {"all": A, "first": S, "groups": O}
+        extract = lambda params, value: self.result("extract", params, {"value": S}, {"value": kinds[params["mode"]]},
+                                                    {"value": value})["out_value"]
+        text = "Cites [1] and [12]. Order ORD-42 for Pune."
+        self.assertEqual(extract({"pattern": r"\[(\d+)\]", "mode": "all"}, text), ["1", "12"])
+        self.assertEqual(extract({"pattern": r"ORD-\d+", "mode": "first"}, text), "ORD-42")
+        self.assertEqual(extract({"pattern": r"order (?P<id>\S+) for (?P<city>\w+)", "mode": "groups",
+                                  "ignore_case": True}, text), {"id": "ORD-42", "city": "Pune"})
+        self.assertEqual(extract({"pattern": r"zzz", "mode": "first", "default": ""}, text), "")
+        self.assertEqual(self.failure("extract", {"pattern": "zzz", "mode": "first"}, {"value": S}, {"value": S},
+                                      {"value": text})["code"], "no_match")
+        self.assertTrue(self.invalid("extract", {"pattern": "(", "mode": "first"}, {"value": S}, {"value": S}))
+
+    def test_extract_times_out(self):
+        import time
+
+        started = time.monotonic()
+        # The regex package defuses classic (a+)+$; alternation that overlaps still runs away.
+        error = self.failure("extract", {"pattern": "(a|aa)+$", "mode": "first"}, {"value": S}, {"value": S},
+                             {"value": "a" * 60 + "b"})
+        self.assertEqual(error["code"], "pattern_timeout")
+        self.assertLess(time.monotonic() - started, 8)
+
+
 if __name__ == "__main__":
     unittest.main()

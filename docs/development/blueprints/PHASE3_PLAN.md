@@ -67,7 +67,7 @@
 - `join`: `parameters {"separator": str = "\n", "item_template"?: str}`; `items` (array) → `value` (string). Without a template, strings join as they are and other values as JSON; with it, each item fills `{field}` like Fill a text template (objects by key, other items as `{item}`).
 - `extract`: `parameters {"pattern": str, "mode": "first"|"all"|"groups", "ignore_case": bool = false, "default"?: str}`; `value` (string) → `value` (first: string; all: array of strings, the first group when the pattern has groups; groups: object of named groups). No match: `default`, or fail `no_match`.
 
-- [ ] **Step 1: Failing tests:** `test_split_modes_and_limits` (chunks with overlap, 10,001 pieces fails), `test_join_with_and_without_template`, `test_extract_modes`, `test_extract_times_out` (Review Focus 3: `(a+)+$` on `"a" * 40 + "b"` fails with `pattern_timeout` within 3 s).
+- [ ] **Step 1: Failing tests:** `test_split_modes_and_limits` (chunks with overlap, 10,001 pieces fails), `test_join_with_and_without_template`, `test_extract_modes`, `test_extract_times_out` (Review Focus 3: `(a|aa)+$` on `"a" * 60 + "b"` fails with `pattern_timeout` within 3 s).
 - [ ] **Step 2–4:** run → FAIL; implement; run module and full suite → PASS.
 - [ ] **Step 5: Commit** `Add Split text, Join and Extract with pattern`.
 
