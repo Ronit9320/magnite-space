@@ -108,5 +108,75 @@ class PickingTests(DataTestCase):
         self.assertTrue(self.invalid("merge-objects", {}, {"a": O}, {"value": O}))
 
 
+
+SALES = [{"queue": "billing", "amount": 10, "priority": 2}, {"queue": "returns", "amount": 5, "priority": 4},
+         {"queue": "billing", "amount": 7, "priority": 3}]
+
+
+class SummarizeCalculateNowTests(DataTestCase):
+    def test_summarize_totals_and_groups(self):
+        measures = [{"op": "count", "as": "n"}, {"op": "sum", "field": "amount", "as": "total"},
+                    {"op": "average", "field": "priority", "as": "mean"}, {"op": "max", "field": "amount", "as": "top"}]
+        totals = self.result("summarize", {"measures": measures}, {"rows": A}, {"value": O}, {"rows": SALES})
+        self.assertEqual(totals["out_value"], {"n": 3, "total": 22, "mean": 3, "top": 10})
+        groups = self.result("summarize", {"group_by": "queue", "measures": measures[:2]}, {"rows": A}, {"value": A},
+                             {"rows": SALES})
+        self.assertEqual(groups["out_value"], [{"queue": "billing", "n": 2, "total": 17},
+                                               {"queue": "returns", "n": 1, "total": 5}])
+
+    def test_summarize_rejects_text_in_sum(self):
+        rows = SALES + [{"queue": "x", "amount": "ten"}]
+        error = self.failure("summarize", {"measures": [{"op": "sum", "field": "amount", "as": "t"}]},
+                             {"rows": A}, {"value": O}, {"rows": rows})
+        self.assertEqual(error["path"], "inputs.rows[3].amount")
+
+    def test_calculate_arithmetic_and_logic(self):
+        self.assertEqual(self.result("calculate", {"expression": "round(price * qty * 1.18, 2)"},
+                                     {"price": N, "qty": I}, {"value": N}, {"price": 2.5, "qty": 4})["out_value"], 11.8)
+        self.assertIs(self.result("calculate", {"expression": "refund > 100 or priority >= 4"},
+                                  {"refund": N, "priority": I}, {"value": B}, {"refund": 20, "priority": 5})["out_value"],
+                      True)
+        self.assertEqual(self.result("calculate", {"expression": "max(a, b) // 2"}, {"a": I, "b": I}, {"value": I},
+                                     {"a": 9, "b": 4})["out_value"], 4)
+        self.assertEqual(self.failure("calculate", {"expression": "a / b"}, {"a": I, "b": I}, {"value": N},
+                                      {"a": 1, "b": 0})["code"], "invalid_value")
+
+    def test_calculate_rejects_code(self):
+        for expression in ('__import__("os")', "a.real", "a[0]", "(lambda: 1)()", "b", "open"):
+            issues = self.invalid("calculate", {"expression": expression}, {"a": I}, {"value": N})
+            self.assertTrue(any(issue["code"] == "invalid_parameters" for issue in issues), expression)
+        error = self.failure("calculate", {"expression": "a ** a ** a"}, {"a": I}, {"value": N}, {"a": 9})
+        self.assertIn("too large", error["message"])
+
+    def test_now_uses_the_run_clock_everywhere(self):
+        from test_blueprint_workflows import for_each_node
+
+        child = self.save(blueprint(
+            node("item", "input", "input", outputs={"value": S}),
+            node("clock", "transform", "now", outputs={"value": S}, parameters={"format": "iso", "zone": "utc"}),
+            node("pair", "transform", "template", inputs={"item": S, "at": S}, outputs={"value": S},
+                 parameters={"template": "{at}"}),
+            node("label", "output", "output", inputs={"value": S}, outputs={"value": S}),
+            edges=[edge("item", "pair", in_port="item"), edge("clock", "pair", in_port="at"), edge("pair", "label")],
+            name="Stamp"))
+        workflow = for_each_node(child["id"])
+        graph = blueprint(
+            node("request", "input", "input", outputs={"value": workflow["inputs"]["items"]}), workflow,
+            node("clock", "transform", "now", outputs={"value": S}, parameters={"format": "iso", "zone": "utc"}),
+            node("result", "output", "output", inputs={"value": workflow["outputs"]["results"]},
+                 outputs={"value": workflow["outputs"]["results"]}),
+            node("started", "output", "output", inputs={"value": S}, outputs={"value": S}),
+            edges=[edge("request", "each", in_port="items"), edge("each", "result", out_port="results"),
+                   edge("clock", "started")])
+        run = self.finish(self.start(self.save(graph), {"request": ["a", "b", "c"]}))
+        self.assertEqual(run["status"], "passed", run.get("error"))
+        stamps = run["results"]["result"]
+        self.assertEqual(len(set(stamps)), 1)
+        self.assertEqual(stamps[0], run["results"]["started"])
+        self.assertTrue(stamps[0].endswith("+00:00"))
+        date = self.result("now", {"format": "YYYY-MM-DD", "zone": "utc"}, {}, {"value": S}, {})["out_value"]
+        self.assertRegex(date, r"^\d{4}-\d{2}-\d{2}$")
+
+
 if __name__ == "__main__":
     unittest.main()

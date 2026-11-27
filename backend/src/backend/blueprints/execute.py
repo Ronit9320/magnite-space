@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
+from datetime import datetime, timezone
 import json
 from threading import Event
 from time import monotonic
@@ -37,6 +38,7 @@ class ExecutionContext:
     approve: Callable[[str, dict], dict]
     progress: Callable[[int, int], None] = lambda done, total: None
     tool_engine: object | None = None
+    clock: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     # Bytes of inputs and outputs recorded so far, shared by a run and all its child workflows.
     trace: list[int] = field(default_factory=lambda: [0])
 

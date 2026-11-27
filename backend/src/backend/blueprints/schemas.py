@@ -399,6 +399,8 @@ class RunSnapshot(BaseModel):
     tool_model: dict[str, str] | None = None
     test_inputs: dict[PortName, Value] | None = None
     children: dict[NodeId, ChildSnapshot] = Field(default_factory=dict)
+    # When the run was queued: Current date reads this, so every step and item sees one time.
+    clock: datetime | None = None
 
 
 class Run(RunSummary):
