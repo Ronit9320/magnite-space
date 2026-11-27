@@ -25,7 +25,9 @@ copies of configured nodes. The details window explains every operation.
 | Knowledge | Search documents | Takes a text `query` and searches the Knowledge panel's documents with its embedder and search mode. Returns `results` (document, chunk, text, score) and `context`, numbered passages ready for a Model prompt. An empty library fails the step; no match returns empty results. |
 | Model | Generate a response | Takes named inputs and produces typed JSON or a single text output using a local Transformers or GGUF checkpoint. A Transformers checkpoint can switch a LoRA adapter, chosen in its binding. |
 | Reasoning | Reason through a task | Takes named inputs and produces a typed final answer using a checkpoint with explicit thinking support. The checkpoint picker disables checkpoints without it. |
-| Tool | Request approval | Takes a structured action and emits a receipt after approval and execution. |
+| Tool | Run command | Runs one program from a command template; each `{field}` fills only its own word, no shell; approved as the exact command. |
+| Tool | Open | Opens a file in the working folder or an http(s) address after approval. |
+| Tool | Request approval (legacy) | Takes a structured action and emits a receipt after approval. Kept for older graphs only. |
 | Files | Read files | Takes a folder and returns one `{path, name, text}` row per file matching a pattern, after one approval. Local runs only. |
 | Files | Write a file | Takes a value and a path and saves it as text, JSON, CSV or Markdown after an approval that shows the exact path and a preview. Local runs only. |
 | Workflow | Run a blueprint | Runs a pinned revision of a saved blueprint as one step. Its pins are the child's Input and Output nodes. |

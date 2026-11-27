@@ -22,6 +22,9 @@ from backend.blueprints.schemas import (
 )
 from backend.blueprints.store import now
 from backend.blueprints.wired import apply_wired
+from pydantic import ValidationError
+
+from backend.blueprints import commands
 from backend.tooling import pi_bridge
 
 MAX_TRACE_BYTES = 32 * 1024**2
@@ -199,15 +202,66 @@ def _run_tool(node: ToolNode, value, ctx: ExecutionContext) -> dict:
                                                       working_directory=ctx.request.working_directory)}}
         except (ValueError, OSError, RuntimeError) as exc:
             raise Problems([Issue(code="pi_failed", node_id=node.id, message=str(exc))]) from exc
+    if node.operation == "run-command":
+        return _run_command(node, value, ctx)
+    if node.operation == "open":
+        value = {"action": "open", "target": value["target"]}
     try:
         result = approve(value)
     except (ValueError, OSError, RuntimeError) as exc:
-        raise Problems([Issue(code="invalid_tool_action", node_id=node.id,
-                              message="Invalid tool action or unavailable target")]) from exc
+        message = "Invalid tool action or unavailable target"
+        if node.operation == "open" and isinstance(exc, ValidationError):
+            message = "Enter one line of text, at most 4,096 characters: a file or an http(s) address"
+        elif node.operation == "open" and isinstance(exc, ValueError) and str(exc):
+            message = str(exc)
+        raise Problems([Issue(code="invalid_tool_action", node_id=node.id, message=message)]) from exc
     if result["status"] != "completed":
+        outcome = result.get("outcome")
+        detail = f" ({outcome})" if outcome else ""
         raise Problems([Issue(code="tool_" + result["status"], node_id=node.id,
-                              message="Tool action ended with status " + result["status"])])
+                              message=result.get("reason") or "Tool action ended with status "
+                              + result["status"] + detail)])
+    if node.operation == "open":
+        return {"receipt": {"decision": "approved", "target": value["target"], "outcome": result.get("outcome")}}
     return {"receipt": {"decision": "approved", **result}}
+
+
+def _run_command(node: ToolNode, inputs: dict, ctx: ExecutionContext) -> dict:
+    """Fill the template word by word, then ask for approval of the exact program and arguments."""
+    bad = commands.field_of_bad_value(node.command, inputs)
+    if bad is not None:
+        raise Problems([Issue(code="invalid_value", node_id=node.id, path=f"inputs.{bad}",
+                              message="A command argument must be one line of text without control characters")])
+    program, arguments = commands.fill_command(node.command, inputs)
+    proposal = {"action": "command", "executable": program, "arguments": arguments, "timeout": node.timeout_s}
+    try:
+        result = ctx.approve(node.id, proposal)
+    except (ValueError, OSError, RuntimeError) as exc:
+        if isinstance(exc, ValidationError):
+            where = exc.errors()[0]["loc"] if exc.errors() else ()
+            message = ("Start the command with the program to run" if "executable" in where
+                       else "Each command argument can be at most 4,096 characters of valid text")
+        elif isinstance(exc, ValueError) and str(exc):
+            message = str(exc)
+        else:
+            message = "The program is not available or not executable"
+        raise Problems([Issue(code="invalid_tool_action", node_id=node.id, path="command",
+                              message=message)]) from exc
+    receipt = {"decision": "approved", "outcome": result.get("outcome"), "exit_code": result.get("exit_code"),
+               "output": result.get("output", "")}
+    if result["status"] == "completed" or (node.allow_failure and result.get("outcome") == "nonzero_exit"):
+        return {"receipt": receipt}
+    if result.get("outcome") == "nonzero_exit":
+        message = f"The command exited with code {result.get('exit_code')}"
+        tail = (result.get("output") or "").strip()[-400:]
+        if tail:
+            message += ": " + tail
+    elif result.get("outcome") == "timed_out":
+        message = f"The command did not finish within {node.timeout_s} s and was stopped"
+    else:
+        message = result.get("reason") or "The command ended with status " + result["status"]
+    raise Problems([Issue(code="tool_" + (result.get("outcome") or result["status"]), node_id=node.id,
+                          message=message)])
 
 
 def _run_files(node: FilesNode, inputs: dict, ctx: ExecutionContext) -> dict:
@@ -235,7 +289,7 @@ def _run_files(node: FilesNode, inputs: dict, ctx: ExecutionContext) -> dict:
 def execute_node(node, inputs: dict, ctx: ExecutionContext, feedback=()) -> dict:
     """One step's outputs. Workflow steps go through run_workflow, which also returns their child trace."""
     if isinstance(node, ToolNode) and ctx.request.mode == "local":
-        return _run_tool(node, inputs["value"], ctx)
+        return _run_tool(node, inputs if node.operation in ("run-command", "open") else inputs["value"], ctx)
     if isinstance(node, FilesNode):
         return _run_files(node, inputs, ctx)
     if isinstance(node, WorkflowNode):
@@ -297,7 +351,7 @@ def run_step(node, inputs: dict, ctx: ExecutionContext) -> StepResult:
             if ctx.stop.is_set():
                 return StepResult(outputs, attempts)
             validate_outputs(node, outputs, node.id)
-            if isinstance(node, ToolNode) and node.operation == "approval" and ctx.request.mode == "fixture":
+            if isinstance(node, ToolNode) and node.operation != "agent" and ctx.request.mode == "fixture":
                 validate_receipt(node.id, outputs["receipt"])
             return StepResult(outputs, attempts)
         except (Problems, ValueError) as exc:

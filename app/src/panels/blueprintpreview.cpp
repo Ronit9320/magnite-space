@@ -228,6 +228,7 @@ BlueprintPreview::BlueprintPreview(BackendClient *backend, QObject *parent, bool
                     QJsonObject{{"key", "default"}, {"label", "If missing (optional)"}, {"placeholder", "Leave empty to fail the step"}}};
                 spec["in"] = QJsonArray{QJsonObject{{"id", "value"}, {"name", "Value"}, {"type", "object"}, {"chooseType", true}}};
             } else if (op == "approval") {
+                spec["legacyOnly"] = true;  // Run command and Open replace the hand-built action object.
                 spec["label"] = "Request approval";
                 spec["detail"] = "Request approval for an action supplied as a structured object.";
                 spec["in"] = QJsonArray{QJsonObject{{"id", "value"}, {"name", "Action"}, {"type", "object"}}};
@@ -341,6 +342,23 @@ BlueprintPreview::BlueprintPreview(BackendClient *backend, QObject *parent, bool
                     option("no", "No, stop if the file exists"), option("both", "Keep both, add a number"),
                     option("yes", "Yes, replace it")}}}}},
             {"in", QJsonArray{writeValue, port("path", "Path", "text")}},
+            {"out", QJsonArray{port("receipt", "Receipt", "receipt")}}});
+        // Actions (Phase 4): the command is split into words when saved and each {field} fills only its own word,
+        // so a value can never add a command. You approve the exact program and arguments.
+        catalog.append(QJsonObject{{"id", "run-command"}, {"kind", "tool"}, {"label", "Run command"},
+            {"detail", "Run a program with values from wires, after approving the exact command. No shell is used."},
+            {"settings", QJsonArray{
+                QJsonObject{{"key", "command"}, {"label", "Command"}, {"default", "scripts/notify.sh {path}"},
+                            {"placeholder", "scripts/notify.sh {path}"}},
+                QJsonObject{{"key", "timeout_s"}, {"label", "Time limit (seconds)"}, {"default", "60"},
+                            {"placeholder", "1 to 600"}},
+                QJsonObject{{"key", "allow_failure"}, {"label", "If it exits with an error"}, {"default", "no"},
+                            {"options", QJsonArray{option("no", "Stop the step"), option("yes", "Continue with the exit code")}}}}},
+            {"in", QJsonArray{port("path", "Path", "text", true)}},
+            {"out", QJsonArray{port("receipt", "Receipt", "receipt")}}});
+        catalog.append(QJsonObject{{"id", "open"}, {"kind", "tool"}, {"label", "Open"},
+            {"detail", "Open a file from the working folder or an http(s) address in its usual app, after approval."},
+            {"in", QJsonArray{port("target", "File or address", "text")}},
             {"out", QJsonArray{port("receipt", "Receipt", "receipt")}}});
         // Data helpers (Phase 3). A setting marked "wireable" can take its value from a wire instead.
         const auto line = [](const char *key, const char *label, const char *initial, const char *hint,
@@ -599,6 +617,44 @@ QJsonObject BlueprintPreview::operation(const QString &id) const {
     return findById(m_fixtures["operations"].toArray(), id);
 }
 
+QStringList BlueprintPreview::commandWords(const QString &command) {
+    // POSIX word splitting, as the backend does: quotes group words, a backslash escapes outside single quotes.
+    // An unmatched quote or a trailing backslash returns no words.
+    QStringList words;
+    QString word;
+    bool inWord = false;
+    QChar quote;
+    for (int i = 0; i < command.size(); ++i) {
+        const QChar ch = command[i];
+        if (quote == '\'') {
+            if (ch == '\'') quote = QChar();
+            else word += ch;
+        } else if (quote == '"') {
+            if (ch == '"') quote = QChar();
+            else if (ch == '\\' && i + 1 < command.size() && QStringLiteral("\\\"$`").contains(command[i + 1])) word += command[++i];
+            else if (ch == '\\' && i + 1 >= command.size()) return {};
+            else word += ch;
+        } else if (ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n') {
+            if (inWord) words << word;
+            word.clear();
+            inWord = false;
+        } else if (ch == '\'' || ch == '"') {
+            quote = ch;
+            inWord = true;
+        } else if (ch == '\\') {
+            if (i + 1 >= command.size()) return {};
+            word += command[++i];
+            inWord = true;
+        } else {
+            word += ch;
+            inWord = true;
+        }
+    }
+    if (!quote.isNull()) return {};
+    if (inWord) words << word;
+    return words;
+}
+
 QString BlueprintPreview::settingError(const QJsonObject &node) const {
     const auto code = operationId(node);
     const auto value = node["setting"].toString();
@@ -638,6 +694,50 @@ QString BlueprintPreview::settingError(const QJsonObject &node) const {
         const auto pattern = node["pattern"].toString().trimmed();
         if (pattern.isEmpty()) return "Enter a file pattern such as * or *.md.";
         if (pattern.size() > 256) return "Use at most 256 characters for the file pattern.";
+    }
+    if (code == "run-command") {
+        const auto text = node["command"].toString();
+        if (text.size() > 4096) return "Use at most 4,096 characters for the command.";
+        for (const auto ch : text)
+            if (ch.unicode() < 32 || ch.unicode() == 127) return "Write the command on one line.";
+        const auto words = commandWords(text);
+        if (!words.isEmpty() && words.first().isEmpty()) return "Start the command with the program to run.";
+        if (words.isEmpty()) return text.trimmed().isEmpty()
+            ? QString("Enter the command to run, such as scripts/notify.sh {path}.")
+            : QString("Close each quote in the command, and do not end it with a backslash.");
+        if (words.first().contains('{') || words.first().contains('}'))
+            return "Keep the program (the first word) fixed; put {fields} in its arguments.";
+        if (words.size() - 1 > 32) return "A command takes at most 32 arguments after the program.";
+        static const QRegularExpression field(R"(\{\{|\}\}|\{([A-Za-z][A-Za-z0-9_-]{0,63})\})");
+        QSet<QString> used;
+        for (const auto &word : words.mid(1))
+            for (auto it = field.globalMatch(word); it.hasNext();)
+                if (const auto name = it.next().captured(1); !name.isEmpty()) used.insert(name);
+        // The same list the backend refuses: programs that run their arguments as code.
+        static const QRegularExpression interpreter(
+            R"(^(sh|bash|zsh|dash|ksh|mksh|fish|csh|tcsh|ash|busybox|cmd|command|powershell|pwsh|)"
+            R"(python[0-9.]*w?|py|pypy[0-9.]*|node|nodejs|deno|bun|perl[0-9.]*|ruby[0-9.]*|php[0-9.]*|lua[0-9.]*|)"
+            R"(tclsh[0-9.]*|wish[0-9.]*|osascript|wscript|cscript|mshta|rundll32|env|xargs|sudo|doas|su|nohup|)"
+            R"(timeout|nice|ionice|time|eval|exec|ssh|awk|gawk|mawk|nawk|sed|find|git)$)",
+            QRegularExpression::CaseInsensitiveOption);
+        auto program = words.first();
+        program.replace('\\', '/');
+        program = program.section('/', -1);
+        program.remove(QRegularExpression(R"(\.(exe|com|cmd|bat)$)", QRegularExpression::CaseInsensitiveOption));
+        if (!used.isEmpty() && interpreter.match(program).hasMatch())
+            return QString("%1 runs its arguments as code, so a value could become a command. "
+                           "Put the steps in a script file and pass it the {fields}.").arg(program);
+        QSet<QString> keys;
+        for (const auto &port : node["in"].toArray()) keys.insert(port.toObject()["id"].toString());
+        for (const auto &name : used)
+            if (!keys.contains(name))
+                return QString("Add an input port with the key %1, or remove {%1} from the command.").arg(name);
+        for (const auto &key : keys)
+            if (!used.contains(key))
+                return QString("Use {%1} in the command, or remove the input port %1.").arg(key);
+        bool number = false;
+        const int limit = node["timeout_s"].toString().trimmed().toInt(&number);
+        if (!number || limit < 1 || limit > 600) return "Enter a time limit from 1 to 600 seconds.";
     }
     if (code == "template") {
         if (value.trimmed().isEmpty()) return "Enter the template text.";

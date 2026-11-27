@@ -315,7 +315,7 @@ def _node_contract(node, issues):
     elif node.kind == "output":
         _signature(issues, node, {"value": None}, {"value": None})
     elif isinstance(node, ToolNode):
-        _signature(issues, node, {"value": None}, {"receipt": "object"})
+        _tool_contract(node, issues)
     elif not node.inputs or not node.outputs:
         issues.append(Issue(code="invalid_ports", node_id=node.id,
                             message="Model and Reasoning nodes require named inputs and outputs"))
@@ -328,6 +328,25 @@ def _node_contract(node, issues):
         if not _compatible(node.inputs["value"], node.outputs["value"]):
             issues.append(Issue(code="incompatible_ports", node_id=node.id, path="outputs.value",
                                 message="A forwarded value must have a compatible output schema"))
+
+
+def _tool_contract(node: ToolNode, issues) -> None:
+    from backend.blueprints.commands import command_fields
+
+    if node.operation != "run-command" and (node.command is not None or node.allow_failure or node.timeout_s != 60):
+        issues.append(Issue(code="invalid_parameters", node_id=node.id, path="command",
+                            message="Only Run command steps take a command, time limit or failure setting"))
+    if node.operation == "open":
+        _signature(issues, node, {"target": "string"}, {"receipt": "object"})
+    elif node.operation == "run-command":
+        try:
+            fields = command_fields(node.command or "")
+        except ValueError as exc:
+            issues.append(Issue(code="invalid_parameters", node_id=node.id, path="command", message=str(exc)))
+            return
+        _signature(issues, node, dict.fromkeys(fields), {"receipt": "object"})
+    else:
+        _signature(issues, node, {"value": None}, {"receipt": "object"})
 
 
 def node_test_graph(node: BlueprintNode) -> Graph:

@@ -239,6 +239,7 @@ QWidget *approvalView(BlueprintPreview *preview, const QJsonObject &run, const Q
         detail("Executable", decision["executable"]);
         detail("Arguments", decision["args"]);
         detail("Working directory", decision["cwd"]);
+        if (decision.contains("timeout")) detail("Time limit", QString("%1 s").arg(decision["timeout"].toInt()));
     } else if (kind == "Read files") {
         detail("Folder", decision["target"]);
         detail("Pattern", decision["pattern"]);

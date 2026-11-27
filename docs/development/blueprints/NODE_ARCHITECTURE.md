@@ -320,6 +320,11 @@ validation and editor setting rows.
 
 ### Phase 4: actions
 
+**Built** in November 2026 (`PHASE4_PLAN.md`), with W6 running in the live check. Run command does not
+use a shell: the template is split into words when checked and each field fills only its own word, which
+replaces the `shlex.quote` design below and keeps the same promise on every platform. The receipt has
+combined `output` rather than separate `stdout` and `stderr`.
+
 Split the generic Tool · Request approval (which needed a hand-built action object) into explicit nodes
 whose fields take wires. Request approval becomes legacy-only; old graphs still run.
 

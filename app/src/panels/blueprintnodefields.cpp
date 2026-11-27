@@ -429,7 +429,8 @@ QString BlueprintNodeFields::defaultName() const {
 
 bool BlueprintNodeFields::editableKeys(const QString &operation, const QString &side) {
     return operation == "generate" || operation == "reason"
-        || ((operation == "build-object" || operation == "template" || operation == "merge") && side == "in");
+        || ((operation == "build-object" || operation == "template" || operation == "merge" || operation == "run-command")
+            && side == "in");
 }
 
 void BlueprintNodeFields::refreshBindings(const QString &selection) {

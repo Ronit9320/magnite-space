@@ -99,7 +99,7 @@ class BlueprintRunner:
     @staticmethod
     def _check_tool_inputs(graph: Graph) -> None:
         for node in graph.nodes.values():
-            if not isinstance(node, ToolNode):
+            if not isinstance(node, ToolNode) or node.operation not in ("approval", "agent"):
                 continue
             kind = node.inputs["value"].type
             if node.operation == "approval" and kind != "object":

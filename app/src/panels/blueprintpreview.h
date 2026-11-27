@@ -27,6 +27,8 @@ public:
     bool removeNodeTemplate(const QString &id);
     QJsonObject operation(const QString &id) const;
     QString settingError(const QJsonObject &node) const;
+    // Run command's words, split as the backend splits them; empty for an unmatched quote.
+    static QStringList commandWords(const QString &command);
     QString portLabel(const QJsonObject &port) const;
     QString nodeKindLabel(const QString &id) const;
     bool usesOrderSample(const QJsonObject &blueprint, const QString &target = {}) const;

@@ -164,8 +164,14 @@ class OutputNode(Node):
 
 
 class ToolNode(Node):
+    """approval (legacy): a hand-built action object. run-command: a command template filled from inputs,
+    run without a shell after approval. open: a file in the working folder or an http(s) address."""
     kind: Literal["tool"]
-    operation: Literal["approval", "agent"]
+    operation: Literal["approval", "agent", "run-command", "open"]
+    command: Annotated[Text, Field(max_length=4096)] | None = None
+    timeout_s: Annotated[int, Field(ge=1, le=600)] = 60
+    # Keep going when the command exits non-zero; the receipt carries the exit code.
+    allow_failure: bool = False
 
 
 class KnowledgeNode(Node):

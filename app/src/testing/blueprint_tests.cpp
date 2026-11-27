@@ -1298,6 +1298,54 @@ int runLiveBlueprintChecks(const QString &captures) {
             check(written.contains("<one.md>") && written.contains("<two.md>"),
                   "W5: For each labels every file in a folder and one approved write saves the report");
 
+            // W6 (Phase 4): Run command passes a hostile path as one argument, after approving the exact command.
+            QDir(workspace).mkpath("scripts");
+            QFile notify(workspace.filePath("scripts/notify.sh"));
+            if (notify.open(QIODevice::WriteOnly)) {
+                notify.write("#!/bin/sh\necho \"count=$#\"\necho \"sent $1\"\n");
+                notify.close();
+                notify.setPermissions(notify.permissions() | QFileDevice::ExeOwner);
+            }
+            auto csvPath = with(session.makeNode("input", "path", 0, 0), {}, {port("value", "text", text)});
+            auto command = with(session.makeNode("run-command", "notify", 200, 0), {port("path", "text", text)},
+                                {port("receipt", "receipt", object)});
+            command["timeout_s"] = "20";
+            const auto commandOut = with(session.makeNode("output", "result", 400, 0), {port("value", "receipt", object)},
+                                         {port("value", "receipt", object)});
+            const auto w6 = publish(QJsonObject{{"id", BlueprintPreview::id()}, {"name", "Notify"}, {"revision", 0},
+                {"dirty", true}, {"nodes", QJsonArray{csvPath, command, commandOut}},
+                {"edges", QJsonArray{edge("path", "value", "notify", "path"), edge("notify", "receipt", "result", "value")}}});
+            const QString hostile = "triage report; touch pwned.txt.csv";
+            QString w6Run;
+            if (!w6.isEmpty())
+                session.runLive(w6, QJsonObject{{"path", hostile}}, {}, false,
+                                [&](const auto &run, const auto &) { w6Run = run["id"].toString(); });
+            QJsonObject commandCard;
+            const bool w6Asked = until([&] { return !w6Run.isEmpty(); }) && until([&] {
+                if (sinceLoad.elapsed() > 400) {
+                    sinceLoad.restart();
+                    session.loadRun(w6Run);
+                }
+                for (const auto &value : session.run(w6Run)["decisions"].toArray())
+                    if (value.toObject()["status"] == "waiting" && value.toObject()["type"] == "Run command")
+                        commandCard = value.toObject();
+                return !commandCard.isEmpty();
+            }, 15000);
+            check(w6Asked && commandCard["args"].toArray() == QJsonArray{hostile} && commandCard["timeout"].toInt() == 20
+                      && commandCard["executable"].toString().endsWith("scripts/notify.sh"),
+                  "W6: the approval shows the exact program, the path as one argument and the time limit");
+            if (w6Asked) session.decide(w6Run, true, commandCard);
+            QJsonObject w6Receipt;
+            if (w6Asked && settled(w6Run))
+                for (const auto &value : session.run(w6Run)["steps"].toArray())
+                    if (value.toObject()["id"] == "notify") w6Receipt = value.toObject()["output"].toObject()["receipt"].toObject();
+            check(w6Receipt["exit_code"].toInt(-1) == 0 && w6Receipt["output"].toString().contains("count=1")
+                      && w6Receipt["output"].toString().contains("sent " + hostile) && !workspace.exists("pwned.txt.csv"),
+                  "W6: the command runs once with the path quoted and returns its exit code and output");
+            if (w6Receipt.isEmpty())
+                std::fprintf(stderr, "[blueprints-live] W6 run: %s\n",
+                             QJsonDocument(session.run(w6Run)).toJson(QJsonDocument::Compact).left(2500).constData());
+
             // A node pinned to an older child revision can move to the latest one without losing its wires.
             auto revised = child;
             revised["dirty"] = true;

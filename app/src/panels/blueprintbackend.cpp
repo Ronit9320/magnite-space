@@ -212,6 +212,10 @@ QJsonObject apiNode(const QJsonObject &node) {
             body["overwrite"] = node["overwrite"] == "yes";
             body["keep_both"] = node["overwrite"] == "both";
         }
+    } else if (kind == "tool" && op == "run-command") {
+        body["command"] = node["command"].toString();
+        body["timeout_s"] = node["timeout_s"].toString("60").trimmed().toInt();
+        body["allow_failure"] = node["allow_failure"] == "yes";
     } else if (kind == "dataset") {
         if (node["dataset"].toString().isEmpty()) {
             const auto rows = QJsonDocument::fromJson(node["setting"].toString().toUtf8());
@@ -380,6 +384,11 @@ QJsonObject editorNode(const QJsonObject &node, const QJsonObject &layout, int i
             result["overwrite"] = node["overwrite"].toBool() ? "yes" : node["keep_both"].toBool() ? "both" : "no";
         }
     }
+    if (node["kind"] == "tool" && node["operation"] == "run-command") {
+        result["command"] = node["command"].toString();
+        result["timeout_s"] = QString::number(node["timeout_s"].toInt(60));
+        result["allow_failure"] = node["allow_failure"].toBool() ? "yes" : "no";
+    }
     if (node["kind"] == "adapter") {
         result["adapter"] = node["adapter_id"];
         result["out"] = QJsonArray{adapterPort()};
@@ -511,6 +520,7 @@ QJsonObject displayRun(const QJsonObject &raw, const QJsonArray &approvals) {
             decision["executable"] = action["executable"];
             decision["args"] = action["arguments"];
             decision["cwd"] = action["working_directory"];
+            if (action.contains("timeout_s")) decision["timeout"] = action["timeout_s"];
         } else if (action.contains("target")) {
             decision["target"] = action["target"];
             for (const auto *field : {"pattern", "files", "sample", "bytes", "overwrite", "preview", "replaces",
@@ -817,7 +827,7 @@ void BlueprintPreview::loadRun(const QString &id, Result done) {
                 auto decision = decisions.at(index).toObject();
                 if (decision["status"] == "waiting" || decision["status"] == "unavailable") continue;
                 const auto old = findById(previous, decision["id"].toString());
-                for (const auto *field : {"executable", "args", "cwd", "target", "pattern", "files", "sample",
+                for (const auto *field : {"executable", "args", "cwd", "timeout", "target", "pattern", "files", "sample",
                                           "bytes", "overwrite", "preview", "replaces", "renamed_from"})
                     if (old.contains(field)) decision[field] = old[field];
                 decisions.replace(index, decision);

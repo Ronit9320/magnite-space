@@ -59,6 +59,18 @@
     "tips": ["Denied or expired requests stop the run at this step."],
     "ports": {"in.value": "The action to review.", "out.receipt": "The recorded decision."}
   },
+  "run-command": {
+    "about": "Runs one program with values from wires after you approve the exact command. No shell is used: each {field} fills only its own word, so a value can never add a command.",
+    "example": {"inputLabel": "Path", "input": "reports/triage.csv", "outputLabel": "Receipt", "output": "exit code 0, output \"sent\""},
+    "tips": ["Write {key} for an input port; quotes group words, as in notify.sh \"{name} done\".", "The first word is the program and stays fixed.", "A non-zero exit stops the step unless you choose to continue with the exit code."],
+    "ports": {"in.path": "A value for {path} in the command. Add a port for each {field}.", "out.receipt": "The exit code and the program's output."}
+  },
+  "open": {
+    "about": "Opens a file from the working folder, or an http(s) address, in its usual app after you approve it.",
+    "example": {"inputLabel": "File or address", "input": "reports/triage.md", "outputLabel": "Receipt", "output": "Opened"},
+    "tips": ["Paths outside the working folder and other kinds of address are refused.", "Build the path with Fill a text template."],
+    "ports": {"in.target": "A path in the working folder or an http(s) address.", "out.receipt": "The approval result."}
+  },
   "generate": {
     "about": "Sends its inputs to a local Transformers or GGUF checkpoint and returns the answer as typed JSON or plain text.",
     "example": {"inputLabel": "Input", "input": "Summarise: the order arrived late.", "outputLabel": "Result", "output": "Late delivery complaint."},

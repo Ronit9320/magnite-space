@@ -143,7 +143,9 @@ and `additionalProperties` on the applicable types.
 | `model` / `generate`, `reasoning` / `reason` | Declared input ports → declared output ports. Both bind `model_id` and optional `adapter_id`, and accept `system_prompt`, `response`, and `max_tokens`. |
 | `adapter` / `lora` | Registered `adapter_id` → `adapter` (string resource reference). |
 | `agent` / `pi-reply` | Retired. Graphs that contain it still parse, but validation reports `retired_node` until it is replaced with a Model node. |
-| `tool` / `approval` | In local mode, an action object on `value` requests approval and produces `receipt` after dispatch. In fixture mode, `receipt` uses the supplied decision. |
+| `tool` / `run-command` | Inputs named by the `{fields}` of `command` (any type) → `receipt` `{decision, outcome, exit_code, output}`. `command` is split into words with POSIX quoting when checked; the first word is the program and may not hold a field; each field fills only its own word (text as is, other values as JSON); at most 32 arguments. A program that runs its arguments as code (shells, interpreters, `env`, `xargs`, `ssh`, `git`, `find`, `awk`, `sed` and similar) is refused when any argument holds a field. On Windows a backslash in the command is refused; use forward slashes. `timeout_s` 1–600 (default 60); `allow_failure` (default false) returns a receipt for a non-zero exit instead of failing with `tool_nonzero_exit`. A value with a newline or control character fails at `inputs.<field>` before any approval. One `command` approval; no shell. Fixture mode takes a recorded receipt. |
+| `tool` / `open` | `target` (string: a path in the working directory or an http(s) URL) → `receipt` `{decision, target, outcome}`. One `open` approval. |
+| `tool` / `approval` | Legacy; the editor no longer offers it. In local mode, an action object on `value` requests approval and produces `receipt` after dispatch. In fixture mode, `receipt` uses the supplied decision. |
 | `tool` / `agent` | Only inside Tool mode's own runs (`tool_chat: true`); a saved blueprint containing it reports `retired_node`. Text or a chat message array on `value` starts Pi. `receipt` contains the final `text`. |
 | `files` / `read-files` | `folder` (string) → `files` (array of `{path, name, text}`, plus `skipped: "binary"` for binary files). `pattern` (glob, default `*`) and `max_files` (1–1000, default 200). Local mode only; one `read-files` approval for the folder. Links that lead outside the folder are left out; at most 8 MiB of text; a document that cannot be read becomes a row with `skipped: "unreadable"` and `error`. |
 | `files` / `write-file` | `value` (any) and `path` (string) → `receipt`. `format` is `text`, `json`, `csv` (an array of objects; the header is every key in first-seen order) or `markdown`; `overwrite` defaults to false. Local mode only; one `write` approval for the exact path, at most 16 MiB. |
@@ -288,7 +290,9 @@ use two more kinds: `read-files` (`target` folder, `pattern`, `limit`; the
 receipt's `data` holds the rows) and `write` (`target`, `content`,
 `overwrite`). Their pending details show the file count and first names, or
 the path, size and a preview; the fingerprint covers the whole content. Commands run
-directly with the displayed executable, argument array, and working directory.
+directly with the displayed executable, argument array, and working directory;
+a command action may set `timeout` (1–600 seconds, default 30), shown as
+`timeout_s` in its pending details.
 Their receipt has `outcome`, `exit_code`, and combined `output` capped at
 16,000 bytes. Open reports dispatch to the operating system. Output stays in
 the run's step history and is never written to the approval audit.
