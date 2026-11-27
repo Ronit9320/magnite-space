@@ -466,6 +466,141 @@ class ToolApprovalTests(unittest.TestCase):
                 prepare({"action": "open", "target": target}, self.home)
 
 
+class FollowUpHistoryTests(unittest.TestCase):
+    """A follow-up must show the model what actually ran, or it learns to answer without acting."""
+
+    def setUp(self):
+        try:
+            pi_bridge.node_path()
+        except (ValueError, OSError) as exc:
+            if os.environ.get("MAGNITE_REQUIRE_PI"):
+                self.fail(f"MAGNITE_REQUIRE_PI is set but the Pi runtime is unavailable: {exc}")
+            self.skipTest("Install the optional pinned Pi runtime to exercise its subprocess")
+        pi_bridge._REMEMBERED.clear()
+        self.addCleanup(pi_bridge._REMEMBERED.clear)
+
+    def say(self, messages, replies, receipt=None):
+        """Run one task with scripted model replies; return the answer and what the model first read."""
+        seen, replies = [], list(replies)
+
+        def generate(history, tools, engine, stop, native):
+            seen.append(history)
+            return replies.pop(0)
+
+        result = receipt or {"status": "completed", "outcome": "completed", "exit_code": 0, "output": "notes.txt"}
+        with patch("backend.tooling.pi_bridge._generate", side_effect=generate):
+            answer = pi_bridge.run(messages, object(), lambda proposal: result, Event(), working_directory="/work")
+        return answer, seen[0]
+
+    CALL = '<tool_call>{"name":"list_folder","arguments":{"path":"."}}</tool_call>'
+
+    @staticmethod
+    def turns(*texts):
+        return [{"role": "user" if index % 2 == 0 else "assistant", "content": text}
+                for index, text in enumerate(texts)]
+
+    def test_a_follow_up_carries_the_earlier_calls_and_their_results(self):
+        answer, _ = self.say(self.turns("what is here?"), [self.CALL, "Just notes.txt."])
+        _, read = self.say(self.turns("what is here?", answer, "make a folder"), ["ok"])
+        self.assertEqual([m["role"] for m in read], ["system", "user", "assistant", "tool", "assistant", "user"])
+        self.assertEqual(read[2]["tool_calls"][0]["function"], {"name": "list_folder", "arguments": {"path": "."}})
+        self.assertEqual(read[3]["name"], "list_folder")
+        self.assertIn("notes.txt", read[3]["content"])
+        self.assertNotIn(pi_bridge.STEP_REMINDER, read[3]["content"])
+        self.assertEqual(read[4]["content"], answer)
+
+    def test_every_earlier_task_keeps_its_own_actions(self):
+        first, _ = self.say(self.turns("what is here?"), [self.CALL, "one"])
+        denied = {"status": "denied", "outcome": "denied"}
+        second, _ = self.say(self.turns("what is here?", first, "again"), [self.CALL, "two"], denied)
+        _, read = self.say(self.turns("what is here?", first, "again", second, "hello"), ["hi"])
+        results = [m["content"] for m in read if m["role"] == "tool"]
+        self.assertEqual(len(results), 2)
+        self.assertIn("notes.txt", results[0])
+        self.assertIn("user denied", results[1])
+
+    def test_only_the_same_conversation_gets_them(self):
+        answer, _ = self.say(self.turns("what is here?"), [self.CALL, "Just notes.txt."])
+        _, read = self.say(self.turns("something else", answer, "next"), ["ok"])
+        self.assertEqual([m["role"] for m in read], ["system", "user", "assistant", "user"])
+
+    def test_a_task_without_actions_or_that_failed_adds_nothing(self):
+        answer, _ = self.say(self.turns("hello"), ["hi"])
+        _, read = self.say(self.turns("hello", answer, "next"), ["ok"])
+        self.assertEqual([m["role"] for m in read], ["system", "user", "assistant", "user"])
+        kept = list(pi_bridge._REMEMBERED)
+        with self.assertRaises((RuntimeError, IndexError)):
+            self.say(self.turns("what is here?"), [self.CALL])  # No reply left for the answer.
+        self.assertEqual(list(pi_bridge._REMEMBERED), kept)
+
+    def test_long_results_are_cut_and_the_oldest_are_dropped_first(self):
+        messages = self.turns("task 0")
+        for number in range(1, 9):
+            long = {"status": "completed", "outcome": "completed", "output": f"result {number} " + "x" * 5000}
+            answer, _ = self.say(messages, [self.CALL, f"answer {number}"], long)
+            messages += [{"role": "assistant", "content": answer}, {"role": "user", "content": f"task {number}"}]
+        _, read = self.say(messages, ["ok"])
+        results = [m["content"] for m in read if m["role"] == "tool"]
+        self.assertTrue(results)
+        self.assertTrue(all(len(text) <= pi_bridge.REMEMBERED_RESULT + len(pi_bridge._TRIM_MARK) for text in results))
+        self.assertLessEqual(sum(map(len, results)), pi_bridge.REMEMBERED_TOTAL)
+        self.assertIn("result 8", results[-1])
+
+
+    def test_earlier_actions_are_given_up_before_the_context_overflows(self):
+        user = lambda text: {"role": "user", "content": text}
+        call = lambda number: {"role": "assistant", "content": "", "tool_calls": [{"id": str(number), "type": "function",
+                               "function": {"name": "write_file", "arguments": {"path": "a", "content": "p" * 900}}}]}
+        result = lambda number, text: {"role": "tool", "tool_call_id": str(number), "name": "write_file",
+                                       "content": text}
+        answer = {"role": "assistant", "content": "done"}
+        messages = [user("one"), call(1), result(1, "old " * 100), answer, user("two"), call(2),
+                    result(2, "newer " * 60), answer, user("three"), call(3), result(3, "current " * 400)]
+        size = lambda items: len(json.dumps(items))
+        fitted = pi_bridge._fit_tool_output(messages, size, size(messages) - 500)
+        # The oldest task's actions go first, whole; its words and this task's result stay.
+        self.assertEqual([m["role"] for m in fitted[:3]], ["user", "assistant", "user"])
+        self.assertEqual(fitted[-1]["content"], messages[-1]["content"])
+        # Only with every earlier action gone is this task's own result shortened.
+        tight = pi_bridge._fit_tool_output(messages, size, 2600)
+        self.assertEqual([m["role"] for m in tight], ["user", "assistant", "user", "assistant", "user", "assistant", "tool"])
+        self.assertIn("truncated", tight[-1]["content"])
+        self.assertEqual(len(messages), 11)
+
+    def test_conversations_that_read_the_same_never_borrow_each_other_s_actions(self):
+        for first, second in (([self.CALL, "Done."], ["Done."]), (["Done."], [self.CALL, "Done."])):
+            with self.subTest(first=len(first)):
+                pi_bridge._REMEMBERED.clear()
+                self.say(self.turns("tidy up"), first)
+                self.say(self.turns("tidy up"), second)
+                _, read = self.say(self.turns("tidy up", "Done.", "and now?"), ["ok"])
+                self.assertNotIn("tool", [m["role"] for m in read])
+        pi_bridge._REMEMBERED.clear()
+        for _ in range(2):  # The very same thing twice is not ambiguous.
+            self.say(self.turns("tidy up"), [self.CALL, "Done."])
+        _, read = self.say(self.turns("tidy up", "Done.", "and now?"), ["ok"])
+        self.assertIn("tool", [m["role"] for m in read])
+
+    def test_a_big_task_is_shortened_rather_than_forgotten(self):
+        long = {"status": "completed", "outcome": "completed", "output": "line\n" * 2000}
+        calls = [self.CALL.replace('"."', f'"{number}"') for number in range(4)]
+        answer, _ = self.say(self.turns("read them"), ["".join(calls), "read"], long)
+        with patch("backend.tooling.pi_bridge.REMEMBERED_TOTAL", 3000):
+            _, read = self.say(self.turns("read them", answer, "next"), ["ok"])
+        results = [m["content"] for m in read if m["role"] == "tool"]
+        self.assertEqual(len(results), 4)
+        self.assertLessEqual(sum(map(len, results)), 3000)
+
+    def test_several_calls_in_one_reply_are_remembered_one_at_a_time(self):
+        calls = self.CALL + self.CALL.replace('"."', '"b"')
+        answer, _ = self.say(self.turns("list both"), [calls, "both"])
+        _, read = self.say(self.turns("list both", answer, "next"), ["ok"])
+        self.assertEqual([m["role"] for m in read],
+                         ["system", "user", "assistant", "tool", "assistant", "tool", "assistant", "user"])
+        self.assertEqual([len(m["tool_calls"]) for m in read if m.get("tool_calls")], [1, 1])
+        self.assertEqual(read[2]["tool_calls"][0]["id"], read[3]["tool_call_id"])
+
+
 class ReplyParsingTests(unittest.TestCase):
     def test_native_tags_fences_legacy_json_and_thinking(self):
         call = {"name": "run_command", "arguments": {"command": "ls -la"}}

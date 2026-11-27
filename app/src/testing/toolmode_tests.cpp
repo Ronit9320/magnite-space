@@ -35,6 +35,8 @@ struct ToolService : QTcpServer {
     bool appended = false;    // The user chose to add instead of replacing.
     QByteArray decision;      // The body of the last decision sent.
     QString runStatus = "running";
+    QString answer;           // The model's finished reply.
+    bool silent = false;      // The task proposed nothing.
 
     static QByteArray reply(int status, const QByteArray &body, const char *type = "application/json") {
         return "HTTP/1.1 " + QByteArray::number(status) + " Fixture\r\nContent-Type: " + type +
@@ -59,7 +61,8 @@ struct ToolService : QTcpServer {
                 QJsonArray{QJsonObject{{"role", "user"}, {"content", "list the files"}}}}}}}},
             {"tool_model", QJsonObject{{"engine", "torch"}, {"model", "fixture"}}}};
         record["steps"] = QJsonArray{QJsonObject{{"node_id", "assistant"}, {"status", "running"}}};
-        record["results"] = QJsonObject{};
+        record["results"] = answer.isEmpty() ? QJsonObject{}
+                                             : QJsonObject{{"reply", QJsonObject{{"text", answer}}}};
         return record;
     }
     QJsonArray approvals() const {
@@ -68,7 +71,7 @@ struct ToolService : QTcpServer {
             {"fingerprint", QString(64, 'a')}, {"status", status}, {"outcome", outcome}, {"created_at", soon},
             {"expires_at", soon}, {"action", action}};
         if (appended) item["appended"] = true;
-        return {item};
+        return silent ? QJsonArray{} : QJsonArray{item};
     }
 
     ToolService() {
@@ -336,6 +339,38 @@ void anUnsettledCardIsCheckedAgain(const Check &check) {
           "the card catches up once the result is saved");
 }
 
+// A small model says it did things it never did. When nothing ran, that has to be hard to miss.
+void aReplyWithoutActionsIsFlagged(const Check &check) {
+    for (const bool ran : {false, true}) {
+        ToolService service;
+        service.runStatus = "passed";
+        service.answer = "The folder has been created.";
+        service.silent = !ran;
+        service.status = "completed";
+        service.outcome = "completed";
+        service.action = {};
+        if (!service.listen(QHostAddress::LocalHost, 0)) { check(false, "fixture service listens"); return; }
+        BackendClient client;
+        client.setBaseUrl(QString("http://127.0.0.1:%1").arg(service.serverPort()));
+        BlueprintPreview preview(client, nullptr);
+        ConversationRunPanel panel(&preview, ConversationRunPanel::Mode::Tool);
+        panel.resize(900, 700);
+        panel.show();
+        pump(200);
+        preview.runToolTask(task(), [](const QJsonObject &, const QString &) {});
+        check(pumpUntil([&] { return visibleText(panel, "has been created"); }, 8000), "the reply is shown");
+        pump(300);
+        bool warned = false;
+        for (auto *label : panel.findChildren<QLabel *>())
+            warned |= label->isVisible() && label->objectName() == "blueprintWarning" &&
+                      label->text().startsWith("No actions ran");
+        check(warned != ran, ran ? "a reply after an action carries no warning"
+                                 : "a reply without any action carries a warning");
+        if (const auto folder = qEnvironmentVariable("MAGNITE_TOOLMODE_CAPTURE"); !ran && !folder.isEmpty())
+            panel.grab().save(folder + "/no-actions.png");
+    }
+}
+
 } // namespace
 
 int runToolModeChecks(const QString &only) {
@@ -351,6 +386,7 @@ int runToolModeChecks(const QString &only) {
     if (only.isEmpty() || only == "instead") aReplacementCanBeAddedInstead(check);
     if (only.isEmpty() || only == "unrecorded") anUnrecordedActionIsNotCalledCancelled(check);
     if (only.isEmpty() || only == "unsettled") anUnsettledCardIsCheckedAgain(check);
+    if (only.isEmpty() || only == "silent") aReplyWithoutActionsIsFlagged(check);
     fprintf(stderr, "[toolmode] %s (%d failures)\n", failures ? "FAIL" : "PASS", failures);
     return failures;
 }

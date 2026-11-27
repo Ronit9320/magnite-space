@@ -12,7 +12,9 @@ from __future__ import annotations
 
 import ast
 import asyncio
+from collections import OrderedDict
 from contextlib import aclosing, suppress
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -43,6 +45,15 @@ TURN_TOKENS = 768
 # Added to what the model reads, never shown or stored. Small models skip tools without them.
 REQUEST_REMINDER = "(Call a tool for this if it needs my computer.)"
 STEP_REMINDER = "(If my request has more steps, call the next tool now.)"
+
+# What each answered task did, so a follow-up can show it to the model. Without this the model sees
+# earlier requests answered with no call, and answers the next one the same way. Kept in memory only,
+# because results hold file contents; keyed by the conversation up to and including that answer.
+# None marks two tasks that read the same but did different things: neither gets the other's actions.
+REMEMBERED_RUNS = 100
+REMEMBERED_RESULT = 2000  # Characters of one result or argument.
+REMEMBERED_TOTAL = 10_000  # Characters of earlier actions in one prompt, newest first.
+_REMEMBERED: OrderedDict[str, list[dict] | None] = OrderedDict()
 
 # Why an attempt was refused before approval, as told to the model.
 REASONS = {
@@ -513,9 +524,28 @@ _TRIM_MARK = "\n[... truncated to fit the model's context ...]"
 _TOO_LONG = "The tool conversation is longer than the loaded model's context"
 
 
+def _drop_earliest_actions(messages: list[dict]) -> bool:
+    """Remove the oldest call, with its results, that belongs to an earlier task. False when none is left."""
+    request = max((index for index, message in enumerate(messages) if message["role"] == "user"), default=0)
+    for start in range(request):
+        if messages[start].get("tool_calls"):
+            end = start + 1
+            while end < request and messages[end]["role"] == "tool":
+                end += 1
+            del messages[start:end]
+            return True
+    return False
+
+
 def _fit_tool_output(messages: list[dict], size: Callable[[list[dict]], int], limit: int) -> list[dict]:
-    """Return a copy of ``messages`` within ``limit``, shortening the longest tool results first."""
+    """Return a copy of ``messages`` within ``limit``.
+
+    Earlier tasks' actions are given up first, oldest first, so remembering them never costs this task
+    anything. Then the longest tool results are shortened.
+    """
     fitted = [dict(message) for message in messages]
+    while size(fitted) > limit and _drop_earliest_actions(fitted):
+        pass
     suffix = f"\n\n{STEP_REMINDER}"
     bodies = {index: (message["content"] or "").removesuffix(suffix)
               for index, message in enumerate(fitted) if message["role"] == "tool"}
@@ -604,6 +634,92 @@ def receipt_text(result: dict) -> str:
     return "\n".join(lines)
 
 
+def _conversation_key(messages: list[dict]) -> str:
+    data = json.dumps([[message["role"], message["content"]] for message in messages])
+    return hashlib.sha256(data.encode()).hexdigest()
+
+
+def _shortened(text: str) -> str:
+    return text if len(text) <= REMEMBERED_RESULT else text[:REMEMBERED_RESULT] + _TRIM_MARK
+
+
+def _steps(last_turn: list[dict]) -> list[dict]:
+    """The latest task's calls, each followed by its result, in a form every chat template accepts."""
+    start = max((index for index, message in enumerate(last_turn) if message["role"] == "user"), default=-1)
+    turn = last_turn[start + 1:]
+    results = {message["tool_call_id"]: message for message in turn if message["role"] == "tool"}
+    steps = []
+    for message in turn:
+        for number, call in enumerate(message.get("tool_calls") or ()):
+            result = results.get(call["id"])
+            if result is None:
+                continue
+            arguments = {name: _shortened(value) if isinstance(value, str) else value
+                         for name, value in call["function"]["arguments"].items()}
+            # One call at a time: some templates refuse several in one turn.
+            steps.append({"role": "assistant", "content": (message.get("content") or "") if not number else "",
+                          "tool_calls": [{**call, "function": {**call["function"], "arguments": arguments}}]})
+            text = (result["content"] or "").removesuffix(f"\n\n{STEP_REMINDER}")
+            steps.append({**result, "content": _shortened(text)})
+    return steps
+
+
+def _what_happened(steps: list[dict]) -> list:
+    """``steps`` without the call ids, which differ even when the same thing happens twice."""
+    return [(message["role"], message.get("content"), [call["function"] for call in message.get("tool_calls", ())])
+            for message in steps]
+
+
+def _remember(conversation: list[dict], answer: str, last_turn: list[dict]) -> None:
+    """Keep the calls and results that led to ``answer``; ``last_turn`` is what the model last read."""
+    steps = _steps(last_turn)
+    key = _conversation_key([*conversation, {"role": "assistant", "content": answer}])
+    if key in _REMEMBERED:
+        earlier = _REMEMBERED[key]
+        if earlier is None or _what_happened(earlier) != _what_happened(steps):
+            steps = None
+    _REMEMBERED[key] = steps
+    _REMEMBERED.move_to_end(key)
+    while len(_REMEMBERED) > REMEMBERED_RUNS:
+        _REMEMBERED.popitem(last=False)
+
+
+def _length(steps: list[dict]) -> int:
+    return sum(len(message.get("content") or "") for message in steps) + sum(
+        len(str(call["function"]["arguments"])) for message in steps for call in message.get("tool_calls", ()))
+
+
+def _shrunk(steps: list[dict], room: int) -> list[dict] | None:
+    """``steps`` with their longest results halved until they fit in ``room``, or None if they cannot."""
+    steps = [dict(message) for message in steps]
+    bodies = {index: message["content"] for index, message in enumerate(steps) if message["role"] == "tool"}
+    while _length(steps) > room:
+        longest = max((index for index in bodies if len(bodies[index]) > 200),
+                      key=lambda index: len(bodies[index]), default=None)
+        if longest is None:
+            return None
+        bodies[longest] = bodies[longest][:len(bodies[longest]) // 2]
+        steps[longest]["content"] = bodies[longest] + _TRIM_MARK
+    return steps
+
+
+def _with_earlier_actions(conversation: list[dict]) -> list[dict]:
+    """The conversation with each remembered task's actions put back before its answer, newest first."""
+    found, room = {}, REMEMBERED_TOTAL
+    for index in reversed(range(len(conversation))):
+        if conversation[index]["role"] != "assistant":
+            continue
+        steps = _REMEMBERED.get(_conversation_key(conversation[:index + 1]))
+        if not steps:
+            continue
+        steps = _shrunk(steps, room)
+        if steps is None:
+            break
+        room -= _length(steps)
+        found[index] = steps
+    return [entry for index, message in enumerate(conversation) for entry in (*found.get(index, ()), message)]
+
+
 def run(value, engine, approve, stop: Event, *, instructions: str = "",
         working_directory: str | None = None,
         reject: Callable[[str, dict, str], None] | None = None,
@@ -618,7 +734,10 @@ def run(value, engine, approve, stop: Event, *, instructions: str = "",
     native = approve is not None and native_tools(engine)
     system = system_prompt(working_directory) if approve is not None else instructions
     history = [{"role": "system", "content": system}] if system else []
-    history += [message.model_dump(mode="json") for message in messages if message.role.value != "system"]
+    conversation = [message.model_dump(mode="json") for message in messages if message.role.value != "system"]
+    # Copies: the reminder added below must not become part of the conversation that gets remembered.
+    history += [dict(message) for message in
+                (_with_earlier_actions(conversation) if approve is not None else conversation)]
     if approve is not None:
         history[-1]["content"] += f"\n\n{REQUEST_REMINDER}"
     # The bridge uses pipes and only needs the host's runtime environment.
@@ -669,6 +788,7 @@ def run(value, engine, approve, stop: Event, *, instructions: str = "",
             send({"type": "start", "messages": history, "tools": TOOLS if approve is not None else [],
                   "maxTurns": MAX_TURNS, "maxTokens": TURN_TOKENS, "contextWindow": _context_window(engine)})
             turns = proposals = 0
+            last_turn: list[dict] = []
             deadline = monotonic() + 900
             while not stop.is_set() and monotonic() < deadline:
                 try:
@@ -683,6 +803,7 @@ def run(value, engine, approve, stop: Event, *, instructions: str = "",
                         if turns > MAX_TURNS:
                             raise RuntimeError("Pi exceeded its turn budget")
                         tools = frame.get("tools") or []
+                        last_turn = frame["messages"]
                         raw = _generate(frame["messages"], tools, engine, stop, native)
                         text, calls = parse_reply(raw, bool(tools) and approve is not None)
                         if not calls and _hit_token_cap(engine, raw):
@@ -740,7 +861,10 @@ def run(value, engine, approve, stop: Event, *, instructions: str = "",
                         answer = frame["text"]
                         if approve is not None and (REQUEST_REMINDER in answer or STEP_REMINDER in answer):
                             answer = answer.replace(REQUEST_REMINDER, "").replace(STEP_REMINDER, "").strip()
-                        return answer or "The model returned an empty reply."
+                        answer = answer or "The model returned an empty reply."
+                        if approve is not None:
+                            _remember(conversation, answer, last_turn)
+                        return answer
                     case "error":
                         raise RuntimeError(frame["message"])
                     case _:

@@ -37,6 +37,12 @@ the bridge supply those boundaries directly through the Python worker.
 [OpenCode SDK](https://opencode.ai/docs/sdk/),
 [OpenCode permissions](https://opencode.ai/docs/permissions/)
 
+A follow-up in the same task conversation also shows the model the earlier calls and their results,
+so it does not see requests answered without any action. The backend holds them in memory only (the
+client still sends just the text), matched to the exact earlier messages, with each result cut to
+2,000 characters. They are the first thing dropped when the context is full, and are gone after a
+backend restart. Two tasks that read the same but did different things get none.
+
 ## Development runtime
 
 Make Node 22.19 or later available on the backend's PATH and install the locked

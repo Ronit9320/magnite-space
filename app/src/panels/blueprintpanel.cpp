@@ -3151,8 +3151,10 @@ void ConversationRunPanel::rebuildTranscript() {
                     return item["status"] == "completed" || item["outcome"] == "nonzero_exit" ||
                            item["outcome"] == "timed_out";
                 });
-                if (m_preview->live() && run["details"].toBool() && !ran) caption += " · No actions ran";
                 body->addWidget(wrapped(caption, "cardMeta"));
+                if (m_preview->live() && run["details"].toBool() && !ran)
+                    body->addWidget(wrapped("No actions ran. Nothing on your computer was changed or checked "
+                                            "for this reply.", "blueprintWarning"));
                 addChatBubble(body, ChatBubble::Assistant, run["result"].toString());
             } else if (!run["result"].isUndefined()) {
                 body->addWidget(label("Result", "headingLabel"));
