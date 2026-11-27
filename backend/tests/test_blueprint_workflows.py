@@ -312,6 +312,53 @@ class ForEachTests(WorkflowTestCase):
         self.assertEqual(run["status"], "passed", run.get("error"))
         self.assertEqual(len(run["results"]["result"]), 50)
 
+    def test_cancel_during_for_each_stops_between_items(self):
+        from backend.blueprints import graph as graph_module
+
+        child = self.save(child_graph())
+        original = graph_module.render_template
+        calls = []
+
+        def slow(template, values):
+            calls.append(values)
+            time.sleep(0.3)
+            return original(template, values)
+
+        workflow = for_each_node(child["id"])
+        graph = blueprint(
+            node("request", "input", "input", outputs={"value": workflow["inputs"]["items"]}), workflow,
+            node("result", "output", "output", inputs={"value": workflow["outputs"]["results"]},
+                 outputs={"value": workflow["outputs"]["results"]}),
+            edges=[edge("request", "each", in_port="items"), edge("each", "result", out_port="results")])
+        with patch("backend.blueprints.execute.render_template", side_effect=slow):
+            response = self.start(self.save(graph), {"request": list("abcdefgh")})
+            deadline = time.monotonic() + 5
+            while not calls and time.monotonic() < deadline:
+                time.sleep(0.02)
+            self.client.post(f"/blueprints/runs/{response.json()['id']}/cancel")
+            run = self.finish(response)
+        self.assertEqual(run["status"], "cancelled")
+        self.assertLess(len(calls), 8)
+
+    def test_child_tool_input_is_checked_at_admission(self):
+        tool_child = self.save(blueprint(
+            node("item", "input", "input", outputs={"value": S}),
+            node("act", "tool", "approval", inputs={"value": S}, outputs={"receipt": O}),
+            node("label", "output", "output", inputs={"value": O}, outputs={"value": O}),
+            edges=[edge("item", "act"), edge("act", "label", out_port="receipt")], name="Acts"))
+        parent = self.save(parent_graph(run_node(tool_child["id"], 1, outputs={"label": O})))
+        issues = self.issues(self.start(parent, {"request": "a"}))
+        self.assertTrue(any(issue["code"] == "invalid_tool_input" for issue in issues), issues)
+
+    def test_snapshot_size_is_capped(self):
+        from backend.blueprints import children
+
+        child = self.save(child_graph())
+        parent = self.save(parent_graph(run_node(child["id"], 1)))
+        with patch.object(children, "MAX_CHILDREN_BYTES", 100):
+            issues = self.issues(self.start(parent, {"request": "a"}))
+        self.assertTrue(any(issue["code"] == "workflow_too_large" for issue in issues), issues)
+
     def test_for_each_rejects_approval_children(self):
         files_child = blueprint(
             node("item", "input", "input", outputs={"value": S}),

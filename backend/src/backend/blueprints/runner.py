@@ -9,7 +9,7 @@ from time import monotonic
 from uuid import uuid4
 
 from backend.blueprints.bindings import BindingResolver
-from backend.blueprints.children import child_graphs, resolve_children
+from backend.blueprints.children import check_children_size, child_graphs, resolve_children
 from backend.blueprints.execute import (  # noqa: F401  (compare is part of this module's interface)
     ExecutionContext, _json, compare, execute_node, run_for_each, run_workflow,
 )
@@ -96,7 +96,7 @@ class BlueprintRunner:
         return runtime
 
     @staticmethod
-    def _tool_engine(graph: Graph) -> BaseEngine | None:
+    def _check_tool_inputs(graph: Graph) -> None:
         for node in graph.nodes.values():
             if not isinstance(node, ToolNode):
                 continue
@@ -107,6 +107,10 @@ class BlueprintRunner:
             if node.operation == "agent" and kind not in ("string", "array"):
                 raise Problems([Issue(code="invalid_tool_input", node_id=node.id,
                                       message="A Pi agent node requires text or chat messages")])
+
+    @classmethod
+    def _tool_engine(cls, graph: Graph) -> BaseEngine | None:
+        cls._check_tool_inputs(graph)
         agent = next((n for n in graph.nodes.values() if isinstance(n, ToolNode) and n.operation == "agent"), None)
         if agent is None:
             return None
@@ -142,9 +146,11 @@ class BlueprintRunner:
         children = {}
         if request.mode == "local":
             children = resolve_children(graph, self.store, self.resolver, path=(revision.id,))
+            check_children_size(children)
             check_runtime(graph, bindings)
             for child_graph, child_bindings in child_graphs(children):
                 check_runtime(child_graph, child_bindings)
+                self._check_tool_inputs(child_graph)
             tool_engine = self._tool_engine(graph)
             if any(isinstance(n, (ToolNode, FilesNode)) for n in graph.nodes.values()) or children:
                 try:

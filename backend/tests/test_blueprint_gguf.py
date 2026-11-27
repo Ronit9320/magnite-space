@@ -187,6 +187,19 @@ class GgufRuntimeTests(unittest.TestCase):
         self.assertEqual(raised.exception.issues[0].code, "unsupported_checkpoint")
         self.assertIn("thinking", raised.exception.issues[0].message)
 
+    def test_gguf_estimate_counts_the_kv_cache(self):
+        from backend.blueprints import runtime
+
+        # 32 layers, 4096 wide, no grouped-query attention: 2 × 32 × 4096 × 2 bytes = 512 KiB per token.
+        info = runtime.GgufInfo(context=8192, template=PLAIN, architecture="llama", layers=32, width=4096,
+                                heads=32, kv_heads=32)
+        self.assertEqual(info.kv_bytes(8192), 8192 * 512 * 1024)
+        with patch.object(runtime, "gguf_info", return_value=info), \
+                patch("psutil.virtual_memory", return_value=SimpleNamespace(available=2 * 1024**3)):
+            with self.assertRaises(Problems) as raised:
+                self.check(model_node())
+        self.assertIn("MiB is needed", raised.exception.issues[0].message)
+
     def test_gguf_runtime_reports_its_engine(self):
         report = self.check(model_node())
         self.assertEqual(report["nodes"]["ask"]["engine"], "llamacpp")

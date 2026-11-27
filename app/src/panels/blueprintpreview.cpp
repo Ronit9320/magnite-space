@@ -319,7 +319,8 @@ BlueprintPreview::BlueprintPreview(BackendClient *backend, QObject *parent, bool
                 QJsonObject{{"key", "format"}, {"label", "Format"}, {"default", "text"}, {"options", QJsonArray{
                     option("text", "Text"), option("json", "JSON"), option("csv", "CSV"), option("markdown", "Markdown")}}},
                 QJsonObject{{"key", "overwrite"}, {"label", "Overwrite"}, {"default", "no"}, {"options", QJsonArray{
-                    option("no", "No, keep an existing file"), option("yes", "Yes, replace it")}}}}},
+                    option("no", "No, stop if the file exists"), option("both", "Keep both, add a number"),
+                    option("yes", "Yes, replace it")}}}}},
             {"in", QJsonArray{writeValue, port("path", "Path", "text")}},
             {"out", QJsonArray{port("receipt", "Receipt", "receipt")}}});
         // Workflow steps: their ports come from the chosen child revision (childPorts).

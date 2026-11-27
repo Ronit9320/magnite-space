@@ -169,7 +169,8 @@ def _run_files(node: FilesNode, inputs: dict, ctx: ExecutionContext) -> dict:
                     "limit": node.max_files}
     else:
         proposal = {"action": "write", "target": inputs["path"],
-                    "content": format_content(inputs["value"], node.format), "overwrite": node.overwrite}
+                    "content": format_content(inputs["value"], node.format), "overwrite": node.overwrite,
+                    "keep_both": node.keep_both}
     try:
         result = ctx.approve(node.id, proposal)
     except (ValueError, OSError, RuntimeError) as exc:

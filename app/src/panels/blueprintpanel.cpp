@@ -26,6 +26,7 @@
 
 #include <QApplication>
 #include <QDateTime>
+#include <QFileInfo>
 #include <QDialogButtonBox>
 #include <QFrame>
 #include <QGridLayout>
@@ -249,7 +250,19 @@ QWidget *approvalView(BlueprintPreview *preview, const QJsonObject &run, const Q
     } else if (kind == "Write a file") {
         detail("Path", decision["target"]);
         detail("Size", QString("%1 bytes").arg(decision["bytes"].toInteger()));
-        detail("Overwrite", decision["overwrite"].toBool() ? "Yes, replace the existing file" : "No");
+        if (decision["renamed_from"].isString())
+            detail("Saves as", QString("%1, because %2 exists")
+                .arg(QFileInfo(decision["target"].toString()).fileName(), decision["renamed_from"].toString()));
+        if (decision["replaces"].isObject()) {
+            // Replacing is the one write that loses data, so it says so in the approval itself.
+            const auto old = decision["replaces"].toObject();
+            auto *warning = wrapped(QString("Replaces the existing file (%1 bytes, modified %2).")
+                .arg(old["bytes"].toInteger())
+                .arg(QDateTime::fromString(old["modified"].toString(), Qt::ISODate).toLocalTime().toString("d MMM, h:mm AP")),
+                "blueprintWarning");
+            warning->setAccessibleName("Replaces an existing file");
+            fieldLayout->addWidget(warning);
+        }
         if (decision["preview"].isString()) {
             auto *toggle = action("Show preview", false, true);
             toggle->setCheckable(true);

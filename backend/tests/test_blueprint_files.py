@@ -145,6 +145,37 @@ class FileActionPrepareTests(unittest.TestCase):
         self.assertEqual(stale.read_text(), "someone else's")
         self.assertEqual(sorted(p.name for p in self.folder.iterdir()), sorted([stale.name, "report.md"]))
 
+    def test_write_without_overwrite_never_replaces_a_file_that_appears(self):
+        prepared = actions.prepare({"action": "write", "target": "report.md", "content": "new"}, self.folder)
+        (self.folder / "report.md").write_text("theirs")  # Created after approval.
+        with self.assertRaisesRegex(ValueError, "appeared"):
+            actions.execute(prepared, _never())
+        self.assertEqual((self.folder / "report.md").read_text(), "theirs")
+        self.assertEqual([p.name for p in self.folder.iterdir()], ["report.md"])
+
+    def test_replacing_warns_and_keeps_permissions(self):
+        target = self.folder / "report.md"
+        target.write_text("old text")
+        target.chmod(0o600)
+        prepared = actions.prepare({"action": "write", "target": "report.md", "content": "new", "overwrite": True},
+                                   self.folder)
+        replaces = prepared.display()["replaces"]
+        self.assertEqual(replaces["bytes"], 8)
+        self.assertIn("modified", replaces)
+        actions.execute(prepared, _never())
+        self.assertEqual((target.read_text(), target.stat().st_mode & 0o777), ("new", 0o600))
+
+    def test_keep_both_saves_under_a_new_name(self):
+        (self.folder / "report.md").write_text("first")
+        (self.folder / "report (2).md").write_text("second")
+        prepared = actions.prepare({"action": "write", "target": "report.md", "content": "third", "keep_both": True},
+                                   self.folder)
+        self.assertEqual(Path(prepared.display()["target"]).name, "report (3).md")
+        self.assertEqual(prepared.display()["renamed_from"], "report.md")
+        actions.execute(prepared, _never())
+        self.assertEqual((self.folder / "report (3).md").read_text(), "third")
+        self.assertEqual((self.folder / "report.md").read_text(), "first")
+
     def test_write_limits_content_to_16_mib(self):
         with self.assertRaisesRegex(ValueError, "16 MiB"):
             actions.prepare({"action": "write", "target": "big.txt", "content": "x" * (16 * 1024**2 + 1)},

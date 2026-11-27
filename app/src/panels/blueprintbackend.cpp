@@ -122,6 +122,7 @@ QJsonObject apiNode(const QJsonObject &node) {
         } else {
             body["format"] = node["format"].toString("text");
             body["overwrite"] = node["overwrite"] == "yes";
+            body["keep_both"] = node["overwrite"] == "both";
         }
     } else if (kind == "dataset") {
         if (node["dataset"].toString().isEmpty()) {
@@ -232,7 +233,7 @@ QJsonObject editorNode(const QJsonObject &node, const QJsonObject &layout, int i
             result["max_files"] = QString::number(node["max_files"].toInt(200));
         } else {
             result["format"] = node["format"].toString("text");
-            result["overwrite"] = node["overwrite"].toBool() ? "yes" : "no";
+            result["overwrite"] = node["overwrite"].toBool() ? "yes" : node["keep_both"].toBool() ? "both" : "no";
         }
     }
     if (node["kind"] == "adapter") {
@@ -366,7 +367,8 @@ QJsonObject displayRun(const QJsonObject &raw, const QJsonArray &approvals) {
             decision["cwd"] = action["working_directory"];
         } else if (action.contains("target")) {
             decision["target"] = action["target"];
-            for (const auto *field : {"pattern", "files", "sample", "bytes", "overwrite", "preview"})
+            for (const auto *field : {"pattern", "files", "sample", "bytes", "overwrite", "preview", "replaces",
+                                      "renamed_from"})
                 if (action.contains(field)) decision[field] = action[field];
         }
         if (pending) paused.insert(item["node_id"].toString());
@@ -668,7 +670,7 @@ void BlueprintPreview::loadRun(const QString &id, Result done) {
                 if (decision["status"] == "waiting" || decision["status"] == "unavailable") continue;
                 const auto old = findById(previous, decision["id"].toString());
                 for (const auto *field : {"executable", "args", "cwd", "target", "pattern", "files", "sample",
-                                          "bytes", "overwrite", "preview"})
+                                          "bytes", "overwrite", "preview", "replaces", "renamed_from"})
                     if (old.contains(field)) decision[field] = old[field];
                 decisions.replace(index, decision);
             }

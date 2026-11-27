@@ -172,6 +172,8 @@ class FilesNode(Node):
     max_files: Annotated[int, Field(ge=1, le=1000)] = 200
     format: Literal["text", "json", "csv", "markdown"] = "text"
     overwrite: bool = False
+    # When the file exists and overwrite is off, save beside it as "name (2).ext".
+    keep_both: bool = False
 
 
 class WorkflowNode(Node):

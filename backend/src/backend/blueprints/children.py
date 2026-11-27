@@ -8,6 +8,8 @@ from backend.blueprints.schemas import (
 )
 
 MAX_DEPTH = 3
+# The run snapshot repeats a child each time a graph uses it; cap the copies stored with one run.
+MAX_CHILDREN_BYTES = 32 * 1024**2
 _PORT_NAME = __import__("re").compile(r"^[A-Za-z][A-Za-z0-9_-]{0,63}$")
 
 
@@ -132,6 +134,14 @@ def resolve_children(graph: Graph, store, resolver, *, path: tuple[str, ...] = (
     if issues:
         raise Problems(issues)
     return children
+
+
+def check_children_size(children: dict[str, ChildSnapshot]) -> None:
+    size = sum(len(child.model_dump_json()) for child in children.values())
+    if size > MAX_CHILDREN_BYTES:
+        raise Problems([Issue(code="workflow_too_large", message=(
+            f"The blueprints this run calls take {size / 1024**2:.0f} MiB together, over the "
+            f"{MAX_CHILDREN_BYTES // 1024**2} MiB limit. Call fewer copies, or move large datasets out of the children."))])
 
 
 def child_graphs(children: dict[str, ChildSnapshot]):

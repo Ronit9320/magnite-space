@@ -76,6 +76,17 @@ class GgufInfo:
     context: int
     template: str
     architecture: str
+    layers: int = 0
+    width: int = 0
+    heads: int = 0
+    kv_heads: int = 0
+
+    def kv_bytes(self, tokens: int) -> int:
+        """llama.cpp's f16 key and value cache for `tokens` tokens."""
+        if not (self.layers and self.width and self.heads):
+            return 0
+        kv_width = self.width // self.heads * (self.kv_heads or self.heads)
+        return 2 * self.layers * tokens * kv_width * 2
 
     @property
     def reasoning(self) -> bool:
@@ -96,8 +107,15 @@ def gguf_info(path: str) -> GgufInfo:
         context = int(metadata.get(f"{architecture}.context_length", 2048))
     except (TypeError, ValueError):
         context = 2048
+    def number(key: str) -> int:
+        try:
+            return int(metadata.get(f"{architecture}.{key}", 0))
+        except (TypeError, ValueError):
+            return 0
+
     return GgufInfo(context=context, template=str(metadata.get("tokenizer.chat_template", "")),
-                    architecture=architecture)
+                    architecture=architecture, layers=number("block_count"), width=number("embedding_length"),
+                    heads=number("attention.head_count"), kv_heads=number("attention.head_count_kv"))
 
 
 @dataclass
@@ -196,7 +214,8 @@ def check_gguf(node: GenerationNode, model: ModelSnapshot, adapter, available: i
     context = min(info.context, MAX_GGUF_CONTEXT)
     if node.max_tokens >= context:
         raise ValueError(f"Output budget must leave room for input in the {context}-token context")
-    required = Path(model.path).stat().st_size + 256 * 1024**2
+    # Weights, the KV cache llama.cpp allocates for the whole context up front, and runtime overhead.
+    required = Path(model.path).stat().st_size + info.kv_bytes(context) + 256 * 1024**2
     if required > available:
         raise ValueError(f"Approximately {required / 1024**2:.0f} MiB is needed to load this model; "
                          f"{available / 1024**2:.0f} MiB of memory is available")

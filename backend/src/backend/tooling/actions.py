@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime, timezone
 import os
 from pathlib import Path
 import shutil
 import signal
+import stat
 import subprocess
 from threading import Event, Thread
 from time import monotonic
@@ -67,6 +69,8 @@ class WriteAction(BaseModel):
     target: Target
     content: str
     overwrite: bool = False
+    # When the file exists and overwrite is off: save beside it as "name (2).ext" instead of failing.
+    keep_both: bool = False
 
 
 PROPOSAL = TypeAdapter(Annotated[OpenAction | ReadAction | CommandAction | ReadFilesAction | WriteAction,
@@ -104,6 +108,9 @@ class PreparedAction:
     names: tuple[str, ...] = ()
     content: str | None = None
     overwrite: bool = False
+    # Write: the file this replaces ({bytes, modified}), or the name it would have taken (keep both).
+    replaces: dict | None = None
+    renamed_from: str | None = None
 
     def display(self) -> dict:
         if self.action in ("open", "read"):
@@ -112,8 +119,13 @@ class PreparedAction:
             return {"action": "read-files", "target": self.target, "pattern": self.pattern,
                     "files": len(self.files), "sample": list(self.names[:5])}
         if self.action == "write":
-            return {"action": "write", "target": self.target, "bytes": len(self.content.encode("utf-8")),
-                    "preview": self.content[:400], "overwrite": self.overwrite}
+            shown = {"action": "write", "target": self.target, "bytes": len(self.content.encode("utf-8")),
+                     "preview": self.content[:400], "overwrite": self.overwrite}
+            if self.replaces is not None:
+                shown["replaces"] = self.replaces
+            if self.renamed_from is not None:
+                shown["renamed_from"] = self.renamed_from
+            return shown
         return {"action": "command", "executable": self.target, "arguments": list(self.arguments),
                 "working_directory": str(self.directory)}
 
@@ -176,14 +188,27 @@ def _prepare_write(action: WriteAction, directory: Path) -> PreparedAction:
         raise ValueError("Write requires a file name in an existing folder")
     target = parent / raw.name
     paths = (PathIdentity.read(parent),)
-    if target.exists() or target.is_symlink():
+    replaces = renamed_from = None
+    exists = lambda path: path.exists() or path.is_symlink()  # noqa: E731
+    if exists(target) and not action.overwrite and action.keep_both:
+        renamed_from = target.name
+        stem, suffix = target.stem, target.suffix
+        number = 2
+        while exists(parent / f"{stem} ({number}){suffix}"):
+            number += 1
+        target = parent / f"{stem} ({number}){suffix}"
+    if exists(target):
         if not action.overwrite:
-            raise ValueError(f"'{target}' already exists; allow overwriting to replace it")
+            raise ValueError(f"'{target.name}' already exists. Turn on Overwrite to replace it, choose Keep both, "
+                             "or write to another name.")
         if target.is_symlink() or not target.is_file():
             raise ValueError("Write can only replace a regular file")
+        info = target.stat()
+        replaces = {"bytes": info.st_size,
+                    "modified": datetime.fromtimestamp(info.st_mtime, timezone.utc).isoformat(timespec="seconds")}
         paths += (PathIdentity.read(target),)
     return PreparedAction("write", str(target), (), directory, paths, content=action.content,
-                          overwrite=action.overwrite)
+                          overwrite=action.overwrite, replaces=replaces, renamed_from=renamed_from)
 
 
 def prepare(proposal, directory: Path) -> PreparedAction:
@@ -355,11 +380,35 @@ def _write(action: PreparedAction) -> ActionResult:
             handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
-        os.replace(temporary, target)
+        if action.overwrite and target.exists():
+            os.chmod(temporary, stat.S_IMODE(target.stat().st_mode))  # A replaced file keeps its permissions.
+            os.replace(temporary, target)
+        else:
+            os.chmod(temporary, 0o666 & ~_UMASK)
+            # Never replace: a hard link fails if a file appeared since approval. Without hard links
+            # (some removable drives), exclusive creation does the same.
+            try:
+                os.link(temporary, target)
+            except FileExistsError as exc:
+                raise ValueError("The file appeared after approval") from exc
+            except OSError:
+                with open(target, "xb") as handle:
+                    handle.write(data)
+            temporary.unlink()
     except BaseException:
         temporary.unlink(missing_ok=True)  # Only the temp file this call created.
         raise
     return ActionResult("completed", output=f"Wrote {len(data)} bytes")
+
+
+def _read_umask() -> int:
+    # Read once at import, while the process is single-threaded: os.umask changes a process-wide setting.
+    current = os.umask(0)
+    os.umask(current)
+    return current
+
+
+_UMASK = _read_umask()
 
 
 def execute(action: PreparedAction, stop: Event) -> ActionResult:

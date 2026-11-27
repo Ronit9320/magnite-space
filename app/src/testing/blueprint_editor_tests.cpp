@@ -1873,7 +1873,8 @@ void checkFilesNodes(const QString &captures) {
     BlueprintNodeFields fields(live, "files", write);
     auto *format = fields.findChild<QComboBox *>("Format");
     auto *overwrite = fields.findChild<QComboBox *>("Overwrite");
-    check(format && overwrite, "Write a file shows Format and Overwrite settings");
+    check(format && overwrite && overwrite->findData("both") >= 0 && overwrite->currentData() == "no",
+          "Write a file shows Format and Overwrite settings, with Keep both, and never replaces by default");
     if (format && overwrite) {
         int edits = 0;
         QObject::connect(&fields, &BlueprintNodeFields::edited, [&] { ++edits; });
