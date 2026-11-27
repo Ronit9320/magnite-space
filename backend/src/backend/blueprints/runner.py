@@ -167,7 +167,7 @@ class BlueprintRunner:
                 if tool_engine is not None:
                     tool_model = {"engine": tool_engine.name, "model": tool_engine.model_ref}
         snapshot = RunSnapshot(blueprint=revision.blueprint, bindings=bindings, request=request,
-                               tool_model=tool_model, test_inputs=test_inputs, children=children)
+                               tool_model=tool_model, test_inputs=test_inputs, children=children, clock=now())
         run = RunSummary(id=uuid4().hex, blueprint_id=revision.id, revision=revision.revision,
                          name=revision.blueprint.name, mode=request.mode, surface=surface, created_at=now(),
                          test_node=graph.order[0] if test_inputs is not None else None, tool_chat=tool_chat)
@@ -277,6 +277,7 @@ class BlueprintRunner:
         ctx = ExecutionContext(
             request=job.snapshot.request, bindings=job.snapshot.bindings, children=job.snapshot.children,
             session=session, stop=job.stop, tool_engine=job.tool_engine,
+            clock=job.snapshot.clock or now(),
             approve=lambda node_id, proposal: self.broker.perform(job.run.id, node_id, proposal,
                                                                   Path(directory), job.stop))
         for index, node_id in enumerate(job.graph.order):

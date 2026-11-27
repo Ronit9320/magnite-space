@@ -6,6 +6,7 @@
 
 class BlueprintPreview;
 class ComboBox;
+class QCheckBox;
 class QLabel;
 class QLineEdit;
 class QPlainTextEdit;
@@ -91,6 +92,8 @@ private:
     int m_childFetch = 0;
     // Operations with several settings (spec "settings"): node key → its field.
     QList<QPair<QString, QWidget *>> m_settings;
+    struct Wire { QString title; QString type; QCheckBox *toggle; };
+    QList<QPair<QString, Wire>> m_wires;
     QList<PortEditor> m_ports;
     bool m_bindingShown = true;
 };

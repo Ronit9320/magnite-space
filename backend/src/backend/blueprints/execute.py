@@ -3,22 +3,25 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
+from datetime import datetime, timezone
 import json
 from threading import Event
 from time import monotonic
 from typing import Callable
 
+from backend.blueprints import data as helpers
 from backend.blueprints.files import format_content
 from backend.blueprints.graph import (
     MERGE_INPUTS, Graph, graph_for, render_template, validate_ports, validate_value,
 )
-from backend.blueprints.knowledge import filter_rows, search, sort_rows
+from backend.blueprints.knowledge import filter_conditions, filter_rows, search, sort_rows
 from backend.blueprints.order import order_clause, price_order
 from backend.blueprints.schemas import (
     AdapterNode, Bindings, ChildSnapshot, DatasetNode, FilesNode, FlowNode, GenerationNode, InlineRows, Issue,
     ItemSummary, KnowledgeNode, Problems, RunRequest, Step, ToolNode, ValueSchema, WorkflowNode, checked_json,
 )
 from backend.blueprints.store import now
+from backend.blueprints.wired import apply_wired
 from backend.tooling import pi_bridge
 
 MAX_TRACE_BYTES = 32 * 1024**2
@@ -36,6 +39,7 @@ class ExecutionContext:
     approve: Callable[[str, dict], dict]
     progress: Callable[[int, int], None] = lambda done, total: None
     tool_engine: object | None = None
+    clock: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     # Bytes of inputs and outputs recorded so far, shared by a run and all its child workflows.
     trace: list[int] = field(default_factory=lambda: [0])
 
@@ -145,10 +149,12 @@ def _execute(node, inputs, ctx: ExecutionContext, feedback=()):
         return {"adapter": node.adapter_id}
     if isinstance(node, KnowledgeNode):
         try:
-            results, context = search(inputs["query"], node.top_k, node.min_score)
+            results, context = search(inputs["query"], node.top_k, node.min_score, node.documents)
         except (RuntimeError, ValueError) as exc:
             raise Problems([Issue(code="knowledge_unavailable", node_id=node.id, message=str(exc))]) from exc
         return {"results": results, "context": context}
+    if node.kind == "transform" and node.operation in helpers.OPERATIONS:
+        return helpers.run(node, inputs, ctx)
     if node.kind == "transform":
         if node.operation == "constant":
             return {"value": node.parameters["value"]}
@@ -162,6 +168,8 @@ def _execute(node, inputs, ctx: ExecutionContext, feedback=()):
             return {"value": inputs["if_true"] if inputs["condition"] else inputs["if_false"]}
         if node.operation == "filter":
             rules = node.parameters
+            if "conditions" in rules:
+                return {"rows": filter_conditions(inputs["rows"], rules["conditions"], rules["match"], node.id)}
             return {"rows": filter_rows(inputs["rows"], rules["field"], rules["operator"], rules["value"], node.id)}
         if node.operation == "sort":
             return {"rows": sort_rows(inputs["rows"], node.parameters["field"], node.parameters["descending"], node.id)}
@@ -270,6 +278,14 @@ def validate_receipt(node_id: str, receipt: dict) -> None:
 def run_step(node, inputs: dict, ctx: ExecutionContext) -> StepResult:
     """Execute a (non-Workflow) step and validate its outputs, applying its On failure setting: retry a
     model with the reasons earlier answers failed, then raise, or return only the `failed` port."""
+    try:
+        node, inputs = _wired(node, inputs)
+    except Problems as exc:
+        # A bad value from a wired setting is a failure like any other: it may take the failure path.
+        diverted = failure_outputs(node, inputs, exc.issues[0])
+        if diverted is None:
+            raise
+        return StepResult(diverted, [], diverted=exc.issues[0])
     policy = node.on_failure
     retries = policy.retries if policy is not None and isinstance(node, GenerationNode) else 0
     attempts: list[Issue] = []
@@ -305,8 +321,15 @@ def run_step(node, inputs: dict, ctx: ExecutionContext) -> StepResult:
             raise problem from exc
 
 
+def _wired(node, inputs: dict):
+    from backend.blueprints.graph import _node_contract
+
+    return apply_wired(node, inputs, _node_contract)
+
+
 def run_workflow(node: WorkflowNode, inputs: dict, ctx: ExecutionContext) -> tuple[dict, list[Step]]:
     """A Workflow step's outputs and its child steps."""
+    node, inputs = _wired(node, inputs)
     if node.operation == "for-each":
         outputs, _items, steps = run_for_each(node, inputs, ctx)
         return outputs, steps
@@ -318,6 +341,7 @@ def run_for_each(node: WorkflowNode, inputs: dict, ctx: ExecutionContext
     """Run the child once per item, in order. Returns {"results", "errors"}, one summary per item, and the
     child steps of the first failed item. With on_error "stop" the first failure fails the step (Problems
     carries `items` and `steps`); with "skip" it is recorded in errors and the rest still run."""
+    node, inputs = _wired(node, inputs)
     items = inputs["items"]
     if len(items) > node.max_items:
         raise Problems([Issue(code="too_many_items", node_id=node.id, path="inputs.items",

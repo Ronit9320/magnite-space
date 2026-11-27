@@ -143,6 +143,33 @@ node, and the run trace lists the items (the first 200, then a count of the rest
 Together these make the small-model-first pattern possible: a small Model with
 one retry and a failure path into a Reasoning step, joined again with Merge.
 
+## Working with data
+
+The Transform family has general steps for records and text:
+
+| Step | What it does |
+| --- | --- |
+| Get field | Reads a value by path, such as `customer.address.city` or `items[0].price`, with an optional value for when it is missing. |
+| Pick item | Takes the first, last or n-th item of a list (negative counts from the end). |
+| Pluck field | Takes one field from every row, as a list. |
+| Summarize rows | Counts rows and totals, averages, smallest or largest values, overall or per group (`count; sum amount as total`). |
+| Filter rows | Keeps rows that pass all, or any, of several rules, one per line. |
+| Split text | Cuts text by lines, paragraphs, sentences, chunks of a size (with overlap) or a separator; at most 10,000 pieces. |
+| Join | Turns a list into one text, optionally writing each item with a template such as `- {title} ({year})`. |
+| Extract with pattern | Finds the first match, every match, or named groups of a regular expression; a pattern that runs longer than 1 second stops. |
+| Calculate | Works out a number or true/false from named inputs: `+ - * / // % **`, comparisons, `and or not`, `min max abs round floor ceil`. Nothing else is accepted. |
+| Merge objects | Combines 2 to 8 records; later inputs win. |
+| Current date | The time the run started, formatted as `iso`, `date`, `time` or a pattern like `YYYY-MM-DD`; the same for every step and item. |
+
+Get first item and Count items are replaced by Pick item and Summarize rows; older graphs that use them still run.
+
+**Take from a wire.** Some settings can come from an earlier step instead of being typed in: Get field's
+path and default, Pick item's position and index, Pluck field's path, Split text's chunk size and
+separator, Join's separator, Extract's pattern, Filter rows' match, Read files' pattern and file
+limit, Write a file's format and For each's item limit. Turn on **Take from a wire** under the setting
+and the step gets an input pin of that name. A wired value that breaks the setting's rules (such as a
+file limit of 5000) fails the step at that input.
+
 ## Supported runtimes and checkpoints
 
 The results below refer to local inference in the desktop. A supported engine

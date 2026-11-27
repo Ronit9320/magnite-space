@@ -563,7 +563,7 @@ class BlueprintApiTests(unittest.TestCase):
                   "score": 0.81}]
         with patch("backend.blueprints.execute.search", return_value=(found, "[1] policy.md: Refunds take 5 days.")) as call:
             result, _ = self.terminal(self.start(saved, {"inputs": {"request": "refund time"}}))
-        self.assertEqual(call.call_args.args, ("refund time", 2, None))
+        self.assertEqual(call.call_args.args, ("refund time", 2, None, None))
         self.assertEqual(result["results"]["result"], "[1] policy.md: Refunds take 5 days.")
         self.assertEqual(result["steps"][1]["outputs"]["results"], found)
         with patch("backend.blueprints.execute.search", side_effect=ValueError("No documents are indexed.")):

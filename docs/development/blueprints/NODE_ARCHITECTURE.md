@@ -288,6 +288,8 @@ Output nodes leave no result; a run passes if every step either passed or was sk
 
 ### Phase 3: data helpers and wired settings
 
+**Built** in November 2026 as `PHASE3_PLAN.md` describes; example B runs without a model in the live check.
+
 New runtime foundations:
 - **Wired settings.** Each operation declares which settings may be wired (the "Wireable" lists). When an
   input port with a setting's name exists, its value replaces the stored setting for that run and is checked

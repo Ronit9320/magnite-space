@@ -120,7 +120,9 @@ class TransformNode(Node):
     kind: Literal["transform"]
     operation: Literal["pass", "parse-json", "field", "first", "count", "format",
                        "order-clause", "order-price", "constant", "build-object",
-                       "template", "compare", "choose", "validate", "filter", "sort"]
+                       "template", "compare", "choose", "validate", "filter", "sort",
+                       "pick", "summarize", "pluck", "split", "join", "extract", "calculate", "merge-objects",
+                       "now"]
     parameters: dict[Text, Value] = Field(default_factory=dict)
 
 
@@ -172,6 +174,8 @@ class KnowledgeNode(Node):
     operation: Literal["search"]
     top_k: Annotated[int, Field(ge=1, le=50)] | None = None
     min_score: Annotated[float, Field(ge=0, le=1)] | None = None
+    # Search only these Knowledge documents; None searches the whole library.
+    documents: Annotated[list[RegistryId], Field(min_length=1, max_length=64)] | None = None
 
 
 class FilesNode(Node):
@@ -397,6 +401,8 @@ class RunSnapshot(BaseModel):
     tool_model: dict[str, str] | None = None
     test_inputs: dict[PortName, Value] | None = None
     children: dict[NodeId, ChildSnapshot] = Field(default_factory=dict)
+    # When the run was queued: Current date reads this, so every step and item sees one time.
+    clock: datetime | None = None
 
 
 class Run(RunSummary):

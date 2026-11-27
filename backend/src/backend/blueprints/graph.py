@@ -7,6 +7,9 @@ import re
 
 from pydantic import ValidationError
 
+from backend.blueprints import data as helpers
+from backend.blueprints import wired
+
 from backend.blueprints.schemas import (
     AdapterNode, AgentNode, Blueprint, BlueprintNode, DatasetNode, FilesNode, GenerationNode, InlineRows, Issue,
     FlowNode, KnowledgeNode, WorkflowNode,
@@ -101,6 +104,33 @@ def _failure_contract(node, issues):
                             message="Retries apply to Model and Reasoning steps"))
 
 
+def _conditions_error(parameters: dict) -> str | None:
+    conditions = parameters.get("conditions")
+    if parameters.keys() != {"conditions", "match"} or parameters["match"] not in ("all", "any"):
+        return "Filter rows takes conditions and whether rows must match all or any of them"
+    if not isinstance(conditions, list) or not 1 <= len(conditions) <= 16:
+        return "Add 1 to 16 conditions"
+    for condition in conditions:
+        if not isinstance(condition, dict) or condition.keys() != {"path", "operator", "value"} \
+                or condition["operator"] not in COMPARISONS:
+            return "Each condition has a path, a comparison and a value"
+        try:
+            helpers.parse_path(condition["path"])
+        except ValueError as exc:
+            return str(exc)
+    return None
+
+
+def checked_contract(node, issues):
+    """The node's contract, with any settings it takes from wires checked as ports and filled in."""
+    ports = wired.wired_ports(node)
+    if not ports:
+        _node_contract(node, issues)
+        return
+    issues.extend(wired.port_issues(node, ports))
+    _node_contract(wired.placeholder_node(node, ports), issues)
+
+
 def _node_contract(node, issues):
     _failure_contract(node, issues)
     if node.kind == "input":
@@ -160,6 +190,8 @@ def _node_contract(node, issues):
         issues.append(Issue(code="retired_node", node_id=node.id,
                             message="The Pi Agent node was removed. Replace it with a Model node that has "
                                     "Plain text responses and put its instructions in the system prompt."))
+    elif isinstance(node, TransformNode) and node.operation in helpers.OPERATIONS:
+        issues.extend(helpers.check(node, _signature))
     elif isinstance(node, TransformNode):
         if node.operation == "constant":
             _signature(issues, node, {}, {"value": None})
@@ -243,6 +275,12 @@ def _node_contract(node, issues):
                                                                                     node.outputs["rows"]):
                 issues.append(Issue(code="incompatible_ports", node_id=node.id, path="outputs.rows",
                                     message="Filtered or sorted rows keep the input row type"))
+            if node.operation == "filter" and "conditions" in node.parameters:
+                message = _conditions_error(node.parameters)
+                if message:
+                    issues.append(Issue(code="invalid_parameters", node_id=node.id, path="parameters.conditions",
+                                        message=message))
+                return
             field = node.parameters.get("field")
             expected = {"field", "operator", "value"} if node.operation == "filter" else {"field", "descending"}
             if node.parameters.keys() != expected or not isinstance(field, str) or not field.strip():
@@ -294,7 +332,7 @@ def _node_contract(node, issues):
 
 def node_test_graph(node: BlueprintNode) -> Graph:
     issues = []
-    _node_contract(node, issues)
+    checked_contract(node, issues)
     if issues:
         raise Problems(issues)
     return Graph({node.id: node}, [node.id], {node.id: {}})
@@ -308,7 +346,7 @@ def graph_for(blueprint: Blueprint, *, allow_agent: bool = False) -> Graph:
         if node.id in nodes:
             issues.append(Issue(code="duplicate_node", node_id=node.id, message="Node ID must be unique"))
         nodes[node.id] = node
-        _node_contract(node, issues)
+        checked_contract(node, issues)
         if isinstance(node, ToolNode) and node.operation == "agent" and not allow_agent:
             issues.append(Issue(code="retired_node", node_id=node.id,
                                 message="The Blueprint agent step was removed. Use Tool mode in Conversation "

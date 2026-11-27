@@ -13,6 +13,37 @@ def _row(rows, index: int, node_id: str) -> dict:
     return row
 
 
+def filter_conditions(rows: list, conditions: list[dict], match: str, node_id: str) -> list:
+    """Keep rows that pass all (or any) conditions. A row without a condition's path fails that condition."""
+    from backend.blueprints.data import _join, parse_path
+    from backend.blueprints.execute import compare
+
+    paths = [parse_path(condition["path"]) for condition in conditions]
+    kept = []
+    for index in range(len(rows)):
+        row = _row(rows, index, node_id)
+        results = []
+        for condition, parts in zip(conditions, paths):
+            current, present = row, True
+            for part in parts:
+                if isinstance(part, int) and isinstance(current, list) and part < len(current):
+                    current = current[part]
+                elif isinstance(part, str) and isinstance(current, dict) and part in current:
+                    current = current[part]
+                else:
+                    present = False
+                    break
+            try:
+                results.append(present and compare(condition["operator"], current, condition["value"]))
+            except TypeError as exc:
+                raise Problems([Issue(code="invalid_value", node_id=node_id,
+                                      path=_join(f"inputs.rows[{index}]", parts),
+                                      message=f"Cannot apply '{condition['operator']}' to this value")]) from exc
+        if (all if match == "all" else any)(results):
+            kept.append(row)
+    return kept
+
+
 def filter_rows(rows: list, field: str, operator: str, value, node_id: str) -> list:
     """Keep rows whose field passes the rule. Rows without the field are left out."""
     from backend.blueprints.execute import compare
@@ -50,7 +81,8 @@ def sort_rows(rows: list, field: str, descending: bool, node_id: str) -> list:
     return sorted(present, key=lambda row: row[field], reverse=descending) + missing
 
 
-def search(query: str, top_k: int | None, min_score: float | None) -> tuple[list[dict], str]:
+def search(query: str, top_k: int | None, min_score: float | None,
+           documents: list[str] | None = None) -> tuple[list[dict], str]:
     """Search the Knowledge collection. No match returns empty results, not an error."""
     from backend.rag.context import shape_query
     from backend.textcheck import ensure_utf8
@@ -63,12 +95,18 @@ def search(query: str, top_k: int | None, min_score: float | None) -> tuple[list
         raise RuntimeError("Knowledge search needs the ML extras for embeddings")
     if store.count_chunks() == 0:
         raise ValueError("No documents are indexed. Add documents in the Knowledge panel first.")
+    if documents:
+        known = {document.id for document in store.list_documents()}
+        missing = [document for document in documents if document not in known]
+        if missing:
+            raise ValueError(f"These documents are not in Knowledge: {', '.join(missing)}")
     config = store.get_config()
     query = shape_query(query)
     vector = embed_query(query, config.model, config.truncate_dim)
     chunks = store.search(vector, config.model, top_k=top_k or config.top_k,
                           min_score=config.min_score if min_score is None else min_score,
-                          document_ids=None, query_text=query, mode=config.search_mode)
+                          document_ids=list(documents) if documents else None, query_text=query,
+                          mode=config.search_mode)
     results = [{"document": chunk.document_name, "document_id": chunk.document_id, "chunk": chunk.index,
                 "text": chunk.text, "score": round(float(chunk.score), 4)} for chunk in chunks]
     context = "\n\n".join(f"[{number}] {item['document']}: {item['text']}"
