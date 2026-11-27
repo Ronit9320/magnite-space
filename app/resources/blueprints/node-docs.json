@@ -59,6 +59,18 @@
     "tips": ["Denied or expired requests stop the run at this step."],
     "ports": {"in.value": "The action to review.", "out.receipt": "The recorded decision."}
   },
+  "append-rows": {
+    "about": "Adds rows to a Training dataset, so corrected answers can train an adapter later. The dataset is found by name, or created the first time.",
+    "example": {"inputLabel": "Rows", "input": "[{\"prompt\": \"Email: ...\", \"response\": \"{...}\"}]", "outputLabel": "Receipt", "output": "3 rows added, 120 in total"},
+    "tips": ["Rows use the Training panel's shapes: prompt and response, messages, instruction and output, or text.", "It writes only the app's own data, so it asks for no approval, but it runs only in local runs.", "A dataset a training job is using cannot be changed until the job ends."],
+    "ports": {"in.rows": "The rows to add, as an array of objects.", "out.receipt": "The dataset id and name, rows added and the new total."}
+  },
+  "train-lora": {
+    "about": "Queues a LoRA adapter on a base checkpoint from a Training dataset after you approve it, and returns at once. Follow the job in Training.",
+    "example": {"inputLabel": "Dataset", "input": "Triage corrections", "outputLabel": "Receipt", "output": "job 7f3a… queued"},
+    "tips": ["Connect the dataset id from Save to dataset.", "Training takes the GPU, so it always asks, even from a trigger.", "GGUF files cannot be trained; choose a Transformers checkpoint."],
+    "ports": {"in.dataset_id": "The Training dataset to learn from.", "out.receipt": "The training job id and adapter name."}
+  },
   "run-command": {
     "about": "Runs one program with values from wires after you approve the exact command. No shell is used: each {field} fills only its own word, so a value can never add a command.",
     "example": {"inputLabel": "Path", "input": "reports/triage.csv", "outputLabel": "Receipt", "output": "exit code 0, output \"sent\""},

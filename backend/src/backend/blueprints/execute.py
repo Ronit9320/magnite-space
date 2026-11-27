@@ -18,13 +18,14 @@ from backend.blueprints.knowledge import filter_conditions, filter_rows, search,
 from backend.blueprints.order import order_clause, price_order
 from backend.blueprints.schemas import (
     AdapterNode, Bindings, ChildSnapshot, DatasetNode, FilesNode, FlowNode, GenerationNode, InlineRows, Issue,
-    ItemSummary, KnowledgeNode, Problems, RunRequest, Step, ToolNode, ValueSchema, WorkflowNode, checked_json,
+    ItemSummary, KnowledgeNode, TrainingNode, Problems, RunRequest, Step, ToolNode, ValueSchema, WorkflowNode, checked_json,
 )
 from backend.blueprints.store import now
 from backend.blueprints.wired import apply_wired
 from pydantic import ValidationError
 
 from backend.blueprints import commands
+from backend.training.datasets import RowError
 from backend.tooling import pi_bridge
 
 MAX_TRACE_BYTES = 32 * 1024**2
@@ -42,6 +43,8 @@ class ExecutionContext:
     approve: Callable[[str, dict], dict]
     progress: Callable[[int, int], None] = lambda done, total: None
     tool_engine: object | None = None
+    # The Training dataset store, for Save to dataset steps.
+    datasets: object | None = None
     clock: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     # Bytes of inputs and outputs recorded so far, shared by a run and all its child workflows.
     trace: list[int] = field(default_factory=lambda: [0])
@@ -138,6 +141,8 @@ def validate_outputs(node, outputs: dict, node_id: str) -> None:
 def _execute(node, inputs, ctx: ExecutionContext, feedback=()):
     if node.kind == "input":
         return {"value": ctx.request.inputs[node.id]}
+    if isinstance(node, DatasetNode) and node.operation == "append-rows":
+        return {"receipt": _append_rows(node, inputs["rows"], ctx)}
     if isinstance(node, DatasetNode):
         data = node.binding
         rows = data.rows if isinstance(data, InlineRows) else ctx.bindings.datasets[data.dataset_id].rows
@@ -206,6 +211,10 @@ def _run_tool(node: ToolNode, value, ctx: ExecutionContext) -> dict:
         return _run_command(node, value, ctx)
     if node.operation == "open":
         value = {"action": "open", "target": value["target"]}
+    elif isinstance(value, dict) and value.get("action") == "train":
+        # Training is queued only by a Train adapter step, whose checkpoint comes from its binding.
+        raise Problems([Issue(code="invalid_tool_action", node_id=node.id,
+                              message="Use a Train adapter step to train an adapter")])
     try:
         result = approve(value)
     except (ValueError, OSError, RuntimeError) as exc:
@@ -264,10 +273,48 @@ def _run_command(node: ToolNode, inputs: dict, ctx: ExecutionContext) -> dict:
                           message=message)])
 
 
+def _append_rows(node: DatasetNode, rows, ctx: ExecutionContext) -> dict:
+    if ctx.datasets is None:
+        raise Problems([Issue(code="datasets_unavailable", node_id=node.id,
+                              message="Training datasets are unavailable")])
+    try:
+        record, added = ctx.datasets.append_rows(rows, dataset_id=node.dataset_id, name=node.dataset_name)
+    except RowError as exc:
+        raise Problems([Issue(code="invalid_value", node_id=node.id, path=f"inputs.rows[{exc.index}]",
+                              message=str(exc))]) from exc
+    except ValueError as exc:
+        raise Problems([Issue(code="invalid_binding", node_id=node.id, path="dataset_id", message=str(exc))]) from exc
+    return {"dataset_id": record.id, "name": record.name, "rows_added": added, "total": record.rows}
+
+
+def _run_training(node: TrainingNode, inputs: dict, ctx: ExecutionContext) -> dict:
+    model = ctx.bindings.training[node.id]
+    proposal = {"action": "train", "dataset_id": inputs["dataset_id"], "model_id": model.id,
+                "epochs": node.epochs, "rank": node.rank,
+                "learning_rate": float(node.learning_rate), "name": node.adapter_name}
+    try:
+        result = ctx.approve(node.id, proposal)
+    except (ValueError, OSError, RuntimeError) as exc:
+        message = str(exc) if isinstance(exc, ValueError) and not isinstance(exc, ValidationError) and str(exc) \
+            else "The training request is invalid"
+        raise Problems([Issue(code="invalid_training", node_id=node.id, path="inputs.dataset_id",
+                              message=message)]) from exc
+    if result["status"] != "completed":
+        raise Problems([Issue(code="tool_" + result["status"], node_id=node.id,
+                              message=result.get("reason") or "Training request ended with status " + result["status"])])
+    return {"receipt": {"decision": "approved", **result.get("data", {})}}
+
+
 def _run_files(node: FilesNode, inputs: dict, ctx: ExecutionContext) -> dict:
     if node.operation == "read-files":
         proposal = {"action": "read-files", "target": inputs["folder"], "pattern": node.pattern,
                     "limit": node.max_files}
+        if inputs.get("names"):
+            names = inputs["names"]
+            if not all(isinstance(name, str) and name for name in names):
+                raise Problems([Issue(code="invalid_value", node_id=node.id, path="inputs.names",
+                                      message="Names must be file names as text")])
+            proposal["names"] = names
     else:
         proposal = {"action": "write", "target": inputs["path"],
                     "content": format_content(inputs["value"], node.format), "overwrite": node.overwrite,
@@ -292,6 +339,8 @@ def execute_node(node, inputs: dict, ctx: ExecutionContext, feedback=()) -> dict
         return _run_tool(node, inputs if node.operation in ("run-command", "open") else inputs["value"], ctx)
     if isinstance(node, FilesNode):
         return _run_files(node, inputs, ctx)
+    if isinstance(node, TrainingNode) and ctx.request.mode == "local":
+        return _run_training(node, inputs, ctx)
     if isinstance(node, WorkflowNode):
         return run_workflow(node, inputs, ctx)[0]
     return _execute(node, inputs, ctx, feedback)

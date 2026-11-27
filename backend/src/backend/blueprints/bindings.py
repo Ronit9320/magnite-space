@@ -9,7 +9,7 @@ from backend.adapters.validation import validate_weights
 from backend.blueprints.graph import Graph, validate_value
 from backend.blueprints.schemas import (
     AdapterNode, AdapterSnapshot, Bindings, DatasetNode, DatasetSnapshot, GenerationNode, Issue,
-    LocalRows, ModelSnapshot, Problems, checked_json,
+    LocalRows, ModelSnapshot, Problems, TrainingNode, checked_json,
 )
 from backend.models.registry import ModelRegistry
 from backend.models.resolution import gguf_file, has_transformer_weights
@@ -48,6 +48,12 @@ class BindingResolver:
                     if node.adapter_id not in adapters:
                         adapters[node.adapter_id] = self.adapter(node.adapter_id)
                     snapshot.adapters[node.id] = adapters[node.adapter_id]
+                elif isinstance(node, TrainingNode):
+                    path = "binding.model_id"
+                    model = self.model(node.binding.model_id)
+                    if model.format == "gguf":
+                        raise ValueError("Train adapter needs a Transformers checkpoint; GGUF files cannot be trained")
+                    snapshot.training[node.id] = model
                 elif isinstance(node, GenerationNode):
                     model_id = node.binding.model_id
                     path = "binding.model_id"

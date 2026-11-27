@@ -26,6 +26,8 @@ copies of configured nodes. The details window explains every operation.
 | Model | Generate a response | Takes named inputs and produces typed JSON or a single text output using a local Transformers or GGUF checkpoint. A Transformers checkpoint can switch a LoRA adapter, chosen in its binding. |
 | Reasoning | Reason through a task | Takes named inputs and produces a typed final answer using a checkpoint with explicit thinking support. The checkpoint picker disables checkpoints without it. |
 | Tool | Run command | Runs one program from a command template; each `{field}` fills only its own word, no shell; approved as the exact command. |
+| Dataset | Save to dataset | Adds rows to a Training dataset found by name or created on first use; no approval, local only. |
+| Training | Train adapter | Queues a LoRA adapter on a base checkpoint from a Training dataset after approval. |
 | Tool | Open | Opens a file in the working folder or an http(s) address after approval. |
 | Tool | Request approval (legacy) | Takes a structured action and emits a receipt after approval. Kept for older graphs only. |
 | Files | Read files | Takes a folder and returns one `{path, name, text}` row per file matching a pattern, after one approval. Local runs only. |

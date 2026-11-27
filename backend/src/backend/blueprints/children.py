@@ -69,7 +69,7 @@ def _check_ports(node: WorkflowNode, expected_in: dict, expected_out: dict) -> l
 def _asks_for_approval(blueprint: Blueprint, store, seen: set) -> bool:
     """Whether a blueprint, or any child revision it runs, has a Tool or Files step."""
     for node in blueprint.nodes:
-        if node.kind in ("tool", "files"):
+        if node.kind in ("tool", "files", "training"):
             return True
         if isinstance(node, WorkflowNode) and (node.blueprint_id, node.revision) not in seen:
             seen.add((node.blueprint_id, node.revision))

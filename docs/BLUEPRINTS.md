@@ -88,6 +88,55 @@ the node shows a validation error until you replace it with a Model node that
 uses **Plain text** responses and holds the instructions in its system prompt.
 Workflows run from **Test & run** or Blueprint mode in Conversation.
 
+## Examples
+
+The first time the app connects, the Blueprints workspace gets nine example
+blueprints, with sample files in `tool-workspace/examples/`:
+
+- **Example A · Summarize one file**: try folder `examples/documents` and file
+  `report.md`. It saves `summary.md`.
+- **Example B · Literature table** (with its child **Read one paper**): try
+  `examples/papers`. It writes `literature.csv`, newest first, and a
+  `synthesis.md`.
+- **Example C**, a support inbox: **Triage one email**, **Answer one email**
+  (from your Knowledge documents; without any it says a person will follow up),
+  **Apply rules** (a refund over 100 or priority 4 and up needs a person),
+  **Process one email** (all three for one email), **Morning inbox** (try
+  `examples/inbox` and `[]`; it writes a triage table and a report and runs
+  `examples/scripts/notify.sh`), and **Learn from corrections** (saves corrected
+  rows and trains an adapter). Triage one email comes with three labeled cases
+  for **Evaluate**.
+
+Model steps use the smallest local checkpoint you have, or ask you to choose
+one. Each example is saved once; one you delete does not come back.
+
+## Learning, automatic runs and evaluation
+
+- **Save to dataset** adds rows to a Training dataset, found by name or created
+  the first time. Rows use the Training panel's shapes (prompt and response,
+  messages, instruction and output, or text). It changes only the app's own
+  data, so it asks for no approval, but runs only in local runs.
+- **Train adapter** queues a LoRA adapter on a base checkpoint from a Training
+  dataset after you approve it (the card shows the dataset, its rows, the
+  checkpoint and the settings) and returns at once; follow the job in Training.
+- An **Input** can be a file or a folder. **Test cases** then shows a Choose
+  button that fills in the path. **Read files** can take an optional `names`
+  list: when it is not empty, only those files in the folder are read.
+- **Run automatically…** (in Test cases, for a saved blueprint) starts the
+  latest revision on a schedule (every day at a time, or every few minutes) or
+  when new files arrive in a folder and stay unchanged for a few seconds. A
+  folder trigger passes the folder to one Input and the new file names to
+  another. Triggers run only while Magnite is open; a daily time missed while
+  it was closed runs once at start-up. Standing approvals let these runs read
+  the watched folder and write files in one chosen folder without asking.
+  Commands, opening files and training always wait for a person, for up to 12
+  hours.
+- **Evaluate…** runs the saved revision once per labeled case (`inputs` and the
+  `expected` Output values) and reports the pass rate overall and per field,
+  the failing cases, and the previous revision's result. Text is compared
+  without case or surrounding spaces. Blueprints with Files or Tool steps
+  cannot be evaluated, because they would ask for approval once per case.
+
 ## Actions: Run command and Open
 
 **Tool** steps act outside the app, so they run only in local mode and each one

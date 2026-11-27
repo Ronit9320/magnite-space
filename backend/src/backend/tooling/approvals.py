@@ -31,6 +31,8 @@ _ACTIVE = ("pending", "approved", "executing")
 ApprovalStatus = Literal["pending", "approved", "executing", "completed", "failed",
                          "denied", "expired", "cancelled", "interrupted"]
 ApprovalDecision = Literal["approve_once", "deny"]
+# Recorded on approvals a trigger's standing approval covered; a person never sends it.
+RecordedDecision = Literal["approve_once", "deny", "standing"]
 
 
 class Decision(BaseModel):
@@ -43,13 +45,13 @@ class Approval(BaseModel):
     id: str
     run_id: str
     node_id: str
-    kind: Literal["open", "read", "command", "read-files", "write"]
+    kind: Literal["open", "read", "command", "read-files", "write", "train"]
     fingerprint: str
     status: ApprovalStatus = "pending"
     created_at: datetime
     expires_at: datetime
     updated_at: datetime | None = None
-    decision: ApprovalDecision | None = None
+    decision: RecordedDecision | None = None
     decided_at: datetime | None = None
     outcome: str | None = None
     action: dict | None = None
@@ -71,6 +73,20 @@ def fingerprint(run_id: str, node_id: str, identifier: str, action: actions.Prep
     data = json.dumps([run_id, node_id, identifier, action.display(),
                        [path.identity for path in action.paths], content], ensure_ascii=True, sort_keys=True)
     return hashlib.sha256(data.encode()).hexdigest()
+
+
+def covered(action: actions.PreparedAction, standing) -> bool:
+    """Whether a standing approval covers this exact action: reading exactly its folder, or writing a new file
+    directly in its folder. Nothing else is ever pre-approved."""
+    for grant in standing:
+        folder = Path(grant.folder)
+        if grant.kind == "read-files" == action.action and Path(action.target) == folder:
+            return True
+        # Only a new file: replacing an existing one always asks a person.
+        if grant.kind == "write" == action.action and Path(action.target).parent == folder \
+                and not action.overwrite and action.replaces is None:
+            return True
+    return False
 
 
 def _now() -> datetime:
@@ -141,15 +157,20 @@ class ToolBroker:
             self._condition.notify_all()
             return item
 
-    def perform(self, run_id: str, node_id: str, proposal, directory: Path, stop: Event) -> dict:
-        """Only a worker that owns a resolved proposal may claim and execute it."""
+    def perform(self, run_id: str, node_id: str, proposal, directory: Path, stop: Event, *,
+                standing=(), ttl: float | None = None) -> dict:
+        """Only a worker that owns a resolved proposal may claim and execute it. A standing approval that
+        matches the exact action executes it without a person; ttl lets an unattended run wait longer."""
         action = actions.prepare(proposal, directory)
         identifier = uuid4().hex
         created = _now()
+        ttl = self.ttl if ttl is None else ttl
         item = Approval(id=identifier, run_id=run_id, node_id=node_id, kind=action.action,
                         fingerprint=fingerprint(run_id, node_id, identifier, action), created_at=created,
-                        expires_at=created + timedelta(seconds=self.ttl))
-        pending = _Pending(action, monotonic() + self.ttl)
+                        expires_at=created + timedelta(seconds=ttl))
+        if covered(action, standing):
+            item.status, item.decision, item.decided_at = "executing", "standing", created
+        pending = _Pending(action, monotonic() + ttl)
         with self._condition:
             with connection(self.db) as conn:
                 conn.execute("BEGIN IMMEDIATE")
@@ -159,7 +180,8 @@ class ToolBroker:
                 _write(conn, item)
             self._pending[item.id] = pending
         try:
-            item = self._await_claim(item, pending, stop)
+            if item.status != "executing":
+                item = self._await_claim(item, pending, stop)
             result = None
             reason = None
             if item.status == "executing":

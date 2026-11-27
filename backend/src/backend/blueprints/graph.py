@@ -13,7 +13,7 @@ from backend.blueprints import wired
 from backend.blueprints.schemas import (
     AdapterNode, AgentNode, Blueprint, BlueprintNode, DatasetNode, FilesNode, GenerationNode, InlineRows, Issue,
     FlowNode, KnowledgeNode, WorkflowNode,
-    Problems, RunRequest, ToolNode, TransformNode, ValueSchema,
+    Problems, RunRequest, ToolNode, TrainingNode, TransformNode, ValueSchema,
 )
 
 
@@ -134,9 +134,22 @@ def checked_contract(node, issues):
 def _node_contract(node, issues):
     _failure_contract(node, issues)
     if node.kind == "input":
-        _signature(issues, node, {}, {"value": None})
+        _signature(issues, node, {}, {"value": "string" if node.input_type != "json" else None})
+    elif isinstance(node, DatasetNode) and node.operation == "append-rows":
+        _signature(issues, node, {"rows": "array"}, {"receipt": "object"})
+        if node.binding is not None or (node.dataset_id is None) == (node.dataset_name is None):
+            issues.append(Issue(code="invalid_parameters", node_id=node.id, path="dataset_id",
+                                message="Choose a Training dataset, or name a new one"))
+    elif isinstance(node, TrainingNode):
+        _signature(issues, node, {"dataset_id": "string"}, {"receipt": "object"})
+        if node.binding.adapter_id is not None:
+            issues.append(Issue(code="invalid_parameters", node_id=node.id, path="binding.adapter_id",
+                                message="Train adapter starts from the base model alone"))
     elif isinstance(node, DatasetNode):
         _signature(issues, node, {}, {"rows": "array"})
+        if node.binding is None or node.dataset_id is not None or node.dataset_name is not None:
+            issues.append(Issue(code="invalid_parameters", node_id=node.id, path="binding",
+                                message="Provide JSON rows inline or choose a dataset"))
         rows = node.outputs.get("rows")
         if rows is not None and rows.items is None:
             issues.append(Issue(code="missing_row_schema", node_id=node.id, path="outputs.rows.items",
@@ -182,7 +195,9 @@ def _node_contract(node, issues):
                                     message="Choose which child Input receives each item"))
     elif isinstance(node, FilesNode):
         if node.operation == "read-files":
-            _signature(issues, node, {"folder": "string"}, {"files": "array"})
+            # names (optional): read only these file names in the folder, as a folder trigger passes new files.
+            names = {"names": "array"} if "names" in node.inputs else {}
+            _signature(issues, node, {"folder": "string", **names}, {"files": "array"})
         else:
             _signature(issues, node, {"value": None, "path": "string"}, {"receipt": "object"})
     elif isinstance(node, AgentNode):
@@ -453,6 +468,10 @@ def validate_request(graph: Graph, request: RunRequest) -> None:
         issues.extend(Issue(code="local_only", node_id=node.id,
                             message="Workflow steps run saved blueprints, so they run only locally")
                       for node in graph.nodes.values() if isinstance(node, WorkflowNode))
+        issues.extend(Issue(code="local_only", node_id=node.id,
+                            message="Save to dataset and Train adapter change the app's data, so they run only locally")
+                      for node in graph.nodes.values()
+                      if isinstance(node, TrainingNode) or (isinstance(node, DatasetNode) and node.operation == "append-rows"))
     if issues:
         raise Problems(issues)
 

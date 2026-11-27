@@ -22,12 +22,16 @@ from backend.blueprints.schemas import (
     RunSummary, RunSurface, ValidationResult,
 )
 from backend.blueprints.store import BlueprintStore, RevisionConflict
+from backend.blueprints import examples
+from backend.blueprints.evaluate import EvalCases, EvaluationReport, EvaluationStart, check_cases
+from backend.blueprints.triggers import Trigger, TriggerSettings, resolve as resolve_trigger
 from backend.blueprints.training import NodeAdapterRequest, NodeTrainingRequest, start_node_training
 from backend.paths import app_home
 from backend.routes.adapters import _get_store
 from backend.routes.models import _get_registry
 from backend.routes.training import _get_datasets, _get_manager
-from backend.training.schemas import TrainingJob
+from backend.tooling.actions import TrainingHooks
+from backend.training.schemas import TrainingConfig, TrainingJob
 
 
 class _BlueprintRoute(APIRoute):
@@ -59,6 +63,27 @@ def blueprint_setup() -> None:
     global _runner
     store = BlueprintStore(os.path.join(app_home(), "blueprints.db"))
     _runner = BlueprintRunner(store, BindingResolver(_get_registry(), _get_store(), _get_datasets()))
+    _runner.scheduler.start()
+    TrainingHooks.dataset = lambda dataset_id: _get_datasets().get(dataset_id)
+    TrainingHooks.start = _queue_training
+    TrainingHooks.model = _training_checkpoint
+
+
+def _training_checkpoint(model_id: str) -> str:
+    model = blueprint_runner().resolver.model(model_id)
+    if model.format == "gguf":
+        raise ValueError("GGUF files cannot be trained; choose a Transformers checkpoint")
+    return model.path
+
+
+def _queue_training(action, checkpoint: str):
+    """A Train adapter step's approved request, queued like a Training panel job."""
+    record = _get_datasets().get(action.dataset_id)
+    name = action.name.strip() or f"{record.name if record else 'Blueprint'} adapter"
+    config = TrainingConfig(name=name, base_model=checkpoint, dataset_id=action.dataset_id,
+                            epochs=action.epochs, rank=action.rank, alpha=2 * action.rank,
+                            learning_rate=action.learning_rate)
+    return _get_manager().start(config)
 
 
 def blueprint_runner() -> BlueprintRunner:
@@ -101,11 +126,15 @@ def require_tool_auth(request: Request) -> None:
 
 # Steps that can act outside the app: Tool and Files steps, and Workflow steps, whose saved
 # children may hold either.
-_EXTERNAL_KINDS = ("tool", "files", "workflow")
+_EXTERNAL_KINDS = ("tool", "files", "workflow", "training")
+
+
+def _acts_outside_node(node) -> bool:
+    return node.kind in _EXTERNAL_KINDS or (node.kind == "dataset" and node.operation == "append-rows")
 
 
 def _acts_outside(node) -> bool:
-    return node.kind in _EXTERNAL_KINDS
+    return _acts_outside_node(node)
 
 
 def _generation_node(revision: Revision, node_id: str) -> GenerationNode:
@@ -269,6 +298,76 @@ async def run_events(run_id: str, after: Offset = 0,
     return StreamingResponse(stream(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
 
 
+@router.post("/examples")
+def seed_examples():
+    """Save the bundled examples once per data folder (an example deleted later is not brought back)."""
+    runner = blueprint_runner()
+    workspace = Path(app_home()).absolute() / "tool-workspace"
+    try:
+        saved = examples.seed(runner.store, runner.resolver.models, workspace)
+    except (ValueError, OSError) as exc:
+        raise HTTPException(500, detail=f"The examples could not be saved: {exc}") from exc
+    return {"saved": saved}
+
+
+@router.get("/evaluations/{evaluation_id}")
+def get_evaluation(evaluation_id: RegistryId):
+    report = blueprint_runner().store.evaluation(evaluation_id)
+    if report is None:
+        raise HTTPException(404, detail="Evaluation not found")
+    return _report_view(report)
+
+
+@router.post("/evaluations/{evaluation_id}/cancel", status_code=204)
+def cancel_evaluation(evaluation_id: RegistryId):
+    if not blueprint_runner().cancel_evaluation(evaluation_id):
+        raise HTTPException(404, detail="This evaluation is not running")
+    return Response(status_code=204)
+
+
+def _report_view(record: str) -> dict:
+    report = EvaluationReport.model_validate_json(record)
+    return {**report.model_dump(mode="json"), "pass_rate": report.pass_rate}
+
+
+@router.get("/{blueprint_id}/evaluation-cases", response_model=EvalCases)
+def get_cases(blueprint_id: NodeId):
+    _revision(blueprint_id, None)
+    saved = blueprint_runner().store.cases(blueprint_id)
+    return EvalCases.model_validate_json(saved) if saved else EvalCases(cases=[])
+
+
+@router.put("/{blueprint_id}/evaluation-cases", response_model=EvalCases)
+def put_cases(blueprint_id: NodeId, body: EvalCases):
+    revision = _revision(blueprint_id, None)
+    try:
+        check_cases(revision.blueprint, body.cases)
+    except Problems as exc:
+        raise _invalid(exc) from exc
+    blueprint_runner().store.put_cases(blueprint_id, body.model_dump_json())
+    return body
+
+
+@router.get("/{blueprint_id}/evaluations")
+def list_evaluations(blueprint_id: NodeId):
+    return [_report_view(record) for record in blueprint_runner().store.evaluations(blueprint_id)]
+
+
+@router.post("/{blueprint_id}/evaluations", status_code=202)
+def start_evaluation(blueprint_id: NodeId, body: EvaluationStart):
+    runner = blueprint_runner()
+    revision = _revision(blueprint_id, body.revision)
+    saved = runner.store.cases(blueprint_id)
+    cases = EvalCases.model_validate_json(saved).cases if saved else []
+    try:
+        report = runner.evaluate(revision, cases)
+    except Problems as exc:
+        raise _invalid(exc) from exc
+    except RunnerUnavailable as exc:
+        raise HTTPException(503, detail=str(exc)) from exc
+    return {**report.model_dump(mode="json"), "pass_rate": report.pass_rate}
+
+
 @router.get("/{blueprint_id}", response_model=Revision, response_model_exclude_none=True)
 def get_blueprint(blueprint_id: str, revision: RevisionQuery = None):
     return _revision(blueprint_id, revision)
@@ -294,8 +393,12 @@ def update_blueprint(blueprint_id: NodeId, body: Blueprint,
 
 @router.delete("/{blueprint_id}", status_code=204)
 def delete_blueprint(blueprint_id: NodeId, expected_revision: Annotated[int, Query(ge=1, le=SQLITE_MAX_INTEGER)]):
+    runner = blueprint_runner()
     try:
-        if not blueprint_runner().store.delete(blueprint_id, expected_revision):
+        # Its trigger goes too; the lock keeps a trigger check from writing it back.
+        with runner.scheduler.lock:
+            deleted = runner.store.delete(blueprint_id, expected_revision)
+        if not deleted:
             raise HTTPException(404, detail="Blueprint not found")
     except RevisionConflict as exc:
         raise HTTPException(409, detail=str(exc)) from exc
@@ -305,6 +408,47 @@ def delete_blueprint(blueprint_id: NodeId, expected_revision: Annotated[int, Que
 @router.get("/{blueprint_id}/export", response_model=Blueprint, response_model_exclude_none=True)
 def export_blueprint(blueprint_id: str, revision: RevisionQuery = None):
     return _revision(blueprint_id, revision).blueprint
+
+
+def _trigger_view(trigger: Trigger) -> dict:
+    return trigger.model_dump(mode="json", exclude={"seen", "settling"})
+
+
+@router.get("/{blueprint_id}/trigger")
+def get_trigger(blueprint_id: NodeId):
+    record = blueprint_runner().store.trigger(blueprint_id)
+    if record is None:
+        raise HTTPException(404, detail="This blueprint has no trigger")
+    return _trigger_view(Trigger.model_validate_json(record))
+
+
+@router.put("/{blueprint_id}/trigger")
+def put_trigger(blueprint_id: NodeId, body: TriggerSettings, request: Request):
+    # A trigger runs without a person and can carry standing approvals, so it needs the desktop's credential.
+    require_tool_auth(request)
+    runner = blueprint_runner()
+    revision = _revision(blueprint_id, None)
+    with runner.scheduler.lock:
+        previous = runner.store.trigger(blueprint_id)
+        try:
+            trigger = resolve_trigger(blueprint_id, body, graph_for(revision.blueprint),
+                                      Path(app_home()).absolute() / "tool-workspace",
+                                      Trigger.model_validate_json(previous) if previous else None)
+        except Problems as exc:
+            raise _invalid(exc) from exc
+        runner.store.put_trigger(blueprint_id, trigger.model_dump_json())
+    return _trigger_view(trigger)
+
+
+@router.delete("/{blueprint_id}/trigger", status_code=204)
+def delete_trigger(blueprint_id: NodeId, request: Request):
+    require_tool_auth(request)
+    runner = blueprint_runner()
+    with runner.scheduler.lock:
+        removed = runner.store.delete_trigger(blueprint_id)
+    if not removed:
+        raise HTTPException(404, detail="This blueprint has no trigger")
+    return Response(status_code=204)
 
 
 @router.post("/{blueprint_id}/runs", response_model=RunSummary, status_code=202)

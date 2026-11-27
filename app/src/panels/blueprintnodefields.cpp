@@ -163,14 +163,16 @@ void BlueprintNodeFields::loadOptions() {
     const bool sameOperation = code == BlueprintPreview::operationId(m_original);
     m_detail->setText(spec["detail"].toString());
 
-    if (m_bindingShown && m_preview.live() && (code == "generate" || code == "reason" || code == "lora")) {
+    if (m_bindingShown && m_preview.live() && (code == "generate" || code == "reason" || code == "lora"
+                                               || code == "train-lora")) {
         m_binding = new ComboBox;
         m_binding->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
         m_binding->setMinimumContentsLength(12);
         const bool adapter = code == "lora";
         const QString key = adapter ? "adapter" : "model";
         refreshBindings(m_original["kind"] == spec["kind"] ? m_original[key].toString() : QString{});
-        Surface::field(body, adapter ? "Trained adapter" : "Local checkpoint", m_binding);
+        Surface::field(body, adapter ? "Trained adapter" : code == "train-lora" ? "Base checkpoint" : "Local checkpoint",
+                       m_binding);
         connect(m_binding, &QComboBox::currentIndexChanged, this, &BlueprintNodeFields::edited);
     }
     const auto config = spec["setting"].toObject();
@@ -445,8 +447,11 @@ void BlueprintNodeFields::refreshBindings(const QString &selection) {
         if (adapter && option["base_model"].isString()) title += " · " + option["base_model"].toString();
         if (!adapter && option["format"] == "gguf") title += " · GGUF";
         // Reasoning needs a checkpoint whose chat template can switch thinking on.
-        const bool unsupported = reasoning && option["thinking"] == false;
-        m_binding->addItem(unsupported ? title + " · no thinking" : title, option["id"].toString());
+        // Training needs Transformers weights; GGUF files cannot be trained.
+        const bool training = m_operation->currentData() == "train-lora";
+        const bool unsupported = (reasoning && option["thinking"] == false) || (training && option["format"] == "gguf");
+        m_binding->addItem(unsupported ? title + (training ? " · cannot be trained" : " · no thinking") : title,
+                           option["id"].toString());
         if (unsupported) BlueprintPreview::disableItem(m_binding, m_binding->count() - 1);
     }
     if (!selection.isEmpty() && m_binding->findData(selection) < 0)

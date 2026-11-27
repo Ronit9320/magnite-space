@@ -3,6 +3,7 @@
 
 #include "backend_client.h"
 #include "backend_manager.h"
+#include "panels/blueprintautomation.h"
 #include "panels/blueprintnodefields.h"
 #include "panels/blueprintpanel.h"
 #include "panels/blueprintpreview.h"
@@ -962,9 +963,12 @@ int runLiveBlueprintChecks(const QString &captures) {
     if (auto *save = visibleButton(panel, "Publish")) save->click();
     if (!check(until([&] { return !session.published().isEmpty() && visibleText(panel, "Revision 1"); }),
                "saving publishes a backend revision from the native editor")) return failures;
+    // The bundled examples are listed too, so the picker keeps its choice; the new revision joins the list.
     check(until([&] {
-        const auto *picker = visibleNamed<QComboBox>(chat, "Saved blueprint");
-        return picker && picker->currentData().toString() == graphId && visibleNamed<QPlainTextEdit>(chat, "Workflow inputs");
+        auto *picker = visibleNamed<QComboBox>(chat, "Saved blueprint");
+        if (!picker || picker->findData(graphId) < 0) return false;
+        if (picker->currentData().toString() != graphId) picker->setCurrentIndex(picker->findData(graphId));
+        return picker->currentData().toString() == graphId && visibleNamed<QPlainTextEdit>(chat, "Workflow inputs");
     }), "the open Conversation picker updates when the draft is published");
     if (auto *mode = visibleButton(chat, "Tool mode")) mode->click();
     auto *taskSend = visibleButton(chat, "Send ↑");
@@ -1345,6 +1349,152 @@ int runLiveBlueprintChecks(const QString &captures) {
             if (w6Receipt.isEmpty())
                 std::fprintf(stderr, "[blueprints-live] W6 run: %s\n",
                              QJsonDocument(session.run(w6Run)).toJson(QJsonDocument::Compact).left(2500).constData());
+
+            // Phase 5: the bundled examples are there on connect, laid out by step depth.
+            QHash<QString, QString> examples;
+            check(until([&] {
+                for (const auto &value : session.saved()) {
+                    const auto item = value.toObject();
+                    if (item["name"].toString().startsWith("Example ")) examples[item["name"].toString()] = item["id"].toString();
+                }
+                return examples.size() >= 9;
+            }, 15000), "the nine bundled examples (A, B and C) are listed when the app connects");
+            QJsonObject morning;
+            bool loaded = false;
+            session.getBlueprint(examples.value("Example C · Morning inbox"), true, [&](const auto &graph, const auto &) {
+                morning = graph;
+                loaded = true;
+            });
+            until([&] { return loaded; }, 10000);
+            QSet<QString> spots;
+            QSet<int> columns;
+            for (const auto &value : morning["nodes"].toArray()) {
+                const auto node = value.toObject();
+                spots.insert(QString("%1,%2").arg(node["x"].toInt()).arg(node["y"].toInt()));
+                columns.insert(node["x"].toInt());
+            }
+            check(morning["nodes"].toArray().size() >= 20 && spots.size() == morning["nodes"].toArray().size()
+                      && columns.size() >= 5,
+                  "an example opens laid out left to right by step depth, with no two steps on top of each other");
+
+            // Example C · Apply rules runs from the canvas without a model and flags a large refund.
+            QJsonObject rules;
+            loaded = false;
+            session.getBlueprint(examples.value("Example C · Apply rules"), true, [&](const auto &graph, const auto &) {
+                rules = graph;
+                loaded = true;
+            });
+            until([&] { return loaded; }, 10000);
+            const QJsonObject bigRefund{{"queue", "billing"}, {"priority", 2}, {"customer", "Tom"}, {"order_id", "D-900"},
+                                        {"refund_amount", 640}, {"summary", "Broken machine."}};
+            QString rulesRun;
+            if (!rules.isEmpty())
+                session.runLive(rules, QJsonObject{{"triage", bigRefund}}, {}, false,
+                                [&](const auto &run, const auto &) { rulesRun = run["id"].toString(); });
+            QJsonObject decision;
+            if (until([&] { return !rulesRun.isEmpty(); }) && settled(rulesRun))
+                for (const auto &value : session.run(rulesRun)["steps"].toArray())
+                    if (value.toObject()["id"] == "rules_object") decision = value.toObject()["output"].toObject()["value"].toObject();
+            check(decision["review"].toBool() && decision["reason"].toString() == "Needs review: Broken machine.",
+                  "Example C · Apply rules sends a 640 refund to a person");
+            if (!rulesRun.isEmpty()) {
+                panel.openRun(rulesRun);
+                pump(400);
+                capture(panel, "live-example-apply-rules-dark");
+            }
+
+            // Save to dataset adds rows to a Training dataset without an approval.
+            const QJsonObject rowSchema{{"type", "object"}, {"properties", QJsonObject{{"text", text}}}};
+            const QJsonObject rowsSchema{{"type", "array"}, {"items", rowSchema}};
+            auto rowNode = session.makeNode("dataset-rows", "rows", 0, 0);
+            rowNode["setting"] = R"([{"text": "first"}, {"text": "second"}])";
+            rowNode["out"] = QJsonArray{port("rows", "array", rowsSchema)};
+            auto saveRows = with(session.makeNode("append-rows", "save", 200, 0), {port("rows", "array", rowsSchema)},
+                                 {port("receipt", "receipt", object)});
+            saveRows["dataset_name"] = "Live check rows";
+            const auto savedOut = with(session.makeNode("output", "result", 400, 0), {port("value", "receipt", object)},
+                                       {port("value", "receipt", object)});
+            const auto saving = publish(QJsonObject{{"id", BlueprintPreview::id()}, {"name", "Save rows"}, {"revision", 0},
+                {"dirty", true}, {"nodes", QJsonArray{rowNode, saveRows, savedOut}},
+                {"edges", QJsonArray{edge("rows", "rows", "save", "rows"), edge("save", "receipt", "result", "value")}}});
+            QString saveRun;
+            if (!saving.isEmpty())
+                session.runLive(saving, QJsonObject{}, {}, false, [&](const auto &run, const auto &error) {
+                    saveRun = run["id"].toString();
+                    if (!error.isEmpty()) std::fprintf(stderr, "[blueprints-live] save rows start: %s\n", qPrintable(error));
+                });
+            QJsonObject saveReceipt;
+            if (until([&] { return !saveRun.isEmpty(); }) && settled(saveRun))
+                for (const auto &value : session.run(saveRun)["steps"].toArray())
+                    if (value.toObject()["id"] == "save") saveReceipt = value.toObject()["output"].toObject()["receipt"].toObject();
+            check(saveReceipt["rows_added"].toInt() == 2 && saveReceipt["name"] == "Live check rows"
+                      && session.run(saveRun)["decisions"].toArray().isEmpty(),
+                  "Save to dataset adds two rows to a named Training dataset with no approval");
+            if (saveReceipt["rows_added"].toInt() != 2)
+                std::fprintf(stderr, "[blueprints-live] save rows: %s\n",
+                             QJsonDocument(session.run(saveRun)).toJson(QJsonDocument::Compact).left(2000).constData());
+
+            // A schedule trigger saves beside the blueprint, and its dialog shows it.
+            QString triggerError = "pending";
+            session.api("PUT", "/blueprints/" + rules["id"].toString() + "/trigger",
+                QJsonObject{{"kind", "schedule"}, {"schedule", QJsonObject{{"daily_at", "07:30"}}},
+                            {"inputs", QJsonObject{{"triage", bigRefund}}}},
+                [&](const auto &, const auto &error) { triggerError = error; });
+            until([&] { return triggerError != "pending"; }, 8000);
+            check(triggerError.isEmpty(), "a daily trigger saves for Example C · Apply rules");
+            QString shownTime;
+            QTimer::singleShot(0, &panel, [&] {
+                QTimer::singleShot(1200, &panel, [&] {
+                    auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+                    if (!dialog) return;
+                    if (auto *time = dialog->findChild<QLineEdit *>("Time (24-hour)")) shownTime = time->text();
+                    for (auto *line : dialog->findChildren<QLineEdit *>())
+                        if (line->accessibleName() == "Time (24-hour)") shownTime = line->text();
+                    capture(*dialog, "live-trigger-dialog-dark");
+                    dialog->reject();
+                });
+            });
+            openBlueprintTrigger(session, &panel, rules);
+            check(shownTime == "07:30", "Run automatically shows the saved daily time");
+
+            // Evaluate: two labeled cases for Apply rules, one of them expecting the wrong decision.
+            QString reportText;
+            QTimer::singleShot(0, &panel, [&] {
+                auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+                if (!dialog) return;
+                QPlainTextEdit *cases = nullptr;
+                for (auto *edit : dialog->findChildren<QPlainTextEdit *>())
+                    if (edit->accessibleName() == "Cases (JSON)") cases = edit;
+                QJsonObject small = bigRefund;
+                small["refund_amount"] = 20;
+                const QJsonArray list{
+                    QJsonObject{{"id", "big-refund"}, {"inputs", QJsonObject{{"triage", bigRefund}}},
+                                {"expected", QJsonObject{{"rules", QJsonObject{{"review", true}}}}}},
+                    QJsonObject{{"id", "small-refund"}, {"inputs", QJsonObject{{"triage", small}}},
+                                {"expected", QJsonObject{{"rules", QJsonObject{{"review", true}}}}}}};
+                if (cases) cases->setPlainText(QString::fromUtf8(QJsonDocument(list).toJson()));
+                for (auto *button : dialog->findChildren<QPushButton *>())
+                    if (button->text().startsWith("Evaluate revision")) button->click();
+                auto *poll = new QTimer(dialog);
+                poll->setInterval(200);
+                QObject::connect(poll, &QTimer::timeout, dialog, [&, dialog, poll] {
+                    for (auto *label : dialog->findChildren<QLabel *>())
+                        if (label->text().contains("cases passed") && !label->text().contains("done…"))
+                            reportText = label->text();
+                    static int ticks = 0;
+                    if (!reportText.isEmpty() || ++ticks > 75) {
+                        poll->stop();
+                        capture(*dialog, "live-evaluate-dialog-dark");
+                        dialog->accept();
+                    }
+                });
+                poll->start();
+            });
+            openBlueprintEvaluation(session, &panel, rules);
+            check(reportText.contains("1 of 2 cases passed (50%)") && reportText.contains("rules.review: 1 of 2")
+                      && reportText.contains("small-refund: rules.review is false, expected true"),
+                  "Evaluate runs both cases and reports the pass rate, the field score and the failing case");
+            if (!reportText.contains("1 of 2")) std::fprintf(stderr, "[blueprints-live] evaluate: %s\n", qPrintable(reportText));
 
             // A node pinned to an older child revision can move to the latest one without losing its wires.
             auto revised = child;

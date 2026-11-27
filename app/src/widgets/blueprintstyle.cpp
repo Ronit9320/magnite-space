@@ -29,7 +29,7 @@ QString nodeFamily(const QString &kind) {
     if (kind == "input" || kind == "dataset") return "sources";
     if (kind == "knowledge") return "knowledge";
     if (kind == "model" || kind == "reasoning" || kind == "adapter" || kind == "agent" || kind == "selector"
-        || kind == "extractor") return "models";
+        || kind == "extractor" || kind == "training") return "models";
     if (kind == "tool" || kind == "files") return "tools";
     if (kind == "workflow") return "workflows";
     if (kind == "flow") return "flow";
@@ -76,6 +76,7 @@ QString nodeIcon(const QString &kind) {
     if (kind == "extractor") return "layers";
     if (kind == "pricing") return "check";
     if (kind == "tool") return "settings";
+    if (kind == "training") return "graduation-cap";
     if (kind == "files") return "folder";
     if (kind == "workflow") return "box";
     if (kind == "flow") return "refresh-cw";

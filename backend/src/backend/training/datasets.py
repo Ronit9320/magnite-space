@@ -29,6 +29,16 @@ CREATE TABLE IF NOT EXISTS datasets (
 """
 
 
+class RowError(ValueError):
+    """A row that cannot become a training sample, with its position in the appended rows."""
+    def __init__(self, index: int, message: str):
+        super().__init__(message)
+        self.index = index
+
+
+APPEND_LIMIT = 5000
+
+
 def _now() -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
@@ -114,6 +124,56 @@ class DatasetStore:
         )
         self._upsert(rec)
         return rec
+
+    def append_rows(self, rows: list, *, dataset_id: str | None = None,
+                    name: str | None = None) -> tuple[DatasetRecord, int]:
+        """Add rows to a dataset, chosen by id or found by name (created when no dataset has that name).
+        Each row is normalized like an uploaded JSONL line; one that fits no sample shape fails the call."""
+        if not isinstance(rows, list) or not rows:
+            raise RowError(0, "Provide at least one row")
+        if len(rows) > APPEND_LIMIT:
+            raise RowError(APPEND_LIMIT, f"Save at most {APPEND_LIMIT} rows at a time")
+        samples = []
+        for index, row in enumerate(rows):
+            try:
+                sample = _normalize_sample(row, index + 1)
+            except ValueError as exc:
+                raise RowError(index, str(exc)) from exc
+            if sample is None:
+                raise RowError(index, "Each row needs messages, instruction and output, prompt and response, "
+                                      "prompt and completion, or text")
+            samples.append(sample)
+        payload = "".join(json.dumps(s, ensure_ascii=False) + "\n" for s in samples)
+        ensure_utf8(payload, "Dataset")
+        with self._lock:
+            if dataset_id is not None:
+                record = self.get(dataset_id)
+                if record is None:
+                    raise ValueError(f"Training dataset '{dataset_id}' does not exist")
+            else:
+                record = next((r for r in self.list() if r.name == name), None)
+                if record is None:
+                    return self.ingest_content(name, payload, fmt="jsonl", source="blueprint"), len(samples)
+            if self._users.get(record.id):
+                raise ValueError(f"'{record.name}' is being read by a run or a training job; "
+                                 "save to it after that finishes")
+            with open(record.path, "r", encoding="utf-8") as handle:
+                existing = handle.read()
+            if existing and not existing.endswith("\n"):
+                existing += "\n"
+            tmp_path = record.path + ".tmp"
+            try:
+                with open(tmp_path, "w", encoding="utf-8") as handle:
+                    handle.write(existing + payload)
+                os.replace(tmp_path, record.path)
+            finally:
+                if os.path.exists(tmp_path):
+                    os.unlink(tmp_path)
+            record = record.model_copy(update={
+                "rows": record.rows + len(samples),
+                "size_kb": round(os.path.getsize(record.path) / 1024.0, 1)})
+            self._upsert(record)
+            return record, len(samples)
 
     # ---- queries --------------------------------------------------------
 
@@ -250,7 +310,8 @@ def _normalize_sample(obj: dict, row_num: int) -> Optional[dict]:
 
 def _normalize_jsonl(content: str) -> list[dict]:
     samples = []
-    for i, line in enumerate(content.splitlines(), 1):
+    # Lines end at "\n" only, as the trainer reads them: U+2028 and similar may appear raw inside strings.
+    for i, line in enumerate(content.split("\n"), 1):
         line = line.strip()
         if not line:
             continue

@@ -199,6 +199,8 @@ BlueprintPreview::BlueprintPreview(BackendClient *backend, QObject *parent, bool
                 {"detail", "Reuse a saved blueprint."}});
             types.append(QJsonObject{{"id", "flow"}, {"label", "Flow"},
                 {"detail", "Choose a path and join paths again."}});
+            types.append(QJsonObject{{"id", "training"}, {"label", "Training"},
+                {"detail", "Train an adapter from saved rows."}});
         }
         m_fixtures["nodeTypes"] = types;
         contracts["null"] = QJsonObject{{"label", "Null"}, {"schema", QJsonObject{{"type", "null"}}}};
@@ -215,6 +217,10 @@ BlueprintPreview::BlueprintPreview(BackendClient *backend, QObject *parent, bool
                 auto port = spec["out"].toArray().first().toObject();
                 port["id"] = "value";
                 spec["out"] = QJsonArray{port};
+                spec["settings"] = QJsonArray{QJsonObject{{"key", "input_type"}, {"label", "Input type"},
+                    {"default", "json"}, {"options", QJsonArray{QJsonArray{"json", "Text or JSON"},
+                        QJsonArray{"file", "A file (choose it when you run)"},
+                        QJsonArray{"folder", "A folder (choose it when you run)"}}}}};
             } else if (op == "first" || op == "count") {
                 spec["legacyOnly"] = true;  // Pick item and Summarize rows replace them.
             } else if (op == "field") {
@@ -356,6 +362,24 @@ BlueprintPreview::BlueprintPreview(BackendClient *backend, QObject *parent, bool
                             {"options", QJsonArray{option("no", "Stop the step"), option("yes", "Continue with the exit code")}}}}},
             {"in", QJsonArray{port("path", "Path", "text", true)}},
             {"out", QJsonArray{port("receipt", "Receipt", "receipt")}}});
+        // Learning (Phase 5): save rows to a Training dataset, then queue an adapter on a base checkpoint.
+        catalog.append(QJsonObject{{"id", "append-rows"}, {"kind", "dataset"}, {"label", "Save to dataset"},
+            {"detail", "Add rows to a Training dataset, found by name or created on first use. No approval: it is the app's own data."},
+            {"settings", QJsonArray{QJsonObject{{"key", "dataset_name"}, {"label", "Training dataset"},
+                {"default", "Blueprint examples"}, {"placeholder", "Triage corrections"}}}},
+            {"in", QJsonArray{port("rows", "Rows", "array")}},
+            {"out", QJsonArray{port("receipt", "Receipt", "receipt")}}});
+        catalog.append(QJsonObject{{"id", "train-lora"}, {"kind", "training"}, {"label", "Train adapter"},
+            {"detail", "Queue a LoRA adapter on a base checkpoint from a Training dataset, after approval. It returns at once."},
+            {"settings", QJsonArray{
+                QJsonObject{{"key", "epochs"}, {"label", "Epochs"}, {"default", "3"}, {"placeholder", "1 to 100"}},
+                QJsonObject{{"key", "rank"}, {"label", "Rank"}, {"default", "8"}, {"placeholder", "1 to 512"}},
+                QJsonObject{{"key", "learning_rate"}, {"label", "Learning rate"}, {"default", "0.0002"},
+                            {"placeholder", "0.0002"}},
+                QJsonObject{{"key", "adapter_name"}, {"label", "Adapter name (optional)"}, {"default", ""},
+                            {"placeholder", "Named after the dataset"}}}},
+            {"in", QJsonArray{port("dataset_id", "Dataset", "text")}},
+            {"out", QJsonArray{port("receipt", "Receipt", "receipt")}}});
         catalog.append(QJsonObject{{"id", "open"}, {"kind", "tool"}, {"label", "Open"},
             {"detail", "Open a file from the working folder or an http(s) address in its usual app, after approval."},
             {"in", QJsonArray{port("target", "File or address", "text")}},
@@ -485,7 +509,8 @@ BlueprintPreview::BlueprintPreview(BackendClient *backend, QObject *parent, bool
             m_serviceError = connected() ? QString{} : QString("The local service is disconnected. Reconnecting…");
             emit serviceChanged();
             if (!connected()) return;
-            refreshSaved();
+            // The bundled examples are saved once per data folder; list blueprints after that.
+            request("POST", "/blueprints/examples", {}, [this](int, const QJsonDocument &) { refreshSaved(); });
             refreshRuns("?limit=50");
             refreshRuns("?active=true");
             refreshRuns("?surface=chat&limit=20", true);
@@ -694,6 +719,26 @@ QString BlueprintPreview::settingError(const QJsonObject &node) const {
         const auto pattern = node["pattern"].toString().trimmed();
         if (pattern.isEmpty()) return "Enter a file pattern such as * or *.md.";
         if (pattern.size() > 256) return "Use at most 256 characters for the file pattern.";
+    }
+    if (code == "input" && node["input_type"].toString("json") != "json") {
+        const auto out = node["out"].toArray();
+        if (!out.isEmpty() && out.first().toObject()["type"] != "text")
+            return "File and folder inputs pass a path, so set the output type to Text.";
+    }
+    if (code == "append-rows") {
+        const auto name = node["dataset_name"].toString().trimmed();
+        if (name.isEmpty() && node["dataset_id"].toString().isEmpty()) return "Name the Training dataset to save to.";
+        if (name.size() > 200) return "Use at most 200 characters for the dataset name.";
+    }
+    if (code == "train-lora") {
+        bool ok = false;
+        const int epochs = node["epochs"].toString().trimmed().toInt(&ok);
+        if (!ok || epochs < 1 || epochs > 100) return "Enter 1 to 100 epochs.";
+        const int rank = node["rank"].toString().trimmed().toInt(&ok);
+        if (!ok || rank < 1 || rank > 512) return "Enter a rank from 1 to 512.";
+        const double rate = node["learning_rate"].toString().trimmed().toDouble(&ok);
+        if (!ok || rate <= 0 || rate > 1) return "Enter a learning rate above 0 and at most 1, such as 0.0002.";
+        if (node["adapter_name"].toString().size() > 200) return "Use at most 200 characters for the adapter name.";
     }
     if (code == "run-command") {
         const auto text = node["command"].toString();
@@ -1048,6 +1093,8 @@ QStringList BlueprintPreview::issues(const QJsonObject &blueprint) const {
         if (!invalidSetting.isEmpty()) result << name + " · " + invalidSetting;
         if (live() && (kind == "generate" || kind == "reason") && node["model"].toString().isEmpty())
             result << name + " needs a local checkpoint.";
+        if (live() && kind == "train-lora" && node["model"].toString().isEmpty())
+            result << name + " needs a base checkpoint to train.";
         if (kind == "lora" && node["adapter"].toString().isEmpty())
             result << name + " needs a trained adapter.";
         if ((kind == "run-blueprint" || kind == "for-each") && node["blueprint"].toString().isEmpty())
