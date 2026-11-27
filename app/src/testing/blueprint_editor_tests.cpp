@@ -2044,8 +2044,18 @@ void checkDataHelpers() {
     check(std::all_of(added.cbegin(), added.cend(), [&](const QString &op) { return transform.contains(op); })
               && !transform.contains("first") && !transform.contains("count"),
           "the Transform group lists the data helpers and no longer Get first item or Count items");
-    const auto field = live.makeNode("field", "get", 0, 0);
-    check(field["path"] == "name" && live.operation("field")["label"] == "Get field", "Get field reads a path");
+    auto field = live.makeNode("field", "get", 0, 0);
+    check(field["path"] == "name" && live.operation("field")["label"] == "Get field" && live.settingError(field).isEmpty(),
+          "a new Get field reads a path and passes the setting check");
+    field["path"] = R"(rows[0]["First Name"])";
+    const bool quoted = live.settingError(field).isEmpty();
+    field["path"] = "a..b";
+    check(quoted && !live.settingError(field).isEmpty(), "Get field accepts quoted keys and indexes and rejects empty parts");
+    auto rules = live.makeNode("filter", "keep", 0, 0);
+    rules["setting"] = "queue = \"billing\"\nitems[0].price > 3";
+    const bool twoRules = live.settingError(rules).isEmpty();
+    rules["setting"] = "queue = \"billing\"\nnot a rule";
+    check(twoRules && live.settingError(rules).contains("not a rule"), "Filter rows checks each of several rule lines");
 
     BlueprintNodeFields fields(live, "files", live.makeNode("read-files", "read", 0, 0));
     auto *wire = fields.findChild<QCheckBox *>("pattern wire");

@@ -604,7 +604,14 @@ QString BlueprintPreview::settingError(const QJsonObject &node) const {
     const auto value = node["setting"].toString();
     if (code == "dataset-rows" && node["dataset"].toString().isEmpty() && !parseJsonValue(value).isArray())
         return "Enter a valid JSON array for the dataset rows.";
-    if (code == "field" && value.trimmed().isEmpty()) return "Enter the name of the field to read.";
+    if (code == "field" && node.contains("path")) {
+        // Live Get field reads a path, such as customer.city, items[0].price or ["First Name"].
+        static const QRegularExpression path(R"(^([A-Za-z_][A-Za-z0-9_-]*|\["([^"\\]|\\.)*"\])(\.[A-Za-z_][A-Za-z0-9_-]*|\[\d+\]|\["([^"\\]|\\.)*"\])*$)");
+        if (!path.match(node["path"].toString().trimmed()).hasMatch())
+            return "Enter a path such as customer.city, items[0].price or [\"First Name\"].";
+    } else if (code == "field" && value.trimmed().isEmpty()) {
+        return "Enter the name of the field to read.";
+    }
     if (code == "constant") {
         const auto parsed = parseJsonValue(value);
         if (parsed.isUndefined()) return "Enter a valid JSON value. Use double quotes around text.";
@@ -643,8 +650,18 @@ QString BlueprintPreview::settingError(const QJsonObject &node) const {
                 return QString("Add an input port with the key %1, or remove {%1} from the template.").arg(name);
         }
     }
-    if (code == "filter" && parseRule(value).isEmpty())
-        return "Write the rule as field, comparison, value. Comparisons: = != > >= < <= contains.";
+    if (code == "filter") {
+        // One rule per line; at least one.
+        int rules = 0;
+        for (const auto &line : value.split('\n')) {
+            if (line.trimmed().isEmpty()) continue;
+            ++rules;
+            if (parseRule(line).isEmpty())
+                return QString("Write each rule as field, comparison, value (\"%1\"). Comparisons: = != > >= < <= contains.")
+                    .arg(line.trimmed());
+        }
+        if (!rules) return "Write at least one rule, such as amount >= 100.";
+    }
     if (code == "sort" && parseSort(value).isEmpty()) return "Enter a field name, optionally followed by desc.";
     if (code == "search" && !value.trimmed().isEmpty()) {
         bool number = false;
@@ -666,7 +683,8 @@ const std::pair<const char *, const char *> kRuleOperators[] = {
 }
 
 QJsonObject BlueprintPreview::parseRule(const QString &text) {
-    static const QRegularExpression rule(R"(^\s*([A-Za-z_][A-Za-z0-9_.-]*)\s*(>=|<=|!=|=|>|<|\bcontains\b)\s*(.+?)\s*$)");
+    // The field is a path: names, [0] indexes and ["quoted keys"].
+    static const QRegularExpression rule(R"(^\s*((?:[A-Za-z_][A-Za-z0-9_-]*|\["(?:[^"\\]|\\.)*"\])(?:\.[A-Za-z_][A-Za-z0-9_-]*|\[\d+\]|\["(?:[^"\\]|\\.)*"\])*)\s*(>=|<=|!=|=|>|<|\bcontains\b)\s*(.+?)\s*$)");
     const auto match = rule.match(text);
     if (!match.hasMatch()) return {};
     QString op;
