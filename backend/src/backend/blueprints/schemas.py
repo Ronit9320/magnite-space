@@ -80,11 +80,19 @@ class ValueSchema(Contract):
 Ports = Annotated[dict[PortName, ValueSchema], Field(max_length=16)]
 
 
+class OnFailure(Contract):
+    """What a step does when it fails: retry a model with the error (0–3 times), then stop the run or
+    produce its `failed` port so a failure path runs instead."""
+    retries: Annotated[int, Field(ge=0, le=3)] = 0
+    then: Literal["stop", "fallback"] = "stop"
+
+
 class Node(Contract):
     id: NodeId
     name: Title | None = None
     inputs: Ports = Field(default_factory=dict)
     outputs: Ports = Field(default_factory=dict)
+    on_failure: OnFailure | None = None
 
 
 class InputNode(Node):
@@ -363,6 +371,9 @@ class Step(StepSummary):
     outputs: dict[PortName, Value] = Field(default_factory=dict)
     # A Workflow step's child steps, in order (for For each, the first failed item's).
     children: list[Step] | None = None
+    # On failure: every failed attempt, and the failure that sent the step down its failure path.
+    attempts: list[Issue] | None = None
+    diverted: Issue | None = None
     # For each: one summary per item, and {"done", "total"} while it runs.
     items: list[ItemSummary] | None = None
     progress: dict[str, int] | None = None

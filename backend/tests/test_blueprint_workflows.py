@@ -401,7 +401,7 @@ class ForEachSessionTests(unittest.TestCase):
             def __init__(self):
                 self.loaded = None
 
-            def generate(self, node, inputs, bindings, stop):
+            def generate(self, node, inputs, bindings, stop, feedback=()):
                 if self.loaded != bindings.models[node.id].path:
                     Session.loads += 1
                     self.loaded = bindings.models[node.id].path

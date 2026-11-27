@@ -104,5 +104,118 @@ class BranchMergeTests(WorkflowTestCase):
         self.assertEqual([(e["index"], e["code"]) for e in run["results"]["problems"]], [(1, "no_result")])
 
 
+ANSWER = {"type": "object", "properties": {"n": {"type": "integer"}}, "required": ["n"]}
+
+
+class ScriptedSession:
+    """Stands in for the model session: returns scripted answers and records the feedback it got."""
+    answers: list = []
+    calls: list = []
+    gate = None
+
+    def generate(self, node, inputs, bindings, stop, feedback=None):
+        ScriptedSession.calls.append(list(feedback or []))
+        if ScriptedSession.gate is not None:
+            ScriptedSession.gate(stop)
+        answer = ScriptedSession.answers[min(len(ScriptedSession.calls) - 1, len(ScriptedSession.answers) - 1)]
+        return {"value": answer}
+
+    def close(self):
+        pass
+
+
+def model_graph(on_failure=None, rescue=False):
+    ask = node("ask", "model", "generate", inputs={"prompt": S}, outputs={"value": ANSWER},
+               binding={"model_id": "local:m"})
+    if on_failure is not None:
+        ask["on_failure"] = on_failure
+    nodes = [node("q", "input", "input", outputs={"value": S}), ask, output("answer", ANSWER)]
+    edges = [edge("q", "ask", in_port="prompt"), edge("ask", "answer")]
+    if rescue:
+        nodes += [node("why", "transform", "field", inputs={"value": O}, outputs={"value": O},
+                       parameters={"field": "error"}), output("rescued", O)]
+        edges += [edge("ask", "why", out_port="failed"), edge("why", "rescued")]
+    return blueprint(*nodes, edges=edges, name="Ask")
+
+
+class OnFailureTests(WorkflowTestCase):
+    def setUp(self):
+        super().setUp()
+        from unittest.mock import patch
+
+        from backend.blueprints.schemas import ModelSnapshot
+
+        ScriptedSession.answers, ScriptedSession.calls, ScriptedSession.gate = [], [], None
+        self.enterContext(patch("backend.blueprints.runner.BlueprintSession", ScriptedSession))
+        self.enterContext(patch("backend.blueprints.runner.check_runtime", return_value={}))
+        self.enterContext(patch("backend.blueprints.bindings.BindingResolver.model",
+                                return_value=ModelSnapshot(id="local:m", ref="m", path="/m")))
+
+    def run_ask(self, graph):
+        return self.finish(self.start(self.save(graph), {"q": "count"}))
+
+    def test_retry_feeds_the_error_back(self):
+        ScriptedSession.answers = [{"n": "x"}, {"n": 3}]
+        run = self.run_ask(model_graph({"retries": 2}))
+        self.assertEqual(run["status"], "passed", run.get("error"))
+        self.assertEqual(run["results"], {"answer": {"n": 3}})
+        ask = next(step for step in run["steps"] if step["node_id"] == "ask")
+        self.assertEqual([issue["path"] for issue in ask["attempts"]], ["outputs.value.n"])
+        self.assertEqual(ScriptedSession.calls[0], [])
+        self.assertIn("Your previous answer was rejected: outputs.value.n", ScriptedSession.calls[1][0])
+
+    def test_failure_path_runs_instead_of_stopping(self):
+        ScriptedSession.answers = [{"n": "x"}]
+        run = self.run_ask(model_graph({"retries": 1, "then": "fallback"}, rescue=True))
+        self.assertEqual(run["status"], "passed", run.get("error"))
+        self.assertEqual(run["results"]["rescued"]["path"], "outputs.value.n")
+        self.assertNotIn("answer", run["results"])
+        steps = {step["node_id"]: step for step in run["steps"]}
+        self.assertEqual(steps["answer"]["status"], "skipped")
+        self.assertEqual(len(steps["ask"]["attempts"]), 2)
+        self.assertEqual(steps["ask"]["diverted"]["code"], "invalid_value")
+        self.assertEqual(len(ScriptedSession.calls), 2)
+
+    def test_failure_path_step_failing_fails_the_run(self):
+        ScriptedSession.answers = [{"n": "x"}]
+        graph = model_graph({"then": "fallback"}, rescue=True)
+        next(n for n in graph["nodes"] if n["id"] == "why")["parameters"] = {"field": "missing"}
+        run = self.run_ask(graph)
+        self.assertEqual((run["status"], run["error"]["node_id"]), ("failed", "why"))
+        self.assertEqual(len(ScriptedSession.calls), 1)
+
+    def test_cancel_stops_retries(self):
+        import threading
+        import time as clock
+
+        started = threading.Event()
+
+        def hold(stop):
+            started.set()
+            stop.wait(2)
+
+        ScriptedSession.answers = [{"n": "x"}]
+        ScriptedSession.gate = hold
+        response = self.start(self.save(model_graph({"retries": 3})), {"q": "count"})
+        self.assertTrue(started.wait(5))
+        self.client.post(f"/blueprints/runs/{response.json()['id']}/cancel")
+        run = self.finish(response)
+        clock.sleep(0.2)
+        self.assertEqual(run["status"], "cancelled")
+        self.assertEqual(len(ScriptedSession.calls), 1)
+
+    def test_on_failure_contract(self):
+        graph = branch_graph()
+        next(n for n in graph["nodes"] if n["id"] == "big")["on_failure"] = {"retries": 1}
+        issues = self.client.post("/blueprints/validate", json=graph).json()["issues"]
+        self.assertTrue(any(i["code"] == "invalid_parameters" and i["node_id"] == "big" for i in issues), issues)
+        issues = self.client.post("/blueprints/validate", json=model_graph({"then": "stop"}, rescue=True)).json()["issues"]
+        self.assertTrue(any(i["code"] == "unknown_port" for i in issues), issues)
+        graph = branch_graph()
+        next(n for n in graph["nodes"] if n["id"] == "split")["on_failure"] = {"then": "fallback"}
+        issues = self.client.post("/blueprints/validate", json=graph).json()["issues"]
+        self.assertTrue(any(i["code"] == "invalid_parameters" and i["node_id"] == "split" for i in issues), issues)
+
+
 if __name__ == "__main__":
     unittest.main()

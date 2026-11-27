@@ -228,7 +228,7 @@ class GgufRuntimeTests(unittest.TestCase):
 
         def fake(name):
             class Session:
-                def generate(self, node, inputs, bindings, stop):
+                def generate(self, node, inputs, bindings, stop, feedback=()):
                     events.append(f"{name} generate")
                     return {"value": {}}
 

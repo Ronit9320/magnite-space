@@ -15,10 +15,13 @@ from backend.inference.engines.torch import TorchPeftEngine, messages_to_prompt,
 from backend.inference.supervisor import get_supervisor
 
 
-def model_messages(node: GenerationNode, inputs: dict) -> list[dict[str, str]]:
+def model_messages(node: GenerationNode, inputs: dict, feedback=()) -> list[dict[str, str]]:
     message = next(iter(inputs.values())) if len(inputs) == 1 else inputs
     if not isinstance(message, str):
         message = json.dumps(message, ensure_ascii=False, sort_keys=True)
+    if feedback:
+        # Retries add why earlier answers were rejected to the same turn (templates expect alternating roles).
+        message += "\n\n" + "\n".join(feedback)
     messages = [{"role": "user", "content": message}]
     if node.system_prompt:
         messages.insert(0, {"role": "system", "content": node.system_prompt})
@@ -288,7 +291,7 @@ class TorchBlueprintSession:
     def __init__(self):
         self._engine: TorchPeftEngine | None = None
 
-    def generate(self, node: GenerationNode, inputs: dict, bindings: Bindings, stop) -> dict:
+    def generate(self, node: GenerationNode, inputs: dict, bindings: Bindings, stop, feedback=()) -> dict:
         model = bindings.models[node.id]
         adapter = bindings.adapters.get(node.id)
         try:
@@ -300,7 +303,7 @@ class TorchBlueprintSession:
                     self._engine = TorchPeftEngine(model.path, offline_only=True)
                     self._engine.load()
                 raw = self._engine.generate_blueprint(
-                    model_messages(node, inputs), max_tokens=node.max_tokens,
+                    model_messages(node, inputs, feedback), max_tokens=node.max_tokens,
                     adapter=adapter.path if adapter else "", reasoning=isinstance(node, ReasoningNode), stop=stop,
                 )
         except Exception as exc:
@@ -325,7 +328,7 @@ class LlamaBlueprintSession:
     def __init__(self):
         self._engine = None
 
-    def generate(self, node: GenerationNode, inputs: dict, bindings: Bindings, stop) -> dict:
+    def generate(self, node: GenerationNode, inputs: dict, bindings: Bindings, stop, feedback=()) -> dict:
         from backend.inference.engines.llamacpp import LlamaCppEngine
 
         model = bindings.models[node.id]
@@ -336,7 +339,7 @@ class LlamaBlueprintSession:
                     context = min(gguf_info(model.path).context, MAX_GGUF_CONTEXT)
                     self._engine = LlamaCppEngine(model.path, n_ctx=context)
                     self._engine.load()
-                raw = self._engine.generate_blueprint(model_messages(node, inputs), max_tokens=node.max_tokens,
+                raw = self._engine.generate_blueprint(model_messages(node, inputs, feedback), max_tokens=node.max_tokens,
                                                       reasoning=isinstance(node, ReasoningNode), stop=stop)
         except Exception as exc:
             raise Problems([Issue(code="runtime_failed", node_id=node.id, message=str(exc))]) from exc
@@ -361,13 +364,13 @@ class BlueprintSession:
         self._format: str | None = None
         self._session = None
 
-    def generate(self, node: GenerationNode, inputs: dict, bindings: Bindings, stop) -> dict:
+    def generate(self, node: GenerationNode, inputs: dict, bindings: Bindings, stop, feedback=()) -> dict:
         model_format = bindings.models[node.id].format
         if self._session is None or self._format != model_format:
             self.close()
             self._session = LlamaBlueprintSession() if model_format == "gguf" else TorchBlueprintSession()
             self._format = model_format
-        return self._session.generate(node, inputs, bindings, stop)
+        return self._session.generate(node, inputs, bindings, stop, feedback)
 
     def close(self) -> None:
         if self._session is not None:

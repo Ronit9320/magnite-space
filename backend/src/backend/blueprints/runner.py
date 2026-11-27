@@ -11,7 +11,7 @@ from uuid import uuid4
 from backend.blueprints.bindings import BindingResolver
 from backend.blueprints.children import check_children_size, child_graphs, resolve_children
 from backend.blueprints.execute import (  # noqa: F401  (compare is part of this module's interface)
-    ExecutionContext, _json, compare, execute_node, run_for_each, run_workflow, step_inputs, validate_outputs,
+    ExecutionContext, _json, compare, run_for_each, run_step, run_workflow, step_inputs, validate_outputs,
 )
 from backend.blueprints.graph import Graph, graph_for, node_test_graph, validate_ports, validate_request
 from backend.blueprints.runtime import BlueprintSession, check_runtime
@@ -318,14 +318,17 @@ class BlueprintRunner:
                     outputs, children = run_workflow(node, inputs, ctx)
                     step = step.model_copy(update={"children": children})
                 else:
-                    outputs = execute_node(node, inputs, ctx)
+                    done = run_step(node, inputs, ctx)
+                    outputs = done.outputs
+                    step = step.model_copy(update={"attempts": done.attempts or None, "diverted": done.diverted})
                 if job.stop.is_set():
                     with self._lock:
                         self._can_continue(job)
                     return
                 ctx.count(outputs, node_id, "outputs")
                 step = step.model_copy(update={"outputs": outputs})
-                validate_outputs(node, outputs, node_id)
+                if isinstance(node, WorkflowNode):
+                    validate_outputs(node, outputs, node_id)
                 if isinstance(node, ToolNode) and node.operation == "approval" and job.run.mode == "fixture":
                     _validate_receipt(node_id, outputs["receipt"])
                 if job.run.test_node:
@@ -336,6 +339,10 @@ class BlueprintRunner:
                 results_json = _json(results) if last else None
             except Problems as exc:
                 issue = exc.issues[0]
+                if getattr(exc, "attempts", None):
+                    step = step.model_copy(update={"attempts": exc.attempts})
+                if getattr(exc, "outputs", None):
+                    step = step.model_copy(update={"outputs": exc.outputs})
                 if isinstance(node, WorkflowNode):
                     # Keep the progress the step reached, its item summaries and the failed child steps.
                     step = job.steps[node_id].model_copy(update={

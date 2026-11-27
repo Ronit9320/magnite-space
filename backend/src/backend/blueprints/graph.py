@@ -47,6 +47,15 @@ def _signature(issues, node, inputs, outputs):
                                     message=f"Port must have type '{expected_type}'"))
 
 
+# A step whose On failure is "fallback" produces this port instead of its outputs when it fails.
+FAILED_PORT = "failed"
+FAILED_SCHEMA = ValueSchema(type="object")
+
+
+def _fails_over(node) -> bool:
+    return node is not None and node.on_failure is not None and node.on_failure.then == "fallback"
+
+
 MERGE_INPUTS = ("a", "b", "c", "d", "e", "f", "g", "h")
 COMPARISONS = ("equals", "not-equals", "greater", "greater-or-equal", "less", "less-or-equal", "contains")
 _ORDERED = {"greater", "greater-or-equal", "less", "less-or-equal"}
@@ -78,7 +87,19 @@ _TRANSFORM_PORTS = {
 }
 
 
+def _failure_contract(node, issues):
+    if node.on_failure is None:
+        return
+    if node.kind in ("input", "output", "flow"):
+        issues.append(Issue(code="invalid_parameters", node_id=node.id, path="on_failure",
+                            message="Input, Output, Branch and Merge steps have no On failure setting"))
+    elif node.on_failure.retries and not isinstance(node, GenerationNode):
+        issues.append(Issue(code="invalid_parameters", node_id=node.id, path="on_failure.retries",
+                            message="Retries apply to Model and Reasoning steps"))
+
+
 def _node_contract(node, issues):
+    _failure_contract(node, issues)
     if node.kind == "input":
         _signature(issues, node, {}, {"value": None})
     elif isinstance(node, DatasetNode):
@@ -305,8 +326,10 @@ def graph_for(blueprint: Blueprint, *, allow_agent: bool = False) -> Graph:
         path = f"edges[{index}]"
         adapter_link = (isinstance(source, AdapterNode) and isinstance(target, GenerationNode)
                         and src.port == "adapter" and dest.port == "adapter" and dest.port not in target.inputs)
+        failure_link = _fails_over(source) and src.port == FAILED_PORT and src.port not in source.outputs
         if (not adapter_link and (isinstance(source, AdapterNode) or source is None or target is None
-                                 or src.port not in source.outputs or dest.port not in target.inputs)):
+                                 or (src.port not in source.outputs and not failure_link)
+                                 or dest.port not in target.inputs)):
             issues.append(Issue(code="unknown_port", node_id=dest.node, path=path,
                                 message="Edge must connect a declared output to a declared input"))
             continue
@@ -317,7 +340,8 @@ def graph_for(blueprint: Blueprint, *, allow_agent: bool = False) -> Graph:
         if adapter_link and target.binding.adapter_id:
             issues.append(Issue(code="conflicting_adapter", node_id=dest.node, path=path,
                                 message="Use one adapter per checkpoint node. Clear its direct adapter binding."))
-        if not adapter_link and not _compatible(source.outputs[src.port], target.inputs[dest.port]):
+        source_schema = FAILED_SCHEMA if failure_link else None if adapter_link else source.outputs[src.port]
+        if not adapter_link and not _compatible(source_schema, target.inputs[dest.port]):
             issues.append(Issue(code="incompatible_ports", node_id=dest.node, path=path,
                                 message=f"'{src.node}.{src.port}' is incompatible with '{dest.node}.{dest.port}'"))
         sources[dest.node][dest.port] = (src.node, src.port)
