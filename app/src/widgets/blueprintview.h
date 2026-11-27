@@ -52,6 +52,8 @@ public:
     void setLibraryShown(bool shown);
     bool libraryShown() const;
     void setRunStates(const QHash<QString, QString> &statusByNode, const QString &activeNode);
+    // Items done and total for each running For each node, shown on the node as "12 / 200".
+    void setRunProgress(const QHash<QString, QPair<int, int>> &doneAndTotalByNode);
     void clearRunStates();
     // Returns why an edge cannot be dropped, or an empty string when it can.
     void setDropValidator(std::function<QString(const QJsonObject &edge)> validator) { m_validator = std::move(validator); }
@@ -127,6 +129,7 @@ private:
     Button *m_libraryToggle = nullptr;
     QString m_selected;
     QHash<QString, QString> m_status;
+    QHash<QString, QPair<int, int>> m_progress;
     QString m_activeNode;
     bool m_autoFit = true;
     bool m_quiet = false;

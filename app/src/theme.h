@@ -77,6 +77,8 @@ inline QString blueprintFamilyKnowledge() { return isDark() ? QStringLiteral("#8
 inline QString blueprintFamilyModels() { return isDark() ? QStringLiteral("#FF784E") : QStringLiteral("#B8420F"); }
 inline QString blueprintFamilyTools() { return isDark() ? QStringLiteral("#C3A6FF") : QStringLiteral("#6B47B8"); }
 inline QString blueprintFamilyOutput() { return isDark() ? QStringLiteral("#8ED5AD") : QStringLiteral("#276749"); }
+inline QString blueprintFamilyFlow() { return isDark() ? QStringLiteral("#5FCFCF") : QStringLiteral("#1F7373"); }
+inline QString blueprintFamilyWorkflows() { return isDark() ? QStringLiteral("#F28FB8") : QStringLiteral("#A83A6A"); }
 inline QString blueprintPanelFill() { return isDark() ? QStringLiteral("#111113") : QStringLiteral("#FFFEF8"); }
 // Soft drop shadow colour for floating panels, #AARRGGBB.
 inline QString blueprintPanelShadow() { return isDark() ? QStringLiteral("#73000000") : QStringLiteral("#33281E14"); }

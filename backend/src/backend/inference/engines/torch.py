@@ -107,7 +107,7 @@ class TorchPeftEngine(BaseEngine):
         self._model.eval()
 
     def generate_blueprint(self, messages, *, max_tokens: int, adapter: str,
-                           reasoning: bool, stop) -> str:
+                           reasoning: bool, stop, schema: dict | None = None) -> str:
         """Select an adapter and generate synchronously under the supervisor lock."""
         import torch
         from transformers import StoppingCriteria, StoppingCriteriaList
@@ -132,9 +132,19 @@ class TorchPeftEngine(BaseEngine):
 
         selected = self._model.disable_adapter() if not adapter and self._blueprint_adapter else nullcontext()
         with torch.inference_mode(), selected:
+            extra = {}
+            if schema is not None:
+                from transformers import LogitsProcessorList
+
+                from backend.blueprints.constrain import JsonConstraint
+
+                config_ids = getattr(getattr(self._model, "generation_config", None), "eos_token_id", None)
+                stop_ids = config_ids if isinstance(config_ids, list) else [config_ids] if config_ids is not None else []
+                extra["logits_processor"] = LogitsProcessorList(
+                    [JsonConstraint(tokenizer, schema, prompt_length, reasoning, stop_ids)])
             result = self._model.generate(**inputs, max_new_tokens=max_tokens, do_sample=False,
                                           pad_token_id=tokenizer.pad_token_id,
-                                          stopping_criteria=StoppingCriteriaList([Cancelled()]))
+                                          stopping_criteria=StoppingCriteriaList([Cancelled()]), **extra)
         tokens = result[0, prompt_length:].tolist()
         if reasoning:
             ending = tokenizer.encode("</think>", add_special_tokens=False)

@@ -193,6 +193,12 @@ BlueprintPreview::BlueprintPreview(BackendClient *backend, QObject *parent, bool
                 {"detail", "Attach trained LoRA weights."}});
             types.append(QJsonObject{{"id", "knowledge"}, {"label", "Knowledge"},
                 {"detail", "Search your local documents."}});
+            types.append(QJsonObject{{"id", "files"}, {"label", "Files"},
+                {"detail", "Read folders and write results."}});
+            types.append(QJsonObject{{"id", "workflow"}, {"label", "Workflow"},
+                {"detail", "Reuse a saved blueprint."}});
+            types.append(QJsonObject{{"id", "flow"}, {"label", "Flow"},
+                {"detail", "Choose a path and join paths again."}});
         }
         m_fixtures["nodeTypes"] = types;
         contracts["null"] = QJsonObject{{"label", "Null"}, {"schema", QJsonObject{{"type", "null"}}}};
@@ -218,18 +224,18 @@ BlueprintPreview::BlueprintPreview(BackendClient *backend, QObject *parent, bool
         }
         const QJsonArray modelIn{QJsonObject{{"id", "value"}, {"name", "Input"}, {"type", "text"}, {"chooseType", true}}};
         const QJsonArray modelOut{QJsonObject{{"id", "value"}, {"name", "Result"}, {"type", "text"}, {"chooseType", true}}};
+        // Adapters are chosen in the binding; only older graphs keep a LoRA adapter pin.
         const QJsonObject adapterPort{{"id", "adapter"}, {"name", "LoRA adapter"}, {"type", "adapter-ref"}};
-        auto modelPorts = modelIn;
-        modelPorts.append(adapterPort);
+        const auto modelPorts = modelIn;
         catalog.append(QJsonObject{{"id", "generate"}, {"kind", "model"}, {"label", "Generate a response"},
-            {"detail", "Send named inputs to a local Transformers checkpoint. Return typed JSON or a single plain-text result."},
+            {"detail", "Send named inputs to a local Transformers or GGUF checkpoint. Return typed JSON or a single plain-text result."},
             {"in", modelPorts}, {"out", modelOut}});
         catalog.append(QJsonObject{{"id", "reason"}, {"kind", "reasoning"}, {"label", "Reason through a task"},
-            {"detail", "Use a Transformers checkpoint with explicit thinking. The output contains the final answer."},
+            {"detail", "Use a Transformers or GGUF checkpoint with explicit thinking. The output contains the final answer."},
             {"in", modelPorts}, {"out", modelOut}});
         catalog.append(QJsonObject{{"id", "lora"}, {"kind", "adapter"}, {"label", "Attach trained LoRA"},
             {"detail", "Select local adapter weights and connect them to the LoRA adapter port of a compatible checkpoint."},
-            {"out", QJsonArray{adapterPort}}});
+            {"legacyOnly", true}, {"out", QJsonArray{adapterPort}}});
         // Retired: kept so older graphs still draw and show the repair message.
         catalog.append(QJsonObject{{"id", "pi-reply"}, {"kind", "agent"}, {"label", "Retired Pi Agent"},
             {"detail", "This node was removed. Replace it with a Model node that has Plain text responses and put its instructions in the system prompt."},
@@ -298,6 +304,56 @@ BlueprintPreview::BlueprintPreview(BackendClient *backend, QObject *parent, bool
             {"setting", QJsonObject{{"label", "Number of passages"}, {"placeholder", "Blank uses the Knowledge panel setting"}}},
             {"in", QJsonArray{port("query", "Query", "text")}},
             {"out", QJsonArray{port("results", "Results", "array"), port("context", "Context", "text")}}});
+        // Files steps: several settings each (spec "settings"), every read or write approved by a person.
+        const auto option = [](const QString &value, const QString &title) { return QJsonArray{value, title}; };
+        catalog.append(QJsonObject{{"id", "read-files"}, {"kind", "files"}, {"label", "Read files"},
+            {"detail", "Read the text of every matching file in a folder, after one approval."},
+            {"settings", QJsonArray{
+                QJsonObject{{"key", "pattern"}, {"label", "Pattern"}, {"default", "*"}, {"placeholder", "*.md"}},
+                QJsonObject{{"key", "max_files"}, {"label", "File limit"}, {"default", "200"}, {"placeholder", "1 to 1000"}}}},
+            {"in", QJsonArray{port("folder", "Folder", "text")}},
+            {"out", QJsonArray{port("files", "Files", "array")}}});
+        auto writeValue = port("value", "Value", "text");
+        writeValue["chooseType"] = true;
+        catalog.append(QJsonObject{{"id", "write-file"}, {"kind", "files"}, {"label", "Write a file"},
+            {"detail", "Save a value as text, JSON, CSV or Markdown, after approving the exact path."},
+            {"settings", QJsonArray{
+                QJsonObject{{"key", "format"}, {"label", "Format"}, {"default", "text"}, {"options", QJsonArray{
+                    option("text", "Text"), option("json", "JSON"), option("csv", "CSV"), option("markdown", "Markdown")}}},
+                QJsonObject{{"key", "overwrite"}, {"label", "Overwrite"}, {"default", "no"}, {"options", QJsonArray{
+                    option("no", "No, stop if the file exists"), option("both", "Keep both, add a number"),
+                    option("yes", "Yes, replace it")}}}}},
+            {"in", QJsonArray{writeValue, port("path", "Path", "text")}},
+            {"out", QJsonArray{port("receipt", "Receipt", "receipt")}}});
+        // Flow steps. A typeGroup's ports share one type: wiring any of them re-types the rest.
+        auto branchValue = port("value", "Value", "text");
+        branchValue["chooseType"] = true;
+        catalog.append(QJsonObject{{"id", "branch"}, {"kind", "flow"}, {"label", "Branch"},
+            {"detail", "Send the value down the true or the false path; steps on the other path are skipped."},
+            {"typeGroup", QJsonArray{"value", "true", "false"}},
+            {"in", QJsonArray{port("condition", "Condition", "boolean"), branchValue}},
+            {"out", QJsonArray{port("true", "If true", "text"), port("false", "If false", "text")}}});
+        auto mergeIn = [&](const char *id, const char *name) {
+            auto entry = port(id, name, "text");
+            entry["chooseType"] = true;
+            return entry;
+        };
+        catalog.append(QJsonObject{{"id", "merge"}, {"kind", "flow"}, {"label", "Merge"},
+            {"detail", "Continue with the value from whichever path ran."},
+            {"typeGroup", QJsonArray{"a", "b", "c", "d", "e", "f", "g", "h", "value"}},
+            {"in", QJsonArray{mergeIn("a", "A"), mergeIn("b", "B")}}, {"out", QJsonArray{port("value", "Value", "text")}}});
+        // Workflow steps: their ports come from the chosen child revision (childPorts).
+        catalog.append(QJsonObject{{"id", "run-blueprint"}, {"kind", "workflow"}, {"label", "Run a blueprint"},
+            {"detail", "Run a saved blueprint as one step and use its outputs."},
+            {"in", QJsonArray{}}, {"out", QJsonArray{}}});
+        catalog.append(QJsonObject{{"id", "for-each"}, {"kind", "workflow"}, {"label", "For each item"},
+            {"detail", "Run a saved blueprint once for every item in a list, in order."},
+            {"settings", QJsonArray{
+                QJsonObject{{"key", "on_error"}, {"label", "If an item fails"}, {"default", "stop"}, {"options", QJsonArray{
+                    option("stop", "Stop the run"), option("skip", "Skip it and continue")}}},
+                QJsonObject{{"key", "max_items"}, {"label", "Item limit"}, {"default", "200"}, {"placeholder", "1 to 1000"}}}},
+            {"in", QJsonArray{port("items", "Items", "array")}},
+            {"out", QJsonArray{port("results", "Results", "array"), port("errors", "Errors", "array")}}});
         for (const auto &op : {QString("order-clause"), QString("order-price")})
             catalog.append(QJsonObject{{"id", op}, {"kind", "transform"}, {"label", op == "order-clause"
                 ? "Look up order clause" : "Validate and price order"}, {"legacyOnly", true}});
@@ -467,6 +523,26 @@ QString BlueprintPreview::settingError(const QJsonObject &node) const {
         if (!error.isEmpty()) return error;
     }
     if (code == "pi-reply" && value.size() > 16000) return "Use at most 16,000 characters for agent instructions.";
+    if (code == "merge") {
+        const auto inputs = node["in"].toArray();
+        if (inputs.size() < 2 || inputs.size() > 8) return "Merge takes 2 to 8 inputs.";
+        for (const auto &port : inputs)
+            if (!QStringLiteral("abcdefgh").contains(port.toObject()["id"].toString()) || port.toObject()["id"].toString().size() != 1)
+                return "Name Merge inputs a to h.";
+    }
+    if (code == "for-each") {
+        bool number = false;
+        const int limit = node["max_items"].toString().trimmed().toInt(&number);
+        if (!number || limit < 1 || limit > 1000) return "Enter an item limit from 1 to 1000.";
+    }
+    if (code == "read-files") {
+        bool number = false;
+        const int limit = node["max_files"].toString().trimmed().toInt(&number);
+        if (!number || limit < 1 || limit > 1000) return "Enter a file limit from 1 to 1000.";
+        const auto pattern = node["pattern"].toString().trimmed();
+        if (pattern.isEmpty()) return "Enter a file pattern such as * or *.md.";
+        if (pattern.size() > 256) return "Use at most 256 characters for the file pattern.";
+    }
     if (code == "template") {
         if (value.trimmed().isEmpty()) return "Enter the template text.";
         QSet<QString> keys;
@@ -555,12 +631,15 @@ QJsonObject BlueprintPreview::makeNode(const QString &operationKey, const QStrin
     const auto kind = spec["kind"].toString();
     const auto contracts = m_fixtures["contracts"].toObject();
     QJsonObject node{{"id", nodeId}, {"kind", kind}, {"operation", operationKey},
-        // Transform and Knowledge cards cover many operations, so name the node after what it does.
-        {"name", kind == "transform" || kind == "knowledge" ? spec["label"].toString() : nodeKindLabel(kind)},
+        // Transform, Knowledge and Files cards cover several operations, so name the node after what it does.
+        {"name", kind == "transform" || kind == "knowledge" || kind == "files" || kind == "workflow" || kind == "flow"
+                     ? spec["label"].toString() : nodeKindLabel(kind)},
         {"x", x}, {"y", y}};
     if (!live() && kind == "model") node["model"] = "qwen";
     const auto setting = spec["setting"].toObject();
     if (!setting.isEmpty()) node["setting"] = setting["default"].toString();
+    for (const auto &value : spec["settings"].toArray())
+        node[value.toObject()["key"].toString()] = value.toObject()["default"].toString();
     for (const auto &side : {QString("in"), QString("out")}) {
         QJsonArray ports;
         for (const auto &value : spec[side].toArray()) {
@@ -607,6 +686,22 @@ QJsonObject BlueprintPreview::withPortType(const QJsonObject &node, const QStrin
         ports.replace(i, port);
     }
     result[side] = ports;
+    // Ports in one type group (Branch's value and paths, Merge's inputs and output) share the type.
+    const auto group = operation(operationId(node))["typeGroup"].toArray();
+    if (group.contains(portId)) {
+        for (const auto &groupSide : {QString("in"), QString("out")}) {
+            auto members = result[groupSide].toArray();
+            for (int i = 0; i < members.size(); ++i) {
+                auto member = members.at(i).toObject();
+                if (!group.contains(member["id"])) continue;
+                member["type"] = type;
+                member["schema"] = schema;
+                members.replace(i, member);
+            }
+            result[groupSide] = members;
+        }
+        return result;
+    }
     // An operation that returns the type it receives keeps its single input and output in step.
     const auto other = side == "in" ? QString("out") : QString("in");
     auto paired = result[other].toArray();
@@ -748,6 +843,8 @@ QStringList BlueprintPreview::issues(const QJsonObject &blueprint) const {
             result << name + " needs a local checkpoint.";
         if (kind == "lora" && node["adapter"].toString().isEmpty())
             result << name + " needs a trained adapter.";
+        if ((kind == "run-blueprint" || kind == "for-each") && node["blueprint"].toString().isEmpty())
+            result << name + " needs a blueprint to run.";
         if (kind == "selector" || kind == "extractor") {
             const auto model = findById(m_fixtures["models"].toArray(), node["model"].toString());
             const auto adapter = findById(compatibleAdapters(node["model"].toString(), kind), node["adapter"].toString());
@@ -1092,4 +1189,33 @@ bool BlueprintPreview::supportedSchema(const QJsonObject &schema) {
     for (const auto &value : props)
         if (!supportedSchema(value.toObject())) return false;
     return true;
+}
+
+QPair<QJsonArray, QJsonArray> BlueprintPreview::childPorts(const QJsonObject &revision, const QString &operation,
+                                                           const QString &itemInput) {
+    QJsonArray inputs, outputs;
+    for (const auto &value : revision["nodes"].toArray()) {
+        const auto node = value.toObject();
+        const auto kind = node["kind"].toString();
+        if (kind != "input" && kind != "output") continue;
+        const auto port = node["out"].toArray().first().toObject();
+        const QJsonObject derived{{"id", node["id"]}, {"name", node["name"].toString(node["id"].toString())},
+                                  {"type", port["type"]}, {"schema", port["schema"]}};
+        (kind == "input" ? inputs : outputs).append(derived);
+    }
+    if (operation != "for-each") return {inputs, outputs};
+    const auto item = std::find_if(inputs.cbegin(), inputs.cend(), [&](const QJsonValue &port) {
+        return port.toObject()["id"] == itemInput;
+    });
+    if (outputs.size() != 1 || item == inputs.cend()) return {};
+    QJsonArray each{QJsonObject{{"id", "items"}, {"name", "Items"}, {"type", "array"},
+        {"schema", QJsonObject{{"type", "array"}, {"items", item->toObject()["schema"]}}}}};
+    for (const auto &port : inputs)
+        if (port.toObject()["id"] != itemInput) each.append(port);
+    const QJsonArray results{
+        QJsonObject{{"id", "results"}, {"name", "Results"}, {"type", "array"},
+            {"schema", QJsonObject{{"type", "array"}, {"items", outputs.first().toObject()["schema"]}}}},
+        QJsonObject{{"id", "errors"}, {"name", "Errors"}, {"type", "array"},
+            {"schema", QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "object"}}}}}}};
+    return {each, results};
 }

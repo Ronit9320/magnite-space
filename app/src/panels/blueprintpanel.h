@@ -105,6 +105,7 @@ private:
     void showEntryDetails(const BlueprintLibraryDock::Entry &entry, const QRect &anchor);
     void showCanvasRun(const QJsonObject &run);
     void showRunToast(const QJsonObject &run);
+    void showCanvasApprovals(const QJsonObject &run);
     void refreshRunOptions();
     void refreshRun();
     void refreshHistory();
@@ -140,6 +141,9 @@ private:
     bool m_runOnCanvas = false;
     bool m_runAfterPublish = false;
     FloatingPanel *m_toast = nullptr;
+    // Approvals a canvas run is waiting for, so they can be given without leaving the canvas.
+    FloatingPanel *m_canvasApproval = nullptr;
+    QString m_canvasApprovalKey;
     BlueprintDetails *m_details = nullptr;
     BlueprintLibraryDock::Entry m_detailsEntry;  // the library entry the details window shows
     QLabel *m_toastText = nullptr;

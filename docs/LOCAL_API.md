@@ -87,7 +87,7 @@ provided responses. Existing requests default to fixture mode.
 | Read a saved blueprint | `GET /blueprints/{id}` with optional `revision`. The default is the latest revision. |
 | Check graph and local bindings | `POST /blueprints/validate` with a document. The result has `valid` and `issues`. |
 | Check local runtime support | `POST /blueprints/capabilities` with a document. Reports device, estimated memory, context and thinking support by model node. |
-| List local checkpoint options | `GET /blueprints/checkpoints` lists eligible local Transformers checkpoints. `GET /blueprints/checkpoints/{model_id}` checks context size, thinking support, and compatible adapters for one checkpoint. |
+| List local checkpoint options | `GET /blueprints/checkpoints` lists eligible local Transformers and GGUF checkpoints, each with `format`. `GET /blueprints/checkpoints/{model_id}` checks `format`, context size, thinking support, and compatible adapters for one checkpoint (always none for GGUF). |
 | Export or import the portable document | `GET /blueprints/{id}/export` with optional `revision`, or `POST /blueprints/import` with the exported JSON |
 | Train an adapter for a node | `POST /blueprints/{id}/nodes/{node_id}/training` with typed `examples`, optional `revision`, and optional training `settings`. Returns an ordinary training job. |
 | Bind an existing or trained adapter | `PUT /blueprints/{id}/nodes/{node_id}/adapter` with the current `revision` and either `adapter_id` or a completed `training_job_id` for that node. Returns a new revision. |
@@ -144,7 +144,13 @@ and `additionalProperties` on the applicable types.
 | `adapter` / `lora` | Registered `adapter_id` → `adapter` (string resource reference). |
 | `agent` / `pi-reply` | Retired. Graphs that contain it still parse, but validation reports `retired_node` until it is replaced with a Model node. |
 | `tool` / `approval` | In local mode, an action object on `value` requests approval and produces `receipt` after dispatch. In fixture mode, `receipt` uses the supplied decision. |
-| `tool` / `agent` | Text or a chat message array on `value` starts Pi. `receipt` contains the final `text`. |
+| `tool` / `agent` | Only inside Tool mode's own runs (`tool_chat: true`); a saved blueprint containing it reports `retired_node`. Text or a chat message array on `value` starts Pi. `receipt` contains the final `text`. |
+| `files` / `read-files` | `folder` (string) → `files` (array of `{path, name, text}`, plus `skipped: "binary"` for binary files). `pattern` (glob, default `*`) and `max_files` (1–1000, default 200). Local mode only; one `read-files` approval for the folder. Links that lead outside the folder are left out; at most 8 MiB of text; a document that cannot be read becomes a row with `skipped: "unreadable"` and `error`. |
+| `files` / `write-file` | `value` (any) and `path` (string) → `receipt`. `format` is `text`, `json`, `csv` (an array of objects; the header is every key in first-seen order) or `markdown`; `overwrite` defaults to false. Local mode only; one `write` approval for the exact path, at most 16 MiB. |
+| `workflow` / `run-blueprint` | `blueprint_id` and `revision` pin a saved child. Inputs are the child's Input node IDs and outputs its Output node IDs, with the child's types; a mismatch fails admission with `child_contract`. The step's trace has the child steps in `children`. |
+| `workflow` / `for-each` | Like `run-blueprint`, plus `item_input` (the child Input that receives each item), `on_error` (`stop` or `skip`) and `max_items` (1–1000, default 200). Inputs are `items` (array of the item Input's type) and the child's other Inputs; outputs are `results` and `errors` (`[{index, code, message}]`). The step has `items` (`[{index, status, duration_ms, error}]`) and `progress` (`{done, total}`), and `children` for the first failed item. The child may not contain Tool or Files steps. |
+| `flow` / `branch` | `condition` (boolean) and `value` → exactly one of `true` / `false` (the value's type). Steps wired only from the other port are `skipped`. Runs in fixture and local mode. |
+| `flow` / `merge` | 2–8 inputs named `a`…`h` of one type → `value`, the first present input. Runs while any input is present; skipped when none is. |
 | `output` / `output` | `value` → `value` and run `results[node_id]` |
 
 `parse-json` takes a string, `field` takes an object, and `first` and `count`
@@ -157,6 +163,29 @@ binding before execution. A checkpoint can have one Adapter link or a direct
 `binding.adapter_id`. For an isolated test, supply the effective adapter
 as `binding.adapter_id` on the test node.
 
+Any step except Input, Output, Branch and Merge can take `on_failure:
+{"retries": 0-3, "then": "stop" | "fallback"}`. Retries apply to Model and
+Reasoning steps and repeat the generation with the rejection reasons added.
+With `then: "fallback"` a final failure produces only the step's `failed` port,
+`{"error": {"code", "path", "message"}, "inputs": {...}}`, which edges may use
+although it is not declared in `outputs`; the step's normal outputs are absent,
+so their steps are skipped. Steps record `attempts` (the failed attempts' issues,
+when the step retried) and `diverted` (the issue that sent it down the failure
+path). A run passes when every step passed or was skipped. Model and Reasoning
+nodes take `constrain` (default on for JSON replies): llama.cpp generates with a
+grammar built from the output schema, Torch filters tokens to keep a valid
+prefix; value rules are still validated afterwards.
+
+Workflow steps run their pinned child revisions inline in the same run and
+model session. Admission (`POST /blueprints/{id}/runs`) resolves every child
+and reports `child_unavailable` (deleted revision), `workflow_cycle` (a
+blueprint calling itself, directly or not), `workflow_depth` (more than three
+levels) or `child_contract`. The run snapshot freezes the children in
+`snapshot.children`. A child's failure fails the Workflow step with the child's
+code and `path: "child:<child node id>"`. Files and Workflow nodes run only in
+local mode (`local_only` otherwise), and runs or node tests containing Tool,
+Files or Workflow nodes require the authenticated desktop launch.
+
 Save requires a structurally valid graph. Validate, import, and run admission
 also resolve registered datasets, local Transformers checkpoints, and compatible
 PEFT adapters. Change registry IDs in the document before importing it into a
@@ -164,7 +193,8 @@ profile with different IDs. Import assigns a fresh blueprint ID and revision 1.
 Graph or binding errors include a code and, where applicable, a node ID and path.
 
 Local execution uses a registered, unquantized Transformers text checkpoint
-with local Safetensors weights and tokenizer files. LoRA adapters must match
+with local Safetensors weights and tokenizer files, or a GGUF file run through
+llama.cpp (greedy decoding, context capped at 8,192 tokens, no adapters). LoRA adapters must match
 that checkpoint and support switching without shared biases. A local run holds
 one Blueprint checkpoint at a time. Model loading, adapter selection, and
 generation share the inference lock with chat. A loaded chat model contributes
@@ -232,7 +262,11 @@ A local Blueprint can pass `{"action":"open","target":"..."}`,
 `approval` node. The run request may specify an absolute `working_directory`
 for either surface. Its default is `tool-workspace/` under `MAGNITE_HOME`.
 Open accepts a regular file, folder, or HTTP(S) URL. Read accepts a file or
-folder and returns its text or listing in the receipt's `output`. Commands run
+folder and returns its text or listing in the receipt's `output`. Files steps
+use two more kinds: `read-files` (`target` folder, `pattern`, `limit`; the
+receipt's `data` holds the rows) and `write` (`target`, `content`,
+`overwrite`). Their pending details show the file count and first names, or
+the path, size and a preview; the fingerprint covers the whole content. Commands run
 directly with the displayed executable, argument array, and working directory.
 Their receipt has `outcome`, `exit_code`, and combined `output` capped at
 16,000 bytes. Open reports dispatch to the operating system. Output stays in

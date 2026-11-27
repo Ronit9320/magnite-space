@@ -12,7 +12,7 @@ from backend.blueprints.schemas import (
     LocalRows, ModelSnapshot, Problems, checked_json,
 )
 from backend.models.registry import ModelRegistry
-from backend.models.resolution import has_transformer_weights
+from backend.models.resolution import gguf_file, has_transformer_weights
 from backend.training.datasets import DatasetStore
 
 MAX_DATASET_BYTES = 16 * 1024**2
@@ -105,11 +105,13 @@ class BindingResolver:
         if record is None:
             raise ValueError(f"Model '{model_id}' is not registered locally")
         if record.status != "ready" or record.source not in ("huggingface", "local") or not record.path:
-            raise ValueError(f"Model '{model_id}' requires a ready local Transformers checkpoint")
+            raise ValueError(f"Model '{model_id}' requires a ready local Transformers or GGUF checkpoint")
         path = Path(record.path).resolve()
-        if not path.is_dir() or not has_transformer_weights(path):
-            raise ValueError(f"Model '{model_id}' requires a local Transformers checkpoint with weights")
-        return ModelSnapshot(id=record.id, ref=record.ref, path=str(path))
+        if path.is_dir() and has_transformer_weights(path):
+            return ModelSnapshot(id=record.id, ref=record.ref, path=str(path))
+        if (weights := gguf_file(path)) is not None:
+            return ModelSnapshot(id=record.id, ref=record.ref, path=str(weights.resolve()), format="gguf")
+        raise ValueError(f"Model '{model_id}' requires a local Transformers or GGUF checkpoint with weights")
 
     def adapter(self, adapter_id: str) -> AdapterSnapshot:
         record = self.adapters.get(adapter_id)

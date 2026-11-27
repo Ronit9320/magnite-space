@@ -92,10 +92,14 @@ QJsonObject apiNode(const QJsonObject &node) {
         for (const auto &value : node[side].toArray()) {
             const auto port = value.toObject();
             if (side == "in" && port["type"] == "adapter-ref") continue;
+            if (side == "out" && port["id"] == "failed" && node["onFailure"] == "fallback") continue;
             ports[port["id"].toString()] = port["schema"];
         }
         body[side == "in" ? "inputs" : "outputs"] = ports;
     }
+    const auto retries = node["retries"].toString("0").toInt();
+    if (node["onFailure"] == "fallback" || retries > 0)
+        body["on_failure"] = QJsonObject{{"retries", retries}, {"then", node["onFailure"].toString("stop")}};
     if (kind == "model" || kind == "reasoning") {
         QJsonObject binding{{"model_id", node["model"].toString()}};
         if (!node["adapter"].toString().isEmpty()) binding["adapter_id"] = node["adapter"];
@@ -107,6 +111,23 @@ QJsonObject apiNode(const QJsonObject &node) {
         body["adapter_id"] = node["adapter"];
     } else if (kind == "agent") {
         body["instructions"] = node["setting"].toString();
+    } else if (kind == "workflow") {
+        body["blueprint_id"] = node["blueprint"];
+        body["revision"] = node["revision"].toInteger();
+        if (op == "for-each") {
+            body["item_input"] = node["itemInput"];
+            body["on_error"] = node["on_error"].toString("stop");
+            body["max_items"] = node["max_items"].toString("200").trimmed().toInt();
+        }
+    } else if (kind == "files") {
+        if (op == "read-files") {
+            body["pattern"] = node["pattern"].toString("*");
+            body["max_files"] = node["max_files"].toString("200").trimmed().toInt();
+        } else {
+            body["format"] = node["format"].toString("text");
+            body["overwrite"] = node["overwrite"] == "yes";
+            body["keep_both"] = node["overwrite"] == "both";
+        }
     } else if (kind == "dataset") {
         if (node["dataset"].toString().isEmpty()) {
             const auto rows = QJsonDocument::fromJson(node["setting"].toString().toUtf8());
@@ -180,7 +201,6 @@ QJsonObject editorNode(const QJsonObject &node, const QJsonObject &layout, int i
         result["maxTokens"] = node["max_tokens"];
         result["response"] = node["response"];
         result["prompt"] = node["system_prompt"];
-        addAdapterInput(result);
     } else if (binding["source"] == "local") {
         result["dataset"] = binding["dataset_id"];
         result["setting"] = "[]";
@@ -202,6 +222,35 @@ QJsonObject editorNode(const QJsonObject &node, const QJsonObject &layout, int i
     if (node["operation"] == "constant")
         result["setting"] = BlueprintPreview::jsonText(node["parameters"].toObject()["value"]);
     if (node["kind"] == "agent") result["setting"] = node["instructions"].toString();
+    if (node["on_failure"].isObject()) {
+        const auto policy = node["on_failure"].toObject();
+        result["onFailure"] = policy["then"].toString("stop");
+        result["retries"] = QString::number(policy["retries"].toInt());
+        if (result["onFailure"] == "fallback") {
+            auto outputs = result["out"].toArray();
+            outputs.append(QJsonObject{{"id", "failed"}, {"name", "Failed"}, {"type", "object"},
+                                       {"schema", QJsonObject{{"type", "object"}}}});
+            result["out"] = outputs;
+        }
+    }
+    if (node["kind"] == "workflow") {
+        result["blueprint"] = node["blueprint_id"];
+        result["revision"] = node["revision"];
+        if (node["operation"] == "for-each") {
+            result["itemInput"] = node["item_input"];
+            result["on_error"] = node["on_error"].toString("stop");
+            result["max_items"] = QString::number(node["max_items"].toInt(200));
+        }
+    }
+    if (node["kind"] == "files") {
+        if (node["operation"] == "read-files") {
+            result["pattern"] = node["pattern"].toString("*");
+            result["max_files"] = QString::number(node["max_files"].toInt(200));
+        } else {
+            result["format"] = node["format"].toString("text");
+            result["overwrite"] = node["overwrite"].toBool() ? "yes" : node["keep_both"].toBool() ? "both" : "no";
+        }
+    }
     if (node["kind"] == "adapter") {
         result["adapter"] = node["adapter_id"];
         result["out"] = QJsonArray{adapterPort()};
@@ -222,9 +271,25 @@ QJsonObject editorGraph(const QJsonObject &revision, const QJsonObject &layout =
         const auto from = edge["source"].toObject();
         const auto to = edge["target"].toObject();
         edges.append(QJsonObject{{"from", from["node"]}, {"out", from["port"]}, {"to", to["node"]}, {"in", to["port"]}});
+        // Older graphs link an Adapter node to a model node's LoRA adapter pin; keep that pin.
+        if (to["port"] == "adapter")
+            for (int i = 0; i < nodes.size(); ++i)
+                if (nodes[i].toObject()["id"] == to["node"]) {
+                    auto target = nodes[i].toObject();
+                    addAdapterInput(target);
+                    nodes[i] = target;
+                }
     }
     return {{"id", revision["id"]}, {"revision", revision["revision"]}, {"name", doc["name"]},
         {"description", layout["description"].toString()}, {"nodes", nodes}, {"edges", edges}, {"dirty", false}};
+}
+
+QString approvalType(const QString &kind) {
+    if (kind == "command") return "Run command";
+    if (kind == "read") return "Read file or folder";
+    if (kind == "read-files") return "Read files";
+    if (kind == "write") return "Write a file";
+    return "Open target";
 }
 
 qint64 timestamp(const QJsonValue &date) {
@@ -245,6 +310,29 @@ QJsonObject runSummary(const QJsonObject &raw) {
     if (raw["error"].isObject()) record["error"] = issuesText(QJsonArray{raw["error"]});
     if (raw["tool_chat"].isBool()) record["toolChat"] = raw["tool_chat"];
     return record;
+}
+
+// A Workflow step's child steps for the trace: name, status, duration and error, with their own children.
+QJsonArray childSteps(const QJsonArray &raw, const QJsonObject &child) {
+    const auto nodes = child["blueprint"].toObject()["nodes"].toArray();
+    const auto grandchildren = child["children"].toObject();
+    QJsonArray result;
+    for (const auto &value : raw) {
+        const auto step = value.toObject();
+        const auto id = step["node_id"].toString();
+        const auto node = findById(nodes, id);
+        QJsonObject entry{{"id", id}, {"name", node["name"].toString(titleCase(id))}, {"kind", node["kind"]},
+                          {"operation", node["operation"]}, {"status", step["status"]},
+                          {"inputs", step["inputs"]}, {"output", step["outputs"]}};
+        if (step["duration_ms"].isDouble()) entry["duration"] = qRound64(step["duration_ms"].toDouble());
+        if (step["error"].isObject()) entry["error"] = step["error"].toObject()["message"];
+        if (step["diverted"].isObject()) entry["diverted"] = step["diverted"].toObject()["message"];
+        if (step["attempts"].isArray()) entry["attempts"] = step["attempts"].toArray().size();
+        if (step["children"].isArray())
+            entry["children"] = childSteps(step["children"].toArray(), grandchildren[id].toObject());
+        result.append(entry);
+    }
+    return result;
 }
 
 QJsonObject displayRun(const QJsonObject &raw, const QJsonArray &approvals) {
@@ -287,7 +375,7 @@ QJsonObject displayRun(const QJsonObject &raw, const QJsonArray &approvals) {
         const bool pending = item["status"] == "pending" && !action.isEmpty() && active(record);
         const auto status = item["status"].toString();
         QJsonObject decision{{"id", item["id"]}, {"fingerprint", item["fingerprint"]}, {"stepId", item["node_id"]},
-            {"type", item["kind"] == "command" ? "Run command" : item["kind"] == "read" ? "Read file or folder" : "Open target"},
+            {"type", approvalType(item["kind"].toString())},
             {"status", pending ? QString("waiting") : status == "pending" ? QString("unavailable") : status},
             {"expires", timestamp(item["expires_at"])}, {"outcome", item["outcome"]}};
         if (action.contains("executable")) {
@@ -296,6 +384,9 @@ QJsonObject displayRun(const QJsonObject &raw, const QJsonArray &approvals) {
             decision["cwd"] = action["working_directory"];
         } else if (action.contains("target")) {
             decision["target"] = action["target"];
+            for (const auto *field : {"pattern", "files", "sample", "bytes", "overwrite", "preview", "replaces",
+                                      "renamed_from"})
+                if (action.contains(field)) decision[field] = action[field];
         }
         if (pending) paused.insert(item["node_id"].toString());
         decisions.append(decision);
@@ -314,6 +405,13 @@ QJsonObject displayRun(const QJsonObject &raw, const QJsonArray &approvals) {
         entry["output"] = step["outputs"];
         if (step["duration_ms"].isDouble()) entry["duration"] = qRound64(step["duration_ms"].toDouble());
         if (step["error"].isObject()) entry["error"] = issuesText(QJsonArray{step["error"]}, {{id, QString{}}});
+        if (step["children"].isArray())
+            entry["children"] = childSteps(step["children"].toArray(),
+                                           raw["snapshot"].toObject()["children"].toObject()[id].toObject());
+        if (step["items"].isArray()) entry["items"] = step["items"];
+        if (step["attempts"].isArray()) entry["attempts"] = step["attempts"].toArray().size();
+        if (step["diverted"].isObject()) entry["diverted"] = step["diverted"].toObject()["message"];
+        if (step["progress"].isObject()) entry["progress"] = step["progress"];
         steps.append(entry);
     }
     record["steps"] = steps;
@@ -590,7 +688,8 @@ void BlueprintPreview::loadRun(const QString &id, Result done) {
                 auto decision = decisions.at(index).toObject();
                 if (decision["status"] == "waiting" || decision["status"] == "unavailable") continue;
                 const auto old = findById(previous, decision["id"].toString());
-                for (const auto *field : {"executable", "args", "cwd", "target"})
+                for (const auto *field : {"executable", "args", "cwd", "target", "pattern", "files", "sample",
+                                          "bytes", "overwrite", "preview", "replaces", "renamed_from"})
                     if (old.contains(field)) decision[field] = old[field];
                 decisions.replace(index, decision);
             }
@@ -611,7 +710,9 @@ void BlueprintPreview::loadRun(const QString &id, Result done) {
         const auto raw = doc.object();
         const auto nodes = raw["snapshot"].toObject()["blueprint"].toObject()["nodes"].toArray();
         for (const auto &value : nodes) {
-            if (value.toObject()["kind"] != "tool" || raw["mode"] != "local") continue;
+            // Tool and Files steps ask for approvals; a Workflow step's children can too.
+            static const QStringList asking{"tool", "files", "workflow"};
+            if (!asking.contains(value.toObject()["kind"].toString()) || raw["mode"] != "local") continue;
             request("GET", runPath(id) + "/approvals", {}, [raw, finish](int status, const QJsonDocument &doc) {
                 if (status != 200) {
                     finish({}, errorText(status, doc));

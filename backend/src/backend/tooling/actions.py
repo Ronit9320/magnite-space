@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime, timezone
 import os
 from pathlib import Path
 import shutil
 import signal
+import stat
 import subprocess
 from threading import Event, Thread
 from time import monotonic
@@ -48,7 +50,31 @@ class CommandAction(BaseModel):
     arguments: list[Argument] = Field(max_length=32)
 
 
-PROPOSAL = TypeAdapter(Annotated[OpenAction | ReadAction | CommandAction, Field(discriminator="action")])
+class ReadFilesAction(BaseModel):
+    """Read the text of every file in one folder that matches a pattern, after one approval."""
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+    action: Literal["read-files"]
+    target: Target
+    pattern: Annotated[Argument, Field(min_length=1, max_length=256)] = "*"
+    limit: Annotated[int, Field(ge=1, le=1000)] = 200
+
+
+WRITE_LIMIT = 16 * 1024**2
+
+
+class WriteAction(BaseModel):
+    """Write text to one file. An existing file is replaced only when overwrite is set."""
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+    action: Literal["write"]
+    target: Target
+    content: str
+    overwrite: bool = False
+    # When the file exists and overwrite is off: save beside it as "name (2).ext" instead of failing.
+    keep_both: bool = False
+
+
+PROPOSAL = TypeAdapter(Annotated[OpenAction | ReadAction | CommandAction | ReadFilesAction | WriteAction,
+                                 Field(discriminator="action")])
 
 
 @dataclass(frozen=True)
@@ -71,15 +97,35 @@ class PathIdentity:
 
 @dataclass(frozen=True)
 class PreparedAction:
-    action: Literal["open", "read", "command"]
+    action: Literal["open", "read", "command", "read-files", "write"]
     target: str
     arguments: tuple[str, ...]
     directory: Path
     paths: tuple[PathIdentity, ...]
+    pattern: str = ""
+    # Read files: each file's resolved path (what is read) and its name relative to the folder.
+    files: tuple[Path, ...] = ()
+    names: tuple[str, ...] = ()
+    content: str | None = None
+    overwrite: bool = False
+    # Write: the file this replaces ({bytes, modified}), or the name it would have taken (keep both).
+    replaces: dict | None = None
+    renamed_from: str | None = None
 
     def display(self) -> dict:
         if self.action in ("open", "read"):
             return {"action": self.action, "target": self.target}
+        if self.action == "read-files":
+            return {"action": "read-files", "target": self.target, "pattern": self.pattern,
+                    "files": len(self.files), "sample": list(self.names[:5])}
+        if self.action == "write":
+            shown = {"action": "write", "target": self.target, "bytes": len(self.content.encode("utf-8")),
+                     "preview": self.content[:400], "overwrite": self.overwrite}
+            if self.replaces is not None:
+                shown["replaces"] = self.replaces
+            if self.renamed_from is not None:
+                shown["renamed_from"] = self.renamed_from
+            return shown
         return {"action": "command", "executable": self.target, "arguments": list(self.arguments),
                 "working_directory": str(self.directory)}
 
@@ -98,8 +144,79 @@ def _resolve_path(value: str, directory: Path) -> Path:
     return (directory / Path(value).expanduser()).resolve(strict=True)
 
 
+# Stop scanning a folder once this many files match, so a broad pattern cannot stall the worker.
+MATCH_SCAN_LIMIT = 10_000
+
+
+def _prepare_read_files(action: ReadFilesAction, directory: Path) -> PreparedAction:
+    folder = _resolve_path(action.target, directory)
+    if not folder.is_dir():
+        raise ValueError("Read files requires a folder")
+    if Path(action.pattern).is_absolute() or ".." in Path(action.pattern).parts:
+        raise ValueError("The file pattern must stay inside the folder")
+    matches: dict[str, Path] = {}
+    for path in folder.glob(action.pattern):
+        if not path.is_file():
+            continue
+        resolved = path.resolve()
+        # A link that leads outside the approved folder is left out: the person approved this folder only.
+        if folder not in resolved.parents:
+            continue
+        matches[path.relative_to(folder).as_posix()] = resolved
+        if len(matches) > MATCH_SCAN_LIMIT:
+            raise ValueError(f"More than {MATCH_SCAN_LIMIT} files match '{action.pattern}'; "
+                             f"the limit is {action.limit}")
+    if len(matches) > action.limit:
+        raise ValueError(f"{len(matches)} files match '{action.pattern}'; the limit is {action.limit}")
+    names = tuple(sorted(matches))
+    files = tuple(matches[name] for name in names)
+    paths = (PathIdentity.read(folder),) + tuple(PathIdentity.read(path) for path in files)
+    return PreparedAction("read-files", str(folder), (), directory, paths, pattern=action.pattern,
+                          files=files, names=names)
+
+
+def _prepare_write(action: WriteAction, directory: Path) -> PreparedAction:
+    ensure_utf8(action.content, "File content")
+    if len(action.content.encode("utf-8")) > WRITE_LIMIT:
+        raise ValueError("Written content is limited to 16 MiB")
+    raw = Path(action.target).expanduser()
+    try:
+        parent = _resolve_path(str(raw.parent), directory)
+    except FileNotFoundError as exc:
+        raise ValueError("Write requires an existing folder") from exc
+    if not parent.is_dir() or raw.name in ("", ".", ".."):
+        raise ValueError("Write requires a file name in an existing folder")
+    target = parent / raw.name
+    paths = (PathIdentity.read(parent),)
+    replaces = renamed_from = None
+    exists = lambda path: path.exists() or path.is_symlink()  # noqa: E731
+    if exists(target) and not action.overwrite and action.keep_both:
+        renamed_from = target.name
+        stem, suffix = target.stem, target.suffix
+        number = 2
+        while exists(parent / f"{stem} ({number}){suffix}"):
+            number += 1
+        target = parent / f"{stem} ({number}){suffix}"
+    if exists(target):
+        if not action.overwrite:
+            raise ValueError(f"'{target.name}' already exists. Turn on Overwrite to replace it, choose Keep both, "
+                             "or write to another name.")
+        if target.is_symlink() or not target.is_file():
+            raise ValueError("Write can only replace a regular file")
+        info = target.stat()
+        replaces = {"bytes": info.st_size,
+                    "modified": datetime.fromtimestamp(info.st_mtime, timezone.utc).isoformat(timespec="seconds")}
+        paths += (PathIdentity.read(target),)
+    return PreparedAction("write", str(target), (), directory, paths, content=action.content,
+                          overwrite=action.overwrite, replaces=replaces, renamed_from=renamed_from)
+
+
 def prepare(proposal, directory: Path) -> PreparedAction:
     action = PROPOSAL.validate_python(proposal)
+    if isinstance(action, ReadFilesAction):
+        return _prepare_read_files(action, directory)
+    if isinstance(action, WriteAction):
+        return _prepare_write(action, directory)
     if isinstance(action, ReadAction):
         path = _resolve_path(action.target, directory)
         if not (path.is_file() or path.is_dir()):
@@ -166,6 +283,8 @@ class ActionResult:
     outcome: str
     exit_code: int | None = None
     output: str | None = None
+    # Structured results (Read files rows). Like output, never written to the audit record.
+    data: list | dict | None = None
 
 
 def _collect(stream, chunks: list[bytes]) -> None:
@@ -213,12 +332,110 @@ def _read(path: Path) -> str:
     return text + (f"\n[... truncated at {OUTPUT_LIMIT} bytes ...]" if len(data) > OUTPUT_LIMIT else "")
 
 
+# Half the 32 MiB run trace, so the rows can still pass on to the next step, which records them again.
+READ_FILES_LIMIT = 8 * 1024**2
+_EXTRACTED = ("pdf", "html", "htm")
+
+
+def _read_files(action: PreparedAction, stop: Event) -> ActionResult:
+    from backend.rag.chunking import extract_text
+
+    rows, total = [], 0
+    for path, name in zip(action.files, action.names):
+        if stop.is_set():
+            return ActionResult("cancelled")
+        # Read the pinned, resolved file, never a link that may have been retargeted since approval.
+        row = {"path": str(Path(action.target) / name), "name": name}
+        with path.open("rb") as handle:
+            head = handle.read(4096)
+        suffix = path.suffix.lower().lstrip(".")
+        if suffix in _EXTRACTED:
+            # PDF and HTML go through the Knowledge extractors; other files keep their own text.
+            try:
+                row["text"] = extract_text(str(path), "html" if suffix == "htm" else suffix)
+            except Exception as exc:  # A scanned, damaged or unsupported document is one row, not a failed step.
+                row.update(text="", skipped="unreadable", error=str(exc) or type(exc).__name__)
+        elif b"\0" in head:
+            row.update(text="", skipped="binary")
+        else:
+            row["text"] = path.read_bytes().decode("utf-8", "replace")
+        total += len(row["text"].encode("utf-8"))
+        if total > READ_FILES_LIMIT:
+            raise ValueError(f"The matching files hold more than {READ_FILES_LIMIT // 1024**2} MiB of text together")
+        rows.append(row)
+    return ActionResult("completed", output=f"Read {len(rows)} files", data=rows)
+
+
+def _write(action: PreparedAction) -> ActionResult:
+    target = Path(action.target)
+    if not action.overwrite and (target.exists() or target.is_symlink()):
+        raise ValueError("The file appeared after approval")
+    data = action.content.encode("utf-8")
+    import tempfile
+
+    descriptor, name = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".part")
+    temporary = Path(name)
+    try:
+        with os.fdopen(descriptor, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        if action.overwrite and target.exists():
+            os.chmod(temporary, stat.S_IMODE(target.stat().st_mode))  # A replaced file keeps its permissions.
+            os.replace(temporary, target)
+        else:
+            os.chmod(temporary, 0o666 & ~_UMASK)
+            # Never replace: a hard link fails if a file appeared since approval. Without hard links
+            # (some removable drives), exclusive creation does the same.
+            try:
+                os.link(temporary, target)
+            except FileExistsError as exc:
+                raise ValueError("The file appeared after approval") from exc
+            except OSError:
+                _create_exclusively(target, data)
+            temporary.unlink()
+    except BaseException:
+        temporary.unlink(missing_ok=True)  # Only the temp file this call created.
+        raise
+    return ActionResult("completed", output=f"Wrote {len(data)} bytes")
+
+
+def _create_exclusively(target: Path, data: bytes) -> None:
+    """Write a new file where hard links are unavailable, never replacing one and never leaving half of it."""
+    try:
+        handle = open(target, "xb")
+    except FileExistsError as exc:
+        raise ValueError("The file appeared after approval") from exc
+    try:
+        with handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+    except BaseException:
+        target.unlink(missing_ok=True)  # This call created it, so a partial file is ours to remove.
+        raise
+
+
+def _read_umask() -> int:
+    # Read once at import, while the process is single-threaded: os.umask changes a process-wide setting.
+    current = os.umask(0)
+    os.umask(current)
+    return current
+
+
+_UMASK = _read_umask()
+
+
 def execute(action: PreparedAction, stop: Event) -> ActionResult:
     """Dispatch an approved action. Command output goes only to the caller, not to audit records."""
     for identity in action.paths:
         identity.verify()
     if stop.is_set():
         return ActionResult("cancelled")
+    if action.action == "read-files":
+        return _read_files(action, stop)
+    if action.action == "write":
+        return _write(action)
     if action.action == "read":
         return ActionResult("completed", output=_read(Path(action.target)))
     if action.action == "open":

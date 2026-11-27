@@ -71,6 +71,10 @@ public:
     void bindTraining(const QJsonObject &graph, const QString &node, const QString &job, Result done);
     // The Adapter node wired into a model node's LoRA adapter input, or empty.
     static QJsonObject adapterSource(const QJsonObject &graph, const QJsonObject &node);
+    // The ports a Workflow node takes from a child revision (an editor graph), as the backend's
+    // child_ports derives them. Empty arrays when the child cannot be used that way.
+    static QPair<QJsonArray, QJsonArray> childPorts(const QJsonObject &revision, const QString &operation,
+                                                   const QString &itemInput);
     static QJsonObject inputContracts(const QJsonObject &graph, const QString &target);
     QStringList issues(const QJsonObject &blueprint) const;
     QString connectionError(const QJsonObject &blueprint, const QJsonObject &edge) const;

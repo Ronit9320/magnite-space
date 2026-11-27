@@ -80,11 +80,19 @@ class ValueSchema(Contract):
 Ports = Annotated[dict[PortName, ValueSchema], Field(max_length=16)]
 
 
+class OnFailure(Contract):
+    """What a step does when it fails: retry a model with the error (0–3 times), then stop the run or
+    produce its `failed` port so a failure path runs instead."""
+    retries: Annotated[int, Field(ge=0, le=3)] = 0
+    then: Literal["stop", "fallback"] = "stop"
+
+
 class Node(Contract):
     id: NodeId
     name: Title | None = None
     inputs: Ports = Field(default_factory=dict)
     outputs: Ports = Field(default_factory=dict)
+    on_failure: OnFailure | None = None
 
 
 class InputNode(Node):
@@ -132,6 +140,8 @@ class GenerationNode(Node):
     system_prompt: Annotated[Text, Field(max_length=16000)] = "Return only the requested JSON value."
     response: Literal["json", "text"] = "json"
     max_tokens: Annotated[int, Field(ge=1, le=32768)] = 256
+    # Keep JSON answers to the output ports' shape while generating; None means on for JSON replies.
+    constrain: bool | None = None
 
 
 class ModelNode(GenerationNode):
@@ -164,6 +174,35 @@ class KnowledgeNode(Node):
     min_score: Annotated[float, Field(ge=0, le=1)] | None = None
 
 
+class FilesNode(Node):
+    """Read a folder's files or write one file. Each read or write needs a person's approval."""
+    kind: Literal["files"]
+    operation: Literal["read-files", "write-file"]
+    pattern: Annotated[Text, Field(min_length=1, max_length=256)] = "*"
+    max_files: Annotated[int, Field(ge=1, le=1000)] = 200
+    format: Literal["text", "json", "csv", "markdown"] = "text"
+    overwrite: bool = False
+    # When the file exists and overwrite is off, save beside it as "name (2).ext".
+    keep_both: bool = False
+
+
+class WorkflowNode(Node):
+    """Run a saved blueprint revision inline, once (run-blueprint) or once per item (for-each)."""
+    kind: Literal["workflow"]
+    operation: Literal["run-blueprint", "for-each"]
+    blueprint_id: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{1,64}$")]
+    revision: Annotated[int, Field(ge=1, le=SQLITE_MAX_INTEGER)]
+    item_input: NodeId | None = None
+    on_error: Literal["stop", "skip"] = "stop"
+    max_items: Annotated[int, Field(ge=1, le=1000)] = 200
+
+
+class FlowNode(Node):
+    """Branch sends its value down one of two paths; Merge continues with whichever path ran."""
+    kind: Literal["flow"]
+    operation: Literal["branch", "merge"]
+
+
 class AgentNode(Node):
     """Retired Pi Agent node. Graph validation rejects it with a repair message."""
     kind: Literal["agent"]
@@ -173,7 +212,7 @@ class AgentNode(Node):
 
 BlueprintNode = Annotated[
     InputNode | DatasetNode | TransformNode | ModelNode | ReasoningNode | OutputNode | ToolNode
-    | AdapterNode | KnowledgeNode | AgentNode,
+    | AdapterNode | KnowledgeNode | AgentNode | FilesNode | WorkflowNode | FlowNode,
     Field(discriminator="kind"),
 ]
 
@@ -224,9 +263,11 @@ class Issue(BaseModel):
 
 
 class Problems(ValueError):
-    def __init__(self, issues: list[Issue]):
+    def __init__(self, issues: list[Issue], steps: list | None = None):
         super().__init__(issues[0].message)
         self.issues = issues
+        # The finished steps of a child workflow that failed, for the parent step's trace.
+        self.steps = steps or []
 
 
 class ValidationResult(BaseModel):
@@ -267,7 +308,9 @@ class DatasetSnapshot(BaseModel):
 class ModelSnapshot(BaseModel):
     id: str
     ref: str
+    # Transformers: the checkpoint folder. GGUF: the .gguf file, run through llama.cpp.
     path: str
+    format: Literal["transformers", "gguf"] = "transformers"
     tokenizer: str | None = None
     tokenizer_sha256: str | None = None
     architecture: str | None = None
@@ -317,9 +360,34 @@ class StepSummary(BaseModel):
     error: Issue | None = None
 
 
+class ItemSummary(BaseModel):
+    """One item of a For each step."""
+    index: int
+    status: Literal["passed", "failed", "skipped"]
+    duration_ms: float = 0
+    error: Issue | None = None
+
+
 class Step(StepSummary):
     inputs: dict[PortName, Value] = Field(default_factory=dict)
     outputs: dict[PortName, Value] = Field(default_factory=dict)
+    # A Workflow step's child steps, in order (for For each, the first failed item's).
+    children: list[Step] | None = None
+    # On failure: every failed attempt, and the failure that sent the step down its failure path.
+    attempts: list[Issue] | None = None
+    diverted: Issue | None = None
+    # For each: one summary per item, and {"done", "total"} while it runs.
+    items: list[ItemSummary] | None = None
+    progress: dict[str, int] | None = None
+
+
+class ChildSnapshot(BaseModel):
+    """A child revision a Workflow node runs, frozen with its bindings when the run is queued."""
+    blueprint_id: str
+    revision: int
+    blueprint: Blueprint
+    bindings: Bindings
+    children: dict[NodeId, ChildSnapshot] = Field(default_factory=dict)
 
 
 class RunSnapshot(BaseModel):
@@ -328,6 +396,7 @@ class RunSnapshot(BaseModel):
     request: RunRequest
     tool_model: dict[str, str] | None = None
     test_inputs: dict[PortName, Value] | None = None
+    children: dict[NodeId, ChildSnapshot] = Field(default_factory=dict)
 
 
 class Run(RunSummary):

@@ -29,6 +29,20 @@ def has_transformer_weights(path: Path) -> bool:
     return False
 
 
+def gguf_file(path: Path) -> Path | None:
+    """The GGUF weights at path: the file itself, or a folder's smallest model file.
+
+    Multimodal projector files (``*mmproj*``) are not language models and are skipped.
+    """
+    path = Path(path)
+    if path.is_file():
+        return path if path.suffix.lower() == ".gguf" else None
+    if not path.is_dir():
+        return None
+    files = [f for f in path.rglob("*.gguf") if f.is_file() and "mmproj" not in f.name.lower()]
+    return min(files, key=lambda f: (f.stat().st_size, str(f))) if files else None
+
+
 def registered_model(ref):
     from backend.routes.models import _get_registry
     record = _get_registry().get_model(ref)

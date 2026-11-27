@@ -26,6 +26,7 @@
 
 #include <QApplication>
 #include <QDateTime>
+#include <QFileInfo>
 #include <QDialogButtonBox>
 #include <QFrame>
 #include <QGridLayout>
@@ -215,7 +216,8 @@ QWidget *approvalView(BlueprintPreview *preview, const QJsonObject &run, const Q
     auto *icon = label({});
     const auto kind = decision["type"].toString();
     icon->setPixmap(Theme::coloredIcon(kind == "Read file or folder" ? "file-text"
-        : decision.contains("target") || kind == "Open target" ? "folder" : "play",
+        : kind == "Write a file" ? "file-down"
+        : decision.contains("target") || kind == "Open target" || kind == "Read files" ? "folder" : "play",
         statusTone(status), 16).pixmap(16, 16));
     header->addWidget(icon);
     header->addWidget(label(decision["type"].toString(), "headingLabel"));
@@ -227,7 +229,9 @@ QWidget *approvalView(BlueprintPreview *preview, const QJsonObject &run, const Q
     fieldLayout->setContentsMargins(0, 0, 0, 0);
     fieldLayout->setSpacing(4);
     const auto detail = [fieldLayout](const QString &name, const QJsonValue &value) {
-        auto *line = wrapped(name + "  " + BlueprintPreview::jsonText(value), "blueprintCode");
+        // Text reads as itself; lists and objects as JSON.
+        auto *line = wrapped(name + "  " + (value.isString() ? value.toString() : BlueprintPreview::jsonText(value)),
+                             "blueprintCode");
         line->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
         fieldLayout->addWidget(line);
     };
@@ -235,6 +239,43 @@ QWidget *approvalView(BlueprintPreview *preview, const QJsonObject &run, const Q
         detail("Executable", decision["executable"]);
         detail("Arguments", decision["args"]);
         detail("Working directory", decision["cwd"]);
+    } else if (kind == "Read files") {
+        detail("Folder", decision["target"]);
+        detail("Pattern", decision["pattern"]);
+        QStringList sample;
+        for (const auto &name : decision["sample"].toArray()) sample << name.toString();
+        const int count = decision["files"].toInt();
+        const auto more = count > sample.size() ? QString(", and %1 more").arg(count - sample.size()) : QString();
+        detail("Files", QString("%1 · %2%3").arg(count).arg(sample.join(", "), more));
+    } else if (kind == "Write a file") {
+        detail("Path", decision["target"]);
+        detail("Size", QString("%1 bytes").arg(decision["bytes"].toInteger()));
+        if (decision["renamed_from"].isString())
+            detail("Saves as", QString("%1, because %2 exists")
+                .arg(QFileInfo(decision["target"].toString()).fileName(), decision["renamed_from"].toString()));
+        if (decision["replaces"].isObject()) {
+            // Replacing is the one write that loses data, so it says so in the approval itself.
+            const auto old = decision["replaces"].toObject();
+            auto *warning = wrapped(QString("Replaces the existing file (%1 bytes, modified %2).")
+                .arg(old["bytes"].toInteger())
+                .arg(QDateTime::fromString(old["modified"].toString(), Qt::ISODate).toLocalTime().toString("d MMM, h:mm AP")),
+                "blueprintWarning");
+            warning->setAccessibleName("Replaces an existing file");
+            fieldLayout->addWidget(warning);
+        }
+        if (decision["preview"].isString()) {
+            auto *toggle = action("Show preview", false, true);
+            toggle->setCheckable(true);
+            auto *preview = wrapped(decision["preview"].toString(), "blueprintCode");
+            preview->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+            preview->hide();
+            QObject::connect(toggle, &Button::toggled, preview, [preview, toggle](bool open) {
+                toggle->setText(open ? "Hide preview" : "Show preview");
+                preview->setVisible(open);
+            });
+            fieldLayout->addWidget(toggle, 0, Qt::AlignLeft);
+            fieldLayout->addWidget(preview);
+        }
     } else if (decision.contains("target")) {
         detail("Target", decision["target"]);
     }
@@ -294,6 +335,56 @@ QWidget *approvalView(BlueprintPreview *preview, const QJsonObject &run, const Q
         if (!preview->live()) body->addWidget(wrapped(notes.value(status)));
     }
     return pane;
+}
+
+// One line of a Workflow step's trace: a name, a status pill, a duration and any error, indented by depth.
+void addTraceRow(QVBoxLayout *layout, const QString &name, const QString &status, qint64 duration,
+                 const QString &error, int depth) {
+    auto *row = new QHBoxLayout;
+    row->setContentsMargins(depth * 16, 2, 0, 2);
+    row->setSpacing(8);
+    row->addWidget(label(name, "blueprintCode"), 1);
+    row->addWidget(statusLabel(status));
+    row->addWidget(label(BlueprintPreview::duration(duration), "cardMeta"));
+    layout->addLayout(row);
+    if (!error.isEmpty()) {
+        auto *text = wrapped(error, "blueprintStepError");
+        text->setContentsMargins(depth * 16, 0, 0, 0);
+        layout->addWidget(text);
+    }
+}
+
+void addChildSteps(QVBoxLayout *layout, const QJsonArray &steps, int depth) {
+    for (const auto &value : steps) {
+        const auto step = value.toObject();
+        addTraceRow(layout, step["name"].toString(), step["status"].toString(), step["duration"].toInteger(-1),
+                    step["error"].toString(), depth);
+        addChildSteps(layout, step["children"].toArray(), depth + 1);
+    }
+}
+
+// For each items and child steps inside a Workflow step's card.
+void addWorkflowTrace(QVBoxLayout *details, const QJsonObject &step) {
+    const auto items = step["items"].toArray();
+    if (!items.isEmpty()) {
+        details->addWidget(label("Items", "blueprintCodeCaption"));
+        constexpr int shown = 200;
+        for (int i = 0; i < qMin(items.size(), qsizetype(shown)); ++i) {
+            const auto item = items.at(i).toObject();
+            addTraceRow(details, QString("Item %1").arg(item["index"].toInt() + 1), item["status"].toString(),
+                        item["status"] == "skipped" ? -1 : qRound64(item["duration_ms"].toDouble()),
+                        item["error"].toObject()["message"].toString(), 0);
+        }
+        if (items.size() > shown) details->addWidget(label(QString("and %1 more").arg(items.size() - shown), "cardMeta"));
+        details->addSpacing(6);
+    }
+    const auto children = step["children"].toArray();
+    if (!children.isEmpty()) {
+        details->addWidget(label(items.isEmpty() ? "Steps in the blueprint" : "Steps of the failed item",
+                                 "blueprintCodeCaption"));
+        addChildSteps(details, children, 0);
+        details->addSpacing(6);
+    }
 }
 
 QString inputHint(const QJsonObject &contracts, bool nodeOnly) {
@@ -2067,6 +2158,8 @@ void BlueprintPanel::runFromCanvas() {
         return;
     }
     if (m_toast) m_toast->hide();
+    if (m_canvasApproval) m_canvasApproval->hide();
+    m_canvasApprovalKey.clear();
     m_runOnCanvas = true;
     startRun();
     if (!m_runError->text().isEmpty() && m_runError->isVisible()) {
@@ -2090,10 +2183,59 @@ void BlueprintPanel::showCanvasRun(const QJsonObject &run) {
     const int cursor = run["cursor"].toInt(-1);
     if (cursor >= 0 && cursor < steps.size()) active = steps.at(cursor).toObject()["id"].toString();
     m_canvas->setRunStates(states, active);
+    QHash<QString, QPair<int, int>> progress;
+    for (const auto &value : steps) {
+        const auto step = value.toObject();
+        const auto counts = step["progress"].toObject();
+        if (step["status"] == "running" && counts.contains("total"))
+            progress.insert(step["id"].toString(), {counts["done"].toInt(), counts["total"].toInt()});
+    }
+    m_canvas->setRunProgress(progress);
+    showCanvasApprovals(run);
     if (!running(run) && m_toastedRun != m_canvasRunId) {
         m_toastedRun = m_canvasRunId;
         showRunToast(run);
     }
+}
+
+void BlueprintPanel::showCanvasApprovals(const QJsonObject &run) {
+    QJsonArray waiting;
+    if (running(run))
+        for (const auto &value : decisionsFor(run))
+            if (value.toObject()["status"] == "waiting") waiting.append(value);
+    if (waiting.isEmpty()) {
+        m_canvasApprovalKey.clear();
+        if (m_canvasApproval) m_canvasApproval->hide();
+        return;
+    }
+    if (!m_canvasApproval) {
+        m_canvasApproval = new FloatingPanel;
+        m_canvasApproval->setObjectName("blueprintCanvasApproval");
+        m_canvasApproval->setAccessibleName("Approvals");
+        m_canvasApproval->setFixedWidth(440 + 2 * FloatingPanel::shadowMargin());
+        auto *layout = new QVBoxLayout(m_canvasApproval);
+        layout->setSpacing(8);
+        m_canvasApproval->setProperty("ignoredByFit", true);
+        // Above the bottom dock, where the run toast appears once the run ends.
+        m_canvas->addOverlay(m_canvasApproval, OverlayEdge::Bottom, 72);
+    }
+    // Rebuild only when the waiting set changes, so countdowns and keyboard focus survive updates.
+    QStringList ids;
+    for (const auto &value : waiting) ids << value.toObject()["id"].toString();
+    const auto key = run["id"].toString() + ":" + ids.join(",");
+    if (key != m_canvasApprovalKey) {
+        m_canvasApprovalKey = key;
+        auto *layout = static_cast<QVBoxLayout *>(m_canvasApproval->layout());
+        while (auto *item = layout->takeAt(0)) {
+            delete item->widget();
+            delete item;
+        }
+        layout->addWidget(label(waiting.size() == 1 ? "Approval needed" : QString("%1 approvals needed").arg(waiting.size()),
+                                "blueprintInspectorTitle"));
+        for (const auto &value : waiting) layout->addWidget(approvalView(m_preview, run, value.toObject()));
+    }
+    m_canvasApproval->show();
+    m_canvasApproval->raise();
 }
 
 void BlueprintPanel::showRunToast(const QJsonObject &run) {
@@ -2369,6 +2511,10 @@ void BlueprintPanel::refreshRun() {
         button->setCheckable(true);
         button->setChecked(m_expanded.value(id));
         row->addWidget(button, 1);
+        const auto counts = step["progress"].toObject();
+        if (counts.contains("total"))
+            row->addWidget(label(QString("Item %1 of %2").arg(counts["done"].toInt()).arg(counts["total"].toInt()),
+                                 "cardMeta"));
         row->addWidget(label(BlueprintPreview::duration(step["duration"].toInteger(-1)), "blueprintCode"));
         auto *arrow = label(button->isChecked() ? "⌄" : "›", "cardMeta");
         row->addWidget(arrow);
@@ -2376,6 +2522,19 @@ void BlueprintPanel::refreshRun() {
         if (step.contains("error")) {
             auto *error = wrapped(step["error"].toString(), "blueprintStepError");
             cardLayout->addWidget(error);
+        }
+        // How the step ended, when it was not simply passed or failed.
+        QString note;
+        if (step["diverted"].isString()) note = "Took the failure path · " + step["diverted"].toString();
+        else if (status == "skipped" && run["status"] == "passed") note = "Skipped · not on the path taken";
+        else if (status == "passed" && step["attempts"].toInt() > 0)
+            note = QString("Passed after %1 %2").arg(step["attempts"].toInt()).arg(step["attempts"].toInt() == 1 ? "retry" : "retries");
+        else if (status == "failed" && step["attempts"].toInt() > 1)
+            note = QString("Failed after %1 attempts").arg(step["attempts"].toInt());
+        if (!note.isEmpty()) {
+            auto *line = wrapped(note, step["diverted"].isString() ? "blueprintWarning" : "cardMeta");
+            line->setContentsMargins(12, 0, 12, 6);
+            cardLayout->addWidget(line);
         }
         auto *info = new QWidget;
         info->setObjectName("blueprintStepDetail");
@@ -2385,6 +2544,7 @@ void BlueprintPanel::refreshRun() {
             const auto item = value.toObject();
             if (item["stepId"] == step["id"]) details->addWidget(approvalView(m_preview, run, item));
         }
+        addWorkflowTrace(details, step);
         auto *io = new QHBoxLayout;
         auto *input = new QVBoxLayout;
         auto *output = new QVBoxLayout;

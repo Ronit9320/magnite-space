@@ -408,6 +408,18 @@ class BlueprintApiTests(unittest.TestCase):
         self.assertIn("Model node", issue["message"])
         self.assertEqual(self.client.post("/blueprints", json=graph).status_code, 422)
 
+    def test_agent_step_is_retired_outside_tool_chat(self):
+        # Tool mode in Conversation still runs its agent graph (covered by test_tool_approvals);
+        # a saved Blueprint may no longer contain the hidden agent step.
+        agent = node("agent", "tool", "agent", inputs={"value": STRING}, outputs={"receipt": OBJECT})
+        graph = blueprint(source(), agent, output(OBJECT), edges=[
+            edge("request", "agent"), edge("agent", "result", "receipt")])
+        validation = self.client.post("/blueprints/validate", json=graph).json()
+        self.assertFalse(validation["valid"])
+        issue = next(issue for issue in validation["issues"] if issue["code"] == "retired_node")
+        self.assertEqual(issue["node_id"], "agent")
+        self.assertIn("Tool mode", issue["message"])
+
     def test_checkpoint_list_reports_thinking_templates(self):
         from backend.routes.blueprints import _template_thinks
 
@@ -549,12 +561,12 @@ class BlueprintApiTests(unittest.TestCase):
             edge("request", "docs", in_port="query"), edge("docs", "result", "context")]))
         found = [{"document": "policy.md", "document_id": "d1", "chunk": 0, "text": "Refunds take 5 days.",
                   "score": 0.81}]
-        with patch("backend.blueprints.runner.search", return_value=(found, "[1] policy.md: Refunds take 5 days.")) as call:
+        with patch("backend.blueprints.execute.search", return_value=(found, "[1] policy.md: Refunds take 5 days.")) as call:
             result, _ = self.terminal(self.start(saved, {"inputs": {"request": "refund time"}}))
         self.assertEqual(call.call_args.args, ("refund time", 2, None))
         self.assertEqual(result["results"]["result"], "[1] policy.md: Refunds take 5 days.")
         self.assertEqual(result["steps"][1]["outputs"]["results"], found)
-        with patch("backend.blueprints.runner.search", side_effect=ValueError("No documents are indexed.")):
+        with patch("backend.blueprints.execute.search", side_effect=ValueError("No documents are indexed.")):
             result, _ = self.terminal(self.start(saved, {"inputs": {"request": "refund time"}}))
         self.assertEqual((result["error"]["node_id"], result["error"]["code"]), ("docs", "knowledge_unavailable"))
         bad = node("docs", "knowledge", "search", inputs={"query": STRING}, outputs={"results": results})

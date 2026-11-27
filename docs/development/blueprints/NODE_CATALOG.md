@@ -1,8 +1,8 @@
 # Blueprint node catalog and next additions
 
-The **Add node** dialog shows nine built-in node cards. Choose a card, then
-choose an operation in **Configure**. **Saved nodes** contains reusable copies
-of configured nodes and opens additional pages as the library grows.
+Add nodes from the **node library** dock, grouped by family, or from the
+**quick-add** menu, and finish them in the inspector. **Saved** holds reusable
+copies of configured nodes. The details window explains every operation.
 
 ## Available now
 
@@ -10,12 +10,10 @@ of configured nodes and opens additional pages as the library grows.
 | --- | --- | --- |
 | Input | Read run input | Takes a value supplied when the run starts and emits it on `value`. |
 | Dataset | Provide JSON rows | Reads inline JSON or a dataset registered in Training and emits a typed `rows` array. |
-| Transform | Pass through | Takes a typed `value` and forwards it unchanged. |
 | Transform | Parse JSON | Takes JSON text and returns a value of the selected type. |
 | Transform | Get object field | Takes an object and returns the value of one named field. |
 | Transform | Get first item | Takes an array and returns its first item. An empty array fails the step. |
 | Transform | Count items | Takes an array and returns an integer count. |
-| Transform | Format as text | Takes a value and returns text. Structured values become JSON text. |
 | Transform | Provide a constant | Emits a fixed JSON value saved on the node. |
 | Transform | Build an object | Takes named, typed inputs and returns an object with those input keys. |
 | Transform | Fill a text template | Takes named inputs and returns text. `{key}` inserts an input (structured values as JSON); `{{` and `}}` are literal braces. Every placeholder needs an input port. |
@@ -25,14 +23,22 @@ of configured nodes and opens additional pages as the library grows.
 | Transform | Filter rows | Takes an array of objects and keeps rows whose field passes a one-line rule such as `amount >= 100`, `status = "open"`, or `tags contains "urgent"`. Comparisons: `=` `!=` `>` `>=` `<` `<=` `contains`. Rows without the field are left out. |
 | Transform | Sort rows | Takes an array of objects and orders it by one field, for example `amount desc` or `name`. Rows without the field go last. Mixed value kinds fail the step. |
 | Knowledge | Search documents | Takes a text `query` and searches the Knowledge panel's documents with its embedder and search mode. Returns `results` (document, chunk, text, score) and `context`, numbered passages ready for a Model prompt. An empty library fails the step; no match returns empty results. |
-| Model | Generate a response | Takes named inputs and produces typed JSON or a single text output using a local Transformers checkpoint. |
+| Model | Generate a response | Takes named inputs and produces typed JSON or a single text output using a local Transformers or GGUF checkpoint. A Transformers checkpoint can switch a LoRA adapter, chosen in its binding. |
 | Reasoning | Reason through a task | Takes named inputs and produces a typed final answer using a checkpoint with explicit thinking support. The checkpoint picker disables checkpoints without it. |
-| Adapter | Attach trained LoRA | Takes a binding to registered LoRA weights and provides a resource link to a compatible Model or Reasoning node. |
 | Tool | Request approval | Takes a structured action and emits a receipt after approval and execution. |
+| Files | Read files | Takes a folder and returns one `{path, name, text}` row per file matching a pattern, after one approval. Local runs only. |
+| Files | Write a file | Takes a value and a path and saves it as text, JSON, CSV or Markdown after an approval that shows the exact path and a preview. Local runs only. |
+| Workflow | Run a blueprint | Runs a pinned revision of a saved blueprint as one step. Its pins are the child's Input and Output nodes. |
+| Workflow | For each item | Runs a pinned revision once per item of a list and returns `results` and `errors`. Stops at the first failure or skips failed items; at most 1,000 items. The child may not read or write files. |
+| Flow | Branch | Takes a boolean condition and a value, and sends the value down the true or the false path. Steps on the other path are skipped. |
+| Flow | Merge | Takes 2 to 8 inputs and continues with the one from the path that ran. |
 | Output | Return value | Takes a typed value and exposes it in the run result. |
 
-Saved workflows from the retired Order intake starter can still run **Look up
-order clause** and **Validate and price order**. The **Pi Agent** node was
+Older graphs keep loading with retired operations: **Pass through**, **Format
+as text** and the **Adapter** node (choose the adapter in the Model binding
+instead) still run but are no longer offered. Saved workflows from the retired
+Order intake starter can still run **Look up order clause** and **Validate and
+price order**. The **Pi Agent** node was
 removed; older graphs containing it open with a `retired_node` validation error
 until it is replaced with a Model node using Plain text responses. Older graphs may also contain
 **Ask the local tool model**, a Tool operation that uses Pi with the approval flow.
@@ -43,12 +49,11 @@ cover typed handoffs and shared or separate adapters.
 
 ## Recommended additions
 
-| Priority | Node or operation | Contract and use |
-| --- | --- | --- |
-| Next | Knowledge search filters | Limit a search to chosen documents. The node uses the whole library today. |
-| Later | Branch and merge | A boolean selects which path runs. Define skipped-step trace states and how downstream inputs resolve before adding this to the editor. |
-| Later | For each | A typed array and a reusable workflow → an array of results. Define iteration limits, cancellation, and per-item error reporting first. |
-| Later | Export result | A typed value → a JSON or text file and a receipt. Use a user-selected destination and the existing explicit approval model for external effects. |
+The next nodes are planned in phases in [NODE_ARCHITECTURE.md](NODE_ARCHITECTURE.md):
+Branch, Merge, On failure and constrained JSON (Phase 2); data helpers such as
+Get field with paths, Split text, Join and Calculate, plus Knowledge search
+limited to chosen documents (Phase 3); Run command and Open (Phase 4); and
+saving rows to a dataset, training an adapter, triggers and evaluation (Phase 5).
 
 Text template, Compare, Choose a value, and Validate data are available. A
 Blueprint can now validate an incoming record, template a model prompt from

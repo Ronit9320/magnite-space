@@ -16,10 +16,10 @@ from fastapi.routing import APIRoute
 from backend.blueprints.bindings import BindingResolver
 from backend.blueprints.graph import graph_for
 from backend.blueprints.runner import BlueprintRunner, RunnerUnavailable
-from backend.blueprints.runtime import check_adapter, read_checkpoint
+from backend.blueprints.runtime import check_adapter, gguf_info, read_checkpoint
 from backend.blueprints.schemas import (
     SQLITE_MAX_INTEGER, Blueprint, BlueprintSummary, GenerationNode, NodeId, NodeTestRequest, Problems, RegistryId, Revision, Run, RunRequest,
-    RunSummary, RunSurface, ToolNode, ValidationResult,
+    RunSummary, RunSurface, ValidationResult,
 )
 from backend.blueprints.store import BlueprintStore, RevisionConflict
 from backend.blueprints.training import NodeAdapterRequest, NodeTrainingRequest, start_node_training
@@ -99,6 +99,15 @@ def require_tool_auth(request: Request) -> None:
         raise HTTPException(403, detail="Tool runs require an authenticated Magnite backend launch")
 
 
+# Steps that can act outside the app: Tool and Files steps, and Workflow steps, whose saved
+# children may hold either.
+_EXTERNAL_KINDS = ("tool", "files", "workflow")
+
+
+def _acts_outside(node) -> bool:
+    return node.kind in _EXTERNAL_KINDS
+
+
 def _generation_node(revision: Revision, node_id: str) -> GenerationNode:
     for node in revision.blueprint.nodes:
         if node.id == node_id and isinstance(node, GenerationNode):
@@ -144,10 +153,17 @@ def blueprint_checkpoints():
     records = resolver.models.list_synced(source="huggingface") + resolver.models.list_synced(source="local")
     for record in records:
         try:
-            resolver.model(record.id)
+            model = resolver.model(record.id)
         except (ValueError, OSError):
             continue
-        models.append({"id": record.id, "name": record.name, "thinking": _template_thinks(record.path)})
+        if model.format == "gguf":
+            try:
+                thinking = gguf_info(model.path).reasoning
+            except (ImportError, ValueError, OSError, RuntimeError):
+                continue  # llama.cpp is missing or the file is unreadable: it cannot run here.
+        else:
+            thinking = _template_thinks(record.path)
+        models.append({"id": record.id, "name": record.name, "thinking": thinking, "format": model.format})
     return models
 
 
@@ -169,6 +185,10 @@ def blueprint_checkpoint(model_id: RegistryId):
     resolver = blueprint_runner().resolver
     try:
         model = resolver.model(model_id)
+        if model.format == "gguf":
+            info = gguf_info(model.path)
+            # llama.cpp fixes adapters at load time, so GGUF nodes never switch LoRA weights.
+            return {"format": "gguf", "adapters": [], "reasoning": info.reasoning, "context_tokens": info.context}
         checkpoint = read_checkpoint(model)
     except (ValueError, OSError, ImportError, RuntimeError) as exc:
         raise HTTPException(422, detail=str(exc)) from exc
@@ -181,7 +201,8 @@ def blueprint_checkpoint(model_id: RegistryId):
         except (ValueError, OSError, ImportError):
             continue
         compatible.append({"id": record.id, "name": record.name})
-    return {"adapters": compatible, "reasoning": checkpoint.reasoning, "context_tokens": checkpoint.context}
+    return {"format": "transformers", "adapters": compatible, "reasoning": checkpoint.reasoning,
+            "context_tokens": checkpoint.context}
 
 
 @router.post("/import", response_model=Revision, status_code=201, response_model_exclude_none=True)
@@ -289,7 +310,7 @@ def export_blueprint(blueprint_id: str, revision: RevisionQuery = None):
 @router.post("/{blueprint_id}/runs", response_model=RunSummary, status_code=202)
 def start_run(blueprint_id: str, body: RunRequest, request: Request, surface: RunSurface = "blueprints"):
     revision = _revision(blueprint_id, body.revision)
-    if body.mode == "local" and any(isinstance(node, ToolNode) for node in revision.blueprint.nodes):
+    if body.mode == "local" and any(_acts_outside(node) for node in revision.blueprint.nodes):
         require_tool_auth(request)
     try:
         return blueprint_runner().start(revision, body, surface=surface)
@@ -301,7 +322,7 @@ def start_run(blueprint_id: str, body: RunRequest, request: Request, surface: Ru
 
 @router.post("/{blueprint_id}/node-tests", response_model=RunSummary, status_code=202)
 def test_blueprint_node(blueprint_id: NodeId, body: NodeTestRequest, request: Request):
-    if isinstance(body.node, ToolNode):
+    if _acts_outside(body.node):
         require_tool_auth(request)
     runner = blueprint_runner()
     saved = runner.store.revision(blueprint_id)

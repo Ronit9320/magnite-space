@@ -15,7 +15,7 @@ def _row(rows, index: int, node_id: str) -> dict:
 
 def filter_rows(rows: list, field: str, operator: str, value, node_id: str) -> list:
     """Keep rows whose field passes the rule. Rows without the field are left out."""
-    from backend.blueprints.runner import compare
+    from backend.blueprints.execute import compare
 
     kept = []
     for index in range(len(rows)):

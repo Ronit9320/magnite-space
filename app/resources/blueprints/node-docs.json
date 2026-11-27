@@ -60,7 +60,7 @@
     "ports": {"in.value": "The action to review.", "out.receipt": "The recorded decision."}
   },
   "generate": {
-    "about": "Sends its inputs to a local Transformers checkpoint and returns the answer as typed JSON or plain text.",
+    "about": "Sends its inputs to a local Transformers or GGUF checkpoint and returns the answer as typed JSON or plain text.",
     "example": {"inputLabel": "Input", "input": "Summarise: the order arrived late.", "outputLabel": "Result", "output": "Late delivery complaint."},
     "tips": ["Choose the checkpoint in the inspector; the node warns until one is set.", "Plain text needs a single text output.", "Connect an Attach trained LoRA node to specialise the model."],
     "ports": {"in.value": "What the model reads.", "in.adapter": "Optional LoRA adapter weights.", "out.value": "The model's answer."}
@@ -130,5 +130,41 @@
     "example": {"inputLabel": "Query", "input": "refund policy", "outputLabel": "Context", "output": "Refunds are issued within 14 days…"},
     "tips": ["Connect Context to a Model prompt.", "Use Results when you need scores and sources."],
     "ports": {"in.query": "What to look for.", "out.results": "Passages with scores and sources.", "out.context": "The passages as one block of text."}
+  },
+  "read-files": {
+    "about": "Reads every file in a folder that matches a pattern and returns one row per file with its path, name and text. You approve the folder once before anything is read.",
+    "example": {"inputLabel": "Folder", "input": "inbox", "outputLabel": "Files", "output": "[{\"name\": \"order.md\", \"text\": \"Ship 3 boxes\"}]"},
+    "tips": ["The folder is relative to the run's working directory.", "PDF and HTML become text; binary files come back with empty text.", "Connect Files to For each item to handle them one by one."],
+    "ports": {"in.folder": "The folder to read, relative to the working directory or absolute.", "out.files": "One row per matching file: path, name and text."}
+  },
+  "write-file": {
+    "about": "Saves a value to one file as text, JSON, CSV or Markdown. You approve the exact path and see a preview before it is written.",
+    "example": {"inputLabel": "Value", "input": "[{\"name\": \"order.md\", \"queue\": \"billing\"}]", "outputLabel": "report.csv", "output": "name,queue\norder.md,billing"},
+    "tips": ["CSV needs an array of objects; the header lists every key.", "An existing file is replaced only when Overwrite is Yes.", "Build the path with Fill a text template to add a date or a name."],
+    "ports": {"in.value": "What to save. Its type follows the wire you connect.", "in.path": "The file to write, relative to the working directory or absolute. Its folder must exist.", "out.receipt": "The approval result and the number of bytes written."}
+  },
+  "run-blueprint": {
+    "about": "Runs a saved blueprint as one step. Its pins are the child's Input and Output nodes, so small tested blueprints become parts of bigger ones.",
+    "example": {"inputLabel": "Email", "input": "My order arrived broken", "outputLabel": "Triage", "output": "{\"queue\": \"returns\", \"priority\": 4}"},
+    "tips": ["It runs the revision you picked; publishing the child again does not change it until you pick again.", "Approvals the child asks for appear on this step.", "Workflows can be nested three levels deep."],
+    "ports": {}
+  },
+  "for-each": {
+    "about": "Runs a saved blueprint once for every item in a list, in order, and collects the results. Failed items stop the run or are listed in Errors.",
+    "example": {"inputLabel": "Items", "input": "[\"a.md\", \"b.md\", \"c.md\"]", "outputLabel": "Results", "output": "[summary of a, summary of b, summary of c]"},
+    "tips": ["Item goes to chooses which child Input receives each item; other child Inputs get the same value every time.", "Read and write files outside For each: steps that need approval cannot run once per item.", "The limit protects against huge lists; raise it up to 1000."],
+    "ports": {"in.items": "The list to go through.", "out.results": "One result per item that passed, in order.", "out.errors": "The index, code and message of each item that failed."}
+  },
+  "branch": {
+    "about": "Sends its value down the true or the false path. Steps on the other path are skipped, so a model there costs nothing.",
+    "example": {"inputLabel": "Condition", "input": "refund > 100", "outputLabel": "If true", "output": "the value, to the review path"},
+    "tips": ["Make the condition with Compare two values.", "Join the paths again with Merge.", "A skipped Output leaves no result."],
+    "ports": {"in.condition": "Which path to take.", "in.value": "The value to pass on.", "out.true": "The value, when the condition is true.", "out.false": "The value, when it is false."}
+  },
+  "merge": {
+    "about": "Continues with the value from whichever path ran. With several, the first input in order wins.",
+    "example": {"inputLabel": "A (skipped), B", "input": "\"Auto-reply allowed\"", "outputLabel": "Value", "output": "\"Auto-reply allowed\""},
+    "tips": ["Use it after a Branch, or after a step's failure path.", "If no path reached it, Merge is skipped too."],
+    "ports": {"out.value": "The value from the path that ran."}
   }
 }
