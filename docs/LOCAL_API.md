@@ -149,6 +149,16 @@ and `additionalProperties` on the applicable types.
 | `files` / `write-file` | `value` (any) and `path` (string) → `receipt`. `format` is `text`, `json`, `csv` (an array of objects; the header is every key in first-seen order) or `markdown`; `overwrite` defaults to false. Local mode only; one `write` approval for the exact path, at most 16 MiB. |
 | `workflow` / `run-blueprint` | `blueprint_id` and `revision` pin a saved child. Inputs are the child's Input node IDs and outputs its Output node IDs, with the child's types; a mismatch fails admission with `child_contract`. The step's trace has the child steps in `children`. |
 | `workflow` / `for-each` | Like `run-blueprint`, plus `item_input` (the child Input that receives each item), `on_error` (`stop` or `skip`) and `max_items` (1–1000, default 200). Inputs are `items` (array of the item Input's type) and the child's other Inputs; outputs are `results` and `errors` (`[{index, code, message}]`). The step has `items` (`[{index, status, duration_ms, error}]`) and `progress` (`{done, total}`), and `children` for the first failed item. The child may not contain Tool or Files steps. |
+| `transform` / `field` | `value` (object or list) → `value`. `parameters: {"path": "a.b[0]", "default"?: any}`; older `{"field": "name"}` still works. |
+| `transform` / `pick` | `value` (array) → `value`. `parameters: {"position": "first" \| "last" \| "index", "index"?: int, "default"?: any}`. |
+| `transform` / `pluck` | `rows` → `values`. `parameters: {"path", "skip_missing": false}`. |
+| `transform` / `summarize` | `rows` → `value`. `parameters: {"measures": [{"op": "count" \| "sum" \| "average" \| "min" \| "max", "field"?, "as"}], "group_by"?: path}`; grouped results are one object per group in first-seen order. |
+| `transform` / `split` | `value` (string) → `pieces`. `parameters: {"mode": "lines" \| "paragraphs" \| "sentences" \| "chunks" \| "separator", "size"?: 100–100000, "overlap"?: ≤ size/2, "separator"?}`; at most 10,000 pieces. |
+| `transform` / `join` | `items` → `value` (string). `parameters: {"separator": "\n", "item_template"?}`. |
+| `transform` / `extract` | `value` (string, ≤ 1 MiB) → `value`. `parameters: {"pattern" (≤ 512), "mode": "first" \| "all" \| "groups", "ignore_case": false, "default"?}`; `no_match` without a default, `pattern_timeout` after 1 s. |
+| `transform` / `calculate` | Named number or boolean inputs → `value` (number, integer or boolean). `parameters: {"expression"}`, checked when saved; exponents above 64 and results beyond 1e308 fail. |
+| `transform` / `merge-objects` | Inputs `a`…`h` (2–8 objects) → `value`. |
+| `transform` / `now` | → `value` (string). `parameters: {"format": "iso" \| "date" \| "time" \| pattern with YYYY MM DD HH mm ss, "zone": "local" \| "utc"}`, from the run clock (`snapshot.clock`). |
 | `flow` / `branch` | `condition` (boolean) and `value` → exactly one of `true` / `false` (the value's type). Steps wired only from the other port are `skipped`. Runs in fixture and local mode. |
 | `flow` / `merge` | 2–8 inputs named `a`…`h` of one type → `value`, the first present input. Runs while any input is present; skipped when none is. |
 | `output` / `output` | `value` → `value` and run `results[node_id]` |
@@ -162,6 +172,17 @@ target of a Model or Reasoning node. Omit that target from the node's
 binding before execution. A checkpoint can have one Adapter link or a direct
 `binding.adapter_id`. For an isolated test, supply the effective adapter
 as `binding.adapter_id` on the test node.
+
+`filter` also takes `parameters: {"conditions": [{"path", "operator", "value"}] (1–16), "match": "all" | "any"}`.
+`knowledge` / `search` takes `documents` (Knowledge document ids) to search only those.
+
+A node may take some settings from wires: an input port named after the setting replaces its stored
+value for the run. The wireable settings are `field.path`, `field.default`, `pick.position`,
+`pick.index`, `pluck.path`, `split.size`, `split.separator`, `join.separator`, `extract.pattern`,
+`filter.match`, `sort.field`, `search.top_k`, `read-files.pattern`, `read-files.max_files`,
+`write-file.format` and `for-each.max_items`; integer settings take `integer` ports and the rest
+`string`. A wired value is checked against the setting's rules when the step runs and fails at
+`inputs.<setting>`.
 
 Any step except Input, Output, Branch and Merge can take `on_failure:
 {"retries": 0-3, "then": "stop" | "fallback"}`. Retries apply to Model and
