@@ -140,6 +140,8 @@ class GenerationNode(Node):
     system_prompt: Annotated[Text, Field(max_length=16000)] = "Return only the requested JSON value."
     response: Literal["json", "text"] = "json"
     max_tokens: Annotated[int, Field(ge=1, le=32768)] = 256
+    # Keep JSON answers to the output ports' shape while generating; None means on for JSON replies.
+    constrain: bool | None = None
 
 
 class ModelNode(GenerationNode):

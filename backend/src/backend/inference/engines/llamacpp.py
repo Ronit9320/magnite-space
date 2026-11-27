@@ -114,7 +114,8 @@ class LlamaCppEngine(BaseEngine):
         # create_completion adds BOS itself.
         return prompt[len(bos_text):] if bos_text and prompt.startswith(bos_text) else prompt
 
-    def generate_blueprint(self, messages: list[dict], *, max_tokens: int, reasoning: bool, stop) -> str:
+    def generate_blueprint(self, messages: list[dict], *, max_tokens: int, reasoning: bool, stop,
+                           schema: dict | None = None) -> str:
         """Greedy completion of a Blueprint step through the model's own chat template."""
         prompt = self._render(messages, enable_thinking=reasoning)
         if prompt is None:
@@ -128,8 +129,16 @@ class LlamaCppEngine(BaseEngine):
                              f"exceed the model context ({self.n_ctx} tokens)")
         if stop.is_set():
             raise RuntimeError("Blueprint generation cancelled")
+        grammar = None
+        if schema is not None and not reasoning:
+            # A grammar would also bind the thinking block, so Reasoning answers rely on validation instead.
+            import json
+
+            from llama_cpp import LlamaGrammar
+
+            grammar = LlamaGrammar.from_json_schema(json.dumps(schema), verbose=False)
         text = "".join(self._complete(prompt, stop, templated=True, temperature=0, top_p=1.0,
-                                      max_tokens=max_tokens))
+                                      max_tokens=max_tokens, grammar=grammar))
         if reasoning:
             if "</think>" not in text:
                 raise ValueError("The reasoning model did not finish its thinking within the token budget")
@@ -180,6 +189,7 @@ class LlamaCppEngine(BaseEngine):
             top_p=kwargs.get("top_p", 0.95),
             stop=ends,
             stream=True,
+            **({"grammar": kwargs["grammar"]} if kwargs.get("grammar") is not None else {}),
         )
         for chunk in stream:
             if stop.is_set():

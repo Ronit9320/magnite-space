@@ -7,6 +7,7 @@ import hashlib
 import json
 from pathlib import Path
 
+from backend.blueprints.constrain import answer_schema
 from backend.blueprints.graph import Graph
 from backend.blueprints.schemas import (
     Bindings, GenerationNode, Issue, ModelSnapshot, Problems, ReasoningNode, checked_json,
@@ -305,6 +306,7 @@ class TorchBlueprintSession:
                 raw = self._engine.generate_blueprint(
                     model_messages(node, inputs, feedback), max_tokens=node.max_tokens,
                     adapter=adapter.path if adapter else "", reasoning=isinstance(node, ReasoningNode), stop=stop,
+                    schema=answer_schema(node),
                 )
         except Exception as exc:
             raise Problems([Issue(code="runtime_failed", node_id=node.id, message=str(exc))]) from exc
@@ -340,7 +342,8 @@ class LlamaBlueprintSession:
                     self._engine = LlamaCppEngine(model.path, n_ctx=context)
                     self._engine.load()
                 raw = self._engine.generate_blueprint(model_messages(node, inputs, feedback), max_tokens=node.max_tokens,
-                                                      reasoning=isinstance(node, ReasoningNode), stop=stop)
+                                                      reasoning=isinstance(node, ReasoningNode), stop=stop,
+                                                      schema=answer_schema(node))
         except Exception as exc:
             raise Problems([Issue(code="runtime_failed", node_id=node.id, message=str(exc))]) from exc
         if stop.is_set():

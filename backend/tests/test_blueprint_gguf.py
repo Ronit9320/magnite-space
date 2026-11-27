@@ -211,6 +211,16 @@ class GgufRuntimeTests(unittest.TestCase):
         self.assertEqual(FakeLlama.calls[-1]["temperature"], 0)
         self.assertIn("Route this", FakeLlama.calls[-1]["prompt"])
 
+    def test_gguf_json_replies_use_a_grammar(self):
+        FakeLlama.reply = '{"queue":"finance"}'
+        self.generate(model_node())
+        self.assertIsNotNone(FakeLlama.calls[-1].get("grammar"))
+        FakeLlama.reply = "plain"
+        text = ModelNode(id="ask", kind="model", operation="generate", inputs={"prompt": {"type": "string"}},
+                         outputs={"value": {"type": "string"}}, binding={"model_id": "local:tiny"}, response="text")
+        self.generate(text)
+        self.assertIsNone(FakeLlama.calls[-1].get("grammar"))
+
     def test_gguf_reasoning_strips_thinking(self):
         FakeLlama.template = THINKING
         FakeLlama.reply = '<think>x</think>{"n":3}'
