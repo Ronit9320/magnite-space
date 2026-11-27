@@ -22,6 +22,7 @@ from backend.blueprints.schemas import (
     RunSummary, RunSurface, ValidationResult,
 )
 from backend.blueprints.store import BlueprintStore, RevisionConflict
+from backend.blueprints.evaluate import EvalCases, EvaluationReport, EvaluationStart, check_cases
 from backend.blueprints.triggers import Trigger, TriggerSettings, resolve as resolve_trigger
 from backend.blueprints.training import NodeAdapterRequest, NodeTrainingRequest, start_node_training
 from backend.paths import app_home
@@ -286,6 +287,64 @@ async def run_events(run_id: str, after: Offset = 0,
             await asyncio.sleep(0.2)
 
     return StreamingResponse(stream(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
+
+
+@router.get("/evaluations/{evaluation_id}")
+def get_evaluation(evaluation_id: RegistryId):
+    report = blueprint_runner().store.evaluation(evaluation_id)
+    if report is None:
+        raise HTTPException(404, detail="Evaluation not found")
+    return _report_view(report)
+
+
+@router.post("/evaluations/{evaluation_id}/cancel", status_code=204)
+def cancel_evaluation(evaluation_id: RegistryId):
+    if not blueprint_runner().cancel_evaluation(evaluation_id):
+        raise HTTPException(404, detail="This evaluation is not running")
+    return Response(status_code=204)
+
+
+def _report_view(record: str) -> dict:
+    report = EvaluationReport.model_validate_json(record)
+    return {**report.model_dump(mode="json"), "pass_rate": report.pass_rate}
+
+
+@router.get("/{blueprint_id}/evaluation-cases", response_model=EvalCases)
+def get_cases(blueprint_id: NodeId):
+    _revision(blueprint_id, None)
+    saved = blueprint_runner().store.cases(blueprint_id)
+    return EvalCases.model_validate_json(saved) if saved else EvalCases(cases=[])
+
+
+@router.put("/{blueprint_id}/evaluation-cases", response_model=EvalCases)
+def put_cases(blueprint_id: NodeId, body: EvalCases):
+    revision = _revision(blueprint_id, None)
+    try:
+        check_cases(revision.blueprint, body.cases)
+    except Problems as exc:
+        raise _invalid(exc) from exc
+    blueprint_runner().store.put_cases(blueprint_id, body.model_dump_json())
+    return body
+
+
+@router.get("/{blueprint_id}/evaluations")
+def list_evaluations(blueprint_id: NodeId):
+    return [_report_view(record) for record in blueprint_runner().store.evaluations(blueprint_id)]
+
+
+@router.post("/{blueprint_id}/evaluations", status_code=202)
+def start_evaluation(blueprint_id: NodeId, body: EvaluationStart):
+    runner = blueprint_runner()
+    revision = _revision(blueprint_id, body.revision)
+    saved = runner.store.cases(blueprint_id)
+    cases = EvalCases.model_validate_json(saved).cases if saved else []
+    try:
+        report = runner.evaluate(revision, cases)
+    except Problems as exc:
+        raise _invalid(exc) from exc
+    except RunnerUnavailable as exc:
+        raise HTTPException(503, detail=str(exc)) from exc
+    return {**report.model_dump(mode="json"), "pass_rate": report.pass_rate}
 
 
 @router.get("/{blueprint_id}", response_model=Revision, response_model_exclude_none=True)

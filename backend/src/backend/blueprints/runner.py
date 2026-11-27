@@ -11,15 +11,17 @@ from uuid import uuid4
 from backend.blueprints.bindings import BindingResolver
 from backend.blueprints.children import check_children_size, child_graphs, resolve_children
 from backend.blueprints.execute import (  # noqa: F401  (compare is part of this module's interface)
-    ExecutionContext, _json, compare, failure_outputs, run_for_each, run_step, run_workflow, step_inputs,
+    ExecutionContext, _json, compare, failure_outputs, run_for_each, run_step, run_subgraph, run_workflow,
+    step_inputs,
     validate_outputs,
 )
 from backend.blueprints.graph import Graph, graph_for, node_test_graph, validate_ports, validate_request
 from backend.blueprints.runtime import BlueprintSession, check_runtime
 from backend.blueprints.schemas import (
-    Blueprint, FilesNode, FlowNode, Issue, NodeTestRequest, Problems, Revision, RunRequest, RunSnapshot,
+    Blueprint, ChildSnapshot, FilesNode, FlowNode, Issue, NodeTestRequest, Problems, Revision, RunRequest, RunSnapshot,
     RunStatus, RunSummary, RunSurface, Step, StepStatus, ToolNode, TrainingNode, WorkflowNode,
 )
+from backend.blueprints.evaluate import EvaluationReport
 from backend.blueprints.triggers import Scheduler
 from backend.blueprints.store import BlueprintStore, now
 from backend.inference.engines.base import BaseEngine
@@ -80,6 +82,96 @@ class BlueprintRunner:
         self._recover()
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="blueprint")
         self.scheduler = Scheduler(self)
+        self._evaluations: dict[str, Event] = {}
+
+    def evaluate(self, revision: Revision, cases) -> EvaluationReport:
+        """Queue an evaluation of a revision over labeled cases on the run worker (so it shares the GPU queue
+        with runs) and return its report, which fills in as cases finish."""
+        from backend.blueprints.children import _asks_for_approval
+        from backend.blueprints import evaluate as ev
+
+        ev.check_cases(revision.blueprint, cases)
+        if not cases:
+            raise Problems([Issue(code="invalid_case", path="cases", message="Add at least one case")])
+        if _asks_for_approval(revision.blueprint, self.store, set()):
+            raise Problems([Issue(code="child_contract", message=(
+                f"'{revision.blueprint.name}' reads or writes files or runs tools, which would ask for approval "
+                "once per case. Evaluate the part without those steps."))])
+        graph = graph_for(revision.blueprint)
+        bindings = self.resolver.resolve(graph)
+        children = resolve_children(graph, self.store, self.resolver, path=(revision.id,))
+        check_children_size(children)
+        check_runtime(graph, bindings)
+        for child_graph, child_bindings in child_graphs(children):
+            check_runtime(child_graph, child_bindings)
+        snapshot = ChildSnapshot(blueprint_id=revision.id, revision=revision.revision, blueprint=revision.blueprint,
+                                 bindings=bindings, children=children)
+        report = ev.EvaluationReport(id=uuid4().hex, blueprint_id=revision.id, revision=revision.revision,
+                                     name=revision.blueprint.name, created_at=now(), total=len(cases))
+        stop = Event()
+        with self._lock:
+            if self._closing:
+                raise RunnerUnavailable("The Blueprint runner is shutting down")
+            self._save_report(report)
+            self._evaluations[report.id] = stop
+            self._executor.submit(self._evaluate, report, snapshot, list(cases), stop)
+        return report
+
+    def cancel_evaluation(self, evaluation_id: str) -> bool:
+        with self._lock:
+            stop = self._evaluations.get(evaluation_id)
+            if stop is not None:
+                stop.set()
+            return stop is not None
+
+    def _save_report(self, report) -> None:
+        self.store.put_evaluation(report.id, report.blueprint_id, report.revision, report.created_at.isoformat(),
+                                  report.model_dump_json())
+
+    def _evaluate(self, report, snapshot: ChildSnapshot, cases, stop: Event) -> None:
+        from backend.blueprints import evaluate as ev
+
+        session = BlueprintSession()
+        default = Path(app_home()).absolute() / "tool-workspace"
+
+        def refuse(_node_id, _proposal):
+            raise ValueError("Evaluations never ask for approval")
+
+        try:
+            for case in cases:
+                if stop.is_set() or self._closing:
+                    report.status = "cancelled"
+                    break
+                ctx = ExecutionContext(request=RunRequest(mode="local", working_directory=str(default)),
+                                       bindings=snapshot.bindings, children=snapshot.children, session=session,
+                                       stop=stop, approve=refuse, datasets=self.resolver.datasets, clock=now())
+                try:
+                    outputs, _steps = run_subgraph(snapshot, case.inputs, ctx, owner="evaluation")
+                    result = ev.score(case, outputs)
+                except Problems as exc:
+                    issue = exc.issues[0]
+                    where = (issue.path or "").removeprefix("child:")
+                    result = ev.CaseResult(id=case.id, passed=False,
+                                           error=f"{where}: {issue.message}" if where else issue.message, fields=[
+                        ev.FieldResult(path=path, expected=value, passed=False)
+                        for output_id, expected in case.expected.items()
+                        for path, value in ev.leaves(expected, output_id)])
+                if stop.is_set():
+                    report.status = "cancelled"
+                    break
+                ev.add(report, result)
+                self._save_report(report)
+            else:
+                report.status = "finished"
+        except Exception as exc:
+            logger.exception("Blueprint evaluation failed (%s)", report.id)
+            report.status, report.error = "failed", str(exc) or "The evaluation failed"
+        finally:
+            session.close()
+            report.finished_at = now()
+            self._save_report(report)
+            with self._lock:
+                self._evaluations.pop(report.id, None)
 
     def is_active(self, run_id: str) -> bool:
         with self._lock:
