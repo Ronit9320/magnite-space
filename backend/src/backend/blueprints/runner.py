@@ -20,6 +20,7 @@ from backend.blueprints.schemas import (
     Blueprint, FilesNode, FlowNode, Issue, NodeTestRequest, Problems, Revision, RunRequest, RunSnapshot,
     RunStatus, RunSummary, RunSurface, Step, StepStatus, ToolNode, TrainingNode, WorkflowNode,
 )
+from backend.blueprints.triggers import Scheduler
 from backend.blueprints.store import BlueprintStore, now
 from backend.inference.engines.base import BaseEngine
 from backend.inference.supervisor import get_supervisor
@@ -78,6 +79,20 @@ class BlueprintRunner:
         self._working = False
         self._recover()
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="blueprint")
+        self.scheduler = Scheduler(self)
+
+    def is_active(self, run_id: str) -> bool:
+        with self._lock:
+            return run_id in self._jobs
+
+    def start_triggered(self, trigger, request: RunRequest) -> RunSummary:
+        """A trigger's run of the blueprint's latest revision, carrying its standing approvals."""
+        revision = self.store.revision(trigger.blueprint_id)
+        if revision is None:
+            raise ValueError("The blueprint no longer exists")
+        graph = graph_for(revision.blueprint)
+        validate_request(graph, request)
+        return self._start(revision, request, graph, surface="blueprints", trigger=trigger)
 
     def _recover(self) -> None:
         for run, steps in self.store.interrupted():
@@ -143,7 +158,8 @@ class BlueprintRunner:
                             blueprint=Blueprint(version=1, name=test.name, nodes=[node]))
         return self._start(snapshot, request, graph, surface="blueprints", test_inputs=inputs)
 
-    def _start(self, revision, request, graph, *, surface, test_inputs=None, tool_chat=False) -> RunSummary:
+    def _start(self, revision, request, graph, *, surface, test_inputs=None, tool_chat=False,
+               trigger=None) -> RunSummary:
         bindings = self.resolver.resolve(graph)
         tool_engine, tool_model = None, None
         children = {}
@@ -169,7 +185,9 @@ class BlueprintRunner:
                 if tool_engine is not None:
                     tool_model = {"engine": tool_engine.name, "model": tool_engine.model_ref}
         snapshot = RunSnapshot(blueprint=revision.blueprint, bindings=bindings, request=request,
-                               tool_model=tool_model, test_inputs=test_inputs, children=children, clock=now())
+                               tool_model=tool_model, test_inputs=test_inputs, children=children, clock=now(),
+                               trigger_id=trigger.blueprint_id if trigger else None,
+                               standing=trigger.standing if trigger else [])
         run = RunSummary(id=uuid4().hex, blueprint_id=revision.id, revision=revision.revision,
                          name=revision.blueprint.name, mode=request.mode, surface=surface, created_at=now(),
                          test_node=graph.order[0] if test_inputs is not None else None, tool_chat=tool_chat)
@@ -205,6 +223,7 @@ class BlueprintRunner:
                 job.stop.set()
 
     def shutdown(self) -> None:
+        self.scheduler.stop()
         self.request_stop()
         self._executor.shutdown(wait=True)
 

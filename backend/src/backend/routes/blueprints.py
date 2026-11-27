@@ -22,6 +22,7 @@ from backend.blueprints.schemas import (
     RunSummary, RunSurface, ValidationResult,
 )
 from backend.blueprints.store import BlueprintStore, RevisionConflict
+from backend.blueprints.triggers import Trigger, TriggerSettings, resolve as resolve_trigger
 from backend.blueprints.training import NodeAdapterRequest, NodeTrainingRequest, start_node_training
 from backend.paths import app_home
 from backend.routes.adapters import _get_store
@@ -60,6 +61,7 @@ def blueprint_setup() -> None:
     global _runner
     store = BlueprintStore(os.path.join(app_home(), "blueprints.db"))
     _runner = BlueprintRunner(store, BindingResolver(_get_registry(), _get_store(), _get_datasets()))
+    _runner.scheduler.start()
     TrainingHooks.dataset = lambda dataset_id: _get_datasets().get(dataset_id)
     TrainingHooks.start = _queue_training
 
@@ -322,6 +324,43 @@ def delete_blueprint(blueprint_id: NodeId, expected_revision: Annotated[int, Que
 @router.get("/{blueprint_id}/export", response_model=Blueprint, response_model_exclude_none=True)
 def export_blueprint(blueprint_id: str, revision: RevisionQuery = None):
     return _revision(blueprint_id, revision).blueprint
+
+
+def _trigger_view(trigger: Trigger) -> dict:
+    return trigger.model_dump(mode="json", exclude={"seen", "settling"})
+
+
+@router.get("/{blueprint_id}/trigger")
+def get_trigger(blueprint_id: NodeId):
+    record = blueprint_runner().store.trigger(blueprint_id)
+    if record is None:
+        raise HTTPException(404, detail="This blueprint has no trigger")
+    return _trigger_view(Trigger.model_validate_json(record))
+
+
+@router.put("/{blueprint_id}/trigger")
+def put_trigger(blueprint_id: NodeId, body: TriggerSettings, request: Request):
+    # A trigger runs without a person and can carry standing approvals, so it needs the desktop's credential.
+    require_tool_auth(request)
+    runner = blueprint_runner()
+    revision = _revision(blueprint_id, None)
+    previous = runner.store.trigger(blueprint_id)
+    try:
+        trigger = resolve_trigger(blueprint_id, body, graph_for(revision.blueprint),
+                                  Path(app_home()).absolute() / "tool-workspace",
+                                  Trigger.model_validate_json(previous) if previous else None)
+    except Problems as exc:
+        raise _invalid(exc) from exc
+    runner.store.put_trigger(blueprint_id, trigger.model_dump_json())
+    return _trigger_view(trigger)
+
+
+@router.delete("/{blueprint_id}/trigger", status_code=204)
+def delete_trigger(blueprint_id: NodeId, request: Request):
+    require_tool_auth(request)
+    if not blueprint_runner().store.delete_trigger(blueprint_id):
+        raise HTTPException(404, detail="This blueprint has no trigger")
+    return Response(status_code=204)
 
 
 @router.post("/{blueprint_id}/runs", response_model=RunSummary, status_code=202)
