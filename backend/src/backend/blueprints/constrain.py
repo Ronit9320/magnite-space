@@ -11,6 +11,7 @@ import re
 _NUMBER = re.compile(r"-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?")
 _NUMBER_PREFIX = re.compile(r"-?(0|[1-9][0-9]*)?(\.[0-9]*)?([eE][+-]?[0-9]*)?")
 _INTEGER = re.compile(r"-?(0|[1-9][0-9]*)")
+_INTEGER_PREFIX = re.compile(r"-?(0|[1-9][0-9]*)?")
 
 
 def answer_schema(node) -> dict | None:
@@ -91,7 +92,7 @@ class _Parser:
         while not self.end() and self.text[self.at] in "-+0123456789.eE":
             self.at += 1
         token = self.text[start:self.at]
-        if not _NUMBER_PREFIX.fullmatch(token) or (integer and not _INTEGER.match(token)):
+        if not _NUMBER_PREFIX.fullmatch(token) or (integer and not _INTEGER_PREFIX.fullmatch(token)):
             raise _Invalid
         if integer and any(char in token for char in ".eE"):
             raise _Invalid
@@ -225,34 +226,39 @@ class JsonConstraint:
 
     CANDIDATES = 64
 
-    def __init__(self, tokenizer, schema: dict, prompt_length: int, reasoning: bool):
+    def __init__(self, tokenizer, schema: dict, prompt_length: int, reasoning: bool, stop_ids=()):
         self.tokenizer = tokenizer
         self.check = JsonPrefix(schema)
         self.prompt_length = prompt_length
         self.reasoning = reasoning
+        # Every token that can end generation (EOS and other special tokens, such as <end_of_turn>) may
+        # only be chosen once the answer is complete.
+        self.enders = {tokenizer.eos_token_id, *getattr(tokenizer, "all_special_ids", ()), *stop_ids} - {None}
+        # Where the answer starts among the generated tokens: 0, or just after </think> once seen.
+        self.answer_start = None if reasoning else 0
 
-    def _answer(self, ids: list[int]) -> str | None:
-        text = self.tokenizer.decode(ids, skip_special_tokens=True)
-        if self.reasoning:
-            if "</think>" not in text:
-                return None  # Thinking is free text; only the final answer is constrained.
-            text = text.rsplit("</think>", 1)[1]
-        return text
+    def _find_answer(self, generated: list[int]) -> None:
+        # Look only at the newest tokens, so long thinking is not decoded again on every step.
+        tail = generated[-8:]
+        if "</think>" in self.tokenizer.decode(tail, skip_special_tokens=False):
+            self.answer_start = len(generated)
 
     def __call__(self, input_ids, scores):
         import torch
 
         generated = input_ids[0, self.prompt_length:].tolist()
-        current = self._answer(generated)
-        if current is None:
-            return scores
+        if self.answer_start is None:
+            self._find_answer(generated)
+            if self.answer_start is None:
+                return scores  # Thinking is free text; only the final answer is constrained.
+        answer = generated[self.answer_start:]
+        current = self.tokenizer.decode(answer, skip_special_tokens=True)
         top = torch.topk(scores[0], min(self.CANDIDATES, scores.shape[-1])).indices.tolist()
         for token in top:
-            if token == self.tokenizer.eos_token_id:
+            if token in self.enders:
                 allowed = self.check.complete(current)
             else:
-                candidate = self._answer(generated + [token])
-                allowed = candidate is not None and self.check.accepts(candidate)
+                allowed = self.check.accepts(self.tokenizer.decode(answer + [token], skip_special_tokens=True))
             if allowed:
                 masked = torch.full_like(scores, float("-inf"))
                 masked[0, token] = scores[0, token]

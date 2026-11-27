@@ -247,6 +247,26 @@ def _issue(exc: Exception, node_id: str) -> Issue:
                                                                   message=str(exc))
 
 
+def failure_outputs(node, inputs: dict, issue: Issue) -> dict | None:
+    """The `failed` port value when the node takes its failure path, or None when it stops the run."""
+    if node.on_failure is None or node.on_failure.then != "fallback":
+        return None
+    return {"failed": {"error": {"code": issue.code, "path": issue.path, "message": issue.message},
+                       "inputs": inputs}}
+
+
+def validate_receipt(node_id: str, receipt: dict) -> None:
+    """A fixture Tool approval records its decision; a denial fails the step like a real one."""
+    path = "outputs.receipt.decision"
+    decision = receipt.get("decision") if isinstance(receipt, dict) else None
+    if decision == "denied":
+        raise Problems([Issue(code="tool_denied", node_id=node_id, path=path,
+                              message="Fixture tool request was denied")])
+    if decision != "approved":
+        raise Problems([Issue(code="invalid_value", node_id=node_id, path=path,
+                              message="Expected a recorded 'approved' or 'denied' fixture decision")])
+
+
 def run_step(node, inputs: dict, ctx: ExecutionContext) -> StepResult:
     """Execute a (non-Workflow) step and validate its outputs, applying its On failure setting: retry a
     model with the reasons earlier answers failed, then raise, or return only the `failed` port."""
@@ -261,6 +281,8 @@ def run_step(node, inputs: dict, ctx: ExecutionContext) -> StepResult:
             if ctx.stop.is_set():
                 return StepResult(outputs, attempts)
             validate_outputs(node, outputs, node.id)
+            if isinstance(node, ToolNode) and node.operation == "approval" and ctx.request.mode == "fixture":
+                validate_receipt(node.id, outputs["receipt"])
             return StepResult(outputs, attempts)
         except (Problems, ValueError) as exc:
             issue = _issue(exc, node.id)
@@ -272,10 +294,9 @@ def run_step(node, inputs: dict, ctx: ExecutionContext) -> StepResult:
                 feedback.append(f"Your previous answer was rejected: {where}{issue.message}. "
                                 "Return only the corrected answer.")
                 continue
-            if policy is not None and policy.then == "fallback":
-                failed = {"error": {"code": issue.code, "path": issue.path, "message": issue.message},
-                          "inputs": inputs}
-                return StepResult({"failed": failed}, attempts, diverted=issue)
+            diverted = failure_outputs(node, inputs, issue)
+            if diverted is not None:
+                return StepResult(diverted, attempts if retries else [], diverted=issue)
             problem = exc if isinstance(exc, Problems) else Problems([issue])
             problem.attempts = attempts if retries else None  # Attempts are only news when it retried.
             problem.outputs = outputs  # What the step produced, so the trace shows the invalid answer.
@@ -390,9 +411,15 @@ def run_subgraph(child: ChildSnapshot, inputs: dict, ctx: ExecutionContext, *, o
             inner.count(node_inputs, node_id, "inputs")
             validate_ports(node_inputs, {key: node.inputs[key] for key in node_inputs}, node_id, "inputs")
             if isinstance(node, WorkflowNode):
-                result, grandchildren = run_workflow(node, node_inputs, inner)
-                step = step.model_copy(update={"children": grandchildren})
-                validate_outputs(node, result, node_id)
+                try:
+                    result, grandchildren = run_workflow(node, node_inputs, inner)
+                    validate_outputs(node, result, node_id)
+                    step = step.model_copy(update={"children": grandchildren})
+                except Problems as exc:
+                    result = failure_outputs(node, node_inputs, exc.issues[0])
+                    if result is None:
+                        raise
+                    step = step.model_copy(update={"children": exc.steps or None, "diverted": exc.issues[0]})
             else:
                 done = run_step(node, node_inputs, inner)
                 result = done.outputs

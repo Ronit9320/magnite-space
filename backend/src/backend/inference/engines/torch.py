@@ -138,8 +138,10 @@ class TorchPeftEngine(BaseEngine):
 
                 from backend.blueprints.constrain import JsonConstraint
 
+                config_ids = getattr(getattr(self._model, "generation_config", None), "eos_token_id", None)
+                stop_ids = config_ids if isinstance(config_ids, list) else [config_ids] if config_ids is not None else []
                 extra["logits_processor"] = LogitsProcessorList(
-                    [JsonConstraint(tokenizer, schema, prompt_length, reasoning)])
+                    [JsonConstraint(tokenizer, schema, prompt_length, reasoning, stop_ids)])
             result = self._model.generate(**inputs, max_new_tokens=max_tokens, do_sample=False,
                                           pad_token_id=tokenizer.pad_token_id,
                                           stopping_criteria=StoppingCriteriaList([Cancelled()]), **extra)

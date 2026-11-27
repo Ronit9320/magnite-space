@@ -84,13 +84,17 @@ class GgufInfo:
     width: int = 0
     heads: int = 0
     kv_heads: int = 0
+    key_length: int = 0
+    value_length: int = 0
 
     def kv_bytes(self, tokens: int) -> int:
         """llama.cpp's f16 key and value cache for `tokens` tokens."""
         if not (self.layers and self.width and self.heads):
             return 0
-        kv_width = self.width // self.heads * (self.kv_heads or self.heads)
-        return 2 * self.layers * tokens * kv_width * 2
+        heads = self.kv_heads or self.heads
+        head = self.width // self.heads
+        per_token = heads * ((self.key_length or head) + (self.value_length or head))
+        return self.layers * tokens * per_token * 2
 
     @property
     def reasoning(self) -> bool:
@@ -119,7 +123,8 @@ def gguf_info(path: str) -> GgufInfo:
 
     return GgufInfo(context=context, template=str(metadata.get("tokenizer.chat_template", "")),
                     architecture=architecture, layers=number("block_count"), width=number("embedding_length"),
-                    heads=number("attention.head_count"), kv_heads=number("attention.head_count_kv"))
+                    heads=number("attention.head_count"), kv_heads=number("attention.head_count_kv"),
+                    key_length=number("attention.key_length"), value_length=number("attention.value_length"))
 
 
 @dataclass

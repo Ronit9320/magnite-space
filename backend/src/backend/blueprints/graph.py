@@ -90,6 +90,9 @@ _TRANSFORM_PORTS = {
 def _failure_contract(node, issues):
     if node.on_failure is None:
         return
+    if node.on_failure.then == "fallback" and FAILED_PORT in node.outputs:
+        issues.append(Issue(code="invalid_ports", node_id=node.id, path=f"outputs.{FAILED_PORT}",
+                            message="'failed' is the failure path's port; rename this output"))
     if node.kind in ("input", "output", "flow"):
         issues.append(Issue(code="invalid_parameters", node_id=node.id, path="on_failure",
                             message="Input, Output, Branch and Merge steps have no On failure setting"))

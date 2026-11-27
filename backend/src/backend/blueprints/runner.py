@@ -11,7 +11,8 @@ from uuid import uuid4
 from backend.blueprints.bindings import BindingResolver
 from backend.blueprints.children import check_children_size, child_graphs, resolve_children
 from backend.blueprints.execute import (  # noqa: F401  (compare is part of this module's interface)
-    ExecutionContext, _json, compare, run_for_each, run_step, run_workflow, step_inputs, validate_outputs,
+    ExecutionContext, _json, compare, failure_outputs, run_for_each, run_step, run_workflow, step_inputs,
+    validate_outputs,
 )
 from backend.blueprints.graph import Graph, graph_for, node_test_graph, validate_ports, validate_request
 from backend.blueprints.runtime import BlueprintSession, check_runtime
@@ -306,17 +307,28 @@ class BlueprintRunner:
                 step = step.model_copy(update={"inputs": display_inputs})
                 validate_ports(inputs, {key: node.inputs[key] for key in inputs}
                                if isinstance(node, FlowNode) else node.inputs, node_id, "inputs")
-                if isinstance(node, WorkflowNode) and node.operation == "for-each":
-                    ctx.progress = self._progress(job, step)
+                if isinstance(node, WorkflowNode):
                     try:
-                        outputs, items, children = run_for_each(node, inputs, ctx)
-                    finally:
-                        ctx.progress = lambda done, total: None
-                    step = job.steps[node_id].model_copy(update={"inputs": display_inputs, "items": items,
-                                                                 "children": children or None})
-                elif isinstance(node, WorkflowNode):
-                    outputs, children = run_workflow(node, inputs, ctx)
-                    step = step.model_copy(update={"children": children})
+                        if node.operation == "for-each":
+                            ctx.progress = self._progress(job, step)
+                            try:
+                                outputs, items, children = run_for_each(node, inputs, ctx)
+                            finally:
+                                ctx.progress = lambda done, total: None
+                            step = job.steps[node_id].model_copy(update={
+                                "inputs": display_inputs, "items": items, "children": children or None})
+                        else:
+                            outputs, children = run_workflow(node, inputs, ctx)
+                            step = step.model_copy(update={"children": children})
+                        validate_outputs(node, outputs, node_id)
+                    except Problems as exc:
+                        # A Workflow step with a failure path takes it, keeping the child trace.
+                        outputs = failure_outputs(node, inputs, exc.issues[0])
+                        if outputs is None:
+                            raise
+                        step = job.steps[node_id].model_copy(update={
+                            "inputs": display_inputs, "children": exc.steps or None,
+                            "items": getattr(exc, "items", None), "diverted": exc.issues[0]})
                 else:
                     done = run_step(node, inputs, ctx)
                     outputs = done.outputs
@@ -327,10 +339,6 @@ class BlueprintRunner:
                     return
                 ctx.count(outputs, node_id, "outputs")
                 step = step.model_copy(update={"outputs": outputs})
-                if isinstance(node, WorkflowNode):
-                    validate_outputs(node, outputs, node_id)
-                if isinstance(node, ToolNode) and node.operation == "approval" and job.run.mode == "fixture":
-                    _validate_receipt(node_id, outputs["receipt"])
                 if job.run.test_node:
                     results[node_id] = outputs
                 elif node.kind == "output":
@@ -364,14 +372,3 @@ class BlueprintRunner:
                     return
                 self._set_step(job, step)
                 job.step_started = None
-
-
-def _validate_receipt(node_id: str, receipt: dict) -> None:
-    path = "outputs.receipt.decision"
-    decision = receipt.get("decision")
-    if decision == "denied":
-        raise Problems([Issue(code="tool_denied", node_id=node_id, path=path,
-                              message="Fixture tool request was denied")])
-    if decision != "approved":
-        raise Problems([Issue(code="invalid_value", node_id=node_id, path=path,
-                              message="Expected a recorded 'approved' or 'denied' fixture decision")])

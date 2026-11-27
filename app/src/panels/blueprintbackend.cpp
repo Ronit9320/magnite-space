@@ -327,6 +327,7 @@ QJsonArray childSteps(const QJsonArray &raw, const QJsonObject &child) {
         if (step["duration_ms"].isDouble()) entry["duration"] = qRound64(step["duration_ms"].toDouble());
         if (step["error"].isObject()) entry["error"] = step["error"].toObject()["message"];
         if (step["diverted"].isObject()) entry["diverted"] = step["diverted"].toObject()["message"];
+        if (step["attempts"].isArray()) entry["attempts"] = step["attempts"].toArray().size();
         if (step["children"].isArray())
             entry["children"] = childSteps(step["children"].toArray(), grandchildren[id].toObject());
         result.append(entry);

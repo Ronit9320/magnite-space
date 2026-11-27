@@ -217,5 +217,48 @@ class OnFailureTests(WorkflowTestCase):
         self.assertTrue(any(i["code"] == "invalid_parameters" and i["node_id"] == "split" for i in issues), issues)
 
 
+class WorkflowFallbackTests(WorkflowTestCase):
+    def test_a_failing_child_takes_the_workflow_steps_failure_path(self):
+        from test_blueprint_workflows import parent_graph, run_node, strict_child
+
+        child = self.save(strict_child())
+        workflow = run_node(child["id"], 1)
+        workflow["on_failure"] = {"then": "fallback"}
+        graph = parent_graph(workflow)
+        graph["nodes"] += [node("why", "transform", "field", inputs={"value": O}, outputs={"value": O},
+                                parameters={"field": "error"}), output("rescued", O)]
+        graph["edges"] += [edge("run", "why", out_port="failed"), edge("why", "rescued")]
+        run = self.finish(self.start(self.save(graph), {"request": "a"}))
+        self.assertEqual(run["status"], "passed", run.get("error"))
+        self.assertTrue(run["results"]["rescued"]["path"].startswith("child:check"))
+        step = next(s for s in run["steps"] if s["node_id"] == "run")
+        self.assertEqual(step["diverted"]["code"], "invalid_value")
+        self.assertTrue(step["children"])
+
+    def test_fixture_denials_take_the_failure_path_too(self):
+        graph = blueprint(
+            node("action", "input", "input", outputs={"value": O}),
+            node("review", "tool", "approval", inputs={"value": O}, outputs={"receipt": O},
+                 on_failure={"then": "fallback"}),
+            output("done", O), output("rescued", O),
+            edges=[edge("action", "review"), edge("review", "done", out_port="receipt"),
+                   edge("review", "rescued", out_port="failed")])
+        saved = self.save(graph)
+        response = self.client.post(f"/blueprints/{saved['id']}/runs", json={
+            "mode": "fixture", "inputs": {"action": {"action": "open", "target": "."}},
+            "fixtures": {"review": {"outputs": {"receipt": {"decision": "denied"}}}}})
+        run = self.finish(response)
+        self.assertEqual(run["status"], "passed", run.get("error"))
+        self.assertIn("rescued", run["results"])
+
+    def test_a_declared_failed_port_is_rejected_with_fallback(self):
+        graph = branch_graph()
+        big = next(n for n in graph["nodes"] if n["id"] == "big")
+        big["on_failure"] = {"then": "fallback"}
+        big["outputs"]["failed"] = O
+        issues = self.client.post("/blueprints/validate", json=graph).json()["issues"]
+        self.assertTrue(any(i["code"] == "invalid_ports" and i["node_id"] == "big" for i in issues), issues)
+
+
 if __name__ == "__main__":
     unittest.main()

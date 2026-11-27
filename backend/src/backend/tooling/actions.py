@@ -392,13 +392,28 @@ def _write(action: PreparedAction) -> ActionResult:
             except FileExistsError as exc:
                 raise ValueError("The file appeared after approval") from exc
             except OSError:
-                with open(target, "xb") as handle:
-                    handle.write(data)
+                _create_exclusively(target, data)
             temporary.unlink()
     except BaseException:
         temporary.unlink(missing_ok=True)  # Only the temp file this call created.
         raise
     return ActionResult("completed", output=f"Wrote {len(data)} bytes")
+
+
+def _create_exclusively(target: Path, data: bytes) -> None:
+    """Write a new file where hard links are unavailable, never replacing one and never leaving half of it."""
+    try:
+        handle = open(target, "xb")
+    except FileExistsError as exc:
+        raise ValueError("The file appeared after approval") from exc
+    try:
+        with handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+    except BaseException:
+        target.unlink(missing_ok=True)  # This call created it, so a partial file is ours to remove.
+        raise
 
 
 def _read_umask() -> int:

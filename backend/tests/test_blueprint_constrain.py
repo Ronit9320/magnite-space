@@ -81,5 +81,50 @@ class TorchConstraintTests(unittest.TestCase):
         self.assertEqual(done.argmax().item(), 4)  # Only end of text keeps a complete answer valid.
 
 
+class ReviewFixTests(unittest.TestCase):
+    def test_negative_integers_can_start(self):
+        for text in ("-", "[-", '{"n": -'):
+            schema = {"type": "integer"} if text == "-" else (
+                {"type": "array", "items": {"type": "integer"}} if text.startswith("[")
+                else {"type": "object", "properties": {"n": {"type": "integer"}}})
+            self.assertTrue(JsonPrefix(schema).accepts(text), text)
+        self.assertTrue(JsonPrefix({"type": "integer"}).complete("-5"))
+        self.assertFalse(JsonPrefix({"type": "integer"}).complete("-"))
+
+    def _processor(self, vocab, special=(), reasoning=False):
+        from backend.blueprints.constrain import JsonConstraint
+
+        decoded = []
+
+        class Tokenizer:
+            eos_token_id = len(vocab) - 1
+            all_special_ids = list(special) + [len(vocab) - 1]
+
+            def decode(self, ids, skip_special_tokens=True):
+                decoded.append(len(ids))
+                return "".join(vocab[i] for i in ids if i not in self.all_special_ids)
+
+        return JsonConstraint(Tokenizer(), TRIAGE, prompt_length=1, reasoning=reasoning), decoded
+
+    def test_other_stop_tokens_cannot_end_an_incomplete_answer(self):
+        import torch
+
+        vocab = ['{"queue": "a", ', '"priority": 2}', "<end_of_turn>", "<eos>"]
+        processor, _ = self._processor(vocab, special=[2])
+        chosen = processor(torch.tensor([[9, 0]]), torch.tensor([[0.0, 1.0, 9.0, 0.0]])).argmax().item()
+        self.assertEqual(chosen, 1)
+
+    def test_reasoning_decodes_only_the_answer_once_thinking_ends(self):
+        import torch
+
+        vocab = ["think ", "</think>", '{"queue": "a", "priority": 2}', "<eos>"]
+        processor, decoded = self._processor(vocab, reasoning=True)
+        thinking = [0] * 200 + [1]
+        processor(torch.tensor([[9] + thinking]), torch.tensor([[0.0, 0.0, 5.0, 0.0]]))
+        decoded.clear()
+        processor(torch.tensor([[9] + thinking + [2]]), torch.tensor([[0.0, 0.0, 0.0, 5.0]]))
+        self.assertLess(max(decoded), 10)  # Not the 200 thinking tokens again.
+
+
 if __name__ == "__main__":
     unittest.main()

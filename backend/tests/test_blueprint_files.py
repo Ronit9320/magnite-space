@@ -153,6 +153,18 @@ class FileActionPrepareTests(unittest.TestCase):
         self.assertEqual((self.folder / "report.md").read_text(), "theirs")
         self.assertEqual([p.name for p in self.folder.iterdir()], ["report.md"])
 
+    def test_without_hard_links_a_new_file_is_still_never_replaced(self):
+        with patch.object(actions.os, "link", side_effect=PermissionError("no hard links here")):
+            prepared = actions.prepare({"action": "write", "target": "a.md", "content": "new"}, self.folder)
+            self.assertEqual(actions.execute(prepared, _never()).outcome, "completed")
+            self.assertEqual((self.folder / "a.md").read_text(), "new")
+            prepared = actions.prepare({"action": "write", "target": "b.md", "content": "new"}, self.folder)
+            (self.folder / "b.md").write_text("theirs")
+            with self.assertRaisesRegex(ValueError, "appeared"):
+                actions.execute(prepared, _never())
+            self.assertEqual((self.folder / "b.md").read_text(), "theirs")
+        self.assertEqual(sorted(p.name for p in self.folder.iterdir()), ["a.md", "b.md"])
+
     def test_replacing_warns_and_keeps_permissions(self):
         target = self.folder / "report.md"
         target.write_text("old text")
