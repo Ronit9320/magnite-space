@@ -1520,7 +1520,7 @@ void checkDetails(BlueprintPreview &preview) {
     // The live catalog on dev adds these; the fixture preview cannot build it without a backend.
     for (const auto &id : {"generate", "reason", "constant", "build-object", "template", "compare", "choose",
                            "validate", "filter", "sort", "search", "read-files", "write-file", "run-blueprint",
-                           "for-each", "branch", "merge", "pick", "summarize", "pluck", "split", "join",
+                           "run-command", "open", "for-each", "branch", "merge", "pick", "summarize", "pluck", "split", "join",
                            "extract", "calculate", "merge-objects", "now"})
         if (docs[id].toObject()["about"].toString().isEmpty()) missing << id;
     check(missing.isEmpty(), "every library operation has an explanation");
@@ -2057,6 +2057,31 @@ void checkDataHelpers() {
     rules["setting"] = "queue = \"billing\"\nnot a rule";
     check(twoRules && live.settingError(rules).contains("not a rule"), "Filter rows checks each of several rule lines");
 
+    // Phase 4: Run command and Open replace Request approval in the Tools group.
+    QStringList tools;
+    for (const auto &[group, entries] : BlueprintLibraryDock::groups(live, {}, {}))
+        for (const auto &entry : entries)
+            if (group == "tools") tools << entry.operation;
+    check(tools.contains("run-command") && tools.contains("open") && !tools.contains("approval"),
+          "the Tools group lists Run command and Open, and no longer Request approval");
+    check(BlueprintPreview::commandWords(R"(notify.sh "{name} done" a\ b 'x y')")
+              == QStringList{"notify.sh", "{name} done", "a b", "x y"}
+              && BlueprintPreview::commandWords("notify.sh 'open").isEmpty(),
+          "command words split like the backend: quotes group words, unmatched quotes fail");
+    auto command = live.makeNode("run-command", "notify", 0, 0);
+    const bool commandOk = live.settingError(command).isEmpty();
+    const auto commandError = [&](const QString &text) {
+        auto copy = command;
+        copy["command"] = text;
+        return live.settingError(copy);
+    };
+    check(commandOk && commandError("{path} x").contains("program")
+              && commandError("notify.sh {path} {other}").contains("other")
+              && commandError("notify.sh").contains("{path}")
+              && commandError("notify.sh '{path}").contains("quote"),
+          "Run command checks the program word, every field's port, unused ports and quotes");
+    command["timeout_s"] = "601";
+    check(live.settingError(command).contains("600"), "Run command's time limit is 1 to 600 seconds");
     BlueprintNodeFields fields(live, "files", live.makeNode("read-files", "read", 0, 0));
     auto *wire = fields.findChild<QCheckBox *>("pattern wire");
     check(wire && !wire->isChecked(), "Read files' Pattern offers Take from a wire");
@@ -2080,7 +2105,7 @@ void checkModelInspectorFit(BlueprintPreview &fixture, const QString &captures) 
     const int storedSize = QSettings().value("appearance/interfaceSize", 1).toInt();
     for (auto *preview : {&fixture, &live}) {
         for (const QString operation : {"generate", "reason", "lora", "build-object", "read-files", "write-file",
-                                        "run-blueprint", "for-each", "summarize", "split", "extract", "now"}) {
+                                        "run-command", "open", "run-blueprint", "for-each", "summarize", "split", "extract", "now"}) {
             auto node = preview->makeNode(operation, "m", 0, 0);
             const QJsonObject graph{{"id", "fit"}, {"nodes", QJsonArray{node}}, {"edges", QJsonArray{}}};
             for (const int size : {1, 2}) {
