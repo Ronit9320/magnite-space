@@ -22,6 +22,7 @@ from backend.blueprints.schemas import (
     RunSummary, RunSurface, ValidationResult,
 )
 from backend.blueprints.store import BlueprintStore, RevisionConflict
+from backend.blueprints import examples
 from backend.blueprints.evaluate import EvalCases, EvaluationReport, EvaluationStart, check_cases
 from backend.blueprints.triggers import Trigger, TriggerSettings, resolve as resolve_trigger
 from backend.blueprints.training import NodeAdapterRequest, NodeTrainingRequest, start_node_training
@@ -287,6 +288,18 @@ async def run_events(run_id: str, after: Offset = 0,
             await asyncio.sleep(0.2)
 
     return StreamingResponse(stream(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
+
+
+@router.post("/examples")
+def seed_examples():
+    """Save the bundled examples once per data folder (an example deleted later is not brought back)."""
+    runner = blueprint_runner()
+    workspace = Path(app_home()).absolute() / "tool-workspace"
+    try:
+        saved = examples.seed(runner.store, runner.resolver.models, workspace)
+    except (ValueError, OSError) as exc:
+        raise HTTPException(500, detail=f"The examples could not be saved: {exc}") from exc
+    return {"saved": saved}
 
 
 @router.get("/evaluations/{evaluation_id}")
