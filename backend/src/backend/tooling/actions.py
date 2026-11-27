@@ -48,6 +48,8 @@ class CommandAction(BaseModel):
     action: Literal["command"]
     executable: Target
     arguments: list[Argument] = Field(max_length=32)
+    # Seconds before the command is stopped. Tool mode keeps the 30 s default; Run command steps set it.
+    timeout: Annotated[int, Field(ge=1, le=600)] = 30
 
 
 class ReadFilesAction(BaseModel):
@@ -111,6 +113,7 @@ class PreparedAction:
     # Write: the file this replaces ({bytes, modified}), or the name it would have taken (keep both).
     replaces: dict | None = None
     renamed_from: str | None = None
+    timeout: int = 30
 
     def display(self) -> dict:
         if self.action in ("open", "read"):
@@ -127,7 +130,7 @@ class PreparedAction:
                 shown["renamed_from"] = self.renamed_from
             return shown
         return {"action": "command", "executable": self.target, "arguments": list(self.arguments),
-                "working_directory": str(self.directory)}
+                "working_directory": str(self.directory), "timeout_s": self.timeout}
 
 
 def resolve_directory(value: str) -> Path:
@@ -251,7 +254,8 @@ def prepare(proposal, directory: Path) -> PreparedAction:
     if os.name == "nt" and executable.suffix.lower() != ".exe":
         raise ValueError("Commands on Windows require a native .exe")
     paths = (PathIdentity.read(executable), PathIdentity.read(directory))
-    return PreparedAction("command", str(executable), tuple(action.arguments), directory, paths)
+    return PreparedAction("command", str(executable), tuple(action.arguments), directory, paths,
+                          timeout=action.timeout)
 
 
 def _kill_command(process: subprocess.Popen) -> None:
@@ -463,7 +467,7 @@ def execute(action: PreparedAction, stop: Event) -> ActionResult:
     chunks: list[bytes] = []
     reader = Thread(target=_collect, args=(process.stdout, chunks), name="command-output", daemon=True)
     reader.start()
-    deadline = monotonic() + 30
+    deadline = monotonic() + action.timeout
     try:
         while (code := process.poll()) is None:
             if stop.wait(0.05):
