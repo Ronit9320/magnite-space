@@ -157,7 +157,9 @@ class BlueprintStore:
                 self._event(conn, run.id, "node", payload)
             if run_event:
                 if run.status not in ACTIVE_RUNS:
-                    close_approvals(conn, run.id, interrupted=bool(run.error and run.error.code == "interrupted"))
+                    code = run.error.code if run.error else None
+                    close_approvals(conn, run.id, interrupted=code == "interrupted",
+                                    unsaved=code == "storage_unavailable")
                 conn.execute("UPDATE runs SET status = ?, summary = ?, results = COALESCE(?, results) WHERE id = ?",
                              (run.status, run.model_dump_json(), results_json, run.id))
                 self._event(conn, run.id, "run", run.model_dump_json())

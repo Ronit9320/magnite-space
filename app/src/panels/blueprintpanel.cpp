@@ -255,10 +255,35 @@ QWidget *approvalView(BlueprintPreview *preview, const QJsonObject &run, const Q
         detail(writes || kind.endsWith(" file") ? "Path" : "Target", decision["target"]);
     }
     if (writes) {
-        if (decision["replaces"].toBool())
-            fieldLayout->addWidget(wrapped(QString("This replaces the current contents (%1).")
-                .arg(QLocale().formattedDataSize(decision["existingBytes"].toInteger())), "blueprintWarning"));
-        fieldLayout->addWidget(codeBox(fields, "File content", decision["content"].toString()));
+        const auto size = QLocale().formattedDataSize(decision["existingBytes"].toInteger());
+        const bool append = decision["append"].toBool();
+        if (append) {
+            QString note = QString("This adds to the end of the file (%1 now). Nothing in it is removed.").arg(size);
+            if (decision["newlineFirst"].toBool()) note += " A line break is added first.";
+            fieldLayout->addWidget(wrapped(note));
+        } else if (decision["replaces"].toBool()) {
+            QString note = QString("This replaces the current contents (%1).").arg(size);
+            if (decision["content"].toString().isEmpty()) note += " This erases everything in the file.";
+            else if (decision.contains("removedLines")) {
+                const int removed = decision["removedLines"].toInt();
+                note += removed ? QString(" %1 of the file's %2 lines will be removed.")
+                                      .arg(removed).arg(decision["totalLines"].toInt())
+                                : QString(" Every existing line is kept.");
+            } else {  // Too large, binary or unreadable.
+                note += " Magnite did not compare the old and new contents.";
+            }
+            fieldLayout->addWidget(wrapped(note, "blueprintWarning"));
+            if (status == "waiting" && decision["canAppend"].toBool())
+                fieldLayout->addWidget(wrapped("To keep what is there, choose Add to end instead. It keeps the "
+                                               "file and adds the new contents on a new line at the end."));
+            const auto lost = decision["removed"].toString();
+            if (!lost.isEmpty()) {
+                fieldLayout->addWidget(label("Lines that will be removed", "cardMeta"));
+                fieldLayout->addWidget(codeBox(fields, "Lines that will be removed", lost));
+                fieldLayout->addWidget(label("New contents", "cardMeta"));
+            }
+        }
+        fieldLayout->addWidget(codeBox(fields, append ? "Added text" : "File content", decision["content"].toString()));
     }
     // What a command or read produced is what the user checks the answer against, so it is never folded away.
     const bool produced = decision.contains("output");
@@ -297,16 +322,20 @@ QWidget *approvalView(BlueprintPreview *preview, const QJsonObject &run, const Q
         auto *deny = action("Deny");
         auto *approve = action("Approve once", true);
         const auto id = run["id"].toString();
-        for (auto *button : {deny, approve}) {
+        auto *instead = decision["canAppend"].toBool() ? action("Add to end instead") : nullptr;
+        for (auto *button : {deny, instead, approve}) {
+            if (!button) continue;
             button->setProperty("approvalFocus", id + decision["id"].toString() + button->text());
             button->setEnabled(!preview->live() || preview->connected());
-            QObject::connect(button, &Button::clicked, preview, [preview, id, decision, button, approve] {
-                preview->decide(id, button == approve, decision);
+            QObject::connect(button, &Button::clicked, preview, [preview, id, decision, button, approve, instead] {
+                if (button == instead) preview->addInstead(id, decision);
+                else preview->decide(id, button == approve, decision);
             });
         }
         actions->addWidget(expires);
         actions->addStretch();
         actions->addWidget(deny);
+        if (instead) actions->addWidget(instead);
         actions->addWidget(approve);
         body->addLayout(actions);
     } else if (status == "rejected") {
@@ -329,6 +358,8 @@ QWidget *approvalView(BlueprintPreview *preview, const QJsonObject &run, const Q
             {"dispatch_failed", "The action could not be started."},
             {"nonzero_exit", "The process exited with an error."},
             {"timed_out", "The command timed out."},
+            {"bridge_stopped", "The tool process stopped, so this did not run."},
+            {"result_not_saved", "It may have run. Magnite could not record the result."},
             {"backend_interrupted", "The local service was interrupted."}
         };
         if (outcomes.contains(outcome)) body->addWidget(wrapped(outcomes.value(outcome)));

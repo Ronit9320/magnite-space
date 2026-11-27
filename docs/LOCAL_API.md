@@ -219,7 +219,7 @@ local vLLM chat engine. Install the locked Pi dependencies with Node 22.19 or la
 | Check Pi and the loaded model | `GET /inference/tool-runs/capabilities` reports availability, engine, `label`, and `native_tools` |
 | Start tool chat | `POST /inference/tool-runs` with `messages` and optional absolute `working_directory` |
 | Inspect pending actions or review audit history | `GET /blueprints/runs/{run_id}/approvals` |
-| Decide once | `POST /blueprints/runs/{run_id}/approvals/{approval_id}/decision` with the displayed `fingerprint` and `decision` of `approve_once` or `deny` |
+| Decide once | `POST /blueprints/runs/{run_id}/approvals/{approval_id}/decision` with the displayed `fingerprint` and `decision` of `approve_once`, `deny`, or `append_instead` |
 
 Tool chat returns a normal run ID with `surface: "chat"`. Follow, reconnect,
 or cancel using the Blueprint run routes above. Read the completed answer at
@@ -236,7 +236,12 @@ Write creates or replaces one regular file in an existing folder: UTF-8, at
 most 16,000 bytes, no control characters except newline, carriage return and tab,
 and no text direction overrides. Magnite's data folder is refused apart from
 `tool-workspace/`. A pending write's `action` also has `replaces` and, when
-replacing, `existing_bytes`.
+replacing, `existing_bytes`. With `"append":true` the content is added to the
+end of an existing file instead; the pending `action` then has `append`.
+When the file reads as UTF-8 text and a replacement would lose every line of it,
+or it is too large to compare, the `action` has `can_append`, and `append_instead` approves the same
+content as an addition. The record then shows `decision: "approve_once"` with
+`appended: true`. Any other action answers `append_instead` with `409`.
 Open accepts a regular file, folder, or HTTP(S) URL. Read accepts a file or
 folder and returns its text or listing in the receipt's `output`. Commands run
 directly with the displayed executable, argument array, and working directory.

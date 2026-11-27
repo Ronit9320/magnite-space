@@ -5,7 +5,8 @@ from dataclasses import dataclass, field
 import json
 import logging
 from pathlib import Path
-from threading import Event, RLock
+import sqlite3
+from threading import Event, RLock, Timer
 from time import monotonic
 from uuid import uuid4
 
@@ -31,6 +32,16 @@ from backend.tooling.approvals import ToolBroker
 
 logger = logging.getLogger(__name__)
 _MAX_ACTIVE = 8
+SAVE_RETRY_SECONDS = 2.0
+
+
+def storage_message(error: Exception) -> str:
+    return (f"Magnite could not save to its data folder ({error}). "
+            "If the disk is full, free some space and try again.")
+
+
+def _storage_issue(error: Exception, node_id: str | None = None) -> Issue:
+    return Issue(code="storage_unavailable", node_id=node_id, message=storage_message(error))
 _MAX_TRACE_BYTES = 32 * 1024**2
 
 
@@ -272,6 +283,12 @@ class BlueprintRunner:
             self._executor.submit(self._work, job)
         return run
 
+    def unsaved(self, run_id: str) -> RunSummary | None:
+        """A run that has finished but whose end could not be written yet."""
+        with self._lock:
+            job = self._jobs.get(run_id)
+            return job.run if job is not None and job.run.finished_at is not None else None
+
     def has_active(self) -> bool:
         with self._lock:
             return self._working or bool(self._jobs)
@@ -281,6 +298,8 @@ class BlueprintRunner:
             job = self._jobs.get(run_id)
             if job is None:
                 return self.store.summary(run_id)
+            if job.run.finished_at is not None:  # Finished, and still waiting to be saved.
+                return job.run
             job.stop.set()
             self._finish(job, "cancelled")
             return job.run
@@ -314,10 +333,27 @@ class BlueprintRunner:
         remaining = (step for step in job.steps.values() if last_step is None or step.node_id != last_step.node_id)
         elapsed = (monotonic() - job.step_started) * 1000 if job.step_started is not None else None
         changed.extend(_terminal_steps(remaining, status, at, issue, elapsed))
-        run = job.run.model_copy(update={"status": status, "finished_at": at, "error": issue})
-        self.store.transition(run, changed, run_event=True, results_json=results_json)
-        job.run = run
-        del self._jobs[run.id]
+        job.run = job.run.model_copy(update={"status": status, "finished_at": at, "error": issue})
+        self._save(job.run, changed, results_json)
+
+    def _save(self, run: RunSummary, steps: list[Step], results_json: str | None, retrying: bool = False) -> None:
+        """Record a finished run. If storage fails, keep the job and try again until it works."""
+        try:
+            self.store.transition(run, steps, run_event=True, results_json=results_json)
+        except (sqlite3.Error, OSError) as exc:
+            if not retrying:
+                logger.warning("Could not save the end of run %s; retrying: %s", run.id, exc)
+            if not self._closing:  # Otherwise the next start marks it interrupted.
+                retry = Timer(SAVE_RETRY_SECONDS, self._retry_save, (run, steps, results_json))
+                retry.daemon = True
+                retry.start()
+            return
+        self._jobs.pop(run.id, None)
+
+    def _retry_save(self, run: RunSummary, steps: list[Step], results_json: str | None) -> None:
+        with self._lock:
+            if run.id in self._jobs and not self._closing:
+                self._save(run, steps, results_json, retrying=True)
 
     def _work(self, job: _Job) -> None:
         session = TorchBlueprintSession() if job.run.mode == "local" else None
@@ -325,6 +361,11 @@ class BlueprintRunner:
             self._working = True
         try:
             self._run_graph(job, session)
+        except sqlite3.Error as exc:
+            logger.warning("Run %s stopped because storage failed: %s", job.run.id, exc)
+            with self._lock:
+                if self._can_continue(job):
+                    self._finish(job, "failed", _storage_issue(exc))
         except Exception:
             logger.exception("Unexpected Blueprint run failure (%s)", job.run.id)
             with self._lock:
@@ -341,19 +382,27 @@ class BlueprintRunner:
     def _run_tool(self, node: ToolNode, value, job: _Job) -> dict:
         directory = Path(job.snapshot.request.working_directory)
 
+        bridge = []  # An agent node's check for whether its Pi process is still there.
+
         def approve(proposal):
-            return self.broker.perform(job.run.id, node.id, proposal, directory, job.stop)
+            return self.broker.perform(job.run.id, node.id, proposal, directory, job.stop,
+                                       alive=bridge[0] if bridge else None)
 
         if node.operation == "agent":
             try:
                 return {"receipt": {"text": pi_bridge.run(
                     value, job.tool_engine, approve, job.stop, working_directory=str(directory),
+                    watch=bridge.append,
                     reject=lambda kind, action, reason: self.broker.reject(
                         job.run.id, node.id, kind, action, reason))}}
+            except sqlite3.Error as exc:
+                raise Problems([_storage_issue(exc, node.id)]) from exc
             except (ValueError, OSError, RuntimeError) as exc:
                 raise Problems([Issue(code="pi_failed", node_id=node.id, message=str(exc))]) from exc
         try:
             result = approve(value)
+        except sqlite3.Error as exc:
+            raise Problems([_storage_issue(exc, node.id)]) from exc
         except (ValueError, OSError, RuntimeError) as exc:
             raise Problems([Issue(code="invalid_tool_action", node_id=node.id,
                                   message="Invalid tool action or unavailable target")]) from exc

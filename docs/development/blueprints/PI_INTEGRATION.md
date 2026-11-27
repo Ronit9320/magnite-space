@@ -12,8 +12,9 @@ the prompt, each model turn, reply parsing, and dispatch. This preserves
 Magnite's existing HTTP and SSE protocols. A task has at most six model turns
 and four actions. On the last turn Pi withholds the tools so the model answers.
 
-For tool chat and legacy Tool agent nodes, the model sees four tools:
+For tool chat and legacy Tool agent nodes, the model sees six tools:
 `run_command` (one command line, split without a shell), `read_file`,
+`write_file` (create, or replace the whole file), `append_file` (add to the end),
 `list_folder`, and `open_target`. Where the loaded model's chat template
 declares tools (Qwen, Llama 3.x, SmolLM3 and similar), the Torch and llama.cpp
 engines render each turn with that template and thinking disabled. Other

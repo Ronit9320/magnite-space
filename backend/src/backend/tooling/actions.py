@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import codecs
+from collections import Counter
+from contextlib import suppress
+from dataclasses import dataclass, replace
 import os
 from pathlib import Path
 import shutil
@@ -13,6 +16,7 @@ import tempfile
 from threading import Event, Thread
 from time import monotonic
 from typing import Annotated, Literal
+import unicodedata
 from urllib.parse import urlsplit
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, TypeAdapter
@@ -75,6 +79,7 @@ class WriteAction(BaseModel):
     action: Literal["write"]
     target: Target
     content: Content
+    append: bool = False  # Add to the end of the file instead of replacing it.
 
 
 class CommandAction(BaseModel):
@@ -89,7 +94,7 @@ PROPOSAL = TypeAdapter(Annotated[OpenAction | ReadAction | WriteAction | Command
 
 
 _MODEL_KINDS = {"run_command": "command", "read_file": "read", "list_folder": "read",
-                "open_target": "open", "write_file": "write"}
+                "open_target": "open", "write_file": "write", "append_file": "write"}
 
 
 def describe(request) -> tuple[str, dict]:
@@ -144,14 +149,35 @@ class PreparedAction:
     directory: Path
     paths: tuple[PathIdentity, ...]
     content: str = ""
-    existing_bytes: int | None = None  # Set when a write replaces a file.
+    existing_bytes: int | None = None  # Set when a write replaces or adds to a file.
+    append: bool = False
+    line_break: bytes = b""  # Added first, so an appended line does not join an unfinished last line.
+    lost: tuple[int, int, str] | None = None  # Lines a replacement removes, of how many, and a preview.
+    text_file: bool = False  # The file being replaced reads as UTF-8 text, so text can be added to it.
+
+    @property
+    def can_append(self) -> bool:
+        """Whether the user may add the text to the end instead of replacing.
+
+        Not when the new text keeps any existing line, which adding would repeat.
+        """
+        return (self.text_file and not self.append and bool(self.existing_bytes) and bool(self.content)
+                and (self.lost is None or self.lost[0] == self.lost[1] > 0))
 
     def display(self) -> dict:
         if self.action == "write":
             shown = {"action": "write", "target": self.target, "content": self.content,
-                     "replaces": self.existing_bytes is not None}
+                     "replaces": self.existing_bytes is not None and not self.append}
             if self.existing_bytes is not None:
                 shown["existing_bytes"] = self.existing_bytes
+            if self.append:
+                shown["append"] = True
+            if self.line_break:
+                shown["newline_first"] = True
+            if self.lost is not None:
+                shown["removed_lines"], shown["total_lines"], shown["removed"] = self.lost
+            if self.can_append:
+                shown["can_append"] = True
             return shown
         if self.action in ("open", "read"):
             return {"action": self.action, "target": self.target}
@@ -198,6 +224,84 @@ def _protected(path: Path) -> bool:
     return False
 
 
+_COMPARE_LIMIT = 64 * 1024
+_PREVIEW_LIMIT = 2000
+
+
+def _visible(text: str) -> str:
+    """Spell out characters that would hide or reorder text on screen."""
+    return "".join(ch if ch in "\n\t" or unicodedata.category(ch) not in ("Cc", "Cf", "Zl", "Zp")
+                   else ch.encode("unicode_escape").decode("ascii") for ch in text)
+
+
+def _describe_line(line: str) -> str:
+    if not line.strip():
+        return "(blank line)"
+    return line if line == line.rstrip() else f"{line.rstrip()}  (ends in spaces)"
+
+
+def _lost_lines(path: Path, size: int, content: str) -> tuple[int, int, str] | None:
+    """What replacing ``path`` with ``content`` removes, or None when it cannot be told."""
+    if size > _COMPARE_LIMIT:
+        return None
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return None
+    if b"\0" in data:
+        return None
+    try:  # Replacement characters would make a changed line look kept.
+        old = data.decode("utf-8-sig").splitlines()
+    except UnicodeDecodeError:
+        return None
+    kept = Counter(content.splitlines())
+    removed = []
+    for line in old:
+        if kept[line] > 0:
+            kept[line] -= 1
+        else:
+            removed.append(line)
+    preview = _visible("\n".join(map(_describe_line, removed)))
+    if len(preview) > _PREVIEW_LIMIT:
+        preview = preview[:_PREVIEW_LIMIT] + "\n[...]"
+    return len(removed), len(old), preview
+
+
+def _is_utf8_text(path: Path, size: int) -> bool:
+    """Whether the start and end of ``path`` read as UTF-8 text."""
+    try:
+        with path.open("rb") as handle:
+            head = handle.read(_COMPARE_LIMIT)
+            handle.seek(max(0, size - _COMPARE_LIMIT))
+            tail = handle.read(_COMPARE_LIMIT)
+    except OSError:
+        return False
+    if size > _COMPARE_LIMIT:  # The last block may begin inside a character.
+        tail = tail.lstrip(bytes(range(0x80, 0xC0)))
+    try:
+        # The first block may end inside a character, which only a final decode would refuse.
+        codecs.getincrementaldecoder("utf-8")().decode(head, final=size <= _COMPARE_LIMIT)
+        tail.decode("utf-8")
+    except UnicodeDecodeError:
+        return False
+    return b"\0" not in head and b"\0" not in tail
+
+
+def _missing_line_break(path: Path, size: int) -> bytes:
+    """The line ending to add before appended text, in the file's own style."""
+    if not size:
+        return b""
+    try:
+        with path.open("rb") as handle:
+            handle.seek(max(0, size - _COMPARE_LIMIT))
+            tail = handle.read()
+    except OSError:
+        return b""
+    if tail.endswith(b"\n"):
+        return b""
+    return b"\r\n" if b"\r\n" in tail else b"\n"
+
+
 def _prepare_write(action: WriteAction, directory: Path) -> PreparedAction:
     path = (directory / Path(action.target).expanduser()).resolve()
     if not path.parent.is_dir():
@@ -207,9 +311,24 @@ def _prepare_write(action: WriteAction, directory: Path) -> PreparedAction:
     if _protected(path):
         raise Rejected("protected_location")
     if path.exists():
-        return PreparedAction("write", str(path), (), directory, (PathIdentity.read(path),),
-                              action.content, path.stat().st_size)
+        pinned = (PathIdentity.read(path),)
+        size = path.stat().st_size
+        if action.append:
+            return PreparedAction("write", str(path), (), directory, pinned, action.content, size,
+                                  append=True, line_break=_missing_line_break(path, size))
+        return PreparedAction("write", str(path), (), directory, pinned, action.content, size,
+                              lost=_lost_lines(path, size, action.content), text_file=_is_utf8_text(path, size))
+    # Adding to a file that does not exist yet is an ordinary create, and is shown as one.
     return PreparedAction("write", str(path), (), directory, (PathIdentity.read(path.parent),), action.content)
+
+
+def appended(action: PreparedAction) -> PreparedAction:
+    """The same approved text and file, added to the end instead of replacing it."""
+    if not action.can_append:
+        raise ValueError("This action cannot be turned into an addition")
+    action.paths[0].verify()  # Before opening it: a pipe put in its place would never answer.
+    line_break = _missing_line_break(Path(action.target), action.existing_bytes)
+    return replace(action, append=True, line_break=line_break, lost=None)
 
 
 def prepare(proposal, directory: Path) -> PreparedAction:
@@ -338,9 +457,38 @@ def _read(path: Path) -> str:
     return text + (f"\n[... truncated at {OUTPUT_LIMIT} bytes ...]" if len(data) > OUTPUT_LIMIT else "")
 
 
+def _append(action: PreparedAction, addition: bytes) -> None:
+    """Add to the approved file, or leave it exactly as it was.
+
+    Writes are unbuffered: a buffer would be flushed again after the file had been cut back.
+    """
+    flags = os.O_WRONLY | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    descriptor = os.open(action.target, flags)
+    try:
+        info = os.fstat(descriptor)
+        opened = (info.st_dev, info.st_ino, info.st_mode, info.st_size, info.st_mtime_ns)
+        # Windows does not report the same device and mode for a handle as for a path.
+        compared = slice(3, None) if os.name == "nt" else slice(None)
+        if opened[compared] != action.paths[0].identity[compared]:
+            raise ValueError("An approved path changed before dispatch")
+        remaining = memoryview(addition)
+        try:
+            while remaining:
+                remaining = remaining[os.write(descriptor, remaining):]
+        except OSError:
+            with suppress(OSError):
+                os.ftruncate(descriptor, info.st_size)
+            raise
+    finally:
+        os.close(descriptor)
+
+
 def _write(action: PreparedAction) -> ActionResult:
     path = Path(action.target)
     data = action.content.encode("utf-8")
+    if action.append:
+        _append(action, action.line_break + data)
+        return ActionResult("completed", output=f"Added {len(data)} bytes to the end of {path}.")
     if action.existing_bytes is None:
         # Exclusive: a file that appeared after approval is never overwritten.
         with path.open("xb") as handle:

@@ -4,14 +4,16 @@ from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
+import sqlite3
 import sys
 import tempfile
-from threading import Event
+from threading import Event, Thread
 from time import monotonic, sleep
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+import psutil
 from fastapi.testclient import TestClient
 
 from backend.blueprints.runner import BlueprintRunner
@@ -21,9 +23,9 @@ from backend.local_access import LocalAccessMiddleware
 from backend.routes.blueprints import blueprint_runner
 from backend._features import BLUEPRINTS_AND_TOOLS
 from backend.server import app
-from backend.tooling import pi_bridge
+from backend.tooling import approvals, pi_bridge
 from backend.tooling.actions import Rejected, prepare
-from backend.tooling.approvals import ApprovalConflict, Decision
+from backend.tooling.approvals import ApprovalConflict, Decision, ToolBroker
 
 TOKEN = "approval-test-token"
 ROOT = "/blueprints/runs"
@@ -205,6 +207,52 @@ class ToolApprovalTests(unittest.TestCase):
         self.assertEqual(second["output"].strip(), "2")
         self.assertNotIn("output", written)
 
+    def todo(self, text):
+        scratch = tempfile.TemporaryDirectory()  # Writes inside MAGNITE_HOME are refused.
+        self.addCleanup(scratch.cleanup)
+        target = Path(scratch.name).resolve() / "todo.txt"
+        target.write_text(text)
+        return target
+
+    def test_a_replacement_can_be_approved_as_an_addition(self):
+        target = self.todo("1. ship\n2. milk")
+        path = self.start("blueprints", {"action": "write", "target": str(target), "content": "buy eggs"})
+        item = self.pending(path)
+        self.assertTrue(item["action"]["can_append"])
+        response = self.decide(path, item, "append_instead")
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual((response.json()["decision"], response.json()["appended"]), ("approve_once", True))
+        run = self.terminal(path)
+        self.assertEqual(target.read_text(), "1. ship\n2. milk\nbuy eggs")
+        settled = self.client.get(path + "/approvals").json()[0]
+        self.assertEqual((settled["status"], settled["appended"]), ("completed", True))
+        # The model is told what really happened, so it does not claim to have replaced the file.
+        self.assertIn("chose to add the text to the end instead of replacing the file", json.dumps(run))
+
+    def test_only_an_offered_replacement_can_be_turned_into_an_addition(self):
+        target = self.todo("keep\n")
+        for proposal in ({"action": "write", "target": str(target), "content": "keep\nmore"}, self.command()):
+            with self.subTest(action=proposal["action"]):
+                path = self.start("blueprints", proposal)
+                item = self.pending(path)
+                self.assertNotIn("can_append", item["action"])
+                self.assertEqual(self.decide(path, item, "append_instead").status_code, 409)
+                self.assertEqual(self.pending(path)["id"], item["id"])
+                self.assertEqual(self.decide(path, item, "deny").status_code, 200)
+                self.terminal(path)
+        self.assertEqual(target.read_text(), "keep\n")
+        self.assertFalse(self.marker.exists())
+
+    def test_adding_instead_leaves_a_file_that_changed_alone(self):
+        target = self.todo("one\n")
+        path = self.start("blueprints", {"action": "write", "target": str(target), "content": "two"})
+        item = self.pending(path)
+        target.write_text("edited meanwhile\n")
+        self.assertEqual(self.decide(path, item, "append_instead").status_code, 200)
+        self.terminal(path)
+        self.assertEqual(target.read_text(), "edited meanwhile\n")
+        self.assertEqual(self.client.get(path + "/approvals").json()[0]["status"], "failed")
+
     def test_read_returns_file_text_and_folder_listing_after_approval(self):
         (self.home / "notes.md").write_text("todo: ship")
         (self.home / "sub").mkdir()
@@ -269,6 +317,103 @@ class ToolApprovalTests(unittest.TestCase):
         self.assertEqual(self.decide(path, first).status_code, 409)
         self.assertEqual(self.decide(path, second, "deny").status_code, 200)
         self.assertEqual(self.terminal(path)["results"], {"reply": {"text": "denied"}})
+        self.assertFalse(self.marker.exists())
+
+    def full_disk(self):
+        """Make every run-state write fail while the returned event is set."""
+        full = Event()
+        original = BlueprintStore.transition
+
+        def transition(store, *args, **kwargs):
+            if full.is_set():
+                raise sqlite3.OperationalError("database or disk is full")
+            return original(store, *args, **kwargs)
+
+        patcher = patch.object(BlueprintStore, "transition", transition)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.addCleanup(full.clear)
+        retry = patch("backend.blueprints.runner.SAVE_RETRY_SECONDS", 0.1)
+        retry.start()
+        self.addCleanup(retry.stop)
+        return full
+
+    def run_agent(self, agent):
+        with patch("backend.tooling.pi_bridge.run", side_effect=agent):
+            path = self.start("chat", {})
+            sleep(0.6)
+        return path
+
+    def test_a_full_disk_ends_the_run_once_it_can_be_saved(self):
+        full = self.full_disk()
+
+        def agent(*args, **kwargs):
+            full.set()
+            raise sqlite3.OperationalError("unable to open database file")
+
+        path = self.run_agent(agent)
+        # Said at once, while nothing can be written, and the event stream ends so the app asks again.
+        waiting = self.terminal(path)
+        self.assertEqual(waiting["status"], "failed")
+        self.assertIn("disk is full", waiting["error"]["message"])
+        self.assertEqual(self.client.get(path + "/events").status_code, 200)
+        self.assertTrue(blueprint_runner().has_active())
+        full.clear()
+        self.wait_for(lambda: None if blueprint_runner().has_active() else True)
+        run = self.client.get(path).json()
+        self.assertEqual(run["status"], "failed")
+        self.assertIn("disk is full", run["error"]["message"])
+
+    def test_a_disk_that_fills_as_the_answer_arrives_ends_the_run_with_the_reason(self):
+        full = self.full_disk()
+
+        def agent(*args, **kwargs):
+            full.set()
+            return "the answer"
+
+        path = self.run_agent(agent)
+        self.assertEqual(self.terminal(path)["status"], "failed")
+        full.clear()
+        self.wait_for(lambda: None if blueprint_runner().has_active() else True)
+        run = self.client.get(path).json()
+        self.assertEqual(run["status"], "failed")
+        self.assertIn("disk is full", run["error"]["message"])
+        self.assertFalse(blueprint_runner().has_active())
+
+    def test_an_action_that_ran_is_not_called_cancelled_when_its_result_cannot_be_saved(self):
+        full = self.full_disk()
+        original = approvals._write
+
+        def write(conn, audit):
+            if audit.status == "completed":
+                full.set()  # The command itself filled the disk.
+            if full.is_set():
+                raise sqlite3.OperationalError("database or disk is full")
+            return original(conn, audit)
+
+        with patch("backend.tooling.approvals._write", side_effect=write):
+            path = self.start("blueprints", self.command())
+            self.assertEqual(self.decide(path, self.pending(path)).status_code, 200)
+            self.terminal(path)
+            full.clear()
+            self.wait_for(lambda: None if blueprint_runner().has_active() else True)
+        self.assertEqual(self.marker.read_text(), "ran")
+        [record] = self.client.get(path + "/approvals").json()
+        self.assertEqual((record["status"], record["outcome"]), ("interrupted", "result_not_saved"))
+
+    def test_a_full_disk_is_named_when_a_task_or_decision_cannot_be_saved(self):
+        path = self.start("chat", self.command())
+        item = self.pending(path)
+        error = sqlite3.OperationalError("database or disk is full")
+        with patch("backend.tooling.approvals._write", side_effect=error):
+            reply = self.decide(path, item)
+        self.assertEqual(reply.status_code, 507)
+        self.assertIn("disk is full", reply.json()["detail"])
+        self.assertEqual(self.decide(path, item, "deny").status_code, 200)
+        with patch.object(BlueprintStore, "create_run", side_effect=error):
+            reply = self.client.post("/inference/tool-runs", json={"messages": [{"role": "user", "content": "[]"}]})
+        self.assertEqual(reply.status_code, 507)
+        self.assertIn("disk is full", reply.json()["detail"])
         self.assertFalse(self.marker.exists())
 
     def test_restart_closes_pending_approval_without_replaying_it(self):
@@ -434,6 +579,23 @@ class ReplyParsingTests(unittest.TestCase):
     def test_write_file_becomes_a_write_action(self):
         self.assertEqual(pi_bridge.proposal({"name": "write_file", "arguments": {"path": "a.md", "content": "hi"}}),
                          {"action": "write", "target": "a.md", "content": "hi"})
+
+    def test_append_file_is_offered_and_becomes_an_appending_write(self):
+        self.assertIn("append_file", [tool["function"]["name"] for tool in pi_bridge.TOOLS])
+        self.assertIn("call append_file", pi_bridge.system_prompt(None))
+        expected = {"name": "append_file", "arguments": {"path": "todo.txt", "content": "buy eggs"}}
+        for reply in ('<tool_call>{"name":"append_file","arguments":{"path":"todo.txt","content":"buy eggs"}}</tool_call>',
+                      '{"name":"append_file","arguments":{"target":"todo.txt","content":"buy eggs"}}',
+                      "append_file(path='todo.txt', content='buy eggs')"):
+            with self.subTest(reply=reply):
+                self.assertEqual(pi_bridge.parse_reply(reply, True), ("", [expected]))
+        self.assertEqual(pi_bridge.proposal(expected),
+                         {"action": "write", "target": "todo.txt", "content": "buy eggs", "append": True})
+
+    def test_the_prompt_shows_an_example_of_adding_to_a_file(self):
+        self.assertIn('add bread to shopping.txt -> {"name": "append_file", '
+                      '"arguments": {"path": "shopping.txt", "content": "bread"}}',
+                      pi_bridge.system_prompt(None).splitlines())
 
     def test_unquoted_shell_syntax_is_refused_and_quoted_text_is_not(self):
         call = lambda command: {"name": "run_command", "arguments": {"command": command}}
@@ -713,3 +875,103 @@ class PiBridgeTests(unittest.TestCase):
         with patch("backend.tooling.pi_bridge._generate", side_effect=generate):
             with self.assertRaisesRegex(RuntimeError, "cancelled"):
                 pi_bridge.run("Ask to open a website", object(), cancel, stop)
+
+
+def _kill_pi_bridge():
+    """Kill the Node worker this test process started."""
+    for child in psutil.Process().children(recursive=True):
+        try:
+            if any(part.endswith("worker.mjs") for part in child.cmdline()):
+                child.kill()
+                child.wait(5)
+        except psutil.NoSuchProcess:
+            pass
+
+
+class BridgeDeathTests(unittest.TestCase):
+    """The real bridge and the real broker; only execution and the model are replaced."""
+
+    def setUp(self):
+        PiBridgeTests.setUp(self)  # Skip, or fail in CI, without the Pi runtime.
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.home = Path(folder.name).resolve()
+        environment = patch.dict(os.environ, {"MAGNITE_HOME": str(self.home)})
+        environment.start()
+        self.addCleanup(environment.stop)
+        database = str(self.home / "runs.db")
+        BlueprintStore(database)
+        with connection(database) as conn:
+            conn.execute("INSERT INTO runs (id, blueprint_id, status, created_at, summary, snapshot) "
+                         "VALUES ('run', 'b', 'running', 't', '{}', '{}')")
+        self.broker = ToolBroker(database)
+
+    def start_task(self, generate):
+        stop, alive, errors = Event(), [], []
+        self.addCleanup(stop.set)
+
+        def approve(proposal):
+            return self.broker.perform("run", "assistant", proposal, self.home, stop,
+                                       alive=alive[0] if alive else None)
+
+        def work():
+            try:
+                pi_bridge.run("List the files", object(), approve, stop, working_directory=str(self.home),
+                              watch=alive.append)
+            except Exception as exc:
+                errors.append(exc)
+
+        patcher = patch("backend.tooling.pi_bridge._generate", side_effect=generate)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        thread = Thread(target=work)
+        thread.start()
+        return thread, errors
+
+    def pending(self):
+        deadline = monotonic() + 20
+        while monotonic() < deadline:
+            for item in self.broker.list("run"):
+                if item.status == "pending":
+                    return item
+            sleep(0.05)
+        self.fail("no approval was offered")
+
+    def decide(self, item):
+        return self.broker.decide("run", item.id, Decision(decision="approve_once", fingerprint=item.fingerprint))
+
+    def test_a_dead_bridge_withdraws_the_waiting_approval(self):
+        with patch("backend.tooling.actions.execute") as execute:
+            thread, errors = self.start_task(lambda *args: '{"name":"list_folder","arguments":{}}')
+            item = self.pending()
+            _kill_pi_bridge()
+            thread.join(timeout=10)
+            self.assertFalse(thread.is_alive())
+            with self.assertRaises(ApprovalConflict):
+                self.decide(item)
+        execute.assert_not_called()
+        [record] = self.broker.list("run")
+        self.assertEqual((record.status, record.outcome), ("cancelled", "bridge_stopped"))
+        self.assertRegex(str(errors[0]), "The Pi bridge stopped before answering")
+
+    def test_approving_just_as_the_bridge_dies_runs_nothing(self):
+        with patch("backend.tooling.actions.execute") as execute:
+            thread, errors = self.start_task(lambda *args: '{"name":"list_folder","arguments":{}}')
+            item = self.pending()
+            _kill_pi_bridge()
+            try:
+                self.decide(item)
+            except ApprovalConflict:
+                pass
+            thread.join(timeout=10)
+            self.assertFalse(thread.is_alive())
+        execute.assert_not_called()
+
+    def test_a_bridge_that_dies_during_a_model_turn_is_named_in_the_error(self):
+        def generate(*args):
+            _kill_pi_bridge()
+            return "An answer."
+
+        thread, errors = self.start_task(generate)
+        thread.join(timeout=20)
+        self.assertRegex(str(errors[0]), "The Pi bridge stopped before answering")

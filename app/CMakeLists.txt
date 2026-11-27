@@ -60,6 +60,8 @@ set(MAGNITE_SOURCES
     src/widgets/wheelguard.cpp
     src/widgets/wheelguard.h
     src/testing/blueprint_tests.cpp
+    src/testing/toolmode_tests.cpp
+    src/testing/toolmode_tests.h
     src/testing/blueprint_tests.h
     src/testing/blueprint_test_support.h
     src/testing/frameaudit.h

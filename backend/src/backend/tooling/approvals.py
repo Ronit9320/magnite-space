@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 from collections import OrderedDict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 from pathlib import Path
 from threading import Condition, Event
 from time import monotonic
-from typing import Annotated, Literal
+from typing import Annotated, Callable, Literal
 from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, StringConstraints
@@ -34,11 +34,14 @@ MAX_OUTPUT_RUNS = 50
 ApprovalStatus = Literal["pending", "approved", "executing", "completed", "failed",
                          "denied", "expired", "cancelled", "interrupted", "rejected"]
 ApprovalDecision = Literal["approve_once", "deny"]
+# "append_instead" approves a replacement as an addition to the end. It is recorded as approved once
+# with ``appended`` set, which earlier versions can still read.
+RequestedDecision = Literal["approve_once", "deny", "append_instead"]
 
 
 class Decision(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    decision: ApprovalDecision
+    decision: RequestedDecision
     fingerprint: Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{64}$")]
 
 
@@ -54,6 +57,7 @@ class Approval(BaseModel):
     updated_at: datetime | None = None
     decision: ApprovalDecision | None = None
     decided_at: datetime | None = None
+    appended: bool | None = None
     outcome: str | None = None
     action: dict | None = None
     output: str | None = None
@@ -88,14 +92,21 @@ def _write(conn, audit) -> None:
     conn.execute("INSERT INTO events (run_id, kind, payload) VALUES (?, 'approval', ?)", (audit.run_id, payload))
 
 
-def close_approvals(conn, run_id: str, interrupted: bool) -> None:
-    """Settle open approvals in the same transaction as the terminal run event."""
+def close_approvals(conn, run_id: str, interrupted: bool, unsaved: bool = False) -> None:
+    """Settle open approvals in the same transaction as the terminal run event.
+
+    ``unsaved``: storage failed, so an action that was executing may well have run.
+    """
     for item in _records(conn, run_id):
-        if item.status in _ACTIVE:
-            _write(conn, item.model_copy(update={
-                "status": "interrupted" if interrupted else "cancelled",
-                "outcome": "backend_interrupted" if interrupted else "run_ended",
-            }))
+        if item.status not in _ACTIVE:
+            continue
+        if unsaved and item.status == "executing":
+            status, outcome = "interrupted", "result_not_saved"
+        elif interrupted:
+            status, outcome = "interrupted", "backend_interrupted"
+        else:
+            status, outcome = "cancelled", "run_ended"
+        _write(conn, item.model_copy(update={"status": status, "outcome": outcome}))
 
 
 class ToolBroker:
@@ -156,15 +167,23 @@ class ToolBroker:
                 raise ApprovalConflict("This approval is no longer pending")
             if item.fingerprint != decision.fingerprint:
                 raise ApprovalConflict("The approved action fingerprint does not match")
-            item.status = "approved" if decision.decision == "approve_once" else "denied"
-            item.decision = decision.decision
+            if decision.decision == "append_instead":
+                if not pending.action.can_append:
+                    raise ApprovalConflict("This action cannot be turned into an addition")
+                item.appended = True
+            item.status = "denied" if decision.decision == "deny" else "approved"
+            item.decision = "deny" if decision.decision == "deny" else "approve_once"
             item.decided_at = _now()
             _write(conn, item)
             self._condition.notify_all()
             return item
 
-    def perform(self, run_id: str, node_id: str, proposal, directory: Path, stop: Event) -> dict:
-        """Only a worker that owns a resolved proposal may claim and execute it."""
+    def perform(self, run_id: str, node_id: str, proposal, directory: Path, stop: Event,
+                *, alive: Callable[[], bool] | None = None) -> dict:
+        """Only a worker that owns a resolved proposal may claim and execute it.
+
+        ``alive`` reports whether whoever asked for the action can still use its result.
+        """
         try:
             action = actions.prepare(proposal, directory)
         except actions.Rejected as exc:
@@ -187,11 +206,18 @@ class ToolBroker:
                 _write(conn, item)
             self._pending[item.id] = pending
         try:
-            item = self._await_claim(item, pending, stop)
+            item = self._await_claim(item, pending, stop, alive)
             result = None
             if item.status == "executing":
                 try:
-                    result = actions.execute(action, stop)
+                    if item.appended:
+                        result = actions.execute(actions.appended(action), stop)
+                        if result.output is not None:
+                            # The model asked to replace, so it is told what happened instead.
+                            result = replace(result, output="The user chose to add the text to the end instead "
+                                                            f"of replacing the file. {result.output}")
+                    else:
+                        result = actions.execute(action, stop)
                     outcome = result.outcome
                 except (OSError, ValueError, RuntimeError):
                     outcome = "dispatch_failed"
@@ -220,7 +246,8 @@ class ToolBroker:
             with self._condition:
                 self._pending.pop(item.id, None)
 
-    def _await_claim(self, item: Approval, pending: _Pending, stop: Event) -> Approval:
+    def _await_claim(self, item: Approval, pending: _Pending, stop: Event,
+                     alive: Callable[[], bool] | None) -> Approval:
         with self._condition:
             while True:
                 with connection(self.db) as conn:
@@ -230,6 +257,9 @@ class ToolBroker:
                         return item
                     if stop.is_set():
                         item.status = "cancelled"
+                    elif alive is not None and not alive():
+                        # Nothing can use the result, so not even an approved action runs.
+                        item.status, item.outcome = "cancelled", "bridge_stopped"
                     elif pending.deadline <= monotonic():
                         item.status = "expired"
                     elif item.status == "approved":

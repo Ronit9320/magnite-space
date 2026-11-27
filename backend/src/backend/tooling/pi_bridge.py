@@ -75,10 +75,18 @@ TOOLS = [
     }},
     {"type": "function", "function": {
         "name": "write_file",
-        "description": "Create a text file, or replace its contents.",
+        "description": "Create a new text file, or replace all of a file's contents.",
         "parameters": {"type": "object", "required": ["path", "content"], "properties": {
             "path": {"type": "string", "description": "File path, relative to the working folder or absolute"},
             "content": {"type": "string", "description": "The full text to put in the file"},
+        }},
+    }},
+    {"type": "function", "function": {
+        "name": "append_file",
+        "description": "Add text to the end of a file, keeping what is already in it.",
+        "parameters": {"type": "object", "required": ["path", "content"], "properties": {
+            "path": {"type": "string", "description": "File path, relative to the working folder or absolute"},
+            "content": {"type": "string", "description": "Only the new text to add"},
         }},
     }},
     {"type": "function", "function": {
@@ -142,6 +150,9 @@ def proposal(call: dict) -> dict:
                 "arguments": [_expand_home(item) for item in argv[1:]]}
     if name == "write_file":
         return {"action": "write", "target": arguments.get("path"), "content": arguments.get("content")}
+    if name == "append_file":
+        return {"action": "write", "target": arguments.get("path"), "content": arguments.get("content"),
+                "append": True}
     if name in ("read_file", "list_folder"):
         return {"action": "read", "target": arguments.get("path") or "."}
     if name == "open_target":
@@ -218,7 +229,8 @@ def system_prompt(directory: str | None) -> str:
         "You have access to the user's files, folders and programs through your tools. Do not say you lack "
         "access: call a tool instead. The user approves each tool call before it runs.",
         "- To answer questions about the user's files or folders, call read_file or list_folder.",
-        "- To create or change a file, call write_file.",
+        "- To create a new file or replace all of its contents, call write_file.",
+        "- To add something to a file, call append_file with only the new text.",
         "- Use run_command to run programs or check the system. Never guess or invent a result.",
         "- Use open_target to open a file, folder, or http(s) URL for the user.",
         "- Commands run without a shell, so pipes, redirects, wildcards, and shell built-ins are unavailable.",
@@ -229,6 +241,8 @@ def system_prompt(directory: str | None) -> str:
         'what is in todo.txt -> {"name": "read_file", "arguments": {"path": "todo.txt"}}',
         f'how much disk space is free -> {{"name": "run_command", "arguments": {{"command": "{_DISK}"}}}}',
         'which files are here -> {"name": "list_folder", "arguments": {}}',
+        'add bread to shopping.txt -> {"name": "append_file", '
+        '"arguments": {"path": "shopping.txt", "content": "bread"}}',
         f'what are this computer\'s specs -> {{"name": "run_command", "arguments": {{"command": "{specs}"}}}}',
         f'how much memory is in use -> {{"name": "run_command", "arguments": {{"command": "{memory}"}}}}',
     ]
@@ -243,6 +257,7 @@ _JSON_PROTOCOL = "\n".join([
     '{"name":"run_command","arguments":{"command":"program --flag"}}',
     '{"name":"read_file","arguments":{"path":"notes.txt"}}',
     '{"name":"write_file","arguments":{"path":"notes.txt","content":"text"}}',
+    '{"name":"append_file","arguments":{"path":"notes.txt","content":"new line"}}',
     '{"name":"list_folder","arguments":{"path":"."}}',
     '{"name":"open_target","arguments":{"target":"path or URL"}}',
 ])
@@ -317,7 +332,7 @@ def _call(value) -> dict | None:
         arguments = {"command": _join_command([executable, *map(str, rest)])}
     if name == "read_file" and "target" in arguments:
         arguments = {"path": arguments["target"]}
-    if name == "write_file" and "target" in arguments:
+    if name in ("write_file", "append_file") and "target" in arguments:
         arguments = {"path": arguments["target"], "content": arguments.get("content")}
     return {"name": name, "arguments": arguments}
 
@@ -591,10 +606,12 @@ def receipt_text(result: dict) -> str:
 
 def run(value, engine, approve, stop: Event, *, instructions: str = "",
         working_directory: str | None = None,
-        reject: Callable[[str, dict, str], None] | None = None) -> str:
+        reject: Callable[[str, dict, str], None] | None = None,
+        watch: Callable[[Callable[[], bool]], None] | None = None) -> str:
     """Run one agent task. ``approve`` is None for a text-only agent without tools.
 
     ``reject`` records an attempt refused here; ``approve`` records the ones it refuses itself.
+    ``watch`` receives a check for whether the bridge process is still running.
     """
     messages = chat_messages(value)
     executable = node_path()
@@ -626,16 +643,27 @@ def run(value, engine, approve, stop: Event, *, instructions: str = "",
             errors.append(process.stderr.read(4096))
             process.stderr.read()
 
+        if watch is not None:
+            watch(lambda: process.poll() is None)
         reader = Thread(target=read_frames, name="pi-stdio", daemon=True)
         reader.start()
         Thread(target=read_errors, name="pi-stderr", daemon=True).start()
+
+        def stopped() -> RuntimeError:
+            detail = b"".join(errors).decode("utf-8", "replace").strip().splitlines()
+            return RuntimeError("The Pi bridge stopped before answering" + (f": {detail[-1][:300]}" if detail else ""))
 
         def send(frame):
             data = json.dumps(frame, ensure_ascii=True).encode()
             if len(data) > _MAX_FRAME:
                 raise ValueError("Pi bridge input exceeds its size limit")
-            process.stdin.write(data + b"\n")
-            process.stdin.flush()
+            try:
+                process.stdin.write(data + b"\n")
+                process.stdin.flush()
+            except OSError as exc:
+                with suppress(OSError):  # Closing flushes again; do it here so it cannot replace this error.
+                    process.stdin.close()
+                raise stopped() from exc
 
         try:
             send({"type": "start", "messages": history, "tools": TOOLS if approve is not None else [],
@@ -647,9 +675,7 @@ def run(value, engine, approve, stop: Event, *, instructions: str = "",
                     frame = json.loads(frames.get(timeout=0.1))
                 except Empty:
                     if not reader.is_alive():
-                        detail = b"".join(errors).decode("utf-8", "replace").strip().splitlines()
-                        raise RuntimeError("The Pi bridge stopped before answering"
-                                           + (f": {detail[-1][:300]}" if detail else ""))
+                        raise stopped()
                     continue
                 match frame["type"]:
                     case "generate":
