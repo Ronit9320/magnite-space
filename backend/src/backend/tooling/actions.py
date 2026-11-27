@@ -59,6 +59,27 @@ class ReadFilesAction(BaseModel):
     target: Target
     pattern: Annotated[Argument, Field(min_length=1, max_length=256)] = "*"
     limit: Annotated[int, Field(ge=1, le=1000)] = 200
+    # Read only these names (paths relative to the folder) among the matches; None reads every match.
+    names: list[Annotated[Argument, Field(min_length=1, max_length=1024)]] | None = Field(default=None, max_length=1000)
+
+
+class TrainAction(BaseModel):
+    """Queue a LoRA training job. Training takes the GPU for a long time, so a person approves it."""
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+    action: Literal["train"]
+    dataset_id: Target
+    model_id: Target
+    base_model: Target
+    epochs: Annotated[int, Field(ge=1, le=100)] = 3
+    rank: Annotated[int, Field(ge=1, le=512)] = 8
+    learning_rate: Annotated[float, Field(gt=0, le=1)] = 2e-4
+    name: Annotated[str, Field(max_length=200)] = ""
+
+
+class TrainingHooks:
+    """Set by the backend at start-up: how to look up a dataset and how to queue a job."""
+    dataset = None   # dataset_id -> record with .name and .rows, or None
+    start = None     # TrainAction -> job with .id and .name
 
 
 WRITE_LIMIT = 16 * 1024**2
@@ -75,7 +96,8 @@ class WriteAction(BaseModel):
     keep_both: bool = False
 
 
-PROPOSAL = TypeAdapter(Annotated[OpenAction | ReadAction | CommandAction | ReadFilesAction | WriteAction,
+PROPOSAL = TypeAdapter(Annotated[OpenAction | ReadAction | CommandAction | ReadFilesAction | WriteAction
+                                 | TrainAction,
                                  Field(discriminator="action")])
 
 
@@ -99,7 +121,7 @@ class PathIdentity:
 
 @dataclass(frozen=True)
 class PreparedAction:
-    action: Literal["open", "read", "command", "read-files", "write"]
+    action: Literal["open", "read", "command", "read-files", "write", "train"]
     target: str
     arguments: tuple[str, ...]
     directory: Path
@@ -114,8 +136,15 @@ class PreparedAction:
     replaces: dict | None = None
     renamed_from: str | None = None
     timeout: int = 30
+    train: TrainAction | None = None
+    train_rows: int = 0
+    dataset_name: str = ""
 
     def display(self) -> dict:
+        if self.action == "train":
+            return {"action": "train", "dataset": self.dataset_name, "dataset_id": self.target,
+                    "rows": self.train_rows, "base_model": self.train.model_id, "epochs": self.train.epochs,
+                    "rank": self.train.rank, "learning_rate": self.train.learning_rate, "name": self.train.name}
         if self.action in ("open", "read"):
             return {"action": self.action, "target": self.target}
         if self.action == "read-files":
@@ -158,8 +187,11 @@ def _prepare_read_files(action: ReadFilesAction, directory: Path) -> PreparedAct
     if Path(action.pattern).is_absolute() or ".." in Path(action.pattern).parts:
         raise ValueError("The file pattern must stay inside the folder")
     matches: dict[str, Path] = {}
+    wanted = set(action.names) if action.names is not None else None
     for path in folder.glob(action.pattern):
         if not path.is_file():
+            continue
+        if wanted is not None and path.relative_to(folder).as_posix() not in wanted:
             continue
         resolved = path.resolve()
         # A link that leads outside the approved folder is left out: the person approved this folder only.
@@ -214,8 +246,22 @@ def _prepare_write(action: WriteAction, directory: Path) -> PreparedAction:
                           overwrite=action.overwrite, replaces=replaces, renamed_from=renamed_from)
 
 
+def _prepare_train(action: TrainAction, directory: Path) -> PreparedAction:
+    if TrainingHooks.dataset is None or TrainingHooks.start is None:
+        raise ValueError("Training is unavailable in this build")
+    record = TrainingHooks.dataset(action.dataset_id)
+    if record is None:
+        raise ValueError(f"Training dataset '{action.dataset_id}' does not exist")
+    if record.rows < 1:
+        raise ValueError("The training dataset has no rows")
+    return PreparedAction("train", action.dataset_id, (), directory, (), train=action, train_rows=record.rows,
+                          dataset_name=record.name)
+
+
 def prepare(proposal, directory: Path) -> PreparedAction:
     action = PROPOSAL.validate_python(proposal)
+    if isinstance(action, TrainAction):
+        return _prepare_train(action, directory)
     if isinstance(action, ReadFilesAction):
         return _prepare_read_files(action, directory)
     if isinstance(action, WriteAction):
@@ -438,6 +484,9 @@ def execute(action: PreparedAction, stop: Event) -> ActionResult:
         return ActionResult("cancelled")
     if action.action == "read-files":
         return _read_files(action, stop)
+    if action.action == "train":
+        job = TrainingHooks.start(action.train)
+        return ActionResult("completed", data={"job_id": job.id, "adapter_name": job.name})
     if action.action == "write":
         return _write(action)
     if action.action == "read":

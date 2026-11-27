@@ -27,7 +27,8 @@ from backend.paths import app_home
 from backend.routes.adapters import _get_store
 from backend.routes.models import _get_registry
 from backend.routes.training import _get_datasets, _get_manager
-from backend.training.schemas import TrainingJob
+from backend.tooling.actions import TrainingHooks
+from backend.training.schemas import TrainingConfig, TrainingJob
 
 
 class _BlueprintRoute(APIRoute):
@@ -59,6 +60,18 @@ def blueprint_setup() -> None:
     global _runner
     store = BlueprintStore(os.path.join(app_home(), "blueprints.db"))
     _runner = BlueprintRunner(store, BindingResolver(_get_registry(), _get_store(), _get_datasets()))
+    TrainingHooks.dataset = lambda dataset_id: _get_datasets().get(dataset_id)
+    TrainingHooks.start = _queue_training
+
+
+def _queue_training(action):
+    """A Train adapter step's approved request, queued like a Training panel job."""
+    record = _get_datasets().get(action.dataset_id)
+    name = action.name.strip() or f"{record.name if record else 'Blueprint'} adapter"
+    config = TrainingConfig(name=name, base_model=action.base_model, dataset_id=action.dataset_id,
+                            epochs=action.epochs, rank=action.rank, alpha=2 * action.rank,
+                            learning_rate=action.learning_rate)
+    return _get_manager().start(config)
 
 
 def blueprint_runner() -> BlueprintRunner:
@@ -101,11 +114,15 @@ def require_tool_auth(request: Request) -> None:
 
 # Steps that can act outside the app: Tool and Files steps, and Workflow steps, whose saved
 # children may hold either.
-_EXTERNAL_KINDS = ("tool", "files", "workflow")
+_EXTERNAL_KINDS = ("tool", "files", "workflow", "training")
+
+
+def _acts_outside_node(node) -> bool:
+    return node.kind in _EXTERNAL_KINDS or (node.kind == "dataset" and node.operation == "append-rows")
 
 
 def _acts_outside(node) -> bool:
-    return node.kind in _EXTERNAL_KINDS
+    return _acts_outside_node(node)
 
 
 def _generation_node(revision: Revision, node_id: str) -> GenerationNode:

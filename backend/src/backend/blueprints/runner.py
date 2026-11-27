@@ -18,7 +18,7 @@ from backend.blueprints.graph import Graph, graph_for, node_test_graph, validate
 from backend.blueprints.runtime import BlueprintSession, check_runtime
 from backend.blueprints.schemas import (
     Blueprint, FilesNode, FlowNode, Issue, NodeTestRequest, Problems, Revision, RunRequest, RunSnapshot,
-    RunStatus, RunSummary, RunSurface, Step, StepStatus, ToolNode, WorkflowNode,
+    RunStatus, RunSummary, RunSurface, Step, StepStatus, ToolNode, TrainingNode, WorkflowNode,
 )
 from backend.blueprints.store import BlueprintStore, now
 from backend.inference.engines.base import BaseEngine
@@ -30,6 +30,8 @@ from backend.tooling.approvals import ToolBroker
 
 logger = logging.getLogger(__name__)
 _MAX_ACTIVE = 8
+# A trigger's run has no one watching, so an approval it needs waits up to 12 hours for a person.
+UNATTENDED_APPROVAL_S = 12 * 3600
 
 
 class RunnerUnavailable(RuntimeError):
@@ -153,7 +155,7 @@ class BlueprintRunner:
                 check_runtime(child_graph, child_bindings)
                 self._check_tool_inputs(child_graph)
             tool_engine = self._tool_engine(graph)
-            if any(isinstance(n, (ToolNode, FilesNode)) for n in graph.nodes.values()) or children:
+            if any(isinstance(n, (ToolNode, FilesNode, TrainingNode)) for n in graph.nodes.values()) or children:
                 try:
                     path = request.working_directory
                     if path is None:
@@ -278,8 +280,10 @@ class BlueprintRunner:
             request=job.snapshot.request, bindings=job.snapshot.bindings, children=job.snapshot.children,
             session=session, stop=job.stop, tool_engine=job.tool_engine,
             clock=job.snapshot.clock or now(),
-            approve=lambda node_id, proposal: self.broker.perform(job.run.id, node_id, proposal,
-                                                                  Path(directory), job.stop))
+            datasets=self.resolver.datasets,
+            approve=lambda node_id, proposal: self.broker.perform(
+                job.run.id, node_id, proposal, Path(directory), job.stop, standing=job.snapshot.standing,
+                ttl=UNATTENDED_APPROVAL_S if job.snapshot.trigger_id else None))
         for index, node_id in enumerate(job.graph.order):
             node = job.graph.nodes[node_id]
             inputs = job.snapshot.test_inputs if job.run.test_node else step_inputs(

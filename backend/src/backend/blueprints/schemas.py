@@ -98,6 +98,8 @@ class Node(Contract):
 class InputNode(Node):
     kind: Literal["input"]
     operation: Literal["input"]
+    # file and folder: a path given as text; Test cases and triggers fill it from a picker or a watch.
+    input_type: Literal["json", "file", "folder"] = "json"
 
 
 class InlineRows(Contract):
@@ -111,9 +113,13 @@ class LocalRows(Contract):
 
 
 class DatasetNode(Node):
+    """dataset-rows provides rows; append-rows saves rows to a Training dataset (no approval: the app's own
+    storage), choosing an existing dataset by id or one found or created by name."""
     kind: Literal["dataset"]
-    operation: Literal["dataset-rows"]
-    binding: InlineRows | LocalRows = Field(discriminator="source")
+    operation: Literal["dataset-rows", "append-rows"]
+    binding: InlineRows | LocalRows | None = Field(default=None, discriminator="source")
+    dataset_id: RegistryId | None = None
+    dataset_name: Annotated[Text, Field(min_length=1, max_length=200)] | None = None
 
 
 class TransformNode(Node):
@@ -129,6 +135,17 @@ class TransformNode(Node):
 class ModelBinding(Contract):
     model_id: RegistryId
     adapter_id: RegistryId | None = None
+
+
+class TrainingNode(Node):
+    """Queue a LoRA adapter on a base model from a Training dataset, after approval."""
+    kind: Literal["training"]
+    operation: Literal["train-lora"]
+    binding: ModelBinding
+    epochs: Annotated[int, Field(ge=1, le=100)] = 3
+    rank: Annotated[int, Field(ge=1, le=512)] = 8
+    learning_rate: Annotated[float, Field(gt=0, le=1)] = 2e-4
+    adapter_name: Annotated[Text, Field(max_length=200)] = ""
 
 
 class AdapterNode(Node):
@@ -222,7 +239,7 @@ class AgentNode(Node):
 
 BlueprintNode = Annotated[
     InputNode | DatasetNode | TransformNode | ModelNode | ReasoningNode | OutputNode | ToolNode
-    | AdapterNode | KnowledgeNode | AgentNode | FilesNode | WorkflowNode | FlowNode,
+    | AdapterNode | KnowledgeNode | AgentNode | FilesNode | WorkflowNode | FlowNode | TrainingNode,
     Field(discriminator="kind"),
 ]
 
@@ -338,6 +355,8 @@ class Bindings(BaseModel):
     datasets: dict[str, DatasetSnapshot] = Field(default_factory=dict)
     models: dict[NodeId, ModelSnapshot] = Field(default_factory=dict)
     adapters: dict[NodeId, AdapterSnapshot] = Field(default_factory=dict)
+    # Train adapter steps: their base model. Kept apart from models, which the run's session loads.
+    training: dict[NodeId, ModelSnapshot] = Field(default_factory=dict)
 
 
 RunStatus = Literal["queued", "running", "passed", "failed", "cancelled"]
@@ -400,6 +419,13 @@ class ChildSnapshot(BaseModel):
     children: dict[NodeId, ChildSnapshot] = Field(default_factory=dict)
 
 
+class StandingApproval(BaseModel):
+    """An action a trigger's runs may take without a person: read exactly this folder, or write a file whose
+    folder is exactly this one. Paths are resolved when the trigger is saved."""
+    kind: Literal["read-files", "write"]
+    folder: str
+
+
 class RunSnapshot(BaseModel):
     blueprint: Blueprint
     bindings: Bindings
@@ -409,6 +435,9 @@ class RunSnapshot(BaseModel):
     children: dict[NodeId, ChildSnapshot] = Field(default_factory=dict)
     # When the run was queued: Current date reads this, so every step and item sees one time.
     clock: datetime | None = None
+    # Set only by a trigger: its id, and the actions approved in advance for its runs.
+    trigger_id: str | None = None
+    standing: list[StandingApproval] = Field(default_factory=list)
 
 
 class Run(RunSummary):
