@@ -53,6 +53,8 @@ public:
     QJsonArray datasets() const { return m_datasets; }
     QString serviceError() const { return m_serviceError; }
     void refreshSaved();
+    // Any Blueprint route; an array reply arrives as {"items": [...]}, an empty reply as {}.
+    void api(const QString &method, const QString &path, const QJsonObject &body, Result done);
     void refreshOptions();
     void checkpoint(const QString &model, Result done);
     void getBlueprint(const QString &id, bool publishedOnly, Result done, qint64 revision = 0);

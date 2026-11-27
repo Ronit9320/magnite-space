@@ -1520,7 +1520,7 @@ void checkDetails(BlueprintPreview &preview) {
     // The live catalog on dev adds these; the fixture preview cannot build it without a backend.
     for (const auto &id : {"generate", "reason", "constant", "build-object", "template", "compare", "choose",
                            "validate", "filter", "sort", "search", "read-files", "write-file", "run-blueprint",
-                           "run-command", "open", "for-each", "branch", "merge", "pick", "summarize", "pluck", "split", "join",
+                           "run-command", "open", "append-rows", "train-lora", "for-each", "branch", "merge", "pick", "summarize", "pluck", "split", "join",
                            "extract", "calculate", "merge-objects", "now"})
         if (docs[id].toObject()["about"].toString().isEmpty()) missing << id;
     check(missing.isEmpty(), "every library operation has an explanation");
@@ -2086,6 +2086,35 @@ void checkDataHelpers() {
           "Run command checks the program word, every field's port, unused ports and quotes");
     command["timeout_s"] = "601";
     check(live.settingError(command).contains("600"), "Run command's time limit is 1 to 600 seconds");
+
+    // Phase 5: Save to dataset in Sources, Train adapter in Models, and file and folder Inputs.
+    QStringList sources, models;
+    for (const auto &[group, entries] : BlueprintLibraryDock::groups(live, {}, {}))
+        for (const auto &entry : entries) {
+            if (group == "sources") sources << entry.operation;
+            if (group == "models") models << entry.operation;
+        }
+    check(sources.contains("append-rows") && models.contains("train-lora")
+              && BlueprintStyle::nodeIcon("training") == "graduation-cap",
+          "the library lists Save to dataset under Sources and Train adapter under Models");
+    auto train = live.makeNode("train-lora", "train", 0, 0);
+    const bool trainOk = live.settingError(train).isEmpty();
+    train["epochs"] = "0";
+    const bool epochs = live.settingError(train).contains("epochs");
+    train["epochs"] = "3";
+    train["learning_rate"] = "2";
+    check(trainOk && epochs && live.settingError(train).contains("learning rate"),
+          "Train adapter checks its epochs and learning rate");
+    auto saveRows = live.makeNode("append-rows", "save", 0, 0);
+    const bool saveOk = live.settingError(saveRows).isEmpty();
+    saveRows["dataset_name"] = " ";
+    check(saveOk && live.settingError(saveRows).contains("Name"), "Save to dataset needs a dataset name");
+    auto folder = live.makeNode("input", "folder", 0, 0);
+    folder["input_type"] = "folder";
+    auto out = folder["out"].toArray().first().toObject();
+    out["type"] = "object";
+    folder["out"] = QJsonArray{out};
+    check(live.settingError(folder).contains("Text"), "a folder Input must pass text");
     BlueprintNodeFields fields(live, "files", live.makeNode("read-files", "read", 0, 0));
     auto *wire = fields.findChild<QCheckBox *>("pattern wire");
     check(wire && !wire->isChecked(), "Read files' Pattern offers Take from a wire");
@@ -2109,7 +2138,7 @@ void checkModelInspectorFit(BlueprintPreview &fixture, const QString &captures) 
     const int storedSize = QSettings().value("appearance/interfaceSize", 1).toInt();
     for (auto *preview : {&fixture, &live}) {
         for (const QString operation : {"generate", "reason", "lora", "build-object", "read-files", "write-file",
-                                        "run-command", "open", "run-blueprint", "for-each", "summarize", "split", "extract", "now"}) {
+                                        "run-command", "open", "append-rows", "train-lora", "run-blueprint", "for-each", "summarize", "split", "extract", "now"}) {
             auto node = preview->makeNode(operation, "m", 0, 0);
             const QJsonObject graph{{"id", "fit"}, {"nodes", QJsonArray{node}}, {"edges", QJsonArray{}}};
             for (const int size : {1, 2}) {

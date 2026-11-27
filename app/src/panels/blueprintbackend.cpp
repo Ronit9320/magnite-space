@@ -57,9 +57,11 @@ QString issuesText(const QJsonArray &issues, const QHash<QString, QString> &name
 }
 
 QString errorText(int status, const QJsonDocument &doc) {
-    const auto detail = doc.object()["detail"];
+    // Keep the object: a value read from a temporary doc.object() would dangle.
+    const auto object = doc.object();
+    const QJsonValue detail = object["detail"];
     auto message = detail.isArray() ? issuesText(detail.toArray()) : detail.toString();
-    if (message.isEmpty()) message = doc.object()["error"].toString();
+    if (message.isEmpty()) message = object["error"].toString();
     if (!message.isEmpty()) return message;
     if (!status) return "The local service is disconnected. Refresh status before retrying.";
     return QString("The local service returned HTTP %1.").arg(status);
@@ -212,6 +214,16 @@ QJsonObject apiNode(const QJsonObject &node) {
             body["overwrite"] = node["overwrite"] == "yes";
             body["keep_both"] = node["overwrite"] == "both";
         }
+    } else if (kind == "training") {
+        body["binding"] = QJsonObject{{"model_id", node["model"].toString()}};
+        body["epochs"] = node["epochs"].toString("3").trimmed().toInt();
+        body["rank"] = node["rank"].toString("8").trimmed().toInt();
+        body["learning_rate"] = node["learning_rate"].toString("0.0002").trimmed().toDouble();
+        body["adapter_name"] = node["adapter_name"].toString().trimmed();
+    } else if (kind == "dataset" && op == "append-rows") {
+        body["dataset_name"] = node["dataset_name"].toString().trimmed();
+    } else if (kind == "input" && node["input_type"].toString("json") != "json") {
+        body["input_type"] = node["input_type"];
     } else if (kind == "tool" && op == "run-command") {
         body["command"] = node["command"].toString();
         body["timeout_s"] = node["timeout_s"].toString("60").trimmed().toInt();
@@ -384,6 +396,15 @@ QJsonObject editorNode(const QJsonObject &node, const QJsonObject &layout, int i
             result["overwrite"] = node["overwrite"].toBool() ? "yes" : node["keep_both"].toBool() ? "both" : "no";
         }
     }
+    if (node["kind"] == "training") {
+        result["epochs"] = QString::number(node["epochs"].toInt(3));
+        result["rank"] = QString::number(node["rank"].toInt(8));
+        result["learning_rate"] = QString::number(node["learning_rate"].toDouble(2e-4));
+        result["adapter_name"] = node["adapter_name"].toString();
+    }
+    if (node["kind"] == "dataset" && node["operation"] == "append-rows")
+        result["dataset_name"] = node["dataset_name"].toString(node["dataset_id"].toString());
+    if (node["kind"] == "input") result["input_type"] = node["input_type"].toString("json");
     if (node["kind"] == "tool" && node["operation"] == "run-command") {
         result["command"] = node["command"].toString();
         result["timeout_s"] = QString::number(node["timeout_s"].toInt(60));
@@ -394,6 +415,33 @@ QJsonObject editorNode(const QJsonObject &node, const QJsonObject &layout, int i
         result["out"] = QJsonArray{adapterPort()};
     }
     return result;
+}
+
+// A graph with no saved desktop layout (an example, an import, another client's graph): one column per
+// step depth, left to right, so wires read in the order the steps run.
+void layered(QJsonArray &nodes, const QJsonArray &edges) {
+    QHash<QString, int> depth;
+    for (const auto &value : nodes) depth[value.toObject()["id"].toString()] = 0;
+    for (int pass = 0; pass < nodes.size(); ++pass) {
+        bool changed = false;
+        for (const auto &value : edges) {
+            const auto edge = value.toObject();
+            const auto from = edge["from"].toString(), to = edge["to"].toString();
+            if (depth.contains(from) && depth.contains(to) && depth[to] < depth[from] + 1) {
+                depth[to] = depth[from] + 1;
+                changed = true;
+            }
+        }
+        if (!changed) break;
+    }
+    QHash<int, int> rows;
+    for (int i = 0; i < nodes.size(); ++i) {
+        auto node = nodes[i].toObject();
+        const int column = depth.value(node["id"].toString());
+        node["x"] = column * 260;
+        node["y"] = rows[column]++ * 150;
+        nodes[i] = node;
+    }
 }
 
 QJsonObject editorGraph(const QJsonObject &revision, const QJsonObject &layout = {}) {
@@ -418,12 +466,14 @@ QJsonObject editorGraph(const QJsonObject &revision, const QJsonObject &layout =
                     nodes[i] = target;
                 }
     }
+    if (previous.isEmpty()) layered(nodes, edges);
     return {{"id", revision["id"]}, {"revision", revision["revision"]}, {"name", doc["name"]},
         {"description", layout["description"].toString()}, {"nodes", nodes}, {"edges", edges}, {"dirty", false}};
 }
 
 QString approvalType(const QString &kind) {
     if (kind == "command") return "Run command";
+    if (kind == "train") return "Start training";
     if (kind == "read") return "Read file or folder";
     if (kind == "read-files") return "Read files";
     if (kind == "write") return "Write a file";
@@ -521,6 +571,9 @@ QJsonObject displayRun(const QJsonObject &raw, const QJsonArray &approvals) {
             decision["args"] = action["arguments"];
             decision["cwd"] = action["working_directory"];
             if (action.contains("timeout_s")) decision["timeout"] = action["timeout_s"];
+        } else if (item["kind"] == "train") {
+            for (const auto *field : {"dataset", "rows", "base_model", "epochs", "rank", "learning_rate", "name"})
+                if (action.contains(field)) decision[field] = action[field];
         } else if (action.contains("target")) {
             decision["target"] = action["target"];
             for (const auto *field : {"pattern", "files", "sample", "bytes", "overwrite", "preview", "replaces",
@@ -590,6 +643,16 @@ QJsonArray BlueprintPreview::saved() const {
             upsert(result, editor);
     }
     return result;
+}
+
+void BlueprintPreview::api(const QString &method, const QString &path, const QJsonObject &body, Result done) {
+    request(method, path, body, [done](int status, const QJsonDocument &doc) {
+        if (status < 200 || status >= 300) {
+            done({}, status == 0 ? QString("The local service is not connected.") : errorText(status, doc));
+            return;
+        }
+        done(doc.isArray() ? QJsonObject{{"items", doc.array()}} : doc.object(), {});
+    });
 }
 
 void BlueprintPreview::refreshSaved() {
@@ -828,7 +891,8 @@ void BlueprintPreview::loadRun(const QString &id, Result done) {
                 if (decision["status"] == "waiting" || decision["status"] == "unavailable") continue;
                 const auto old = findById(previous, decision["id"].toString());
                 for (const auto *field : {"executable", "args", "cwd", "timeout", "target", "pattern", "files", "sample",
-                                          "bytes", "overwrite", "preview", "replaces", "renamed_from"})
+                                          "bytes", "overwrite", "preview", "replaces", "renamed_from", "dataset",
+                                          "rows", "base_model", "epochs", "rank", "learning_rate", "name"})
                     if (old.contains(field)) decision[field] = old[field];
                 decisions.replace(index, decision);
             }

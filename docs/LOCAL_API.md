@@ -144,10 +144,13 @@ and `additionalProperties` on the applicable types.
 | `adapter` / `lora` | Registered `adapter_id` → `adapter` (string resource reference). |
 | `agent` / `pi-reply` | Retired. Graphs that contain it still parse, but validation reports `retired_node` until it is replaced with a Model node. |
 | `tool` / `run-command` | Inputs named by the `{fields}` of `command` (any type) → `receipt` `{decision, outcome, exit_code, output}`. `command` is split into words with POSIX quoting when checked; the first word is the program and may not hold a field; each field fills only its own word (text as is, other values as JSON); at most 32 arguments. A program that runs its arguments as code (shells, interpreters, `env`, `xargs`, `ssh`, `git`, `find`, `awk`, `sed` and similar) is refused when any argument holds a field. On Windows a backslash in the command is refused; use forward slashes. `timeout_s` 1–600 (default 60); `allow_failure` (default false) returns a receipt for a non-zero exit instead of failing with `tool_nonzero_exit`. A value with a newline or control character fails at `inputs.<field>` before any approval. One `command` approval; no shell. Fixture mode takes a recorded receipt. |
+| `dataset` / `append-rows` | `rows` (array of objects) → `receipt` `{dataset_id, name, rows_added, total}`. Exactly one of `dataset_id` (an existing Training dataset) or `dataset_name` (found by name, created on first use). Each row is normalized like an uploaded JSONL line; one that fits no sample shape fails at `inputs.rows[i]`. At most 5,000 rows per call; a dataset a training job is using is refused. Local mode only; no approval. |
+| `training` / `train-lora` | `dataset_id` (string) → `receipt` `{decision, job_id, adapter_name}`. `binding.model_id` is the base checkpoint (Transformers only); `epochs` 1–100, `rank` 1–512, `learning_rate` (0, 1], `adapter_name`. One `train` approval, whose details show `dataset`, `rows`, `base_model` and the settings; it queues a Training job and returns. Local mode only; not allowed in For each children. |
+| `input` / `input` with `input_type` | `json` (default), `file` or `folder`. File and folder Inputs need a string port. |
 | `tool` / `open` | `target` (string: a path in the working directory or an http(s) URL) → `receipt` `{decision, target, outcome}`. One `open` approval. |
 | `tool` / `approval` | Legacy; the editor no longer offers it. In local mode, an action object on `value` requests approval and produces `receipt` after dispatch. In fixture mode, `receipt` uses the supplied decision. |
 | `tool` / `agent` | Only inside Tool mode's own runs (`tool_chat: true`); a saved blueprint containing it reports `retired_node`. Text or a chat message array on `value` starts Pi. `receipt` contains the final `text`. |
-| `files` / `read-files` | `folder` (string) → `files` (array of `{path, name, text}`, plus `skipped: "binary"` for binary files). `pattern` (glob, default `*`) and `max_files` (1–1000, default 200). Local mode only; one `read-files` approval for the folder. Links that lead outside the folder are left out; at most 8 MiB of text; a document that cannot be read becomes a row with `skipped: "unreadable"` and `error`. |
+| `files` / `read-files` | `folder` (string), optional `names` (array of strings: read only these names; empty reads all) → `files` (array of `{path, name, text}`, plus `skipped: "binary"` for binary files). `pattern` (glob, default `*`) and `max_files` (1–1000, default 200). Local mode only; one `read-files` approval for the folder. Links that lead outside the folder are left out; at most 8 MiB of text; a document that cannot be read becomes a row with `skipped: "unreadable"` and `error`. |
 | `files` / `write-file` | `value` (any) and `path` (string) → `receipt`. `format` is `text`, `json`, `csv` (an array of objects; the header is every key in first-seen order) or `markdown`; `overwrite` defaults to false. Local mode only; one `write` approval for the exact path, at most 16 MiB. |
 | `workflow` / `run-blueprint` | `blueprint_id` and `revision` pin a saved child. Inputs are the child's Input node IDs and outputs its Output node IDs, with the child's types; a mismatch fails admission with `child_contract`. The step's trace has the child steps in `children`. |
 | `workflow` / `for-each` | Like `run-blueprint`, plus `item_input` (the child Input that receives each item), `on_error` (`stop` or `skip`) and `max_items` (1–1000, default 200). Inputs are `items` (array of the item Input's type) and the child's other Inputs; outputs are `results` and `errors` (`[{index, code, message}]`). The step has `items` (`[{index, status, duration_ms, error}]`) and `progress` (`{done, total}`), and `children` for the first failed item. The child may not contain Tool or Files steps. |
@@ -435,3 +438,23 @@ The native Model Hub filters and sorts the loaded results. Its download action f
 with status 201. Send `{"path":"/absolute/path/model.gguf"}`. The registry
 references the original file in place. Deleting its record leaves that file
 on disk. Load the returned `local:` ID using Auto or llama.cpp.
+
+
+## Blueprint triggers, evaluations and examples
+
+- `GET/PUT/DELETE /blueprints/{id}/trigger`. `PUT` takes `{kind: "schedule" | "folder", enabled, schedule:
+  {daily_at: "HH:MM"} | {every_minutes: 5–1440}, watch: {folder, pattern, settle_s 1–3600}, folder_input,
+  names_input, inputs: {input_id: value}, working_directory, allow_read, allow_write_in}` and needs the
+  desktop credential. Every Input must get a value. The response adds the resolved `folder`,
+  `working_directory`, `standing` approvals (`read-files` of exactly the watched folder; `write` of a file
+  directly in `allow_write_in`), `last_run_at`, `last_run_id` and `last_error`. The backend checks triggers
+  every 15 s while it runs and always runs the latest revision. Approvals covered by a standing approval are
+  recorded with `decision: "standing"`; other approvals in a triggered run wait up to 12 hours.
+- `GET/PUT /blueprints/{id}/evaluation-cases` with `{cases: [{id, inputs, expected}]}` (at most 200; every
+  Input needs a value and `expected` names Output node ids). `POST /blueprints/{id}/evaluations`
+  `{revision?}` starts one (202) and returns the report; `GET /blueprints/{id}/evaluations` lists the last
+  20; `GET /blueprints/evaluations/{id}` reads one; `POST /blueprints/evaluations/{id}/cancel` stops one.
+  A report has `status`, `revision`, `total`, `done`, `passed`, `pass_rate`, `fields` (`{path: {passed,
+  total}}`) and `cases` (each with `fields`: `path`, `expected`, `actual`, `passed`, or an `error`).
+- `POST /blueprints/examples` saves the bundled examples not saved before in this data folder and returns
+  `{saved: [keys]}`; the desktop calls it when it connects.

@@ -343,6 +343,11 @@ whose fields take wires. Request approval becomes legacy-only; old graphs still 
 
 ### Phase 5: around the nodes
 
+**Built** in November 2026 (`PHASE5_PLAN.md`), with examples A, B and C bundled. Differences from the
+design below: triggers fill the folder Input and an optional new-names Input that Read files takes as
+`names`; standing approvals are saved with the trigger; the Evaluate view runs each case through
+`run_subgraph` (the For each path) instead of generating a parent graph, and opens as a dialog from Test cases.
+
 **Save to dataset**
 - Contract: `dataset` · `append-rows`; `rows` (array of objects) → `receipt {dataset_id, rows_added, total}`.
   Settings: an existing Training dataset, or a new dataset name.

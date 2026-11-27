@@ -1,4 +1,6 @@
 #include "panels/blueprintpanel.h"
+
+#include "panels/blueprintautomation.h"
 #include "textformat.h"
 
 #include "panels/blueprintpreview.h"
@@ -32,6 +34,7 @@
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QJsonArray>
+#include <QFileDialog>
 #include <QJsonDocument>
 #include <QKeyEvent>
 #include <QPainter>
@@ -235,7 +238,13 @@ QWidget *approvalView(BlueprintPreview *preview, const QJsonObject &run, const Q
         line->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
         fieldLayout->addWidget(line);
     };
-    if (decision.contains("executable")) {
+    if (kind == "Start training") {
+        detail("Dataset", QString("%1 · %2 rows").arg(decision["dataset"].toString()).arg(decision["rows"].toInt()));
+        detail("Base checkpoint", decision["base_model"]);
+        detail("Settings", QString("%1 epochs · rank %2 · learning rate %3").arg(decision["epochs"].toInt())
+            .arg(decision["rank"].toInt()).arg(decision["learning_rate"].toDouble()));
+        if (!decision["name"].toString().isEmpty()) detail("Adapter name", decision["name"]);
+    } else if (decision.contains("executable")) {
         detail("Executable", decision["executable"]);
         detail("Arguments", decision["args"]);
         detail("Working directory", decision["cwd"]);
@@ -1999,6 +2008,12 @@ QWidget *BlueprintPanel::setupRun() {
     m_input->setFixedHeight(112);
     m_input->setTabChangesFocus(true);
     card->addWidget(m_input);
+    // File and folder Inputs: pick the path instead of typing it.
+    m_choosePath = action("Choose…");
+    m_choosePath->setObjectName("blueprintChoosePath");
+    m_choosePath->hide();
+    card->addWidget(m_choosePath);
+    connect(m_choosePath, &Button::clicked, this, &BlueprintPanel::choosePath);
     m_scenarioField = makeField("Fixture scenario", m_scenario);
     m_fixtureNote = wrapped({});
     m_runError = wrapped({}, "blueprintError");
@@ -2009,6 +2024,15 @@ QWidget *BlueprintPanel::setupRun() {
     m_start->setObjectName("blueprintStartRun");
     card->addSpacing(4);
     card->addWidget(m_start);
+    // Phase 5: run on a schedule or a watched folder, and measure the saved revision against labeled cases.
+    m_automate = action("Run automatically…");
+    m_automate->setObjectName("blueprintTrigger");
+    m_evaluate = action("Evaluate…");
+    m_evaluate->setObjectName("blueprintEvaluate");
+    card->addWidget(m_automate);
+    card->addWidget(m_evaluate);
+    connect(m_automate, &Button::clicked, this, [this] { openBlueprintTrigger(*m_preview, this, m_graph); });
+    connect(m_evaluate, &Button::clicked, this, [this] { openBlueprintEvaluation(*m_preview, this, m_graph); });
     connect(m_target, &ComboBox::currentIndexChanged, this, &BlueprintPanel::refreshRunOptions);
     connect(m_sample, &ComboBox::activated, this, [this] {
         if (m_sample->currentIndex() > 0) m_input->setPlainText(m_sample->currentData().toString());
@@ -2040,8 +2064,21 @@ void BlueprintPanel::refreshRunOptions() {
         m_fixtureNote->show();
         m_start->setText(nodeOnly ? "Test node" : "Start run");
         m_start->setEnabled(m_preview->connected() && !m_starting && (nodeOnly || !draft));
+        const auto path = pathInput();
+        m_choosePath->setVisible(!nodeOnly && !path.isEmpty());
+        if (!path.isEmpty())
+            m_choosePath->setText(QString(path["input_type"] == "file" ? "Choose a file for %1…" : "Choose a folder for %1…")
+                                      .arg(path["name"].toString()));
+        const bool saved = m_graph["revision"].toInteger() > 0;
+        m_automate->setVisible(saved && !nodeOnly);
+        m_evaluate->setVisible(saved && !nodeOnly);
+        m_automate->setEnabled(m_preview->connected() && !draft);
+        m_evaluate->setEnabled(m_preview->connected());
         return;
     }
+    m_choosePath->hide();
+    m_automate->hide();
+    m_evaluate->hide();
     const bool orderSample = m_preview->usesOrderSample(m_graph, target);
     m_start->setText(nodeOnly ? "Test node" : "Start run");
     m_sampleField->setVisible(orderSample);
@@ -2069,6 +2106,31 @@ void BlueprintPanel::refreshRunOptions() {
     m_fixtureNote->setText("Leave the input empty to use a sample value.");
     m_fixtureNote->setVisible(nodeOnly && acceptsInput && BlueprintPreview::operationId(
         findById(m_graph["nodes"].toArray(), target)) != "input");
+}
+
+QJsonObject BlueprintPanel::pathInput() const {
+    for (const auto &value : m_graph["nodes"].toArray()) {
+        const auto node = value.toObject();
+        if (BlueprintPreview::operationId(node) == "input" && node["input_type"].toString("json") != "json") return node;
+    }
+    return {};
+}
+
+void BlueprintPanel::choosePath() {
+    const auto node = pathInput();
+    if (node.isEmpty()) return;
+    const auto path = node["input_type"] == "file" ? QFileDialog::getOpenFileName(this, "Choose a file")
+                                                   : QFileDialog::getExistingDirectory(this, "Choose a folder");
+    if (path.isEmpty()) return;
+    const auto contracts = BlueprintPreview::inputContracts(m_graph, {});
+    if (contracts.size() == 1) {
+        m_input->setPlainText(path);
+        return;
+    }
+    // Several Inputs: keep the others' values and set this one's key in the JSON object.
+    auto values = QJsonDocument::fromJson(m_input->toPlainText().toUtf8()).object();
+    values[node["id"].toString()] = path;
+    m_input->setPlainText(QString::fromUtf8(QJsonDocument(values).toJson(QJsonDocument::Indented)).trimmed());
 }
 
 void BlueprintPanel::showTest(const QString &node) {

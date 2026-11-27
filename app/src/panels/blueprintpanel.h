@@ -107,6 +107,8 @@ private:
     void showRunToast(const QJsonObject &run);
     void showCanvasApprovals(const QJsonObject &run);
     void refreshRunOptions();
+    QJsonObject pathInput() const;  // The first file or folder Input, if any.
+    void choosePath();
     void refreshRun();
     void refreshHistory();
 
@@ -168,6 +170,9 @@ private:
     QLabel *m_fixtureNote;
     QLabel *m_runError;
     Button *m_start;
+    Button *m_choosePath = nullptr;
+    Button *m_automate = nullptr;
+    Button *m_evaluate = nullptr;
     bool m_starting = false;
     quint64 m_navigation = 0;
     QScrollArea *m_traceScroll;
