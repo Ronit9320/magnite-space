@@ -120,6 +120,29 @@ Approvals that a child asks for appear on the parent step, in Test cases, and
 on the canvas. While a For each step runs, the canvas shows `12 / 200` on the
 node, and the run trace lists the items (the first 200, then a count of the rest).
 
+## Paths, failures and reliable JSON
+
+- **Branch** sends its value down the true or the false path. Steps on the
+  other path are **skipped**: they don't run, so a model there costs nothing,
+  and the trace marks them "Skipped · not on the path taken". A skipped Output
+  leaves no result.
+- **Merge** continues with the value from whichever path ran (the first of its
+  inputs, `a` to `h`, that has one).
+- **If this step fails** (in the inspector, on most steps) either stops the
+  run or **takes the failure path**: the step gets a **Failed** pin carrying the
+  error and the step's inputs, and the steps wired to it run instead of the
+  run stopping. Model and Reasoning steps can also **retry** 1 to 3 times; each
+  retry tells the model why its last answer was rejected. The trace shows
+  "Passed after 2 retries" or "Took the failure path".
+- **Constrained JSON**: Model answers in JSON are kept to the output ports'
+  shape while they are generated (types, required fields, no unknown fields).
+  Value rules such as a minimum are checked afterwards and can be retried.
+  Reasoning answers are constrained after the thinking on Torch, and checked
+  afterwards on GGUF.
+
+Together these make the small-model-first pattern possible: a small Model with
+one retry and a failure path into a Reasoning step, joined again with Merge.
+
 ## Supported runtimes and checkpoints
 
 The results below refer to local inference in the desktop. A supported engine

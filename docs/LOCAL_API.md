@@ -149,6 +149,8 @@ and `additionalProperties` on the applicable types.
 | `files` / `write-file` | `value` (any) and `path` (string) → `receipt`. `format` is `text`, `json`, `csv` (an array of objects; the header is every key in first-seen order) or `markdown`; `overwrite` defaults to false. Local mode only; one `write` approval for the exact path, at most 16 MiB. |
 | `workflow` / `run-blueprint` | `blueprint_id` and `revision` pin a saved child. Inputs are the child's Input node IDs and outputs its Output node IDs, with the child's types; a mismatch fails admission with `child_contract`. The step's trace has the child steps in `children`. |
 | `workflow` / `for-each` | Like `run-blueprint`, plus `item_input` (the child Input that receives each item), `on_error` (`stop` or `skip`) and `max_items` (1–1000, default 200). Inputs are `items` (array of the item Input's type) and the child's other Inputs; outputs are `results` and `errors` (`[{index, code, message}]`). The step has `items` (`[{index, status, duration_ms, error}]`) and `progress` (`{done, total}`), and `children` for the first failed item. The child may not contain Tool or Files steps. |
+| `flow` / `branch` | `condition` (boolean) and `value` → exactly one of `true` / `false` (the value's type). Steps wired only from the other port are `skipped`. Runs in fixture and local mode. |
+| `flow` / `merge` | 2–8 inputs named `a`…`h` of one type → `value`, the first present input. Runs while any input is present; skipped when none is. |
 | `output` / `output` | `value` → `value` and run `results[node_id]` |
 
 `parse-json` takes a string, `field` takes an object, and `first` and `count`
@@ -160,6 +162,19 @@ target of a Model or Reasoning node. Omit that target from the node's
 binding before execution. A checkpoint can have one Adapter link or a direct
 `binding.adapter_id`. For an isolated test, supply the effective adapter
 as `binding.adapter_id` on the test node.
+
+Any step except Input, Output, Branch and Merge can take `on_failure:
+{"retries": 0-3, "then": "stop" | "fallback"}`. Retries apply to Model and
+Reasoning steps and repeat the generation with the rejection reasons added.
+With `then: "fallback"` a final failure produces only the step's `failed` port,
+`{"error": {"code", "path", "message"}, "inputs": {...}}`, which edges may use
+although it is not declared in `outputs`; the step's normal outputs are absent,
+so their steps are skipped. Steps record `attempts` (the failed attempts' issues,
+when the step retried) and `diverted` (the issue that sent it down the failure
+path). A run passes when every step passed or was skipped. Model and Reasoning
+nodes take `constrain` (default on for JSON replies): llama.cpp generates with a
+grammar built from the output schema, Torch filters tokens to keep a valid
+prefix; value rules are still validated afterwards.
 
 Workflow steps run their pinned child revisions inline in the same run and
 model session. Admission (`POST /blueprints/{id}/runs`) resolves every child

@@ -190,6 +190,8 @@ once Phase 3 lands.
 
 ### Phase 1: batch and files (`PRIORITY1_PLAN.md`, Tasks 1–12)
 
+**Built** in November 2026, with W4 and W5 running in the live check.
+
 Also removes the Adapter card, Pass through, Format as text and the hidden Pi tool step (legacy only).
 
 **Read files**
@@ -245,6 +247,8 @@ Also removes the Adapter card, Pass through, Format as text and the hidden Pi to
   after `</think>`. Adapters stay Torch-only (llama.cpp fixes adapters at load time).
 
 ### Phase 2: control flow and reliability
+
+**Built** in November 2026 as `PHASE2_PLAN.md` describes.
 
 New runtime foundation: **absent values and skipping.** A step's output port may be *absent* (not
 produced). A node with any input wired from an absent port does not run; its step is `skipped` with the

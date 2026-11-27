@@ -30,6 +30,8 @@ copies of configured nodes. The details window explains every operation.
 | Files | Write a file | Takes a value and a path and saves it as text, JSON, CSV or Markdown after an approval that shows the exact path and a preview. Local runs only. |
 | Workflow | Run a blueprint | Runs a pinned revision of a saved blueprint as one step. Its pins are the child's Input and Output nodes. |
 | Workflow | For each item | Runs a pinned revision once per item of a list and returns `results` and `errors`. Stops at the first failure or skips failed items; at most 1,000 items. The child may not read or write files. |
+| Flow | Branch | Takes a boolean condition and a value, and sends the value down the true or the false path. Steps on the other path are skipped. |
+| Flow | Merge | Takes 2 to 8 inputs and continues with the one from the path that ran. |
 | Output | Return value | Takes a typed value and exposes it in the run result. |
 
 Older graphs keep loading with retired operations: **Pass through**, **Format
