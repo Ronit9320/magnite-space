@@ -187,6 +187,12 @@ class WorkflowNode(Node):
     max_items: Annotated[int, Field(ge=1, le=1000)] = 200
 
 
+class FlowNode(Node):
+    """Branch sends its value down one of two paths; Merge continues with whichever path ran."""
+    kind: Literal["flow"]
+    operation: Literal["branch", "merge"]
+
+
 class AgentNode(Node):
     """Retired Pi Agent node. Graph validation rejects it with a repair message."""
     kind: Literal["agent"]
@@ -196,7 +202,7 @@ class AgentNode(Node):
 
 BlueprintNode = Annotated[
     InputNode | DatasetNode | TransformNode | ModelNode | ReasoningNode | OutputNode | ToolNode
-    | AdapterNode | KnowledgeNode | AgentNode | FilesNode | WorkflowNode,
+    | AdapterNode | KnowledgeNode | AgentNode | FilesNode | WorkflowNode | FlowNode,
     Field(discriminator="kind"),
 ]
 

@@ -9,7 +9,7 @@ from pydantic import ValidationError
 
 from backend.blueprints.schemas import (
     AdapterNode, AgentNode, Blueprint, BlueprintNode, DatasetNode, FilesNode, GenerationNode, InlineRows, Issue,
-    KnowledgeNode, WorkflowNode,
+    FlowNode, KnowledgeNode, WorkflowNode,
     Problems, RunRequest, ToolNode, TransformNode, ValueSchema,
 )
 
@@ -47,6 +47,7 @@ def _signature(issues, node, inputs, outputs):
                                     message=f"Port must have type '{expected_type}'"))
 
 
+MERGE_INPUTS = ("a", "b", "c", "d", "e", "f", "g", "h")
 COMPARISONS = ("equals", "not-equals", "greater", "greater-or-equal", "less", "less-or-equal", "contains")
 _ORDERED = {"greater", "greater-or-equal", "less", "less-or-equal"}
 _TEMPLATE_FIELD = re.compile(r"\{\{|\}\}|\{([A-Za-z][A-Za-z0-9_-]{0,63})\}")
@@ -95,6 +96,23 @@ def _node_contract(node, issues):
                 issues.extend(exc.issues)
     elif isinstance(node, KnowledgeNode):
         _signature(issues, node, {"query": "string"}, {"results": "array", "context": "string"})
+    elif isinstance(node, FlowNode):
+        if node.operation == "branch":
+            _signature(issues, node, {"condition": "boolean", "value": None}, {"true": None, "false": None})
+            if "value" in node.inputs:
+                for path in ("true", "false"):
+                    if path in node.outputs and not _compatible(node.inputs["value"], node.outputs[path]):
+                        issues.append(Issue(code="incompatible_ports", node_id=node.id, path=f"outputs.{path}",
+                                            message="Both paths carry the Branch value's type"))
+        else:
+            names = list(node.inputs)
+            if not 2 <= len(names) <= 8 or any(name not in MERGE_INPUTS for name in names) \
+                    or node.outputs.keys() != {"value"}:
+                issues.append(Issue(code="invalid_ports", node_id=node.id, path="inputs",
+                                    message="Merge takes 2 to 8 inputs named a to h and one output 'value'"))
+            elif any(not _compatible(port, node.outputs["value"]) for port in node.inputs.values()):
+                issues.append(Issue(code="incompatible_ports", node_id=node.id, path="inputs",
+                                    message="Every Merge input must match the output type"))
     elif isinstance(node, WorkflowNode):
         # The ports mirror the child revision; children.resolve_children checks them against it.
         if node.operation == "for-each":

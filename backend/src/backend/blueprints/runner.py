@@ -11,12 +11,12 @@ from uuid import uuid4
 from backend.blueprints.bindings import BindingResolver
 from backend.blueprints.children import check_children_size, child_graphs, resolve_children
 from backend.blueprints.execute import (  # noqa: F401  (compare is part of this module's interface)
-    ExecutionContext, _json, compare, execute_node, run_for_each, run_workflow,
+    ExecutionContext, _json, compare, execute_node, run_for_each, run_workflow, step_inputs, validate_outputs,
 )
 from backend.blueprints.graph import Graph, graph_for, node_test_graph, validate_ports, validate_request
 from backend.blueprints.runtime import BlueprintSession, check_runtime
 from backend.blueprints.schemas import (
-    Blueprint, FilesNode, Issue, NodeTestRequest, Problems, Revision, RunRequest, RunSnapshot,
+    Blueprint, FilesNode, FlowNode, Issue, NodeTestRequest, Problems, Revision, RunRequest, RunSnapshot,
     RunStatus, RunSummary, RunSurface, Step, StepStatus, ToolNode, WorkflowNode,
 )
 from backend.blueprints.store import BlueprintStore, now
@@ -280,11 +280,19 @@ class BlueprintRunner:
                                                                   Path(directory), job.stop))
         for index, node_id in enumerate(job.graph.order):
             node = job.graph.nodes[node_id]
-            inputs = job.snapshot.test_inputs if job.run.test_node else {
-                port: job.steps[source].outputs[source_port]
-                for port, (source, source_port) in job.graph.sources[node_id].items()
-                if port in node.inputs
-            }
+            inputs = job.snapshot.test_inputs if job.run.test_node else step_inputs(
+                job.graph, node_id, {step_id: step.outputs for step_id, step in job.steps.items()})
+            if inputs is None:
+                # Not on the path taken: skipped, with no outputs, so later steps on that path skip too.
+                with self._lock:
+                    if not self._can_continue(job):
+                        return
+                    skipped = job.steps[node_id].model_copy(update={"status": "skipped", "finished_at": now()})
+                    if index + 1 == len(job.graph.order):
+                        self._finish(job, "passed", last_step=skipped, results_json=_json(results))
+                        return
+                    self._set_step(job, skipped)
+                continue
             with self._lock:
                 if not self._can_continue(job):
                     return
@@ -296,7 +304,8 @@ class BlueprintRunner:
                 ctx.count(inputs, node_id, "inputs")
                 display_inputs = inputs if node.kind != "input" else {"value": job.snapshot.request.inputs[node.id]}
                 step = step.model_copy(update={"inputs": display_inputs})
-                validate_ports(inputs, node.inputs, node_id, "inputs")
+                validate_ports(inputs, {key: node.inputs[key] for key in inputs}
+                               if isinstance(node, FlowNode) else node.inputs, node_id, "inputs")
                 if isinstance(node, WorkflowNode) and node.operation == "for-each":
                     ctx.progress = self._progress(job, step)
                     try:
@@ -316,7 +325,7 @@ class BlueprintRunner:
                     return
                 ctx.count(outputs, node_id, "outputs")
                 step = step.model_copy(update={"outputs": outputs})
-                validate_ports(outputs, node.outputs, node_id, "outputs")
+                validate_outputs(node, outputs, node_id)
                 if isinstance(node, ToolNode) and node.operation == "approval" and job.run.mode == "fixture":
                     _validate_receipt(node_id, outputs["receipt"])
                 if job.run.test_node:

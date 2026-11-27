@@ -9,11 +9,13 @@ from time import monotonic
 from typing import Callable
 
 from backend.blueprints.files import format_content
-from backend.blueprints.graph import graph_for, render_template, validate_ports, validate_value
+from backend.blueprints.graph import (
+    MERGE_INPUTS, Graph, graph_for, render_template, validate_ports, validate_value,
+)
 from backend.blueprints.knowledge import filter_rows, search, sort_rows
 from backend.blueprints.order import order_clause, price_order
 from backend.blueprints.schemas import (
-    AdapterNode, Bindings, ChildSnapshot, DatasetNode, FilesNode, GenerationNode, InlineRows, Issue,
+    AdapterNode, Bindings, ChildSnapshot, DatasetNode, FilesNode, FlowNode, GenerationNode, InlineRows, Issue,
     ItemSummary, KnowledgeNode, Problems, RunRequest, Step, ToolNode, ValueSchema, WorkflowNode, checked_json,
 )
 from backend.blueprints.store import now
@@ -93,6 +95,39 @@ def compare(operator: str, left, right) -> bool:
     raise RuntimeError(f"Unsupported comparison '{operator}'")
 
 
+def step_inputs(graph: Graph, node_id: str, outputs: dict[str, dict]) -> dict | None:
+    """A step's inputs from the outputs produced so far, or None when it must be skipped: an input is wired
+    from a port that was not produced (a Branch path not taken, a skipped step). Merge runs while any of
+    its inputs is present, and leaves the absent ones out."""
+    node = graph.nodes[node_id]
+    present, absent = {}, False
+    for port, (source, source_port) in graph.sources[node_id].items():
+        if port not in node.inputs:
+            continue
+        produced = outputs.get(source, {})
+        if source_port in produced:
+            present[port] = produced[source_port]
+        else:
+            absent = True
+    if isinstance(node, FlowNode) and node.operation == "merge":
+        return present or None
+    return None if absent else present
+
+
+def validate_outputs(node, outputs: dict, node_id: str) -> None:
+    """Branch produces exactly one path, Run a blueprint the Outputs its child reached, others every port."""
+    if isinstance(node, FlowNode) and node.operation == "branch":
+        if len(outputs) != 1 or not outputs.keys() <= {"true", "false"}:
+            raise Problems([Issue(code="invalid_value", node_id=node_id, path="outputs",
+                                  message="A Branch produces exactly one path")])
+        validate_ports(outputs, {key: node.outputs[key] for key in outputs}, node_id, "outputs")
+    elif isinstance(node, WorkflowNode) and node.operation == "run-blueprint":
+        validate_ports(outputs, {key: node.outputs[key] for key in outputs if key in node.outputs},
+                       node_id, "outputs")
+    else:
+        validate_ports(outputs, node.outputs, node_id, "outputs")
+
+
 def _execute(node, inputs, ctx: ExecutionContext):
     if node.kind == "input":
         return {"value": ctx.request.inputs[node.id]}
@@ -102,6 +137,10 @@ def _execute(node, inputs, ctx: ExecutionContext):
         return {"rows": rows}
     if node.kind == "output":
         return {"value": inputs["value"]}
+    if isinstance(node, FlowNode):
+        if node.operation == "branch":
+            return {"true" if inputs["condition"] else "false": inputs["value"]}
+        return {"value": next(inputs[name] for name in MERGE_INPUTS if name in inputs)}
     if isinstance(node, AdapterNode):
         return {"adapter": node.adapter_id}
     if isinstance(node, KnowledgeNode):
@@ -243,6 +282,21 @@ def run_for_each(node: WorkflowNode, inputs: dict, ctx: ExecutionContext
         else:
             if ctx.stop.is_set():
                 break
+            if not outputs:
+                # The item took a path that reaches no Output.
+                issue = Issue(code="no_result", node_id=node.id,
+                              message="The item took a path that reaches no Output")
+                summaries.append(ItemSummary(index=index, status="failed",
+                                             duration_ms=(monotonic() - clock) * 1000, error=issue))
+                if node.on_error == "stop":
+                    summaries += [ItemSummary(index=later, status="skipped") for later in range(index + 1, len(items))]
+                    ctx.progress(index + 1, len(items))
+                    failure = Problems([issue.model_copy(update={"message": f"Item {index + 1}: {issue.message}"})])
+                    failure.items = summaries
+                    raise failure
+                errors.append({"index": index, "code": issue.code, "message": issue.message})
+                ctx.progress(index + 1, len(items))
+                continue
             results.append(next(iter(outputs.values())))
             summaries.append(ItemSummary(index=index, status="passed", duration_ms=(monotonic() - clock) * 1000))
         ctx.progress(index + 1, len(items))
@@ -275,14 +329,17 @@ def run_subgraph(child: ChildSnapshot, inputs: dict, ctx: ExecutionContext, *, o
         if ctx.stop.is_set():
             return {}, steps
         node = graph.nodes[node_id]
-        node_inputs = {port: outputs[source][source_port]
-                       for port, (source, source_port) in graph.sources[node_id].items() if port in node.inputs}
+        node_inputs = step_inputs(graph, node_id, outputs)
+        if node_inputs is None:
+            steps.append(Step(node_id=node_id, status="skipped", finished_at=now()))
+            outputs[node_id] = {}
+            continue
         started, clock = now(), monotonic()
         step = Step(node_id=node_id, status="running", started_at=started,
                     inputs=node_inputs if node.kind != "input" else {"value": request.inputs.get(node_id)})
         try:
             inner.count(node_inputs, node_id, "inputs")
-            validate_ports(node_inputs, node.inputs, node_id, "inputs")
+            validate_ports(node_inputs, {key: node.inputs[key] for key in node_inputs}, node_id, "inputs")
             if isinstance(node, WorkflowNode):
                 result, grandchildren = run_workflow(node, node_inputs, inner)
                 step = step.model_copy(update={"children": grandchildren})
@@ -292,7 +349,7 @@ def run_subgraph(child: ChildSnapshot, inputs: dict, ctx: ExecutionContext, *, o
                 return {}, steps
             inner.count(result, node_id, "outputs")
             step = step.model_copy(update={"outputs": result})
-            validate_ports(result, node.outputs, node_id, "outputs")
+            validate_outputs(node, result, node_id)
         except (Problems, ValueError) as exc:
             issue = exc.issues[0] if isinstance(exc, Problems) else Issue(
                 code="operation_failed", node_id=node_id, message=str(exc))
@@ -304,5 +361,6 @@ def run_subgraph(child: ChildSnapshot, inputs: dict, ctx: ExecutionContext, *, o
         steps.append(step.model_copy(update={"status": "passed", "finished_at": now(),
                                               "duration_ms": (monotonic() - clock) * 1000}))
         outputs[node_id] = result
+    # Outputs on a path not taken are absent; the caller decides whether it needed them.
     return {node_id: outputs[node_id]["value"] for node_id in graph.order
-            if graph.nodes[node_id].kind == "output"}, steps
+            if graph.nodes[node_id].kind == "output" and "value" in outputs[node_id]}, steps
