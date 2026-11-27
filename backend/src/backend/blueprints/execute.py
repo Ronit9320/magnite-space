@@ -21,6 +21,7 @@ from backend.blueprints.schemas import (
     ItemSummary, KnowledgeNode, Problems, RunRequest, Step, ToolNode, ValueSchema, WorkflowNode, checked_json,
 )
 from backend.blueprints.store import now
+from backend.blueprints.wired import apply_wired
 from backend.tooling import pi_bridge
 
 MAX_TRACE_BYTES = 32 * 1024**2
@@ -277,6 +278,7 @@ def validate_receipt(node_id: str, receipt: dict) -> None:
 def run_step(node, inputs: dict, ctx: ExecutionContext) -> StepResult:
     """Execute a (non-Workflow) step and validate its outputs, applying its On failure setting: retry a
     model with the reasons earlier answers failed, then raise, or return only the `failed` port."""
+    node, inputs = _wired(node, inputs)
     policy = node.on_failure
     retries = policy.retries if policy is not None and isinstance(node, GenerationNode) else 0
     attempts: list[Issue] = []
@@ -312,8 +314,15 @@ def run_step(node, inputs: dict, ctx: ExecutionContext) -> StepResult:
             raise problem from exc
 
 
+def _wired(node, inputs: dict):
+    from backend.blueprints.graph import _node_contract
+
+    return apply_wired(node, inputs, _node_contract)
+
+
 def run_workflow(node: WorkflowNode, inputs: dict, ctx: ExecutionContext) -> tuple[dict, list[Step]]:
     """A Workflow step's outputs and its child steps."""
+    node, inputs = _wired(node, inputs)
     if node.operation == "for-each":
         outputs, _items, steps = run_for_each(node, inputs, ctx)
         return outputs, steps
@@ -325,6 +334,7 @@ def run_for_each(node: WorkflowNode, inputs: dict, ctx: ExecutionContext
     """Run the child once per item, in order. Returns {"results", "errors"}, one summary per item, and the
     child steps of the first failed item. With on_error "stop" the first failure fails the step (Problems
     carries `items` and `steps`); with "skip" it is recorded in errors and the rest still run."""
+    node, inputs = _wired(node, inputs)
     items = inputs["items"]
     if len(items) > node.max_items:
         raise Problems([Issue(code="too_many_items", node_id=node.id, path="inputs.items",

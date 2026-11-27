@@ -486,7 +486,7 @@ def _join_run(node, inputs, ctx):
                 return to_json(item[name])
             if name == "item":
                 return to_json(item)
-            _fail(node.id, f"inputs.items[{index}]", f"Only {{item}} can be used for items that are not objects")
+            _fail(node.id, f"inputs.items[{index}]", "Only {item} can be used for items that are not objects")
         parts.append(_PLACEHOLDER.sub(fill, template))
     return {"value": node.parameters.get("separator", "\n").join(parts)}
 

@@ -8,6 +8,7 @@ import re
 from pydantic import ValidationError
 
 from backend.blueprints import data as helpers
+from backend.blueprints import wired
 
 from backend.blueprints.schemas import (
     AdapterNode, AgentNode, Blueprint, BlueprintNode, DatasetNode, FilesNode, GenerationNode, InlineRows, Issue,
@@ -118,6 +119,16 @@ def _conditions_error(parameters: dict) -> str | None:
         except ValueError as exc:
             return str(exc)
     return None
+
+
+def checked_contract(node, issues):
+    """The node's contract, with any settings it takes from wires checked as ports and filled in."""
+    ports = wired.wired_ports(node)
+    if not ports:
+        _node_contract(node, issues)
+        return
+    issues.extend(wired.port_issues(node, ports))
+    _node_contract(wired.placeholder_node(node, ports), issues)
 
 
 def _node_contract(node, issues):
@@ -321,7 +332,7 @@ def _node_contract(node, issues):
 
 def node_test_graph(node: BlueprintNode) -> Graph:
     issues = []
-    _node_contract(node, issues)
+    checked_contract(node, issues)
     if issues:
         raise Problems(issues)
     return Graph({node.id: node}, [node.id], {node.id: {}})
@@ -335,7 +346,7 @@ def graph_for(blueprint: Blueprint, *, allow_agent: bool = False) -> Graph:
         if node.id in nodes:
             issues.append(Issue(code="duplicate_node", node_id=node.id, message="Node ID must be unique"))
         nodes[node.id] = node
-        _node_contract(node, issues)
+        checked_contract(node, issues)
         if isinstance(node, ToolNode) and node.operation == "agent" and not allow_agent:
             issues.append(Issue(code="retired_node", node_id=node.id,
                                 message="The Blueprint agent step was removed. Use Tool mode in Conversation "
