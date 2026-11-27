@@ -86,8 +86,28 @@ others are listed as “no thinking”.
 The Pi Agent node was removed. Older graphs that contain one still open, and
 the node shows a validation error until you replace it with a Model node that
 uses **Plain text** responses and holds the instructions in its system prompt.
-The Tool approval node handles explicit actions. Workflows run from
-**Test & run** or Blueprint mode in Conversation.
+Workflows run from **Test & run** or Blueprint mode in Conversation.
+
+## Actions: Run command and Open
+
+**Tool** steps act outside the app, so they run only in local mode and each one
+asks for approval:
+
+- **Run command** runs one program with values from wires, for example
+  `scripts/notify.sh {path}`. Add an input port for each `{field}`. The command
+  is split into words when you save it (quotes group words), and each value
+  fills only its own word. No shell runs, so a value with spaces, `;`, `|` or
+  `$(...)` is passed as plain text and can never add a command. The first word
+  is the program and cannot take a value. The approval card shows the exact
+  program, every argument, the working folder and the time limit (1 to 600
+  seconds, default 60). The receipt has the exit code and the program's output.
+  A non-zero exit stops the step unless **If it exits with an error** is
+  **Continue with the exit code**; a timeout always stops it.
+- **Open** opens a file from the working folder, or an http(s) address, in its
+  usual app.
+
+The older **Request approval** step, which took a hand-built action object,
+still runs in saved graphs but is no longer in the node library.
 
 ## Batch work: files and reusable blueprints
 
