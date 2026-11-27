@@ -307,6 +307,8 @@ void NodeItem::hoverLeaveEvent(QGraphicsSceneHoverEvent *) {
 void NodeItem::paint(QPainter *painter, const QStyleOptionGraphicsItem *, QWidget *) {
     const QRectF box(QPointF(), m_size);
     const qreal radius = BlueprintStyle::cornerRadius;
+    // A step on the path not taken is drawn muted, so the path that ran stands out.
+    if (m_runStatus == "skipped") painter->setOpacity(0.45);
     painter->setRenderHint(QPainter::Antialiasing);
     painter->setRenderHint(QPainter::SmoothPixmapTransform);
 

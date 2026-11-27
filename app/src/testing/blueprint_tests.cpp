@@ -1316,6 +1316,69 @@ int runLiveBlueprintChecks(const QString &captures) {
                           && pinned.node()["revision"].toInteger() == second["revision"].toInteger(),
                       "choosing the latest revision updates the node's pin");
             }
+
+            // Phase 2: a Branch skips the path not taken, and a failing step can take its failure path.
+            const QJsonObject integer{{"type", "integer"}}, boolean{{"type", "boolean"}};
+            const auto runAndOpen = [&](const QJsonObject &graph, const QJsonObject &inputs) {
+                QString id;
+                session.runLive(graph, inputs, {}, false, [&](const auto &run, const auto &) { id = run["id"].toString(); });
+                const bool done = until([&] { return !id.isEmpty(); }) && settled(id);
+                if (done) {
+                    panel.openRun(id);
+                    pump(200);
+                }
+                return done ? session.run(id) : QJsonObject{};
+            };
+            auto ten = with(session.makeNode("constant", "ten", 0, 120), {}, {port("value", "integer", integer)});
+            ten["setting"] = "10";
+            auto over = with(session.makeNode("compare", "over", 150, 0), {port("left", "integer", integer), port("right", "integer", integer)},
+                             {port("value", "boolean", boolean)});
+            over["setting"] = "greater";
+            auto split = with(session.makeNode("branch", "split", 300, 0), {port("condition", "boolean", boolean), port("value", "integer", integer)},
+                              {port("true", "integer", integer), port("false", "integer", integer)});
+            auto big = with(session.makeNode("template", "big", 450, 0), {port("v", "integer", integer)}, {port("value", "text", text)});
+            big["setting"] = "big {v}";
+            auto small = with(session.makeNode("template", "small", 450, 150), {port("v", "integer", integer)}, {port("value", "text", text)});
+            small["setting"] = "small {v}";
+            const auto join = with(session.makeNode("merge", "join", 600, 0), {port("a", "text", text), port("b", "text", text)},
+                                   {port("value", "text", text)});
+            const auto sized = publish(QJsonObject{{"id", BlueprintPreview::id()}, {"name", "Size check"}, {"revision", 0},
+                {"dirty", true}, {"nodes", QJsonArray{with(session.makeNode("input", "n", 0, 0), {}, {port("value", "integer", integer)}),
+                    ten, over, split, big, small, join,
+                    with(session.makeNode("output", "label", 750, 0), {port("value", "text", text)}, {port("value", "text", text)})}},
+                {"edges", QJsonArray{edge("n", "value", "over", "left"), edge("ten", "value", "over", "right"),
+                    edge("over", "value", "split", "condition"), edge("n", "value", "split", "value"),
+                    edge("split", "true", "big", "v"), edge("split", "false", "small", "v"),
+                    edge("big", "value", "join", "a"), edge("small", "value", "join", "b"), edge("join", "value", "label", "value")}}});
+            const auto branchRun = sized.isEmpty() ? QJsonObject{} : runAndOpen(sized, QJsonObject{{"n", 3}});
+            QString bigStatus;
+            for (const auto &value : branchRun["steps"].toArray())
+                if (value.toObject()["id"] == "big") bigStatus = value.toObject()["status"].toString();
+            check(branchRun["status"] == "passed" && branchRun["result"].toObject()["label"] == "small 3" && bigStatus == "skipped"
+                      && visibleText(panel, "Skipped · not on the path taken"),
+                  "a Branch runs only the path taken, Merge carries it on, and the trace marks the other path skipped");
+
+            auto strict = with(session.makeNode("validate", "strict", 150, 0), {port("value", "text", text)}, {port("value", "text", text)});
+            strict["setting"] = R"({"type": "string", "minLength": 50})";
+            strict["onFailure"] = "fallback";
+            strict["retries"] = "0";
+            auto outs = strict["out"].toArray();
+            outs.append(port("failed", "object", object));
+            strict["out"] = outs;
+            auto why = with(session.makeNode("field", "why", 300, 150), {port("value", "object", object)}, {port("value", "object", object)});
+            why["setting"] = "error";
+            const auto rescue = publish(QJsonObject{{"id", BlueprintPreview::id()}, {"name", "Failure path check"}, {"revision", 0},
+                {"dirty", true}, {"nodes", QJsonArray{with(session.makeNode("input", "note", 0, 0), {}, {port("value", "text", text)}),
+                    strict, why,
+                    with(session.makeNode("output", "ok", 300, 0), {port("value", "text", text)}, {port("value", "text", text)}),
+                    with(session.makeNode("output", "rescued", 450, 150), {port("value", "object", object)}, {port("value", "object", object)})}},
+                {"edges", QJsonArray{edge("note", "value", "strict", "value"), edge("strict", "value", "ok", "value"),
+                    edge("strict", "failed", "why", "value"), edge("why", "value", "rescued", "value")}}});
+            const auto rescueRun = rescue.isEmpty() ? QJsonObject{} : runAndOpen(rescue, QJsonObject{{"note", "too short"}});
+            check(rescueRun["status"] == "passed" && rescueRun["result"].toObject().contains("rescued")
+                      && !rescueRun["result"].toObject().contains("ok") && visibleText(panel, "Took the failure path"),
+                  "a failing step takes its failure path instead of stopping the run, and the trace says so");
+            capture(panel, "live-failure-path-dark");
         }
     }
 

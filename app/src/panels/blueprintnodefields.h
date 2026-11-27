@@ -82,6 +82,8 @@ private:
     // Workflow steps: the child blueprint, its loaded revision (an editor graph), and the item Input.
     void pickChild(bool announce);
     void refreshItemInputs();
+    ComboBox *m_onFailure = nullptr;
+    ComboBox *m_retries = nullptr;
     ComboBox *m_childPick = nullptr;
     ComboBox *m_itemPick = nullptr;
     QJsonObject m_childGraph;

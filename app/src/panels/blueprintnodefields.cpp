@@ -275,6 +275,34 @@ void BlueprintNodeFields::loadOptions() {
         m_settings.append({key, field});
     }
 
+    // On failure: every step that can fail, except Input, Output, Branch and Merge.
+    const auto kind = spec["kind"].toString();
+    m_onFailure = m_retries = nullptr;
+    if (m_preview.live() && !spec.isEmpty() && kind != "input" && kind != "output" && kind != "flow"
+        && !spec["legacyOnly"].toBool()) {
+        m_onFailure = new ComboBox;
+        m_onFailure->setObjectName("If this step fails");
+        m_onFailure->setAccessibleName("If this step fails");
+        m_onFailure->addItem("Stop the run", "stop");
+        m_onFailure->addItem("Take the failure path", "fallback");
+        m_onFailure->setCurrentIndex(qMax(0, m_onFailure->findData(sameOperation ? m_original["onFailure"].toString("stop")
+                                                                                  : QString("stop"))));
+        Surface::field(body, "If this step fails", m_onFailure);
+        connect(m_onFailure, &QComboBox::currentIndexChanged, this, &BlueprintNodeFields::edited);
+        if (code == "generate" || code == "reason") {
+            m_retries = new ComboBox;
+            m_retries->setObjectName("Retries");
+            m_retries->setAccessibleName("Retries");
+            m_retries->addItem("No retries", "0");
+            for (const QString count : {"1", "2", "3"})
+                m_retries->addItem(QString("Retry %1 %2 with the error").arg(count, count == "1" ? "time" : "times"), count);
+            m_retries->setCurrentIndex(qMax(0, m_retries->findData(sameOperation ? m_original["retries"].toString("0")
+                                                                                  : QString("0"))));
+            Surface::field(body, "Retries", m_retries);
+            connect(m_retries, &QComboBox::currentIndexChanged, this, &BlueprintNodeFields::edited);
+        }
+    }
+
     for (const auto &side : {QString("in"), QString("out")}) {
         if (workflow) break;  // A Workflow step's ports come from its child; the pin rows show them.
         auto ports = spec[side].toArray();
@@ -310,6 +338,7 @@ void BlueprintNodeFields::loadOptions() {
         body->addLayout(rows);
         for (const auto &value : ports) {
             const auto definition = value.toObject();
+            if (definition["id"] == "failed") continue;  // The failure pin follows "If this step fails".
             auto port = sameOperation ? findPort(m_original[side].toArray(), definition["id"].toString()) : QJsonObject{};
             if (port.isEmpty()) port = definition;
             if (port["type"] == "adapter-ref") {
@@ -335,10 +364,21 @@ void BlueprintNodeFields::loadOptions() {
                     fail("Use at most 16 data ports per side.");
                     return;
                 }
-                const QString prefix = side == "in" ? "input" : "output";
-                int number = 1;
-                while (keys.contains(prefix + QString::number(number))) ++number;
-                const auto key = prefix + QString::number(number);
+                QString key;
+                if (m_operation->currentData() == "merge") {
+                    // Merge inputs are named a to h.
+                    for (const QChar letter : QStringLiteral("abcdefgh"))
+                        if (!keys.contains(QString(letter))) { key = letter; break; }
+                    if (key.isEmpty()) {
+                        fail("Merge takes at most 8 inputs.");
+                        return;
+                    }
+                } else {
+                    const QString prefix = side == "in" ? "input" : "output";
+                    int number = 1;
+                    while (keys.contains(prefix + QString::number(number))) ++number;
+                    key = prefix + QString::number(number);
+                }
                 appendPort(rows, side, {{"id", key}, {"name", key}, {"type", "text"}}, true, true);
                 m_ports.last().key->setFocus();
                 m_ports.last().key->selectAll();
@@ -365,7 +405,7 @@ QString BlueprintNodeFields::defaultName() const {
 
 bool BlueprintNodeFields::editableKeys(const QString &operation, const QString &side) {
     return operation == "generate" || operation == "reason"
-        || ((operation == "build-object" || operation == "template") && side == "in");
+        || ((operation == "build-object" || operation == "template" || operation == "merge") && side == "in");
 }
 
 void BlueprintNodeFields::refreshBindings(const QString &selection) {
@@ -538,6 +578,19 @@ QJsonObject BlueprintNodeFields::build(QString *error, QWidget **focus) const {
             return fail("Keep at least one " + QString(direction == "in" ? "input" : "output") + " data port.");
         if (direction == m_resourceSide && !m_resourcePort.isEmpty()) ports.append(m_resourcePort);
         node[direction] = ports;
+    }
+    if (m_onFailure) {
+        // "Take the failure path" gives the step a Failed pin; Stop takes it away.
+        const auto choice = m_onFailure->currentData().toString();
+        node["onFailure"] = choice;
+        node["retries"] = m_retries ? m_retries->currentData().toString() : QString("0");
+        QJsonArray outputs;
+        for (const auto &port : node["out"].toArray())
+            if (port.toObject()["id"] != "failed") outputs.append(port);
+        if (choice == "fallback")
+            outputs.append(QJsonObject{{"id", "failed"}, {"name", "Failed"}, {"type", "object"},
+                                       {"schema", QJsonObject{{"type", "object"}}}});
+        node["out"] = outputs;
     }
     if (m_preview.operation(code)["sameType"].toBool() && node["in"].toArray().size() == 1 && node["out"].toArray().size() == 1) {
         // The output takes the input's type, whatever order the type pickers reported in.

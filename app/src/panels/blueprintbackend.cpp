@@ -92,10 +92,14 @@ QJsonObject apiNode(const QJsonObject &node) {
         for (const auto &value : node[side].toArray()) {
             const auto port = value.toObject();
             if (side == "in" && port["type"] == "adapter-ref") continue;
+            if (side == "out" && port["id"] == "failed" && node["onFailure"] == "fallback") continue;
             ports[port["id"].toString()] = port["schema"];
         }
         body[side == "in" ? "inputs" : "outputs"] = ports;
     }
+    const auto retries = node["retries"].toString("0").toInt();
+    if (node["onFailure"] == "fallback" || retries > 0)
+        body["on_failure"] = QJsonObject{{"retries", retries}, {"then", node["onFailure"].toString("stop")}};
     if (kind == "model" || kind == "reasoning") {
         QJsonObject binding{{"model_id", node["model"].toString()}};
         if (!node["adapter"].toString().isEmpty()) binding["adapter_id"] = node["adapter"];
@@ -218,6 +222,17 @@ QJsonObject editorNode(const QJsonObject &node, const QJsonObject &layout, int i
     if (node["operation"] == "constant")
         result["setting"] = BlueprintPreview::jsonText(node["parameters"].toObject()["value"]);
     if (node["kind"] == "agent") result["setting"] = node["instructions"].toString();
+    if (node["on_failure"].isObject()) {
+        const auto policy = node["on_failure"].toObject();
+        result["onFailure"] = policy["then"].toString("stop");
+        result["retries"] = QString::number(policy["retries"].toInt());
+        if (result["onFailure"] == "fallback") {
+            auto outputs = result["out"].toArray();
+            outputs.append(QJsonObject{{"id", "failed"}, {"name", "Failed"}, {"type", "object"},
+                                       {"schema", QJsonObject{{"type", "object"}}}});
+            result["out"] = outputs;
+        }
+    }
     if (node["kind"] == "workflow") {
         result["blueprint"] = node["blueprint_id"];
         result["revision"] = node["revision"];
@@ -311,6 +326,7 @@ QJsonArray childSteps(const QJsonArray &raw, const QJsonObject &child) {
                           {"inputs", step["inputs"]}, {"output", step["outputs"]}};
         if (step["duration_ms"].isDouble()) entry["duration"] = qRound64(step["duration_ms"].toDouble());
         if (step["error"].isObject()) entry["error"] = step["error"].toObject()["message"];
+        if (step["diverted"].isObject()) entry["diverted"] = step["diverted"].toObject()["message"];
         if (step["children"].isArray())
             entry["children"] = childSteps(step["children"].toArray(), grandchildren[id].toObject());
         result.append(entry);
@@ -392,6 +408,8 @@ QJsonObject displayRun(const QJsonObject &raw, const QJsonArray &approvals) {
             entry["children"] = childSteps(step["children"].toArray(),
                                            raw["snapshot"].toObject()["children"].toObject()[id].toObject());
         if (step["items"].isArray()) entry["items"] = step["items"];
+        if (step["attempts"].isArray()) entry["attempts"] = step["attempts"].toArray().size();
+        if (step["diverted"].isObject()) entry["diverted"] = step["diverted"].toObject()["message"];
         if (step["progress"].isObject()) entry["progress"] = step["progress"];
         steps.append(entry);
     }

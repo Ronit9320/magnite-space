@@ -154,5 +154,17 @@
     "example": {"inputLabel": "Items", "input": "[\"a.md\", \"b.md\", \"c.md\"]", "outputLabel": "Results", "output": "[summary of a, summary of b, summary of c]"},
     "tips": ["Item goes to chooses which child Input receives each item; other child Inputs get the same value every time.", "Read and write files outside For each: steps that need approval cannot run once per item.", "The limit protects against huge lists; raise it up to 1000."],
     "ports": {"in.items": "The list to go through.", "out.results": "One result per item that passed, in order.", "out.errors": "The index, code and message of each item that failed."}
+  },
+  "branch": {
+    "about": "Sends its value down the true or the false path. Steps on the other path are skipped, so a model there costs nothing.",
+    "example": {"inputLabel": "Condition", "input": "refund > 100", "outputLabel": "If true", "output": "the value, to the review path"},
+    "tips": ["Make the condition with Compare two values.", "Join the paths again with Merge.", "A skipped Output leaves no result."],
+    "ports": {"in.condition": "Which path to take.", "in.value": "The value to pass on.", "out.true": "The value, when the condition is true.", "out.false": "The value, when it is false."}
+  },
+  "merge": {
+    "about": "Continues with the value from whichever path ran. With several, the first input in order wins.",
+    "example": {"inputLabel": "A (skipped), B", "input": "\"Auto-reply allowed\"", "outputLabel": "Value", "output": "\"Auto-reply allowed\""},
+    "tips": ["Use it after a Branch, or after a step's failure path.", "If no path reached it, Merge is skipped too."],
+    "ports": {"out.value": "The value from the path that ran."}
   }
 }

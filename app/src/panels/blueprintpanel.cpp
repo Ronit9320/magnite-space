@@ -2523,6 +2523,19 @@ void BlueprintPanel::refreshRun() {
             auto *error = wrapped(step["error"].toString(), "blueprintStepError");
             cardLayout->addWidget(error);
         }
+        // How the step ended, when it was not simply passed or failed.
+        QString note;
+        if (step["diverted"].isString()) note = "Took the failure path · " + step["diverted"].toString();
+        else if (status == "skipped" && run["status"] == "passed") note = "Skipped · not on the path taken";
+        else if (status == "passed" && step["attempts"].toInt() > 0)
+            note = QString("Passed after %1 %2").arg(step["attempts"].toInt()).arg(step["attempts"].toInt() == 1 ? "retry" : "retries");
+        else if (status == "failed" && step["attempts"].toInt() > 1)
+            note = QString("Failed after %1 attempts").arg(step["attempts"].toInt());
+        if (!note.isEmpty()) {
+            auto *line = wrapped(note, step["diverted"].isString() ? "blueprintWarning" : "cardMeta");
+            line->setContentsMargins(12, 0, 12, 6);
+            cardLayout->addWidget(line);
+        }
         auto *info = new QWidget;
         info->setObjectName("blueprintStepDetail");
         auto *details = new QVBoxLayout(info);

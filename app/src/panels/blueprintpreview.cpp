@@ -197,6 +197,8 @@ BlueprintPreview::BlueprintPreview(BackendClient *backend, QObject *parent, bool
                 {"detail", "Read folders and write results."}});
             types.append(QJsonObject{{"id", "workflow"}, {"label", "Workflow"},
                 {"detail", "Reuse a saved blueprint."}});
+            types.append(QJsonObject{{"id", "flow"}, {"label", "Flow"},
+                {"detail", "Choose a path and join paths again."}});
         }
         m_fixtures["nodeTypes"] = types;
         contracts["null"] = QJsonObject{{"label", "Null"}, {"schema", QJsonObject{{"type", "null"}}}};
@@ -323,6 +325,23 @@ BlueprintPreview::BlueprintPreview(BackendClient *backend, QObject *parent, bool
                     option("yes", "Yes, replace it")}}}}},
             {"in", QJsonArray{writeValue, port("path", "Path", "text")}},
             {"out", QJsonArray{port("receipt", "Receipt", "receipt")}}});
+        // Flow steps. A typeGroup's ports share one type: wiring any of them re-types the rest.
+        auto branchValue = port("value", "Value", "text");
+        branchValue["chooseType"] = true;
+        catalog.append(QJsonObject{{"id", "branch"}, {"kind", "flow"}, {"label", "Branch"},
+            {"detail", "Send the value down the true or the false path; steps on the other path are skipped."},
+            {"typeGroup", QJsonArray{"value", "true", "false"}},
+            {"in", QJsonArray{port("condition", "Condition", "boolean"), branchValue}},
+            {"out", QJsonArray{port("true", "If true", "text"), port("false", "If false", "text")}}});
+        auto mergeIn = [&](const char *id, const char *name) {
+            auto entry = port(id, name, "text");
+            entry["chooseType"] = true;
+            return entry;
+        };
+        catalog.append(QJsonObject{{"id", "merge"}, {"kind", "flow"}, {"label", "Merge"},
+            {"detail", "Continue with the value from whichever path ran."},
+            {"typeGroup", QJsonArray{"a", "b", "c", "d", "e", "f", "g", "h", "value"}},
+            {"in", QJsonArray{mergeIn("a", "A"), mergeIn("b", "B")}}, {"out", QJsonArray{port("value", "Value", "text")}}});
         // Workflow steps: their ports come from the chosen child revision (childPorts).
         catalog.append(QJsonObject{{"id", "run-blueprint"}, {"kind", "workflow"}, {"label", "Run a blueprint"},
             {"detail", "Run a saved blueprint as one step and use its outputs."},
@@ -504,6 +523,13 @@ QString BlueprintPreview::settingError(const QJsonObject &node) const {
         if (!error.isEmpty()) return error;
     }
     if (code == "pi-reply" && value.size() > 16000) return "Use at most 16,000 characters for agent instructions.";
+    if (code == "merge") {
+        const auto inputs = node["in"].toArray();
+        if (inputs.size() < 2 || inputs.size() > 8) return "Merge takes 2 to 8 inputs.";
+        for (const auto &port : inputs)
+            if (!QStringLiteral("abcdefgh").contains(port.toObject()["id"].toString()) || port.toObject()["id"].toString().size() != 1)
+                return "Name Merge inputs a to h.";
+    }
     if (code == "for-each") {
         bool number = false;
         const int limit = node["max_items"].toString().trimmed().toInt(&number);
@@ -606,7 +632,7 @@ QJsonObject BlueprintPreview::makeNode(const QString &operationKey, const QStrin
     const auto contracts = m_fixtures["contracts"].toObject();
     QJsonObject node{{"id", nodeId}, {"kind", kind}, {"operation", operationKey},
         // Transform, Knowledge and Files cards cover several operations, so name the node after what it does.
-        {"name", kind == "transform" || kind == "knowledge" || kind == "files" || kind == "workflow"
+        {"name", kind == "transform" || kind == "knowledge" || kind == "files" || kind == "workflow" || kind == "flow"
                      ? spec["label"].toString() : nodeKindLabel(kind)},
         {"x", x}, {"y", y}};
     if (!live() && kind == "model") node["model"] = "qwen";
@@ -660,6 +686,22 @@ QJsonObject BlueprintPreview::withPortType(const QJsonObject &node, const QStrin
         ports.replace(i, port);
     }
     result[side] = ports;
+    // Ports in one type group (Branch's value and paths, Merge's inputs and output) share the type.
+    const auto group = operation(operationId(node))["typeGroup"].toArray();
+    if (group.contains(portId)) {
+        for (const auto &groupSide : {QString("in"), QString("out")}) {
+            auto members = result[groupSide].toArray();
+            for (int i = 0; i < members.size(); ++i) {
+                auto member = members.at(i).toObject();
+                if (!group.contains(member["id"])) continue;
+                member["type"] = type;
+                member["schema"] = schema;
+                members.replace(i, member);
+            }
+            result[groupSide] = members;
+        }
+        return result;
+    }
     // An operation that returns the type it receives keeps its single input and output in step.
     const auto other = side == "in" ? QString("out") : QString("in");
     auto paired = result[other].toArray();

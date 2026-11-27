@@ -77,7 +77,7 @@ void checkStyle() {
     check(BlueprintStyle::nodeFamily("dataset") == "sources" && BlueprintStyle::nodeFamily("reasoning") == "models"
               && BlueprintStyle::nodeFamily("tool") == "tools" && BlueprintStyle::nodeFamily("unheard-of") == "transform",
           "node kinds map to families, unknown kinds as Transform");
-    check(BlueprintStyle::families() == QStringList({"sources", "transform", "knowledge", "workflows", "models", "tools", "output"})
+    check(BlueprintStyle::families() == QStringList({"sources", "transform", "flow", "knowledge", "workflows", "models", "tools", "output"})
               && BlueprintStyle::familyLabel("models") == "Models" && BlueprintStyle::familyLabel("sources") == "Sources",
           "families are ordered and labelled");
     check(BlueprintStyle::nodeIcon("dataset") == "database" && BlueprintStyle::nodeIcon("unheard-of") == "cpu",
@@ -1519,7 +1519,7 @@ void checkDetails(BlueprintPreview &preview) {
     // The live catalog on dev adds these; the fixture preview cannot build it without a backend.
     for (const auto &id : {"generate", "reason", "constant", "build-object", "template", "compare", "choose",
                            "validate", "filter", "sort", "search", "read-files", "write-file", "run-blueprint",
-                           "for-each"})
+                           "for-each", "branch", "merge"})
         if (docs[id].toObject()["about"].toString().isEmpty()) missing << id;
     check(missing.isEmpty(), "every library operation has an explanation");
     if (!missing.isEmpty()) fprintf(stderr, "[blueprint-editor] missing docs: %s\n", qPrintable(missing.join(", ")));
@@ -1970,6 +1970,65 @@ void checkWorkflowNodes() {
     }
 }
 
+// Branch, Merge and On failure: their own Flow family, paths that follow the value's type, a Failed pin
+// that comes and goes with "Take the failure path", and skipped steps drawn muted.
+void checkFlowNodes() {
+    BackendClient offline;
+    BlueprintPreview live(offline, nullptr);
+    QStringList flow;
+    for (const auto &[group, entries] : BlueprintLibraryDock::groups(live, {}, {}))
+        for (const auto &entry : entries)
+            if (group == "flow") flow << entry.operation;
+    check(flow.contains("branch") && flow.contains("merge") && BlueprintStyle::familyLabel("flow") == "Flow"
+              && BlueprintStyle::familyColor("flow") == QColor(Theme::blueprintFamilyFlow()),
+          "the Flow group lists Branch and Merge with their own colour token");
+
+    const auto branch = live.makeNode("branch", "split", 0, 0);
+    QStringList ports;
+    for (const auto &side : {"in", "out"})
+        for (const auto &port : branch[side].toArray()) ports << port.toObject()["id"].toString();
+    check(ports == QStringList({"condition", "value", "true", "false"}), "a new Branch has condition and value, true and false");
+    const auto typed = live.withPortType(branch, "in", "value", "integer");
+    bool follow = true;
+    for (const auto &port : typed["out"].toArray()) follow &= port.toObject()["type"] == "integer";
+    check(follow, "Branch paths take the type of the value wired in");
+    const auto merge = live.makeNode("merge", "join", 0, 0);
+    const auto mergeTyped = live.withPortType(merge, "in", "a", "object");
+    check(mergeTyped["in"].toArray().at(1).toObject()["type"] == "object" && mergeTyped["out"].toArray().first().toObject()["type"] == "object",
+          "Merge inputs and output share one type");
+
+    const auto ask = live.makeNode("generate", "ask", 0, 0);
+    BlueprintNodeFields fields(live, "model", ask);
+    auto *onFailure = fields.findChild<QComboBox *>("If this step fails");
+    auto *retries = fields.findChild<QComboBox *>("Retries");
+    check(onFailure && retries && retries->count() == 4, "Model steps offer If this step fails and 0 to 3 retries");
+    if (onFailure && retries) {
+        onFailure->setCurrentIndex(onFailure->findData("fallback"));
+        retries->setCurrentIndex(retries->findData("2"));
+        const auto edited = fields.node();
+        const auto out = edited["out"].toArray();
+        check(edited["onFailure"] == "fallback" && edited["retries"] == "2" && out.last().toObject()["id"] == "failed"
+                  && fields.portsChanged(),
+              "Take the failure path adds a Failed pin");
+        onFailure->setCurrentIndex(onFailure->findData("stop"));
+        const auto back = fields.node()["out"].toArray();
+        check(std::none_of(back.cbegin(), back.cend(), [](const auto &port) { return port.toObject()["id"] == "failed"; }),
+              "Stop removes the Failed pin");
+    }
+    BlueprintNodeFields templateFields(live, "transform", live.makeNode("template", "fill", 0, 0));
+    check(templateFields.findChild<QComboBox *>("If this step fails") && !templateFields.findChild<QComboBox *>("Retries"),
+          "other steps offer the failure path but no retries");
+    BlueprintNodeFields branchFields(live, "flow", branch);
+    check(!branchFields.findChild<QComboBox *>("If this step fails"), "Branch has no On failure setting");
+
+    BlueprintScene scene(live);
+    scene.setGraph(QJsonObject{{"id", "flow"}, {"nodes", QJsonArray{branch}}, {"edges", QJsonArray{}}});
+    if (auto *item = scene.node("split")) {
+        item->setRunStatus("skipped");
+        check(item->runStatus() == "skipped", "a skipped step keeps its skipped state on the canvas");
+    }
+}
+
 // Model, Reasoning and LoRA settings at both interface sizes, in fixture and live mode (the live
 // fields only appear with a backend, so a client that never connects stands in for one).
 void checkModelInspectorFit(BlueprintPreview &fixture, const QString &captures) {
@@ -2032,6 +2091,7 @@ int runBlueprintEditorChecks(const QString &captures) {
     checkLibrary(preview);
     checkFilesNodes(captures);
     checkWorkflowNodes();
+    checkFlowNodes();
     checkQuickAdd(preview);
     checkCanvasRun(preview);
     checkDetails(preview);
