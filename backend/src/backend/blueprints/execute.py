@@ -210,7 +210,9 @@ def _run_tool(node: ToolNode, value, ctx: ExecutionContext) -> dict:
         result = approve(value)
     except (ValueError, OSError, RuntimeError) as exc:
         message = "Invalid tool action or unavailable target"
-        if node.operation == "open" and isinstance(exc, ValueError) and str(exc):
+        if node.operation == "open" and isinstance(exc, ValidationError):
+            message = "Enter one line of text, at most 4,096 characters: a file or an http(s) address"
+        elif node.operation == "open" and isinstance(exc, ValueError) and str(exc):
             message = str(exc)
         raise Problems([Issue(code="invalid_tool_action", node_id=node.id, message=message)]) from exc
     if result["status"] != "completed":
@@ -236,7 +238,9 @@ def _run_command(node: ToolNode, inputs: dict, ctx: ExecutionContext) -> dict:
         result = ctx.approve(node.id, proposal)
     except (ValueError, OSError, RuntimeError) as exc:
         if isinstance(exc, ValidationError):
-            message = "Each command argument can be at most 4,096 characters of valid text"
+            where = exc.errors()[0]["loc"] if exc.errors() else ()
+            message = ("Start the command with the program to run" if "executable" in where
+                       else "Each command argument can be at most 4,096 characters of valid text")
         elif isinstance(exc, ValueError) and str(exc):
             message = str(exc)
         else:

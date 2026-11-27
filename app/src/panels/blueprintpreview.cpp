@@ -634,7 +634,7 @@ QStringList BlueprintPreview::commandWords(const QString &command) {
             else if (ch == '\\' && i + 1 < command.size() && QStringLiteral("\\\"$`").contains(command[i + 1])) word += command[++i];
             else if (ch == '\\' && i + 1 >= command.size()) return {};
             else word += ch;
-        } else if (ch.isSpace()) {
+        } else if (ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n') {
             if (inWord) words << word;
             word.clear();
             inWord = false;
@@ -696,8 +696,13 @@ QString BlueprintPreview::settingError(const QJsonObject &node) const {
         if (pattern.size() > 256) return "Use at most 256 characters for the file pattern.";
     }
     if (code == "run-command") {
-        const auto words = commandWords(node["command"].toString());
-        if (words.isEmpty()) return node["command"].toString().trimmed().isEmpty()
+        const auto text = node["command"].toString();
+        if (text.size() > 4096) return "Use at most 4,096 characters for the command.";
+        for (const auto ch : text)
+            if (ch.unicode() < 32 || ch.unicode() == 127) return "Write the command on one line.";
+        const auto words = commandWords(text);
+        if (!words.isEmpty() && words.first().isEmpty()) return "Start the command with the program to run.";
+        if (words.isEmpty()) return text.trimmed().isEmpty()
             ? QString("Enter the command to run, such as scripts/notify.sh {path}.")
             : QString("Close each quote in the command, and do not end it with a backslash.");
         if (words.first().contains('{') || words.first().contains('}'))
@@ -705,9 +710,23 @@ QString BlueprintPreview::settingError(const QJsonObject &node) const {
         if (words.size() - 1 > 32) return "A command takes at most 32 arguments after the program.";
         static const QRegularExpression field(R"(\{\{|\}\}|\{([A-Za-z][A-Za-z0-9_-]{0,63})\})");
         QSet<QString> used;
-        for (const auto &word : words)
+        for (const auto &word : words.mid(1))
             for (auto it = field.globalMatch(word); it.hasNext();)
                 if (const auto name = it.next().captured(1); !name.isEmpty()) used.insert(name);
+        // The same list the backend refuses: programs that run their arguments as code.
+        static const QRegularExpression interpreter(
+            R"(^(sh|bash|zsh|dash|ksh|mksh|fish|csh|tcsh|ash|busybox|cmd|command|powershell|pwsh|)"
+            R"(python[0-9.]*w?|py|pypy[0-9.]*|node|nodejs|deno|bun|perl[0-9.]*|ruby[0-9.]*|php[0-9.]*|lua[0-9.]*|)"
+            R"(tclsh[0-9.]*|wish[0-9.]*|osascript|wscript|cscript|mshta|rundll32|env|xargs|sudo|doas|su|nohup|)"
+            R"(timeout|nice|ionice|time|eval|exec|ssh|awk|gawk|mawk|nawk|sed|find|git)$)",
+            QRegularExpression::CaseInsensitiveOption);
+        auto program = words.first();
+        program.replace('\\', '/');
+        program = program.section('/', -1);
+        program.remove(QRegularExpression(R"(\.(exe|com|cmd|bat)$)", QRegularExpression::CaseInsensitiveOption));
+        if (!used.isEmpty() && interpreter.match(program).hasMatch())
+            return QString("%1 runs its arguments as code, so a value could become a command. "
+                           "Put the steps in a script file and pass it the {fields}.").arg(program);
         QSet<QString> keys;
         for (const auto &port : node["in"].toArray()) keys.insert(port.toObject()["id"].toString());
         for (const auto &name : used)

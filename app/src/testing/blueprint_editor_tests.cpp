@@ -2078,7 +2078,11 @@ void checkDataHelpers() {
     check(commandOk && commandError("{path} x").contains("program")
               && commandError("notify.sh {path} {other}").contains("other")
               && commandError("notify.sh").contains("{path}")
-              && commandError("notify.sh '{path}").contains("quote"),
+              && commandError("notify.sh '{path}").contains("quote")
+              && commandError(R"(sh -c "echo {path}")").contains("runs its arguments")
+              && commandError("cmd.exe /c type {path}").contains("runs its arguments")
+              && commandError(QString::fromUtf8("notify.sh\u00a0{path}")).contains("program")
+              && commandError(R"("" {path})").contains("program to run"),
           "Run command checks the program word, every field's port, unused ports and quotes");
     command["timeout_s"] = "601";
     check(live.settingError(command).contains("600"), "Run command's time limit is 1 to 600 seconds");

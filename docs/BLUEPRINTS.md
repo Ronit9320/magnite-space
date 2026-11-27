@@ -98,7 +98,12 @@ asks for approval:
   is split into words when you save it (quotes group words), and each value
   fills only its own word. No shell runs, so a value with spaces, `;`, `|` or
   `$(...)` is passed as plain text and can never add a command. The first word
-  is the program and cannot take a value. The approval card shows the exact
+  is the program and cannot take a value. Programs that run their arguments as
+  code (shells such as `sh -c` or `cmd /c`, interpreters such as `python -c`,
+  and `env`, `xargs`, `ssh`, `git`, `find`, `awk`, `sed`) are refused when an
+  argument takes a value: put the steps in a script and pass it the value. A
+  value that starts with `-` reaches the program as an option, so check the
+  arguments on the approval card. On Windows, write paths with forward slashes. The approval card shows the exact
   program, every argument, the working folder and the time limit (1 to 600
   seconds, default 60). The receipt has the exit code and the program's output.
   A non-zero exit stops the step unless **If it exits with an error** is

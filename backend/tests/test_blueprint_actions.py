@@ -43,9 +43,17 @@ class CommandWordsTests(unittest.TestCase):
     def test_rejected_templates(self):
         for template, reason in (("", "Enter the command"), ("   ", "Enter the command"),
                                  ("{program} x", "first word"), ("run 'unclosed", "unmatched quote"),
-                                 ("run " + " ".join(["a"] * 33), "at most 32")):
+                                 ("run " + " ".join(["a"] * 33), "at most 32"), ('"" {path}', "program to run"),
+                                 ('sh -c "echo {msg}"', "runs its arguments"),
+                                 ("/usr/bin/python3 -c {code}", "runs its arguments"),
+                                 ("cmd.exe /c type {file}", "runs its arguments"),
+                                 ("notify.sh\u00a0{path}", "first word")):
             with self.subTest(template=template), self.assertRaisesRegex(ValueError, reason):
                 commands.command_words(template)
+
+    def test_interpreters_without_fields_are_allowed(self):
+        self.assertEqual(commands.command_words("python3 scripts/report.py"), ["python3", "scripts/report.py"])
+        self.assertEqual(commands.command_words("scripts/sh-notify {path}")[0], "scripts/sh-notify")
 
     def test_a_value_with_a_newline_is_named(self):
         self.assertEqual(commands.field_of_bad_value("run {a} {b}", {"a": "ok", "b": "two\nlines"}), "b")
@@ -229,11 +237,12 @@ class OpenTests(WorkflowTestCase):
 
     def test_refused_targets_fail_the_step(self):
         for target in ("javascript:alert(1)", "file:///etc/passwd", "https://user:pw@example.com", "../outside.md",
-                       "missing.md"):
-            with self.subTest(target=target):
+                       "missing.md", "a\nb", "x" * 5000):
+            with self.subTest(target=target[:40]):
                 run, pending = self.open_after_approval(target)
                 self.assertIsNone(pending)
                 self.assertEqual((run["status"], run["error"]["code"]), ("failed", "invalid_tool_action"))
+                self.assertNotIn("pydantic", run["error"]["message"])
 
 
 if __name__ == "__main__":

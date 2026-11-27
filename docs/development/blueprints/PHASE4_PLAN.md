@@ -62,8 +62,8 @@ This keeps the spec's promise ("a value can never add a command") without depend
 
 **Files:** `blueprintpreview.cpp` (catalog entries, `settingError` for the command template), `blueprintbackend.cpp` (`apiNode`/`editorNode` for `command`, `timeout_s`, `allow_failure`; approval card time limit), `blueprintpanel.cpp` (card shows Time limit), `resources/blueprints/node-docs.json`, `testing/blueprint_editor_tests.cpp`, `testing/blueprint_tests.cpp`.
 
-- Run command: Tools family, `terminal` icon, settings Command (template), Time limit (s), If it fails (Stop / Continue with the exit code). Input ports are added like Fill a text template's; the editor checks each `{field}` has a port, the first word has none, and quotes are balanced.
-- Open: Tools family, `external-link` icon, input Target.
+- Run command: Tools family (the Tool kind's icon; icons are per kind), settings Command (template), Time limit (s), If it fails (Stop / Continue with the exit code). Input ports are added like Fill a text template's; the editor checks each `{field}` has a port, the first word has none, and quotes are balanced.
+- Open: Tools family, input Target.
 - Request approval: `legacyOnly`.
 - [ ] Editor tests: catalog, round-trip of settings, setting errors, docs present, 360 px text fit.
 - [ ] Live check: a parent blueprint writes a CSV, then Run command runs a small script with the CSV path; the canvas approval shows the exact command; the receipt has exit code 0.
