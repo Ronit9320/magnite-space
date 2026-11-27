@@ -215,6 +215,18 @@ BlueprintPreview::BlueprintPreview(BackendClient *backend, QObject *parent, bool
                 auto port = spec["out"].toArray().first().toObject();
                 port["id"] = "value";
                 spec["out"] = QJsonArray{port};
+            } else if (op == "first" || op == "count") {
+                spec["legacyOnly"] = true;  // Pick item and Summarize rows replace them.
+            } else if (op == "field") {
+                // Paths (customer.address.city, items[0].price) instead of one field name.
+                spec["label"] = "Get field";
+                spec["detail"] = "Read a value from an object or list by path, such as customer.city or items[0].price.";
+                spec.remove("setting");
+                spec["settings"] = QJsonArray{
+                    QJsonObject{{"key", "path"}, {"label", "Path"}, {"default", "name"}, {"placeholder", "customer.address.city"},
+                                {"wireable", "text"}},
+                    QJsonObject{{"key", "default"}, {"label", "If missing (optional)"}, {"placeholder", "Leave empty to fail the step"}}};
+                spec["in"] = QJsonArray{QJsonObject{{"id", "value"}, {"name", "Value"}, {"type", "object"}, {"chooseType", true}}};
             } else if (op == "approval") {
                 spec["label"] = "Request approval";
                 spec["detail"] = "Request approval for an action supplied as a structured object.";
@@ -289,9 +301,12 @@ BlueprintPreview::BlueprintPreview(BackendClient *backend, QObject *parent, bool
             {"in", QJsonArray{port("value", "Value", "object")}},
             {"out", QJsonArray{port("value", "Valid value", "object")}}});
         catalog.append(QJsonObject{{"id", "filter"}, {"kind", "transform"}, {"label", "Filter rows"},
-            {"detail", "Keep the rows whose field passes a rule. Rows without the field are left out."},
-            {"setting", QJsonObject{{"label", "Rule"}, {"default", "amount >= 100"},
-                                    {"placeholder", "status = \"open\"   ·   tags contains \"urgent\""}}},
+            {"detail", "Keep the rows that pass the rules, one per line. Rows without a rule's field fail that rule."},
+            {"setting", QJsonObject{{"label", "Rules, one per line"}, {"default", "amount >= 100"}, {"multiline", true},
+                                    {"placeholder", "status = \"open\"\ncustomer.tier = \"gold\""}}},
+            {"settings", QJsonArray{QJsonObject{{"key", "match"}, {"label", "Keep rows that pass"}, {"default", "all"},
+                {"wireable", "text"},
+                {"options", QJsonArray{QJsonArray{"all", "All rules"}, QJsonArray{"any", "Any rule"}}}}}},
             {"sameType", true},
             {"in", QJsonArray{port("rows", "Rows", "array")}}, {"out", QJsonArray{port("rows", "Matching rows", "array")}}});
         catalog.append(QJsonObject{{"id", "sort"}, {"kind", "transform"}, {"label", "Sort rows"},
@@ -309,8 +324,10 @@ BlueprintPreview::BlueprintPreview(BackendClient *backend, QObject *parent, bool
         catalog.append(QJsonObject{{"id", "read-files"}, {"kind", "files"}, {"label", "Read files"},
             {"detail", "Read the text of every matching file in a folder, after one approval."},
             {"settings", QJsonArray{
-                QJsonObject{{"key", "pattern"}, {"label", "Pattern"}, {"default", "*"}, {"placeholder", "*.md"}},
-                QJsonObject{{"key", "max_files"}, {"label", "File limit"}, {"default", "200"}, {"placeholder", "1 to 1000"}}}},
+                QJsonObject{{"key", "pattern"}, {"label", "Pattern"}, {"default", "*"}, {"placeholder", "*.md"},
+                            {"wireable", "text"}},
+                QJsonObject{{"key", "max_files"}, {"label", "File limit"}, {"default", "200"}, {"placeholder", "1 to 1000"},
+                            {"wireable", "integer"}}}},
             {"in", QJsonArray{port("folder", "Folder", "text")}},
             {"out", QJsonArray{port("files", "Files", "array")}}});
         auto writeValue = port("value", "Value", "text");
@@ -318,13 +335,84 @@ BlueprintPreview::BlueprintPreview(BackendClient *backend, QObject *parent, bool
         catalog.append(QJsonObject{{"id", "write-file"}, {"kind", "files"}, {"label", "Write a file"},
             {"detail", "Save a value as text, JSON, CSV or Markdown, after approving the exact path."},
             {"settings", QJsonArray{
-                QJsonObject{{"key", "format"}, {"label", "Format"}, {"default", "text"}, {"options", QJsonArray{
+                QJsonObject{{"key", "format"}, {"label", "Format"}, {"default", "text"}, {"wireable", "text"}, {"options", QJsonArray{
                     option("text", "Text"), option("json", "JSON"), option("csv", "CSV"), option("markdown", "Markdown")}}},
                 QJsonObject{{"key", "overwrite"}, {"label", "Overwrite"}, {"default", "no"}, {"options", QJsonArray{
                     option("no", "No, stop if the file exists"), option("both", "Keep both, add a number"),
                     option("yes", "Yes, replace it")}}}}},
             {"in", QJsonArray{writeValue, port("path", "Path", "text")}},
             {"out", QJsonArray{port("receipt", "Receipt", "receipt")}}});
+        // Data helpers (Phase 3). A setting marked "wireable" can take its value from a wire instead.
+        const auto line = [](const char *key, const char *label, const char *initial, const char *hint,
+                              const char *wire = nullptr) {
+            QJsonObject setting{{"key", key}, {"label", label}, {"default", initial}, {"placeholder", hint}};
+            if (wire) setting["wireable"] = wire;
+            return setting;
+        };
+        const auto choice = [&](const char *key, const char *label, const char *initial, const QJsonArray &options,
+                                const char *wire = nullptr) {
+            QJsonObject setting{{"key", key}, {"label", label}, {"default", initial}, {"options", options}};
+            if (wire) setting["wireable"] = wire;
+            return setting;
+        };
+        const auto typed = [&](const char *id, const char *name, const char *type) {
+            auto entry = port(id, name, type);
+            entry["chooseType"] = true;
+            return entry;
+        };
+        catalog.append(QJsonObject{{"id", "pick"}, {"kind", "transform"}, {"label", "Pick item"},
+            {"detail", "Take one item from a list: the first, the last, or the one at an index."},
+            {"settings", QJsonArray{
+                choice("position", "Which item", "first", {option("first", "First"), option("last", "Last"),
+                                                           option("index", "At an index")}, "text"),
+                line("index", "Index", "0", "0 is the first, -1 the last", "integer")}},
+            {"in", QJsonArray{port("value", "List", "array")}}, {"out", QJsonArray{typed("value", "Item", "text")}}});
+        catalog.append(QJsonObject{{"id", "summarize"}, {"kind", "transform"}, {"label", "Summarize rows"},
+            {"detail", "Count rows and total, average or find the smallest and largest values, overall or per group."},
+            {"settings", QJsonArray{
+                line("measures", "Measures", "count", "count; sum amount as total; average priority"),
+                line("group_by", "Group by (optional)", "", "queue")}},
+            {"in", QJsonArray{port("rows", "Rows", "array")}}, {"out", QJsonArray{typed("value", "Summary", "object")}}});
+        catalog.append(QJsonObject{{"id", "pluck"}, {"kind", "transform"}, {"label", "Pluck field"},
+            {"detail", "Take one field from every row, as a list."},
+            {"settings", QJsonArray{line("path", "Path", "name", "customer.city", "text"),
+                choice("skip_missing", "Rows without it", "no", {option("no", "Fail the step"), option("yes", "Skip them")})}},
+            {"in", QJsonArray{port("rows", "Rows", "array")}}, {"out", QJsonArray{port("values", "Values", "array")}}});
+        catalog.append(QJsonObject{{"id", "split"}, {"kind", "transform"}, {"label", "Split text"},
+            {"detail", "Cut text into a list by lines, paragraphs, sentences, chunks of a size, or a separator."},
+            {"settings", QJsonArray{
+                choice("mode", "Split by", "paragraphs", {option("lines", "Lines"), option("paragraphs", "Paragraphs"),
+                    option("sentences", "Sentences"), option("chunks", "Chunks of a size"), option("separator", "A separator")}),
+                line("size", "Chunk size (characters)", "2000", "100 to 100000", "integer"),
+                line("overlap", "Chunk overlap", "0", "At most half the size"),
+                line("separator", "Separator", "", "---", "text")}},
+            {"in", QJsonArray{port("value", "Text", "text")}}, {"out", QJsonArray{port("pieces", "Pieces", "array")}}});
+        catalog.append(QJsonObject{{"id", "join"}, {"kind", "transform"}, {"label", "Join"},
+            {"detail", "Turn a list into one text, optionally writing each item with a template."},
+            {"settings", QJsonArray{line("separator", "Separator", "\\n", "\\n for a new line", "text"),
+                line("item_template", "Each item as (optional)", "", "- {title} ({year})")}},
+            {"in", QJsonArray{port("items", "Items", "array")}}, {"out", QJsonArray{port("value", "Text", "text")}}});
+        catalog.append(QJsonObject{{"id", "extract"}, {"kind", "transform"}, {"label", "Extract with pattern"},
+            {"detail", "Find text with a regular expression: the first match, all matches, or named groups."},
+            {"settings", QJsonArray{line("pattern", "Pattern", "\\d+", "ORD-\\d+", "text"),
+                choice("mode", "Return", "first", {option("first", "The first match"), option("all", "All matches"),
+                                                   option("groups", "Named groups")}),
+                choice("ignore_case", "Letter case", "no", {option("no", "Must match"), option("yes", "Ignore")})}},
+            {"in", QJsonArray{port("value", "Text", "text")}}, {"out", QJsonArray{typed("value", "Match", "text")}}});
+        catalog.append(QJsonObject{{"id", "calculate"}, {"kind", "transform"}, {"label", "Calculate"},
+            {"detail", "Work out a number or true/false from named inputs, such as price * qty or refund > 100."},
+            {"setting", QJsonObject{{"label", "Expression"}, {"default", "a + b"}, {"placeholder", "round(price * qty, 2)"}}},
+            {"in", QJsonArray{typed("a", "a", "number"), typed("b", "b", "number")}},
+            {"out", QJsonArray{typed("value", "Result", "number")}}});
+        catalog.append(QJsonObject{{"id", "merge-objects"}, {"kind", "transform"}, {"label", "Merge objects"},
+            {"detail", "Combine 2 to 8 records into one; later inputs win when fields repeat."},
+            {"in", QJsonArray{port("a", "A", "object"), port("b", "B", "object")}},
+            {"out", QJsonArray{port("value", "Record", "object")}}});
+        catalog.append(QJsonObject{{"id", "now"}, {"kind", "transform"}, {"label", "Current date"},
+            {"detail", "The date and time this run started, the same for every step and item."},
+            {"settings", QJsonArray{line("format", "Format", "YYYY-MM-DD", "iso, date, time or YYYY-MM-DD HH:mm"),
+                choice("zone", "Time zone", "local", {option("local", "This computer"), option("utc", "UTC")})}},
+            {"out", QJsonArray{port("value", "Date", "text")}}});
         // Flow steps. A typeGroup's ports share one type: wiring any of them re-types the rest.
         auto branchValue = port("value", "Value", "text");
         branchValue["chooseType"] = true;
@@ -351,7 +439,8 @@ BlueprintPreview::BlueprintPreview(BackendClient *backend, QObject *parent, bool
             {"settings", QJsonArray{
                 QJsonObject{{"key", "on_error"}, {"label", "If an item fails"}, {"default", "stop"}, {"options", QJsonArray{
                     option("stop", "Stop the run"), option("skip", "Skip it and continue")}}},
-                QJsonObject{{"key", "max_items"}, {"label", "Item limit"}, {"default", "200"}, {"placeholder", "1 to 1000"}}}},
+                QJsonObject{{"key", "max_items"}, {"label", "Item limit"}, {"default", "200"}, {"placeholder", "1 to 1000"},
+                            {"wireable", "integer"}}}},
             {"in", QJsonArray{port("items", "Items", "array")}},
             {"out", QJsonArray{port("results", "Results", "array"), port("errors", "Errors", "array")}}});
         for (const auto &op : {QString("order-clause"), QString("order-price")})

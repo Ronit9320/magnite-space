@@ -83,6 +83,90 @@ void addAdapterInput(QJsonObject &node) {
     node["in"] = ports;
 }
 
+// Data helper settings (editor text) ↔ parameters (typed JSON). Separators show \n and \t as escapes.
+QString unescape(QString text) { return text.replace("\\n", "\n").replace("\\t", "\t"); }
+QString escape(QString text) { return text.replace("\n", "\\n").replace("\t", "\\t"); }
+
+// "count; sum amount as total; average priority" ↔ [{"op", "field", "as"}].
+QJsonArray parseMeasures(const QString &text) {
+    QJsonArray measures;
+    for (const auto &part : text.split(';', Qt::SkipEmptyParts)) {
+        const auto words = part.simplified().split(' ');
+        if (words.isEmpty() || words.first().isEmpty()) continue;
+        QJsonObject measure{{"op", words.first()}};
+        int at = 1;
+        if (words.first() != "count" && at < words.size()) measure["field"] = words.at(at++);
+        if (at + 1 < words.size() && words.at(at) == "as") measure["as"] = words.at(at + 1);
+        else measure["as"] = measure.contains("field")
+            ? words.first() + "_" + measure["field"].toString().section('.', -1).section('[', 0, 0) : words.first();
+        measures.append(measure);
+    }
+    return measures;
+}
+
+QString measuresText(const QJsonArray &measures) {
+    QStringList parts;
+    for (const auto &value : measures) {
+        const auto measure = value.toObject();
+        auto part = measure["op"].toString();
+        if (measure.contains("field")) part += " " + measure["field"].toString();
+        part += " as " + measure["as"].toString();
+        parts << part;
+    }
+    return parts.join("; ");
+}
+
+QJsonObject helperParameters(const QString &op, const QJsonObject &node) {
+    const auto text = [&](const char *key) { return node[key].toString(); };
+    const auto number = [&](const char *key, int fallback) {
+        bool ok = false;
+        const int value = text(key).trimmed().toInt(&ok);
+        return ok ? value : fallback;
+    };
+    if (op == "pick") {
+        QJsonObject p{{"position", text("position")}};
+        if (text("position") == "index") p["index"] = number("index", 0);
+        return p;
+    }
+    if (op == "summarize") {
+        QJsonObject p{{"measures", parseMeasures(text("measures"))}};
+        if (!text("group_by").trimmed().isEmpty()) p["group_by"] = text("group_by").trimmed();
+        return p;
+    }
+    if (op == "pluck") return {{"path", text("path")}, {"skip_missing", text("skip_missing") == "yes"}};
+    if (op == "split") {
+        QJsonObject p{{"mode", text("mode")}};
+        if (text("mode") == "chunks") { p["size"] = number("size", 2000); p["overlap"] = number("overlap", 0); }
+        if (text("mode") == "separator") p["separator"] = unescape(text("separator"));
+        return p;
+    }
+    if (op == "join") {
+        QJsonObject p{{"separator", unescape(text("separator"))}};
+        if (!text("item_template").isEmpty()) p["item_template"] = text("item_template");
+        return p;
+    }
+    if (op == "extract") return {{"pattern", text("pattern")}, {"mode", text("mode")}, {"ignore_case", text("ignore_case") == "yes"}};
+    if (op == "calculate") return {{"expression", node["setting"].toString()}};
+    if (op == "now") return {{"format", text("format")}, {"zone", text("zone")}};
+    return {};
+}
+
+void helperSettings(const QString &op, const QJsonObject &p, QJsonObject &result) {
+    const auto set = [&](const char *key, const QJsonValue &value) {
+        result[key] = value.isDouble() ? QString::number(value.toInt()) : value.isBool() ? (value.toBool() ? "yes" : "no")
+                                                                                       : value.toString();
+    };
+    if (op == "summarize") {
+        result["measures"] = measuresText(p["measures"].toArray());
+        result["group_by"] = p["group_by"].toString();
+    } else if (op == "calculate") {
+        result["setting"] = p["expression"];
+    } else {
+        for (auto it = p.begin(); it != p.end(); ++it) set(it.key().toUtf8().constData(), it.value());
+        if (p.contains("separator")) result["separator"] = escape(p["separator"].toString());
+    }
+}
+
 QJsonObject apiNode(const QJsonObject &node) {
     const auto kind = node["kind"].toString();
     const auto op = BlueprintPreview::operationId(node);
@@ -135,10 +219,29 @@ QJsonObject apiNode(const QJsonObject &node) {
         } else {
             body["binding"] = QJsonObject{{"source", "local"}, {"dataset_id", node["dataset"]}};
         }
+    } else if (op == "pick" || op == "summarize" || op == "pluck" || op == "split" || op == "join" || op == "extract"
+               || op == "calculate" || op == "now" || op == "merge-objects") {
+        body["parameters"] = helperParameters(op, node);
+    } else if (op == "field" && node.contains("path")) {
+        QJsonObject parameters{{"path", node["path"].toString()}};
+        const auto fallback = node["default"].toString();
+        if (!fallback.isEmpty()) {
+            const auto parsed = BlueprintPreview::parseJsonValue(fallback);
+            parameters["default"] = parsed.isUndefined() ? QJsonValue(fallback) : parsed;
+        }
+        body["parameters"] = parameters;
     } else if (op == "field") {
         body["parameters"] = QJsonObject{{"field", node["setting"].toString()}};
     } else if (op == "constant") {
         body["parameters"] = QJsonObject{{"value", BlueprintPreview::parseJsonValue(node["setting"].toString())}};
+    } else if (op == "filter" && node.contains("match")) {
+        QJsonArray conditions;
+        for (const auto &line : node["setting"].toString().split('\n', Qt::SkipEmptyParts)) {
+            if (line.trimmed().isEmpty()) continue;
+            const auto rule = BlueprintPreview::parseRule(line.trimmed());
+            conditions.append(QJsonObject{{"path", rule["field"]}, {"operator", rule["operator"]}, {"value", rule["value"]}});
+        }
+        body["parameters"] = QJsonObject{{"conditions", conditions}, {"match", node["match"].toString("all")}};
     } else if (op == "filter") {
         body["parameters"] = BlueprintPreview::parseRule(node["setting"].toString());
     } else if (op == "sort") {
@@ -207,9 +310,35 @@ QJsonObject editorNode(const QJsonObject &node, const QJsonObject &layout, int i
     } else if (binding["source"] == "inline") {
         result["setting"] = BlueprintPreview::jsonText(binding["rows"]);
     }
-    if (node["operation"] == "field") result["setting"] = node["parameters"].toObject()["field"];
+    const auto parameters = node["parameters"].toObject();
+    const auto op = node["operation"].toString();
+    if (op == "field" && parameters.contains("path")) {
+        result["path"] = parameters["path"];
+        result["default"] = parameters.contains("default")
+            ? (parameters["default"].isString() ? parameters["default"].toString() : BlueprintPreview::jsonText(parameters["default"]))
+            : QString();
+    } else if (op == "field") {
+        // A graph saved before paths: its field name is a one-part path.
+        result["setting"] = parameters["field"];
+        result["path"] = parameters["field"];
+    }
+    if (op == "pick" || op == "summarize" || op == "pluck" || op == "split" || op == "join" || op == "extract"
+        || op == "calculate" || op == "now")
+        helperSettings(op, parameters, result);
     if (node["operation"] == "template") result["setting"] = node["parameters"].toObject()["template"];
-    if (node["operation"] == "filter") result["setting"] = BlueprintPreview::ruleText(node["parameters"].toObject());
+    if (op == "filter" && parameters.contains("conditions")) {
+        QStringList lines;
+        for (const auto &value : parameters["conditions"].toArray()) {
+            const auto condition = value.toObject();
+            lines << BlueprintPreview::ruleText({{"field", condition["path"]}, {"operator", condition["operator"]},
+                                                 {"value", condition["value"]}});
+        }
+        result["setting"] = lines.join('\n');
+        result["match"] = parameters["match"].toString("all");
+    } else if (op == "filter") {
+        result["setting"] = BlueprintPreview::ruleText(parameters);
+        result["match"] = "all";
+    }
     if (node["operation"] == "sort") {
         const auto sort = node["parameters"].toObject();
         result["setting"] = sort["field"].toString() + (sort["descending"].toBool() ? " desc" : "");

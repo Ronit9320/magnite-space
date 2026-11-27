@@ -24,7 +24,7 @@
     "ports": {"in.value": "Text that contains JSON.", "out.value": "The parsed value."}
   },
   "field": {
-    "about": "Returns one named field from an object.",
+    "about": "Reads a value from an object or a list by path, such as customer.address.city or items[0].price. A missing value fails the step unless you give a default.",
     "example": {"inputLabel": "Object", "input": "{\"name\": \"Ada\", \"age\": 36}", "outputLabel": "Field name: name", "output": "Ada"},
     "tips": ["Set the field name in the inspector.", "Choose the output type that matches the field's value."],
     "ports": {"in.value": "The object to read from.", "out.value": "The field's value."}
@@ -166,5 +166,59 @@
     "example": {"inputLabel": "A (skipped), B", "input": "\"Auto-reply allowed\"", "outputLabel": "Value", "output": "\"Auto-reply allowed\""},
     "tips": ["Use it after a Branch, or after a step's failure path.", "If no path reached it, Merge is skipped too."],
     "ports": {"out.value": "The value from the path that ran."}
+  },
+  "pick": {
+    "about": "Takes one item from a list: the first, the last, or the one at an index (negative counts from the end).",
+    "example": {"inputLabel": "List", "input": "[\"a\", \"b\", \"c\"] · last", "outputLabel": "Item", "output": "\"c\""},
+    "tips": ["An empty list or an index past the end fails the step."],
+    "ports": {"in.value": "The list.", "out.value": "The item."}
+  },
+  "summarize": {
+    "about": "Counts rows and totals, averages or finds the smallest and largest value of a field, for all rows or per group.",
+    "example": {"inputLabel": "Measures", "input": "count; sum amount as total", "outputLabel": "Summary", "output": "{\"count\": 3, \"total\": 22}"},
+    "tips": ["Group by a field to get one row per group.", "Sums and averages need numbers; text fails at the row."],
+    "ports": {"in.rows": "Rows of objects.", "out.value": "One object, or one per group."}
+  },
+  "pluck": {
+    "about": "Takes one field from every row and returns the values as a list.",
+    "example": {"inputLabel": "Path", "input": "title", "outputLabel": "Values", "output": "[\"A\", \"B\"]"},
+    "tips": ["Choose Skip them to leave out rows without the field."],
+    "ports": {"in.rows": "Rows of objects.", "out.values": "The values, in row order."}
+  },
+  "split": {
+    "about": "Cuts text into a list: by lines, paragraphs, sentences, chunks of a size, or a separator. Empty pieces are left out.",
+    "example": {"inputLabel": "Split by", "input": "Chunks of 2000", "outputLabel": "Pieces", "output": "[\"First part…\", \"Second part…\"]"},
+    "tips": ["Chunks break between words and can overlap.", "At most 10,000 pieces."],
+    "ports": {"in.value": "The text.", "out.pieces": "The pieces, in order."}
+  },
+  "join": {
+    "about": "Turns a list into one text. Each item can be written with a template such as - {title} ({year}).",
+    "example": {"inputLabel": "Items", "input": "[{\"title\": \"A\"}, {\"title\": \"B\"}]", "outputLabel": "Text", "output": "\"- A\\n- B\""},
+    "tips": ["Write \\n in the separator for a new line.", "Use {item} for items that are not objects."],
+    "ports": {"in.items": "The list.", "out.value": "The joined text."}
+  },
+  "extract": {
+    "about": "Finds text with a regular expression: the first match, every match, or named groups as an object.",
+    "example": {"inputLabel": "Pattern", "input": "ORD-\\d+", "outputLabel": "Match", "output": "\"ORD-42\""},
+    "tips": ["All matches returns the first group when the pattern has one.", "A pattern that runs longer than one second stops with an error."],
+    "ports": {"in.value": "The text to search.", "out.value": "The match, the list of matches, or the groups."}
+  },
+  "calculate": {
+    "about": "Works out a number or true/false from named inputs, such as round(price * qty, 2) or refund > 100 or priority >= 4.",
+    "example": {"inputLabel": "Expression", "input": "price * qty", "outputLabel": "Result", "output": "42"},
+    "tips": ["Use + - * / // % **, comparisons, and, or, not, and min max abs round floor ceil.", "Each name must be an input of the step."],
+    "ports": {"out.value": "The result."}
+  },
+  "merge-objects": {
+    "about": "Combines 2 to 8 records into one. When a field repeats, the later input wins.",
+    "example": {"inputLabel": "A, B", "input": "{\"x\": 1}, {\"y\": 2}", "outputLabel": "Record", "output": "{\"x\": 1, \"y\": 2}"},
+    "tips": ["Add inputs a to h."],
+    "ports": {"out.value": "The combined record."}
+  },
+  "now": {
+    "about": "The date and time the run started, the same for every step and every For each item.",
+    "example": {"inputLabel": "Format", "input": "YYYY-MM-DD", "outputLabel": "Date", "output": "\"2026-11-27\""},
+    "tips": ["Use it to name reports, such as triage-{date}.csv."],
+    "ports": {"out.value": "The formatted date."}
   }
 }

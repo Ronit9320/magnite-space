@@ -1366,7 +1366,7 @@ int runLiveBlueprintChecks(const QString &captures) {
             outs.append(port("failed", "object", object));
             strict["out"] = outs;
             auto why = with(session.makeNode("field", "why", 300, 150), {port("value", "object", object)}, {port("value", "object", object)});
-            why["setting"] = "error";
+            why["path"] = "error";
             const auto rescue = publish(QJsonObject{{"id", BlueprintPreview::id()}, {"name", "Failure path check"}, {"revision", 0},
                 {"dirty", true}, {"nodes", QJsonArray{with(session.makeNode("input", "note", 0, 0), {}, {port("value", "text", text)}),
                     strict, why,
@@ -1379,6 +1379,97 @@ int runLiveBlueprintChecks(const QString &captures) {
                       && !rescueRun["result"].toObject().contains("ok") && visibleText(panel, "Took the failure path"),
                   "a failing step takes its failure path instead of stopping the run, and the trace says so");
             capture(panel, "live-failure-path-dark");
+
+            // Phase 3, example B without a model: read every paper, take its title from the first chunk, then
+            // sort, save a CSV and list the titles.
+            QDir().mkpath(workspace.filePath("papers"));
+            for (const auto &[name, body] : {std::pair{"a.md", "# Zebra study\n\nMethods."}, std::pair{"b.md", "# Ant paper\n\nResults."}}) {
+                QFile file(workspace.filePath(QString("papers/") + name));
+                if (file.open(QIODevice::WriteOnly)) file.write(body);
+            }
+            auto getText = with(session.makeNode("field", "text", 150, 0), {port("value", "object", object)}, {port("value", "text", text)});
+            getText["path"] = "text";
+            auto getName = with(session.makeNode("field", "name", 150, 150), {port("value", "object", object)}, {port("value", "text", text)});
+            getName["path"] = "name";
+            auto chunker = with(session.makeNode("split", "chunks", 300, 0), {port("value", "text", text)}, {port("pieces", "array", array)});
+            chunker["mode"] = "chunks";
+            chunker["size"] = "2000";
+            auto first = with(session.makeNode("pick", "first", 450, 0), {port("value", "array", array)}, {port("value", "text", text)});
+            first["position"] = "first";
+            auto title = with(session.makeNode("extract", "title", 600, 0), {port("value", "text", text)}, {port("value", "object", object)});
+            title["pattern"] = "(?m)^# (?P<title>.+)$";
+            title["mode"] = "groups";
+            const auto file = with(session.makeNode("build-object", "file", 300, 150), {port("file", "text", text)}, {port("value", "object", object)});
+            const auto row = with(session.makeNode("merge-objects", "row", 750, 0), {port("a", "object", object), port("b", "object", object)},
+                                  {port("value", "object", object)});
+            const auto paper = publish(QJsonObject{{"id", BlueprintPreview::id()}, {"name", "Read one paper"}, {"revision", 0},
+                {"dirty", true}, {"nodes", QJsonArray{with(session.makeNode("input", "paper", 0, 0), {}, {port("value", "object", object)}),
+                    getText, getName, chunker, first, title, file, row,
+                    with(session.makeNode("output", "record", 900, 0), {port("value", "object", object)}, {port("value", "object", object)})}},
+                {"edges", QJsonArray{edge("paper", "value", "text", "value"), edge("paper", "value", "name", "value"),
+                    edge("text", "value", "chunks", "value"), edge("chunks", "pieces", "first", "value"),
+                    edge("first", "value", "title", "value"), edge("name", "value", "file", "file"),
+                    edge("title", "value", "row", "a"), edge("file", "value", "row", "b"), edge("row", "value", "record", "value")}}});
+            if (check(!paper.isEmpty(), "the Read one paper child publishes")) {
+                const auto [paperIn, paperOut] = BlueprintPreview::childPorts(paper, "for-each", "paper");
+                auto eachPaper = with(session.makeNode("for-each", "each", 300, 0), paperIn, paperOut);
+                eachPaper["blueprint"] = paper["id"];
+                eachPaper["revision"] = paper["revision"];
+                eachPaper["itemInput"] = "paper";
+                auto readPapers = session.makeNode("read-files", "read", 150, 0);
+                readPapers["pattern"] = "*.md";
+                auto sorted = session.makeNode("sort", "sorted", 450, 0);
+                sorted["setting"] = "title";
+                auto csvName = session.makeNode("constant", "csv", 450, 150);
+                csvName["setting"] = "\"papers.csv\"";
+                auto saveCsv = with(session.makeNode("write-file", "save", 600, 0), {port("value", "array", array), port("path", "text", text)},
+                                    {port("receipt", "receipt", object)});
+                saveCsv["format"] = "csv";
+                auto titles = with(session.makeNode("pluck", "titles", 450, 300), {port("rows", "array", array)}, {port("values", "array", array)});
+                titles["path"] = "title";
+                auto listed = with(session.makeNode("join", "listed", 600, 300), {port("items", "array", array)}, {port("value", "text", text)});
+                listed["separator"] = ", ";
+                const auto table = publish(QJsonObject{{"id", BlueprintPreview::id()}, {"name", "Literature table"}, {"revision", 0},
+                    {"dirty", true}, {"nodes", QJsonArray{with(session.makeNode("input", "folder", 0, 0), {}, {port("value", "text", text)}),
+                        readPapers, eachPaper, sorted, csvName, saveCsv, titles, listed,
+                        with(session.makeNode("output", "saved", 750, 0), {port("value", "receipt", object)}, {port("value", "receipt", object)}),
+                        with(session.makeNode("output", "list", 750, 300), {port("value", "text", text)}, {port("value", "text", text)})}},
+                    {"edges", QJsonArray{edge("folder", "value", "read", "folder"), edge("read", "files", "each", "items"),
+                        edge("each", "results", "sorted", "rows"), edge("sorted", "rows", "save", "value"),
+                        edge("csv", "value", "save", "path"), edge("save", "receipt", "saved", "value"),
+                        edge("each", "results", "titles", "rows"), edge("titles", "values", "listed", "items"),
+                        edge("listed", "value", "list", "value")}}});
+                QString tableRun;
+                if (!table.isEmpty())
+                    session.runLive(table, QJsonObject{{"folder", "papers"}}, {}, false,
+                                    [&](const auto &run, const auto &) { tableRun = run["id"].toString(); });
+                const auto approveTable = [&](const QString &type) {
+                    QJsonObject waiting;
+                    const bool found = until([&] {
+                        if (sinceLoad.elapsed() > 400) {
+                            sinceLoad.restart();
+                            session.loadRun(tableRun);
+                        }
+                        for (const auto &value : session.run(tableRun)["decisions"].toArray())
+                            if (value.toObject()["status"] == "waiting" && value.toObject()["type"] == type)
+                                waiting = value.toObject();
+                        return !waiting.isEmpty();
+                    }, 15000);
+                    if (found) session.decide(tableRun, true, waiting);
+                    return found;
+                };
+                const bool tableDone = until([&] { return !tableRun.isEmpty(); }) && approveTable("Read files")
+                                       && approveTable("Write a file") && settled(tableRun);
+                QFile csv(workspace.filePath("papers.csv"));
+                const auto csvText = tableDone && csv.open(QIODevice::ReadOnly) ? QString::fromUtf8(csv.readAll()) : QString();
+                const auto list = session.run(tableRun)["result"].toObject()["list"].toString();
+                if (csvText.isEmpty())
+                    std::fprintf(stderr, "[blueprints-live] table run: %s\n",
+                                 QJsonDocument(session.run(tableRun)).toJson(QJsonDocument::Compact).left(2500).constData());
+                check(csvText.indexOf("Ant paper") >= 0 && csvText.indexOf("Ant paper") < csvText.indexOf("Zebra study")
+                          && list.contains("Zebra study") && list.contains("Ant paper"),
+                      "example B: For each reads every paper's title, Sort orders them, the CSV is written and Join lists them");
+            }
         }
     }
 

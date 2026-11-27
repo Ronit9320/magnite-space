@@ -4,6 +4,7 @@
 #include "widgets/button.h"
 #include "widgets/combobox.h"
 #include "widgets/surface.h"
+#include "widgets/toggleswitch.h"
 
 #include <QEvent>
 #include <QGridLayout>
@@ -142,6 +143,7 @@ void BlueprintNodeFields::loadOptions() {
     m_text = nullptr;
     m_choice = nullptr;
     m_settings.clear();
+    m_wires.clear();
     m_childPick = nullptr;
     m_itemPick = nullptr;
     m_childGraph = {};
@@ -273,6 +275,24 @@ void BlueprintNodeFields::loadOptions() {
         field->setAccessibleName(title);
         Surface::field(body, title, field);
         m_settings.append({key, field});
+        const auto wireType = setting["wireable"].toString();
+        if (!wireType.isEmpty() && m_preview.live()) {
+            // The value can come from an earlier step instead: the node gets an input pin named after it.
+            auto *wire = new ToggleSwitch("Take from a wire");
+            wire->setObjectName(key + " wire");
+            wire->setAccessibleName(title + ": take from a wire");
+            const auto originalIn = m_original["in"].toArray();
+            const bool wiredNow = sameOperation && std::any_of(originalIn.cbegin(), originalIn.cend(),
+                [&](const QJsonValue &port) { return port.toObject()["id"] == key; });
+            wire->setChecked(wiredNow);
+            field->setEnabled(!wiredNow);
+            body->addWidget(wire);
+            connect(wire, &QCheckBox::toggled, this, [this, field](bool on) {
+                field->setEnabled(!on);
+                emit edited();
+            });
+            m_wires.append({key, {title, wireType, wire}});
+        }
     }
 
     // On failure: every step that can fail, except Input, Output, Branch and Merge.
@@ -339,6 +359,10 @@ void BlueprintNodeFields::loadOptions() {
         for (const auto &value : ports) {
             const auto definition = value.toObject();
             if (definition["id"] == "failed") continue;  // The failure pin follows "If this step fails".
+            const auto settings = spec["settings"].toArray();
+            if (std::any_of(settings.cbegin(), settings.cend(), [&](const QJsonValue &s) {
+                    return !s.toObject()["wireable"].toString().isEmpty() && s.toObject()["key"] == definition["id"]; }))
+                continue;  // A wired setting's pin follows its "Take from a wire" switch.
             auto port = sameOperation ? findPort(m_original[side].toArray(), definition["id"].toString()) : QJsonObject{};
             if (port.isEmpty()) port = definition;
             if (port["type"] == "adapter-ref") {
@@ -591,6 +615,21 @@ QJsonObject BlueprintNodeFields::build(QString *error, QWidget **focus) const {
             outputs.append(QJsonObject{{"id", "failed"}, {"name", "Failed"}, {"type", "object"},
                                        {"schema", QJsonObject{{"type", "object"}}}});
         node["out"] = outputs;
+    }
+    if (!m_wires.isEmpty()) {
+        // A wired setting is an input pin named after it; unwired, the pin goes away.
+        QJsonArray inputs;
+        QSet<QString> wiredKeys;
+        for (const auto &[key, wire] : m_wires) wiredKeys.insert(key);
+        for (const auto &port : node["in"].toArray())
+            if (!wiredKeys.contains(port.toObject()["id"].toString())) inputs.append(port);
+        for (const auto &[key, wire] : m_wires) {
+            if (!wire.toggle->isChecked()) continue;
+            const auto type = wire.type == "integer" ? QString("integer") : QString("text");
+            inputs.append(QJsonObject{{"id", key}, {"name", wire.title}, {"type", type},
+                                      {"schema", QJsonObject{{"type", type == "integer" ? "integer" : "string"}}}});
+        }
+        node["in"] = inputs;
     }
     if (m_preview.operation(code)["sameType"].toBool() && node["in"].toArray().size() == 1 && node["out"].toArray().size() == 1) {
         // The output takes the input's type, whatever order the type pickers reported in.

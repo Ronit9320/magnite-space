@@ -33,6 +33,7 @@
 #include <QRegularExpression>
 #include <QTabWidget>
 #include <QLineEdit>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QPlainTextEdit>
 #include <QVBoxLayout>
@@ -1519,7 +1520,8 @@ void checkDetails(BlueprintPreview &preview) {
     // The live catalog on dev adds these; the fixture preview cannot build it without a backend.
     for (const auto &id : {"generate", "reason", "constant", "build-object", "template", "compare", "choose",
                            "validate", "filter", "sort", "search", "read-files", "write-file", "run-blueprint",
-                           "for-each", "branch", "merge"})
+                           "for-each", "branch", "merge", "pick", "summarize", "pluck", "split", "join",
+                           "extract", "calculate", "merge-objects", "now"})
         if (docs[id].toObject()["about"].toString().isEmpty()) missing << id;
     check(missing.isEmpty(), "every library operation has an explanation");
     if (!missing.isEmpty()) fprintf(stderr, "[blueprint-editor] missing docs: %s\n", qPrintable(missing.join(", ")));
@@ -2029,6 +2031,37 @@ void checkFlowNodes() {
     }
 }
 
+// Data helpers and wired settings: the Transform group's new operations replace Get first item and
+// Count items, and a wireable setting's switch adds and removes its input pin.
+void checkDataHelpers() {
+    BackendClient offline;
+    BlueprintPreview live(offline, nullptr);
+    QStringList transform;
+    for (const auto &[group, entries] : BlueprintLibraryDock::groups(live, {}, {}))
+        for (const auto &entry : entries)
+            if (group == "transform") transform << entry.operation;
+    const QStringList added{"pick", "summarize", "pluck", "split", "join", "extract", "calculate", "merge-objects", "now"};
+    check(std::all_of(added.cbegin(), added.cend(), [&](const QString &op) { return transform.contains(op); })
+              && !transform.contains("first") && !transform.contains("count"),
+          "the Transform group lists the data helpers and no longer Get first item or Count items");
+    const auto field = live.makeNode("field", "get", 0, 0);
+    check(field["path"] == "name" && live.operation("field")["label"] == "Get field", "Get field reads a path");
+
+    BlueprintNodeFields fields(live, "files", live.makeNode("read-files", "read", 0, 0));
+    auto *wire = fields.findChild<QCheckBox *>("pattern wire");
+    check(wire && !wire->isChecked(), "Read files' Pattern offers Take from a wire");
+    if (wire) {
+        const auto hasPin = [&] {
+            const auto in = fields.node()["in"].toArray();
+            return std::any_of(in.cbegin(), in.cend(), [](const auto &port) { return port.toObject()["id"] == "pattern"; });
+        };
+        wire->setChecked(true);
+        const bool added = hasPin() && fields.portsChanged();
+        wire->setChecked(false);
+        check(added && !hasPin(), "Take from a wire adds a Pattern pin, and turning it off removes it");
+    }
+}
+
 // Model, Reasoning and LoRA settings at both interface sizes, in fixture and live mode (the live
 // fields only appear with a backend, so a client that never connects stands in for one).
 void checkModelInspectorFit(BlueprintPreview &fixture, const QString &captures) {
@@ -2037,7 +2070,7 @@ void checkModelInspectorFit(BlueprintPreview &fixture, const QString &captures) 
     const int storedSize = QSettings().value("appearance/interfaceSize", 1).toInt();
     for (auto *preview : {&fixture, &live}) {
         for (const QString operation : {"generate", "reason", "lora", "build-object", "read-files", "write-file",
-                                        "run-blueprint", "for-each"}) {
+                                        "run-blueprint", "for-each", "summarize", "split", "extract", "now"}) {
             auto node = preview->makeNode(operation, "m", 0, 0);
             const QJsonObject graph{{"id", "fit"}, {"nodes", QJsonArray{node}}, {"edges", QJsonArray{}}};
             for (const int size : {1, 2}) {
@@ -2092,6 +2125,7 @@ int runBlueprintEditorChecks(const QString &captures) {
     checkFilesNodes(captures);
     checkWorkflowNodes();
     checkFlowNodes();
+    checkDataHelpers();
     checkQuickAdd(preview);
     checkCanvasRun(preview);
     checkDetails(preview);
