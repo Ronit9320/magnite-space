@@ -8,6 +8,7 @@ from threading import Event
 from time import monotonic
 from typing import Callable
 
+from backend.blueprints import data as helpers
 from backend.blueprints.files import format_content
 from backend.blueprints.graph import (
     MERGE_INPUTS, Graph, graph_for, render_template, validate_ports, validate_value,
@@ -149,6 +150,8 @@ def _execute(node, inputs, ctx: ExecutionContext, feedback=()):
         except (RuntimeError, ValueError) as exc:
             raise Problems([Issue(code="knowledge_unavailable", node_id=node.id, message=str(exc))]) from exc
         return {"results": results, "context": context}
+    if node.kind == "transform" and node.operation in helpers.OPERATIONS:
+        return helpers.run(node, inputs, ctx)
     if node.kind == "transform":
         if node.operation == "constant":
             return {"value": node.parameters["value"]}

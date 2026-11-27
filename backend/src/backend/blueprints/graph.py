@@ -7,6 +7,8 @@ import re
 
 from pydantic import ValidationError
 
+from backend.blueprints import data as helpers
+
 from backend.blueprints.schemas import (
     AdapterNode, AgentNode, Blueprint, BlueprintNode, DatasetNode, FilesNode, GenerationNode, InlineRows, Issue,
     FlowNode, KnowledgeNode, WorkflowNode,
@@ -160,6 +162,8 @@ def _node_contract(node, issues):
         issues.append(Issue(code="retired_node", node_id=node.id,
                             message="The Pi Agent node was removed. Replace it with a Model node that has "
                                     "Plain text responses and put its instructions in the system prompt."))
+    elif isinstance(node, TransformNode) and node.operation in helpers.OPERATIONS:
+        issues.extend(helpers.check(node, _signature))
     elif isinstance(node, TransformNode):
         if node.operation == "constant":
             _signature(issues, node, {}, {"value": None})

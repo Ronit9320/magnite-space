@@ -120,7 +120,9 @@ class TransformNode(Node):
     kind: Literal["transform"]
     operation: Literal["pass", "parse-json", "field", "first", "count", "format",
                        "order-clause", "order-price", "constant", "build-object",
-                       "template", "compare", "choose", "validate", "filter", "sort"]
+                       "template", "compare", "choose", "validate", "filter", "sort",
+                       "pick", "summarize", "pluck", "split", "join", "extract", "calculate", "merge-objects",
+                       "now"]
     parameters: dict[Text, Value] = Field(default_factory=dict)
 
 
