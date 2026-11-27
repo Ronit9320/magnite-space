@@ -66,13 +66,21 @@ def blueprint_setup() -> None:
     _runner.scheduler.start()
     TrainingHooks.dataset = lambda dataset_id: _get_datasets().get(dataset_id)
     TrainingHooks.start = _queue_training
+    TrainingHooks.model = _training_checkpoint
 
 
-def _queue_training(action):
+def _training_checkpoint(model_id: str) -> str:
+    model = blueprint_runner().resolver.model(model_id)
+    if model.format == "gguf":
+        raise ValueError("GGUF files cannot be trained; choose a Transformers checkpoint")
+    return model.path
+
+
+def _queue_training(action, checkpoint: str):
     """A Train adapter step's approved request, queued like a Training panel job."""
     record = _get_datasets().get(action.dataset_id)
     name = action.name.strip() or f"{record.name if record else 'Blueprint'} adapter"
-    config = TrainingConfig(name=name, base_model=action.base_model, dataset_id=action.dataset_id,
+    config = TrainingConfig(name=name, base_model=checkpoint, dataset_id=action.dataset_id,
                             epochs=action.epochs, rank=action.rank, alpha=2 * action.rank,
                             learning_rate=action.learning_rate)
     return _get_manager().start(config)
@@ -385,8 +393,12 @@ def update_blueprint(blueprint_id: NodeId, body: Blueprint,
 
 @router.delete("/{blueprint_id}", status_code=204)
 def delete_blueprint(blueprint_id: NodeId, expected_revision: Annotated[int, Query(ge=1, le=SQLITE_MAX_INTEGER)]):
+    runner = blueprint_runner()
     try:
-        if not blueprint_runner().store.delete(blueprint_id, expected_revision):
+        # Its trigger goes too; the lock keeps a trigger check from writing it back.
+        with runner.scheduler.lock:
+            deleted = runner.store.delete(blueprint_id, expected_revision)
+        if not deleted:
             raise HTTPException(404, detail="Blueprint not found")
     except RevisionConflict as exc:
         raise HTTPException(409, detail=str(exc)) from exc
@@ -416,21 +428,25 @@ def put_trigger(blueprint_id: NodeId, body: TriggerSettings, request: Request):
     require_tool_auth(request)
     runner = blueprint_runner()
     revision = _revision(blueprint_id, None)
-    previous = runner.store.trigger(blueprint_id)
-    try:
-        trigger = resolve_trigger(blueprint_id, body, graph_for(revision.blueprint),
-                                  Path(app_home()).absolute() / "tool-workspace",
-                                  Trigger.model_validate_json(previous) if previous else None)
-    except Problems as exc:
-        raise _invalid(exc) from exc
-    runner.store.put_trigger(blueprint_id, trigger.model_dump_json())
+    with runner.scheduler.lock:
+        previous = runner.store.trigger(blueprint_id)
+        try:
+            trigger = resolve_trigger(blueprint_id, body, graph_for(revision.blueprint),
+                                      Path(app_home()).absolute() / "tool-workspace",
+                                      Trigger.model_validate_json(previous) if previous else None)
+        except Problems as exc:
+            raise _invalid(exc) from exc
+        runner.store.put_trigger(blueprint_id, trigger.model_dump_json())
     return _trigger_view(trigger)
 
 
 @router.delete("/{blueprint_id}/trigger", status_code=204)
 def delete_trigger(blueprint_id: NodeId, request: Request):
     require_tool_auth(request)
-    if not blueprint_runner().store.delete_trigger(blueprint_id):
+    runner = blueprint_runner()
+    with runner.scheduler.lock:
+        removed = runner.store.delete_trigger(blueprint_id)
+    if not removed:
         raise HTTPException(404, detail="This blueprint has no trigger")
     return Response(status_code=204)
 

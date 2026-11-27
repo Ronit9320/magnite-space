@@ -22,7 +22,7 @@ def echo_graph():
                      edges=[edge("note", "result")], name="Echo")
 
 
-def inbox_graph():
+def inbox_graph(overwrite=False):
     return blueprint(
         node("folder", "input", "input", outputs={"value": S}, input_type="folder"),
         node("only", "input", "input", outputs={"value": NAMES}),
@@ -30,7 +30,7 @@ def inbox_graph():
              pattern="*.txt"),
         node("path", "transform", "constant", outputs={"value": S}, parameters={"value": "out/report.json"}),
         node("write", "files", "write-file", inputs={"value": A, "path": S}, outputs={"receipt": {"type": "object"}},
-             format="json", overwrite=True),
+             format="json", overwrite=overwrite, keep_both=not overwrite),
         node("result", "output", "output", inputs={"value": {"type": "object"}}, outputs={"value": {"type": "object"}}),
         edges=[edge("folder", "read", in_port="folder"), edge("only", "read", in_port="names"),
                edge("read", "write", out_port="files"), edge("path", "write", in_port="path"),
@@ -105,6 +105,26 @@ class ScheduleTests(TriggerTestCase):
         self.assertEqual(self.tick(datetime.now(timezone.utc) + timedelta(days=1)), [])
 
 
+class DaylightSavingTests(unittest.TestCase):
+    def test_a_daily_time_runs_once_across_the_autumn_change(self):
+        import os
+        from unittest.mock import patch
+        from backend.blueprints.triggers import Schedule, TriggerSettings, due
+
+        with patch.dict(os.environ, {"TZ": "Europe/Berlin"}):
+            time.tzset()
+            try:
+                settings = TriggerSettings(kind="schedule", schedule=Schedule(daily_at="09:00"))
+                last = datetime(2026, 10, 24, 7, 0, tzinfo=timezone.utc)  # 09:00 CEST
+                trigger = Trigger(blueprint_id="b", settings=settings, created_at=last, working_directory="/",
+                                  last_run_at=last)
+                early = datetime(2026, 10, 25, 1, 30, tzinfo=timezone.utc)  # 02:30 CET, after the change
+                self.assertFalse(due(trigger, early))
+                self.assertTrue(due(trigger, datetime(2026, 10, 25, 8, 0, 30, tzinfo=timezone.utc)))  # 09:00 CET
+            finally:
+                time.tzset()
+
+
 class FolderTriggerTests(TriggerTestCase):
     def setUp(self):
         super().setUp()
@@ -156,6 +176,43 @@ class FolderTriggerTests(TriggerTestCase):
         expires = datetime.fromisoformat(pending[0]["expires_at"])
         self.assertGreater(expires - datetime.fromisoformat(pending[0]["created_at"]), timedelta(hours=11))
         self.client.post(path + "/cancel")
+
+    def test_replacing_a_file_always_asks(self):
+        saved = self.save(inbox_graph(overwrite=True))
+        (self.work / "out" / "report.json").write_text("old")
+        self.put(saved, self.settings(allow_read=True, allow_write_in="out"))
+        now = datetime.now(timezone.utc)
+        (self.work / "inbox" / "new.txt").write_text("hello")
+        self.tick(now)
+        started = self.tick(now + timedelta(seconds=6))
+        path = f"/blueprints/runs/{started[0]}"
+        deadline = time.monotonic() + 8
+        pending = []
+        while not pending and time.monotonic() < deadline:
+            pending = [a for a in self.client.get(path + "/approvals").json() if a["status"] == "pending"]
+            time.sleep(0.02)
+        self.assertEqual(pending[0]["kind"], "write")  # The graph overwrites report.json: a person decides.
+        self.client.post(path + "/cancel")
+
+    def test_output_folder_inside_the_watched_folder_is_refused(self):
+        saved = self.save(inbox_graph())
+        (self.work / "inbox" / "done").mkdir()
+        response = self.put(saved, self.settings(allow_write_in="inbox/done"))
+        self.assertEqual(response.status_code, 422)
+        self.assertIn("outside the watched folder", response.text)
+
+    def test_a_missing_folder_keeps_what_was_handled(self):
+        saved = self.save(inbox_graph())
+        self.put(saved, self.settings(allow_read=True))
+        inbox = self.work / "inbox"
+        inbox.rename(self.work / "away")
+        self.assertEqual(self.tick(datetime.now(timezone.utc)), [])
+        trigger = self.trigger(saved)
+        self.assertIn("not available", trigger.last_error)
+        self.assertIn("old.txt", trigger.seen)
+        (self.work / "away").rename(inbox)
+        now = datetime.now(timezone.utc)
+        self.assertEqual(self.tick(now) + self.tick(now + timedelta(seconds=10)), [])  # old.txt is not new.
 
     def test_folder_input_must_take_text_and_exist(self):
         saved = self.save(inbox_graph())

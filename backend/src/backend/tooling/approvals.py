@@ -76,13 +76,15 @@ def fingerprint(run_id: str, node_id: str, identifier: str, action: actions.Prep
 
 
 def covered(action: actions.PreparedAction, standing) -> bool:
-    """Whether a standing approval covers this exact action: reading exactly its folder, or writing a file
-    whose folder is exactly its folder. Nothing else is ever pre-approved."""
+    """Whether a standing approval covers this exact action: reading exactly its folder, or writing a new file
+    directly in its folder. Nothing else is ever pre-approved."""
     for grant in standing:
         folder = Path(grant.folder)
         if grant.kind == "read-files" == action.action and Path(action.target) == folder:
             return True
-        if grant.kind == "write" == action.action and Path(action.target).parent == folder:
+        # Only a new file: replacing an existing one always asks a person.
+        if grant.kind == "write" == action.action and Path(action.target).parent == folder \
+                and not action.overwrite and action.replaces is None:
             return True
     return False
 

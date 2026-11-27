@@ -105,7 +105,7 @@ class SaveToDatasetTests(LearningTestCase):
         _get_datasets().acquire(record.id)
         self.addCleanup(_get_datasets().release, record.id)
         run = self.finish(self.start(self.save(save_graph(dataset_id=record.id)), {"rows": [{"text": "x"}]}))
-        self.assertIn("in use", run["error"]["message"])
+        self.assertIn("being read", run["error"]["message"])
 
 
 class TrainAdapterTests(LearningTestCase):
@@ -114,8 +114,8 @@ class TrainAdapterTests(LearningTestCase):
         record = _get_datasets().ingest_content("Triage examples", '{"text": "a"}\n{"text": "b"}\n', fmt="jsonl")
         queued = []
 
-        def start(action):
-            queued.append(action)
+        def start(action, checkpoint):
+            queued.append((action, checkpoint))
             return SimpleNamespace(id="job-1", name="Triage adapter")
 
         with patch.object(TrainingHooks, "start", staticmethod(start)):
@@ -127,7 +127,10 @@ class TrainAdapterTests(LearningTestCase):
         self.assertEqual(card["action"]["base_model"], MODEL_ID)
         self.assertEqual(run["status"], "passed", run.get("error"))
         self.assertEqual(run["results"]["result"]["job_id"], "job-1")
-        self.assertEqual((queued[0].dataset_id, queued[0].rank), (record.id, 4))
+        action, checkpoint = queued[0]
+        self.assertEqual((action.dataset_id, action.rank), (record.id, 4))
+        self.assertEqual(checkpoint, card["action"]["checkpoint"])
+        self.assertTrue(checkpoint.endswith("model-snapshot"))
 
     def test_unknown_dataset_fails_before_approval(self):
         self.register_model()
@@ -155,6 +158,56 @@ class TrainAdapterTests(LearningTestCase):
         self.assertTrue(any(i["code"] == "child_contract" for i in issues), issues)
 
 
+class ReviewFixTests(LearningTestCase):
+    def test_rows_added_after_approval_stop_the_training(self):
+        self.register_model()
+        record = _get_datasets().ingest_content("Grows", '{"text": "a"}\n', fmt="jsonl")
+        with patch.object(TrainingHooks, "start", staticmethod(lambda action, checkpoint: self.fail("queued"))):
+            response = self.start(self.save(train_graph()), {"dataset": record.id})
+            path = f"/blueprints/runs/{response.json()['id']}"
+            deadline = time.monotonic() + 8
+            pending = []
+            while not pending and time.monotonic() < deadline:
+                pending = [a for a in self.client.get(path + "/approvals").json() if a["status"] == "pending"]
+                time.sleep(0.02)
+            _get_datasets().append_rows([{"text": "late"}], dataset_id=record.id)
+            self.client.post(f"{path}/approvals/{pending[0]['id']}/decision", json={
+                "decision": "approve_once", "fingerprint": pending[0]["fingerprint"]})
+            run = self.finish(response)
+        self.assertEqual(run["status"], "failed")
+        self.assertIn("changed after it was approved", run["error"]["message"])
+
+    def test_the_legacy_approval_step_cannot_train(self):
+        graph = blueprint(
+            node("action", "input", "input", outputs={"value": O}),
+            node("ask", "tool", "approval", inputs={"value": O}, outputs={"receipt": O}),
+            node("result", "output", "output", inputs={"value": O}, outputs={"value": O}),
+            edges=[edge("action", "ask"), edge("ask", "result", out_port="receipt")])
+        run = self.finish(self.start(self.save(graph), {"action": {
+            "action": "train", "dataset_id": "x", "model_id": MODEL_ID}}))
+        self.assertEqual((run["status"], run["error"]["code"]), ("failed", "invalid_tool_action"))
+
+    def test_a_requested_name_that_is_missing_fails(self):
+        inbox = self.home / "tool-workspace" / "inbox"
+        inbox.mkdir(parents=True)
+        (inbox / "a.txt").write_text("a")
+        graph = blueprint(
+            node("folder", "input", "input", outputs={"value": S}),
+            node("only", "input", "input", outputs={"value": {"type": "array", "items": S}}),
+            node("read", "files", "read-files", inputs={"folder": S, "names": {"type": "array", "items": S}},
+                 outputs={"files": A}),
+            node("result", "output", "output", inputs={"value": A}, outputs={"value": A}),
+            edges=[edge("folder", "read", in_port="folder"), edge("only", "read", in_port="names"),
+                   edge("read", "result", out_port="files")])
+        run = self.finish(self.start(self.save(graph), {"folder": "inbox", "only": ["gone.txt"]}))
+        self.assertEqual(run["status"], "failed")
+        self.assertIn("gone.txt", run["error"]["message"])
+
+    def test_a_new_dataset_keeps_rows_with_line_separators(self):
+        record, added = _get_datasets().append_rows([{"text": "a\u2028b"}], name="Separators")
+        self.assertEqual((record.rows, added), (1, 1))
+
+
 class InputTypeTests(LearningTestCase):
     def test_file_and_folder_inputs_take_text(self):
         graph = blueprint(node("folder", "input", "input", outputs={"value": O}, input_type="folder"),
@@ -180,7 +233,7 @@ class InputTypeTests(LearningTestCase):
             edges=[edge("folder", "read", in_port="folder"), edge("only", "read", in_port="names"),
                    edge("read", "result", out_port="files")])
         saved = self.save(graph)
-        for names, expected in ((["b.txt", "c.txt", "missing.txt"], ["b.txt", "c.txt"]),
+        for names, expected in ((["b.txt", "c.txt"], ["b.txt", "c.txt"]),
                                 ([], ["a.txt", "b.txt", "c.txt"])):
             with self.subTest(names=names):
                 response = self.start(saved, {"folder": "inbox", "only": names})

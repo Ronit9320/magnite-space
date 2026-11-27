@@ -727,7 +727,7 @@ QString BlueprintPreview::settingError(const QJsonObject &node) const {
     }
     if (code == "append-rows") {
         const auto name = node["dataset_name"].toString().trimmed();
-        if (name.isEmpty()) return "Name the Training dataset to save to.";
+        if (name.isEmpty() && node["dataset_id"].toString().isEmpty()) return "Name the Training dataset to save to.";
         if (name.size() > 200) return "Use at most 200 characters for the dataset name.";
     }
     if (code == "train-lora") {

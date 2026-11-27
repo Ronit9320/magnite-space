@@ -37,6 +37,19 @@ _MAX_ACTIVE = 8
 UNATTENDED_APPROVAL_S = 12 * 3600
 
 
+def _saves_rows(blueprint, store, seen: set) -> bool:
+    """Whether a blueprint, or a child revision it runs, has a Save to dataset step."""
+    for node in blueprint.nodes:
+        if node.kind == "dataset" and node.operation == "append-rows":
+            return True
+        if isinstance(node, WorkflowNode) and (node.blueprint_id, node.revision) not in seen:
+            seen.add((node.blueprint_id, node.revision))
+            saved = store.revision(node.blueprint_id, node.revision)
+            if saved is not None and _saves_rows(saved.blueprint, store, seen):
+                return True
+    return False
+
+
 class RunnerUnavailable(RuntimeError):
     pass
 
@@ -78,11 +91,15 @@ class BlueprintRunner:
         self._lock = RLock()
         self._jobs: dict[str, _Job] = {}
         self._closing = False
-        self._working = False
+        self._working = 0
         self._recover()
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="blueprint")
+        # Triggered runs get their own worker: one that waits hours for a person must not hold up
+        # the runs, tests and evaluations a person starts. They still run one at a time.
+        self._triggered = ThreadPoolExecutor(max_workers=1, thread_name_prefix="blueprint-trigger")
         self.scheduler = Scheduler(self)
         self._evaluations: dict[str, Event] = {}
+        self.store.interrupt_evaluations()
 
     def evaluate(self, revision: Revision, cases) -> EvaluationReport:
         """Queue an evaluation of a revision over labeled cases on the run worker (so it shares the GPU queue
@@ -97,6 +114,10 @@ class BlueprintRunner:
             raise Problems([Issue(code="child_contract", message=(
                 f"'{revision.blueprint.name}' reads or writes files or runs tools, which would ask for approval "
                 "once per case. Evaluate the part without those steps."))])
+        if _saves_rows(revision.blueprint, self.store, set()):
+            raise Problems([Issue(code="child_contract", message=(
+                f"'{revision.blueprint.name}' saves rows to a Training dataset, which an evaluation would do once "
+                "per case. Evaluate the part without Save to dataset."))])
         graph = graph_for(revision.blueprint)
         bindings = self.resolver.resolve(graph)
         children = resolve_children(graph, self.store, self.resolver, path=(revision.id,))
@@ -112,7 +133,7 @@ class BlueprintRunner:
         with self._lock:
             if self._closing:
                 raise RunnerUnavailable("The Blueprint runner is shutting down")
-            self._save_report(report)
+            self._save_report(report, first=True)
             self._evaluations[report.id] = stop
             self._executor.submit(self._evaluate, report, snapshot, list(cases), stop)
         return report
@@ -124,9 +145,9 @@ class BlueprintRunner:
                 stop.set()
             return stop is not None
 
-    def _save_report(self, report) -> None:
+    def _save_report(self, report, *, first: bool = False) -> None:
         self.store.put_evaluation(report.id, report.blueprint_id, report.revision, report.created_at.isoformat(),
-                                  report.model_dump_json())
+                                  report.model_dump_json(), only_existing=not first)
 
     def _evaluate(self, report, snapshot: ChildSnapshot, cases, stop: Event) -> None:
         from backend.blueprints import evaluate as ev
@@ -144,7 +165,7 @@ class BlueprintRunner:
                     break
                 ctx = ExecutionContext(request=RunRequest(mode="local", working_directory=str(default)),
                                        bindings=snapshot.bindings, children=snapshot.children, session=session,
-                                       stop=stop, approve=refuse, datasets=self.resolver.datasets, clock=now())
+                                       stop=stop, approve=refuse, datasets=None, clock=now())
                 try:
                     outputs, _steps = run_subgraph(snapshot, case.inputs, ctx, owner="evaluation")
                     result = ev.score(case, outputs)
@@ -153,9 +174,9 @@ class BlueprintRunner:
                     where = (issue.path or "").removeprefix("child:")
                     result = ev.CaseResult(id=case.id, passed=False,
                                            error=f"{where}: {issue.message}" if where else issue.message, fields=[
-                        ev.FieldResult(path=path, expected=value, passed=False)
+                        ev.FieldResult(path=".".join(parts), expected=value, passed=False)
                         for output_id, expected in case.expected.items()
-                        for path, value in ev.leaves(expected, output_id)])
+                        for parts, value in ev.leaves(expected, (output_id,))])
                 if stop.is_set():
                     report.status = "cancelled"
                     break
@@ -292,12 +313,12 @@ class BlueprintRunner:
                 raise RunnerUnavailable("The Blueprint run queue is full")
             self.store.create_run(run, snapshot, list(job.steps.values()))
             self._jobs[run.id] = job
-            self._executor.submit(self._work, job)
+            (self._triggered if trigger is not None else self._executor).submit(self._work, job)
         return run
 
     def has_active(self) -> bool:
         with self._lock:
-            return self._working or bool(self._jobs)
+            return bool(self._working) or bool(self._jobs) or bool(self._evaluations)
 
     def cancel(self, run_id: str) -> RunSummary | None:
         with self._lock:
@@ -313,11 +334,14 @@ class BlueprintRunner:
             self._closing = True
             for job in self._jobs.values():
                 job.stop.set()
+            for stop in self._evaluations.values():
+                stop.set()
 
     def shutdown(self) -> None:
         self.scheduler.stop()
         self.request_stop()
         self._executor.shutdown(wait=True)
+        self._triggered.shutdown(wait=True)
 
     def _can_continue(self, job: _Job) -> bool:
         if job.run.finished_at is not None:
@@ -346,7 +370,7 @@ class BlueprintRunner:
     def _work(self, job: _Job) -> None:
         session = BlueprintSession() if job.run.mode == "local" else None
         with self._lock:
-            self._working = True
+            self._working += 1
         try:
             self._run_graph(job, session)
         except Exception:
@@ -360,7 +384,7 @@ class BlueprintRunner:
                     session.close()
             finally:
                 with self._lock:
-                    self._working = False
+                    self._working -= 1
 
     def _progress(self, job: _Job, step: Step):
         """Publish a For each step's progress, at most every 250 ms and always for the last item."""

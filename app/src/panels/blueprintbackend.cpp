@@ -221,7 +221,10 @@ QJsonObject apiNode(const QJsonObject &node) {
         body["learning_rate"] = node["learning_rate"].toString("0.0002").trimmed().toDouble();
         body["adapter_name"] = node["adapter_name"].toString().trimmed();
     } else if (kind == "dataset" && op == "append-rows") {
-        body["dataset_name"] = node["dataset_name"].toString().trimmed();
+        // A step saved by id (through the API) keeps its id until a name is typed.
+        const auto name = node["dataset_name"].toString().trimmed();
+        if (name.isEmpty() && !node["dataset_id"].toString().isEmpty()) body["dataset_id"] = node["dataset_id"];
+        else body["dataset_name"] = name;
     } else if (kind == "input" && node["input_type"].toString("json") != "json") {
         body["input_type"] = node["input_type"];
     } else if (kind == "tool" && op == "run-command") {
@@ -402,8 +405,10 @@ QJsonObject editorNode(const QJsonObject &node, const QJsonObject &layout, int i
         result["learning_rate"] = QString::number(node["learning_rate"].toDouble(2e-4));
         result["adapter_name"] = node["adapter_name"].toString();
     }
-    if (node["kind"] == "dataset" && node["operation"] == "append-rows")
-        result["dataset_name"] = node["dataset_name"].toString(node["dataset_id"].toString());
+    if (node["kind"] == "dataset" && node["operation"] == "append-rows") {
+        result["dataset_name"] = node["dataset_name"].toString();
+        if (node["dataset_id"].isString()) result["dataset_id"] = node["dataset_id"];
+    }
     if (node["kind"] == "input") result["input_type"] = node["input_type"].toString("json");
     if (node["kind"] == "tool" && node["operation"] == "run-command") {
         result["command"] = node["command"].toString();

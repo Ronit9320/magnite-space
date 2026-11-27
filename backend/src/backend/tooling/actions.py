@@ -68,8 +68,8 @@ class TrainAction(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
     action: Literal["train"]
     dataset_id: Target
+    # A registered model id; the server resolves the checkpoint it names, so the card shows what is trained.
     model_id: Target
-    base_model: Target
     epochs: Annotated[int, Field(ge=1, le=100)] = 3
     rank: Annotated[int, Field(ge=1, le=512)] = 8
     learning_rate: Annotated[float, Field(gt=0, le=1)] = 2e-4
@@ -79,7 +79,8 @@ class TrainAction(BaseModel):
 class TrainingHooks:
     """Set by the backend at start-up: how to look up a dataset and how to queue a job."""
     dataset = None   # dataset_id -> record with .name and .rows, or None
-    start = None     # TrainAction -> job with .id and .name
+    model = None     # model_id -> checkpoint folder (str); raises ValueError for a missing or GGUF model
+    start = None     # (TrainAction, checkpoint folder) -> job with .id and .name
 
 
 WRITE_LIMIT = 16 * 1024**2
@@ -143,7 +144,8 @@ class PreparedAction:
     def display(self) -> dict:
         if self.action == "train":
             return {"action": "train", "dataset": self.dataset_name, "dataset_id": self.target,
-                    "rows": self.train_rows, "base_model": self.train.model_id, "epochs": self.train.epochs,
+                    "rows": self.train_rows, "base_model": self.train.model_id, "checkpoint": self.content,
+                    "epochs": self.train.epochs,
                     "rank": self.train.rank, "learning_rate": self.train.learning_rate, "name": self.train.name}
         if self.action in ("open", "read"):
             return {"action": self.action, "target": self.target}
@@ -201,6 +203,10 @@ def _prepare_read_files(action: ReadFilesAction, directory: Path) -> PreparedAct
         if len(matches) > MATCH_SCAN_LIMIT:
             raise ValueError(f"More than {MATCH_SCAN_LIMIT} files match '{action.pattern}'; "
                              f"the limit is {action.limit}")
+    if wanted is not None and (missing := sorted(wanted - matches.keys())):
+        # A requested file that is gone or does not match must not pass silently as "nothing to read".
+        shown = ", ".join(missing[:5]) + (f" and {len(missing) - 5} more" if len(missing) > 5 else "")
+        raise ValueError(f"Not in the folder or not matching '{action.pattern}': {shown}")
     if len(matches) > action.limit:
         raise ValueError(f"{len(matches)} files match '{action.pattern}'; the limit is {action.limit}")
     names = tuple(sorted(matches))
@@ -247,15 +253,16 @@ def _prepare_write(action: WriteAction, directory: Path) -> PreparedAction:
 
 
 def _prepare_train(action: TrainAction, directory: Path) -> PreparedAction:
-    if TrainingHooks.dataset is None or TrainingHooks.start is None:
+    if TrainingHooks.dataset is None or TrainingHooks.start is None or TrainingHooks.model is None:
         raise ValueError("Training is unavailable in this build")
+    checkpoint = TrainingHooks.model(action.model_id)
     record = TrainingHooks.dataset(action.dataset_id)
     if record is None:
         raise ValueError(f"Training dataset '{action.dataset_id}' does not exist")
     if record.rows < 1:
         raise ValueError("The training dataset has no rows")
     return PreparedAction("train", action.dataset_id, (), directory, (), train=action, train_rows=record.rows,
-                          dataset_name=record.name)
+                          dataset_name=record.name, content=checkpoint)
 
 
 def prepare(proposal, directory: Path) -> PreparedAction:
@@ -485,7 +492,11 @@ def execute(action: PreparedAction, stop: Event) -> ActionResult:
     if action.action == "read-files":
         return _read_files(action, stop)
     if action.action == "train":
-        job = TrainingHooks.start(action.train)
+        record = TrainingHooks.dataset(action.target)
+        if record is None or record.rows != action.train_rows:
+            # Rows added after approval were never shown to the person.
+            raise ValueError("The training dataset changed after it was approved; run the step again")
+        job = TrainingHooks.start(action.train, action.content)
         return ActionResult("completed", data={"job_id": job.id, "adapter_name": job.name})
     if action.action == "write":
         return _write(action)

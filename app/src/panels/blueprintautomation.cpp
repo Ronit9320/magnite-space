@@ -479,9 +479,13 @@ private:
     }
 
     void poll() {
+        if (m_polling) return;  // The last check has not answered yet.
+        m_polling = true;
         QPointer self(this);
         m_preview.api("GET", "/blueprints/evaluations/" + m_current, {}, [self](const QJsonObject &report, const QString &) {
-            if (!self || report.isEmpty()) return;
+            if (!self) return;
+            self->m_polling = false;
+            if (report.isEmpty()) return;
             self->showReport(report);
             if (report["status"] != "running") {
                 self->m_poll.stop();
@@ -503,6 +507,7 @@ private:
     QLabel *m_report, *m_error;
     Button *m_run;
     QTimer m_poll;
+    bool m_polling = false;
     QJsonArray m_history;
 };
 }  // namespace

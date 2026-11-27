@@ -37,7 +37,8 @@ class CompareTests(unittest.TestCase):
         self.assertTrue(ev.same(" Billing ", "billing"))
         self.assertFalse(ev.same(True, 1))
         self.assertTrue(ev.same(2, 2.0))
-        self.assertEqual(list(ev.leaves({"a": {"b": 1, "c": [1]}}, "out")), [("out.a.b", 1), ("out.a.c", [1])])
+        self.assertEqual(list(ev.leaves({"a": {"b": 1, "c": [1]}}, ("out",))),
+                         [(("out", "a", "b"), 1), (("out", "a", "c"), [1])])
 
 
 class EvaluationTests(WorkflowTestCase):
@@ -78,6 +79,22 @@ class EvaluationTests(WorkflowTestCase):
         self.assertIn("ticket", response.text)
         self.assertIn("nowhere", response.text)
         self.assertEqual(self.client.post(f"/blueprints/{saved['id']}/evaluations", json={}).status_code, 422)
+
+    def test_keys_with_dots_and_save_to_dataset(self):
+        result = ev.score(ev.EvalCase(id="a", inputs={}, expected={"out": {"a.b": 1}}), {"out": {"a.b": 1}})
+        self.assertTrue(result.passed, result)
+        graph = blueprint(
+            node("rows", "input", "input", outputs={"value": {"type": "array", "items": O}}),
+            node("save", "dataset", "append-rows", inputs={"rows": {"type": "array", "items": O}},
+                 outputs={"receipt": O}, dataset_name="Eval"),
+            node("result", "output", "output", inputs={"value": O}, outputs={"value": O}),
+            edges=[edge("rows", "save", in_port="rows"), edge("save", "result", out_port="receipt")])
+        saved = self.save(graph)
+        self.client.put(f"/blueprints/{saved['id']}/evaluation-cases", json={"cases": [
+            {"id": "a", "inputs": {"rows": [{"text": "x"}]}, "expected": {"result": {"rows_added": 1}}}]})
+        response = self.client.post(f"/blueprints/{saved['id']}/evaluations", json={})
+        self.assertEqual(response.status_code, 422)
+        self.assertIn("Save to dataset", response.text)
 
     def test_blueprints_that_ask_for_approval_are_refused(self):
         graph = blueprint(

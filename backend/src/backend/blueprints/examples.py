@@ -11,6 +11,7 @@ import logging
 import os
 from pathlib import Path
 import stat
+import threading
 
 from backend.blueprints.schemas import Blueprint
 
@@ -462,8 +463,17 @@ def pick_model(registry) -> str:
     return best[1] if best else DEFAULT_MODEL
 
 
+_SEEDING = threading.Lock()
+
+
 def seed(store, registry, workspace: Path) -> list[str]:
-    """Save every example not saved before in this data folder; returns the names saved now."""
+    """Save every example not saved before in this data folder; returns the names saved now. One call at a
+    time, so two windows connecting at once do not save duplicates."""
+    with _SEEDING:
+        return _seed(store, registry, workspace)
+
+
+def _seed(store, registry, workspace: Path) -> list[str]:
     model = pick_model(registry)
     done = store.seeded()
     saved_now = []

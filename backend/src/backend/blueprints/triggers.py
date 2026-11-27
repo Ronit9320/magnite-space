@@ -8,7 +8,7 @@ broker applies to exactly those actions; anything else waits for a person.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, time as dtime, timedelta, timezone
 from pathlib import Path
 import logging
 import threading
@@ -142,6 +142,9 @@ def resolve(blueprint_id: str, settings: TriggerSettings, graph, default_directo
             output = _resolve_path(settings.allow_write_in, directory)
             if not output.is_dir():
                 raise ValueError("The output folder does not exist")
+            if folder is not None and (output == folder or folder in output.parents):
+                # Results written there would start new runs and could replace the files being watched.
+                raise ValueError("Choose an output folder outside the watched folder")
             standing.append(StandingApproval(kind="write", folder=str(output)))
     except (ValueError, OSError) as exc:
         raise Problems([Issue(code="invalid_trigger", path="watch.folder" if folder is None else "allow_write_in",
@@ -159,10 +162,6 @@ def resolve(blueprint_id: str, settings: TriggerSettings, graph, default_directo
     return trigger
 
 
-def _local(at: datetime) -> datetime:
-    return at.astimezone()
-
-
 def due(trigger: Trigger, at: datetime) -> bool:
     """Whether a schedule trigger should run now. A daily time missed while closed runs once."""
     schedule = trigger.settings.schedule
@@ -170,15 +169,21 @@ def due(trigger: Trigger, at: datetime) -> bool:
     if schedule.every_minutes is not None:
         return at - last >= timedelta(minutes=schedule.every_minutes)
     hour, minute = map(int, schedule.daily_at.split(":"))
-    local = _local(at)
-    today = local.replace(hour=hour, minute=minute, second=0, microsecond=0)
-    latest = today if local >= today else today - timedelta(days=1)
-    return last < latest <= at
+    local_day = at.astimezone().date()
+    # A naive local time converts with the system's rules for that date, so DST changes move with it.
+    for back in (0, 1):
+        latest = datetime.combine(local_day - timedelta(days=back), dtime(hour, minute)).astimezone()
+        if latest <= at:
+            return last < latest
+    return False
 
 
-def new_files(trigger: Trigger, at: datetime) -> list[str]:
-    """Update the watch state; return the names that have settled since they were last seen."""
+def new_files(trigger: Trigger, at: datetime) -> tuple[list[str], dict]:
+    """Update the watch state; return the names that have settled since they were last seen, and the
+    listing they came from. A folder that is missing (an unmounted drive) keeps its state."""
     folder = Path(trigger.folder)
+    if not folder.is_dir():
+        raise ValueError("The watched folder is not available")
     listing = _listing(folder, trigger.settings.watch.pattern)
     stamp = int(at.timestamp())
     ready = []
@@ -196,7 +201,7 @@ def new_files(trigger: Trigger, at: datetime) -> list[str]:
     trigger.settling = settling
     # Forget removed files, so a file that comes back counts as new.
     trigger.seen = {name: value for name, value in trigger.seen.items() if name in listing}
-    return sorted(ready)
+    return sorted(ready), listing
 
 
 def request_for(trigger: Trigger, names: list[str] | None) -> RunRequest:
@@ -215,7 +220,7 @@ class Scheduler:
         self.runner = runner
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
-        self._lock = threading.Lock()
+        self.lock = threading.Lock()
 
     def start(self) -> None:
         self._thread = threading.Thread(target=self._loop, name="blueprint-triggers", daemon=True)
@@ -235,11 +240,19 @@ class Scheduler:
                 logger.exception("Blueprint trigger check failed")
 
     def tick(self, at: datetime) -> list[str]:
-        """Start every due trigger once; returns the run ids started."""
+        """Start every due trigger once; returns the run ids started. Saving or removing a trigger takes the
+        same lock, so a check never writes back settings that changed while it ran."""
         started = []
-        with self._lock:
+        with self.lock:
             for record in self.runner.store.triggers():
-                trigger = Trigger.model_validate_json(record)
+                try:
+                    trigger = Trigger.model_validate_json(record)
+                except ValueError:
+                    logger.exception("Skipping an unreadable Blueprint trigger")
+                    continue
+                if self.runner.store.revision(trigger.blueprint_id) is None:
+                    self.runner.store.delete_trigger(trigger.blueprint_id)
+                    continue
                 if not trigger.settings.enabled:
                     continue
                 if trigger.last_run_id and self.runner.is_active(trigger.last_run_id):
@@ -250,18 +263,15 @@ class Scheduler:
                         if not due(trigger, at):
                             continue
                     else:
-                        names = new_files(trigger, at)
+                        names, listing = new_files(trigger, at)
                         if not names:
                             self.runner.store.put_trigger(trigger.blueprint_id, trigger.model_dump_json())
                             continue
                     run = self.runner.start_triggered(trigger, request_for(trigger, names))
                     trigger.last_run_id, trigger.last_error = run.id, None
                     started.append(run.id)
-                    if names:
-                        listing = _listing(Path(trigger.folder), trigger.settings.watch.pattern)
-                        for name in names:
-                            if name in listing:
-                                trigger.seen[name] = listing[name]
+                    for name in names or ():
+                        trigger.seen[name] = listing[name]
                 except Problems as exc:
                     trigger.last_error = exc.issues[0].message
                 except (ValueError, OSError, RuntimeError) as exc:

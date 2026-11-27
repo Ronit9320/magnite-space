@@ -76,13 +76,14 @@ class EvaluationReport(BaseModel):
 _MISSING = object()
 
 
-def leaves(expected, path: str):
-    """(path, value) for every value to compare: object fields recursively, anything else as one value."""
+def leaves(expected, parts: tuple):
+    """(path parts, value) for every value to compare: object fields recursively, anything else as one value.
+    Parts stay separate, so a key that contains a dot still finds its field."""
     if isinstance(expected, dict) and expected:
         for key, value in expected.items():
-            yield from leaves(value, f"{path}.{key}")
+            yield from leaves(value, parts + (key,))
     else:
-        yield path, expected
+        yield parts, expected
 
 
 def at(value, path: list[str]):
@@ -105,10 +106,10 @@ def same(expected, actual) -> bool:
 def score(case: EvalCase, outputs: dict) -> CaseResult:
     fields = []
     for output_id, expected in case.expected.items():
-        for path, value in leaves(expected, output_id):
-            parts = path.split(".")
-            actual = at(outputs.get(parts[0], _MISSING) if parts[0] in outputs else _MISSING, parts[1:])
-            fields.append(FieldResult(path=path, expected=value, actual=None if actual is _MISSING else actual,
+        for parts, value in leaves(expected, (output_id,)):
+            actual = at(outputs[output_id], list(parts[1:])) if output_id in outputs else _MISSING
+            fields.append(FieldResult(path=".".join(parts), expected=value,
+                                      actual=None if actual is _MISSING else actual,
                                       passed=actual is not _MISSING and same(value, actual)))
     return CaseResult(id=case.id, passed=all(f.passed for f in fields), fields=fields)
 

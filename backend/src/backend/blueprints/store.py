@@ -163,12 +163,6 @@ class BlueprintStore:
             conn.execute("INSERT INTO evaluation_cases VALUES (?, ?) ON CONFLICT(blueprint_id) DO UPDATE SET "
                          "cases = excluded.cases", (blueprint_id, cases))
 
-    def put_evaluation(self, evaluation_id: str, blueprint_id: str, revision: int, created_at: str,
-                       report: str) -> None:
-        with connection(self.path) as conn:
-            conn.execute("INSERT INTO evaluations VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET "
-                         "report = excluded.report", (evaluation_id, blueprint_id, revision, created_at, report))
-
     def evaluation(self, evaluation_id: str) -> str | None:
         with connection(self.path) as conn:
             row = conn.execute("SELECT report FROM evaluations WHERE id = ?", (evaluation_id,)).fetchone()
@@ -179,6 +173,26 @@ class BlueprintStore:
             return [row["report"] for row in conn.execute(
                 "SELECT report FROM evaluations WHERE blueprint_id = ? ORDER BY created_at DESC LIMIT ?",
                 (blueprint_id, limit))]
+
+    def interrupt_evaluations(self) -> None:
+        """At start-up: an evaluation still marked running stopped with the backend."""
+        with connection(self.path) as conn:
+            for row in conn.execute("SELECT id, report FROM evaluations").fetchall():
+                report = json.loads(row["report"])
+                if report.get("status") == "running":
+                    report.update(status="failed", error="The backend stopped before the evaluation finished",
+                                  finished_at=now().isoformat())
+                    conn.execute("UPDATE evaluations SET report = ? WHERE id = ?", (json.dumps(report), row["id"]))
+
+    def put_evaluation(self, evaluation_id: str, blueprint_id: str, revision: int, created_at: str,
+                       report: str, *, only_existing: bool = False) -> None:
+        with connection(self.path) as conn:
+            if only_existing:
+                # A blueprint deleted during its evaluation takes the report with it.
+                conn.execute("UPDATE evaluations SET report = ? WHERE id = ?", (report, evaluation_id))
+                return
+            conn.execute("INSERT INTO evaluations VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET "
+                         "report = excluded.report", (evaluation_id, blueprint_id, revision, created_at, report))
 
     def seeded(self) -> dict[str, str]:
         with connection(self.path) as conn:

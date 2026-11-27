@@ -211,6 +211,10 @@ def _run_tool(node: ToolNode, value, ctx: ExecutionContext) -> dict:
         return _run_command(node, value, ctx)
     if node.operation == "open":
         value = {"action": "open", "target": value["target"]}
+    elif isinstance(value, dict) and value.get("action") == "train":
+        # Training is queued only by a Train adapter step, whose checkpoint comes from its binding.
+        raise Problems([Issue(code="invalid_tool_action", node_id=node.id,
+                              message="Use a Train adapter step to train an adapter")])
     try:
         result = approve(value)
     except (ValueError, OSError, RuntimeError) as exc:
@@ -286,7 +290,7 @@ def _append_rows(node: DatasetNode, rows, ctx: ExecutionContext) -> dict:
 def _run_training(node: TrainingNode, inputs: dict, ctx: ExecutionContext) -> dict:
     model = ctx.bindings.training[node.id]
     proposal = {"action": "train", "dataset_id": inputs["dataset_id"], "model_id": model.id,
-                "base_model": model.path, "epochs": node.epochs, "rank": node.rank,
+                "epochs": node.epochs, "rank": node.rank,
                 "learning_rate": float(node.learning_rate), "name": node.adapter_name}
     try:
         result = ctx.approve(node.id, proposal)

@@ -155,8 +155,8 @@ class DatasetStore:
                 if record is None:
                     return self.ingest_content(name, payload, fmt="jsonl", source="blueprint"), len(samples)
             if self._users.get(record.id):
-                raise ValueError(f"'{record.name}' is in use by a queued or running training job; "
-                                 "save to it after the job finishes")
+                raise ValueError(f"'{record.name}' is being read by a run or a training job; "
+                                 "save to it after that finishes")
             with open(record.path, "r", encoding="utf-8") as handle:
                 existing = handle.read()
             if existing and not existing.endswith("\n"):
@@ -310,7 +310,8 @@ def _normalize_sample(obj: dict, row_num: int) -> Optional[dict]:
 
 def _normalize_jsonl(content: str) -> list[dict]:
     samples = []
-    for i, line in enumerate(content.splitlines(), 1):
+    # Lines end at "\n" only, as the trainer reads them: U+2028 and similar may appear raw inside strings.
+    for i, line in enumerate(content.split("\n"), 1):
         line = line.strip()
         if not line:
             continue
