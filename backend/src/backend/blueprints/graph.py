@@ -103,6 +103,23 @@ def _failure_contract(node, issues):
                             message="Retries apply to Model and Reasoning steps"))
 
 
+def _conditions_error(parameters: dict) -> str | None:
+    conditions = parameters.get("conditions")
+    if parameters.keys() != {"conditions", "match"} or parameters["match"] not in ("all", "any"):
+        return "Filter rows takes conditions and whether rows must match all or any of them"
+    if not isinstance(conditions, list) or not 1 <= len(conditions) <= 16:
+        return "Add 1 to 16 conditions"
+    for condition in conditions:
+        if not isinstance(condition, dict) or condition.keys() != {"path", "operator", "value"} \
+                or condition["operator"] not in COMPARISONS:
+            return "Each condition has a path, a comparison and a value"
+        try:
+            helpers.parse_path(condition["path"])
+        except ValueError as exc:
+            return str(exc)
+    return None
+
+
 def _node_contract(node, issues):
     _failure_contract(node, issues)
     if node.kind == "input":
@@ -247,6 +264,12 @@ def _node_contract(node, issues):
                                                                                     node.outputs["rows"]):
                 issues.append(Issue(code="incompatible_ports", node_id=node.id, path="outputs.rows",
                                     message="Filtered or sorted rows keep the input row type"))
+            if node.operation == "filter" and "conditions" in node.parameters:
+                message = _conditions_error(node.parameters)
+                if message:
+                    issues.append(Issue(code="invalid_parameters", node_id=node.id, path="parameters.conditions",
+                                        message=message))
+                return
             field = node.parameters.get("field")
             expected = {"field", "operator", "value"} if node.operation == "filter" else {"field", "descending"}
             if node.parameters.keys() != expected or not isinstance(field, str) or not field.strip():

@@ -14,7 +14,7 @@ from backend.blueprints.files import format_content
 from backend.blueprints.graph import (
     MERGE_INPUTS, Graph, graph_for, render_template, validate_ports, validate_value,
 )
-from backend.blueprints.knowledge import filter_rows, search, sort_rows
+from backend.blueprints.knowledge import filter_conditions, filter_rows, search, sort_rows
 from backend.blueprints.order import order_clause, price_order
 from backend.blueprints.schemas import (
     AdapterNode, Bindings, ChildSnapshot, DatasetNode, FilesNode, FlowNode, GenerationNode, InlineRows, Issue,
@@ -148,7 +148,7 @@ def _execute(node, inputs, ctx: ExecutionContext, feedback=()):
         return {"adapter": node.adapter_id}
     if isinstance(node, KnowledgeNode):
         try:
-            results, context = search(inputs["query"], node.top_k, node.min_score)
+            results, context = search(inputs["query"], node.top_k, node.min_score, node.documents)
         except (RuntimeError, ValueError) as exc:
             raise Problems([Issue(code="knowledge_unavailable", node_id=node.id, message=str(exc))]) from exc
         return {"results": results, "context": context}
@@ -167,6 +167,8 @@ def _execute(node, inputs, ctx: ExecutionContext, feedback=()):
             return {"value": inputs["if_true"] if inputs["condition"] else inputs["if_false"]}
         if node.operation == "filter":
             rules = node.parameters
+            if "conditions" in rules:
+                return {"rows": filter_conditions(inputs["rows"], rules["conditions"], rules["match"], node.id)}
             return {"rows": filter_rows(inputs["rows"], rules["field"], rules["operator"], rules["value"], node.id)}
         if node.operation == "sort":
             return {"rows": sort_rows(inputs["rows"], node.parameters["field"], node.parameters["descending"], node.id)}

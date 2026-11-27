@@ -234,5 +234,52 @@ class TextTests(DataTestCase):
         self.assertLess(time.monotonic() - started, 8)
 
 
+
+class FilterAndKnowledgeTests(DataTestCase):
+    def test_filter_all_and_any(self):
+        rows = {"rows": SALES}
+        conditions = [{"path": "queue", "operator": "equals", "value": "billing"},
+                      {"path": "amount", "operator": "greater", "value": 8}]
+        keep = lambda match: self.result("filter", {"conditions": conditions, "match": match}, {"rows": A},
+                                         {"rows": A}, rows)["out_rows"]
+        self.assertEqual(keep("all"), [SALES[0]])
+        self.assertEqual(keep("any"), [SALES[0], SALES[2]])
+        self.assertTrue(self.invalid("filter", {"conditions": [], "match": "all"}, {"rows": A}, {"rows": A}))
+
+    def test_filter_legacy_parameters_still_run(self):
+        self.assertEqual(self.result("filter", {"field": "amount", "operator": "less", "value": 8}, {"rows": A},
+                                     {"rows": A}, {"rows": SALES})["out_rows"], [SALES[1], SALES[2]])
+
+    def test_knowledge_scope_is_passed_to_the_store(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        from backend.blueprints import knowledge
+
+        calls = {}
+
+        class Store:
+            def count_chunks(self):
+                return 3
+
+            def get_config(self):
+                return SimpleNamespace(model="m", truncate_dim=None, top_k=4, min_score=0.0, search_mode="hybrid")
+
+            def list_documents(self):
+                return [SimpleNamespace(id="doc-1"), SimpleNamespace(id="doc-2")]
+
+            def search(self, vector, model, **options):
+                calls.update(options)
+                return []
+
+        with patch("backend.rag.store.get_rag_store", return_value=Store()), \
+                patch("backend.rag.embeddings.is_available", return_value=True), \
+                patch("backend.rag.embeddings.embed_query", return_value=[0.0]):
+            knowledge.search("refunds", None, None, ["doc-2"])
+            self.assertEqual(calls["document_ids"], ["doc-2"])
+            with self.assertRaisesRegex(ValueError, "doc-9"):
+                knowledge.search("refunds", None, None, ["doc-9"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -174,6 +174,8 @@ class KnowledgeNode(Node):
     operation: Literal["search"]
     top_k: Annotated[int, Field(ge=1, le=50)] | None = None
     min_score: Annotated[float, Field(ge=0, le=1)] | None = None
+    # Search only these Knowledge documents; None searches the whole library.
+    documents: Annotated[list[RegistryId], Field(min_length=1, max_length=64)] | None = None
 
 
 class FilesNode(Node):
