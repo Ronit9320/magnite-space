@@ -44,9 +44,20 @@ def _with(node, values: dict, keys) -> object:
     return node.model_copy(update={"inputs": inputs, **values})
 
 
+def _placeholder(node, key: str, placeholder):
+    # Some settings are checked against others: pick a stand-in that fits the step's other settings.
+    parameters = getattr(node, "parameters", {}) or {}
+    if node.operation == "extract" and key == "pattern" and parameters.get("mode") == "groups":
+        return "(?P<x>x)"
+    if node.operation == "split" and key == "size":
+        overlap = parameters.get("overlap", 0)
+        return min(max(placeholder, 2 * overlap if type(overlap) is int else 0), 100_000)
+    return placeholder
+
+
 def placeholder_node(node, ports: dict) -> object:
     """The node with wired ports removed and valid placeholders in their settings, for static checks."""
-    return _with(node, {key: placeholder for key, (_, placeholder) in ports.items()}, ports)
+    return _with(node, {key: _placeholder(node, key, placeholder) for key, (_, placeholder) in ports.items()}, ports)
 
 
 def port_issues(node, ports: dict) -> list[Issue]:

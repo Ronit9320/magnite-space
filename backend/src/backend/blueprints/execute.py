@@ -278,7 +278,14 @@ def validate_receipt(node_id: str, receipt: dict) -> None:
 def run_step(node, inputs: dict, ctx: ExecutionContext) -> StepResult:
     """Execute a (non-Workflow) step and validate its outputs, applying its On failure setting: retry a
     model with the reasons earlier answers failed, then raise, or return only the `failed` port."""
-    node, inputs = _wired(node, inputs)
+    try:
+        node, inputs = _wired(node, inputs)
+    except Problems as exc:
+        # A bad value from a wired setting is a failure like any other: it may take the failure path.
+        diverted = failure_outputs(node, inputs, exc.issues[0])
+        if diverted is None:
+            raise
+        return StepResult(diverted, [], diverted=exc.issues[0])
     policy = node.on_failure
     retries = policy.retries if policy is not None and isinstance(node, GenerationNode) else 0
     attempts: list[Issue] = []

@@ -15,13 +15,15 @@ from typing import Callable
 from backend.blueprints.schemas import Issue, Problems
 
 MERGE_PORTS = ("a", "b", "c", "d", "e", "f", "g", "h")
-_SEGMENT = re.compile(r"([A-Za-z_][A-Za-z0-9_-]*)|\[(\d+)\]")
+_SEGMENT = re.compile(r'([A-Za-z_][A-Za-z0-9_-]*)|\[(\d+)\]|\["((?:[^"\\]|\\.)*)"\]')
+_PLAIN_KEY = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]*$")
 
 
 # ---- paths -------------------------------------------------------------------------------------------
 
 def parse_path(text: str) -> list[str | int]:
-    """`a.b[0].c` → ["a", "b", 0, "c"]. Keys start with a letter or underscore; indexes are 0 or more."""
+    """`a.b[0].c` → ["a", "b", 0, "c"]. Plain keys start with a letter or underscore; any other key is
+    written in quotes and brackets, such as ["First Name"]; indexes are 0 or more."""
     if not isinstance(text, str) or not text or len(text) > 512:
         raise ValueError("Enter a path such as customer.address.city or items[0].price")
     parts: list[str | int] = []
@@ -36,7 +38,12 @@ def parse_path(text: str) -> list[str | int]:
         match = _SEGMENT.match(text, at)
         if not match:
             raise ValueError(f"'{text}' is not a valid path; use names and [0]-style indexes")
-        parts.append(match.group(1) if match.group(1) else int(match.group(2)))
+        if match.group(1):
+            parts.append(match.group(1))
+        elif match.group(2) is not None:
+            parts.append(int(match.group(2)))
+        else:  # ["First Name"]: any key, written as a JSON string.
+            parts.append(json.loads(f'"{match.group(3)}"'))
         at = match.end()
     if isinstance(parts[0], int):
         raise ValueError(f"The path '{text}' must start with a field name")
@@ -73,7 +80,12 @@ def get_path(value, parts: list[str | int], node_id: str, where: str = "inputs.v
 def _join(where: str, parts: list[str | int]) -> str:
     out = where
     for part in parts:
-        out += f"[{part}]" if isinstance(part, int) else f".{part}"
+        if isinstance(part, int):
+            out += f"[{part}]"
+        elif _PLAIN_KEY.match(part):
+            out += f".{part}"
+        else:
+            out += f"[{json.dumps(part, ensure_ascii=False)}]"
     return out
 
 
@@ -215,8 +227,12 @@ def _summarize_check(node):
         if not isinstance(name, str) or not _NAME.match(name) or name in names:
             return "Give each measure a distinct name that starts with a letter"
         names.add(name)
-    if "group_by" in node.parameters and _path_setting(node, "group_by"):
-        return _path_setting(node, "group_by")
+    if "group_by" in node.parameters:
+        if _path_setting(node, "group_by"):
+            return _path_setting(node, "group_by")
+        key = next(part for part in reversed(parse_path(node.parameters["group_by"])) if isinstance(part, str))
+        if key in names:
+            return f"A measure is named '{key}' like the group; give it another name"
     return _allowed(node, {"measures", "group_by"})
 
 
@@ -263,13 +279,39 @@ def _summarize_run(node, inputs, ctx):
 
 # Calculate: a small arithmetic and logic language, checked node by node, never run as Python.
 
-_FUNCTIONS = {"min": min, "max": max, "abs": abs, "round": round, "floor": math.floor, "ceil": math.ceil}
+_FUNCTIONS = {"min": min, "max": max, "abs": abs, "round": lambda *args: _round(*args), "floor": math.floor,
+              "ceil": math.ceil}
 _BINARY = {ast.Add: lambda a, b: a + b, ast.Sub: lambda a, b: a - b, ast.Mult: lambda a, b: a * b,
            ast.Div: lambda a, b: a / b, ast.FloorDiv: lambda a, b: a // b, ast.Mod: lambda a, b: a % b,
            ast.Pow: lambda a, b: a ** b}
 _COMPARE = {ast.Eq: lambda a, b: a == b, ast.NotEq: lambda a, b: a != b, ast.Lt: lambda a, b: a < b,
             ast.LtE: lambda a, b: a <= b, ast.Gt: lambda a, b: a > b, ast.GtE: lambda a, b: a >= b}
 _LIMIT = 1e308
+_ARITY = {"abs": (1, 1), "floor": (1, 1), "ceil": (1, 1), "round": (1, 2), "min": (2, 32), "max": (2, 32)}
+_ARITY_TEXT = {"abs": "one value", "floor": "one value", "ceil": "one value",
+               "round": "a value and, optionally, a number of places", "min": "two or more values",
+               "max": "two or more values"}
+
+
+class _Problem(Exception):
+    """A value Calculate cannot produce, with the message to show."""
+
+
+def _bounded(value):
+    if isinstance(value, complex):
+        raise _Problem("The result is not a real number")
+    if isinstance(value, float) and not math.isfinite(value):
+        raise _Problem("The result is too large")
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and abs(value) > _LIMIT:
+        raise _Problem("The result is too large")
+    return value
+
+
+def _round(value, places=0):
+    # round(x, -10**9) would build a huge power of ten in one uninterruptible step.
+    if type(places) is not int or abs(places) > 308:
+        raise _Problem("round takes a whole number of places from -308 to 308")
+    return round(value, places)
 
 
 def _parse_expression(expression, names: set[str]):
@@ -286,6 +328,8 @@ def _parse_expression(expression, names: set[str]):
         if isinstance(item, ast.Constant):
             if type(item.value) not in (int, float, bool):
                 raise ValueError("Only numbers, true and false can be written in an expression")
+            if abs(item.value) > _LIMIT:
+                raise ValueError("A number in the expression is too large")
             return
         if isinstance(item, ast.Name):
             if item.id not in names and not (called and item.id in _FUNCTIONS):
@@ -301,6 +345,9 @@ def _parse_expression(expression, names: set[str]):
             return visit(item.left), [visit(value) for value in item.comparators]
         if isinstance(item, ast.Call) and isinstance(item.func, ast.Name) and item.func.id in _FUNCTIONS \
                 and not item.keywords and item.args:
+            low, high = _ARITY[item.func.id]
+            if not low <= len(item.args) <= high:
+                raise ValueError(f"{item.func.id} takes {_ARITY_TEXT[item.func.id]}")
             return visit(item.func, called=True), [visit(arg) for arg in item.args]
         raise ValueError(f"'{ast.unparse(item)}' is not allowed in an expression")
 
@@ -321,6 +368,10 @@ def _calculate_check(node):
 
 
 def _evaluate(item, values: dict):
+    return _bounded(_evaluate_unbounded(item, values))
+
+
+def _evaluate_unbounded(item, values: dict):
     if isinstance(item, ast.Expression):
         return _evaluate(item.body, values)
     if isinstance(item, ast.Constant):
@@ -331,8 +382,12 @@ def _evaluate(item, values: dict):
         operand = _evaluate(item.operand, values)
         return not operand if isinstance(item.op, ast.Not) else (-operand if isinstance(item.op, ast.USub) else operand)
     if isinstance(item, ast.BoolOp):
-        results = [_evaluate(value, values) for value in item.values]
-        return all(results) if isinstance(item.op, ast.And) else any(results)
+        # Stop at the first value that decides it, so "b == 0 or a / b > 2" is safe.
+        want = not isinstance(item.op, ast.And)
+        for value in item.values:
+            if bool(_evaluate(value, values)) == want:
+                return want
+        return not want
     if isinstance(item, ast.Compare):
         left = _evaluate(item.left, values)
         for op, comparator in zip(item.ops, item.comparators):
@@ -345,11 +400,8 @@ def _evaluate(item, values: dict):
         return _FUNCTIONS[item.func.id](*[_evaluate(arg, values) for arg in item.args])
     left, right = _evaluate(item.left, values), _evaluate(item.right, values)
     if isinstance(item.op, ast.Pow) and abs(right) > 64:
-        raise OverflowError
-    result = _BINARY[type(item.op)](left, right)
-    if isinstance(result, complex) or (isinstance(result, (int, float)) and abs(result) > _LIMIT):
-        raise OverflowError
-    return result
+        raise _Problem("The result is too large")
+    return _BINARY[type(item.op)](left, right)
 
 
 def _calculate_run(node, inputs, ctx):
@@ -358,10 +410,12 @@ def _calculate_run(node, inputs, ctx):
         result = _evaluate(tree, inputs)
     except ZeroDivisionError:
         _fail(node.id, "parameters.expression", "The expression divides by zero")
+    except _Problem as exc:
+        _fail(node.id, "parameters.expression", str(exc))
     except (OverflowError, ValueError):
         _fail(node.id, "parameters.expression", "The result is too large")
-    if isinstance(result, float) and not math.isfinite(result):
-        _fail(node.id, "parameters.expression", "The result is too large")
+    except TypeError as exc:
+        _fail(node.id, "parameters.expression", f"The expression cannot be worked out with these values: {exc}")
     if node.outputs["value"].type == "integer" and isinstance(result, float) and result.is_integer():
         result = int(result)
     return {"value": result}
@@ -370,6 +424,8 @@ def _calculate_run(node, inputs, ctx):
 # Current date
 
 _DATE_TOKENS = (("YYYY", "%Y"), ("MM", "%m"), ("DD", "%d"), ("HH", "%H"), ("mm", "%M"), ("ss", "%S"))
+_DATE_PATTERN = re.compile("|".join(token for token, _ in _DATE_TOKENS))
+_DATE_WORD = re.compile(f"(?:{_DATE_PATTERN.pattern})+")
 
 
 def _now_check(node):
@@ -388,9 +444,16 @@ def _now_run(node, inputs, ctx):
         return {"value": clock.isoformat(timespec="seconds")}
     pattern = {"date": "%Y-%m-%d", "time": "%H:%M"}.get(form)
     if pattern is None:
-        pattern = form.replace("%", "%%")
-        for token, code in _DATE_TOKENS:
-            pattern = pattern.replace(token, code)
+        # A run of letters is a date only when it is made entirely of tokens (MMmm, YYYY), so words such
+        # as "Pass" stay as written.
+        codes = dict(_DATE_TOKENS)
+
+        def date(match):
+            word = match.group(0)
+            if not _DATE_WORD.fullmatch(word):
+                return word
+            return _DATE_PATTERN.sub(lambda token: codes[token.group(0)], word)
+        pattern = re.sub(r"[A-Za-z]+", date, form.replace("%", "%%"))
     return {"value": clock.strftime(pattern)}
 
 
@@ -497,16 +560,34 @@ MAX_PATTERN_INPUT = 1024 * 1024
 PATTERN_TIMEOUT = 1.0
 
 
+_COUNTED = re.compile(r"(?<!\\)\{(\d+)(?:,(\d*))?\}")
+MAX_REPEAT = 100_000
+
+
+def _check_repeats(pattern: str) -> None:
+    """Counted repeats are expanded when a pattern compiles, so nested {100} quickly needs gigabytes.
+    Their counts multiplied together must stay under 100,000 (a cautious bound: it also multiplies
+    repeats that sit side by side)."""
+    total = 1
+    for low, high in _COUNTED.findall(pattern):
+        total *= max(int(low), int(high) if high else 0, 1)
+        if total > MAX_REPEAT:
+            raise ValueError("The pattern repeats too much; use smaller {n} counts or + and *")
+
+
 def _compile(params):
     import regex
 
     pattern = params.get("pattern")
     if not isinstance(pattern, str) or not pattern or len(pattern) > 512:
         raise ValueError("Enter a pattern of at most 512 characters")
+    _check_repeats(pattern)
     try:
         return regex.compile(pattern, regex.IGNORECASE if params.get("ignore_case") else 0)
     except regex.error as exc:
         raise ValueError(f"The pattern is not valid: {exc}") from exc
+    except (MemoryError, RecursionError, OverflowError) as exc:
+        raise ValueError("The pattern is too complex") from exc
 
 
 def _extract_check(node):
@@ -532,7 +613,7 @@ def _extract_run(node, inputs, ctx):
         if params["mode"] == "all":
             found = [match.group(1) if compiled.groups else match.group(0)
                      for match in compiled.finditer(text, timeout=PATTERN_TIMEOUT)]
-            return {"value": found}
+            return {"value": [item for item in found if item is not None]}  # A group may not take part.
         match = compiled.search(text, timeout=PATTERN_TIMEOUT)
     except TimeoutError:
         _fail(node.id, "parameters.pattern", "The pattern took longer than 1 second; make it more specific",

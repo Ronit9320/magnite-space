@@ -281,5 +281,64 @@ class FilterAndKnowledgeTests(DataTestCase):
                 knowledge.search("refunds", None, None, ["doc-9"])
 
 
+class ReviewFixTests(DataTestCase):
+    def test_calculate_round_and_literals_are_bounded(self):
+        import time
+
+        started = time.monotonic()
+        for expression in ("round(a, -100000000)", "round(a, -a)"):
+            error = self.failure("calculate", {"expression": expression}, {"a": I}, {"value": N}, {"a": 10 ** 9})
+            self.assertEqual(error["code"], "invalid_value", expression)
+        self.assertLess(time.monotonic() - started, 10)
+        self.assertTrue(self.invalid("calculate", {"expression": "a + 1" + "0" * 400}, {"a": I}, {"value": N}))
+        self.assertEqual(self.result("calculate", {"expression": "round(a, 1)"}, {"a": N}, {"value": N},
+                                     {"a": 2.26})["out_value"], 2.3)
+
+    def test_calculate_argument_counts_are_checked(self):
+        for expression in ("abs(a, 1)", "min(a)", "round(a, 1, 2)", "floor()"):
+            self.assertTrue(self.invalid("calculate", {"expression": expression}, {"a": N}, {"value": N}), expression)
+        error = self.failure("calculate", {"expression": "round(a, b)"}, {"a": N, "b": N}, {"value": N},
+                             {"a": 1.5, "b": 1.5})
+        self.assertEqual(error["code"], "invalid_value")
+
+    def test_calculate_and_or_stop_early(self):
+        self.assertIs(self.result("calculate", {"expression": "b == 0 or a / b > 2"}, {"a": I, "b": I}, {"value": B},
+                                  {"a": 1, "b": 0})["out_value"], True)
+
+    def test_nested_repeats_are_rejected_before_compiling(self):
+        import time
+
+        started = time.monotonic()
+        issues = self.invalid("extract", {"pattern": "((((a{100}){100}){100}){100})", "mode": "first"},
+                              {"value": S}, {"value": S})
+        self.assertTrue(issues and "repeat" in issues[0]["message"], issues)
+        self.assertLess(time.monotonic() - started, 5)
+
+    def test_quoted_path_segments(self):
+        self.assertEqual(parse_path('["First Name"]'), ["First Name"])
+        self.assertEqual(parse_path('rows[0]["Unit Price"].value'), ["rows", 0, "Unit Price", "value"])
+        record = {"First Name": "Ada"}
+        self.assertEqual(self.result("field", {"path": '["First Name"]'}, {"value": O}, {"value": S},
+                                     {"value": record})["out_value"], "Ada")
+
+    def test_summarize_measure_cannot_reuse_the_group_name(self):
+        self.assertTrue(self.invalid("summarize", {"group_by": "queue", "measures": [{"op": "count", "as": "queue"}]},
+                                     {"rows": A}, {"value": A}))
+
+    def test_date_patterns_replace_whole_tokens(self):
+        from datetime import datetime, timezone
+        from types import SimpleNamespace
+
+        from backend.blueprints.data import _now_run
+
+        node = SimpleNamespace(parameters={"format": "Pass DD at HH:mm (MMmm)", "zone": "utc"})
+        clock = datetime(2026, 11, 27, 9, 5, tzinfo=timezone.utc)
+        self.assertEqual(_now_run(node, {}, SimpleNamespace(clock=clock))["value"], "Pass 27 at 09:05 (1105)")
+
+    def test_extract_all_skips_groups_that_did_not_take_part(self):
+        self.assertEqual(self.result("extract", {"pattern": r"(x)?\d", "mode": "all"}, {"value": S}, {"value": A},
+                                     {"value": "1 x2 3"})["out_value"], ["x"])
+
+
 if __name__ == "__main__":
     unittest.main()

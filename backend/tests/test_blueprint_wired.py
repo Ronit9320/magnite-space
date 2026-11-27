@@ -85,5 +85,35 @@ class WiredSettingTests(WorkflowTestCase):
         self.assertTrue(any(i["code"] == "invalid_ports" for i in issues), issues)
 
 
+class WiredReviewFixTests(WorkflowTestCase):
+    def test_a_bad_wired_value_takes_the_failure_path(self):
+        graph = field_graph()
+        graph["nodes"][2]["on_failure"] = {"then": "fallback"}
+        graph["nodes"].append(node("rescued", "output", "output", inputs={"value": O}, outputs={"value": O}))
+        graph["edges"].append(edge("get", "rescued", out_port="failed"))
+        run = self.finish(self.start(self.save(graph), {"record": {"a": 1}, "which": "a..b"}, mode="fixture"))
+        self.assertEqual(run["status"], "passed", run.get("error"))
+        self.assertEqual(run["results"]["rescued"]["error"]["path"], "inputs.path")
+        self.assertEqual(run["results"]["rescued"]["inputs"]["path"], "a..b")
+
+    def test_placeholders_fit_the_mode(self):
+        groups = blueprint(
+            node("text", "input", "input", outputs={"value": S}),
+            node("which", "input", "input", outputs={"value": S}),
+            node("find", "transform", "extract", inputs={"value": S, "pattern": S}, outputs={"value": O},
+                 parameters={"pattern": "(?P<a>a)", "mode": "groups"}),
+            node("result", "output", "output", inputs={"value": O}, outputs={"value": O}),
+            edges=[edge("text", "find"), edge("which", "find", in_port="pattern"), edge("find", "result")])
+        self.assertEqual(self.client.post("/blueprints/validate", json=groups).json()["issues"], [])
+        chunks = blueprint(
+            node("text", "input", "input", outputs={"value": S}),
+            node("size", "input", "input", outputs={"value": I}),
+            node("cut", "transform", "split", inputs={"value": S, "size": I}, outputs={"pieces": A},
+                 parameters={"mode": "chunks", "size": 4000, "overlap": 1500}),
+            node("result", "output", "output", inputs={"value": A}, outputs={"value": A}),
+            edges=[edge("text", "cut"), edge("size", "cut", in_port="size"), edge("cut", "result", out_port="pieces")])
+        self.assertEqual(self.client.post("/blueprints/validate", json=chunks).json()["issues"], [])
+
+
 if __name__ == "__main__":
     unittest.main()
