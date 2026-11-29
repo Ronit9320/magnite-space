@@ -7,6 +7,8 @@ from pathlib import Path
 import re
 from typing import Annotated
 
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+
 from fastapi import APIRouter, Header, HTTPException, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
@@ -23,6 +25,7 @@ from backend.blueprints.schemas import (
 )
 from backend.blueprints.store import BlueprintStore, RevisionConflict
 from backend.blueprints import examples
+from backend.blueprints.connections import Unchanged as RepinUnchanged, connections as connection_map, repin
 from backend.blueprints.evaluate import EvalCases, EvaluationReport, EvaluationStart, check_cases
 from backend.blueprints.triggers import Trigger, TriggerSettings, resolve as resolve_trigger
 from backend.blueprints.training import NodeAdapterRequest, NodeTrainingRequest, start_node_training
@@ -296,6 +299,38 @@ async def run_events(run_id: str, after: Offset = 0,
             await asyncio.sleep(0.2)
 
     return StreamingResponse(stream(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
+
+
+@router.get("/connections")
+def blueprint_connections():
+    """Every saved blueprint and every Run blueprint or For each step between them (latest revisions)."""
+    return connection_map(blueprint_runner().store)
+
+
+class ChildPin(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    blueprint_id: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{1,64}$")]
+    revision: Annotated[int, Field(ge=1, le=SQLITE_MAX_INTEGER)]
+
+
+@router.put("/{blueprint_id}/nodes/{node_id}/child", response_model=Revision, response_model_exclude_none=True)
+def repin_child(blueprint_id: NodeId, node_id: NodeId, body: ChildPin,
+                expected_revision: Annotated[int, Query(ge=1, le=SQLITE_MAX_INTEGER)]):
+    """Point one Workflow step at another child revision (re-pin) or another blueprint (replace), saved as a
+    new revision of the calling blueprint."""
+    store = blueprint_runner().store
+    try:
+        updated = repin(store, blueprint_id, expected_revision, node_id, body.blueprint_id, body.revision)
+        saved = store.save(updated, blueprint_id, expected_revision=expected_revision)
+    except RepinUnchanged:
+        return _revision(blueprint_id, expected_revision)
+    except Problems as exc:
+        raise _invalid(exc) from exc
+    except RevisionConflict as exc:
+        raise HTTPException(409, detail=str(exc)) from exc
+    if saved is None:
+        raise HTTPException(404, detail="Blueprint not found")
+    return saved
 
 
 @router.post("/examples")

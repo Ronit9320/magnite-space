@@ -1,6 +1,7 @@
 #include "panels/blueprintpanel.h"
 
 #include "panels/blueprintautomation.h"
+#include "panels/blueprintconnections.h"
 #include "textformat.h"
 
 #include "panels/blueprintpreview.h"
@@ -596,6 +597,14 @@ void BlueprintPanel::refreshLibrary() {
     if (m_preview->live()) {
         auto *recent = action("Recent runs");
         connect(recent, &Button::clicked, this, &BlueprintPanel::showRecentRuns);
+        auto *connections = action("Connections");
+        connections->setObjectName("blueprintConnectionsButton");
+        connect(connections, &Button::clicked, this, [this] {
+            const auto id = openBlueprintConnections(*m_preview, this);
+            if (!id.isEmpty()) openBlueprint(id);
+        });
+        header->addWidget(connections, 0, Qt::AlignTop);
+        header->addSpacing(8);
         header->addWidget(recent, 0, Qt::AlignTop);
         header->addSpacing(8);
     }

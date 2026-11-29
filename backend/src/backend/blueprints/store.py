@@ -202,6 +202,18 @@ class BlueprintStore:
         with connection(self.path) as conn:
             conn.execute("INSERT OR IGNORE INTO seeded_examples VALUES (?, ?)", (name, blueprint_id))
 
+    def latest_rows(self, limit: int) -> list[sqlite3.Row]:
+        """id, revision, name and the stored graph of each blueprint's latest revision, in one query."""
+        with connection(self.path) as conn:
+            return conn.execute(
+                """SELECT id, revision, name, blueprint FROM revisions AS rev
+                   WHERE NOT EXISTS (SELECT 1 FROM revisions WHERE id = rev.id AND revision > rev.revision)
+                   ORDER BY name, id LIMIT ?""", (limit,)).fetchall()
+
+    def revision_keys(self) -> set[tuple[str, int]]:
+        with connection(self.path) as conn:
+            return {(row["id"], row["revision"]) for row in conn.execute("SELECT id, revision FROM revisions")}
+
     def revisions(self, limit: int, offset: int) -> list[BlueprintSummary]:
         with connection(self.path) as conn:
             rows = conn.execute(

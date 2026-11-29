@@ -399,6 +399,9 @@ Each phase is written up as its own plan, like `PRIORITY1_PLAN.md`, before any c
 
 ## After the phases: connecting blueprints
 
+**Built** in November 2026: the Connections dialog in the Blueprints library (`blueprintconnections.cpp`) over
+`GET /blueprints/connections` and `PUT /blueprints/{id}/nodes/{node_id}/child` (`blueprints/connections.py`).
+
 Example C is six blueprints that call each other. Once the phases are built, add a view that shows and
 edits those connections directly: every blueprint as a card, Run blueprint and For each calls as links
 between them (with the pinned revision), and a way to open, re-pin or replace a child from there.

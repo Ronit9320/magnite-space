@@ -458,3 +458,11 @@ on disk. Load the returned `local:` ID using Auto or llama.cpp.
   total}}`) and `cases` (each with `fields`: `path`, `expected`, `actual`, `passed`, or an `error`).
 - `POST /blueprints/examples` saves the bundled examples not saved before in this data folder and returns
   `{saved: [keys]}`; the desktop calls it when it connects.
+- `GET /blueprints/connections` lists `blueprints` (`id`, `name`, latest `revision`, `calls`, `called_by`,
+  `trigger` kind) and `links` from every latest revision's Workflow steps (`parent_id`, `parent_revision`,
+  `node_id`, `node_name`, `operation`, `child_id`, `pinned`, `latest`, `status`: `current`, `outdated` or
+  `missing`).
+- `PUT /blueprints/{id}/nodes/{node_id}/child?expected_revision=N` with `{blueprint_id, revision}` points
+  one Workflow step at another child revision or blueprint and saves a new revision of `{id}`. The step's
+  ports follow the child, edges to removed ports are dropped, and the result must validate (422 otherwise);
+  a child that calls `{id}` is refused. A For each step keeps its item Input, or takes the child's only Input.

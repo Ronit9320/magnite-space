@@ -4,6 +4,7 @@
 #include "backend_client.h"
 #include "backend_manager.h"
 #include "panels/blueprintautomation.h"
+#include "panels/blueprintconnections.h"
 #include "panels/blueprintnodefields.h"
 #include "panels/blueprintpanel.h"
 #include "panels/blueprintpreview.h"
@@ -21,6 +22,9 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QGraphicsItem>
+#include <QGraphicsScene>
+#include <QGraphicsView>
 #include <QEventLoop>
 #include <QLabel>
 #include <QLineEdit>
@@ -1495,6 +1499,78 @@ int runLiveBlueprintChecks(const QString &captures) {
                       && reportText.contains("small-refund: rules.review is false, expected true"),
                   "Evaluate runs both cases and reports the pass rate, the field score and the failing case");
             if (!reportText.contains("1 of 2")) std::fprintf(stderr, "[blueprints-live] evaluate: %s\n", qPrintable(reportText));
+
+            // Connections: a newer Apply rules makes Process one email's link outdated; the view re-pins it.
+            const auto rulesId = examples.value("Example C · Apply rules");
+            const auto processId = examples.value("Example C · Process one email");
+            QJsonObject rulesRevision;
+            QString pending = "pending";
+            session.api("GET", "/blueprints/" + rulesId, {}, [&](const auto &doc, const auto &error) {
+                rulesRevision = doc;
+                pending = error;
+            });
+            until([&] { return pending != "pending"; }, 8000);
+            auto renamed = rulesRevision["blueprint"].toObject();
+            renamed["name"] = "Example C · Apply rules (v2)";
+            pending = "pending";
+            session.api("PUT", QString("/blueprints/%1?expected_revision=%2").arg(rulesId).arg(rulesRevision["revision"].toInt()),
+                        renamed, [&](const auto &, const auto &error) { pending = error; });
+            until([&] { return pending != "pending"; }, 8000);
+            check(pending.isEmpty(), "a second revision of Apply rules saves");
+            int cards = 0, lines = 0;
+            QString outdatedDetail;
+            bool repinned = false;
+            QTimer::singleShot(0, &panel, [&] {
+                auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+                if (!dialog) return;
+                auto *view = dialog->findChild<QGraphicsView *>("blueprintConnections");
+                auto *poll = new QTimer(dialog);
+                poll->setInterval(200);
+                int ticks = 0, stage = 0;
+                QObject::connect(poll, &QTimer::timeout, dialog, [&, dialog, view, poll, ticks, stage]() mutable {
+                    if (++ticks > 120) { poll->stop(); dialog->reject(); return; }
+                    QGraphicsItem *target = nullptr;
+                    cards = lines = 0;
+                    for (auto *item : view->scene()->items()) {
+                        const auto key = item->data(0).toString();
+                        cards += key.startsWith("card:");
+                        lines += key.startsWith("link:");
+                        if (key == "link:" + processId + ":rules_step") target = item;
+                    }
+                    auto *latest = dialog->findChild<QPushButton *>("connectionsLatest");
+                    if (stage == 0 && target && cards >= 9) {
+                        view->scene()->clearSelection();
+                        target->setSelected(true);
+                        for (auto *label : dialog->findChildren<QLabel *>())
+                            if (label->text().contains("pinned to revision")) outdatedDetail = label->text();
+                        capture(*dialog, "live-connections-dark");
+                        if (latest && latest->isEnabled()) latest->click();
+                        stage = 1;
+                    } else if (stage == 1) {
+                        // The view reloads after re-pinning and keeps the line selected.
+                        for (auto *label : dialog->findChildren<QLabel *>())
+                            if (label->text().contains("pinned to revision 2")) repinned = true;
+                        if (repinned) { poll->stop(); dialog->reject(); }
+                    }
+                });
+                poll->start();
+            });
+            openBlueprintConnections(session, &panel);
+            check(cards >= 9 && lines >= 5, "Connections shows every example as a card and each call as a line");
+            check(outdatedDetail.contains("Revision 2 is the latest"),
+                  "a line pinned to an older child revision says a newer one exists");
+            QJsonObject map;
+            pending = "pending";
+            session.api("GET", "/blueprints/connections", {}, [&](const auto &doc, const auto &error) {
+                map = doc;
+                pending = error;
+            });
+            until([&] { return pending != "pending"; }, 8000);
+            QString status;
+            for (const auto &value : map["links"].toArray())
+                if (value.toObject()["parent_id"] == processId && value.toObject()["node_id"] == "rules_step")
+                    status = value.toObject()["status"].toString() + QString::number(value.toObject()["pinned"].toInt());
+            check(repinned && status == "current2", "Use the latest revision re-pins the step from the Connections view");
 
             // A node pinned to an older child revision can move to the latest one without losing its wires.
             auto revised = child;
