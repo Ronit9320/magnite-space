@@ -25,7 +25,7 @@ from backend.blueprints.schemas import (
 )
 from backend.blueprints.store import BlueprintStore, RevisionConflict
 from backend.blueprints import examples
-from backend.blueprints.connections import connections as connection_map, repin
+from backend.blueprints.connections import Unchanged as RepinUnchanged, connections as connection_map, repin
 from backend.blueprints.evaluate import EvalCases, EvaluationReport, EvaluationStart, check_cases
 from backend.blueprints.triggers import Trigger, TriggerSettings, resolve as resolve_trigger
 from backend.blueprints.training import NodeAdapterRequest, NodeTrainingRequest, start_node_training
@@ -320,8 +320,10 @@ def repin_child(blueprint_id: NodeId, node_id: NodeId, body: ChildPin,
     new revision of the calling blueprint."""
     store = blueprint_runner().store
     try:
-        updated = repin(store, blueprint_id, node_id, body.blueprint_id, body.revision)
+        updated = repin(store, blueprint_id, expected_revision, node_id, body.blueprint_id, body.revision)
         saved = store.save(updated, blueprint_id, expected_revision=expected_revision)
+    except RepinUnchanged:
+        return _revision(blueprint_id, expected_revision)
     except Problems as exc:
         raise _invalid(exc) from exc
     except RevisionConflict as exc:

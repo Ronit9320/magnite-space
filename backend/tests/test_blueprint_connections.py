@@ -48,10 +48,6 @@ class ConnectionTests(WorkflowTestCase):
         self.assertEqual(response.json()["revision"], 2)
         link = self.link("Example C · Process one email", "rules_step")
         self.assertEqual((link["status"], link["pinned"]), ("current", 2))
-        # A request made from an older view of the caller is refused (an identical retry still succeeds).
-        stale = self.client.put(f"/blueprints/{process_id}/nodes/rules_step/child?expected_revision=1",
-                                json={"blueprint_id": rules_id, "revision": 1})
-        self.assertEqual(stale.status_code, 409)
 
     def test_replacing_with_an_incompatible_child_explains_and_keeps_the_revision(self):
         process_id = self.ids["Example C · Process one email"]
@@ -72,6 +68,45 @@ class ConnectionTests(WorkflowTestCase):
         self.client.delete(f"/blueprints/{self.ids['Example B · Read one paper']}?expected_revision=1")
         link = self.link("Example B · Literature table", "each")
         self.assertEqual((link["status"], link["latest"]), ("missing", None))
+
+
+    def test_a_child_with_too_many_outputs_is_refused_and_the_map_still_loads(self):
+        from test_blueprints import blueprint, edge, node
+        S = {"type": "string"}
+        outputs = [node(f"out{i}", "output", "output", inputs={"value": S}, outputs={"value": S}) for i in range(17)]
+        wide = self.save(blueprint(node("text", "input", "input", outputs={"value": S}), *outputs,
+                                   edges=[edge("text", f"out{i}") for i in range(17)], name="Wide"))
+        process_id = self.ids["Example C · Process one email"]
+        response = self.client.put(f"/blueprints/{process_id}/nodes/answer_step/child?expected_revision=1",
+                                   json={"blueprint_id": wide["id"], "revision": 1})
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertEqual(self.client.get(f"/blueprints/{process_id}").status_code, 200)
+        self.assertEqual(len(self.map()["blueprints"]), 10)
+
+    def test_a_request_from_an_older_view_of_the_caller_is_a_conflict(self):
+        process_id = self.ids["Example C · Process one email"]
+        current = self.client.get(f"/blueprints/{process_id}").json()["blueprint"]
+        for item in current["nodes"]:
+            if item["id"] == "rules_step":
+                item["name"] = "Rules, renamed"
+        self.client.put(f"/blueprints/{process_id}?expected_revision=1", json=current)
+        rules_id = self.ids["Example C · Apply rules"]
+        response = self.client.put(f"/blueprints/{process_id}/nodes/triage_step/child?expected_revision=1",
+                                   json={"blueprint_id": rules_id, "revision": 1})
+        self.assertIn(response.status_code, (409, 422))
+        triage_id = self.ids["Example C · Triage one email"]
+        triage = self.client.get(f"/blueprints/{triage_id}").json()["blueprint"]
+        self.client.put(f"/blueprints/{triage_id}?expected_revision=1", json={**triage, "name": "Triage v2"})
+        stale = self.client.put(f"/blueprints/{process_id}/nodes/triage_step/child?expected_revision=1",
+                                json={"blueprint_id": triage_id, "revision": 2})
+        self.assertEqual(stale.status_code, 409, stale.text)
+
+    def test_pinning_the_same_revision_saves_nothing(self):
+        process_id = self.ids["Example C · Process one email"]
+        response = self.client.put(f"/blueprints/{process_id}/nodes/rules_step/child?expected_revision=1",
+                                   json={"blueprint_id": self.ids["Example C · Apply rules"], "revision": 1})
+        self.assertEqual((response.status_code, response.json()["revision"]), (200, 1))
+        self.assertEqual(self.client.get(f"/blueprints/{process_id}").json()["revision"], 1)
 
 
 if __name__ == "__main__":

@@ -24,6 +24,7 @@
 #include <QPainterPathStroker>
 #include <QPointer>
 #include <QScreen>
+#include <QSignalBlocker>
 #include <QStyleOptionGraphicsItem>
 #include <QVBoxLayout>
 
@@ -73,7 +74,11 @@ public:
         if (const int used = m_blueprint["called_by"].toInt()) parts << QString("used by %1").arg(used);
         painter->drawText(QRectF(14, 32, CardWidth - 28, 18), Qt::AlignLeft | Qt::AlignVCenter, parts.join(" · "));
         const auto trigger = m_blueprint["trigger"].toString();
-        if (!trigger.isEmpty()) {
+        if (m_blueprint["unreadable"].toBool()) {
+            painter->setPen(QColor(Theme::statusError()));
+            painter->drawText(QRectF(14, 51, CardWidth - 28, 18), Qt::AlignLeft | Qt::AlignVCenter,
+                              "This revision cannot be read");
+        } else if (!trigger.isEmpty()) {
             painter->setPen(QColor(Theme::accentLabel()));
             painter->drawText(QRectF(14, 51, CardWidth - 28, 18), Qt::AlignLeft | Qt::AlignVCenter,
                               trigger == "folder" ? "Runs when files arrive" : "Runs on a schedule");
@@ -100,6 +105,7 @@ public:
         auto label = QString("%1 · Rev %2").arg(link["node_name"].toString()).arg(link["pinned"].toInt());
         if (status == "outdated") label += QString(" (Rev %1 available)").arg(link["latest"].toInt());
         if (status == "missing") label += " (deleted)";
+        if (status == "missing_revision") label += " (revision missing)";
         if (link["operation"] == "for-each") label = "For each: " + label;
         // The label sits on a small plate in the gap between the columns, so lines never cross its text.
         m_plate = new QGraphicsRectItem(this);
@@ -107,7 +113,7 @@ public:
         m_plate->setBrush(QColor(Theme::canvasBackground()));
         m_label = new QGraphicsSimpleTextItem(label, this);
         auto small = m_label->font();
-        small.setPointSizeF(small.pointSizeF() * 0.9);
+        if (small.pointSizeF() > 0) small.setPointSizeF(small.pointSizeF() * 0.9);
         m_label->setFont(small);
         m_label->setBrush(QColor(colour()));
         QFontMetricsF metrics(small);
@@ -120,7 +126,7 @@ public:
     }
     QString colour() const {
         const auto status = m_link["status"].toString();
-        return status == "missing" ? Theme::statusError() : status == "outdated" ? Theme::statusWarning()
+        return status.startsWith("missing") ? Theme::statusError() : status == "outdated" ? Theme::statusWarning()
                                                                               : Theme::blueprintFamilyWorkflows();
     }
     void paint(QPainter *painter, const QStyleOptionGraphicsItem *, QWidget *) override {
@@ -220,7 +226,12 @@ public:
         resize(1000, qMin(700, int(available * .9)));
     }
 
+    // The scene is a child, destroyed after this dialog's members: stop its selectionChanged from reaching
+    // describe() while it deletes its items.
+    ~ConnectionsDialog() override { m_scene->disconnect(this); }
+
     QString openId() const { return m_openId; }
+    bool changed() const { return m_changed; }
 
     void mouseDoubleClick(const QString &id) {
         m_openId = id;
@@ -243,12 +254,21 @@ private:
     void build(const QJsonObject &doc) {
         const auto selected = m_scene->selectedItems().isEmpty() ? QString()
             : m_scene->selectedItems().first()->data(0).toString();
-        m_scene->clear();
+        {
+            // No selectionChanged while items are destroyed: describe() would read a half-deleted line.
+            const QSignalBlocker quiet(m_scene);
+            m_scene->clearSelection();
+            m_scene->clear();
+        }
         m_blueprints.clear();
-        for (const auto &value : doc["blueprints"].toArray())
+        m_order.clear();
+        for (const auto &value : doc["blueprints"].toArray()) {  // Sorted by name.
             m_blueprints.insert(value.toObject()["id"].toString(), value.toObject());
+            m_order << value.toObject()["id"].toString();
+        }
         const auto links = doc["links"].toArray();
-        // Depth: callers on the left, the blueprints they run to their right (cycles cannot be saved).
+        // Depth: callers on the left, the blueprints they run to their right. A cycle saved by hand only
+        // draws a line backwards: passes and depth are both bounded.
         QHash<QString, int> depth;
         for (const auto &id : m_blueprints.keys()) depth[id] = 0;
         for (int pass = 0; pass <= m_blueprints.size(); ++pass) {
@@ -327,6 +347,10 @@ private:
         for (auto *item : m_scene->items())
             if (!selected.isEmpty() && item->data(0).toString() == selected) item->setSelected(true);
         describe();
+        if (!m_pendingError.isEmpty()) {
+            m_error->setText(std::exchange(m_pendingError, {}));
+            m_error->show();
+        }
     }
 
     QJsonObject selectedLink() const {
@@ -349,17 +373,23 @@ private:
                 .arg(parent["name"].toString(), child.isEmpty() ? QString("a deleted blueprint") : child["name"].toString(),
                      link["node_name"].toString()).arg(link["pinned"].toInt());
             if (status == "outdated") detail += QString(" Revision %1 is the latest.").arg(link["latest"].toInt());
+            if (status == "missing_revision") detail += QString(" That revision no longer exists; revision %1 does.")
+                                                            .arg(link["latest"].toInt());
+            // Re-pinning saves a new revision of the caller; unsaved edits to it would then conflict.
+            const bool draft = m_preview.blueprint(link["parent_id"].toString())["dirty"].toBool();
+            if (draft) detail += " Publish or discard your unsaved changes to the caller before changing this line.";
             m_detail->setText(detail);
             m_openId = link["parent_id"].toString();
             m_open->setText("Open the caller");
             m_open->setToolTip(parent["name"].toString());
-            m_latest->setEnabled(status == "outdated");
-            for (const auto &item : m_blueprints)
-                if (item["id"] != link["parent_id"] && item["id"] != link["child_id"])
-                    m_choice->addItem(QString("%1 · Rev %2").arg(item["name"].toString()).arg(item["revision"].toInt()),
-                                      item["id"].toString());
-            m_choice->setEnabled(m_choice->count() > 0);
-            m_replace->setEnabled(m_choice->count() > 0);
+            m_latest->setEnabled(!draft && (status == "outdated" || status == "missing_revision"));
+            for (const auto &id : m_order) {
+                const auto item = m_blueprints.value(id);
+                if (id != link["parent_id"].toString() && id != link["child_id"].toString() && !item["unreadable"].toBool())
+                    m_choice->addItem(QString("%1 · Rev %2").arg(item["name"].toString()).arg(item["revision"].toInt()), id);
+            }
+            m_choice->setEnabled(!draft && m_choice->count() > 0);
+            m_replace->setEnabled(!draft && m_choice->count() > 0);
         } else {
             m_openId = card ? card->blueprint()["id"].toString() : QString();
             m_detail->setText(card ? QString("%1, revision %2. Double-click a card to open it.")
@@ -386,13 +416,9 @@ private:
         m_preview.api("PUT", path, QJsonObject{{"blueprint_id", child}, {"revision", revision}},
             [self](const QJsonObject &, const QString &error) {
             if (!self) return;
-            if (!error.isEmpty()) {
-                self->describe();
-                self->m_error->setText(error);
-                self->m_error->show();
-                return;
-            }
-            self->m_preview.refreshSaved();
+            // Reload either way: after a conflict the map (and the caller's revision) has moved on.
+            if (!error.isEmpty()) self->m_pendingError = error;
+            else self->m_changed = true;
             self->load();
         });
     }
@@ -404,8 +430,10 @@ private:
     Button *m_open, *m_latest, *m_replace;
     ComboBox *m_choice;
     QHash<QString, QJsonObject> m_blueprints;
-    QString m_openId;
+    QString m_openId, m_pendingError;
+    QStringList m_order;
     bool m_fitted = false;
+    bool m_changed = false;
 };
 
 class DoubleClick : public QObject {
@@ -432,5 +460,8 @@ QString openBlueprintConnections(BlueprintPreview &preview, QWidget *parent) {
     ConnectionsDialog dialog(preview, parent);
     auto *view = dialog.findChild<QGraphicsView *>("blueprintConnections");
     view->viewport()->installEventFilter(new DoubleClick(view, &dialog));
-    return dialog.exec() == QDialog::Accepted ? dialog.openId() : QString();
+    const bool opened = dialog.exec() == QDialog::Accepted;
+    // The library rebuilds when the saved list changes, so refresh only once the dialog is closed.
+    if (dialog.changed()) preview.refreshSaved();
+    return opened ? dialog.openId() : QString();
 }
