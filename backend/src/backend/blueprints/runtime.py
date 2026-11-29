@@ -7,6 +7,7 @@ import hashlib
 import json
 from pathlib import Path
 
+from backend.blueprints.constrain import answer_schema
 from backend.blueprints.graph import Graph
 from backend.blueprints.schemas import (
     Bindings, GenerationNode, Issue, ModelSnapshot, Problems, ReasoningNode, checked_json,
@@ -15,10 +16,13 @@ from backend.inference.engines.torch import TorchPeftEngine, messages_to_prompt,
 from backend.inference.supervisor import get_supervisor
 
 
-def model_messages(node: GenerationNode, inputs: dict) -> list[dict[str, str]]:
+def model_messages(node: GenerationNode, inputs: dict, feedback=()) -> list[dict[str, str]]:
     message = next(iter(inputs.values())) if len(inputs) == 1 else inputs
     if not isinstance(message, str):
         message = json.dumps(message, ensure_ascii=False, sort_keys=True)
+    if feedback:
+        # Retries add why earlier answers were rejected to the same turn (templates expect alternating roles).
+        message += "\n\n" + "\n".join(feedback)
     messages = [{"role": "user", "content": message}]
     if node.system_prompt:
         messages.insert(0, {"role": "system", "content": node.system_prompt})
@@ -69,6 +73,58 @@ def tokenizer_fingerprint(path: Path) -> str:
                 for chunk in iter(lambda: handle.read(128 * 1024), b""):
                     digest.update(chunk)
     return digest.hexdigest()
+
+
+@dataclass
+class GgufInfo:
+    context: int
+    template: str
+    architecture: str
+    layers: int = 0
+    width: int = 0
+    heads: int = 0
+    kv_heads: int = 0
+    key_length: int = 0
+    value_length: int = 0
+
+    def kv_bytes(self, tokens: int) -> int:
+        """llama.cpp's f16 key and value cache for `tokens` tokens."""
+        if not (self.layers and self.width and self.heads):
+            return 0
+        heads = self.kv_heads or self.heads
+        head = self.width // self.heads
+        per_token = heads * ((self.key_length or head) + (self.value_length or head))
+        return self.layers * tokens * per_token * 2
+
+    @property
+    def reasoning(self) -> bool:
+        return "enable_thinking" in self.template
+
+
+def gguf_info(path: str) -> GgufInfo:
+    """Read a GGUF file's metadata without loading its weights."""
+    from llama_cpp import Llama
+
+    llm = Llama(model_path=path, vocab_only=True, verbose=False)
+    try:
+        metadata = dict(llm.metadata or {})
+    finally:
+        llm.close()
+    architecture = str(metadata.get("general.architecture", ""))
+    try:
+        context = int(metadata.get(f"{architecture}.context_length", 2048))
+    except (TypeError, ValueError):
+        context = 2048
+    def number(key: str) -> int:
+        try:
+            return int(metadata.get(f"{architecture}.{key}", 0))
+        except (TypeError, ValueError):
+            return 0
+
+    return GgufInfo(context=context, template=str(metadata.get("tokenizer.chat_template", "")),
+                    architecture=architecture, layers=number("block_count"), width=number("embedding_length"),
+                    heads=number("attention.head_count"), kv_heads=number("attention.head_count_kv"),
+                    key_length=number("attention.key_length"), value_length=number("attention.value_length"))
 
 
 @dataclass
@@ -151,22 +207,66 @@ def device_memory() -> tuple[str, int]:
     return device, int(psutil.virtual_memory().available)
 
 
+# llama.cpp allocates its KV cache for the whole context up front, so cap it.
+MAX_GGUF_CONTEXT = 8192
+
+
+def check_gguf(node: GenerationNode, model: ModelSnapshot, adapter, available: int) -> dict:
+    """Admission checks for a node that runs a GGUF file through llama.cpp."""
+    if adapter is not None:
+        raise Problems([Issue(code="unsupported_checkpoint", node_id=node.id, path="binding.adapter_id",
+                              message="LoRA adapters need a Transformers checkpoint; GGUF models run "
+                                      "without adapters")])
+    info = gguf_info(model.path)
+    if isinstance(node, ReasoningNode) and not info.reasoning:
+        raise ValueError("The GGUF chat template must support explicit thinking mode")
+    context = min(info.context, MAX_GGUF_CONTEXT)
+    if node.max_tokens >= context:
+        raise ValueError(f"Output budget must leave room for input in the {context}-token context")
+    # Weights, the KV cache llama.cpp allocates for the whole context up front, and runtime overhead.
+    required = Path(model.path).stat().st_size + info.kv_bytes(context) + 256 * 1024**2
+    if required > available:
+        raise ValueError(f"Approximately {required / 1024**2:.0f} MiB is needed to load this model; "
+                         f"{available / 1024**2:.0f} MiB of memory is available")
+    return {"engine": "llamacpp", "model_id": model.id, "context_tokens": context,
+            "reasoning": info.reasoning, "estimated_load_bytes": required}
+
+
 def check_runtime(graph: Graph, bindings: Bindings) -> dict:
     nodes = [node for node in graph.nodes.values() if isinstance(node, GenerationNode)]
     if not nodes:
         return {"engine": "torch", "device": None, "nodes": {}}
 
+    torch_nodes = [node for node in nodes if bindings.models[node.id].format != "gguf"]
+    gguf_nodes = [node for node in nodes if bindings.models[node.id].format == "gguf"]
+    device = None
     try:
-        if not TorchPeftEngine.is_available():
-            raise ValueError("Install Torch, Transformers and PEFT to run locally")
-        device, available = device_memory()
+        if torch_nodes:
+            if not TorchPeftEngine.is_available():
+                raise ValueError("Install Torch, Transformers and PEFT to run locally")
+            device, available = device_memory()
+        if gguf_nodes:
+            from backend.inference.engines.llamacpp import LlamaCppEngine
+            import psutil
+
+            if not LlamaCppEngine.is_available():
+                raise ValueError("Install llama-cpp-python to run GGUF models")
+            memory = int(psutil.virtual_memory().available)
     except (ImportError, RuntimeError, OSError, ValueError) as exc:
         raise Problems([Issue(code="runtime_unavailable", message=str(exc))]) from exc
 
     checkpoints = {}
     hardware = {}
     issues = []
-    for node in nodes:
+    for node in gguf_nodes:
+        try:
+            hardware[node.id] = check_gguf(node, bindings.models[node.id], bindings.adapters.get(node.id), memory)
+        except Problems as exc:
+            issues.extend(exc.issues)
+        except Exception as exc:
+            issues.append(Issue(code="unsupported_checkpoint", node_id=node.id, path="binding.model_id",
+                                message=str(exc)))
+    for node in torch_nodes:
         model = bindings.models[node.id]
         path = "binding.model_id"
         try:
@@ -177,15 +277,18 @@ def check_runtime(graph: Graph, bindings: Bindings) -> dict:
             path = "binding.adapter_id"
             check_adapter(checkpoint, bindings.adapters.get(node.id))
             bindings.models[node.id] = checkpoint.model.model_copy(update={"id": model.id, "ref": model.ref})
-            hardware[node.id] = {"model_id": model.id, "context_tokens": checkpoint.context,
+            hardware[node.id] = {"engine": "torch", "model_id": model.id, "context_tokens": checkpoint.context,
                                  "reasoning": checkpoint.reasoning, "estimated_load_bytes": required}
         except Exception as exc:
             issues.append(Issue(code="unsupported_checkpoint", node_id=node.id, path=path,
                                 message=str(exc)))
     if issues:
         raise Problems(issues)
-    return {"engine": "torch", "device": device, "available_bytes": available,
-            "adapter_switching": True, "nodes": hardware}
+    report = {"engine": "torch" if torch_nodes else "llamacpp", "device": device, "nodes": hardware,
+              "adapter_switching": bool(torch_nodes)}
+    if torch_nodes:
+        report["available_bytes"] = available
+    return report
 
 
 class TorchBlueprintSession:
@@ -194,7 +297,7 @@ class TorchBlueprintSession:
     def __init__(self):
         self._engine: TorchPeftEngine | None = None
 
-    def generate(self, node: GenerationNode, inputs: dict, bindings: Bindings, stop) -> dict:
+    def generate(self, node: GenerationNode, inputs: dict, bindings: Bindings, stop, feedback=()) -> dict:
         model = bindings.models[node.id]
         adapter = bindings.adapters.get(node.id)
         try:
@@ -206,8 +309,9 @@ class TorchBlueprintSession:
                     self._engine = TorchPeftEngine(model.path, offline_only=True)
                     self._engine.load()
                 raw = self._engine.generate_blueprint(
-                    model_messages(node, inputs), max_tokens=node.max_tokens,
+                    model_messages(node, inputs, feedback), max_tokens=node.max_tokens,
                     adapter=adapter.path if adapter else "", reasoning=isinstance(node, ReasoningNode), stop=stop,
+                    schema=answer_schema(node),
                 )
         except Exception as exc:
             raise Problems([Issue(code="runtime_failed", node_id=node.id, message=str(exc))]) from exc
@@ -223,3 +327,60 @@ class TorchBlueprintSession:
         if self._engine is not None:
             self._engine.unload()
             self._engine = None
+
+
+class LlamaBlueprintSession:
+    """Hold one GGUF model between graph steps; generation is greedy and serialized."""
+
+    def __init__(self):
+        self._engine = None
+
+    def generate(self, node: GenerationNode, inputs: dict, bindings: Bindings, stop, feedback=()) -> dict:
+        from backend.inference.engines.llamacpp import LlamaCppEngine
+
+        model = bindings.models[node.id]
+        try:
+            with get_supervisor().operation(wait_for=stop):
+                if self._engine is None or self._engine.model_ref != model.path:
+                    self.close()
+                    context = min(gguf_info(model.path).context, MAX_GGUF_CONTEXT)
+                    self._engine = LlamaCppEngine(model.path, n_ctx=context)
+                    self._engine.load()
+                raw = self._engine.generate_blueprint(model_messages(node, inputs, feedback), max_tokens=node.max_tokens,
+                                                      reasoning=isinstance(node, ReasoningNode), stop=stop,
+                                                      schema=answer_schema(node))
+        except Exception as exc:
+            raise Problems([Issue(code="runtime_failed", node_id=node.id, message=str(exc))]) from exc
+        if stop.is_set():
+            return {}
+        try:
+            return decode_answer(node, raw)
+        except (ValueError, RecursionError) as exc:
+            raise Problems([Issue(code="invalid_model_output", node_id=node.id, path="outputs",
+                                  message=f"Could not read the model answer: {exc}")]) from exc
+
+    def close(self) -> None:
+        if self._engine is not None:
+            self._engine.unload()
+            self._engine = None
+
+
+class BlueprintSession:
+    """Route each step to the Torch or llama.cpp session, keeping only one engine loaded."""
+
+    def __init__(self):
+        self._format: str | None = None
+        self._session = None
+
+    def generate(self, node: GenerationNode, inputs: dict, bindings: Bindings, stop, feedback=()) -> dict:
+        model_format = bindings.models[node.id].format
+        if self._session is None or self._format != model_format:
+            self.close()
+            self._session = LlamaBlueprintSession() if model_format == "gguf" else TorchBlueprintSession()
+            self._format = model_format
+        return self._session.generate(node, inputs, bindings, stop, feedback)
+
+    def close(self) -> None:
+        if self._session is not None:
+            session, self._session, self._format = self._session, None, None
+            session.close()

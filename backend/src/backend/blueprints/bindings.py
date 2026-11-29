@@ -9,10 +9,10 @@ from backend.adapters.validation import validate_weights
 from backend.blueprints.graph import Graph, validate_value
 from backend.blueprints.schemas import (
     AdapterNode, AdapterSnapshot, Bindings, DatasetNode, DatasetSnapshot, GenerationNode, Issue,
-    LocalRows, ModelSnapshot, Problems, checked_json,
+    LocalRows, ModelSnapshot, Problems, TrainingNode, checked_json,
 )
 from backend.models.registry import ModelRegistry
-from backend.models.resolution import has_transformer_weights
+from backend.models.resolution import gguf_file, has_transformer_weights
 from backend.training.datasets import DatasetStore
 
 MAX_DATASET_BYTES = 16 * 1024**2
@@ -48,6 +48,12 @@ class BindingResolver:
                     if node.adapter_id not in adapters:
                         adapters[node.adapter_id] = self.adapter(node.adapter_id)
                     snapshot.adapters[node.id] = adapters[node.adapter_id]
+                elif isinstance(node, TrainingNode):
+                    path = "binding.model_id"
+                    model = self.model(node.binding.model_id)
+                    if model.format == "gguf":
+                        raise ValueError("Train adapter needs a Transformers checkpoint; GGUF files cannot be trained")
+                    snapshot.training[node.id] = model
                 elif isinstance(node, GenerationNode):
                     model_id = node.binding.model_id
                     path = "binding.model_id"
@@ -105,11 +111,13 @@ class BindingResolver:
         if record is None:
             raise ValueError(f"Model '{model_id}' is not registered locally")
         if record.status != "ready" or record.source not in ("huggingface", "local") or not record.path:
-            raise ValueError(f"Model '{model_id}' requires a ready local Transformers checkpoint")
+            raise ValueError(f"Model '{model_id}' requires a ready local Transformers or GGUF checkpoint")
         path = Path(record.path).resolve()
-        if not path.is_dir() or not has_transformer_weights(path):
-            raise ValueError(f"Model '{model_id}' requires a local Transformers checkpoint with weights")
-        return ModelSnapshot(id=record.id, ref=record.ref, path=str(path))
+        if path.is_dir() and has_transformer_weights(path):
+            return ModelSnapshot(id=record.id, ref=record.ref, path=str(path))
+        if (weights := gguf_file(path)) is not None:
+            return ModelSnapshot(id=record.id, ref=record.ref, path=str(weights.resolve()), format="gguf")
+        raise ValueError(f"Model '{model_id}' requires a local Transformers or GGUF checkpoint with weights")
 
     def adapter(self, adapter_id: str) -> AdapterSnapshot:
         record = self.adapters.get(adapter_id)

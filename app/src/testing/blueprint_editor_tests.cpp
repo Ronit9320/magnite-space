@@ -33,6 +33,7 @@
 #include <QRegularExpression>
 #include <QTabWidget>
 #include <QLineEdit>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QPlainTextEdit>
 #include <QVBoxLayout>
@@ -77,7 +78,7 @@ void checkStyle() {
     check(BlueprintStyle::nodeFamily("dataset") == "sources" && BlueprintStyle::nodeFamily("reasoning") == "models"
               && BlueprintStyle::nodeFamily("tool") == "tools" && BlueprintStyle::nodeFamily("unheard-of") == "transform",
           "node kinds map to families, unknown kinds as Transform");
-    check(BlueprintStyle::families() == QStringList({"sources", "transform", "knowledge", "models", "tools", "output"})
+    check(BlueprintStyle::families() == QStringList({"sources", "transform", "flow", "knowledge", "workflows", "models", "tools", "output"})
               && BlueprintStyle::familyLabel("models") == "Models" && BlueprintStyle::familyLabel("sources") == "Sources",
           "families are ordered and labelled");
     check(BlueprintStyle::nodeIcon("dataset") == "database" && BlueprintStyle::nodeIcon("unheard-of") == "cpu",
@@ -1163,6 +1164,36 @@ void checkLibrary(BlueprintPreview &preview) {
             ops[group] << entry.operation;
         }
     check(!all.isEmpty() && !legacy, "legacy operations never appear in the library");
+    {
+        // Retired in the node inventory decisions: hidden from the library and quick-add search,
+        // in fixture and live catalogs, while older graphs that use them still draw.
+        BackendClient offline;
+        BlueprintPreview live(offline, nullptr);
+        bool retiredListed = false, retiredFound = false;
+        for (auto *catalog : {&preview, &live}) {
+            for (const auto &[group, entries] : BlueprintLibraryDock::groups(*catalog, {}, {}))
+                for (const auto &entry : entries)
+                    retiredListed |= QStringList{"pass", "format", "lora", "pi-reply", "agent"}.contains(entry.operation);
+            for (const QString query : {"pass", "format", "lora", "Attach trained", "Retired Pi"})
+                for (const auto &[group, entries] : BlueprintLibraryDock::groups(*catalog, query, {}))
+                    for (const auto &entry : entries)
+                        retiredFound |= QStringList{"pass", "format", "lora", "pi-reply"}.contains(entry.operation);
+        }
+        check(!retiredListed, "Pass through, Format as text, the Adapter node and agent steps are not in the library");
+        check(!retiredFound, "quick-add search finds none of the retired operations");
+        QJsonArray modelIn;
+        for (const auto &value : live.fixtures()["operations"].toArray())
+            if (value.toObject()["id"] == "generate") modelIn = value.toObject()["in"].toArray();
+        check(!modelIn.isEmpty() && std::none_of(modelIn.cbegin(), modelIn.cend(), [](const auto &port) {
+                  return port.toObject()["type"] == "adapter-ref"; }),
+              "new Model nodes have no LoRA adapter pin; the adapter is chosen in the binding");
+        auto oldAdapter = live.makeNode("lora", "old-lora", 0, 0);
+        auto oldPass = live.makeNode("pass", "old-pass", 0, 140);
+        BlueprintScene scene(live);
+        scene.setGraph(QJsonObject{{"id", "old"}, {"nodes", QJsonArray{oldAdapter, oldPass}}, {"edges", QJsonArray{}}});
+        check(!oldAdapter.isEmpty() && !oldPass.isEmpty() && scene.node("old-lora") && scene.node("old-pass"),
+              "an older graph with an Adapter node and a Pass through node still draws both");
+    }
     check(ops["sources"].contains("input") && ops["sources"].contains("dataset-rows") && ops["transform"].contains("count"),
           "operations are grouped by family");
     const auto json = BlueprintLibraryDock::groups(preview, "parse text", {});
@@ -1438,6 +1469,39 @@ void checkCanvasRun(BlueprintPreview &preview) {
         if (step.toObject()["status"] == "failed") failedNode = step.toObject()["id"].toString();
     check(failed && !failedNode.isEmpty() && statuses().value(failedNode) == "failed", "a failed step is marked on the canvas");
 
+    // A run that needs an approval asks for it on the canvas, not only in Test cases.
+    bool approvalChosen = false;
+    QTimer::singleShot(0, &panel, [&] {
+        auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+        if (!menu) return;
+        for (auto *action : menu->actions())
+            if (action->data() == "approval") {
+                approvalChosen = true;
+                menu->setActiveAction(action);
+                QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+                QCoreApplication::sendEvent(menu, &enter);
+                return;
+            }
+        menu->close();
+    });
+    if (auto *options = visibleNamed<QPushButton>(*bar, "Run options")) options->click();
+    pump(50);
+    if (auto *run = visibleButton(*bar, "Run")) run->click();
+    const auto approvals = [&]() -> FloatingPanel * {
+        for (auto *panelWidget : view->findChildren<FloatingPanel *>())
+            if (panelWidget->isVisible() && panelWidget->objectName() == "blueprintCanvasApproval") return panelWidget;
+        return nullptr;
+    };
+    const bool asked = approvalChosen && waitFor([&] { return approvals() && visibleButton(*approvals(), "Approve once"); });
+    check(asked && bar->view() == BlueprintTopBar::View::Build,
+          "a canvas run waiting for approval shows Approve once and Deny on the canvas");
+    if (asked) {
+        const auto approvalRun = latest();
+        visibleButton(*approvals(), "Approve once")->click();
+        check(waitForState(preview, approvalRun, "passed") && waitFor([&] { return !approvals(); }),
+              "approving on the canvas finishes the run and closes the approval panel");
+    }
+
     open("Other blueprint");
     check(view->graphScene()->node("in") && !anyStatus("passed") && !anyStatus("failed") && !anyStatus("running"),
           "run marks clear when another blueprint opens");
@@ -1455,8 +1519,10 @@ void checkDetails(BlueprintPreview &preview) {
         if (docs[id].toObject()["about"].toString().isEmpty()) missing << id;
     }
     // The live catalog on dev adds these; the fixture preview cannot build it without a backend.
-    for (const auto &id : {"generate", "reason", "lora", "constant", "build-object", "template", "compare", "choose",
-                           "validate", "filter", "sort", "search"})
+    for (const auto &id : {"generate", "reason", "constant", "build-object", "template", "compare", "choose",
+                           "validate", "filter", "sort", "search", "read-files", "write-file", "run-blueprint",
+                           "run-command", "open", "append-rows", "train-lora", "for-each", "branch", "merge", "pick", "summarize", "pluck", "split", "join",
+                           "extract", "calculate", "merge-objects", "now"})
         if (docs[id].toObject()["about"].toString().isEmpty()) missing << id;
     check(missing.isEmpty(), "every library operation has an explanation");
     if (!missing.isEmpty()) fprintf(stderr, "[blueprint-editor] missing docs: %s\n", qPrintable(missing.join(", ")));
@@ -1768,6 +1834,303 @@ void checkReviewFixes(BlueprintPreview &preview) {
     preview.deleteBlueprint("refit-check");
 }
 
+// Files nodes: in the Tools group and quick-add, warn until their folder or path is wired,
+// accept a dropped wire on Value, and keep several settings on one node.
+void checkFilesNodes(const QString &captures) {
+    BackendClient offline;
+    BlueprintPreview live(offline, nullptr);
+    QStringList tools;
+    for (const auto &[group, entries] : BlueprintLibraryDock::groups(live, {}, {}))
+        for (const auto &entry : entries)
+            if (group == "tools") tools << entry.operation;
+    check(tools.contains("read-files") && tools.contains("write-file"), "the Tools group lists Read files and Write a file");
+    bool found = false;
+    for (const auto &[group, entries] : BlueprintLibraryDock::groups(live, "read", {}))
+        for (const auto &entry : entries) found |= entry.operation == "read-files";
+    check(found, "quick-add search for \"read\" finds Read files");
+    check(BlueprintStyle::nodeFamily("files") == "tools" && BlueprintStyle::nodeIcon("files") == "folder",
+          "Files nodes use the Tools family colour and a folder icon");
+
+    const auto read = live.makeNode("read-files", "read", 0, 0);
+    check(read["pattern"] == "*" && read["max_files"] == "200" && read["in"].toArray().first().toObject()["id"] == "folder",
+          "a new Read files node starts with pattern * and a 200-file limit");
+    const QJsonObject lone{{"id", "files"}, {"nodes", QJsonArray{read}}, {"edges", QJsonArray{}}};
+    check(live.issues(lone).join("\n").contains("needs a connection to Folder"),
+          "a new Read files node counts as an issue until its folder is connected");
+    auto bad = read;
+    bad["max_files"] = "5000";
+    check(!live.settingError(bad).isEmpty() && live.settingError(read).isEmpty(), "the file limit must be 1 to 1000");
+
+    const auto write = live.makeNode("write-file", "write", 200, 0);
+    const auto text = live.makeNode("constant", "text", -200, 0);
+    check(write["format"] == "text" && write["overwrite"] == "no" && write["in"].toArray().first().toObject()["id"] == "value",
+          "a new Write a file node writes text, never overwrites, and takes its value first");
+    const QJsonObject pair{{"id", "files"}, {"nodes", QJsonArray{text, write}}, {"edges", QJsonArray{}}};
+    check(live.dropError(pair, QJsonObject{{"from", "text"}, {"out", "value"}, {"to", "write"}, {"in", "value"}}).isEmpty(),
+          "a dropped text wire connects to Write a file's Value");
+    const auto docs = BlueprintDetails::docs();
+    check(!docs["read-files"].toObject()["ports"].toObject()["in.folder"].toString().isEmpty()
+              && !docs["write-file"].toObject()["ports"].toObject()["in.path"].toString().isEmpty(),
+          "the details window explains each Files port, since the inspector shows no port notes");
+
+    BlueprintNodeFields fields(live, "files", write);
+    auto *format = fields.findChild<QComboBox *>("Format");
+    auto *overwrite = fields.findChild<QComboBox *>("Overwrite");
+    check(format && overwrite && overwrite->findData("both") >= 0 && overwrite->currentData() == "no",
+          "Write a file shows Format and Overwrite settings, with Keep both, and never replaces by default");
+    if (format && overwrite) {
+        int edits = 0;
+        QObject::connect(&fields, &BlueprintNodeFields::edited, [&] { ++edits; });
+        format->setCurrentIndex(format->findData("csv"));
+        overwrite->setCurrentIndex(overwrite->findData("yes"));
+        const auto edited = fields.node();
+        check(edits == 2 && edited["format"] == "csv" && edited["overwrite"] == "yes",
+              "each Files setting edit is reported and kept on the node");
+    }
+    if (!captures.isEmpty()) {
+        QDir().mkpath(captures);
+        for (const bool dark : {true, false}) {
+            Theme::setDark(dark);
+            for (const auto &node : {read, write}) {
+                FloatingPanel host;
+                host.setFixedSize(BlueprintInspector::panelWidth + 2 * FloatingPanel::shadowMargin(), 1000);
+                auto *layout = new QVBoxLayout(&host);
+                auto *inspector = new BlueprintInspector(live);
+                layout->addWidget(inspector);
+                inspector->setNode(QJsonObject{{"id", "f"}, {"nodes", QJsonArray{node}}, {"edges", QJsonArray{}}},
+                                   node["id"].toString());
+                host.show();
+                pump(60);
+                host.grab().save(QDir(captures).filePath(QString("blueprints-%1-inspector-%2.png")
+                    .arg(node["operation"].toString(), dark ? "dark" : "light")));
+            }
+        }
+        Theme::setDark(true);
+    }
+}
+
+// Workflow nodes: their own family, a warning until a blueprint is chosen, ports derived from the
+// child, an array wire that only For each accepts, and progress on the node while it runs.
+void checkWorkflowNodes() {
+    BackendClient offline;
+    BlueprintPreview live(offline, nullptr);
+    QStringList workflows;
+    for (const auto &[group, entries] : BlueprintLibraryDock::groups(live, {}, {}))
+        for (const auto &entry : entries)
+            if (group == "workflows") workflows << entry.operation;
+    check(workflows.contains("run-blueprint") && workflows.contains("for-each"),
+          "the Workflows group lists Run a blueprint and For each item");
+    check(BlueprintStyle::families().contains("workflows") && BlueprintStyle::familyLabel("workflows") == "Workflows"
+              && BlueprintStyle::familyColor("workflows") == QColor(Theme::blueprintFamilyWorkflows()),
+          "Workflow nodes have their own family, label and colour token");
+
+    const auto run = live.makeNode("run-blueprint", "run", 0, 0);
+    const QJsonObject lone{{"id", "wf"}, {"nodes", QJsonArray{run}}, {"edges", QJsonArray{}}};
+    check(run["in"].toArray().isEmpty() && live.issues(lone).join("\n").contains("needs a blueprint to run"),
+          "a new Run a blueprint node has no pins and counts as an issue until a blueprint is chosen");
+
+    // A child revision as the editor loads it: Input "item" (text) → … → Output "label" (text).
+    const auto textPort = [](const QString &id) {
+        return QJsonObject{{"id", id}, {"name", "Value"}, {"type", "text"}, {"schema", QJsonObject{{"type", "string"}}}};
+    };
+    const QJsonObject child{{"nodes", QJsonArray{
+        QJsonObject{{"id", "item"}, {"name", "Item"}, {"kind", "input"}, {"out", QJsonArray{textPort("value")}}},
+        QJsonObject{{"id", "label"}, {"name", "Label"}, {"kind", "output"}, {"in", QJsonArray{textPort("value")}},
+                    {"out", QJsonArray{textPort("value")}}}}}};
+    const auto [runIn, runOut] = BlueprintPreview::childPorts(child, "run-blueprint", {});
+    check(runIn.size() == 1 && runIn.first().toObject()["id"] == "item" && runIn.first().toObject()["type"] == "text"
+              && runOut.size() == 1 && runOut.first().toObject()["id"] == "label",
+          "Run a blueprint takes one pin per child Input and Output, with the child's types");
+    const auto [eachIn, eachOut] = BlueprintPreview::childPorts(child, "for-each", "item");
+    check(eachIn.size() == 1 && eachIn.first().toObject()["id"] == "items"
+              && eachIn.first().toObject()["schema"].toObject()["items"].toObject()["type"] == "string"
+              && eachOut.size() == 2 && eachOut.at(0).toObject()["id"] == "results" && eachOut.at(1).toObject()["id"] == "errors",
+          "For each takes a list of the item Input's type and returns results and errors");
+    check(BlueprintPreview::childPorts(child, "for-each", "missing").first.isEmpty(),
+          "For each needs an item Input the child has");
+
+    const auto rows = live.makeNode("dataset-rows", "rows", -200, 0);
+    const auto each = live.makeNode("for-each", "each", 0, 0);
+    const QJsonObject pair{{"id", "wf"}, {"nodes", QJsonArray{rows, each, run}}, {"edges", QJsonArray{}}};
+    check(live.dropError(pair, QJsonObject{{"from", "rows"}, {"out", "rows"}, {"to", "each"}, {"in", "items"}}).isEmpty()
+              && each["max_items"] == "200" && each["on_error"] == "stop",
+          "an array wire connects to For each item's Items; it starts with a 200-item limit and stops on failure");
+
+    auto pinned = run;
+    pinned["blueprint"] = "child";
+    pinned["revision"] = 3;
+    pinned["blueprintName"] = "Label item";
+    pinned["in"] = runIn;
+    pinned["out"] = runOut;
+    BlueprintScene scene(live);
+    scene.setGraph(QJsonObject{{"id", "wf"}, {"nodes", QJsonArray{pinned}}, {"edges", QJsonArray{}}});
+    auto *item = scene.node("run");
+    check(item && item->pin(false, "item") && item->pin(true, "label"), "a picked child's pins appear on the node");
+    if (item) {
+        item->setRunStatus("running");
+        item->setProgress("12 / 200");
+        check(item->progress() == "12 / 200", "a running For each shows its progress on the node");
+    }
+}
+
+// Branch, Merge and On failure: their own Flow family, paths that follow the value's type, a Failed pin
+// that comes and goes with "Take the failure path", and skipped steps drawn muted.
+void checkFlowNodes() {
+    BackendClient offline;
+    BlueprintPreview live(offline, nullptr);
+    QStringList flow;
+    for (const auto &[group, entries] : BlueprintLibraryDock::groups(live, {}, {}))
+        for (const auto &entry : entries)
+            if (group == "flow") flow << entry.operation;
+    check(flow.contains("branch") && flow.contains("merge") && BlueprintStyle::familyLabel("flow") == "Flow"
+              && BlueprintStyle::familyColor("flow") == QColor(Theme::blueprintFamilyFlow()),
+          "the Flow group lists Branch and Merge with their own colour token");
+
+    const auto branch = live.makeNode("branch", "split", 0, 0);
+    QStringList ports;
+    for (const auto &side : {"in", "out"})
+        for (const auto &port : branch[side].toArray()) ports << port.toObject()["id"].toString();
+    check(ports == QStringList({"condition", "value", "true", "false"}), "a new Branch has condition and value, true and false");
+    const auto typed = live.withPortType(branch, "in", "value", "integer");
+    bool follow = true;
+    for (const auto &port : typed["out"].toArray()) follow &= port.toObject()["type"] == "integer";
+    check(follow, "Branch paths take the type of the value wired in");
+    const auto merge = live.makeNode("merge", "join", 0, 0);
+    const auto mergeTyped = live.withPortType(merge, "in", "a", "object");
+    check(mergeTyped["in"].toArray().at(1).toObject()["type"] == "object" && mergeTyped["out"].toArray().first().toObject()["type"] == "object",
+          "Merge inputs and output share one type");
+
+    const auto ask = live.makeNode("generate", "ask", 0, 0);
+    BlueprintNodeFields fields(live, "model", ask);
+    auto *onFailure = fields.findChild<QComboBox *>("If this step fails");
+    auto *retries = fields.findChild<QComboBox *>("Retries");
+    check(onFailure && retries && retries->count() == 4, "Model steps offer If this step fails and 0 to 3 retries");
+    if (onFailure && retries) {
+        onFailure->setCurrentIndex(onFailure->findData("fallback"));
+        retries->setCurrentIndex(retries->findData("2"));
+        const auto edited = fields.node();
+        const auto out = edited["out"].toArray();
+        check(edited["onFailure"] == "fallback" && edited["retries"] == "2" && out.last().toObject()["id"] == "failed"
+                  && fields.portsChanged(),
+              "Take the failure path adds a Failed pin");
+        onFailure->setCurrentIndex(onFailure->findData("stop"));
+        const auto back = fields.node()["out"].toArray();
+        check(std::none_of(back.cbegin(), back.cend(), [](const auto &port) { return port.toObject()["id"] == "failed"; }),
+              "Stop removes the Failed pin");
+    }
+    BlueprintNodeFields templateFields(live, "transform", live.makeNode("template", "fill", 0, 0));
+    check(templateFields.findChild<QComboBox *>("If this step fails") && !templateFields.findChild<QComboBox *>("Retries"),
+          "other steps offer the failure path but no retries");
+    BlueprintNodeFields branchFields(live, "flow", branch);
+    check(!branchFields.findChild<QComboBox *>("If this step fails"), "Branch has no On failure setting");
+
+    BlueprintScene scene(live);
+    scene.setGraph(QJsonObject{{"id", "flow"}, {"nodes", QJsonArray{branch}}, {"edges", QJsonArray{}}});
+    if (auto *item = scene.node("split")) {
+        item->setRunStatus("skipped");
+        check(item->runStatus() == "skipped", "a skipped step keeps its skipped state on the canvas");
+    }
+}
+
+// Data helpers and wired settings: the Transform group's new operations replace Get first item and
+// Count items, and a wireable setting's switch adds and removes its input pin.
+void checkDataHelpers() {
+    BackendClient offline;
+    BlueprintPreview live(offline, nullptr);
+    QStringList transform;
+    for (const auto &[group, entries] : BlueprintLibraryDock::groups(live, {}, {}))
+        for (const auto &entry : entries)
+            if (group == "transform") transform << entry.operation;
+    const QStringList added{"pick", "summarize", "pluck", "split", "join", "extract", "calculate", "merge-objects", "now"};
+    check(std::all_of(added.cbegin(), added.cend(), [&](const QString &op) { return transform.contains(op); })
+              && !transform.contains("first") && !transform.contains("count"),
+          "the Transform group lists the data helpers and no longer Get first item or Count items");
+    auto field = live.makeNode("field", "get", 0, 0);
+    check(field["path"] == "name" && live.operation("field")["label"] == "Get field" && live.settingError(field).isEmpty(),
+          "a new Get field reads a path and passes the setting check");
+    field["path"] = R"(rows[0]["First Name"])";
+    const bool quoted = live.settingError(field).isEmpty();
+    field["path"] = "a..b";
+    check(quoted && !live.settingError(field).isEmpty(), "Get field accepts quoted keys and indexes and rejects empty parts");
+    auto rules = live.makeNode("filter", "keep", 0, 0);
+    rules["setting"] = "queue = \"billing\"\nitems[0].price > 3";
+    const bool twoRules = live.settingError(rules).isEmpty();
+    rules["setting"] = "queue = \"billing\"\nnot a rule";
+    check(twoRules && live.settingError(rules).contains("not a rule"), "Filter rows checks each of several rule lines");
+
+    // Phase 4: Run command and Open replace Request approval in the Tools group.
+    QStringList tools;
+    for (const auto &[group, entries] : BlueprintLibraryDock::groups(live, {}, {}))
+        for (const auto &entry : entries)
+            if (group == "tools") tools << entry.operation;
+    check(tools.contains("run-command") && tools.contains("open") && !tools.contains("approval"),
+          "the Tools group lists Run command and Open, and no longer Request approval");
+    check(BlueprintPreview::commandWords(R"(notify.sh "{name} done" a\ b 'x y')")
+              == QStringList{"notify.sh", "{name} done", "a b", "x y"}
+              && BlueprintPreview::commandWords("notify.sh 'open").isEmpty(),
+          "command words split like the backend: quotes group words, unmatched quotes fail");
+    auto command = live.makeNode("run-command", "notify", 0, 0);
+    const bool commandOk = live.settingError(command).isEmpty();
+    const auto commandError = [&](const QString &text) {
+        auto copy = command;
+        copy["command"] = text;
+        return live.settingError(copy);
+    };
+    check(commandOk && commandError("{path} x").contains("program")
+              && commandError("notify.sh {path} {other}").contains("other")
+              && commandError("notify.sh").contains("{path}")
+              && commandError("notify.sh '{path}").contains("quote")
+              && commandError(R"(sh -c "echo {path}")").contains("runs its arguments")
+              && commandError("cmd.exe /c type {path}").contains("runs its arguments")
+              && commandError(QString::fromUtf8("notify.sh\u00a0{path}")).contains("program")
+              && commandError(R"("" {path})").contains("program to run"),
+          "Run command checks the program word, every field's port, unused ports and quotes");
+    command["timeout_s"] = "601";
+    check(live.settingError(command).contains("600"), "Run command's time limit is 1 to 600 seconds");
+
+    // Phase 5: Save to dataset in Sources, Train adapter in Models, and file and folder Inputs.
+    QStringList sources, models;
+    for (const auto &[group, entries] : BlueprintLibraryDock::groups(live, {}, {}))
+        for (const auto &entry : entries) {
+            if (group == "sources") sources << entry.operation;
+            if (group == "models") models << entry.operation;
+        }
+    check(sources.contains("append-rows") && models.contains("train-lora")
+              && BlueprintStyle::nodeIcon("training") == "graduation-cap",
+          "the library lists Save to dataset under Sources and Train adapter under Models");
+    auto train = live.makeNode("train-lora", "train", 0, 0);
+    const bool trainOk = live.settingError(train).isEmpty();
+    train["epochs"] = "0";
+    const bool epochs = live.settingError(train).contains("epochs");
+    train["epochs"] = "3";
+    train["learning_rate"] = "2";
+    check(trainOk && epochs && live.settingError(train).contains("learning rate"),
+          "Train adapter checks its epochs and learning rate");
+    auto saveRows = live.makeNode("append-rows", "save", 0, 0);
+    const bool saveOk = live.settingError(saveRows).isEmpty();
+    saveRows["dataset_name"] = " ";
+    check(saveOk && live.settingError(saveRows).contains("Name"), "Save to dataset needs a dataset name");
+    auto folder = live.makeNode("input", "folder", 0, 0);
+    folder["input_type"] = "folder";
+    auto out = folder["out"].toArray().first().toObject();
+    out["type"] = "object";
+    folder["out"] = QJsonArray{out};
+    check(live.settingError(folder).contains("Text"), "a folder Input must pass text");
+    BlueprintNodeFields fields(live, "files", live.makeNode("read-files", "read", 0, 0));
+    auto *wire = fields.findChild<QCheckBox *>("pattern wire");
+    check(wire && !wire->isChecked(), "Read files' Pattern offers Take from a wire");
+    if (wire) {
+        const auto hasPin = [&] {
+            const auto in = fields.node()["in"].toArray();
+            return std::any_of(in.cbegin(), in.cend(), [](const auto &port) { return port.toObject()["id"] == "pattern"; });
+        };
+        wire->setChecked(true);
+        const bool added = hasPin() && fields.portsChanged();
+        wire->setChecked(false);
+        check(added && !hasPin(), "Take from a wire adds a Pattern pin, and turning it off removes it");
+    }
+}
+
 // Model, Reasoning and LoRA settings at both interface sizes, in fixture and live mode (the live
 // fields only appear with a backend, so a client that never connects stands in for one).
 void checkModelInspectorFit(BlueprintPreview &fixture, const QString &captures) {
@@ -1775,7 +2138,8 @@ void checkModelInspectorFit(BlueprintPreview &fixture, const QString &captures) 
     BlueprintPreview live(offline, nullptr);
     const int storedSize = QSettings().value("appearance/interfaceSize", 1).toInt();
     for (auto *preview : {&fixture, &live}) {
-        for (const QString operation : {"generate", "reason", "lora", "build-object"}) {
+        for (const QString operation : {"generate", "reason", "lora", "build-object", "read-files", "write-file",
+                                        "run-command", "open", "append-rows", "train-lora", "run-blueprint", "for-each", "summarize", "split", "extract", "now"}) {
             auto node = preview->makeNode(operation, "m", 0, 0);
             const QJsonObject graph{{"id", "fit"}, {"nodes", QJsonArray{node}}, {"edges", QJsonArray{}}};
             for (const int size : {1, 2}) {
@@ -1827,6 +2191,10 @@ int runBlueprintEditorChecks(const QString &captures) {
     checkFieldWidgets(preview);
     checkInspector(preview);
     checkLibrary(preview);
+    checkFilesNodes(captures);
+    checkWorkflowNodes();
+    checkFlowNodes();
+    checkDataHelpers();
     checkQuickAdd(preview);
     checkCanvasRun(preview);
     checkDetails(preview);

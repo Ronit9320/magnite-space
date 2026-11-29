@@ -8,6 +8,7 @@
 # Contents/Resources/build-info/ inside the app.
 fastapi==0.141.1
 psutil==7.2.2
+regex==2026.9.29
 uvicorn[standard]==0.52.4
 httpx==0.28.1
 pydantic==2.13.5

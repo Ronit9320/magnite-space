@@ -8,6 +8,8 @@ import re
 import sqlite3
 from typing import Annotated
 
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+
 from fastapi import APIRouter, Header, HTTPException, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
@@ -17,18 +19,23 @@ from fastapi.routing import APIRoute
 from backend.blueprints.bindings import BindingResolver
 from backend.blueprints.graph import graph_for
 from backend.blueprints.runner import BlueprintRunner, RunnerUnavailable, storage_message
-from backend.blueprints.runtime import check_adapter, read_checkpoint
+from backend.blueprints.runtime import check_adapter, gguf_info, read_checkpoint
 from backend.blueprints.schemas import (
     SQLITE_MAX_INTEGER, Blueprint, BlueprintSummary, GenerationNode, NodeId, NodeTestRequest, Problems, RegistryId, Revision, Run, RunRequest,
-    RunSummary, RunSurface, ToolNode, ValidationResult,
+    RunSummary, RunSurface, ValidationResult,
 )
 from backend.blueprints.store import BlueprintStore, RevisionConflict
+from backend.blueprints import examples
+from backend.blueprints.connections import Unchanged as RepinUnchanged, connections as connection_map, repin
+from backend.blueprints.evaluate import EvalCases, EvaluationReport, EvaluationStart, check_cases
+from backend.blueprints.triggers import Trigger, TriggerSettings, resolve as resolve_trigger
 from backend.blueprints.training import NodeAdapterRequest, NodeTrainingRequest, start_node_training
 from backend.paths import app_home
 from backend.routes.adapters import _get_store
 from backend.routes.models import _get_registry
 from backend.routes.training import _get_datasets, _get_manager
-from backend.training.schemas import TrainingJob
+from backend.tooling.actions import TrainingHooks
+from backend.training.schemas import TrainingConfig, TrainingJob
 
 
 class _BlueprintRoute(APIRoute):
@@ -63,6 +70,27 @@ def blueprint_setup() -> None:
     global _runner
     store = BlueprintStore(os.path.join(app_home(), "blueprints.db"))
     _runner = BlueprintRunner(store, BindingResolver(_get_registry(), _get_store(), _get_datasets()))
+    _runner.scheduler.start()
+    TrainingHooks.dataset = lambda dataset_id: _get_datasets().get(dataset_id)
+    TrainingHooks.start = _queue_training
+    TrainingHooks.model = _training_checkpoint
+
+
+def _training_checkpoint(model_id: str) -> str:
+    model = blueprint_runner().resolver.model(model_id)
+    if model.format == "gguf":
+        raise ValueError("GGUF files cannot be trained; choose a Transformers checkpoint")
+    return model.path
+
+
+def _queue_training(action, checkpoint: str):
+    """A Train adapter step's approved request, queued like a Training panel job."""
+    record = _get_datasets().get(action.dataset_id)
+    name = action.name.strip() or f"{record.name if record else 'Blueprint'} adapter"
+    config = TrainingConfig(name=name, base_model=checkpoint, dataset_id=action.dataset_id,
+                            epochs=action.epochs, rank=action.rank, alpha=2 * action.rank,
+                            learning_rate=action.learning_rate)
+    return _get_manager().start(config)
 
 
 def blueprint_runner() -> BlueprintRunner:
@@ -101,6 +129,19 @@ def _invalid(exc: Problems) -> HTTPException:
 def require_tool_auth(request: Request) -> None:
     if not request.scope.get("magnite_authenticated"):
         raise HTTPException(403, detail="Tool runs require an authenticated Magnite backend launch")
+
+
+# Steps that can act outside the app: Tool and Files steps, and Workflow steps, whose saved
+# children may hold either.
+_EXTERNAL_KINDS = ("tool", "files", "workflow", "training")
+
+
+def _acts_outside_node(node) -> bool:
+    return node.kind in _EXTERNAL_KINDS or (node.kind == "dataset" and node.operation == "append-rows")
+
+
+def _acts_outside(node) -> bool:
+    return _acts_outside_node(node)
 
 
 def _generation_node(revision: Revision, node_id: str) -> GenerationNode:
@@ -148,10 +189,17 @@ def blueprint_checkpoints():
     records = resolver.models.list_synced(source="huggingface") + resolver.models.list_synced(source="local")
     for record in records:
         try:
-            resolver.model(record.id)
+            model = resolver.model(record.id)
         except (ValueError, OSError):
             continue
-        models.append({"id": record.id, "name": record.name, "thinking": _template_thinks(record.path)})
+        if model.format == "gguf":
+            try:
+                thinking = gguf_info(model.path).reasoning
+            except (ImportError, ValueError, OSError, RuntimeError):
+                continue  # llama.cpp is missing or the file is unreadable: it cannot run here.
+        else:
+            thinking = _template_thinks(record.path)
+        models.append({"id": record.id, "name": record.name, "thinking": thinking, "format": model.format})
     return models
 
 
@@ -173,6 +221,10 @@ def blueprint_checkpoint(model_id: RegistryId):
     resolver = blueprint_runner().resolver
     try:
         model = resolver.model(model_id)
+        if model.format == "gguf":
+            info = gguf_info(model.path)
+            # llama.cpp fixes adapters at load time, so GGUF nodes never switch LoRA weights.
+            return {"format": "gguf", "adapters": [], "reasoning": info.reasoning, "context_tokens": info.context}
         checkpoint = read_checkpoint(model)
     except (ValueError, OSError, ImportError, RuntimeError) as exc:
         raise HTTPException(422, detail=str(exc)) from exc
@@ -185,7 +237,8 @@ def blueprint_checkpoint(model_id: RegistryId):
         except (ValueError, OSError, ImportError):
             continue
         compatible.append({"id": record.id, "name": record.name})
-    return {"adapters": compatible, "reasoning": checkpoint.reasoning, "context_tokens": checkpoint.context}
+    return {"format": "transformers", "adapters": compatible, "reasoning": checkpoint.reasoning,
+            "context_tokens": checkpoint.context}
 
 
 @router.post("/import", response_model=Revision, status_code=201, response_model_exclude_none=True)
@@ -259,6 +312,108 @@ async def run_events(run_id: str, after: Offset = 0,
     return StreamingResponse(stream(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
 
 
+@router.get("/connections")
+def blueprint_connections():
+    """Every saved blueprint and every Run blueprint or For each step between them (latest revisions)."""
+    return connection_map(blueprint_runner().store)
+
+
+class ChildPin(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    blueprint_id: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{1,64}$")]
+    revision: Annotated[int, Field(ge=1, le=SQLITE_MAX_INTEGER)]
+
+
+@router.put("/{blueprint_id}/nodes/{node_id}/child", response_model=Revision, response_model_exclude_none=True)
+def repin_child(blueprint_id: NodeId, node_id: NodeId, body: ChildPin,
+                expected_revision: Annotated[int, Query(ge=1, le=SQLITE_MAX_INTEGER)]):
+    """Point one Workflow step at another child revision (re-pin) or another blueprint (replace), saved as a
+    new revision of the calling blueprint."""
+    store = blueprint_runner().store
+    try:
+        updated = repin(store, blueprint_id, expected_revision, node_id, body.blueprint_id, body.revision)
+        saved = store.save(updated, blueprint_id, expected_revision=expected_revision)
+    except RepinUnchanged:
+        return _revision(blueprint_id, expected_revision)
+    except Problems as exc:
+        raise _invalid(exc) from exc
+    except RevisionConflict as exc:
+        raise HTTPException(409, detail=str(exc)) from exc
+    if saved is None:
+        raise HTTPException(404, detail="Blueprint not found")
+    return saved
+
+
+@router.post("/examples")
+def seed_examples():
+    """Save the bundled examples once per data folder (an example deleted later is not brought back)."""
+    runner = blueprint_runner()
+    workspace = Path(app_home()).absolute() / "tool-workspace"
+    try:
+        saved = examples.seed(runner.store, runner.resolver.models, workspace)
+    except (ValueError, OSError) as exc:
+        raise HTTPException(500, detail=f"The examples could not be saved: {exc}") from exc
+    return {"saved": saved}
+
+
+@router.get("/evaluations/{evaluation_id}")
+def get_evaluation(evaluation_id: RegistryId):
+    report = blueprint_runner().store.evaluation(evaluation_id)
+    if report is None:
+        raise HTTPException(404, detail="Evaluation not found")
+    return _report_view(report)
+
+
+@router.post("/evaluations/{evaluation_id}/cancel", status_code=204)
+def cancel_evaluation(evaluation_id: RegistryId):
+    if not blueprint_runner().cancel_evaluation(evaluation_id):
+        raise HTTPException(404, detail="This evaluation is not running")
+    return Response(status_code=204)
+
+
+def _report_view(record: str) -> dict:
+    report = EvaluationReport.model_validate_json(record)
+    return {**report.model_dump(mode="json"), "pass_rate": report.pass_rate}
+
+
+@router.get("/{blueprint_id}/evaluation-cases", response_model=EvalCases)
+def get_cases(blueprint_id: NodeId):
+    _revision(blueprint_id, None)
+    saved = blueprint_runner().store.cases(blueprint_id)
+    return EvalCases.model_validate_json(saved) if saved else EvalCases(cases=[])
+
+
+@router.put("/{blueprint_id}/evaluation-cases", response_model=EvalCases)
+def put_cases(blueprint_id: NodeId, body: EvalCases):
+    revision = _revision(blueprint_id, None)
+    try:
+        check_cases(revision.blueprint, body.cases)
+    except Problems as exc:
+        raise _invalid(exc) from exc
+    blueprint_runner().store.put_cases(blueprint_id, body.model_dump_json())
+    return body
+
+
+@router.get("/{blueprint_id}/evaluations")
+def list_evaluations(blueprint_id: NodeId):
+    return [_report_view(record) for record in blueprint_runner().store.evaluations(blueprint_id)]
+
+
+@router.post("/{blueprint_id}/evaluations", status_code=202)
+def start_evaluation(blueprint_id: NodeId, body: EvaluationStart):
+    runner = blueprint_runner()
+    revision = _revision(blueprint_id, body.revision)
+    saved = runner.store.cases(blueprint_id)
+    cases = EvalCases.model_validate_json(saved).cases if saved else []
+    try:
+        report = runner.evaluate(revision, cases)
+    except Problems as exc:
+        raise _invalid(exc) from exc
+    except RunnerUnavailable as exc:
+        raise HTTPException(503, detail=str(exc)) from exc
+    return {**report.model_dump(mode="json"), "pass_rate": report.pass_rate}
+
+
 @router.get("/{blueprint_id}", response_model=Revision, response_model_exclude_none=True)
 def get_blueprint(blueprint_id: str, revision: RevisionQuery = None):
     return _revision(blueprint_id, revision)
@@ -284,8 +439,12 @@ def update_blueprint(blueprint_id: NodeId, body: Blueprint,
 
 @router.delete("/{blueprint_id}", status_code=204)
 def delete_blueprint(blueprint_id: NodeId, expected_revision: Annotated[int, Query(ge=1, le=SQLITE_MAX_INTEGER)]):
+    runner = blueprint_runner()
     try:
-        if not blueprint_runner().store.delete(blueprint_id, expected_revision):
+        # Its trigger goes too; the lock keeps a trigger check from writing it back.
+        with runner.scheduler.lock:
+            deleted = runner.store.delete(blueprint_id, expected_revision)
+        if not deleted:
             raise HTTPException(404, detail="Blueprint not found")
     except RevisionConflict as exc:
         raise HTTPException(409, detail=str(exc)) from exc
@@ -297,10 +456,51 @@ def export_blueprint(blueprint_id: str, revision: RevisionQuery = None):
     return _revision(blueprint_id, revision).blueprint
 
 
+def _trigger_view(trigger: Trigger) -> dict:
+    return trigger.model_dump(mode="json", exclude={"seen", "settling"})
+
+
+@router.get("/{blueprint_id}/trigger")
+def get_trigger(blueprint_id: NodeId):
+    record = blueprint_runner().store.trigger(blueprint_id)
+    if record is None:
+        raise HTTPException(404, detail="This blueprint has no trigger")
+    return _trigger_view(Trigger.model_validate_json(record))
+
+
+@router.put("/{blueprint_id}/trigger")
+def put_trigger(blueprint_id: NodeId, body: TriggerSettings, request: Request):
+    # A trigger runs without a person and can carry standing approvals, so it needs the desktop's credential.
+    require_tool_auth(request)
+    runner = blueprint_runner()
+    revision = _revision(blueprint_id, None)
+    with runner.scheduler.lock:
+        previous = runner.store.trigger(blueprint_id)
+        try:
+            trigger = resolve_trigger(blueprint_id, body, graph_for(revision.blueprint),
+                                      Path(app_home()).absolute() / "tool-workspace",
+                                      Trigger.model_validate_json(previous) if previous else None)
+        except Problems as exc:
+            raise _invalid(exc) from exc
+        runner.store.put_trigger(blueprint_id, trigger.model_dump_json())
+    return _trigger_view(trigger)
+
+
+@router.delete("/{blueprint_id}/trigger", status_code=204)
+def delete_trigger(blueprint_id: NodeId, request: Request):
+    require_tool_auth(request)
+    runner = blueprint_runner()
+    with runner.scheduler.lock:
+        removed = runner.store.delete_trigger(blueprint_id)
+    if not removed:
+        raise HTTPException(404, detail="This blueprint has no trigger")
+    return Response(status_code=204)
+
+
 @router.post("/{blueprint_id}/runs", response_model=RunSummary, status_code=202)
 def start_run(blueprint_id: str, body: RunRequest, request: Request, surface: RunSurface = "blueprints"):
     revision = _revision(blueprint_id, body.revision)
-    if body.mode == "local" and any(isinstance(node, ToolNode) for node in revision.blueprint.nodes):
+    if body.mode == "local" and any(_acts_outside(node) for node in revision.blueprint.nodes):
         require_tool_auth(request)
     try:
         return blueprint_runner().start(revision, body, surface=surface)
@@ -312,7 +512,7 @@ def start_run(blueprint_id: str, body: RunRequest, request: Request, surface: Ru
 
 @router.post("/{blueprint_id}/node-tests", response_model=RunSummary, status_code=202)
 def test_blueprint_node(blueprint_id: NodeId, body: NodeTestRequest, request: Request):
-    if isinstance(body.node, ToolNode):
+    if _acts_outside(body.node):
         require_tool_auth(request)
     runner = blueprint_runner()
     saved = runner.store.revision(blueprint_id)

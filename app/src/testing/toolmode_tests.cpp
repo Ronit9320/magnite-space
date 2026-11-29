@@ -215,7 +215,8 @@ QString boxText(QWidget &panel, const QString &name) {
 
 void writeCardsSayWhatWillBeLost(const Check &check) {
     const QJsonObject replace{{"action", "write"}, {"target", "/tmp/todo.txt"}, {"content", "buy eggs"},
-        {"replaces", true}, {"existing_bytes", 28}, {"removed_lines", 2}, {"total_lines", 2},
+        {"bytes", 8}, {"preview", "buy eggs"}, {"overwrite", true},
+        {"replaces", QJsonObject{{"bytes", 28}, {"modified", "2026-11-30T00:00:00+00:00"}}}, {"existing_bytes", 28}, {"removed_lines", 2}, {"total_lines", 2},
         {"removed", "1. ship the app\n2. buy milk"}};
     showWriteCard(replace, [&check](QWidget &panel) {
         check(visibleText(panel, "Replace file"), "a replacement is titled Replace file");
@@ -238,7 +239,8 @@ void writeCardsSayWhatWillBeLost(const Check &check) {
     }, check);
 
     const QJsonObject append{{"action", "write"}, {"target", "/tmp/todo.txt"}, {"content", "buy eggs"},
-        {"replaces", false}, {"append", true}, {"existing_bytes", 28}, {"newline_first", true}};
+        {"bytes", 8}, {"preview", "buy eggs"}, {"overwrite", false}, {"append", true}, {"existing_bytes", 28},
+        {"newline_first", true}};
     showWriteCard(append, [&check](QWidget &panel) {
         check(visibleText(panel, "Add to file"), "an append is titled Add to file");
         check(visibleText(panel, "Nothing in it is removed"), "it says nothing is removed");
@@ -247,7 +249,9 @@ void writeCardsSayWhatWillBeLost(const Check &check) {
     }, check);
 
     const QJsonObject unknown{{"action", "write"}, {"target", "/tmp/big.bin"}, {"content", "new"},
-        {"replaces", true}, {"existing_bytes", 900000}};
+        {"bytes", 3}, {"preview", "new"}, {"overwrite", true},
+        {"replaces", QJsonObject{{"bytes", 900000}, {"modified", "2026-11-30T00:00:00+00:00"}}},
+        {"existing_bytes", 900000}};
     showWriteCard(unknown, [&check](QWidget &panel) {
         check(visibleText(panel, "Magnite did not compare the old and new contents"),
               "a replacement that could not be compared says so");
@@ -257,7 +261,8 @@ void writeCardsSayWhatWillBeLost(const Check &check) {
 // A small model often calls "replace" when asked to add a line. The person can correct that on the card.
 void aReplacementCanBeAddedInstead(const Check &check) {
     const QJsonObject replace{{"action", "write"}, {"target", "/tmp/todo.txt"}, {"content", "buy eggs"},
-        {"replaces", true}, {"existing_bytes", 28}, {"removed_lines", 2}, {"total_lines", 2},
+        {"bytes", 8}, {"preview", "buy eggs"}, {"overwrite", true},
+        {"replaces", QJsonObject{{"bytes", 28}, {"modified", "2026-11-30T00:00:00+00:00"}}}, {"existing_bytes", 28}, {"removed_lines", 2}, {"total_lines", 2},
         {"removed", "1. ship the app\n2. buy milk"}, {"can_append", true}};
     ToolService service;
     service.action = replace;

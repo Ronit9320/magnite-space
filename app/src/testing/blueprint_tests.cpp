@@ -3,8 +3,12 @@
 
 #include "backend_client.h"
 #include "backend_manager.h"
+#include "panels/blueprintautomation.h"
+#include "panels/blueprintconnections.h"
+#include "panels/blueprintnodefields.h"
 #include "panels/blueprintpanel.h"
 #include "panels/blueprintpreview.h"
+#include "panels/blueprinttopbar.h"
 #include "panels/blueprintquickadd.h"
 #include "panels/chatpanel.h"
 #include "theme.h"
@@ -17,6 +21,10 @@
 #include <QDialog>
 #include <QDir>
 #include <QElapsedTimer>
+#include <QFile>
+#include <QGraphicsItem>
+#include <QGraphicsScene>
+#include <QGraphicsView>
 #include <QEventLoop>
 #include <QFile>
 #include <QLabel>
@@ -287,6 +295,11 @@ bool runModelBlueprintAcceptance(BlueprintPreview &session, BlueprintPanel &pane
     auto linkedNodes = linked["nodes"].toArray();
     auto linkedModel = linkedNodes.at(1).toObject();
     linkedModel.remove("adapter");
+    // An older graph: its Model node still has the LoRA adapter pin the Adapter node links to.
+    auto linkedIn = linkedModel["in"].toArray();
+    linkedIn.append(QJsonObject{{"id", "adapter"}, {"name", "LoRA adapter"}, {"type", "adapter-ref"},
+                                {"schema", QJsonObject{{"type", "string"}}}});
+    linkedModel["in"] = linkedIn;
     linkedNodes.replace(1, linkedModel);
     linkedNodes.append(session.makeNode("lora", "lora", 230, 180));
     auto linkedEdges = linked["edges"].toArray();
@@ -962,9 +975,12 @@ int runLiveBlueprintChecks(const QString &captures) {
     if (auto *save = visibleButton(panel, "Publish")) save->click();
     if (!check(until([&] { return !session.published().isEmpty() && visibleText(panel, "Revision 1"); }),
                "saving publishes a backend revision from the native editor")) return failures;
+    // The bundled examples are listed too, so the picker keeps its choice; the new revision joins the list.
     check(until([&] {
-        const auto *picker = visibleNamed<QComboBox>(chat, "Saved blueprint");
-        return picker && picker->currentData().toString() == graphId && visibleNamed<QPlainTextEdit>(chat, "Workflow inputs");
+        auto *picker = visibleNamed<QComboBox>(chat, "Saved blueprint");
+        if (!picker || picker->findData(graphId) < 0) return false;
+        if (picker->currentData().toString() != graphId) picker->setCurrentIndex(picker->findData(graphId));
+        return picker->currentData().toString() == graphId && visibleNamed<QPlainTextEdit>(chat, "Workflow inputs");
     }), "the open Conversation picker updates when the draft is published");
     if (auto *mode = visibleButton(chat, "Tool mode")) mode->click();
     auto *taskSend = visibleButton(chat, "Send ↑");
@@ -1061,83 +1077,782 @@ int runLiveBlueprintChecks(const QString &captures) {
             pump();
             capture(panel, "live-command-output-dark");
         }
+
+        // Before the canvas check below switches the view away from the run form.
+        {
+            // File writes and refusals through the same approval node. Nothing leaves the scratch folder.
+            QTemporaryDir scratch;
+            const auto submit = [&](const QJsonObject &request) {
+                if (auto *target = visibleNamed<QComboBox>(panel, "Run target")) target->setCurrentIndex(0);
+                if (auto *message = visibleNamed<QPlainTextEdit>(panel, "Run input"))
+                    message->setPlainText(BlueprintPreview::jsonText(QJsonObject{{"request", request}}));
+                if (auto *start = visibleButton(panel, "Start run")) start->click();
+            };
+            const auto contents = [](const QString &path) {
+                QFile file(path);
+                return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray("<missing>");
+            };
+            const auto showsContent = [&](const QString &expected) {
+                for (const auto *box : panel.findChildren<QPlainTextEdit *>("blueprintCode"))
+                    if (box->isVisible() && box->isReadOnly() && box->toPlainText() == expected) return true;
+                return false;
+            };
+            const auto newestRun = [&] { return session.runs(graphId).first().toObject()["id"].toString(); };
+            const auto file = scratch.filePath("approved.txt");
+
+            submit({{"action", "write"}, {"target", file}, {"content", "from magnite space"}});
+            const bool creating = until([&] { return visibleButton(panel, "Approve once") && visibleText(panel, "Create file"); });
+            check(creating && showsContent("from magnite space") && !QFile::exists(file),
+                  "a write shows its content and waits for approval");
+            if (creating) {
+                const auto id = newestRun();
+                capture(panel, "live-write-approval-dark");
+                visibleButton(panel, "Approve once")->click();
+                check(waitForState(session, id, "passed") && contents(file) == "from magnite space",
+                      "an approved write creates the file with exactly that content");
+            }
+
+            submit({{"action", "write"}, {"target", file}, {"content", "second"}, {"overwrite", true}});
+            const bool replacing = until([&] { return visibleButton(panel, "Deny") && visibleText(panel, "Replace file"); });
+            check(replacing && visibleText(panel, "This replaces the current contents"),
+                  "replacing a file is declared before approval");
+            if (replacing) {
+                const auto id = newestRun();
+                Theme::setDark(false);
+                pump();
+                capture(panel, "live-replace-approval-light");
+                // The theme switch can leave the card hidden for a few milliseconds.
+                if (check(until([&] { return visibleButton(panel, "Deny"); }), "the card is still there after a theme switch"))
+                    visibleButton(panel, "Deny")->click();
+                check(waitForState(session, id, "failed") && contents(file) == "from magnite space",
+                      "a denied replacement leaves the file unchanged");
+                Theme::setDark(true);
+                pump();
+            }
+
+            if (!python.isEmpty()) {
+                submit({{"action", "command"}, {"executable", python},
+                        {"arguments", QJsonArray{"-c", "raise SystemExit(3)"}}});
+                const bool offered = until([&] { return visibleButton(panel, "Approve once") && visibleText(panel, "SystemExit"); });
+                check(offered, "a command that will fail waits for approval");
+                if (offered) {
+                    visibleButton(panel, "Approve once")->click();
+                    check(until([&] { return outputShows("(no output)") && visibleText(panel, "Output · exit code 3"); }),
+                          "a failed command that printed nothing says so with its exit code");
+                    for (auto *box : panel.findChildren<QPlainTextEdit *>("blueprintCode")) {
+                        if (!box->isVisible() || box->accessibleName() != "Action output") continue;
+                        for (auto *parent = box->parentWidget(); parent; parent = parent->parentWidget())
+                            if (auto *area = qobject_cast<QScrollArea *>(parent)) { area->ensureWidgetVisible(box); break; }
+                    }
+                    pump(600);
+                    capture(panel, "live-command-failed-dark");
+                }
+            }
+
+            submit({{"action", "read"}, {"target", scratch.filePath("missing.txt")}});
+            check(until([&] { return visibleText(panel, "Not run") && visibleText(panel, "The file does not exist."); }),
+                  "a refused action is shown with its reason");
+            pump(600);
+            capture(panel, "live-not-run-dark");
+        }
+
+        // The canvas check runs the request the run form holds, so put the command back.
+        if (auto *message = visibleNamed<QPlainTextEdit>(panel, "Run input"))
+            message->setPlainText(BlueprintPreview::jsonText(QJsonObject{{"request",
+                QJsonObject{{"action", "command"}, {"executable", python}, {"arguments", QJsonArray{"--version"}}}}}));
+
+        // The same request started with Run on the canvas is approved on the canvas.
+        if (auto *build = visibleButton(panel, "Build")) build->click();
+        pump();
+        auto *bar = panel.findChild<BlueprintTopBar *>();
+        if (auto *run = bar ? visibleButton(*bar, "Run") : nullptr) run->click();
+        const auto canvasApproval = [&]() -> QWidget * {
+            for (auto *widget : panel.findChildren<QWidget *>("blueprintCanvasApproval"))
+                if (widget->isVisible()) return widget;
+            return nullptr;
+        };
+        if (check(until([&] {
+                auto *approval = canvasApproval();
+                return approval && visibleText(*approval, "Run command") && visibleButton(*approval, "Approve once");
+            }), "canvas run shows approvals on the canvas")) {
+            const auto canvasRun = session.runs(graphId).first().toObject()["id"].toString();
+            capture(panel, "live-canvas-approval-dark");
+            visibleButton(*canvasApproval(), "Approve once")->click();
+            check(waitForState(session, canvasRun, "passed") &&
+                      until([&] { return !canvasApproval() && visibleText(panel, "Completed"); }),
+                  "approving on the canvas completes the run and the toast reports it");
+        }
     }
 
     {
-        // File writes and refusals through the same approval node. Nothing leaves the scratch folder.
-        QTemporaryDir scratch;
-        const auto submit = [&](const QJsonObject &request) {
-            if (auto *target = visibleNamed<QComboBox>(panel, "Run target")) target->setCurrentIndex(0);
-            if (auto *message = visibleNamed<QPlainTextEdit>(panel, "Run input"))
-                message->setPlainText(BlueprintPreview::jsonText(QJsonObject{{"request", request}}));
-            if (auto *start = visibleButton(panel, "Start run")) start->click();
-        };
-        const auto contents = [](const QString &path) {
-            QFile file(path);
-            return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray("<missing>");
-        };
-        const auto showsContent = [&](const QString &expected) {
-            for (const auto *box : panel.findChildren<QPlainTextEdit *>("blueprintCode"))
-                if (box->isVisible() && box->isReadOnly() && box->toPlainText() == expected) return true;
-            return false;
-        };
-        const auto newestRun = [&] { return session.runs(graphId).first().toObject()["id"].toString(); };
-        const auto file = scratch.filePath("approved.txt");
-
-        submit({{"action", "write"}, {"target", file}, {"content", "from magnite space"}});
-        const bool creating = until([&] { return visibleButton(panel, "Approve once") && visibleText(panel, "Create file"); });
-        check(creating && showsContent("from magnite space") && !QFile::exists(file),
-              "a write shows its content and waits for approval");
-        if (creating) {
-            const auto id = newestRun();
-            capture(panel, "live-write-approval-dark");
-            visibleButton(panel, "Approve once")->click();
-            check(waitForState(session, id, "passed") && contents(file) == "from magnite space",
-                  "an approved write creates the file with exactly that content");
+        // Read files → Write a file in the clean profile, with both actions approved.
+        const QDir workspace(QDir(home.path()).filePath("tool-workspace"));
+        QDir().mkpath(workspace.filePath("inbox"));
+        for (const auto &[name, text] : {std::pair{"one.md", "first"}, std::pair{"two.md", "second"}}) {
+            QFile file(workspace.filePath(QString("inbox/") + name));
+            if (file.open(QIODevice::WriteOnly)) file.write(text);
         }
-
-        submit({{"action", "write"}, {"target", file}, {"content", "second"}});
-        const bool replacing = until([&] { return visibleButton(panel, "Deny") && visibleText(panel, "Replace file"); });
-        check(replacing && visibleText(panel, "This replaces the current contents"),
-              "replacing a file is declared before approval");
-        if (replacing) {
-            const auto id = newestRun();
-            Theme::setDark(false);
-            pump();
-            capture(panel, "live-replace-approval-light");
-            // The theme switch can leave the card hidden for a few milliseconds.
-            if (check(until([&] { return visibleButton(panel, "Deny"); }), "the card is still there after a theme switch"))
-                visibleButton(panel, "Deny")->click();
-            check(waitForState(session, id, "failed") && contents(file) == "from magnite space",
-                  "a denied replacement leaves the file unchanged");
-            Theme::setDark(true);
-            pump();
+        const auto typed = [](QJsonObject node, const QString &side, const QString &id, const QString &type,
+                              const QJsonObject &schema) {
+            auto ports = node[side].toArray();
+            for (int i = 0; i < ports.size(); ++i) {
+                auto port = ports.at(i).toObject();
+                if (port["id"] != id) continue;
+                port["type"] = type;
+                port["schema"] = schema;
+                ports.replace(i, port);
+            }
+            node[side] = ports;
+            return node;
+        };
+        const QJsonObject text{{"type", "string"}}, array{{"type", "array"}}, object{{"type", "object"}};
+        auto name = session.makeNode("constant", "name", 220, 180);
+        name["setting"] = "\"report.json\"";
+        auto write = typed(session.makeNode("write-file", "write", 440, 0), "in", "value", "array", array);
+        write["format"] = "json";
+        QJsonObject files{{"id", BlueprintPreview::id()}, {"name", "Folder report check"}, {"revision", 0}, {"dirty", true},
+            {"nodes", QJsonArray{typed(session.makeNode("input", "folder", 0, 0), "out", "value", "text", text),
+                                 session.makeNode("read-files", "read", 220, 0), name, write,
+                                 typed(typed(session.makeNode("output", "result", 660, 0), "in", "value", "receipt", object),
+                                       "out", "value", "receipt", object)}},
+            {"edges", QJsonArray{edge("folder", "value", "read", "folder"), edge("read", "files", "write", "value"),
+                                 edge("name", "value", "write", "path"), edge("write", "receipt", "result", "value")}}};
+        QJsonObject published;
+        QString publishError;
+        bool publishDone = false;
+        session.publish(files, [&](const auto &result, const auto &error) {
+            published = result;
+            publishError = error;
+            publishDone = true;
+        });
+        if (check(until([&] { return publishDone; }, 15000) && !published.isEmpty(),
+                  qPrintable("the Files check blueprint publishes " + publishError))) {
+            QString filesRun;
+            session.runLive(published, QJsonObject{{"folder", "inbox"}}, {}, false,
+                            [&](const auto &run, const auto &) { filesRun = run["id"].toString(); });
+            // Nothing on screen watches this run, so reload it while waiting.
+            QElapsedTimer sinceLoad;
+            sinceLoad.start();
+            const auto reload = [&] {
+                if (sinceLoad.elapsed() < 400) return;
+                sinceLoad.restart();
+                session.loadRun(filesRun);
+            };
+            const auto approveNext = [&](const QString &type) {
+                QJsonObject waiting;
+                const bool found = until([&] {
+                    reload();
+                    for (const auto &value : session.run(filesRun)["decisions"].toArray())
+                        if (value.toObject()["status"] == "waiting" && value.toObject()["type"] == type)
+                            waiting = value.toObject();
+                    return !waiting.isEmpty();
+                }, 15000);
+                if (found) session.decide(filesRun, true, waiting);
+                return found;
+            };
+            const bool approved = until([&] { return !filesRun.isEmpty(); }) && approveNext("Read files")
+                                  && approveNext("Create file");
+            QFile report(workspace.filePath("report.json"));
+            const bool written = approved && until([&] {
+                                     reload();
+                                     return session.run(filesRun)["status"] == "passed";
+                                 }, 20000)
+                                 && report.open(QIODevice::ReadOnly);
+            const auto rows = written ? QJsonDocument::fromJson(report.readAll()).array() : QJsonArray{};
+            const bool ok = rows.size() == 2 && rows.at(0).toObject()["name"] == "one.md"
+                            && rows.at(1).toObject()["name"] == "two.md";
+            if (!ok)
+                std::fprintf(stderr, "[blueprints-live] files run %s: approved=%d %s\n", qPrintable(filesRun), approved,
+                             QJsonDocument(session.run(filesRun)).toJson(QJsonDocument::Compact).left(3000).constData());
+            check(ok, "files node reads a folder and writes a report after approvals");
         }
+    }
 
-        if (!python.isEmpty()) {
-            submit({{"action", "command"}, {"executable", python},
-                    {"arguments", QJsonArray{"-c", "raise SystemExit(3)"}}});
-            const bool offered = until([&] { return visibleButton(panel, "Approve once") && visibleText(panel, "SystemExit"); });
-            check(offered, "a command that will fail waits for approval");
-            if (offered) {
-                visibleButton(panel, "Approve once")->click();
-                check(until([&] { return outputShows("(no output)") && visibleText(panel, "Output · exit code 3"); }),
-                      "a failed command that printed nothing says so with its exit code");
-                for (auto *box : panel.findChildren<QPlainTextEdit *>("blueprintCode")) {
-                    if (!box->isVisible() || box->accessibleName() != "Action output") continue;
-                    for (auto *parent = box->parentWidget(); parent; parent = parent->parentWidget())
-                        if (auto *area = qobject_cast<QScrollArea *>(parent)) { area->ensureWidgetVisible(box); break; }
+    {
+        // W4 and W5: one small child, "Label item" (a row → "<name>"), reused for every dataset row and
+        // for every file in a folder.
+        const QJsonObject text{{"type", "string"}}, object{{"type", "object"}}, array{{"type", "array"}};
+        const auto port = [](const QString &id, const QString &type, const QJsonObject &schema) {
+            return QJsonObject{{"id", id}, {"name", id}, {"type", type}, {"schema", schema}};
+        };
+        const auto with = [](QJsonObject node, const QJsonArray &in, const QJsonArray &out) {
+            node["in"] = in;
+            node["out"] = out;
+            return node;
+        };
+        const auto publish = [&](QJsonObject graph) {
+            QJsonObject published;
+            QString error;
+            bool done = false;
+            session.publish(graph, [&](const auto &result, const auto &message) {
+                published = result;
+                error = message;
+                done = true;
+            });
+            until([&] { return done; }, 15000);
+            if (published.isEmpty()) std::fprintf(stderr, "[blueprints-live] publish failed: %s\n", qPrintable(error));
+            return published;
+        };
+        auto field = with(session.makeNode("field", "name", 200, 0), {port("value", "object", object)},
+                          {port("value", "text", text)});
+        field["setting"] = "name";
+        auto fill = with(session.makeNode("template", "fill", 400, 0), {port("name", "text", text)},
+                         {port("value", "text", text)});
+        fill["setting"] = "<{name}>";
+        const auto child = publish(QJsonObject{{"id", BlueprintPreview::id()}, {"name", "Label item"}, {"revision", 0},
+            {"dirty", true}, {"nodes", QJsonArray{
+                with(session.makeNode("input", "item", 0, 0), {}, {port("value", "object", object)}), field, fill,
+                with(session.makeNode("output", "label", 600, 0), {port("value", "text", text)},
+                     {port("value", "text", text)})}},
+            {"edges", QJsonArray{edge("item", "value", "name", "value"), edge("name", "value", "fill", "name"),
+                                 edge("fill", "value", "label", "value")}}});
+        if (check(!child.isEmpty(), "the Label item child publishes")) {
+            BlueprintNodeFields fields(session, "workflow", session.makeNode("run-blueprint", "run", 0, 0));
+            int edits = 0;
+            QObject::connect(&fields, &BlueprintNodeFields::edited, [&] { ++edits; });
+            if (auto *pick = fields.findChild<QComboBox *>("Blueprint"))
+                pick->setCurrentIndex(pick->findData(child["id"].toString()));
+            check(until([&] { return edits > 0 && fields.node()["in"].toArray().first().toObject()["id"] == "item"; })
+                      && fields.node()["out"].toArray().first().toObject()["id"] == "label" && fields.portsChanged(),
+                  "picking a child sets the node's pins from the child once its revision loads");
+
+            const auto [eachIn, eachOut] = BlueprintPreview::childPorts(child, "for-each", "item");
+            auto each = with(session.makeNode("for-each", "each", 200, 0), eachIn, eachOut);
+            each["blueprint"] = child["id"];
+            each["revision"] = child["revision"];
+            each["itemInput"] = "item";
+            const auto results = with(session.makeNode("output", "result", 400, 0), {port("value", "array", eachOut.first().toObject()["schema"].toObject())},
+                                      {port("value", "array", eachOut.first().toObject()["schema"].toObject())});
+            auto rows = session.makeNode("dataset-rows", "rows", 0, 0);
+            rows["setting"] = R"([{"name": "a"}, {"name": "b"}, {"name": "c"}])";
+            const auto w4 = publish(QJsonObject{{"id", BlueprintPreview::id()}, {"name", "Label every row"}, {"revision", 0},
+                {"dirty", true}, {"nodes", QJsonArray{rows, each, results}},
+                {"edges", QJsonArray{edge("rows", "rows", "each", "items"), edge("each", "results", "result", "value")}}});
+            QString w4Run;
+            if (!w4.isEmpty())
+                session.runLive(w4, QJsonObject{}, {}, false, [&](const auto &run, const auto &) { w4Run = run["id"].toString(); });
+            QElapsedTimer sinceLoad;
+            sinceLoad.start();
+            const auto settled = [&](const QString &id) {
+                return until([&] {
+                    if (sinceLoad.elapsed() > 400) {
+                        sinceLoad.restart();
+                        session.loadRun(id);
+                    }
+                    const auto status = session.run(id)["status"].toString();
+                    return status == "passed" || status == "failed";
+                }, 20000);
+            };
+            const bool w4Done = until([&] { return !w4Run.isEmpty(); }) && settled(w4Run);
+            const auto w4Record = session.run(w4Run);
+            QJsonObject eachStep;
+            for (const auto &value : w4Record["steps"].toArray())
+                if (value.toObject()["id"] == "each") eachStep = value.toObject();
+            check(w4Done && w4Record["status"] == "passed"
+                      && w4Record["result"].toObject()["result"].toArray() == QJsonArray{"<a>", "<b>", "<c>"}
+                      && eachStep["items"].toArray().size() == 3
+                      && eachStep["progress"].toObject()["done"] == 3,
+                  "W4: For each labels every dataset row in order and records each item");
+            if (w4Done) {
+                panel.openRun(w4Run);
+                pump(200);
+                for (auto *step : panel.findChildren<QPushButton *>("blueprintStep"))
+                    if (step->isVisible() && step->property("blueprintStep") == "each" && !step->isChecked()) step->click();
+                pump(100);
+                check(visibleText(panel, "Item 3 of 3") && visibleText(panel, "Item 2"),
+                      "W4: the run trace shows the item count and every item");
+                capture(panel, "live-for-each-trace-dark");
+            }
+
+            // W5: the same child over every Markdown file in a folder, then one report file.
+            const QDir workspace(QDir(home.path()).filePath("tool-workspace"));
+            auto folder = with(session.makeNode("input", "folder", 0, 0), {}, {port("value", "text", text)});
+            auto read = session.makeNode("read-files", "read", 200, 0);
+            read["pattern"] = "*.md";
+            auto eachFile = each;
+            eachFile["x"] = 400;
+            auto name = session.makeNode("constant", "path", 400, 200);
+            name["setting"] = "\"labels.md\"";
+            auto write = with(session.makeNode("write-file", "write", 600, 0),
+                              {port("value", "array", eachOut.first().toObject()["schema"].toObject()), port("path", "text", text)},
+                              {port("receipt", "receipt", object)});
+            write["format"] = "markdown";
+            const auto receipt = with(session.makeNode("output", "result", 800, 0), {port("value", "receipt", object)},
+                                      {port("value", "receipt", object)});
+            const auto w5 = publish(QJsonObject{{"id", BlueprintPreview::id()}, {"name", "Label every file"}, {"revision", 0},
+                {"dirty", true}, {"nodes", QJsonArray{folder, read, eachFile, name, write, receipt}},
+                {"edges", QJsonArray{edge("folder", "value", "read", "folder"), edge("read", "files", "each", "items"),
+                                     edge("each", "results", "write", "value"), edge("path", "value", "write", "path"),
+                                     edge("write", "receipt", "result", "value")}}});
+            QString w5Run;
+            if (!w5.isEmpty())
+                session.runLive(w5, QJsonObject{{"folder", "inbox"}}, {}, false,
+                                [&](const auto &run, const auto &) { w5Run = run["id"].toString(); });
+            const auto approve = [&](const QString &type) {
+                QJsonObject waiting;
+                const bool found = until([&] {
+                    if (sinceLoad.elapsed() > 400) {
+                        sinceLoad.restart();
+                        session.loadRun(w5Run);
+                    }
+                    for (const auto &value : session.run(w5Run)["decisions"].toArray())
+                        if (value.toObject()["status"] == "waiting" && value.toObject()["type"] == type)
+                            waiting = value.toObject();
+                    return !waiting.isEmpty();
+                }, 15000);
+                if (found) session.decide(w5Run, true, waiting);
+                return found;
+            };
+            const bool w5Approved = until([&] { return !w5Run.isEmpty(); }) && approve("Read files") && approve("Create file");
+            QFile labels(workspace.filePath("labels.md"));
+            const bool w5Done = w5Approved && settled(w5Run) && session.run(w5Run)["status"] == "passed"
+                                && labels.open(QIODevice::ReadOnly);
+            const auto written = w5Done ? QString::fromUtf8(labels.readAll()) : QString();
+            if (!w5Done)
+                std::fprintf(stderr, "[blueprints-live] W5 run: %s\n",
+                             QJsonDocument(session.run(w5Run)).toJson(QJsonDocument::Compact).left(2500).constData());
+            check(written.contains("<one.md>") && written.contains("<two.md>"),
+                  "W5: For each labels every file in a folder and one approved write saves the report");
+
+            // W6 (Phase 4): Run command passes a hostile path as one argument, after approving the exact command.
+            QDir(workspace).mkpath("scripts");
+            QFile notify(workspace.filePath("scripts/notify.sh"));
+            if (notify.open(QIODevice::WriteOnly)) {
+                notify.write("#!/bin/sh\necho \"count=$#\"\necho \"sent $1\"\n");
+                notify.close();
+                notify.setPermissions(notify.permissions() | QFileDevice::ExeOwner);
+            }
+            auto csvPath = with(session.makeNode("input", "path", 0, 0), {}, {port("value", "text", text)});
+            auto command = with(session.makeNode("run-command", "notify", 200, 0), {port("path", "text", text)},
+                                {port("receipt", "receipt", object)});
+            command["timeout_s"] = "20";
+            const auto commandOut = with(session.makeNode("output", "result", 400, 0), {port("value", "receipt", object)},
+                                         {port("value", "receipt", object)});
+            const auto w6 = publish(QJsonObject{{"id", BlueprintPreview::id()}, {"name", "Notify"}, {"revision", 0},
+                {"dirty", true}, {"nodes", QJsonArray{csvPath, command, commandOut}},
+                {"edges", QJsonArray{edge("path", "value", "notify", "path"), edge("notify", "receipt", "result", "value")}}});
+            const QString hostile = "triage report; touch pwned.txt.csv";
+            QString w6Run;
+            if (!w6.isEmpty())
+                session.runLive(w6, QJsonObject{{"path", hostile}}, {}, false,
+                                [&](const auto &run, const auto &) { w6Run = run["id"].toString(); });
+            QJsonObject commandCard;
+            const bool w6Asked = until([&] { return !w6Run.isEmpty(); }) && until([&] {
+                if (sinceLoad.elapsed() > 400) {
+                    sinceLoad.restart();
+                    session.loadRun(w6Run);
                 }
-                pump(600);
-                capture(panel, "live-command-failed-dark");
+                for (const auto &value : session.run(w6Run)["decisions"].toArray())
+                    if (value.toObject()["status"] == "waiting" && value.toObject()["type"] == "Run command")
+                        commandCard = value.toObject();
+                return !commandCard.isEmpty();
+            }, 15000);
+            check(w6Asked && commandCard["args"].toArray() == QJsonArray{hostile} && commandCard["timeout"].toInt() == 20
+                      && commandCard["executable"].toString().endsWith("scripts/notify.sh"),
+                  "W6: the approval shows the exact program, the path as one argument and the time limit");
+            if (w6Asked) session.decide(w6Run, true, commandCard);
+            QJsonObject w6Receipt;
+            if (w6Asked && settled(w6Run))
+                for (const auto &value : session.run(w6Run)["steps"].toArray())
+                    if (value.toObject()["id"] == "notify") w6Receipt = value.toObject()["output"].toObject()["receipt"].toObject();
+            check(w6Receipt["exit_code"].toInt(-1) == 0 && w6Receipt["output"].toString().contains("count=1")
+                      && w6Receipt["output"].toString().contains("sent " + hostile) && !workspace.exists("pwned.txt.csv"),
+                  "W6: the command runs once with the path quoted and returns its exit code and output");
+            if (w6Receipt.isEmpty())
+                std::fprintf(stderr, "[blueprints-live] W6 run: %s\n",
+                             QJsonDocument(session.run(w6Run)).toJson(QJsonDocument::Compact).left(2500).constData());
+
+            // Phase 5: the bundled examples are there on connect, laid out by step depth.
+            QHash<QString, QString> examples;
+            check(until([&] {
+                for (const auto &value : session.saved()) {
+                    const auto item = value.toObject();
+                    if (item["name"].toString().startsWith("Example ")) examples[item["name"].toString()] = item["id"].toString();
+                }
+                return examples.size() >= 9;
+            }, 15000), "the nine bundled examples (A, B and C) are listed when the app connects");
+            QJsonObject morning;
+            bool loaded = false;
+            session.getBlueprint(examples.value("Example C · Morning inbox"), true, [&](const auto &graph, const auto &) {
+                morning = graph;
+                loaded = true;
+            });
+            until([&] { return loaded; }, 10000);
+            QSet<QString> spots;
+            QSet<int> columns;
+            for (const auto &value : morning["nodes"].toArray()) {
+                const auto node = value.toObject();
+                spots.insert(QString("%1,%2").arg(node["x"].toInt()).arg(node["y"].toInt()));
+                columns.insert(node["x"].toInt());
+            }
+            check(morning["nodes"].toArray().size() >= 20 && spots.size() == morning["nodes"].toArray().size()
+                      && columns.size() >= 5,
+                  "an example opens laid out left to right by step depth, with no two steps on top of each other");
+
+            // Example C · Apply rules runs from the canvas without a model and flags a large refund.
+            QJsonObject rules;
+            loaded = false;
+            session.getBlueprint(examples.value("Example C · Apply rules"), true, [&](const auto &graph, const auto &) {
+                rules = graph;
+                loaded = true;
+            });
+            until([&] { return loaded; }, 10000);
+            const QJsonObject bigRefund{{"queue", "billing"}, {"priority", 2}, {"customer", "Tom"}, {"order_id", "D-900"},
+                                        {"refund_amount", 640}, {"summary", "Broken machine."}};
+            QString rulesRun;
+            if (!rules.isEmpty())
+                session.runLive(rules, QJsonObject{{"triage", bigRefund}}, {}, false,
+                                [&](const auto &run, const auto &) { rulesRun = run["id"].toString(); });
+            QJsonObject decision;
+            if (until([&] { return !rulesRun.isEmpty(); }) && settled(rulesRun))
+                for (const auto &value : session.run(rulesRun)["steps"].toArray())
+                    if (value.toObject()["id"] == "rules_object") decision = value.toObject()["output"].toObject()["value"].toObject();
+            check(decision["review"].toBool() && decision["reason"].toString() == "Needs review: Broken machine.",
+                  "Example C · Apply rules sends a 640 refund to a person");
+            if (!rulesRun.isEmpty()) {
+                panel.openRun(rulesRun);
+                pump(400);
+                capture(panel, "live-example-apply-rules-dark");
+            }
+
+            // Save to dataset adds rows to a Training dataset without an approval.
+            const QJsonObject rowSchema{{"type", "object"}, {"properties", QJsonObject{{"text", text}}}};
+            const QJsonObject rowsSchema{{"type", "array"}, {"items", rowSchema}};
+            auto rowNode = session.makeNode("dataset-rows", "rows", 0, 0);
+            rowNode["setting"] = R"([{"text": "first"}, {"text": "second"}])";
+            rowNode["out"] = QJsonArray{port("rows", "array", rowsSchema)};
+            auto saveRows = with(session.makeNode("append-rows", "save", 200, 0), {port("rows", "array", rowsSchema)},
+                                 {port("receipt", "receipt", object)});
+            saveRows["dataset_name"] = "Live check rows";
+            const auto savedOut = with(session.makeNode("output", "result", 400, 0), {port("value", "receipt", object)},
+                                       {port("value", "receipt", object)});
+            const auto saving = publish(QJsonObject{{"id", BlueprintPreview::id()}, {"name", "Save rows"}, {"revision", 0},
+                {"dirty", true}, {"nodes", QJsonArray{rowNode, saveRows, savedOut}},
+                {"edges", QJsonArray{edge("rows", "rows", "save", "rows"), edge("save", "receipt", "result", "value")}}});
+            QString saveRun;
+            if (!saving.isEmpty())
+                session.runLive(saving, QJsonObject{}, {}, false, [&](const auto &run, const auto &error) {
+                    saveRun = run["id"].toString();
+                    if (!error.isEmpty()) std::fprintf(stderr, "[blueprints-live] save rows start: %s\n", qPrintable(error));
+                });
+            QJsonObject saveReceipt;
+            if (until([&] { return !saveRun.isEmpty(); }) && settled(saveRun))
+                for (const auto &value : session.run(saveRun)["steps"].toArray())
+                    if (value.toObject()["id"] == "save") saveReceipt = value.toObject()["output"].toObject()["receipt"].toObject();
+            check(saveReceipt["rows_added"].toInt() == 2 && saveReceipt["name"] == "Live check rows"
+                      && session.run(saveRun)["decisions"].toArray().isEmpty(),
+                  "Save to dataset adds two rows to a named Training dataset with no approval");
+            if (saveReceipt["rows_added"].toInt() != 2)
+                std::fprintf(stderr, "[blueprints-live] save rows: %s\n",
+                             QJsonDocument(session.run(saveRun)).toJson(QJsonDocument::Compact).left(2000).constData());
+
+            // A schedule trigger saves beside the blueprint, and its dialog shows it.
+            QString triggerError = "pending";
+            session.api("PUT", "/blueprints/" + rules["id"].toString() + "/trigger",
+                QJsonObject{{"kind", "schedule"}, {"schedule", QJsonObject{{"daily_at", "07:30"}}},
+                            {"inputs", QJsonObject{{"triage", bigRefund}}}},
+                [&](const auto &, const auto &error) { triggerError = error; });
+            until([&] { return triggerError != "pending"; }, 8000);
+            check(triggerError.isEmpty(), "a daily trigger saves for Example C · Apply rules");
+            QString shownTime;
+            QTimer::singleShot(0, &panel, [&] {
+                QTimer::singleShot(1200, &panel, [&] {
+                    auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+                    if (!dialog) return;
+                    if (auto *time = dialog->findChild<QLineEdit *>("Time (24-hour)")) shownTime = time->text();
+                    for (auto *line : dialog->findChildren<QLineEdit *>())
+                        if (line->accessibleName() == "Time (24-hour)") shownTime = line->text();
+                    capture(*dialog, "live-trigger-dialog-dark");
+                    dialog->reject();
+                });
+            });
+            openBlueprintTrigger(session, &panel, rules);
+            check(shownTime == "07:30", "Run automatically shows the saved daily time");
+
+            // Evaluate: two labeled cases for Apply rules, one of them expecting the wrong decision.
+            QString reportText;
+            QTimer::singleShot(0, &panel, [&] {
+                auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+                if (!dialog) return;
+                QPlainTextEdit *cases = nullptr;
+                for (auto *edit : dialog->findChildren<QPlainTextEdit *>())
+                    if (edit->accessibleName() == "Cases (JSON)") cases = edit;
+                QJsonObject small = bigRefund;
+                small["refund_amount"] = 20;
+                const QJsonArray list{
+                    QJsonObject{{"id", "big-refund"}, {"inputs", QJsonObject{{"triage", bigRefund}}},
+                                {"expected", QJsonObject{{"rules", QJsonObject{{"review", true}}}}}},
+                    QJsonObject{{"id", "small-refund"}, {"inputs", QJsonObject{{"triage", small}}},
+                                {"expected", QJsonObject{{"rules", QJsonObject{{"review", true}}}}}}};
+                if (cases) cases->setPlainText(QString::fromUtf8(QJsonDocument(list).toJson()));
+                for (auto *button : dialog->findChildren<QPushButton *>())
+                    if (button->text().startsWith("Evaluate revision")) button->click();
+                auto *poll = new QTimer(dialog);
+                poll->setInterval(200);
+                QObject::connect(poll, &QTimer::timeout, dialog, [&, dialog, poll] {
+                    for (auto *label : dialog->findChildren<QLabel *>())
+                        if (label->text().contains("cases passed") && !label->text().contains("done…"))
+                            reportText = label->text();
+                    static int ticks = 0;
+                    if (!reportText.isEmpty() || ++ticks > 75) {
+                        poll->stop();
+                        capture(*dialog, "live-evaluate-dialog-dark");
+                        dialog->accept();
+                    }
+                });
+                poll->start();
+            });
+            openBlueprintEvaluation(session, &panel, rules);
+            check(reportText.contains("1 of 2 cases passed (50%)") && reportText.contains("rules.review: 1 of 2")
+                      && reportText.contains("small-refund: rules.review is false, expected true"),
+                  "Evaluate runs both cases and reports the pass rate, the field score and the failing case");
+            if (!reportText.contains("1 of 2")) std::fprintf(stderr, "[blueprints-live] evaluate: %s\n", qPrintable(reportText));
+
+            // Connections: a newer Apply rules makes Process one email's link outdated; the view re-pins it.
+            const auto rulesId = examples.value("Example C · Apply rules");
+            const auto processId = examples.value("Example C · Process one email");
+            QJsonObject rulesRevision;
+            QString pending = "pending";
+            session.api("GET", "/blueprints/" + rulesId, {}, [&](const auto &doc, const auto &error) {
+                rulesRevision = doc;
+                pending = error;
+            });
+            until([&] { return pending != "pending"; }, 8000);
+            auto renamed = rulesRevision["blueprint"].toObject();
+            renamed["name"] = "Example C · Apply rules (v2)";
+            pending = "pending";
+            session.api("PUT", QString("/blueprints/%1?expected_revision=%2").arg(rulesId).arg(rulesRevision["revision"].toInt()),
+                        renamed, [&](const auto &, const auto &error) { pending = error; });
+            until([&] { return pending != "pending"; }, 8000);
+            check(pending.isEmpty(), "a second revision of Apply rules saves");
+            int cards = 0, lines = 0;
+            QString outdatedDetail;
+            bool repinned = false;
+            QTimer::singleShot(0, &panel, [&] {
+                auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+                if (!dialog) return;
+                auto *view = dialog->findChild<QGraphicsView *>("blueprintConnections");
+                auto *poll = new QTimer(dialog);
+                poll->setInterval(200);
+                int ticks = 0, stage = 0;
+                QObject::connect(poll, &QTimer::timeout, dialog, [&, dialog, view, poll, ticks, stage]() mutable {
+                    if (++ticks > 120) { poll->stop(); dialog->reject(); return; }
+                    QGraphicsItem *target = nullptr;
+                    cards = lines = 0;
+                    for (auto *item : view->scene()->items()) {
+                        const auto key = item->data(0).toString();
+                        cards += key.startsWith("card:");
+                        lines += key.startsWith("link:");
+                        if (key == "link:" + processId + ":rules_step") target = item;
+                    }
+                    auto *latest = dialog->findChild<QPushButton *>("connectionsLatest");
+                    if (stage == 0 && target && cards >= 9) {
+                        view->scene()->clearSelection();
+                        target->setSelected(true);
+                        for (auto *label : dialog->findChildren<QLabel *>())
+                            if (label->text().contains("pinned to revision")) outdatedDetail = label->text();
+                        capture(*dialog, "live-connections-dark");
+                        if (latest && latest->isEnabled()) latest->click();
+                        stage = 1;
+                    } else if (stage == 1) {
+                        // The view reloads after re-pinning and keeps the line selected.
+                        for (auto *label : dialog->findChildren<QLabel *>())
+                            if (label->text().contains("pinned to revision 2")) repinned = true;
+                        if (repinned) { poll->stop(); dialog->reject(); }
+                    }
+                });
+                poll->start();
+            });
+            openBlueprintConnections(session, &panel);
+            check(cards >= 9 && lines >= 5, "Connections shows every example as a card and each call as a line");
+            check(outdatedDetail.contains("Revision 2 is the latest"),
+                  "a line pinned to an older child revision says a newer one exists");
+            QJsonObject map;
+            pending = "pending";
+            session.api("GET", "/blueprints/connections", {}, [&](const auto &doc, const auto &error) {
+                map = doc;
+                pending = error;
+            });
+            until([&] { return pending != "pending"; }, 8000);
+            QString status;
+            for (const auto &value : map["links"].toArray())
+                if (value.toObject()["parent_id"] == processId && value.toObject()["node_id"] == "rules_step")
+                    status = value.toObject()["status"].toString() + QString::number(value.toObject()["pinned"].toInt());
+            check(repinned && status == "current2", "Use the latest revision re-pins the step from the Connections view");
+
+            // A node pinned to an older child revision can move to the latest one without losing its wires.
+            auto revised = child;
+            revised["dirty"] = true;
+            const auto second = publish(revised);
+            if (check(second["revision"].toInteger() == child["revision"].toInteger() + 1, "the child publishes again")) {
+                BlueprintNodeFields pinned(session, "workflow", each);
+                auto *pick = pinned.findChild<QComboBox *>("Blueprint");
+                const auto pinnedText = QString("Label item · Rev %1 (pinned)").arg(child["revision"].toInteger());
+                const auto latestText = QString("Label item · Rev %1 (latest)").arg(second["revision"].toInteger());
+                check(pick && pick->currentText() == pinnedText && pick->findText(latestText) >= 0,
+                      "the picker keeps the pinned revision and offers the latest one");
+                int edits = 0;
+                QObject::connect(&pinned, &BlueprintNodeFields::edited, [&] { ++edits; });
+                if (pick) pick->setCurrentIndex(pick->findText(latestText));
+                check(until([&] { return edits > 0; })
+                          && pinned.node()["revision"].toInteger() == second["revision"].toInteger(),
+                      "choosing the latest revision updates the node's pin");
+            }
+
+            // Phase 2: a Branch skips the path not taken, and a failing step can take its failure path.
+            const QJsonObject integer{{"type", "integer"}}, boolean{{"type", "boolean"}};
+            const auto runAndOpen = [&](const QJsonObject &graph, const QJsonObject &inputs) {
+                QString id;
+                session.runLive(graph, inputs, {}, false, [&](const auto &run, const auto &) { id = run["id"].toString(); });
+                const bool done = until([&] { return !id.isEmpty(); }) && settled(id);
+                if (done) {
+                    panel.openRun(id);
+                    pump(200);
+                }
+                return done ? session.run(id) : QJsonObject{};
+            };
+            auto ten = with(session.makeNode("constant", "ten", 0, 120), {}, {port("value", "integer", integer)});
+            ten["setting"] = "10";
+            auto over = with(session.makeNode("compare", "over", 150, 0), {port("left", "integer", integer), port("right", "integer", integer)},
+                             {port("value", "boolean", boolean)});
+            over["setting"] = "greater";
+            auto split = with(session.makeNode("branch", "split", 300, 0), {port("condition", "boolean", boolean), port("value", "integer", integer)},
+                              {port("true", "integer", integer), port("false", "integer", integer)});
+            auto big = with(session.makeNode("template", "big", 450, 0), {port("v", "integer", integer)}, {port("value", "text", text)});
+            big["setting"] = "big {v}";
+            auto small = with(session.makeNode("template", "small", 450, 150), {port("v", "integer", integer)}, {port("value", "text", text)});
+            small["setting"] = "small {v}";
+            const auto join = with(session.makeNode("merge", "join", 600, 0), {port("a", "text", text), port("b", "text", text)},
+                                   {port("value", "text", text)});
+            const auto sized = publish(QJsonObject{{"id", BlueprintPreview::id()}, {"name", "Size check"}, {"revision", 0},
+                {"dirty", true}, {"nodes", QJsonArray{with(session.makeNode("input", "n", 0, 0), {}, {port("value", "integer", integer)}),
+                    ten, over, split, big, small, join,
+                    with(session.makeNode("output", "label", 750, 0), {port("value", "text", text)}, {port("value", "text", text)})}},
+                {"edges", QJsonArray{edge("n", "value", "over", "left"), edge("ten", "value", "over", "right"),
+                    edge("over", "value", "split", "condition"), edge("n", "value", "split", "value"),
+                    edge("split", "true", "big", "v"), edge("split", "false", "small", "v"),
+                    edge("big", "value", "join", "a"), edge("small", "value", "join", "b"), edge("join", "value", "label", "value")}}});
+            const auto branchRun = sized.isEmpty() ? QJsonObject{} : runAndOpen(sized, QJsonObject{{"n", 3}});
+            QString bigStatus;
+            for (const auto &value : branchRun["steps"].toArray())
+                if (value.toObject()["id"] == "big") bigStatus = value.toObject()["status"].toString();
+            check(branchRun["status"] == "passed" && branchRun["result"].toObject()["label"] == "small 3" && bigStatus == "skipped"
+                      && visibleText(panel, "Skipped · not on the path taken"),
+                  "a Branch runs only the path taken, Merge carries it on, and the trace marks the other path skipped");
+
+            auto strict = with(session.makeNode("validate", "strict", 150, 0), {port("value", "text", text)}, {port("value", "text", text)});
+            strict["setting"] = R"({"type": "string", "minLength": 50})";
+            strict["onFailure"] = "fallback";
+            strict["retries"] = "0";
+            auto outs = strict["out"].toArray();
+            outs.append(port("failed", "object", object));
+            strict["out"] = outs;
+            auto why = with(session.makeNode("field", "why", 300, 150), {port("value", "object", object)}, {port("value", "object", object)});
+            why["path"] = "error";
+            const auto rescue = publish(QJsonObject{{"id", BlueprintPreview::id()}, {"name", "Failure path check"}, {"revision", 0},
+                {"dirty", true}, {"nodes", QJsonArray{with(session.makeNode("input", "note", 0, 0), {}, {port("value", "text", text)}),
+                    strict, why,
+                    with(session.makeNode("output", "ok", 300, 0), {port("value", "text", text)}, {port("value", "text", text)}),
+                    with(session.makeNode("output", "rescued", 450, 150), {port("value", "object", object)}, {port("value", "object", object)})}},
+                {"edges", QJsonArray{edge("note", "value", "strict", "value"), edge("strict", "value", "ok", "value"),
+                    edge("strict", "failed", "why", "value"), edge("why", "value", "rescued", "value")}}});
+            const auto rescueRun = rescue.isEmpty() ? QJsonObject{} : runAndOpen(rescue, QJsonObject{{"note", "too short"}});
+            check(rescueRun["status"] == "passed" && rescueRun["result"].toObject().contains("rescued")
+                      && !rescueRun["result"].toObject().contains("ok") && visibleText(panel, "Took the failure path"),
+                  "a failing step takes its failure path instead of stopping the run, and the trace says so");
+            capture(panel, "live-failure-path-dark");
+
+            // Phase 3, example B without a model: read every paper, take its title from the first chunk, then
+            // sort, save a CSV and list the titles.
+            QDir().mkpath(workspace.filePath("papers"));
+            for (const auto &[name, body] : {std::pair{"a.md", "# Zebra study\n\nMethods."}, std::pair{"b.md", "# Ant paper\n\nResults."}}) {
+                QFile file(workspace.filePath(QString("papers/") + name));
+                if (file.open(QIODevice::WriteOnly)) file.write(body);
+            }
+            auto getText = with(session.makeNode("field", "text", 150, 0), {port("value", "object", object)}, {port("value", "text", text)});
+            getText["path"] = "text";
+            auto getName = with(session.makeNode("field", "name", 150, 150), {port("value", "object", object)}, {port("value", "text", text)});
+            getName["path"] = "name";
+            auto chunker = with(session.makeNode("split", "chunks", 300, 0), {port("value", "text", text)}, {port("pieces", "array", array)});
+            chunker["mode"] = "chunks";
+            chunker["size"] = "2000";
+            auto first = with(session.makeNode("pick", "first", 450, 0), {port("value", "array", array)}, {port("value", "text", text)});
+            first["position"] = "first";
+            auto title = with(session.makeNode("extract", "title", 600, 0), {port("value", "text", text)}, {port("value", "object", object)});
+            title["pattern"] = "(?m)^# (?P<title>.+)$";
+            title["mode"] = "groups";
+            const auto file = with(session.makeNode("build-object", "file", 300, 150), {port("file", "text", text)}, {port("value", "object", object)});
+            const auto row = with(session.makeNode("merge-objects", "row", 750, 0), {port("a", "object", object), port("b", "object", object)},
+                                  {port("value", "object", object)});
+            const auto paper = publish(QJsonObject{{"id", BlueprintPreview::id()}, {"name", "Read one paper"}, {"revision", 0},
+                {"dirty", true}, {"nodes", QJsonArray{with(session.makeNode("input", "paper", 0, 0), {}, {port("value", "object", object)}),
+                    getText, getName, chunker, first, title, file, row,
+                    with(session.makeNode("output", "record", 900, 0), {port("value", "object", object)}, {port("value", "object", object)})}},
+                {"edges", QJsonArray{edge("paper", "value", "text", "value"), edge("paper", "value", "name", "value"),
+                    edge("text", "value", "chunks", "value"), edge("chunks", "pieces", "first", "value"),
+                    edge("first", "value", "title", "value"), edge("name", "value", "file", "file"),
+                    edge("title", "value", "row", "a"), edge("file", "value", "row", "b"), edge("row", "value", "record", "value")}}});
+            if (check(!paper.isEmpty(), "the Read one paper child publishes")) {
+                const auto [paperIn, paperOut] = BlueprintPreview::childPorts(paper, "for-each", "paper");
+                auto eachPaper = with(session.makeNode("for-each", "each", 300, 0), paperIn, paperOut);
+                eachPaper["blueprint"] = paper["id"];
+                eachPaper["revision"] = paper["revision"];
+                eachPaper["itemInput"] = "paper";
+                auto readPapers = session.makeNode("read-files", "read", 150, 0);
+                readPapers["pattern"] = "*.md";
+                auto sorted = session.makeNode("sort", "sorted", 450, 0);
+                sorted["setting"] = "title";
+                auto csvName = session.makeNode("constant", "csv", 450, 150);
+                csvName["setting"] = "\"papers.csv\"";
+                auto saveCsv = with(session.makeNode("write-file", "save", 600, 0), {port("value", "array", array), port("path", "text", text)},
+                                    {port("receipt", "receipt", object)});
+                saveCsv["format"] = "csv";
+                auto titles = with(session.makeNode("pluck", "titles", 450, 300), {port("rows", "array", array)}, {port("values", "array", array)});
+                titles["path"] = "title";
+                auto listed = with(session.makeNode("join", "listed", 600, 300), {port("items", "array", array)}, {port("value", "text", text)});
+                listed["separator"] = ", ";
+                const auto table = publish(QJsonObject{{"id", BlueprintPreview::id()}, {"name", "Literature table"}, {"revision", 0},
+                    {"dirty", true}, {"nodes", QJsonArray{with(session.makeNode("input", "folder", 0, 0), {}, {port("value", "text", text)}),
+                        readPapers, eachPaper, sorted, csvName, saveCsv, titles, listed,
+                        with(session.makeNode("output", "saved", 750, 0), {port("value", "receipt", object)}, {port("value", "receipt", object)}),
+                        with(session.makeNode("output", "list", 750, 300), {port("value", "text", text)}, {port("value", "text", text)})}},
+                    {"edges", QJsonArray{edge("folder", "value", "read", "folder"), edge("read", "files", "each", "items"),
+                        edge("each", "results", "sorted", "rows"), edge("sorted", "rows", "save", "value"),
+                        edge("csv", "value", "save", "path"), edge("save", "receipt", "saved", "value"),
+                        edge("each", "results", "titles", "rows"), edge("titles", "values", "listed", "items"),
+                        edge("listed", "value", "list", "value")}}});
+                QString tableRun;
+                if (!table.isEmpty())
+                    session.runLive(table, QJsonObject{{"folder", "papers"}}, {}, false,
+                                    [&](const auto &run, const auto &) { tableRun = run["id"].toString(); });
+                const auto approveTable = [&](const QString &type) {
+                    QJsonObject waiting;
+                    const bool found = until([&] {
+                        if (sinceLoad.elapsed() > 400) {
+                            sinceLoad.restart();
+                            session.loadRun(tableRun);
+                        }
+                        for (const auto &value : session.run(tableRun)["decisions"].toArray())
+                            if (value.toObject()["status"] == "waiting" && value.toObject()["type"] == type)
+                                waiting = value.toObject();
+                        return !waiting.isEmpty();
+                    }, 15000);
+                    if (found) session.decide(tableRun, true, waiting);
+                    return found;
+                };
+                const bool tableDone = until([&] { return !tableRun.isEmpty(); }) && approveTable("Read files")
+                                       && approveTable("Create file") && settled(tableRun);
+                QFile csv(workspace.filePath("papers.csv"));
+                const auto csvText = tableDone && csv.open(QIODevice::ReadOnly) ? QString::fromUtf8(csv.readAll()) : QString();
+                const auto list = session.run(tableRun)["result"].toObject()["list"].toString();
+                if (csvText.isEmpty())
+                    std::fprintf(stderr, "[blueprints-live] table run: %s\n",
+                                 QJsonDocument(session.run(tableRun)).toJson(QJsonDocument::Compact).left(2500).constData());
+                check(csvText.indexOf("Ant paper") >= 0 && csvText.indexOf("Ant paper") < csvText.indexOf("Zebra study")
+                          && list.contains("Zebra study") && list.contains("Ant paper"),
+                      "example B: For each reads every paper's title, Sort orders them, the CSV is written and Join lists them");
             }
         }
-
-        submit({{"action", "read"}, {"target", scratch.filePath("missing.txt")}});
-        check(until([&] { return visibleText(panel, "Not run") && visibleText(panel, "The file does not exist."); }),
-              "a refused action is shown with its reason");
-        pump(600);
-        capture(panel, "live-not-run-dark");
     }
 
     const auto testModel = qEnvironmentVariable("MAGNITE_BLUEPRINTS_LIVE_MODEL");
@@ -1145,6 +1860,24 @@ int runLiveBlueprintChecks(const QString &captures) {
     if (!adapterModel.isEmpty())
         check(runModelBlueprintAcceptance(session, panel, chat, adapterModel, testModel, captures),
               "clean-profile model and adapter acceptance");
+    {
+        // GGUF models run in Model and Reasoning nodes; the picker names their format.
+        session.refreshOptions();
+        until([&] { return !session.fixtures()["models"].toArray().isEmpty(); }, 5000);
+        QString gguf;
+        for (const auto &value : session.fixtures()["models"].toArray())
+            if (value.toObject()["format"] == "gguf") gguf = value.toObject()["name"].toString();
+        if (gguf.isEmpty()) {
+            std::printf("[blueprints] skip: no GGUF model is registered for the picker check\n");
+        } else {
+            BlueprintNodeFields fields(session, "model", session.makeNode("generate", "gguf-pick", 0, 0));
+            auto *picker = fields.findChild<QComboBox *>();
+            bool listed = false;
+            for (auto *combo : fields.findChildren<QComboBox *>())
+                for (int i = 0; i < combo->count(); ++i) listed |= combo->itemText(i) == gguf + " · GGUF";
+            check(picker && listed, "the inspector's checkpoint picker lists GGUF models with their format");
+        }
+    }
     if (!testModel.isEmpty()) {
         struct CheckpointCheck { QJsonObject info; QString error; bool ready = false; };
         auto checkpoint = std::make_shared<CheckpointCheck>();

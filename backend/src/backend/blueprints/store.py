@@ -51,6 +51,22 @@ COMMIT;
 """
 
 
+# Added in Phase 5. IF NOT EXISTS keeps older data folders valid without a storage version change.
+_EXTRA_SCHEMA = """
+CREATE TABLE IF NOT EXISTS triggers (blueprint_id TEXT PRIMARY KEY, record TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS evaluation_cases (blueprint_id TEXT PRIMARY KEY, cases TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS evaluations (
+    id TEXT PRIMARY KEY,
+    blueprint_id TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    report TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS evaluations_by_blueprint ON evaluations (blueprint_id, created_at DESC);
+CREATE TABLE IF NOT EXISTS seeded_examples (name TEXT PRIMARY KEY, blueprint_id TEXT NOT NULL);
+"""
+
+
 def now() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -62,6 +78,7 @@ def _init_db(conn: sqlite3.Connection) -> None:
     elif version != 1:
         raise RuntimeError(f"Unsupported blueprints.db storage version: {version}")
     conn.executescript(APPROVAL_SCHEMA)
+    conn.executescript(_EXTRA_SCHEMA)
 
 
 class RevisionConflict(ValueError):
@@ -111,7 +128,91 @@ class BlueprintStore:
             if latest != expected_revision:
                 raise RevisionConflict("The blueprint was edited. Reload its latest revision and retry.")
             conn.execute("DELETE FROM revisions WHERE id = ?", (blueprint_id,))
+            for table in ("triggers", "evaluation_cases", "evaluations"):
+                conn.execute(f"DELETE FROM {table} WHERE blueprint_id = ?", (blueprint_id,))
         return True
+
+    # ---- Phase 5: triggers, evaluation cases and reports, seeded examples ----
+
+    def trigger(self, blueprint_id: str) -> str | None:
+        with connection(self.path) as conn:
+            row = conn.execute("SELECT record FROM triggers WHERE blueprint_id = ?", (blueprint_id,)).fetchone()
+        return row["record"] if row else None
+
+    def triggers(self) -> list[str]:
+        with connection(self.path) as conn:
+            return [row["record"] for row in conn.execute("SELECT record FROM triggers ORDER BY blueprint_id")]
+
+    def put_trigger(self, blueprint_id: str, record: str) -> None:
+        with connection(self.path) as conn:
+            conn.execute("INSERT INTO triggers VALUES (?, ?) ON CONFLICT(blueprint_id) DO UPDATE SET "
+                         "record = excluded.record", (blueprint_id, record))
+
+    def delete_trigger(self, blueprint_id: str) -> bool:
+        with connection(self.path) as conn:
+            return conn.execute("DELETE FROM triggers WHERE blueprint_id = ?", (blueprint_id,)).rowcount > 0
+
+    def cases(self, blueprint_id: str) -> str | None:
+        with connection(self.path) as conn:
+            row = conn.execute("SELECT cases FROM evaluation_cases WHERE blueprint_id = ?",
+                               (blueprint_id,)).fetchone()
+        return row["cases"] if row else None
+
+    def put_cases(self, blueprint_id: str, cases: str) -> None:
+        with connection(self.path) as conn:
+            conn.execute("INSERT INTO evaluation_cases VALUES (?, ?) ON CONFLICT(blueprint_id) DO UPDATE SET "
+                         "cases = excluded.cases", (blueprint_id, cases))
+
+    def evaluation(self, evaluation_id: str) -> str | None:
+        with connection(self.path) as conn:
+            row = conn.execute("SELECT report FROM evaluations WHERE id = ?", (evaluation_id,)).fetchone()
+        return row["report"] if row else None
+
+    def evaluations(self, blueprint_id: str, limit: int = 20) -> list[str]:
+        with connection(self.path) as conn:
+            return [row["report"] for row in conn.execute(
+                "SELECT report FROM evaluations WHERE blueprint_id = ? ORDER BY created_at DESC LIMIT ?",
+                (blueprint_id, limit))]
+
+    def interrupt_evaluations(self) -> None:
+        """At start-up: an evaluation still marked running stopped with the backend."""
+        with connection(self.path) as conn:
+            for row in conn.execute("SELECT id, report FROM evaluations").fetchall():
+                report = json.loads(row["report"])
+                if report.get("status") == "running":
+                    report.update(status="failed", error="The backend stopped before the evaluation finished",
+                                  finished_at=now().isoformat())
+                    conn.execute("UPDATE evaluations SET report = ? WHERE id = ?", (json.dumps(report), row["id"]))
+
+    def put_evaluation(self, evaluation_id: str, blueprint_id: str, revision: int, created_at: str,
+                       report: str, *, only_existing: bool = False) -> None:
+        with connection(self.path) as conn:
+            if only_existing:
+                # A blueprint deleted during its evaluation takes the report with it.
+                conn.execute("UPDATE evaluations SET report = ? WHERE id = ?", (report, evaluation_id))
+                return
+            conn.execute("INSERT INTO evaluations VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET "
+                         "report = excluded.report", (evaluation_id, blueprint_id, revision, created_at, report))
+
+    def seeded(self) -> dict[str, str]:
+        with connection(self.path) as conn:
+            return {row["name"]: row["blueprint_id"] for row in conn.execute("SELECT * FROM seeded_examples")}
+
+    def mark_seeded(self, name: str, blueprint_id: str) -> None:
+        with connection(self.path) as conn:
+            conn.execute("INSERT OR IGNORE INTO seeded_examples VALUES (?, ?)", (name, blueprint_id))
+
+    def latest_rows(self, limit: int) -> list[sqlite3.Row]:
+        """id, revision, name and the stored graph of each blueprint's latest revision, in one query."""
+        with connection(self.path) as conn:
+            return conn.execute(
+                """SELECT id, revision, name, blueprint FROM revisions AS rev
+                   WHERE NOT EXISTS (SELECT 1 FROM revisions WHERE id = rev.id AND revision > rev.revision)
+                   ORDER BY name, id LIMIT ?""", (limit,)).fetchall()
+
+    def revision_keys(self) -> set[tuple[str, int]]:
+        with connection(self.path) as conn:
+            return {(row["id"], row["revision"]) for row in conn.execute("SELECT id, revision FROM revisions")}
 
     def revisions(self, limit: int, offset: int) -> list[BlueprintSummary]:
         with connection(self.path) as conn:

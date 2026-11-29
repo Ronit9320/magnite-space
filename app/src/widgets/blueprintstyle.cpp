@@ -29,8 +29,10 @@ QString nodeFamily(const QString &kind) {
     if (kind == "input" || kind == "dataset") return "sources";
     if (kind == "knowledge") return "knowledge";
     if (kind == "model" || kind == "reasoning" || kind == "adapter" || kind == "agent" || kind == "selector"
-        || kind == "extractor") return "models";
-    if (kind == "tool") return "tools";
+        || kind == "extractor" || kind == "training") return "models";
+    if (kind == "tool" || kind == "files") return "tools";
+    if (kind == "workflow") return "workflows";
+    if (kind == "flow") return "flow";
     if (kind == "output") return "output";
     return "transform";
 }
@@ -40,12 +42,14 @@ QString familyLabel(const QString &family) {
     if (family == "knowledge") return "Knowledge";
     if (family == "models") return "Models";
     if (family == "tools") return "Tools";
+    if (family == "workflows") return "Workflows";
+    if (family == "flow") return "Flow";
     if (family == "output") return "Output";
     return "Transform";
 }
 
 QStringList families() {
-    return {"sources", "transform", "knowledge", "models", "tools", "output"};
+    return {"sources", "transform", "flow", "knowledge", "workflows", "models", "tools", "output"};
 }
 
 QColor familyColor(const QString &family) {
@@ -53,6 +57,8 @@ QColor familyColor(const QString &family) {
     if (family == "knowledge") return QColor(Theme::blueprintFamilyKnowledge());
     if (family == "models") return QColor(Theme::blueprintFamilyModels());
     if (family == "tools") return QColor(Theme::blueprintFamilyTools());
+    if (family == "workflows") return QColor(Theme::blueprintFamilyWorkflows());
+    if (family == "flow") return QColor(Theme::blueprintFamilyFlow());
     if (family == "output") return QColor(Theme::blueprintFamilyOutput());
     return QColor(Theme::blueprintFamilyTransform());
 }
@@ -70,6 +76,10 @@ QString nodeIcon(const QString &kind) {
     if (kind == "extractor") return "layers";
     if (kind == "pricing") return "check";
     if (kind == "tool") return "settings";
+    if (kind == "training") return "graduation-cap";
+    if (kind == "files") return "folder";
+    if (kind == "workflow") return "box";
+    if (kind == "flow") return "refresh-cw";
     return "cpu";
 }
 

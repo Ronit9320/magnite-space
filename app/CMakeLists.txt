@@ -69,6 +69,8 @@ set(MAGNITE_SOURCES
     src/testing/blueprint_editor_tests.h
     src/panels/blueprintpanel.cpp
     src/panels/blueprintnodedialog.cpp
+    src/panels/blueprintautomation.cpp
+    src/panels/blueprintconnections.cpp
     src/panels/blueprintnodedialog.h
     src/panels/blueprintnodefields.cpp
     src/panels/blueprintnodefields.h

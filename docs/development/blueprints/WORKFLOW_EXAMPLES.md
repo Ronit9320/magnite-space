@@ -122,6 +122,38 @@ the two access tickets had the correct priorities and returned queue
 and measures task behavior on six synthetic cases. The live command exits
 with status 1 when any final record differs from the expected value.
 
+## Every row and every file (W4 and W5)
+
+Both workflows reuse one small child blueprint, **Label item**, which turns
+one record into a label:
+
+| Step | Node | Setting |
+| --- | --- | --- |
+| item | Input | object |
+| name | Get object field | `name` |
+| fill | Fill a text template | `<{name}>` |
+| label | Output | text |
+
+Publish it first, so the Workflow steps can pin its revision.
+
+**W4, every row of a dataset.** Dataset rows `[{"name": "a"}, {"name": "b"},
+{"name": "c"}]` → **For each item** (Blueprint: Label item, Item goes to: item)
+→ Output. **Run** from the canvas: the node shows `1 / 3`, `2 / 3`, `3 / 3`,
+and the result is `["<a>", "<b>", "<c>"]`. Open the run: the For each step
+reads "Item 3 of 3" and lists every item with its status and duration.
+
+**W5, every file in a folder.** Put two Markdown files in
+`tool-workspace/inbox`. Input (folder) → **Read files** (`*.md`) → **For each
+item** (Label item) → **Write a file** (Markdown, path from a Constant
+`labels.md`) → Output. Run with the folder `inbox` and approve the two
+actions, on the canvas or in Test cases: reading the folder, then writing
+`labels.md`. The report lists `<one.md>` and `<two.md>`.
+
+The same child serves both, because Read files rows carry `name` just like the
+dataset rows. File and tool steps stay outside For each, so the whole run asks
+for two approvals however many files the folder holds. The live check
+(`MAGNITE_BLUEPRINTS_LIVE_CHECK=1 --ui-check`) builds and runs both.
+
 ## More workflows to exercise
 
 - **Order intake.** Start with the built-in order example. A customer cancels

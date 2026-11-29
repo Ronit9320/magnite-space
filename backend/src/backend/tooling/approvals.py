@@ -37,6 +37,8 @@ ApprovalDecision = Literal["approve_once", "deny"]
 # "append_instead" approves a replacement as an addition to the end. It is recorded as approved once
 # with ``appended`` set, which earlier versions can still read.
 RequestedDecision = Literal["approve_once", "deny", "append_instead"]
+# Recorded on approvals a trigger's standing approval covered; a person never sends it.
+RecordedDecision = Literal["approve_once", "deny", "standing"]
 
 
 class Decision(BaseModel):
@@ -49,13 +51,13 @@ class Approval(BaseModel):
     id: str
     run_id: str
     node_id: str
-    kind: Literal["open", "read", "command", "write", "unknown"]
+    kind: Literal["open", "read", "command", "read-files", "write", "train", "unknown"]
     fingerprint: str
     status: ApprovalStatus = "pending"
     created_at: datetime
     expires_at: datetime
     updated_at: datetime | None = None
-    decision: ApprovalDecision | None = None
+    decision: RecordedDecision | None = None
     decided_at: datetime | None = None
     appended: bool | None = None
     outcome: str | None = None
@@ -72,6 +74,28 @@ class ApprovalConflict(ValueError):
 class _Pending:
     action: actions.PreparedAction
     deadline: float
+
+
+def fingerprint(run_id: str, node_id: str, identifier: str, action: actions.PreparedAction) -> str:
+    """What a decision must match: the shown action, every path identity, and the full content."""
+    content = hashlib.sha256(action.content.encode("utf-8")).hexdigest() if action.content is not None else None
+    data = json.dumps([run_id, node_id, identifier, action.display(),
+                       [path.identity for path in action.paths], content], ensure_ascii=True, sort_keys=True)
+    return hashlib.sha256(data.encode()).hexdigest()
+
+
+def covered(action: actions.PreparedAction, standing) -> bool:
+    """Whether a standing approval covers this exact action: reading exactly its folder, or writing a new file
+    directly in its folder. Nothing else is ever pre-approved."""
+    for grant in standing:
+        folder = Path(grant.folder)
+        if grant.kind == "read-files" == action.action and Path(action.target) == folder:
+            return True
+        # Only a new file: replacing or adding to an existing one always asks a person.
+        if grant.kind == "write" == action.action and Path(action.target).parent == folder \
+                and not action.overwrite and action.replaces is None and action.existing_bytes is None:
+            return True
+    return False
 
 
 def _now() -> datetime:
@@ -178,25 +202,30 @@ class ToolBroker:
             self._condition.notify_all()
             return item
 
-    def perform(self, run_id: str, node_id: str, proposal, directory: Path, stop: Event,
-                *, alive: Callable[[], bool] | None = None) -> dict:
+    def perform(self, run_id: str, node_id: str, proposal, directory: Path, stop: Event, *,
+                standing=(), ttl: float | None = None, alive: Callable[[], bool] | None = None,
+                record_refusal: bool = False) -> dict:
         """Only a worker that owns a resolved proposal may claim and execute it.
 
-        ``alive`` reports whether whoever asked for the action can still use its result.
+        A standing approval that matches the exact action executes it without a person; ttl lets an
+        unattended run wait longer. ``alive`` reports whether whoever asked can still use the result.
+        ``record_refusal`` lists a proposal refused before approval, as Tool mode shows them.
         """
         try:
             action = actions.prepare(proposal, directory)
         except actions.Rejected as exc:
-            self.reject(run_id, node_id, *actions.describe(proposal), exc.reason)
+            if record_refusal:
+                self.reject(run_id, node_id, *actions.describe(proposal), exc.reason)
             raise
         identifier = uuid4().hex
-        data = json.dumps([run_id, node_id, identifier, action.display(),
-                           [path.identity for path in action.paths]], ensure_ascii=True, sort_keys=True)
         created = _now()
+        ttl = self.ttl if ttl is None else ttl
         item = Approval(id=identifier, run_id=run_id, node_id=node_id, kind=action.action,
-                        fingerprint=hashlib.sha256(data.encode()).hexdigest(), created_at=created,
-                        expires_at=created + timedelta(seconds=self.ttl))
-        pending = _Pending(action, monotonic() + self.ttl)
+                        fingerprint=fingerprint(run_id, node_id, identifier, action), created_at=created,
+                        expires_at=created + timedelta(seconds=ttl))
+        if covered(action, standing):
+            item.status, item.decision, item.decided_at = "executing", "standing", created
+        pending = _Pending(action, monotonic() + ttl)
         with self._condition:
             with connection(self.db) as conn:
                 conn.execute("BEGIN IMMEDIATE")
@@ -206,8 +235,10 @@ class ToolBroker:
                 _write(conn, item)
             self._pending[item.id] = pending
         try:
-            item = self._await_claim(item, pending, stop, alive)
+            if item.status != "executing":
+                item = self._await_claim(item, pending, stop, alive)
             result = None
+            reason = None
             if item.status == "executing":
                 try:
                     if item.appended:
@@ -219,7 +250,9 @@ class ToolBroker:
                     else:
                         result = actions.execute(action, stop)
                     outcome = result.outcome
-                except (OSError, ValueError, RuntimeError):
+                except ValueError as exc:
+                    outcome, reason = "dispatch_failed", str(exc)
+                except (OSError, RuntimeError):
                     outcome = "dispatch_failed"
                 # Before the final status: clients refetch the list when that event arrives.
                 if result is not None and result.output is not None and action.action in ("command", "read"):
@@ -236,11 +269,16 @@ class ToolBroker:
                         _write(conn, current)
                     item = current
             receipt = {"status": item.status, "outcome": item.outcome, "approval_id": item.id}
+            if reason:
+                # The action's own explanation, for the run only; the audit keeps the outcome code.
+                receipt["reason"] = reason
             if result is not None and result.exit_code is not None:
                 receipt["exit_code"] = result.exit_code
             if result is not None and result.output is not None:
                 # Returned to the requesting run only; the audit record keeps the outcome code.
                 receipt["output"] = result.output
+            if result is not None and result.data is not None:
+                receipt["data"] = result.data
             return receipt
         finally:
             with self._condition:

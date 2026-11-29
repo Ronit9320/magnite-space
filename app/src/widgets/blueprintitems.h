@@ -89,6 +89,9 @@ public:
     QString warning() const { return m_warning; }
     void setRunStatus(const QString &status);
     QString runStatus() const { return m_runStatus; }
+    // "12 / 200" while a For each step runs; empty otherwise.
+    void setProgress(const QString &text);
+    QString progress() const { return m_progress; }
     static QSizeF sizeFor(const QJsonObject &node);
     // The ⓘ that opens the node's details, in item coordinates; shown on hover or selection.
     QRectF infoRect() const;
@@ -114,6 +117,7 @@ private:
     QString m_previewText;
     QString m_warning;
     QString m_runStatus;
+    QString m_progress;
     QList<PinItem *> m_pins;
     QSizeF m_size;
     bool m_hover = false;

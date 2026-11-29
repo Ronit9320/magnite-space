@@ -22,7 +22,7 @@ editable draft that summarizes a request and returns a structured review record.
    **Connect** to select both ports. Expand a node in **Workflow nodes** to
    see incoming and outgoing links. Selecting a link in the tree reveals the
    node at its other end.
-2. For a Model or Reasoning node, choose a downloaded Transformers checkpoint
+2. For a Model or Reasoning node, choose a downloaded Transformers or GGUF checkpoint
    in **Configure**. Use **Change binding** for the system prompt, response
    format, and output token budget. A Reasoning node requires a checkpoint
    with explicit thinking support. To reuse trained weights, configure an
@@ -86,8 +86,184 @@ others are listed as “no thinking”.
 The Pi Agent node was removed. Older graphs that contain one still open, and
 the node shows a validation error until you replace it with a Model node that
 uses **Plain text** responses and holds the instructions in its system prompt.
-The Tool approval node handles explicit actions. Workflows run from
-**Test & run** or Blueprint mode in Conversation.
+Workflows run from **Test & run** or Blueprint mode in Conversation.
+
+## Examples
+
+The first time the app connects, the Blueprints workspace gets nine example
+blueprints, with sample files in `tool-workspace/examples/`:
+
+- **Example A · Summarize one file**: try folder `examples/documents` and file
+  `report.md`. It saves `summary.md`.
+- **Example B · Literature table** (with its child **Read one paper**): try
+  `examples/papers`. It writes `literature.csv`, newest first, and a
+  `synthesis.md`.
+- **Example C**, a support inbox: **Triage one email**, **Answer one email**
+  (from your Knowledge documents; without any it says a person will follow up),
+  **Apply rules** (a refund over 100 or priority 4 and up needs a person),
+  **Process one email** (all three for one email), **Morning inbox** (try
+  `examples/inbox` and `[]`; it writes a triage table and a report and runs
+  `examples/scripts/notify.sh`), and **Learn from corrections** (saves corrected
+  rows and trains an adapter). Triage one email comes with three labeled cases
+  for **Evaluate**.
+
+Model steps use the smallest local checkpoint you have, or ask you to choose
+one. Each example is saved once; one you delete does not come back.
+
+## Connections
+
+**Connections** (beside Recent runs in the Blueprints library) shows every
+saved blueprint as a card and every Run blueprint or For each step as a line to
+the blueprint it runs, labeled with the step and the revision it pins. Callers
+are on the left and the blueprints they run on the right. A dashed amber line
+pins an older revision than the latest; a dashed red line runs a blueprint that
+was deleted. Cards say when a blueprint runs automatically.
+
+Double-click a card (or select it and choose **Open**) to open that blueprint.
+Select a line to:
+
+- **Use the latest revision** of the blueprint it runs.
+- **Replace** it with another blueprint. The step's pins follow the new
+  blueprint, and wires to pins that no longer exist are removed. If the caller
+  would then be incomplete, nothing changes and the message says what to
+  connect in the editor.
+
+Either change saves a new revision of the calling blueprint. A blueprint that
+already calls the caller cannot be chosen, since the two would call each other.
+
+## Learning, automatic runs and evaluation
+
+- **Save to dataset** adds rows to a Training dataset, found by name or created
+  the first time. Rows use the Training panel's shapes (prompt and response,
+  messages, instruction and output, or text). It changes only the app's own
+  data, so it asks for no approval, but runs only in local runs.
+- **Train adapter** queues a LoRA adapter on a base checkpoint from a Training
+  dataset after you approve it (the card shows the dataset, its rows, the
+  checkpoint and the settings) and returns at once; follow the job in Training.
+- An **Input** can be a file or a folder. **Test cases** then shows a Choose
+  button that fills in the path. **Read files** can take an optional `names`
+  list: when it is not empty, only those files in the folder are read.
+- **Run automatically…** (in Test cases, for a saved blueprint) starts the
+  latest revision on a schedule (every day at a time, or every few minutes) or
+  when new files arrive in a folder and stay unchanged for a few seconds. A
+  folder trigger passes the folder to one Input and the new file names to
+  another. Triggers run only while Magnite is open; a daily time missed while
+  it was closed runs once at start-up. Standing approvals let these runs read
+  the watched folder and write files in one chosen folder without asking.
+  Commands, opening files and training always wait for a person, for up to 12
+  hours.
+- **Evaluate…** runs the saved revision once per labeled case (`inputs` and the
+  `expected` Output values) and reports the pass rate overall and per field,
+  the failing cases, and the previous revision's result. Text is compared
+  without case or surrounding spaces. Blueprints with Files or Tool steps
+  cannot be evaluated, because they would ask for approval once per case.
+
+## Actions: Run command and Open
+
+**Tool** steps act outside the app, so they run only in local mode and each one
+asks for approval:
+
+- **Run command** runs one program with values from wires, for example
+  `scripts/notify.sh {path}`. Add an input port for each `{field}`. The command
+  is split into words when you save it (quotes group words), and each value
+  fills only its own word. No shell runs, so a value with spaces, `;`, `|` or
+  `$(...)` is passed as plain text and can never add a command. The first word
+  is the program and cannot take a value. Programs that run their arguments as
+  code (shells such as `sh -c` or `cmd /c`, interpreters such as `python -c`,
+  and `env`, `xargs`, `ssh`, `git`, `find`, `awk`, `sed`) are refused when an
+  argument takes a value: put the steps in a script and pass it the value. A
+  value that starts with `-` reaches the program as an option, so check the
+  arguments on the approval card. On Windows, write paths with forward slashes. The approval card shows the exact
+  program, every argument, the working folder and the time limit (1 to 600
+  seconds, default 60). The receipt has the exit code and the program's output.
+  A non-zero exit stops the step unless **If it exits with an error** is
+  **Continue with the exit code**; a timeout always stops it.
+- **Open** opens a file from the working folder, or an http(s) address, in its
+  usual app.
+
+The older **Request approval** step, which took a hand-built action object,
+still runs in saved graphs but is no longer in the node library.
+
+## Batch work: files and reusable blueprints
+
+**Files** steps read and write real files, so they run only in local mode and
+each read or write asks for approval:
+
+- **Read files** takes a folder and returns one row per matching file with its
+  `path`, `name` and `text`. One approval covers the folder; the card shows
+  the pattern, the number of files and the first names. PDF and HTML files
+  become text; binary files come back with empty text and `skipped: "binary"`.
+  At most 1,000 files (default 200) and 8 MiB of text, so the rows fit the run trace when the next step records them again.
+- **Write a file** saves a value as text, JSON, CSV or Markdown to a path in an
+  existing folder. The approval card shows the exact path, size and a preview.
+  An existing file is replaced only when **Overwrite** is Yes. At most 16 MiB.
+
+**Workflow** steps reuse saved blueprints:
+
+- **Run a blueprint** runs a saved revision inline as one step. Its pins are
+  the child's Input and Output nodes. The step pins the revision you picked,
+  so publishing the child again does not change it.
+- **For each item** runs a saved revision once per item of a list, in order,
+  and returns `results` and `errors`. **If an item fails** stops the run, or
+  skips the item and records it in `errors`. At most 1,000 items (default
+  200). Its child cannot contain Files or Tool steps; read and write files
+  outside For each.
+
+Workflows nest at most three levels deep, and a blueprint cannot call itself.
+Runs with Tool, Files or Workflow steps start only from the desktop app.
+Approvals that a child asks for appear on the parent step, in Test cases, and
+on the canvas. While a For each step runs, the canvas shows `12 / 200` on the
+node, and the run trace lists the items (the first 200, then a count of the rest).
+
+## Paths, failures and reliable JSON
+
+- **Branch** sends its value down the true or the false path. Steps on the
+  other path are **skipped**: they don't run, so a model there costs nothing,
+  and the trace marks them "Skipped · not on the path taken". A skipped Output
+  leaves no result.
+- **Merge** continues with the value from whichever path ran (the first of its
+  inputs, `a` to `h`, that has one).
+- **If this step fails** (in the inspector, on most steps) either stops the
+  run or **takes the failure path**: the step gets a **Failed** pin carrying the
+  error and the step's inputs, and the steps wired to it run instead of the
+  run stopping. Model and Reasoning steps can also **retry** 1 to 3 times; each
+  retry tells the model why its last answer was rejected. The trace shows
+  "Passed after 2 retries" or "Took the failure path".
+- **Constrained JSON**: Model answers in JSON are kept to the output ports'
+  shape while they are generated (types, required fields, no unknown fields).
+  Value rules such as a minimum are checked afterwards and can be retried.
+  Reasoning answers are constrained after the thinking on Torch, and checked
+  afterwards on GGUF.
+
+Together these make the small-model-first pattern possible: a small Model with
+one retry and a failure path into a Reasoning step, joined again with Merge.
+
+## Working with data
+
+The Transform family has general steps for records and text:
+
+| Step | What it does |
+| --- | --- |
+| Get field | Reads a value by path, such as `customer.address.city` or `items[0].price`, with an optional value for when it is missing. |
+| Pick item | Takes the first, last or n-th item of a list (negative counts from the end). |
+| Pluck field | Takes one field from every row, as a list. |
+| Summarize rows | Counts rows and totals, averages, smallest or largest values, overall or per group (`count; sum amount as total`). |
+| Filter rows | Keeps rows that pass all, or any, of several rules, one per line. |
+| Split text | Cuts text by lines, paragraphs, sentences, chunks of a size (with overlap) or a separator; at most 10,000 pieces. |
+| Join | Turns a list into one text, optionally writing each item with a template such as `- {title} ({year})`. |
+| Extract with pattern | Finds the first match, every match, or named groups of a regular expression; a pattern that runs longer than 1 second stops. |
+| Calculate | Works out a number or true/false from named inputs: `+ - * / // % **`, comparisons, `and or not`, `min max abs round floor ceil`. Nothing else is accepted. |
+| Merge objects | Combines 2 to 8 records; later inputs win. |
+| Current date | The time the run started, formatted as `iso`, `date`, `time` or a pattern like `YYYY-MM-DD`; the same for every step and item. |
+
+Get first item and Count items are replaced by Pick item and Summarize rows; older graphs that use them still run.
+
+**Take from a wire.** Some settings can come from an earlier step instead of being typed in: Get field's
+path and default, Pick item's position and index, Pluck field's path, Split text's chunk size and
+separator, Join's separator, Extract's pattern, Filter rows' match, Read files' pattern and file
+limit, Write a file's format and For each's item limit. Turn on **Take from a wire** under the setting
+and the step gets an input pin of that name. A wired value that breaks the setting's rules (such as a
+file limit of 5000) fails the step at that input.
 
 ## Supported runtimes and checkpoints
 
@@ -100,13 +276,15 @@ format. Exact acceptance evidence and platform coverage are in the
 | --- | --- | --- | --- |
 | Torch/PEFT with SmolLM2-135M-Instruct | Local text | Model with a trained LoRA verified on Linux CPU. Its template lacks explicit thinking. | Eligible when loaded and Pi is available |
 | Torch/PEFT with Qwen3-0.6B | Local text | Reasoning with a typed JSON result verified on Linux CPU | Real ad hoc Pi reply verified on Linux CPU |
-| llama.cpp with GGUF | Local chat and Playground | Use a Transformers checkpoint for Model and Reasoning nodes | Eligible when loaded and Pi is available |
+| llama.cpp with GGUF | Local chat and Playground | Model and Reasoning nodes run GGUF files through llama.cpp with greedy decoding, up to an 8,192-token context. No LoRA adapters; Reasoning needs a chat template with a thinking mode | Eligible when loaded and Pi is available |
 | Local vLLM | Local text | Use Torch/PEFT for Model and Reasoning nodes | Eligible when loaded and Pi is available |
-| Ollama | Local text | Use a Transformers checkpoint for Model and Reasoning nodes | Use a supported loaded engine for Pi |
-| Package without optional ML dependencies | GGUF with llama.cpp | Input, Dataset, Transform, Output, and fixed approval steps are available. Use a package with ML support for Model, Reasoning, or adapter training. | Pi can use a supported loaded GGUF model |
+| Ollama | Local text | Use a Transformers or GGUF checkpoint for Model and Reasoning nodes | Use a supported loaded engine for Pi |
+| Package without optional ML dependencies | GGUF with llama.cpp | Model and Reasoning nodes run GGUF checkpoints. Use a package with ML support for Transformers checkpoints, adapters or training. | Pi can use a supported loaded GGUF model |
 
 Use a complete unquantized Safetensors checkpoint for a decoder-only
-Transformers model, including its local tokenizer files.
+Transformers model, including its local tokenizer files, or a GGUF file. When a
+registered model has both, the Transformers weights are used. A GGUF without a
+chat template runs Model steps with a plain prompt.
 Adapters need PEFT LoRA weights with the same base checkpoint, compatible
 tokenizer, and no shared bias. The readiness check estimates required memory
 from the checkpoint weights, device, and output budget. If the estimate exceeds

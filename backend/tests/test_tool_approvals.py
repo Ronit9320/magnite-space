@@ -216,7 +216,8 @@ class ToolApprovalTests(unittest.TestCase):
 
     def test_a_replacement_can_be_approved_as_an_addition(self):
         target = self.todo("1. ship\n2. milk")
-        path = self.start("blueprints", {"action": "write", "target": str(target), "content": "buy eggs"})
+        path = self.start("blueprints", {"action": "write", "target": str(target), "content": "buy eggs",
+                                         "overwrite": True})
         item = self.pending(path)
         self.assertTrue(item["action"]["can_append"])
         response = self.decide(path, item, "append_instead")
@@ -231,7 +232,8 @@ class ToolApprovalTests(unittest.TestCase):
 
     def test_only_an_offered_replacement_can_be_turned_into_an_addition(self):
         target = self.todo("keep\n")
-        for proposal in ({"action": "write", "target": str(target), "content": "keep\nmore"}, self.command()):
+        for proposal in ({"action": "write", "target": str(target), "content": "keep\nmore", "overwrite": True},
+                         self.command()):
             with self.subTest(action=proposal["action"]):
                 path = self.start("blueprints", proposal)
                 item = self.pending(path)
@@ -245,7 +247,8 @@ class ToolApprovalTests(unittest.TestCase):
 
     def test_adding_instead_leaves_a_file_that_changed_alone(self):
         target = self.todo("one\n")
-        path = self.start("blueprints", {"action": "write", "target": str(target), "content": "two"})
+        path = self.start("blueprints", {"action": "write", "target": str(target), "content": "two",
+                                         "overwrite": True})
         item = self.pending(path)
         target.write_text("edited meanwhile\n")
         self.assertEqual(self.decide(path, item, "append_instead").status_code, 200)
@@ -713,7 +716,7 @@ class ReplyParsingTests(unittest.TestCase):
 
     def test_write_file_becomes_a_write_action(self):
         self.assertEqual(pi_bridge.proposal({"name": "write_file", "arguments": {"path": "a.md", "content": "hi"}}),
-                         {"action": "write", "target": "a.md", "content": "hi"})
+                         {"action": "write", "target": "a.md", "content": "hi", "overwrite": True})
 
     def test_append_file_is_offered_and_becomes_an_appending_write(self):
         self.assertIn("append_file", [tool["function"]["name"] for tool in pi_bridge.TOOLS])

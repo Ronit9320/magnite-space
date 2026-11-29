@@ -587,12 +587,12 @@ int Theme::selfCheck() {
         // Blueprints editor tokens.
         bool editorValid=true, wiresVisible=true, headersReadable=true;
         for(const auto &value:{blueprintTypeText(),blueprintTypeNumber(),blueprintTypeBoolean(),blueprintTypeObject(),blueprintTypeArray(),blueprintTypeReceipt(),blueprintTypeAdapter(),
-                               blueprintFamilySources(),blueprintFamilyTransform(),blueprintFamilyKnowledge(),blueprintFamilyModels(),blueprintFamilyTools(),blueprintFamilyOutput(),
+                               blueprintFamilySources(),blueprintFamilyTransform(),blueprintFamilyKnowledge(),blueprintFamilyModels(),blueprintFamilyTools(),blueprintFamilyOutput(),blueprintFamilyWorkflows(),blueprintFamilyFlow(),
                                blueprintPanelFill(),blueprintPanelShadow(),blueprintCanvasDot()})
             editorValid &= QColor(value).isValid();
         for(const auto &value:{blueprintTypeText(),blueprintTypeNumber(),blueprintTypeBoolean(),blueprintTypeObject(),blueprintTypeArray(),blueprintTypeReceipt(),blueprintTypeAdapter()})
             wiresVisible &= contrast(value,canvasBackground())>=3.0;
-        for(const auto &family:{blueprintFamilySources(),blueprintFamilyTransform(),blueprintFamilyKnowledge(),blueprintFamilyModels(),blueprintFamilyTools(),blueprintFamilyOutput()}) {
+        for(const auto &family:{blueprintFamilySources(),blueprintFamilyTransform(),blueprintFamilyKnowledge(),blueprintFamilyModels(),blueprintFamilyTools(),blueprintFamilyOutput(),blueprintFamilyWorkflows(),blueprintFamilyFlow()}) {
             const QColor tint(family),base(blueprintPanelFill());
             const qreal alpha=0.22;  // BlueprintStyle::headerTintAlpha
             const QColor blended=QColor::fromRgbF(base.redF()+(tint.redF()-base.redF())*alpha,

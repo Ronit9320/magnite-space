@@ -87,7 +87,7 @@ provided responses. Existing requests default to fixture mode.
 | Read a saved blueprint | `GET /blueprints/{id}` with optional `revision`. The default is the latest revision. |
 | Check graph and local bindings | `POST /blueprints/validate` with a document. The result has `valid` and `issues`. |
 | Check local runtime support | `POST /blueprints/capabilities` with a document. Reports device, estimated memory, context and thinking support by model node. |
-| List local checkpoint options | `GET /blueprints/checkpoints` lists eligible local Transformers checkpoints. `GET /blueprints/checkpoints/{model_id}` checks context size, thinking support, and compatible adapters for one checkpoint. |
+| List local checkpoint options | `GET /blueprints/checkpoints` lists eligible local Transformers and GGUF checkpoints, each with `format`. `GET /blueprints/checkpoints/{model_id}` checks `format`, context size, thinking support, and compatible adapters for one checkpoint (always none for GGUF). |
 | Export or import the portable document | `GET /blueprints/{id}/export` with optional `revision`, or `POST /blueprints/import` with the exported JSON |
 | Train an adapter for a node | `POST /blueprints/{id}/nodes/{node_id}/training` with typed `examples`, optional `revision`, and optional training `settings`. Returns an ordinary training job. |
 | Bind an existing or trained adapter | `PUT /blueprints/{id}/nodes/{node_id}/adapter` with the current `revision` and either `adapter_id` or a completed `training_job_id` for that node. Returns a new revision. |
@@ -143,8 +143,29 @@ and `additionalProperties` on the applicable types.
 | `model` / `generate`, `reasoning` / `reason` | Declared input ports → declared output ports. Both bind `model_id` and optional `adapter_id`, and accept `system_prompt`, `response`, and `max_tokens`. |
 | `adapter` / `lora` | Registered `adapter_id` → `adapter` (string resource reference). |
 | `agent` / `pi-reply` | Retired. Graphs that contain it still parse, but validation reports `retired_node` until it is replaced with a Model node. |
-| `tool` / `approval` | In local mode, an action object on `value` requests approval and produces `receipt` after dispatch. In fixture mode, `receipt` uses the supplied decision. |
-| `tool` / `agent` | Text or a chat message array on `value` starts Pi. `receipt` contains the final `text`. |
+| `tool` / `run-command` | Inputs named by the `{fields}` of `command` (any type) → `receipt` `{decision, outcome, exit_code, output}`. `command` is split into words with POSIX quoting when checked; the first word is the program and may not hold a field; each field fills only its own word (text as is, other values as JSON); at most 32 arguments. A program that runs its arguments as code (shells, interpreters, `env`, `xargs`, `ssh`, `git`, `find`, `awk`, `sed` and similar) is refused when any argument holds a field. On Windows a backslash in the command is refused; use forward slashes. `timeout_s` 1–600 (default 60); `allow_failure` (default false) returns a receipt for a non-zero exit instead of failing with `tool_nonzero_exit`. A value with a newline or control character fails at `inputs.<field>` before any approval. One `command` approval; no shell. Fixture mode takes a recorded receipt. |
+| `dataset` / `append-rows` | `rows` (array of objects) → `receipt` `{dataset_id, name, rows_added, total}`. Exactly one of `dataset_id` (an existing Training dataset) or `dataset_name` (found by name, created on first use). Each row is normalized like an uploaded JSONL line; one that fits no sample shape fails at `inputs.rows[i]`. At most 5,000 rows per call; a dataset a training job is using is refused. Local mode only; no approval. |
+| `training` / `train-lora` | `dataset_id` (string) → `receipt` `{decision, job_id, adapter_name}`. `binding.model_id` is the base checkpoint (Transformers only); `epochs` 1–100, `rank` 1–512, `learning_rate` (0, 1], `adapter_name`. One `train` approval, whose details show `dataset`, `rows`, `base_model` and the settings; it queues a Training job and returns. Local mode only; not allowed in For each children. |
+| `input` / `input` with `input_type` | `json` (default), `file` or `folder`. File and folder Inputs need a string port. |
+| `tool` / `open` | `target` (string: a path in the working directory or an http(s) URL) → `receipt` `{decision, target, outcome}`. One `open` approval. |
+| `tool` / `approval` | Legacy; the editor no longer offers it. In local mode, an action object on `value` requests approval and produces `receipt` after dispatch. In fixture mode, `receipt` uses the supplied decision. |
+| `tool` / `agent` | Only inside Tool mode's own runs (`tool_chat: true`); a saved blueprint containing it reports `retired_node`. Text or a chat message array on `value` starts Pi. `receipt` contains the final `text`. |
+| `files` / `read-files` | `folder` (string), optional `names` (array of strings: read only these names; empty reads all) → `files` (array of `{path, name, text}`, plus `skipped: "binary"` for binary files). `pattern` (glob, default `*`) and `max_files` (1–1000, default 200). Local mode only; one `read-files` approval for the folder. Links that lead outside the folder are left out; at most 8 MiB of text; a document that cannot be read becomes a row with `skipped: "unreadable"` and `error`. |
+| `files` / `write-file` | `value` (any) and `path` (string) → `receipt`. `format` is `text`, `json`, `csv` (an array of objects; the header is every key in first-seen order) or `markdown`; `overwrite` defaults to false. Local mode only; one `write` approval for the exact path, at most 16 MiB. |
+| `workflow` / `run-blueprint` | `blueprint_id` and `revision` pin a saved child. Inputs are the child's Input node IDs and outputs its Output node IDs, with the child's types; a mismatch fails admission with `child_contract`. The step's trace has the child steps in `children`. |
+| `workflow` / `for-each` | Like `run-blueprint`, plus `item_input` (the child Input that receives each item), `on_error` (`stop` or `skip`) and `max_items` (1–1000, default 200). Inputs are `items` (array of the item Input's type) and the child's other Inputs; outputs are `results` and `errors` (`[{index, code, message}]`). The step has `items` (`[{index, status, duration_ms, error}]`) and `progress` (`{done, total}`), and `children` for the first failed item. The child may not contain Tool or Files steps. |
+| `transform` / `field` | `value` (object or list) → `value`. `parameters: {"path": "a.b[0]", "default"?: any}`; older `{"field": "name"}` still works. |
+| `transform` / `pick` | `value` (array) → `value`. `parameters: {"position": "first" \| "last" \| "index", "index"?: int, "default"?: any}`. |
+| `transform` / `pluck` | `rows` → `values`. `parameters: {"path", "skip_missing": false}`. |
+| `transform` / `summarize` | `rows` → `value`. `parameters: {"measures": [{"op": "count" \| "sum" \| "average" \| "min" \| "max", "field"?, "as"}], "group_by"?: path}`; grouped results are one object per group in first-seen order. |
+| `transform` / `split` | `value` (string) → `pieces`. `parameters: {"mode": "lines" \| "paragraphs" \| "sentences" \| "chunks" \| "separator", "size"?: 100–100000, "overlap"?: ≤ size/2, "separator"?}`; at most 10,000 pieces. |
+| `transform` / `join` | `items` → `value` (string). `parameters: {"separator": "\n", "item_template"?}`. |
+| `transform` / `extract` | `value` (string, ≤ 1 MiB) → `value`. `parameters: {"pattern" (≤ 512), "mode": "first" \| "all" \| "groups", "ignore_case": false, "default"?}`; `no_match` without a default, `pattern_timeout` after 1 s. |
+| `transform` / `calculate` | Named number or boolean inputs → `value` (number, integer or boolean). `parameters: {"expression"}`, checked when saved; exponents above 64 and results beyond 1e308 fail. |
+| `transform` / `merge-objects` | Inputs `a`…`h` (2–8 objects) → `value`. |
+| `transform` / `now` | → `value` (string). `parameters: {"format": "iso" \| "date" \| "time" \| pattern with YYYY MM DD HH mm ss, "zone": "local" \| "utc"}`, from the run clock (`snapshot.clock`). |
+| `flow` / `branch` | `condition` (boolean) and `value` → exactly one of `true` / `false` (the value's type). Steps wired only from the other port are `skipped`. Runs in fixture and local mode. |
+| `flow` / `merge` | 2–8 inputs named `a`…`h` of one type → `value`, the first present input. Runs while any input is present; skipped when none is. |
 | `output` / `output` | `value` → `value` and run `results[node_id]` |
 
 `parse-json` takes a string, `field` takes an object, and `first` and `count`
@@ -157,6 +178,40 @@ binding before execution. A checkpoint can have one Adapter link or a direct
 `binding.adapter_id`. For an isolated test, supply the effective adapter
 as `binding.adapter_id` on the test node.
 
+`filter` also takes `parameters: {"conditions": [{"path", "operator", "value"}] (1–16), "match": "all" | "any"}`.
+`knowledge` / `search` takes `documents` (Knowledge document ids) to search only those.
+
+A node may take some settings from wires: an input port named after the setting replaces its stored
+value for the run. The wireable settings are `field.path`, `field.default`, `pick.position`,
+`pick.index`, `pluck.path`, `split.size`, `split.separator`, `join.separator`, `extract.pattern`,
+`filter.match`, `sort.field`, `search.top_k`, `read-files.pattern`, `read-files.max_files`,
+`write-file.format` and `for-each.max_items`; integer settings take `integer` ports and the rest
+`string`. A wired value is checked against the setting's rules when the step runs and fails at
+`inputs.<setting>`.
+
+Any step except Input, Output, Branch and Merge can take `on_failure:
+{"retries": 0-3, "then": "stop" | "fallback"}`. Retries apply to Model and
+Reasoning steps and repeat the generation with the rejection reasons added.
+With `then: "fallback"` a final failure produces only the step's `failed` port,
+`{"error": {"code", "path", "message"}, "inputs": {...}}`, which edges may use
+although it is not declared in `outputs`; the step's normal outputs are absent,
+so their steps are skipped. Steps record `attempts` (the failed attempts' issues,
+when the step retried) and `diverted` (the issue that sent it down the failure
+path). A run passes when every step passed or was skipped. Model and Reasoning
+nodes take `constrain` (default on for JSON replies): llama.cpp generates with a
+grammar built from the output schema, Torch filters tokens to keep a valid
+prefix; value rules are still validated afterwards.
+
+Workflow steps run their pinned child revisions inline in the same run and
+model session. Admission (`POST /blueprints/{id}/runs`) resolves every child
+and reports `child_unavailable` (deleted revision), `workflow_cycle` (a
+blueprint calling itself, directly or not), `workflow_depth` (more than three
+levels) or `child_contract`. The run snapshot freezes the children in
+`snapshot.children`. A child's failure fails the Workflow step with the child's
+code and `path: "child:<child node id>"`. Files and Workflow nodes run only in
+local mode (`local_only` otherwise), and runs or node tests containing Tool,
+Files or Workflow nodes require the authenticated desktop launch.
+
 Save requires a structurally valid graph. Validate, import, and run admission
 also resolve registered datasets, local Transformers checkpoints, and compatible
 PEFT adapters. Change registry IDs in the document before importing it into a
@@ -164,7 +219,8 @@ profile with different IDs. Import assigns a fresh blueprint ID and revision 1.
 Graph or binding errors include a code and, where applicable, a node ID and path.
 
 Local execution uses a registered, unquantized Transformers text checkpoint
-with local Safetensors weights and tokenizer files. LoRA adapters must match
+with local Safetensors weights and tokenizer files, or a GGUF file run through
+llama.cpp (greedy decoding, context capped at 8,192 tokens, no adapters). LoRA adapters must match
 that checkpoint and support switching without shared biases. A local run holds
 one Blueprint checkpoint at a time. Model loading, adapter selection, and
 generation share the inference lock with chat. A loaded chat model contributes
@@ -243,8 +299,14 @@ or it is too large to compare, the `action` has `can_append`, and `append_instea
 content as an addition. The record then shows `decision: "approve_once"` with
 `appended: true`. Any other action answers `append_instead` with `409`.
 Open accepts a regular file, folder, or HTTP(S) URL. Read accepts a file or
-folder and returns its text or listing in the receipt's `output`. Commands run
-directly with the displayed executable, argument array, and working directory.
+folder and returns its text or listing in the receipt's `output`. Files steps
+use two more kinds: `read-files` (`target` folder, `pattern`, `limit`; the
+receipt's `data` holds the rows) and `write` (`target`, `content`,
+`overwrite`). Their pending details show the file count and first names, or
+the path, size and a preview; the fingerprint covers the whole content. Commands run
+directly with the displayed executable, argument array, and working directory;
+a command action may set `timeout` (1–600 seconds, default 30), shown as
+`timeout_s` in its pending details.
 Their receipt has `outcome`, `exit_code`, and combined `output` capped at
 16,000 bytes. Open reports dispatch to the operating system. Output stays in
 the run's step history and is never written to the approval audit.
@@ -403,3 +465,31 @@ The native Model Hub filters and sorts the loaded results. Its download action f
 with status 201. Send `{"path":"/absolute/path/model.gguf"}`. The registry
 references the original file in place. Deleting its record leaves that file
 on disk. Load the returned `local:` ID using Auto or llama.cpp.
+
+
+## Blueprint triggers, evaluations and examples
+
+- `GET/PUT/DELETE /blueprints/{id}/trigger`. `PUT` takes `{kind: "schedule" | "folder", enabled, schedule:
+  {daily_at: "HH:MM"} | {every_minutes: 5–1440}, watch: {folder, pattern, settle_s 1–3600}, folder_input,
+  names_input, inputs: {input_id: value}, working_directory, allow_read, allow_write_in}` and needs the
+  desktop credential. Every Input must get a value. The response adds the resolved `folder`,
+  `working_directory`, `standing` approvals (`read-files` of exactly the watched folder; `write` of a file
+  directly in `allow_write_in`), `last_run_at`, `last_run_id` and `last_error`. The backend checks triggers
+  every 15 s while it runs and always runs the latest revision. Approvals covered by a standing approval are
+  recorded with `decision: "standing"`; other approvals in a triggered run wait up to 12 hours.
+- `GET/PUT /blueprints/{id}/evaluation-cases` with `{cases: [{id, inputs, expected}]}` (at most 200; every
+  Input needs a value and `expected` names Output node ids). `POST /blueprints/{id}/evaluations`
+  `{revision?}` starts one (202) and returns the report; `GET /blueprints/{id}/evaluations` lists the last
+  20; `GET /blueprints/evaluations/{id}` reads one; `POST /blueprints/evaluations/{id}/cancel` stops one.
+  A report has `status`, `revision`, `total`, `done`, `passed`, `pass_rate`, `fields` (`{path: {passed,
+  total}}`) and `cases` (each with `fields`: `path`, `expected`, `actual`, `passed`, or an `error`).
+- `POST /blueprints/examples` saves the bundled examples not saved before in this data folder and returns
+  `{saved: [keys]}`; the desktop calls it when it connects.
+- `GET /blueprints/connections` lists `blueprints` (`id`, `name`, latest `revision`, `calls`, `called_by`,
+  `trigger` kind) and `links` from every latest revision's Workflow steps (`parent_id`, `parent_revision`,
+  `node_id`, `node_name`, `operation`, `child_id`, `pinned`, `latest`, `status`: `current`, `outdated` or
+  `missing`).
+- `PUT /blueprints/{id}/nodes/{node_id}/child?expected_revision=N` with `{blueprint_id, revision}` points
+  one Workflow step at another child revision or blueprint and saves a new revision of `{id}`. The step's
+  ports follow the child, edges to removed ports are dropped, and the result must validate (422 otherwise);
+  a child that calls `{id}` is refused. A For each step keeps its item Input, or takes the child's only Input.

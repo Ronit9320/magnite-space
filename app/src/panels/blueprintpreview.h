@@ -27,6 +27,8 @@ public:
     bool removeNodeTemplate(const QString &id);
     QJsonObject operation(const QString &id) const;
     QString settingError(const QJsonObject &node) const;
+    // Run command's words, split as the backend splits them; empty for an unmatched quote.
+    static QStringList commandWords(const QString &command);
     QString portLabel(const QJsonObject &port) const;
     QString nodeKindLabel(const QString &id) const;
     bool usesOrderSample(const QJsonObject &blueprint, const QString &target = {}) const;
@@ -53,6 +55,8 @@ public:
     QJsonArray datasets() const { return m_datasets; }
     QString serviceError() const { return m_serviceError; }
     void refreshSaved();
+    // Any Blueprint route; an array reply arrives as {"items": [...]}, an empty reply as {}.
+    void api(const QString &method, const QString &path, const QJsonObject &body, Result done);
     void refreshOptions();
     void checkpoint(const QString &model, Result done);
     void getBlueprint(const QString &id, bool publishedOnly, Result done, qint64 revision = 0);
@@ -73,6 +77,10 @@ public:
     void bindTraining(const QJsonObject &graph, const QString &node, const QString &job, Result done);
     // The Adapter node wired into a model node's LoRA adapter input, or empty.
     static QJsonObject adapterSource(const QJsonObject &graph, const QJsonObject &node);
+    // The ports a Workflow node takes from a child revision (an editor graph), as the backend's
+    // child_ports derives them. Empty arrays when the child cannot be used that way.
+    static QPair<QJsonArray, QJsonArray> childPorts(const QJsonObject &revision, const QString &operation,
+                                                   const QString &itemInput);
     static QJsonObject inputContracts(const QJsonObject &graph, const QString &target);
     QStringList issues(const QJsonObject &blueprint) const;
     QString connectionError(const QJsonObject &blueprint, const QJsonObject &edge) const;

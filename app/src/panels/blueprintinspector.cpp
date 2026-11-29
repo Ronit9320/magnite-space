@@ -205,6 +205,7 @@ void BlueprintInspector::rebuild() {
     const bool liveModel = m_preview.live() && (kind == "model" || kind == "reasoning");
     m_fields = new BlueprintNodeFields(m_preview, kind, m_node);
     m_fields->setHelpShown(false);
+    m_fields->setCurrentBlueprint(m_graph["id"].toString());
     if (liveModel) m_fields->setBindingShown(false);
     body->addWidget(m_fields);
     connect(m_fields, &BlueprintNodeFields::edited, this, &BlueprintInspector::commitNodeFields);

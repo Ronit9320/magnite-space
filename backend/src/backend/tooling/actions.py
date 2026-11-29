@@ -6,6 +6,7 @@ import codecs
 from collections import Counter
 from contextlib import suppress
 from dataclasses import dataclass, replace
+from datetime import datetime, timezone
 import os
 from pathlib import Path
 import shutil
@@ -30,11 +31,22 @@ CONTENT_LIMIT = 16_000
 _DIRECTION_OVERRIDES = {chr(code) for code in (*range(0x202A, 0x202F), *range(0x2066, 0x206A))}
 
 
-class Rejected(ValueError):
-    """An action that cannot be offered for approval, with a short reason code."""
+_REASONS = {
+    "not_found": "The file or folder does not exist",
+    "folder_not_found": "Write requires an existing folder",
+    "not_a_file": "The target is not a regular file",
+    "protected_location": "Magnite's own data folder cannot be changed",
+}
 
-    def __init__(self, reason: str):
-        super().__init__(reason)
+
+class Rejected(ValueError):
+    """An action that cannot be offered for approval, with a short reason code.
+
+    ``str()`` is a readable message; for ``invalid_request`` it is the original error's.
+    """
+
+    def __init__(self, reason: str, message: str | None = None):
+        super().__init__(message or _REASONS.get(reason, reason))
         self.reason = reason
 
 
@@ -47,7 +59,8 @@ def _argument(value: str) -> str:
     return value
 
 
-def _content(value: str) -> str:
+def model_content(value: str) -> str:
+    """The stricter rule for text a model writes: short, and shown in full on its approval card."""
     ensure_utf8(value, "File content")
     if len(value.encode("utf-8")) > CONTENT_LIMIT:
         raise ValueError(f"File content is limited to {CONTENT_LIMIT} bytes")
@@ -59,7 +72,6 @@ def _content(value: str) -> str:
 
 Argument = Annotated[str, Field(max_length=4096), AfterValidator(_argument)]
 Target = Annotated[Argument, Field(min_length=1)]
-Content = Annotated[str, AfterValidator(_content)]
 
 
 class OpenAction(BaseModel):
@@ -74,25 +86,67 @@ class ReadAction(BaseModel):
     target: Target
 
 
-class WriteAction(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
-    action: Literal["write"]
-    target: Target
-    content: Content
-    append: bool = False  # Add to the end of the file instead of replacing it.
-
-
 class CommandAction(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
     action: Literal["command"]
     executable: Target
     arguments: list[Argument] = Field(max_length=32)
+    # Seconds before the command is stopped. Tool mode keeps the 30 s default; Run command steps set it.
+    timeout: Annotated[int, Field(ge=1, le=600)] = 30
 
 
-PROPOSAL = TypeAdapter(Annotated[OpenAction | ReadAction | WriteAction | CommandAction,
+class ReadFilesAction(BaseModel):
+    """Read the text of every file in one folder that matches a pattern, after one approval."""
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+    action: Literal["read-files"]
+    target: Target
+    pattern: Annotated[Argument, Field(min_length=1, max_length=256)] = "*"
+    limit: Annotated[int, Field(ge=1, le=1000)] = 200
+    # Read only these names (paths relative to the folder) among the matches; None reads every match.
+    names: list[Annotated[Argument, Field(min_length=1, max_length=1024)]] | None = Field(default=None, max_length=1000)
+
+
+class TrainAction(BaseModel):
+    """Queue a LoRA training job. Training takes the GPU for a long time, so a person approves it."""
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+    action: Literal["train"]
+    dataset_id: Target
+    # A registered model id; the server resolves the checkpoint it names, so the card shows what is trained.
+    model_id: Target
+    epochs: Annotated[int, Field(ge=1, le=100)] = 3
+    rank: Annotated[int, Field(ge=1, le=512)] = 8
+    learning_rate: Annotated[float, Field(gt=0, le=1)] = 2e-4
+    name: Annotated[str, Field(max_length=200)] = ""
+
+
+class TrainingHooks:
+    """Set by the backend at start-up: how to look up a dataset and how to queue a job."""
+    dataset = None   # dataset_id -> record with .name and .rows, or None
+    model = None     # model_id -> checkpoint folder (str); raises ValueError for a missing or GGUF model
+    start = None     # (TrainAction, checkpoint folder) -> job with .id and .name
+
+
+WRITE_LIMIT = 16 * 1024**2
+
+
+class WriteAction(BaseModel):
+    """Write text to one file. An existing file is replaced only when overwrite is set."""
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+    action: Literal["write"]
+    target: Target
+    content: str
+    overwrite: bool = False
+    # When the file exists and overwrite is off: save beside it as "name (2).ext" instead of failing.
+    keep_both: bool = False
+    append: bool = False  # Add to the end of the file instead of replacing it.
+
+
+PROPOSAL = TypeAdapter(Annotated[OpenAction | ReadAction | CommandAction | ReadFilesAction | WriteAction
+                                 | TrainAction,
                                  Field(discriminator="action")])
 
 
+_KINDS = ("open", "read", "command", "read-files", "write", "train")
 _MODEL_KINDS = {"run_command": "command", "read_file": "read", "list_folder": "read",
                 "open_target": "open", "write_file": "write", "append_file": "write"}
 
@@ -107,7 +161,7 @@ def describe(request) -> tuple[str, dict]:
 
     request = request if isinstance(request, dict) else {}
     if "action" in request:
-        kind = request["action"] if request["action"] in ("read", "open", "command", "write") else "unknown"
+        kind = request["action"] if request["action"] in _KINDS else "unknown"
         if kind == "command":
             arguments = request.get("arguments")
             return kind, {"action": kind, "executable": text(request.get("executable")),
@@ -143,17 +197,34 @@ class PathIdentity:
 
 @dataclass(frozen=True)
 class PreparedAction:
-    action: Literal["open", "read", "command", "write"]
+    action: Literal["open", "read", "command", "read-files", "write", "train"]
     target: str
     arguments: tuple[str, ...]
     directory: Path
     paths: tuple[PathIdentity, ...]
-    content: str = ""
+    pattern: str = ""
+    # Read files: each file's resolved path (what is read) and its name relative to the folder.
+    files: tuple[Path, ...] = ()
+    names: tuple[str, ...] = ()
+    content: str | None = None
+    overwrite: bool = False
+    # Write: the file this replaces ({bytes, modified}), or the name it would have taken (keep both).
+    replaces: dict | None = None
+    renamed_from: str | None = None
     existing_bytes: int | None = None  # Set when a write replaces or adds to a file.
     append: bool = False
     line_break: bytes = b""  # Added first, so an appended line does not join an unfinished last line.
     lost: tuple[int, int, str] | None = None  # Lines a replacement removes, of how many, and a preview.
     text_file: bool = False  # The file being replaced reads as UTF-8 text, so text can be added to it.
+    timeout: int = 30
+    train: TrainAction | None = None
+    train_rows: int = 0
+    dataset_name: str = ""
+
+    @property
+    def shows_content(self) -> bool:
+        """Whether the approval card shows the whole text, not only a preview."""
+        return self.action == "write" and len(self.content.encode("utf-8")) <= CONTENT_LIMIT
 
     @property
     def can_append(self) -> bool:
@@ -161,13 +232,29 @@ class PreparedAction:
 
         Not when the new text keeps any existing line, which adding would repeat.
         """
-        return (self.text_file and not self.append and bool(self.existing_bytes) and bool(self.content)
-                and (self.lost is None or self.lost[0] == self.lost[1] > 0))
+        return (self.shows_content and self.text_file and not self.append and bool(self.existing_bytes)
+                and bool(self.content) and (self.lost is None or self.lost[0] == self.lost[1] > 0))
 
     def display(self) -> dict:
+        if self.action == "train":
+            return {"action": "train", "dataset": self.dataset_name, "dataset_id": self.target,
+                    "rows": self.train_rows, "base_model": self.train.model_id, "checkpoint": self.content,
+                    "epochs": self.train.epochs,
+                    "rank": self.train.rank, "learning_rate": self.train.learning_rate, "name": self.train.name}
+        if self.action in ("open", "read"):
+            return {"action": self.action, "target": self.target}
+        if self.action == "read-files":
+            return {"action": "read-files", "target": self.target, "pattern": self.pattern,
+                    "files": len(self.files), "sample": list(self.names[:5])}
         if self.action == "write":
-            shown = {"action": "write", "target": self.target, "content": self.content,
-                     "replaces": self.existing_bytes is not None and not self.append}
+            shown = {"action": "write", "target": self.target, "bytes": len(self.content.encode("utf-8")),
+                     "preview": self.content[:400], "overwrite": self.overwrite}
+            if self.shows_content:
+                shown["content"] = self.content
+            if self.replaces is not None:
+                shown["replaces"] = self.replaces
+            if self.renamed_from is not None:
+                shown["renamed_from"] = self.renamed_from
             if self.existing_bytes is not None:
                 shown["existing_bytes"] = self.existing_bytes
             if self.append:
@@ -179,10 +266,8 @@ class PreparedAction:
             if self.can_append:
                 shown["can_append"] = True
             return shown
-        if self.action in ("open", "read"):
-            return {"action": self.action, "target": self.target}
         return {"action": "command", "executable": self.target, "arguments": list(self.arguments),
-                "working_directory": str(self.directory)}
+                "working_directory": str(self.directory), "timeout_s": self.timeout}
 
 
 def resolve_directory(value: str) -> Path:
@@ -302,46 +387,134 @@ def _missing_line_break(path: Path, size: int) -> bytes:
     return b"\r\n" if b"\r\n" in tail else b"\n"
 
 
+# Stop scanning a folder once this many files match, so a broad pattern cannot stall the worker.
+MATCH_SCAN_LIMIT = 10_000
+
+
+def _prepare_read_files(action: ReadFilesAction, directory: Path) -> PreparedAction:
+    folder = _resolve_path(action.target, directory)
+    if not folder.is_dir():
+        raise ValueError("Read files requires a folder")
+    if Path(action.pattern).is_absolute() or ".." in Path(action.pattern).parts:
+        raise ValueError("The file pattern must stay inside the folder")
+    matches: dict[str, Path] = {}
+    wanted = set(action.names) if action.names is not None else None
+    for path in folder.glob(action.pattern):
+        if not path.is_file():
+            continue
+        if wanted is not None and path.relative_to(folder).as_posix() not in wanted:
+            continue
+        resolved = path.resolve()
+        # A link that leads outside the approved folder is left out: the person approved this folder only.
+        if folder not in resolved.parents:
+            continue
+        matches[path.relative_to(folder).as_posix()] = resolved
+        if len(matches) > MATCH_SCAN_LIMIT:
+            raise ValueError(f"More than {MATCH_SCAN_LIMIT} files match '{action.pattern}'; "
+                             f"the limit is {action.limit}")
+    if wanted is not None and (missing := sorted(wanted - matches.keys())):
+        # A requested file that is gone or does not match must not pass silently as "nothing to read".
+        shown = ", ".join(missing[:5]) + (f" and {len(missing) - 5} more" if len(missing) > 5 else "")
+        raise ValueError(f"Not in the folder or not matching '{action.pattern}': {shown}")
+    if len(matches) > action.limit:
+        raise ValueError(f"{len(matches)} files match '{action.pattern}'; the limit is {action.limit}")
+    names = tuple(sorted(matches))
+    files = tuple(matches[name] for name in names)
+    paths = (PathIdentity.read(folder),) + tuple(PathIdentity.read(path) for path in files)
+    return PreparedAction("read-files", str(folder), (), directory, paths, pattern=action.pattern,
+                          files=files, names=names)
+
+
 def _prepare_write(action: WriteAction, directory: Path) -> PreparedAction:
-    path = (directory / Path(action.target).expanduser()).resolve()
-    if not path.parent.is_dir():
+    ensure_utf8(action.content, "File content")
+    if len(action.content.encode("utf-8")) > WRITE_LIMIT:
+        raise ValueError("Written content is limited to 16 MiB")
+    if action.append and (action.overwrite or action.keep_both):
+        raise ValueError("Adding to the end of a file cannot be combined with Overwrite or Keep both")
+    raw = Path(action.target).expanduser()
+    try:
+        parent = _resolve_path(str(raw.parent), directory)
+    except (FileNotFoundError, NotADirectoryError) as exc:
+        raise Rejected("folder_not_found") from exc
+    if not parent.is_dir():
         raise Rejected("folder_not_found")
-    if path.is_symlink() or (path.exists() and not path.is_file()):
-        raise Rejected("not_a_file")
-    if _protected(path):
+    if raw.name in ("", ".", ".."):
+        raise Rejected("not_a_file", "Write requires a file name in an existing folder")
+    target = parent / raw.name
+    if _protected(target):
         raise Rejected("protected_location")
-    if path.exists():
-        pinned = (PathIdentity.read(path),)
-        size = path.stat().st_size
-        if action.append:
-            return PreparedAction("write", str(path), (), directory, pinned, action.content, size,
-                                  append=True, line_break=_missing_line_break(path, size))
-        return PreparedAction("write", str(path), (), directory, pinned, action.content, size,
-                              lost=_lost_lines(path, size, action.content), text_file=_is_utf8_text(path, size))
-    # Adding to a file that does not exist yet is an ordinary create, and is shown as one.
-    return PreparedAction("write", str(path), (), directory, (PathIdentity.read(path.parent),), action.content)
+    paths = (PathIdentity.read(parent),)
+    exists = lambda path: path.exists() or path.is_symlink()  # noqa: E731
+    renamed_from = None
+    if exists(target) and not action.overwrite and not action.append and action.keep_both:
+        renamed_from = target.name
+        stem, suffix = target.stem, target.suffix
+        number = 2
+        while exists(parent / f"{stem} ({number}){suffix}"):
+            number += 1
+        target = parent / f"{stem} ({number}){suffix}"
+    if not exists(target):
+        # Adding to a file that does not exist yet is an ordinary create, and is shown as one.
+        return PreparedAction("write", str(target), (), directory, paths, content=action.content,
+                              overwrite=action.overwrite, renamed_from=renamed_from)
+    if target.is_symlink() or not target.is_file():
+        raise Rejected("not_a_file", "Write can only replace a regular file")
+    paths += (PathIdentity.read(target),)  # Last: the file a replacement or an addition must still find.
+    info = target.stat()
+    size = info.st_size
+    if action.append:
+        return PreparedAction("write", str(target), (), directory, paths, content=action.content,
+                              existing_bytes=size, append=True, line_break=_missing_line_break(target, size))
+    if not action.overwrite:
+        raise ValueError(f"'{target.name}' already exists. Turn on Overwrite to replace it, choose Keep both, "
+                         "or write to another name.")
+    replaces = {"bytes": size,
+                "modified": datetime.fromtimestamp(info.st_mtime, timezone.utc).isoformat(timespec="seconds")}
+    return PreparedAction("write", str(target), (), directory, paths, content=action.content, overwrite=True,
+                          replaces=replaces, existing_bytes=size, lost=_lost_lines(target, size, action.content),
+                          text_file=_is_utf8_text(target, size))
 
 
 def appended(action: PreparedAction) -> PreparedAction:
     """The same approved text and file, added to the end instead of replacing it."""
     if not action.can_append:
         raise ValueError("This action cannot be turned into an addition")
-    action.paths[0].verify()  # Before opening it: a pipe put in its place would never answer.
+    action.paths[-1].verify()  # Before opening it: a pipe put in its place would never answer.
     line_break = _missing_line_break(Path(action.target), action.existing_bytes)
-    return replace(action, append=True, line_break=line_break, lost=None)
+    return replace(action, append=True, line_break=line_break, lost=None, replaces=None)
+
+
+def _prepare_train(action: TrainAction, directory: Path) -> PreparedAction:
+    if TrainingHooks.dataset is None or TrainingHooks.start is None or TrainingHooks.model is None:
+        raise ValueError("Training is unavailable in this build")
+    checkpoint = TrainingHooks.model(action.model_id)
+    record = TrainingHooks.dataset(action.dataset_id)
+    if record is None:
+        raise ValueError(f"Training dataset '{action.dataset_id}' does not exist")
+    if record.rows < 1:
+        raise ValueError("The training dataset has no rows")
+    return PreparedAction("train", action.dataset_id, (), directory, (), train=action, train_rows=record.rows,
+                          dataset_name=record.name, content=checkpoint)
 
 
 def prepare(proposal, directory: Path) -> PreparedAction:
-    """Validate a proposal and pin the paths it names. Every refusal is a ``Rejected``."""
+    """Validate a proposal and pin the paths it names. Every refusal is a ``Rejected``.
+
+    An ``invalid_request`` keeps the original error as its cause and its message.
+    """
     try:
         return _prepare(PROPOSAL.validate_python(proposal), directory)
     except Rejected:
         raise
     except (ValueError, OSError, RuntimeError) as exc:
-        raise Rejected("invalid_request") from exc
+        raise Rejected("invalid_request", str(exc) or None) from exc
 
 
 def _prepare(action, directory: Path) -> PreparedAction:
+    if isinstance(action, TrainAction):
+        return _prepare_train(action, directory)
+    if isinstance(action, ReadFilesAction):
+        return _prepare_read_files(action, directory)
     if isinstance(action, WriteAction):
         return _prepare_write(action, directory)
     if isinstance(action, ReadAction):
@@ -378,7 +551,8 @@ def _prepare(action, directory: Path) -> PreparedAction:
     if os.name == "nt" and executable.suffix.lower() != ".exe":
         raise ValueError("Commands on Windows require a native .exe")
     paths = (PathIdentity.read(executable), PathIdentity.read(directory))
-    return PreparedAction("command", str(executable), tuple(action.arguments), directory, paths)
+    return PreparedAction("command", str(executable), tuple(action.arguments), directory, paths,
+                          timeout=action.timeout)
 
 
 def _kill_command(process: subprocess.Popen) -> None:
@@ -410,6 +584,8 @@ class ActionResult:
     outcome: str
     exit_code: int | None = None
     output: str | None = None
+    # Structured results (Read files rows). Like output, never written to the audit record.
+    data: list | dict | None = None
 
 
 def _collect(stream, chunks: list[bytes]) -> None:
@@ -469,7 +645,7 @@ def _append(action: PreparedAction, addition: bytes) -> None:
         opened = (info.st_dev, info.st_ino, info.st_mode, info.st_size, info.st_mtime_ns)
         # Windows does not report the same device and mode for a handle as for a path.
         compared = slice(3, None) if os.name == "nt" else slice(None)
-        if opened[compared] != action.paths[0].identity[compared]:
+        if opened[compared] != action.paths[-1].identity[compared]:
             raise ValueError("An approved path changed before dispatch")
         remaining = memoryview(addition)
         try:
@@ -483,33 +659,100 @@ def _append(action: PreparedAction, addition: bytes) -> None:
         os.close(descriptor)
 
 
+# Half the 32 MiB run trace, so the rows can still pass on to the next step, which records them again.
+READ_FILES_LIMIT = 8 * 1024**2
+_EXTRACTED = ("pdf", "html", "htm")
+
+
+def _read_files(action: PreparedAction, stop: Event) -> ActionResult:
+    from backend.rag.chunking import extract_text
+
+    rows, total = [], 0
+    for path, name in zip(action.files, action.names):
+        if stop.is_set():
+            return ActionResult("cancelled")
+        # Read the pinned, resolved file, never a link that may have been retargeted since approval.
+        row = {"path": str(Path(action.target) / name), "name": name}
+        with path.open("rb") as handle:
+            head = handle.read(4096)
+        suffix = path.suffix.lower().lstrip(".")
+        if suffix in _EXTRACTED:
+            # PDF and HTML go through the Knowledge extractors; other files keep their own text.
+            try:
+                row["text"] = extract_text(str(path), "html" if suffix == "htm" else suffix)
+            except Exception as exc:  # A scanned, damaged or unsupported document is one row, not a failed step.
+                row.update(text="", skipped="unreadable", error=str(exc) or type(exc).__name__)
+        elif b"\0" in head:
+            row.update(text="", skipped="binary")
+        else:
+            row["text"] = path.read_bytes().decode("utf-8", "replace")
+        total += len(row["text"].encode("utf-8"))
+        if total > READ_FILES_LIMIT:
+            raise ValueError(f"The matching files hold more than {READ_FILES_LIMIT // 1024**2} MiB of text together")
+        rows.append(row)
+    return ActionResult("completed", output=f"Read {len(rows)} files", data=rows)
+
+
 def _write(action: PreparedAction) -> ActionResult:
-    path = Path(action.target)
+    target = Path(action.target)
     data = action.content.encode("utf-8")
     if action.append:
         _append(action, action.line_break + data)
-        return ActionResult("completed", output=f"Added {len(data)} bytes to the end of {path}.")
-    if action.existing_bytes is None:
-        # Exclusive: a file that appeared after approval is never overwritten.
-        with path.open("xb") as handle:
+        return ActionResult("completed", output=f"Added {len(data)} bytes to the end of {target}.")
+    if action.replaces is None and (target.exists() or target.is_symlink()):
+        raise ValueError("The file appeared after approval")
+    descriptor, name = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".part")
+    temporary = Path(name)
+    try:
+        with os.fdopen(descriptor, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        if action.replaces is not None:
+            os.chmod(temporary, stat.S_IMODE(target.stat().st_mode))  # A replaced file keeps its permissions.
+            action.paths[-1].verify()
+            os.replace(temporary, target)
+        else:
+            os.chmod(temporary, 0o666 & ~_UMASK)
+            # Never replace: a hard link fails if a file appeared since approval. Without hard links
+            # (some removable drives), exclusive creation does the same.
             try:
-                handle.write(data)
-                handle.flush()
+                os.link(temporary, target)
+            except FileExistsError as exc:
+                raise ValueError("The file appeared after approval") from exc
             except OSError:
-                path.unlink(missing_ok=True)
-                raise
-    else:
-        mode = stat.S_IMODE(path.stat().st_mode)
-        descriptor, temporary = tempfile.mkstemp(prefix=".magnite-", dir=path.parent)
-        try:
-            with os.fdopen(descriptor, "wb") as handle:
-                handle.write(data)
-            os.chmod(temporary, mode)
-            action.paths[0].verify()
-            os.replace(temporary, path)
-        finally:
-            Path(temporary).unlink(missing_ok=True)
-    return ActionResult("completed", output=f"Wrote {len(data)} bytes to {path}.")
+                _create_exclusively(target, data)
+            temporary.unlink()
+    except BaseException:
+        temporary.unlink(missing_ok=True)  # Only the temp file this call created.
+        raise
+    return ActionResult("completed", output=f"Wrote {len(data)} bytes to {target}.")
+
+
+def _create_exclusively(target: Path, data: bytes) -> None:
+    """Write a new file where hard links are unavailable, never replacing one and never leaving half of it."""
+    try:
+        handle = open(target, "xb")
+    except FileExistsError as exc:
+        raise ValueError("The file appeared after approval") from exc
+    try:
+        with handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+    except BaseException:
+        target.unlink(missing_ok=True)  # This call created it, so a partial file is ours to remove.
+        raise
+
+
+def _read_umask() -> int:
+    # Read once at import, while the process is single-threaded: os.umask changes a process-wide setting.
+    current = os.umask(0)
+    os.umask(current)
+    return current
+
+
+_UMASK = _read_umask()
 
 
 def execute(action: PreparedAction, stop: Event) -> ActionResult:
@@ -518,6 +761,15 @@ def execute(action: PreparedAction, stop: Event) -> ActionResult:
         identity.verify()
     if stop.is_set():
         return ActionResult("cancelled")
+    if action.action == "read-files":
+        return _read_files(action, stop)
+    if action.action == "train":
+        record = TrainingHooks.dataset(action.target)
+        if record is None or record.rows != action.train_rows:
+            # Rows added after approval were never shown to the person.
+            raise ValueError("The training dataset changed after it was approved; run the step again")
+        job = TrainingHooks.start(action.train, action.content)
+        return ActionResult("completed", data={"job_id": job.id, "adapter_name": job.name})
     if action.action == "write":
         return _write(action)
     if action.action == "read":
@@ -547,7 +799,7 @@ def execute(action: PreparedAction, stop: Event) -> ActionResult:
     chunks: list[bytes] = []
     reader = Thread(target=_collect, args=(process.stdout, chunks), name="command-output", daemon=True)
     reader.start()
-    deadline = monotonic() + 30
+    deadline = monotonic() + action.timeout
     try:
         while (code := process.poll()) is None:
             if stop.wait(0.05):

@@ -33,7 +33,7 @@ from pydantic import TypeAdapter
 from backend.inference.schemas import ChatMessage
 from backend.inference.supervisor import get_supervisor
 from backend.tooling import actions
-from backend.tooling.actions import Rejected
+from backend.tooling.actions import Rejected, model_content
 
 
 _BRIDGE = Path(__file__).with_name("pi") / "worker.mjs"
@@ -159,11 +159,16 @@ def proposal(call: dict) -> dict:
             raise ValueError("run_command needs a command")
         return {"action": "command", "executable": argv[0],
                 "arguments": [_expand_home(item) for item in argv[1:]]}
-    if name == "write_file":
-        return {"action": "write", "target": arguments.get("path"), "content": arguments.get("content")}
-    if name == "append_file":
-        return {"action": "write", "target": arguments.get("path"), "content": arguments.get("content"),
-                "append": True}
+    if name in ("write_file", "append_file"):
+        content = arguments.get("content")
+        if isinstance(content, str):
+            try:
+                model_content(content)
+            except ValueError as exc:
+                raise Rejected("invalid_request", str(exc)) from exc
+        # write_file replaces a file that exists: its card shows what that removes.
+        return {"action": "write", "target": arguments.get("path"), "content": content,
+                "append" if name == "append_file" else "overwrite": True}
     if name in ("read_file", "list_folder"):
         return {"action": "read", "target": arguments.get("path") or "."}
     if name == "open_target":

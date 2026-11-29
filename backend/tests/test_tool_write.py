@@ -9,6 +9,7 @@ import unittest
 from unittest.mock import patch
 
 from backend.tooling.actions import Rejected, appended, execute, prepare
+from backend.tooling.pi_bridge import proposal as model_proposal
 
 
 class WriteActionTests(unittest.TestCase):
@@ -22,7 +23,8 @@ class WriteActionTests(unittest.TestCase):
         resources.enter_context(patch.dict(os.environ, {"MAGNITE_HOME": str(self.home)}))
 
     def write(self, target, content="from magnite space"):
-        return prepare({"action": "write", "target": target, "content": content}, self.work)
+        # As Tool mode's write_file asks: replace the file if it is there.
+        return prepare({"action": "write", "target": target, "content": content, "overwrite": True}, self.work)
 
     def reason(self, proposal):
         with self.assertRaises(Rejected) as caught:
@@ -31,8 +33,8 @@ class WriteActionTests(unittest.TestCase):
 
     def test_creates_a_file_with_exactly_the_approved_bytes(self):
         action = self.write("test.md", "a\r\n\tb")
-        self.assertEqual(action.display(), {"action": "write", "target": str(self.work / "test.md"),
-                                            "content": "a\r\n\tb", "replaces": False})
+        self.assertEqual(action.display(), {"action": "write", "target": str(self.work / "test.md"), "bytes": 5,
+                                            "preview": "a\r\n\tb", "overwrite": True, "content": "a\r\n\tb"})
         self.assertFalse((self.work / "test.md").exists())
         self.assertEqual(execute(action, Event()).outcome, "completed")
         self.assertEqual((self.work / "test.md").read_bytes(), b"a\r\n\tb")
@@ -42,7 +44,7 @@ class WriteActionTests(unittest.TestCase):
         target.write_text("old")
         target.chmod(0o600)
         action = self.write("n.txt", "")
-        self.assertEqual((action.display()["replaces"], action.display()["existing_bytes"]), (True, 3))
+        self.assertEqual((action.display()["replaces"]["bytes"], action.display()["existing_bytes"]), (3, 3))
         execute(action, Event())
         self.assertEqual(target.read_bytes(), b"")
         if os.name != "nt":
@@ -73,7 +75,7 @@ class WriteActionTests(unittest.TestCase):
             with self.subTest(target=target):
                 self.assertEqual(self.reason({"action": "write", "target": str(target), "content": "x"}),
                                  "protected_location")
-        self.assertFalse(self.write(str(self.home / "tool-workspace" / "ok.txt")).display()["replaces"])
+        self.assertNotIn("replaces", self.write(str(self.home / "tool-workspace" / "ok.txt")).display())
 
     def test_a_path_cannot_disguise_its_name_with_direction_overrides(self):
         for proposal in ({"action": "write", "target": "invoice\u202etxt.sh", "content": "x"},
@@ -86,14 +88,18 @@ class WriteActionTests(unittest.TestCase):
         cases = [
             ({"action": "write", "target": "missing/x.txt", "content": "x"}, "folder_not_found"),
             ({"action": "write", "target": str(self.work), "content": "x"}, "not_a_file"),
-            ({"action": "write", "target": "a.txt", "content": "a\x00b"}, "invalid_request"),
-            ({"action": "write", "target": "a.txt", "content": "a‮b"}, "invalid_request"),
-            ({"action": "write", "target": "a.txt", "content": "é" * 8001}, "invalid_request"),
             ({"action": "read", "target": "missing.md"}, "not_found"),
         ]
         for proposal, expected in cases:
             with self.subTest(expected=expected, target=proposal["target"]):
                 self.assertEqual(self.reason(proposal), expected)
+
+    def test_text_a_model_writes_is_short_and_shows_as_itself(self):
+        for name in ("write_file", "append_file"):
+            for content in ("a\x00b", "a\u202eb", "é" * 8001):
+                with self.subTest(name=name, content=content[:4]), self.assertRaises(Rejected) as caught:
+                    model_proposal({"name": name, "arguments": {"path": "a.txt", "content": content}})
+                self.assertEqual(caught.exception.reason, "invalid_request")
 
 
     def append(self, target, content="buy eggs"):
@@ -103,8 +109,9 @@ class WriteActionTests(unittest.TestCase):
         target = self.work / "todo.txt"
         target.write_bytes(b"1. ship\n2. milk\n")
         action = self.append("todo.txt")
-        self.assertEqual(action.display(), {"action": "write", "target": str(target), "content": "buy eggs",
-                                            "replaces": False, "append": True, "existing_bytes": 16})
+        self.assertEqual(action.display(), {"action": "write", "target": str(target), "bytes": 8,
+                                            "preview": "buy eggs", "overwrite": False, "content": "buy eggs",
+                                            "append": True, "existing_bytes": 16})
         result = execute(action, Event())
         self.assertEqual(result.outcome, "completed")
         self.assertEqual(result.output, f"Added 8 bytes to the end of {target}.")
@@ -120,8 +127,8 @@ class WriteActionTests(unittest.TestCase):
 
     def test_appending_to_a_missing_file_is_an_ordinary_create(self):
         action = self.append("new.txt")
-        self.assertEqual(action.display(), {"action": "write", "target": str(self.work / "new.txt"),
-                                            "content": "buy eggs", "replaces": False})
+        self.assertEqual(action.display(), {"action": "write", "target": str(self.work / "new.txt"), "bytes": 8,
+                                            "preview": "buy eggs", "overwrite": False, "content": "buy eggs"})
         execute(action, Event())
         self.assertEqual((self.work / "new.txt").read_bytes(), b"buy eggs")
 
@@ -130,8 +137,6 @@ class WriteActionTests(unittest.TestCase):
         (self.home / "blueprints.db").write_text("x")
         self.assertEqual(self.reason({"action": "write", "target": str(self.home / "blueprints.db"),
                                       "content": "x", "append": True}), "protected_location")
-        self.assertEqual(self.reason({"action": "write", "target": "todo.txt", "content": "a\u202eb",
-                                      "append": True}), "invalid_request")
         action = self.append("todo.txt")
         (self.work / "todo.txt").write_text("changed after approval\n")
         with self.assertRaisesRegex(ValueError, "changed"):

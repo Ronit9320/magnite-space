@@ -4,6 +4,7 @@
 #include "widgets/button.h"
 #include "widgets/combobox.h"
 #include "widgets/surface.h"
+#include "widgets/toggleswitch.h"
 
 #include <QEvent>
 #include <QGridLayout>
@@ -11,6 +12,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPlainTextEdit>
+#include <QPointer>
 #include <QRegularExpression>
 #include <QScrollArea>
 #include <QSet>
@@ -140,6 +142,12 @@ void BlueprintNodeFields::loadOptions() {
     m_binding = nullptr;
     m_text = nullptr;
     m_choice = nullptr;
+    m_settings.clear();
+    m_wires.clear();
+    m_childPick = nullptr;
+    m_itemPick = nullptr;
+    m_childGraph = {};
+    ++m_childFetch;
     m_error->hide();
     if (m_fields) {
         m_options->removeWidget(m_fields);
@@ -155,14 +163,16 @@ void BlueprintNodeFields::loadOptions() {
     const bool sameOperation = code == BlueprintPreview::operationId(m_original);
     m_detail->setText(spec["detail"].toString());
 
-    if (m_bindingShown && m_preview.live() && (code == "generate" || code == "reason" || code == "lora")) {
+    if (m_bindingShown && m_preview.live() && (code == "generate" || code == "reason" || code == "lora"
+                                               || code == "train-lora")) {
         m_binding = new ComboBox;
         m_binding->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
         m_binding->setMinimumContentsLength(12);
         const bool adapter = code == "lora";
         const QString key = adapter ? "adapter" : "model";
         refreshBindings(m_original["kind"] == spec["kind"] ? m_original[key].toString() : QString{});
-        Surface::field(body, adapter ? "Trained adapter" : "Local checkpoint", m_binding);
+        Surface::field(body, adapter ? "Trained adapter" : code == "train-lora" ? "Base checkpoint" : "Local checkpoint",
+                       m_binding);
         connect(m_binding, &QComboBox::currentIndexChanged, this, &BlueprintNodeFields::edited);
     }
     const auto config = spec["setting"].toObject();
@@ -193,7 +203,130 @@ void BlueprintNodeFields::loadOptions() {
         }
     }
 
+    const bool workflow = code == "run-blueprint" || code == "for-each";
+    if (workflow && m_preview.live()) {
+        m_childPick = new ComboBox;
+        m_childPick->setObjectName("Blueprint");
+        m_childPick->setAccessibleName("Blueprint");
+        m_childPick->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        m_childPick->setMinimumContentsLength(12);
+        m_childPick->addItem("Choose a blueprint", "");
+        const auto chosen = sameOperation ? m_original["blueprint"].toString() : QString();
+        const auto pinned = m_original["revision"].toInteger();
+        const auto add = [this](const QString &title, const QString &id, qint64 revision, const QString &name) {
+            m_childPick->addItem(title, id);
+            m_childPick->setItemData(m_childPick->count() - 1, revision, Qt::UserRole + 1);
+            m_childPick->setItemData(m_childPick->count() - 1, name, Qt::UserRole + 2);
+        };
+        for (const auto &value : m_preview.published()) {
+            const auto entry = value.toObject();
+            const auto id = entry["id"].toString();
+            if (id == m_currentBlueprint) continue;
+            const auto name = entry["name"].toString();
+            const auto latest = entry["revision"].toInteger();
+            if (id == chosen && pinned > 0 && pinned != latest) {
+                // The node keeps its pinned revision until the person chooses the newer one.
+                add(QString("%1 · Rev %2 (pinned)").arg(name).arg(pinned), id, pinned, name);
+                add(QString("%1 · Rev %2 (latest)").arg(name).arg(latest), id, latest, name);
+            } else {
+                add(QString("%1 · Rev %2").arg(name).arg(latest), id, latest, name);
+            }
+        }
+        if (!chosen.isEmpty() && m_childPick->findData(chosen) < 0) {
+            m_childPick->addItem("Unavailable · " + m_original["blueprintName"].toString(chosen), chosen);
+            m_childPick->setItemData(m_childPick->count() - 1, pinned, Qt::UserRole + 1);
+        }
+        m_childPick->setCurrentIndex(qMax(0, m_childPick->findData(chosen)));
+        Surface::field(body, "Blueprint", m_childPick);
+        connect(m_childPick, &QComboBox::currentIndexChanged, this, [this] { pickChild(true); });
+        if (code == "for-each") {
+            m_itemPick = new ComboBox;
+            m_itemPick->setObjectName("Item goes to");
+            m_itemPick->setAccessibleName("Item goes to");
+            const auto item = m_original["itemInput"].toString();
+            if (!item.isEmpty()) m_itemPick->addItem(item, item);
+            Surface::field(body, "Item goes to", m_itemPick);
+            connect(m_itemPick, &QComboBox::currentIndexChanged, this, [this] {
+                if (!m_childGraph.isEmpty()) emit edited();
+            });
+        }
+        // Load the pinned child quietly, for the item Input choices and the derived ports.
+        if (!chosen.isEmpty()) pickChild(false);
+    }
+    for (const auto &value : spec["settings"].toArray()) {
+        const auto setting = value.toObject();
+        const auto key = setting["key"].toString();
+        const auto title = setting["label"].toString();
+        const auto initial = sameOperation ? m_original[key].toString(setting["default"].toString())
+                                           : setting["default"].toString();
+        QWidget *field;
+        if (setting["options"].isArray()) {
+            auto *combo = new ComboBox;
+            for (const auto &item : setting["options"].toArray())
+                combo->addItem(item.toArray().at(1).toString(), item.toArray().at(0).toString());
+            combo->setCurrentIndex(qMax(0, combo->findData(initial)));
+            connect(combo, &QComboBox::currentIndexChanged, this, &BlueprintNodeFields::edited);
+            field = combo;
+        } else {
+            auto *line = new QLineEdit(initial);
+            line->setPlaceholderText(setting["placeholder"].toString());
+            watchLine(line);
+            field = line;
+        }
+        field->setObjectName(title);
+        field->setAccessibleName(title);
+        Surface::field(body, title, field);
+        m_settings.append({key, field});
+        const auto wireType = setting["wireable"].toString();
+        if (!wireType.isEmpty() && m_preview.live()) {
+            // The value can come from an earlier step instead: the node gets an input pin named after it.
+            auto *wire = new ToggleSwitch("Take from a wire");
+            wire->setObjectName(key + " wire");
+            wire->setAccessibleName(title + ": take from a wire");
+            const auto originalIn = m_original["in"].toArray();
+            const bool wiredNow = sameOperation && std::any_of(originalIn.cbegin(), originalIn.cend(),
+                [&](const QJsonValue &port) { return port.toObject()["id"] == key; });
+            wire->setChecked(wiredNow);
+            field->setEnabled(!wiredNow);
+            body->addWidget(wire);
+            connect(wire, &QCheckBox::toggled, this, [this, field](bool on) {
+                field->setEnabled(!on);
+                emit edited();
+            });
+            m_wires.append({key, {title, wireType, wire}});
+        }
+    }
+
+    // On failure: every step that can fail, except Input, Output, Branch and Merge.
+    const auto kind = spec["kind"].toString();
+    m_onFailure = m_retries = nullptr;
+    if (m_preview.live() && !spec.isEmpty() && kind != "input" && kind != "output" && kind != "flow"
+        && !spec["legacyOnly"].toBool()) {
+        m_onFailure = new ComboBox;
+        m_onFailure->setObjectName("If this step fails");
+        m_onFailure->setAccessibleName("If this step fails");
+        m_onFailure->addItem("Stop the run", "stop");
+        m_onFailure->addItem("Take the failure path", "fallback");
+        m_onFailure->setCurrentIndex(qMax(0, m_onFailure->findData(sameOperation ? m_original["onFailure"].toString("stop")
+                                                                                  : QString("stop"))));
+        Surface::field(body, "If this step fails", m_onFailure);
+        connect(m_onFailure, &QComboBox::currentIndexChanged, this, &BlueprintNodeFields::edited);
+        if (code == "generate" || code == "reason") {
+            m_retries = new ComboBox;
+            m_retries->setObjectName("Retries");
+            m_retries->setAccessibleName("Retries");
+            m_retries->addItem("No retries", "0");
+            for (const QString count : {"1", "2", "3"})
+                m_retries->addItem(QString("Retry %1 %2 with the error").arg(count, count == "1" ? "time" : "times"), count);
+            m_retries->setCurrentIndex(qMax(0, m_retries->findData(sameOperation ? m_original["retries"].toString("0")
+                                                                                  : QString("0"))));
+            Surface::field(body, "Retries", m_retries);
+            connect(m_retries, &QComboBox::currentIndexChanged, this, &BlueprintNodeFields::edited);
+        }
+    }
+
     for (const auto &side : {QString("in"), QString("out")}) {
+        if (workflow) break;  // A Workflow step's ports come from its child; the pin rows show them.
         auto ports = spec[side].toArray();
         // A saved checkpoint or imported transform can declare named ports
         // beyond the defaults used for newly created nodes.
@@ -227,6 +360,11 @@ void BlueprintNodeFields::loadOptions() {
         body->addLayout(rows);
         for (const auto &value : ports) {
             const auto definition = value.toObject();
+            if (definition["id"] == "failed") continue;  // The failure pin follows "If this step fails".
+            const auto settings = spec["settings"].toArray();
+            if (std::any_of(settings.cbegin(), settings.cend(), [&](const QJsonValue &s) {
+                    return !s.toObject()["wireable"].toString().isEmpty() && s.toObject()["key"] == definition["id"]; }))
+                continue;  // A wired setting's pin follows its "Take from a wire" switch.
             auto port = sameOperation ? findPort(m_original[side].toArray(), definition["id"].toString()) : QJsonObject{};
             if (port.isEmpty()) port = definition;
             if (port["type"] == "adapter-ref") {
@@ -252,10 +390,21 @@ void BlueprintNodeFields::loadOptions() {
                     fail("Use at most 16 data ports per side.");
                     return;
                 }
-                const QString prefix = side == "in" ? "input" : "output";
-                int number = 1;
-                while (keys.contains(prefix + QString::number(number))) ++number;
-                const auto key = prefix + QString::number(number);
+                QString key;
+                if (m_operation->currentData() == "merge") {
+                    // Merge inputs are named a to h.
+                    for (const QChar letter : QStringLiteral("abcdefgh"))
+                        if (!keys.contains(QString(letter))) { key = letter; break; }
+                    if (key.isEmpty()) {
+                        fail("Merge takes at most 8 inputs.");
+                        return;
+                    }
+                } else {
+                    const QString prefix = side == "in" ? "input" : "output";
+                    int number = 1;
+                    while (keys.contains(prefix + QString::number(number))) ++number;
+                    key = prefix + QString::number(number);
+                }
                 appendPort(rows, side, {{"id", key}, {"name", key}, {"type", "text"}}, true, true);
                 m_ports.last().key->setFocus();
                 m_ports.last().key->selectAll();
@@ -282,7 +431,8 @@ QString BlueprintNodeFields::defaultName() const {
 
 bool BlueprintNodeFields::editableKeys(const QString &operation, const QString &side) {
     return operation == "generate" || operation == "reason"
-        || ((operation == "build-object" || operation == "template") && side == "in");
+        || ((operation == "build-object" || operation == "template" || operation == "merge" || operation == "run-command")
+            && side == "in");
 }
 
 void BlueprintNodeFields::refreshBindings(const QString &selection) {
@@ -295,9 +445,13 @@ void BlueprintNodeFields::refreshBindings(const QString &selection) {
         const auto option = value.toObject();
         auto title = option["name"].toString();
         if (adapter && option["base_model"].isString()) title += " · " + option["base_model"].toString();
+        if (!adapter && option["format"] == "gguf") title += " · GGUF";
         // Reasoning needs a checkpoint whose chat template can switch thinking on.
-        const bool unsupported = reasoning && option["thinking"] == false;
-        m_binding->addItem(unsupported ? title + " · no thinking" : title, option["id"].toString());
+        // Training needs Transformers weights; GGUF files cannot be trained.
+        const bool training = m_operation->currentData() == "train-lora";
+        const bool unsupported = (reasoning && option["thinking"] == false) || (training && option["format"] == "gguf");
+        m_binding->addItem(unsupported ? title + (training ? " · cannot be trained" : " · no thinking") : title,
+                           option["id"].toString());
         if (unsupported) BlueprintPreview::disableItem(m_binding, m_binding->count() - 1);
     }
     if (!selection.isEmpty() && m_binding->findData(selection) < 0)
@@ -390,6 +544,10 @@ QJsonObject BlueprintNodeFields::build(QString *error, QWidget **focus) const {
     if (m_line) node["setting"] = m_line->text();
     if (m_text) node["setting"] = m_text->toPlainText();
     if (m_choice) node["setting"] = m_choice->currentData().toString();
+    for (const auto &[key, field] : m_settings) {
+        if (auto *combo = qobject_cast<QComboBox *>(field)) node[key] = combo->currentData().toString();
+        else if (auto *line = qobject_cast<QLineEdit *>(field)) node[key] = line->text().trimmed();
+    }
     if (m_binding) {
         const auto choice = m_binding->currentData().toString();
         if (code == "lora") node["adapter"] = choice;
@@ -400,7 +558,22 @@ QJsonObject BlueprintNodeFields::build(QString *error, QWidget **focus) const {
     }
     const auto contracts = m_preview.fixtures()["contracts"].toObject();
     // An operation the catalog doesn't describe has no port editors; its ports stay as they were.
-    const bool knownOperation = !m_preview.operation(code).isEmpty();
+    const bool workflowStep = code == "run-blueprint" || code == "for-each";
+    const bool knownOperation = !m_preview.operation(code).isEmpty() && !workflowStep;
+    if (workflowStep && m_childPick) {
+        const auto child = m_childPick->currentData().toString();
+        node["blueprint"] = child;
+        node["revision"] = child.isEmpty() ? 0 : m_childPick->currentData(Qt::UserRole + 1).toLongLong();
+        node["blueprintName"] = m_childPick->currentData(Qt::UserRole + 2).toString();
+        if (m_itemPick) node["itemInput"] = m_itemPick->currentData().toString();
+        if (!m_childGraph.isEmpty()) {
+            const auto [in, out] = BlueprintPreview::childPorts(m_childGraph, code, node["itemInput"].toString());
+            if (in.isEmpty() && out.isEmpty() && code == "for-each")
+                return fail("For each needs a blueprint with one Output node and an Input for each item.", m_childPick);
+            node["in"] = in;
+            node["out"] = out;
+        }
+    }
     for (const auto &direction : {QString("in"), QString("out")}) {
         if (!knownOperation) continue;
         QJsonArray ports;
@@ -436,6 +609,34 @@ QJsonObject BlueprintNodeFields::build(QString *error, QWidget **focus) const {
         if (direction == m_resourceSide && !m_resourcePort.isEmpty()) ports.append(m_resourcePort);
         node[direction] = ports;
     }
+    if (m_onFailure) {
+        // "Take the failure path" gives the step a Failed pin; Stop takes it away.
+        const auto choice = m_onFailure->currentData().toString();
+        node["onFailure"] = choice;
+        node["retries"] = m_retries ? m_retries->currentData().toString() : QString("0");
+        QJsonArray outputs;
+        for (const auto &port : node["out"].toArray())
+            if (port.toObject()["id"] != "failed") outputs.append(port);
+        if (choice == "fallback")
+            outputs.append(QJsonObject{{"id", "failed"}, {"name", "Failed"}, {"type", "object"},
+                                       {"schema", QJsonObject{{"type", "object"}}}});
+        node["out"] = outputs;
+    }
+    if (!m_wires.isEmpty()) {
+        // A wired setting is an input pin named after it; unwired, the pin goes away.
+        QJsonArray inputs;
+        QSet<QString> wiredKeys;
+        for (const auto &[key, wire] : m_wires) wiredKeys.insert(key);
+        for (const auto &port : node["in"].toArray())
+            if (!wiredKeys.contains(port.toObject()["id"].toString())) inputs.append(port);
+        for (const auto &[key, wire] : m_wires) {
+            if (!wire.toggle->isChecked()) continue;
+            const auto type = wire.type == "integer" ? QString("integer") : QString("text");
+            inputs.append(QJsonObject{{"id", key}, {"name", wire.title}, {"type", type},
+                                      {"schema", QJsonObject{{"type", type == "integer" ? "integer" : "string"}}}});
+        }
+        node["in"] = inputs;
+    }
     if (m_preview.operation(code)["sameType"].toBool() && node["in"].toArray().size() == 1 && node["out"].toArray().size() == 1) {
         // The output takes the input's type, whatever order the type pickers reported in.
         auto outputs = node["out"].toArray();
@@ -468,7 +669,10 @@ QJsonObject BlueprintNodeFields::build(QString *error, QWidget **focus) const {
             return fail("Plain text requires one text output. Change the response format in Change binding for typed outputs.");
     }
     const auto settingError = m_preview.settingError(node);
-    if (!settingError.isEmpty()) return fail(settingError, m_line ? static_cast<QWidget *>(m_line) : m_text);
+    if (!settingError.isEmpty())
+        return fail(settingError, m_line ? static_cast<QWidget *>(m_line)
+                                  : m_text ? static_cast<QWidget *>(m_text)
+                                  : m_settings.isEmpty() ? nullptr : m_settings.first().second);
     if (error) error->clear();
     return node;
 }
@@ -528,4 +732,47 @@ bool BlueprintNodeFields::portsChanged() const {
 void BlueprintNodeFields::fail(const QString &message) {
     m_error->setText(message);
     m_error->show();
+}
+
+void BlueprintNodeFields::setCurrentBlueprint(const QString &id) {
+    if (m_currentBlueprint == id) return;
+    m_currentBlueprint = id;
+    loadOptions();
+}
+
+void BlueprintNodeFields::pickChild(bool announce) {
+    const auto id = m_childPick ? m_childPick->currentData().toString() : QString();
+    m_childGraph = {};
+    const int ticket = ++m_childFetch;
+    if (id.isEmpty()) {
+        refreshItemInputs();
+        if (announce) emit edited();
+        return;
+    }
+    const auto revision = m_childPick->currentData(Qt::UserRole + 1).toLongLong();
+    // The ports apply once the revision arrives, so the host sees the port change and asks before
+    // dropping wires.
+    m_preview.getBlueprint(id, true, [guard = QPointer(this), ticket, announce](const QJsonObject &graph,
+                                                                                const QString &error) {
+        if (!guard || ticket != guard->m_childFetch) return;
+        if (graph.isEmpty()) {
+            guard->fail(error.isEmpty() ? "The chosen blueprint could not be loaded." : error);
+            return;
+        }
+        guard->m_childGraph = graph;
+        guard->refreshItemInputs();
+        if (announce) emit guard->edited();
+    }, revision);
+}
+
+void BlueprintNodeFields::refreshItemInputs() {
+    if (!m_itemPick) return;
+    const auto previous = m_itemPick->currentData().toString();
+    const QSignalBlocker blocked(m_itemPick);
+    m_itemPick->clear();
+    for (const auto &value : m_childGraph["nodes"].toArray()) {
+        const auto node = value.toObject();
+        if (node["kind"] == "input") m_itemPick->addItem(node["name"].toString(node["id"].toString()), node["id"]);
+    }
+    m_itemPick->setCurrentIndex(qMax(0, m_itemPick->findData(previous)));
 }

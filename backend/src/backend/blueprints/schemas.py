@@ -80,16 +80,26 @@ class ValueSchema(Contract):
 Ports = Annotated[dict[PortName, ValueSchema], Field(max_length=16)]
 
 
+class OnFailure(Contract):
+    """What a step does when it fails: retry a model with the error (0–3 times), then stop the run or
+    produce its `failed` port so a failure path runs instead."""
+    retries: Annotated[int, Field(ge=0, le=3)] = 0
+    then: Literal["stop", "fallback"] = "stop"
+
+
 class Node(Contract):
     id: NodeId
     name: Title | None = None
     inputs: Ports = Field(default_factory=dict)
     outputs: Ports = Field(default_factory=dict)
+    on_failure: OnFailure | None = None
 
 
 class InputNode(Node):
     kind: Literal["input"]
     operation: Literal["input"]
+    # file and folder: a path given as text; Test cases and triggers fill it from a picker or a watch.
+    input_type: Literal["json", "file", "folder"] = "json"
 
 
 class InlineRows(Contract):
@@ -103,22 +113,39 @@ class LocalRows(Contract):
 
 
 class DatasetNode(Node):
+    """dataset-rows provides rows; append-rows saves rows to a Training dataset (no approval: the app's own
+    storage), choosing an existing dataset by id or one found or created by name."""
     kind: Literal["dataset"]
-    operation: Literal["dataset-rows"]
-    binding: InlineRows | LocalRows = Field(discriminator="source")
+    operation: Literal["dataset-rows", "append-rows"]
+    binding: InlineRows | LocalRows | None = Field(default=None, discriminator="source")
+    dataset_id: RegistryId | None = None
+    dataset_name: Annotated[Text, Field(min_length=1, max_length=200)] | None = None
 
 
 class TransformNode(Node):
     kind: Literal["transform"]
     operation: Literal["pass", "parse-json", "field", "first", "count", "format",
                        "order-clause", "order-price", "constant", "build-object",
-                       "template", "compare", "choose", "validate", "filter", "sort"]
+                       "template", "compare", "choose", "validate", "filter", "sort",
+                       "pick", "summarize", "pluck", "split", "join", "extract", "calculate", "merge-objects",
+                       "now"]
     parameters: dict[Text, Value] = Field(default_factory=dict)
 
 
 class ModelBinding(Contract):
     model_id: RegistryId
     adapter_id: RegistryId | None = None
+
+
+class TrainingNode(Node):
+    """Queue a LoRA adapter on a base model from a Training dataset, after approval."""
+    kind: Literal["training"]
+    operation: Literal["train-lora"]
+    binding: ModelBinding
+    epochs: Annotated[int, Field(ge=1, le=100)] = 3
+    rank: Annotated[int, Field(ge=1, le=512)] = 8
+    learning_rate: Annotated[float, Field(gt=0, le=1)] = 2e-4
+    adapter_name: Annotated[Text, Field(max_length=200)] = ""
 
 
 class AdapterNode(Node):
@@ -132,6 +159,8 @@ class GenerationNode(Node):
     system_prompt: Annotated[Text, Field(max_length=16000)] = "Return only the requested JSON value."
     response: Literal["json", "text"] = "json"
     max_tokens: Annotated[int, Field(ge=1, le=32768)] = 256
+    # Keep JSON answers to the output ports' shape while generating; None means on for JSON replies.
+    constrain: bool | None = None
 
 
 class ModelNode(GenerationNode):
@@ -152,8 +181,14 @@ class OutputNode(Node):
 
 
 class ToolNode(Node):
+    """approval (legacy): a hand-built action object. run-command: a command template filled from inputs,
+    run without a shell after approval. open: a file in the working folder or an http(s) address."""
     kind: Literal["tool"]
-    operation: Literal["approval", "agent"]
+    operation: Literal["approval", "agent", "run-command", "open"]
+    command: Annotated[Text, Field(max_length=4096)] | None = None
+    timeout_s: Annotated[int, Field(ge=1, le=600)] = 60
+    # Keep going when the command exits non-zero; the receipt carries the exit code.
+    allow_failure: bool = False
 
 
 class KnowledgeNode(Node):
@@ -162,6 +197,37 @@ class KnowledgeNode(Node):
     operation: Literal["search"]
     top_k: Annotated[int, Field(ge=1, le=50)] | None = None
     min_score: Annotated[float, Field(ge=0, le=1)] | None = None
+    # Search only these Knowledge documents; None searches the whole library.
+    documents: Annotated[list[RegistryId], Field(min_length=1, max_length=64)] | None = None
+
+
+class FilesNode(Node):
+    """Read a folder's files or write one file. Each read or write needs a person's approval."""
+    kind: Literal["files"]
+    operation: Literal["read-files", "write-file"]
+    pattern: Annotated[Text, Field(min_length=1, max_length=256)] = "*"
+    max_files: Annotated[int, Field(ge=1, le=1000)] = 200
+    format: Literal["text", "json", "csv", "markdown"] = "text"
+    overwrite: bool = False
+    # When the file exists and overwrite is off, save beside it as "name (2).ext".
+    keep_both: bool = False
+
+
+class WorkflowNode(Node):
+    """Run a saved blueprint revision inline, once (run-blueprint) or once per item (for-each)."""
+    kind: Literal["workflow"]
+    operation: Literal["run-blueprint", "for-each"]
+    blueprint_id: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{1,64}$")]
+    revision: Annotated[int, Field(ge=1, le=SQLITE_MAX_INTEGER)]
+    item_input: NodeId | None = None
+    on_error: Literal["stop", "skip"] = "stop"
+    max_items: Annotated[int, Field(ge=1, le=1000)] = 200
+
+
+class FlowNode(Node):
+    """Branch sends its value down one of two paths; Merge continues with whichever path ran."""
+    kind: Literal["flow"]
+    operation: Literal["branch", "merge"]
 
 
 class AgentNode(Node):
@@ -173,7 +239,7 @@ class AgentNode(Node):
 
 BlueprintNode = Annotated[
     InputNode | DatasetNode | TransformNode | ModelNode | ReasoningNode | OutputNode | ToolNode
-    | AdapterNode | KnowledgeNode | AgentNode,
+    | AdapterNode | KnowledgeNode | AgentNode | FilesNode | WorkflowNode | FlowNode | TrainingNode,
     Field(discriminator="kind"),
 ]
 
@@ -224,9 +290,11 @@ class Issue(BaseModel):
 
 
 class Problems(ValueError):
-    def __init__(self, issues: list[Issue]):
+    def __init__(self, issues: list[Issue], steps: list | None = None):
         super().__init__(issues[0].message)
         self.issues = issues
+        # The finished steps of a child workflow that failed, for the parent step's trace.
+        self.steps = steps or []
 
 
 class ValidationResult(BaseModel):
@@ -267,7 +335,9 @@ class DatasetSnapshot(BaseModel):
 class ModelSnapshot(BaseModel):
     id: str
     ref: str
+    # Transformers: the checkpoint folder. GGUF: the .gguf file, run through llama.cpp.
     path: str
+    format: Literal["transformers", "gguf"] = "transformers"
     tokenizer: str | None = None
     tokenizer_sha256: str | None = None
     architecture: str | None = None
@@ -285,6 +355,8 @@ class Bindings(BaseModel):
     datasets: dict[str, DatasetSnapshot] = Field(default_factory=dict)
     models: dict[NodeId, ModelSnapshot] = Field(default_factory=dict)
     adapters: dict[NodeId, AdapterSnapshot] = Field(default_factory=dict)
+    # Train adapter steps: their base model. Kept apart from models, which the run's session loads.
+    training: dict[NodeId, ModelSnapshot] = Field(default_factory=dict)
 
 
 RunStatus = Literal["queued", "running", "passed", "failed", "cancelled"]
@@ -317,9 +389,41 @@ class StepSummary(BaseModel):
     error: Issue | None = None
 
 
+class ItemSummary(BaseModel):
+    """One item of a For each step."""
+    index: int
+    status: Literal["passed", "failed", "skipped"]
+    duration_ms: float = 0
+    error: Issue | None = None
+
+
 class Step(StepSummary):
     inputs: dict[PortName, Value] = Field(default_factory=dict)
     outputs: dict[PortName, Value] = Field(default_factory=dict)
+    # A Workflow step's child steps, in order (for For each, the first failed item's).
+    children: list[Step] | None = None
+    # On failure: every failed attempt, and the failure that sent the step down its failure path.
+    attempts: list[Issue] | None = None
+    diverted: Issue | None = None
+    # For each: one summary per item, and {"done", "total"} while it runs.
+    items: list[ItemSummary] | None = None
+    progress: dict[str, int] | None = None
+
+
+class ChildSnapshot(BaseModel):
+    """A child revision a Workflow node runs, frozen with its bindings when the run is queued."""
+    blueprint_id: str
+    revision: int
+    blueprint: Blueprint
+    bindings: Bindings
+    children: dict[NodeId, ChildSnapshot] = Field(default_factory=dict)
+
+
+class StandingApproval(BaseModel):
+    """An action a trigger's runs may take without a person: read exactly this folder, or write a file whose
+    folder is exactly this one. Paths are resolved when the trigger is saved."""
+    kind: Literal["read-files", "write"]
+    folder: str
 
 
 class RunSnapshot(BaseModel):
@@ -328,6 +432,12 @@ class RunSnapshot(BaseModel):
     request: RunRequest
     tool_model: dict[str, str] | None = None
     test_inputs: dict[PortName, Value] | None = None
+    children: dict[NodeId, ChildSnapshot] = Field(default_factory=dict)
+    # When the run was queued: Current date reads this, so every step and item sees one time.
+    clock: datetime | None = None
+    # Set only by a trigger: its id, and the actions approved in advance for its runs.
+    trigger_id: str | None = None
+    standing: list[StandingApproval] = Field(default_factory=list)
 
 
 class Run(RunSummary):

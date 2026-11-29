@@ -7,9 +7,13 @@ import re
 
 from pydantic import ValidationError
 
+from backend.blueprints import data as helpers
+from backend.blueprints import wired
+
 from backend.blueprints.schemas import (
-    AdapterNode, AgentNode, Blueprint, BlueprintNode, DatasetNode, GenerationNode, InlineRows, Issue, KnowledgeNode,
-    Problems, RunRequest, ToolNode, TransformNode, ValueSchema,
+    AdapterNode, AgentNode, Blueprint, BlueprintNode, DatasetNode, FilesNode, GenerationNode, InlineRows, Issue,
+    FlowNode, KnowledgeNode, WorkflowNode,
+    Problems, RunRequest, ToolNode, TrainingNode, TransformNode, ValueSchema,
 )
 
 
@@ -46,6 +50,16 @@ def _signature(issues, node, inputs, outputs):
                                     message=f"Port must have type '{expected_type}'"))
 
 
+# A step whose On failure is "fallback" produces this port instead of its outputs when it fails.
+FAILED_PORT = "failed"
+FAILED_SCHEMA = ValueSchema(type="object")
+
+
+def _fails_over(node) -> bool:
+    return node is not None and node.on_failure is not None and node.on_failure.then == "fallback"
+
+
+MERGE_INPUTS = ("a", "b", "c", "d", "e", "f", "g", "h")
 COMPARISONS = ("equals", "not-equals", "greater", "greater-or-equal", "less", "less-or-equal", "contains")
 _ORDERED = {"greater", "greater-or-equal", "less", "less-or-equal"}
 _TEMPLATE_FIELD = re.compile(r"\{\{|\}\}|\{([A-Za-z][A-Za-z0-9_-]{0,63})\}")
@@ -76,11 +90,66 @@ _TRANSFORM_PORTS = {
 }
 
 
+def _failure_contract(node, issues):
+    if node.on_failure is None:
+        return
+    if node.on_failure.then == "fallback" and FAILED_PORT in node.outputs:
+        issues.append(Issue(code="invalid_ports", node_id=node.id, path=f"outputs.{FAILED_PORT}",
+                            message="'failed' is the failure path's port; rename this output"))
+    if node.kind in ("input", "output", "flow"):
+        issues.append(Issue(code="invalid_parameters", node_id=node.id, path="on_failure",
+                            message="Input, Output, Branch and Merge steps have no On failure setting"))
+    elif node.on_failure.retries and not isinstance(node, GenerationNode):
+        issues.append(Issue(code="invalid_parameters", node_id=node.id, path="on_failure.retries",
+                            message="Retries apply to Model and Reasoning steps"))
+
+
+def _conditions_error(parameters: dict) -> str | None:
+    conditions = parameters.get("conditions")
+    if parameters.keys() != {"conditions", "match"} or parameters["match"] not in ("all", "any"):
+        return "Filter rows takes conditions and whether rows must match all or any of them"
+    if not isinstance(conditions, list) or not 1 <= len(conditions) <= 16:
+        return "Add 1 to 16 conditions"
+    for condition in conditions:
+        if not isinstance(condition, dict) or condition.keys() != {"path", "operator", "value"} \
+                or condition["operator"] not in COMPARISONS:
+            return "Each condition has a path, a comparison and a value"
+        try:
+            helpers.parse_path(condition["path"])
+        except ValueError as exc:
+            return str(exc)
+    return None
+
+
+def checked_contract(node, issues):
+    """The node's contract, with any settings it takes from wires checked as ports and filled in."""
+    ports = wired.wired_ports(node)
+    if not ports:
+        _node_contract(node, issues)
+        return
+    issues.extend(wired.port_issues(node, ports))
+    _node_contract(wired.placeholder_node(node, ports), issues)
+
+
 def _node_contract(node, issues):
+    _failure_contract(node, issues)
     if node.kind == "input":
-        _signature(issues, node, {}, {"value": None})
+        _signature(issues, node, {}, {"value": "string" if node.input_type != "json" else None})
+    elif isinstance(node, DatasetNode) and node.operation == "append-rows":
+        _signature(issues, node, {"rows": "array"}, {"receipt": "object"})
+        if node.binding is not None or (node.dataset_id is None) == (node.dataset_name is None):
+            issues.append(Issue(code="invalid_parameters", node_id=node.id, path="dataset_id",
+                                message="Choose a Training dataset, or name a new one"))
+    elif isinstance(node, TrainingNode):
+        _signature(issues, node, {"dataset_id": "string"}, {"receipt": "object"})
+        if node.binding.adapter_id is not None:
+            issues.append(Issue(code="invalid_parameters", node_id=node.id, path="binding.adapter_id",
+                                message="Train adapter starts from the base model alone"))
     elif isinstance(node, DatasetNode):
         _signature(issues, node, {}, {"rows": "array"})
+        if node.binding is None or node.dataset_id is not None or node.dataset_name is not None:
+            issues.append(Issue(code="invalid_parameters", node_id=node.id, path="binding",
+                                message="Provide JSON rows inline or choose a dataset"))
         rows = node.outputs.get("rows")
         if rows is not None and rows.items is None:
             issues.append(Issue(code="missing_row_schema", node_id=node.id, path="outputs.rows.items",
@@ -94,11 +163,50 @@ def _node_contract(node, issues):
                 issues.extend(exc.issues)
     elif isinstance(node, KnowledgeNode):
         _signature(issues, node, {"query": "string"}, {"results": "array", "context": "string"})
+    elif isinstance(node, FlowNode):
+        if node.operation == "branch":
+            _signature(issues, node, {"condition": "boolean", "value": None}, {"true": None, "false": None})
+            if "value" in node.inputs:
+                for path in ("true", "false"):
+                    if path in node.outputs and not _compatible(node.inputs["value"], node.outputs[path]):
+                        issues.append(Issue(code="incompatible_ports", node_id=node.id, path=f"outputs.{path}",
+                                            message="Both paths carry the Branch value's type"))
+        else:
+            names = list(node.inputs)
+            if not 2 <= len(names) <= 8 or any(name not in MERGE_INPUTS for name in names) \
+                    or node.outputs.keys() != {"value"}:
+                issues.append(Issue(code="invalid_ports", node_id=node.id, path="inputs",
+                                    message="Merge takes 2 to 8 inputs named a to h and one output 'value'"))
+            elif any(not _compatible(port, node.outputs["value"]) for port in node.inputs.values()):
+                issues.append(Issue(code="incompatible_ports", node_id=node.id, path="inputs",
+                                    message="Every Merge input must match the output type"))
+    elif isinstance(node, WorkflowNode):
+        # The ports mirror the child revision; children.resolve_children checks them against it.
+        if node.operation == "for-each":
+            if node.outputs.keys() != {"results", "errors"} or any(
+                    port.type != "array" for port in node.outputs.values()):
+                issues.append(Issue(code="invalid_ports", node_id=node.id, path="outputs",
+                                    message="For each outputs 'results' and 'errors' arrays"))
+            if "items" not in node.inputs or node.inputs["items"].type != "array":
+                issues.append(Issue(code="invalid_ports", node_id=node.id, path="inputs.items",
+                                    message="For each needs an 'items' array input"))
+            if node.item_input is None:
+                issues.append(Issue(code="invalid_parameters", node_id=node.id, path="item_input",
+                                    message="Choose which child Input receives each item"))
+    elif isinstance(node, FilesNode):
+        if node.operation == "read-files":
+            # names (optional): read only these file names in the folder, as a folder trigger passes new files.
+            names = {"names": "array"} if "names" in node.inputs else {}
+            _signature(issues, node, {"folder": "string", **names}, {"files": "array"})
+        else:
+            _signature(issues, node, {"value": None, "path": "string"}, {"receipt": "object"})
     elif isinstance(node, AgentNode):
         # Kept parseable so older graphs open and can be repaired in the editor.
         issues.append(Issue(code="retired_node", node_id=node.id,
                             message="The Pi Agent node was removed. Replace it with a Model node that has "
                                     "Plain text responses and put its instructions in the system prompt."))
+    elif isinstance(node, TransformNode) and node.operation in helpers.OPERATIONS:
+        issues.extend(helpers.check(node, _signature))
     elif isinstance(node, TransformNode):
         if node.operation == "constant":
             _signature(issues, node, {}, {"value": None})
@@ -182,6 +290,12 @@ def _node_contract(node, issues):
                                                                                     node.outputs["rows"]):
                 issues.append(Issue(code="incompatible_ports", node_id=node.id, path="outputs.rows",
                                     message="Filtered or sorted rows keep the input row type"))
+            if node.operation == "filter" and "conditions" in node.parameters:
+                message = _conditions_error(node.parameters)
+                if message:
+                    issues.append(Issue(code="invalid_parameters", node_id=node.id, path="parameters.conditions",
+                                        message=message))
+                return
             field = node.parameters.get("field")
             expected = {"field", "operator", "value"} if node.operation == "filter" else {"field", "descending"}
             if node.parameters.keys() != expected or not isinstance(field, str) or not field.strip():
@@ -216,7 +330,7 @@ def _node_contract(node, issues):
     elif node.kind == "output":
         _signature(issues, node, {"value": None}, {"value": None})
     elif isinstance(node, ToolNode):
-        _signature(issues, node, {"value": None}, {"receipt": "object"})
+        _tool_contract(node, issues)
     elif not node.inputs or not node.outputs:
         issues.append(Issue(code="invalid_ports", node_id=node.id,
                             message="Model and Reasoning nodes require named inputs and outputs"))
@@ -231,22 +345,46 @@ def _node_contract(node, issues):
                                 message="A forwarded value must have a compatible output schema"))
 
 
+def _tool_contract(node: ToolNode, issues) -> None:
+    from backend.blueprints.commands import command_fields
+
+    if node.operation != "run-command" and (node.command is not None or node.allow_failure or node.timeout_s != 60):
+        issues.append(Issue(code="invalid_parameters", node_id=node.id, path="command",
+                            message="Only Run command steps take a command, time limit or failure setting"))
+    if node.operation == "open":
+        _signature(issues, node, {"target": "string"}, {"receipt": "object"})
+    elif node.operation == "run-command":
+        try:
+            fields = command_fields(node.command or "")
+        except ValueError as exc:
+            issues.append(Issue(code="invalid_parameters", node_id=node.id, path="command", message=str(exc)))
+            return
+        _signature(issues, node, dict.fromkeys(fields), {"receipt": "object"})
+    else:
+        _signature(issues, node, {"value": None}, {"receipt": "object"})
+
+
 def node_test_graph(node: BlueprintNode) -> Graph:
     issues = []
-    _node_contract(node, issues)
+    checked_contract(node, issues)
     if issues:
         raise Problems(issues)
     return Graph({node.id: node}, [node.id], {node.id: {}})
 
 
-def graph_for(blueprint: Blueprint) -> Graph:
+def graph_for(blueprint: Blueprint, *, allow_agent: bool = False) -> Graph:
+    """Check a blueprint and order its nodes. Only Tool mode's own graph may hold the agent step."""
     issues = []
     nodes = {}
     for node in blueprint.nodes:
         if node.id in nodes:
             issues.append(Issue(code="duplicate_node", node_id=node.id, message="Node ID must be unique"))
         nodes[node.id] = node
-        _node_contract(node, issues)
+        checked_contract(node, issues)
+        if isinstance(node, ToolNode) and node.operation == "agent" and not allow_agent:
+            issues.append(Issue(code="retired_node", node_id=node.id,
+                                message="The Blueprint agent step was removed. Use Tool mode in Conversation "
+                                        "for agent tasks."))
         if isinstance(node, DatasetNode) and isinstance(node.binding, InlineRows) and "rows" in node.outputs:
             try:
                 validate_value(node.binding.rows, node.outputs["rows"], node.id, "binding.rows")
@@ -263,8 +401,10 @@ def graph_for(blueprint: Blueprint) -> Graph:
         path = f"edges[{index}]"
         adapter_link = (isinstance(source, AdapterNode) and isinstance(target, GenerationNode)
                         and src.port == "adapter" and dest.port == "adapter" and dest.port not in target.inputs)
+        failure_link = _fails_over(source) and src.port == FAILED_PORT and src.port not in source.outputs
         if (not adapter_link and (isinstance(source, AdapterNode) or source is None or target is None
-                                 or src.port not in source.outputs or dest.port not in target.inputs)):
+                                 or (src.port not in source.outputs and not failure_link)
+                                 or dest.port not in target.inputs)):
             issues.append(Issue(code="unknown_port", node_id=dest.node, path=path,
                                 message="Edge must connect a declared output to a declared input"))
             continue
@@ -275,7 +415,8 @@ def graph_for(blueprint: Blueprint) -> Graph:
         if adapter_link and target.binding.adapter_id:
             issues.append(Issue(code="conflicting_adapter", node_id=dest.node, path=path,
                                 message="Use one adapter per checkpoint node. Clear its direct adapter binding."))
-        if not adapter_link and not _compatible(source.outputs[src.port], target.inputs[dest.port]):
+        source_schema = FAILED_SCHEMA if failure_link else None if adapter_link else source.outputs[src.port]
+        if not adapter_link and not _compatible(source_schema, target.inputs[dest.port]):
             issues.append(Issue(code="incompatible_ports", node_id=dest.node, path=path,
                                 message=f"'{src.node}.{src.port}' is incompatible with '{dest.node}.{dest.port}'"))
         sources[dest.node][dest.port] = (src.node, src.port)
@@ -320,6 +461,17 @@ def validate_request(graph: Graph, request: RunRequest) -> None:
     else:
         fixture_nodes = set()
     issues.extend(check_keys(request.fixtures, fixture_nodes, "fixtures"))
+    if request.mode != "local":
+        issues.extend(Issue(code="local_only", node_id=node.id,
+                            message="Files steps read and write real files, so they run only locally")
+                      for node in graph.nodes.values() if isinstance(node, FilesNode))
+        issues.extend(Issue(code="local_only", node_id=node.id,
+                            message="Workflow steps run saved blueprints, so they run only locally")
+                      for node in graph.nodes.values() if isinstance(node, WorkflowNode))
+        issues.extend(Issue(code="local_only", node_id=node.id,
+                            message="Save to dataset and Train adapter change the app's data, so they run only locally")
+                      for node in graph.nodes.values()
+                      if isinstance(node, TrainingNode) or (isinstance(node, DatasetNode) and node.operation == "append-rows"))
     if issues:
         raise Problems(issues)
 

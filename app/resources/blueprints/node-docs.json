@@ -24,7 +24,7 @@
     "ports": {"in.value": "Text that contains JSON.", "out.value": "The parsed value."}
   },
   "field": {
-    "about": "Returns one named field from an object.",
+    "about": "Reads a value from an object or a list by path, such as customer.address.city or items[0].price. A missing value fails the step unless you give a default.",
     "example": {"inputLabel": "Object", "input": "{\"name\": \"Ada\", \"age\": 36}", "outputLabel": "Field name: name", "output": "Ada"},
     "tips": ["Set the field name in the inspector.", "Choose the output type that matches the field's value."],
     "ports": {"in.value": "The object to read from.", "out.value": "The field's value."}
@@ -59,8 +59,32 @@
     "tips": ["Denied or expired requests stop the run at this step."],
     "ports": {"in.value": "The action to review.", "out.receipt": "The recorded decision."}
   },
+  "append-rows": {
+    "about": "Adds rows to a Training dataset, so corrected answers can train an adapter later. The dataset is found by name, or created the first time.",
+    "example": {"inputLabel": "Rows", "input": "[{\"prompt\": \"Email: ...\", \"response\": \"{...}\"}]", "outputLabel": "Receipt", "output": "3 rows added, 120 in total"},
+    "tips": ["Rows use the Training panel's shapes: prompt and response, messages, instruction and output, or text.", "It writes only the app's own data, so it asks for no approval, but it runs only in local runs.", "A dataset a training job is using cannot be changed until the job ends."],
+    "ports": {"in.rows": "The rows to add, as an array of objects.", "out.receipt": "The dataset id and name, rows added and the new total."}
+  },
+  "train-lora": {
+    "about": "Queues a LoRA adapter on a base checkpoint from a Training dataset after you approve it, and returns at once. Follow the job in Training.",
+    "example": {"inputLabel": "Dataset", "input": "Triage corrections", "outputLabel": "Receipt", "output": "job 7f3a… queued"},
+    "tips": ["Connect the dataset id from Save to dataset.", "Training takes the GPU, so it always asks, even from a trigger.", "GGUF files cannot be trained; choose a Transformers checkpoint."],
+    "ports": {"in.dataset_id": "The Training dataset to learn from.", "out.receipt": "The training job id and adapter name."}
+  },
+  "run-command": {
+    "about": "Runs one program with values from wires after you approve the exact command. No shell is used: each {field} fills only its own word, so a value can never add a command.",
+    "example": {"inputLabel": "Path", "input": "reports/triage.csv", "outputLabel": "Receipt", "output": "exit code 0, output \"sent\""},
+    "tips": ["Write {key} for an input port; quotes group words, as in notify.sh \"{name} done\".", "The first word is the program and stays fixed.", "A non-zero exit stops the step unless you choose to continue with the exit code."],
+    "ports": {"in.path": "A value for {path} in the command. Add a port for each {field}.", "out.receipt": "The exit code and the program's output."}
+  },
+  "open": {
+    "about": "Opens a file from the working folder, or an http(s) address, in its usual app after you approve it.",
+    "example": {"inputLabel": "File or address", "input": "reports/triage.md", "outputLabel": "Receipt", "output": "Opened"},
+    "tips": ["Paths outside the working folder and other kinds of address are refused.", "Build the path with Fill a text template."],
+    "ports": {"in.target": "A path in the working folder or an http(s) address.", "out.receipt": "The approval result."}
+  },
   "generate": {
-    "about": "Sends its inputs to a local Transformers checkpoint and returns the answer as typed JSON or plain text.",
+    "about": "Sends its inputs to a local Transformers or GGUF checkpoint and returns the answer as typed JSON or plain text.",
     "example": {"inputLabel": "Input", "input": "Summarise: the order arrived late.", "outputLabel": "Result", "output": "Late delivery complaint."},
     "tips": ["Choose the checkpoint in the inspector; the node warns until one is set.", "Plain text needs a single text output.", "Connect an Attach trained LoRA node to specialise the model."],
     "ports": {"in.value": "What the model reads.", "in.adapter": "Optional LoRA adapter weights.", "out.value": "The model's answer."}
@@ -130,5 +154,95 @@
     "example": {"inputLabel": "Query", "input": "refund policy", "outputLabel": "Context", "output": "Refunds are issued within 14 days…"},
     "tips": ["Connect Context to a Model prompt.", "Use Results when you need scores and sources."],
     "ports": {"in.query": "What to look for.", "out.results": "Passages with scores and sources.", "out.context": "The passages as one block of text."}
+  },
+  "read-files": {
+    "about": "Reads every file in a folder that matches a pattern and returns one row per file with its path, name and text. You approve the folder once before anything is read.",
+    "example": {"inputLabel": "Folder", "input": "inbox", "outputLabel": "Files", "output": "[{\"name\": \"order.md\", \"text\": \"Ship 3 boxes\"}]"},
+    "tips": ["The folder is relative to the run's working directory.", "PDF and HTML become text; binary files come back with empty text.", "Connect Files to For each item to handle them one by one."],
+    "ports": {"in.folder": "The folder to read, relative to the working directory or absolute.", "out.files": "One row per matching file: path, name and text."}
+  },
+  "write-file": {
+    "about": "Saves a value to one file as text, JSON, CSV or Markdown. You approve the exact path and see a preview before it is written.",
+    "example": {"inputLabel": "Value", "input": "[{\"name\": \"order.md\", \"queue\": \"billing\"}]", "outputLabel": "report.csv", "output": "name,queue\norder.md,billing"},
+    "tips": ["CSV needs an array of objects; the header lists every key.", "An existing file is replaced only when Overwrite is Yes.", "Build the path with Fill a text template to add a date or a name."],
+    "ports": {"in.value": "What to save. Its type follows the wire you connect.", "in.path": "The file to write, relative to the working directory or absolute. Its folder must exist.", "out.receipt": "The approval result and the number of bytes written."}
+  },
+  "run-blueprint": {
+    "about": "Runs a saved blueprint as one step. Its pins are the child's Input and Output nodes, so small tested blueprints become parts of bigger ones.",
+    "example": {"inputLabel": "Email", "input": "My order arrived broken", "outputLabel": "Triage", "output": "{\"queue\": \"returns\", \"priority\": 4}"},
+    "tips": ["It runs the revision you picked; publishing the child again does not change it until you pick again.", "Approvals the child asks for appear on this step.", "Workflows can be nested three levels deep."],
+    "ports": {}
+  },
+  "for-each": {
+    "about": "Runs a saved blueprint once for every item in a list, in order, and collects the results. Failed items stop the run or are listed in Errors.",
+    "example": {"inputLabel": "Items", "input": "[\"a.md\", \"b.md\", \"c.md\"]", "outputLabel": "Results", "output": "[summary of a, summary of b, summary of c]"},
+    "tips": ["Item goes to chooses which child Input receives each item; other child Inputs get the same value every time.", "Read and write files outside For each: steps that need approval cannot run once per item.", "The limit protects against huge lists; raise it up to 1000."],
+    "ports": {"in.items": "The list to go through.", "out.results": "One result per item that passed, in order.", "out.errors": "The index, code and message of each item that failed."}
+  },
+  "branch": {
+    "about": "Sends its value down the true or the false path. Steps on the other path are skipped, so a model there costs nothing.",
+    "example": {"inputLabel": "Condition", "input": "refund > 100", "outputLabel": "If true", "output": "the value, to the review path"},
+    "tips": ["Make the condition with Compare two values.", "Join the paths again with Merge.", "A skipped Output leaves no result."],
+    "ports": {"in.condition": "Which path to take.", "in.value": "The value to pass on.", "out.true": "The value, when the condition is true.", "out.false": "The value, when it is false."}
+  },
+  "merge": {
+    "about": "Continues with the value from whichever path ran. With several, the first input in order wins.",
+    "example": {"inputLabel": "A (skipped), B", "input": "\"Auto-reply allowed\"", "outputLabel": "Value", "output": "\"Auto-reply allowed\""},
+    "tips": ["Use it after a Branch, or after a step's failure path.", "If no path reached it, Merge is skipped too."],
+    "ports": {"out.value": "The value from the path that ran."}
+  },
+  "pick": {
+    "about": "Takes one item from a list: the first, the last, or the one at an index (negative counts from the end).",
+    "example": {"inputLabel": "List", "input": "[\"a\", \"b\", \"c\"] · last", "outputLabel": "Item", "output": "\"c\""},
+    "tips": ["An empty list or an index past the end fails the step."],
+    "ports": {"in.value": "The list.", "out.value": "The item."}
+  },
+  "summarize": {
+    "about": "Counts rows and totals, averages or finds the smallest and largest value of a field, for all rows or per group.",
+    "example": {"inputLabel": "Measures", "input": "count; sum amount as total", "outputLabel": "Summary", "output": "{\"count\": 3, \"total\": 22}"},
+    "tips": ["Group by a field to get one row per group.", "Sums and averages need numbers; text fails at the row."],
+    "ports": {"in.rows": "Rows of objects.", "out.value": "One object, or one per group."}
+  },
+  "pluck": {
+    "about": "Takes one field from every row and returns the values as a list.",
+    "example": {"inputLabel": "Path", "input": "title", "outputLabel": "Values", "output": "[\"A\", \"B\"]"},
+    "tips": ["Choose Skip them to leave out rows without the field."],
+    "ports": {"in.rows": "Rows of objects.", "out.values": "The values, in row order."}
+  },
+  "split": {
+    "about": "Cuts text into a list: by lines, paragraphs, sentences, chunks of a size, or a separator. Empty pieces are left out.",
+    "example": {"inputLabel": "Split by", "input": "Chunks of 2000", "outputLabel": "Pieces", "output": "[\"First part…\", \"Second part…\"]"},
+    "tips": ["Chunks break between words and can overlap.", "At most 10,000 pieces."],
+    "ports": {"in.value": "The text.", "out.pieces": "The pieces, in order."}
+  },
+  "join": {
+    "about": "Turns a list into one text. Each item can be written with a template such as - {title} ({year}).",
+    "example": {"inputLabel": "Items", "input": "[{\"title\": \"A\"}, {\"title\": \"B\"}]", "outputLabel": "Text", "output": "\"- A\\n- B\""},
+    "tips": ["Write \\n in the separator for a new line.", "Use {item} for items that are not objects."],
+    "ports": {"in.items": "The list.", "out.value": "The joined text."}
+  },
+  "extract": {
+    "about": "Finds text with a regular expression: the first match, every match, or named groups as an object.",
+    "example": {"inputLabel": "Pattern", "input": "ORD-\\d+", "outputLabel": "Match", "output": "\"ORD-42\""},
+    "tips": ["All matches returns the first group when the pattern has one.", "A pattern that runs longer than one second stops with an error."],
+    "ports": {"in.value": "The text to search.", "out.value": "The match, the list of matches, or the groups."}
+  },
+  "calculate": {
+    "about": "Works out a number or true/false from named inputs, such as round(price * qty, 2) or refund > 100 or priority >= 4.",
+    "example": {"inputLabel": "Expression", "input": "price * qty", "outputLabel": "Result", "output": "42"},
+    "tips": ["Use + - * / // % **, comparisons, and, or, not, and min max abs round floor ceil.", "Each name must be an input of the step."],
+    "ports": {"out.value": "The result."}
+  },
+  "merge-objects": {
+    "about": "Combines 2 to 8 records into one. When a field repeats, the later input wins.",
+    "example": {"inputLabel": "A, B", "input": "{\"x\": 1}, {\"y\": 2}", "outputLabel": "Record", "output": "{\"x\": 1, \"y\": 2}"},
+    "tips": ["Add inputs a to h."],
+    "ports": {"out.value": "The combined record."}
+  },
+  "now": {
+    "about": "The date and time the run started, the same for every step and every For each item.",
+    "example": {"inputLabel": "Format", "input": "YYYY-MM-DD", "outputLabel": "Date", "output": "\"2026-11-27\""},
+    "tips": ["Use it to name reports, such as triage-{date}.csv."],
+    "ports": {"out.value": "The formatted date."}
   }
 }
