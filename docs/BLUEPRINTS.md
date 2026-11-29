@@ -110,6 +110,27 @@ blueprints, with sample files in `tool-workspace/examples/`:
 Model steps use the smallest local checkpoint you have, or ask you to choose
 one. Each example is saved once; one you delete does not come back.
 
+## Connections
+
+**Connections** (beside Recent runs in the Blueprints library) shows every
+saved blueprint as a card and every Run blueprint or For each step as a line to
+the blueprint it runs, labeled with the step and the revision it pins. Callers
+are on the left and the blueprints they run on the right. A dashed amber line
+pins an older revision than the latest; a dashed red line runs a blueprint that
+was deleted. Cards say when a blueprint runs automatically.
+
+Double-click a card (or select it and choose **Open**) to open that blueprint.
+Select a line to:
+
+- **Use the latest revision** of the blueprint it runs.
+- **Replace** it with another blueprint. The step's pins follow the new
+  blueprint, and wires to pins that no longer exist are removed. If the caller
+  would then be incomplete, nothing changes and the message says what to
+  connect in the editor.
+
+Either change saves a new revision of the calling blueprint. A blueprint that
+already calls the caller cannot be chosen, since the two would call each other.
+
 ## Learning, automatic runs and evaluation
 
 - **Save to dataset** adds rows to a Training dataset, found by name or created
