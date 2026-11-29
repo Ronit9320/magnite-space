@@ -735,6 +735,141 @@ class ReplyParsingTests(unittest.TestCase):
                       '"arguments": {"path": "shopping.txt", "content": "bread"}}',
                       pi_bridge.system_prompt(None).splitlines())
 
+    def _home(self, *folders, name="home"):
+        home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve() / name
+        for folder in ("", *folders):
+            (home / folder).mkdir(parents=True, exist_ok=True)
+        self.enterContext(patch.object(pi_bridge.Path, "home", return_value=home))
+        return home
+
+    def test_the_prompt_names_the_user_s_home_desktop_and_documents_folders(self):
+        home = self._home("Desktop", "Documents")
+        with patch("backend.tooling.pi_bridge.sys.platform", "darwin"):
+            prompt = pi_bridge.system_prompt("/work")
+        self.assertIn(f"The user's home folder is {home}, their Desktop folder is {home / 'Desktop'} and their "
+                      f"Documents folder is {home / 'Documents'}.", prompt)
+
+    def test_only_folders_that_exist_are_named_and_they_are_looked_up_every_time(self):
+        home = self._home()
+        with patch("backend.tooling.pi_bridge.sys.platform", "darwin"):
+            self.assertIn(f"The user's home folder is {home}.", pi_bridge.system_prompt(None))
+            # Nothing, not even an example, points the model at a desktop that is not there.
+            self.assertNotIn("desktop", pi_bridge.system_prompt(None).lower())
+            (home / "Documents").mkdir()
+            self.assertIn(f"The user's home folder is {home} and their Documents folder is "
+                          f"{home / 'Documents'}.", pi_bridge.system_prompt(None))
+
+    def test_linux_desktop_and_documents_come_from_the_xdg_user_dirs_file(self):
+        home = self._home("Schreibtisch", "Dokumente", ".config")
+        (home / ".config/user-dirs.dirs").write_text(
+            '# written by xdg-user-dirs-update\nXDG_DESKTOP_DIR="$HOME/Schreibtisch"\n'
+            'XDG_DOCUMENTS_DIR="$HOME/Dokumente"\nXDG_MUSIC_DIR="$HOME/Musik"\n')
+        with patch("backend.tooling.pi_bridge.sys.platform", "linux"), \
+                patch.dict(os.environ, {"XDG_CONFIG_HOME": ""}):
+            self.assertEqual(pi_bridge.user_folders(),
+                             [("home", home), ("Desktop", home / "Schreibtisch"), ("Documents", home / "Dokumente")])
+        # An entry that points at the home folder itself (as xdg-user-dirs does for a disabled folder) is no Desktop.
+        (home / ".config/user-dirs.dirs").write_text('XDG_DESKTOP_DIR="$HOME/"\n')
+        (home / "Desktop").mkdir()
+        with patch("backend.tooling.pi_bridge.sys.platform", "linux"), \
+                patch.dict(os.environ, {"XDG_CONFIG_HOME": ""}):
+            self.assertEqual(pi_bridge.user_folders(), [("home", home), ("Desktop", home / "Desktop")])
+
+    def test_windows_uses_the_onedrive_desktop_and_documents_when_onedrive_moved_them(self):
+        home = self._home("Documents", "OneDrive/Desktop")
+        with patch("backend.tooling.pi_bridge.sys.platform", "win32"), \
+                patch.dict(os.environ, {"OneDrive": str(home / "OneDrive")}):
+            self.assertEqual(pi_bridge.user_folders(), [("home", home), ("Desktop", home / "OneDrive/Desktop"),
+                                                        ("Documents", home / "Documents")])
+        with patch("backend.tooling.pi_bridge.sys.platform", "win32"), patch.dict(os.environ, {"OneDrive": ""}):
+            self.assertEqual(pi_bridge.user_folders(), [("home", home), ("Documents", home / "Documents")])
+
+    def test_the_prompt_shows_commands_that_make_delete_and_copy_with_each_platform_s_commands(self):
+        self._home("Desktop", "Documents")
+        # Folders inside the home folder are written with ~, which keeps the prompt short; commands expand it.
+        desk, docs = Path("~") / "Desktop", Path("~") / "Documents"
+        for platform, mkdir, rm, cp in (("darwin", "mkdir", "rm", "cp"), ("linux", "mkdir", "rm", "cp")):
+            with self.subTest(platform=platform), patch("backend.tooling.pi_bridge.sys.platform", platform), \
+                    patch.dict(os.environ, {"XDG_CONFIG_HOME": ""}):
+                lines = pi_bridge.system_prompt(None).splitlines()
+                self.assertTrue(any(line.startswith("- To make a folder, or to delete, copy, move or rename a file, "
+                                                    f"call run_command with {mkdir},") for line in lines), lines)
+                example = lambda ask, command: f"{ask} -> " + json.dumps(
+                    {"name": "run_command", "arguments": {"command": command}})
+                self.assertIn(example("make a folder called Work on my desktop", f"{mkdir} {desk / 'Work'}"), lines)
+                self.assertIn(example("delete old.txt from my desktop", f"{rm} {desk / 'old.txt'}"), lines)
+                self.assertIn(example("copy report.txt from my desktop to my documents",
+                                      f"{cp} {desk / 'report.txt'} {docs / 'report.txt'}"), lines)
+
+    def test_windows_gets_no_file_command_examples_because_cmd_would_reread_the_approved_line(self):
+        # cmd.exe parses its own line again, so an approved `cmd /c del "x & calc"` could start calc.
+        self._home("Desktop", "Documents")
+        with patch("backend.tooling.pi_bridge.sys.platform", "win32"):
+            prompt = pi_bridge.system_prompt(None)
+        self.assertNotIn("cmd /c", prompt)
+        self.assertNotIn("To make a folder", prompt)
+        self.assertNotIn("make a folder called Work", prompt)
+
+    def test_a_folder_that_cannot_be_checked_is_left_out_instead_of_failing_the_request(self):
+        home = self._home("Documents")
+        locked = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve() / "locked"
+        (locked / "Desk").mkdir(parents=True)
+        (home / ".config").mkdir()
+        (home / ".config/user-dirs.dirs").write_text(f'XDG_DESKTOP_DIR="{locked}/Desk"\n')
+        locked.chmod(0)
+        self.addCleanup(locked.chmod, 0o700)
+        with patch("backend.tooling.pi_bridge.sys.platform", "linux"), patch.dict(os.environ, {"XDG_CONFIG_HOME": ""}):
+            self.assertEqual(pi_bridge.user_folders(), [("home", home), ("Documents", home / "Documents")])
+            pi_bridge.system_prompt(None)
+
+    def test_a_relative_xdg_config_home_is_ignored_as_the_xdg_spec_says(self):
+        home = self._home("Schreibtisch", ".config")
+        (home / ".config/user-dirs.dirs").write_text('XDG_DESKTOP_DIR="$HOME/Schreibtisch"\n')
+        with patch("backend.tooling.pi_bridge.sys.platform", "linux"), patch.dict(os.environ, {"XDG_CONFIG_HOME": "rel"}):
+            self.assertEqual(pi_bridge.user_folders(), [("home", home), ("Desktop", home / "Schreibtisch")])
+
+    def test_a_folder_name_with_shell_characters_is_quoted_so_its_example_is_not_refused(self):
+        home = self._home()
+        desk = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve() / "R&D"
+        desk.mkdir()
+        (home / ".config").mkdir()
+        (home / ".config/user-dirs.dirs").write_text(f'XDG_DESKTOP_DIR="{desk}"\n')
+        with patch("backend.tooling.pi_bridge.sys.platform", "linux"), patch.dict(os.environ, {"XDG_CONFIG_HOME": ""}):
+            line = next(line for line in pi_bridge.system_prompt(None).splitlines()
+                        if line.startswith("make a folder called Work"))
+        self.assertEqual(pi_bridge.proposal(json.loads(line.split(" -> ", 1)[1]))["arguments"], [str(desk / "Work")])
+
+    def test_without_a_documents_folder_the_copy_example_stays_in_a_folder_that_exists(self):
+        home = self._home("Desktop")
+        with patch("backend.tooling.pi_bridge.sys.platform", "darwin"):
+            line = next(line for line in pi_bridge.system_prompt(None).splitlines() if line.startswith("copy "))
+        self.assertEqual(line, 'copy report.txt on my desktop to report-copy.txt -> ' + json.dumps(
+            {"name": "run_command", "arguments": {"command": "cp ~/Desktop/report.txt ~/Desktop/report-copy.txt"}}))
+
+    def test_example_commands_parse_back_to_the_folders_they_name(self):
+        home = self._home("Desktop")
+        example = lambda: json.loads(next(line for line in pi_bridge.system_prompt(None).splitlines()
+                                          if line.startswith("make a folder called Work")).split(" -> ", 1)[1])
+        with patch("backend.tooling.pi_bridge.sys.platform", "darwin"), patch.dict(os.environ, {"HOME": str(home), "USERPROFILE": str(home)}):
+            self.assertEqual(pi_bridge.proposal(example())["arguments"], [str(home / "Desktop/Work")])
+        # A Desktop outside the home folder, with a space in its name, is written in full and quoted.
+        elsewhere = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve() / "Jo Drive" / "Desk"
+        elsewhere.mkdir(parents=True)
+        (home / ".config").mkdir()
+        (home / ".config/user-dirs.dirs").write_text(f'XDG_DESKTOP_DIR="{elsewhere}"\n')
+        with patch("backend.tooling.pi_bridge.sys.platform", "linux"), patch.dict(os.environ, {"XDG_CONFIG_HOME": ""}):
+            self.assertEqual(pi_bridge.proposal(example()), {"action": "command", "executable": "mkdir",
+                                                             "arguments": [str(elsewhere / "Work")]})
+
+    def test_the_prompt_shows_replacing_a_file_beside_adding_to_one(self):
+        lines = pi_bridge.system_prompt(None).splitlines()
+        self.assertIn('replace everything in plan.txt with done -> {"name": "write_file", '
+                      '"arguments": {"path": "plan.txt", "content": "done"}}', lines)
+        self.assertIn("- To add to a file and keep what is already in it, call append_file with only the new text.",
+                      lines)
+        self.assertIn("- To create a file, or to replace or overwrite what is in a file, call write_file with the "
+                      "full new text.", lines)
+
     def test_unquoted_shell_syntax_is_refused_and_quoted_text_is_not(self):
         call = lambda command: {"name": "run_command", "arguments": {"command": command}}
         for command in ("ls | wc", "echo hi > ~/test.md", "a && b", "a;b", "sleep 1 &", "cat < x"):

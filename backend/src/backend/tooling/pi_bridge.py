@@ -234,19 +234,106 @@ def native_tools(engine) -> bool:
 _DISK = "wmic logicaldisk get size,freespace,caption" if sys.platform == "win32" else "df -h"
 
 
+def _xdg_folder(home: Path, key: str) -> Path | None:
+    """A folder named in Linux's user-dirs file (it can be localised, such as ~/Schreibtisch)."""
+    configured = os.environ.get("XDG_CONFIG_HOME") or ""
+    # The XDG spec says a relative XDG_CONFIG_HOME is invalid and is to be ignored.
+    config = (Path(configured) if os.path.isabs(configured) else home / ".config") / "user-dirs.dirs"
+    try:
+        match = re.search(rf'^\s*{key}="([^"\n]*)"', config.read_text(encoding="utf-8"), re.M)
+    except (OSError, UnicodeDecodeError):
+        return None
+    value = match.group(1) if match else ""
+    if value in ("$HOME", "$HOME/"):  # How xdg-user-dirs marks a folder that is switched off.
+        return None
+    if value.startswith("$HOME/"):
+        return home / value[len("$HOME/"):]
+    return Path(value) if value.startswith("/") else None
+
+
+def user_folders() -> list[tuple[str, Path]]:
+    """The user's home folder, then their Desktop and Documents folders if those exist.
+
+    Looked up every time a prompt is built and never stored, so the model is told where the user's
+    files are without Magnite keeping a copy of the path anywhere.
+    """
+    try:
+        home = Path.home()
+    except RuntimeError:  # No home folder can be determined.
+        return []
+    found = [("home", home)]
+    for name, key in (("Desktop", "XDG_DESKTOP_DIR"), ("Documents", "XDG_DOCUMENTS_DIR")):
+        places = [home / name]
+        if sys.platform == "win32" and os.environ.get("OneDrive"):
+            # OneDrive's folder backup moves Desktop and Documents into the OneDrive folder.
+            places.insert(0, Path(os.environ["OneDrive"]) / name)
+        elif sys.platform not in ("win32", "darwin"):
+            places.insert(0, _xdg_folder(home, key))
+        folder = next((place for place in places if place and place != home and _is_folder(place)), None)
+        if folder:
+            found.append((name, folder))
+    return found
+
+
+def _is_folder(path: Path) -> bool:
+    try:
+        return path.is_dir()
+    except OSError:  # A folder that cannot be checked (no permission) is treated as absent.
+        return False
+
+
+def _command_path(path: Path, home: Path) -> str:
+    """How an example command (macOS and Linux only) names a path: under the home folder with ~,
+    which is shorter and expanded in every command argument, quoted when shlex would need it."""
+    text = str(path)
+    with suppress(ValueError):
+        text = os.path.join("~", path.relative_to(home))
+    return text if not re.search(r"[^\w@%+=:,./~-]", text) else shlex.quote(text)
+
+
+def _example(ask: str, name: str, **arguments) -> str:
+    return f"{ask} -> " + json.dumps({"name": name, "arguments": arguments})
+
+
 def system_prompt(directory: str | None) -> str:
     platform = {"win32": "Windows", "darwin": "macOS"}.get(sys.platform, "Linux")
     # Small models copy an example more readily than they follow a rule.
     specs, memory = {"win32": ("systeminfo", "systeminfo"),
                      "darwin": ("system_profiler SPHardwareDataType", "top -l 1 -n 0")}.get(
                          sys.platform, ("lscpu", "free -h"))
+    folders = dict(user_folders())
+    home = folders.get("home")
+    # The examples name only folders that exist, so they never teach a wrong place.
+    if "Desktop" in folders:
+        desk, on_desk, from_desk = folders["Desktop"], " on my desktop", " from my desktop"
+    else:
+        desk, on_desk, from_desk = home, " in my home folder", " from my home folder"
+    docs, to_docs = (folders["Documents"], " to my documents") if "Documents" in folders else (None, "")
+    if not home:
+        on_desk = from_desk = ""
+    at = lambda folder, name: _command_path(folder / name, home) if folder else name
+    copy = (_example(f"copy report.txt{from_desk}{to_docs}", "run_command",
+                     command=f"cp {at(desk, 'report.txt')} {at(docs, 'report.txt')}") if docs else
+            _example(f"copy report.txt{on_desk} to report-copy.txt", "run_command",
+                     command=f"cp {at(desk, 'report.txt')} {at(desk, 'report-copy.txt')}"))
+    # No file-command rule or examples on Windows: mkdir, del, copy and move are cmd built-ins there, and
+    # cmd parses the approved line again (an approved `cmd /c del "x & calc"` could also start calc).
+    windows = sys.platform == "win32"
+    file_rule = [] if windows else [
+        "- To make a folder, or to delete, copy, move or rename a file, call run_command with mkdir, rm, cp or mv."]
+    file_examples = [] if windows else [
+        _example(f"make a folder called Work{on_desk}", "run_command", command=f"mkdir {at(desk, 'Work')}"),
+        _example(f"delete old.txt{from_desk}", "run_command", command=f"rm {at(desk, 'old.txt')}"),
+        copy,
+    ]
     lines = [
         f"You are Magnite's local assistant, running on the user's {platform} computer.",
         "You have access to the user's files, folders and programs through your tools. Do not say you lack "
         "access: call a tool instead. The user approves each tool call before it runs.",
         "- To answer questions about the user's files or folders, call read_file or list_folder.",
-        "- To create a new file or replace all of its contents, call write_file.",
-        "- To add something to a file, call append_file with only the new text.",
+        "- To create a file, or to replace or overwrite what is in a file, call write_file with the full new text.",
+        "- To add to a file and keep what is already in it, call append_file with only the new text.",
+        *file_rule,
         "- Use run_command to run programs or check the system. Never guess or invent a result.",
         "- Use open_target to open a file, folder, or http(s) URL for the user.",
         "- Commands run without a shell, so pipes, redirects, wildcards, and shell built-ins are unavailable.",
@@ -259,11 +346,21 @@ def system_prompt(directory: str | None) -> str:
         'which files are here -> {"name": "list_folder", "arguments": {}}',
         'add bread to shopping.txt -> {"name": "append_file", '
         '"arguments": {"path": "shopping.txt", "content": "bread"}}',
+        'replace everything in plan.txt with done -> {"name": "write_file", '
+        '"arguments": {"path": "plan.txt", "content": "done"}}',
+        *file_examples,
         f'what are this computer\'s specs -> {{"name": "run_command", "arguments": {{"command": "{specs}"}}}}',
         f'how much memory is in use -> {{"name": "run_command", "arguments": {{"command": "{memory}"}}}}',
     ]
+    where = []
     if directory:
-        lines.insert(2, f"Commands run in the folder {directory}.")
+        where.append(f"Commands run in the folder {directory}.")
+    if home:
+        named = [f"the user's home folder is {home}"] + [
+            f"their {name} folder is {path}" for name, path in folders.items() if name != "home"]
+        sentence = named[0] if len(named) == 1 else ", ".join(named[:-1]) + " and " + named[-1]
+        where.insert(0, sentence[0].upper() + sentence[1:] + ".")
+    lines[2:2] = where
     return "\n".join(lines)
 
 
