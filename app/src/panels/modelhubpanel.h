@@ -11,6 +11,7 @@
 #include <functional>
 
 class BackendClient;
+class DownloadManager;
 class Button;
 class ComboBox;
 class FlowLayout;
@@ -31,6 +32,9 @@ class ModelHubPanel : public BasePanel {
 public:
     explicit ModelHubPanel(QWidget *parent = nullptr);
     void setBackendClient(BackendClient *client);
+    // Shares the app-wide download queue; until then the panel uses its own.
+    void setDownloadManager(DownloadManager *manager);
+    DownloadManager *downloads() const { return m_downloads; }
     QString settingsJson() const override;
     void applySettingsJson(const QString &json) override;
 
@@ -42,6 +46,7 @@ signals:
     void downloadFinished(bool success);
     void downloadActivity(const QString &repo, const QString &status, const QString &detail);
     void modelRemoved(const QString &id);
+    void downloadsRequested();
 
 public slots:
     void refresh();
@@ -72,9 +77,8 @@ private:
     void cancelDownload();
     void deleteLocalModel();
     void confirmAndDelete(const QString &id, double sizeMb, int dependentAdapters);
-    void sendCancel();
-    void pollDownload();
-    void finishDownload(const QString &message, bool success);
+    void onDownloadFinished(const QString &repo, bool success, const QString &message);
+    bool downloading(const QString &repo) const;
     void updateDownloadUi();
     void status(const QString &message, const QString &tone = {});
 
@@ -121,7 +125,12 @@ private:
     ComboBox *m_context = nullptr;
     QLabel *m_estimate = nullptr;
     TabWidget *m_tabs = nullptr;
-    QTimer *m_pullTimer = nullptr;
+    DownloadManager *m_downloads = nullptr;
+    QWidget *m_detailProgress = nullptr;
+    QLabel *m_detailProgressText = nullptr;
+    QProgressBar *m_detailProgressBar = nullptr;
+    QPushButton *m_detailCancel = nullptr;
+    QPushButton *m_viewDownloads = nullptr;
 
     QList<QJsonObject> m_models;
     QHash<QString, QJsonObject> m_metadata;
@@ -141,12 +150,7 @@ private:
     QString m_detailError;
     QJsonObject m_telemetry;
     bool m_deviceLoading = false;
-    QString m_pullRepo;
-    QString m_pullJob;
-    bool m_polling = false;
-    bool m_cancelling = false;
     bool m_deleting = false;
     int m_discoveryScroll = -1;   // list position to return to from a model's details
     QHash<QString, QJsonObject> m_localModels;   // lower-case repo -> registry record
-    QJsonObject m_pullProgress;
 };

@@ -46,6 +46,7 @@ FAKE_WORKER = textwrap.dedent(r'''
                  if complete else {"config.json": "{}"})
         for i, (name, content) in enumerate(files.items()):
             (blobs / f"b{i}").write_text(content)
+            if (snap / name).is_symlink(): (snap / name).unlink()
             (snap / name).symlink_to(os.path.relpath(blobs / f"b{i}", snap))
         if not complete:
             (blobs / "part.incomplete").write_text("x" * 100)
@@ -69,6 +70,17 @@ FAKE_WORKER = textwrap.dedent(r'''
         layout(False); emit(error="401 Client Error: repository is gated"); sys.exit(1)
     elif mode == "crash":
         layout(False); sys.exit(3)
+    elif mode in ("flaky", "dropping"):
+        # fails with a transient error until the third attempt (flaky) or always (dropping)
+        count = root / "attempts"
+        n = int(count.read_text()) + 1 if count.exists() else 1
+        count.write_text(str(n))
+        (root / f"env{n}").write_text(json.dumps({k: v for k, v in os.environ.items() if k.startswith("HF_")}))
+        if mode == "flaky" and n >= 3:
+            emit(total=3000); emit(done=3000, total=3000); emit(result="ok", path=layout(True))
+        else:
+            layout(False); emit(total=3000); emit(done=1000 * n, total=3000)
+            emit(error="error decoding response body", retryable=True); sys.exit(1)
     elif mode == "gate":
         # reports progress, then waits for the test to release it
         emit(total=2000); emit(done=500, total=2000); (root / "started").write_text("1")
@@ -307,6 +319,60 @@ class FailureTests(PullFixture):
         self.assertEqual(self.finished(self.registry.pull_hf("org/gated")).status, "error")
         self.assertFalse(self.registry.has_active_pulls())
         self.assertEqual(self.finished(self.registry.pull_hf("org/ok")).status, "done")
+
+
+class RetryTests(PullFixture):
+    def retrying_registry(self, delays=(0.01, 0.01, 0.01)):
+        registry = ModelRegistry(
+            self.store, str(self.cache), retry_delays=delays,
+            pull_command=lambda repo, cache: [sys.executable, str(self.script), repo, cache])
+        self.addCleanup(registry.shutdown)
+        patcher = patch.object(registry._api, "model_info", return_value=self.registry._api.model_info())
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return registry
+
+    def test_transient_failures_are_retried_until_the_download_succeeds(self):
+        registry = self.retrying_registry()
+        job_id = registry.pull_hf("org/flaky")
+        self.assertTrue(wait_for(lambda: registry.job_status(job_id).status not in ("queued", "running")))
+        self.assertEqual(registry.job_status(job_id).status, "done")
+        self.assertEqual((self.root / "attempts").read_text(), "3")
+        self.assertIsNotNone(registry.get_model(model_id("huggingface", "org/flaky")))
+
+    def test_first_attempt_caps_xet_and_retries_fall_back_to_http(self):
+        registry = self.retrying_registry()
+        job_id = registry.pull_hf("org/flaky")
+        self.assertTrue(wait_for(lambda: registry.job_status(job_id).status == "done"))
+        first = json.loads((self.root / "env1").read_text())
+        second = json.loads((self.root / "env2").read_text())
+        self.assertEqual(first.get("HF_XET_CLIENT_AC_MAX_DOWNLOAD_CONCURRENCY"), "8")
+        self.assertNotIn("HF_HUB_DISABLE_XET", first)
+        self.assertEqual(second.get("HF_HUB_DISABLE_XET"), "1")
+
+    def test_retries_give_up_with_the_last_error_and_keep_partials(self):
+        registry = self.retrying_registry(delays=(0.01,))
+        job_id = registry.pull_hf("org/dropping")
+        self.assertTrue(wait_for(lambda: registry.job_status(job_id).status not in ("queued", "running")))
+        job = registry.job_status(job_id)
+        self.assertEqual(job.status, "error")
+        self.assertIn("decoding response body", job.error)
+        self.assertEqual((self.root / "attempts").read_text(), "2")
+        self.assertTrue((self.cache / "models--org--dropping" / "blobs" / "part.incomplete").exists())
+
+    def test_permanent_errors_are_not_retried(self):
+        registry = self.retrying_registry()
+        job_id = registry.pull_hf("org/gated")
+        self.assertTrue(wait_for(lambda: registry.job_status(job_id).status == "error"))
+        self.assertFalse((self.root / "attempts").exists())
+
+    def test_cancel_during_the_pause_before_a_retry_ends_the_download(self):
+        registry = self.retrying_registry(delays=(30.0,))
+        job_id = registry.pull_hf("org/dropping")
+        self.assertTrue(wait_for(lambda: "Retrying" in registry.job_status(job_id).message))
+        registry.cancel_pull(job_id)
+        self.assertTrue(wait_for(lambda: registry.job_status(job_id).status == "cancelled", 5.0))
+        self.assertEqual((self.root / "attempts").read_text(), "1")
 
 
 class ConcurrencyTests(PullFixture):
@@ -564,6 +630,21 @@ class PullWorkerTests(unittest.TestCase):
         code, lines = self.run_worker(download)
         self.assertEqual(code, 1)
         self.assertIn("401 gated repo", lines[-1]["error"])
+
+    def test_errors_say_whether_a_retry_may_help(self):
+        from huggingface_hub.errors import GatedRepoError, RepositoryNotFoundError
+        response = SimpleNamespace(status_code=401, headers={}, request=None)
+        cases = [
+            (RuntimeError("error decoding response body"), True),
+            (ConnectionError("reset by peer"), True),
+            (RepositoryNotFoundError("missing", response=response), False),
+            (GatedRepoError("gated", response=response), False),
+            (OSError(28, "No space left on device"), False),
+        ]
+        for exc, expected in cases:
+            def download(*a, _exc=exc, **k): raise _exc
+            _, lines = self.run_worker(download)
+            self.assertIs(lines[-1]["retryable"], expected, repr(exc))
 
     def test_bad_arguments_are_an_error_not_a_crash(self):
         code, lines = self.run_worker(lambda *a, **k: "/p", argv=("only-one",))

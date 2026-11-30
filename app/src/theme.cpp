@@ -35,6 +35,39 @@ bool themeApplied = false;
 bool systemDark = false;
 bool startupPaletteDark = false;
 
+// The theme stylesheet lives on each parentless window instead of on the application.
+// QApplication::setStyleSheet repolishes every widget once per ancestor (Qt walks the
+// full widget list and recurses into children for each), which made a light/dark switch
+// freeze the window for over a second. A window's own sheet is repolished once per
+// widget, and child windows (dialogs, menus, tooltips) inherit it from their parent.
+QString windowSheet;
+const char *kThemeSheetProperty = "_magnite_theme_sheet";
+
+bool takesThemeSheet(QWidget *window) {
+    if (!window->isWindow() || window->parentWidget()) return false;
+    // Leave a window that brought its own sheet alone.
+    return window->styleSheet().isEmpty() || window->property(kThemeSheetProperty).toBool();
+}
+
+void applyWindowSheet(QWidget *window) {
+    if (!takesThemeSheet(window) || window->styleSheet() == windowSheet) return;
+    window->setProperty(kThemeSheetProperty, true);
+    window->setStyleSheet(windowSheet);
+}
+
+// Gives windows created later (startup notices, parentless dialogs) the current sheet
+// before they are first laid out.
+class WindowSheetFilter : public QObject {
+public:
+    using QObject::QObject;
+protected:
+    bool eventFilter(QObject *object, QEvent *event) override {
+        if (event->type() == QEvent::Polish && !windowSheet.isEmpty() && object->isWidgetType())
+            applyWindowSheet(static_cast<QWidget *>(object));
+        return false;
+    }
+};
+
 // System mode: the desktop portal's stated preference, then Qt's colour scheme, then the startup palette.
 bool detectSystemDark() {
     if (const auto portal = SystemAppearance::instance()->prefersDark()) return *portal;
@@ -184,6 +217,11 @@ void Theme::loadFonts() {
 void Theme::setupApplicationTheme() {
     loadFonts();
     WheelGuard::install();
+    static bool filterInstalled = false;
+    if (!filterInstalled) {
+        qApp->installEventFilter(new WindowSheetFilter(qApp));
+        filterInstalled = true;
+    }
     // Start the refined dark-first design in dark mode once, then remember the switch.
     QSettings appearance;
     if (!appearance.value("appearance/darkRefinementApplied", false).toBool()) {
@@ -292,7 +330,8 @@ void Theme::setDark(bool dark, bool animate) {
     for (auto role : {QPalette::Light, QPalette::Midlight}) palette.setColor(role, QColor(surfaceFillHover()));
     for (auto role : {QPalette::Mid, QPalette::Dark, QPalette::Shadow}) palette.setColor(role, QColor(divider()));
     qApp->setPalette(palette);
-    qApp->setStyleSheet(qss());
+    windowSheet = qss();
+    for (auto *window : QApplication::topLevelWidgets()) applyWindowSheet(window);
     for (auto *widget : QApplication::allWidgets()) {
         if (auto *label = qobject_cast<QLabel *>(widget);
             label && label->property("themeIcon").isValid())

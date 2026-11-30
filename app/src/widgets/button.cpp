@@ -73,6 +73,7 @@ QRect Button::labelRect() const {
     return contents.intersected(rect().adjusted(inset,2,-inset,-2));
 }
 int Button::heightForWidth(int width) const {
+    ensurePolished();   // labelRect() depends on the theme sheet, which a window receives when it is polished
     if (!text().contains('\n') && !property("wordWrap").toBool()) return sizeHint().height();
     const auto content=labelRect();
     const int chrome=qMax(12,this->width()-content.width());

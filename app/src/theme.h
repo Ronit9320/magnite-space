@@ -18,7 +18,7 @@ void applyPreferences(bool animate = false);
 inline QString previewPaper() { return QStringLiteral("#FFFEF8"); }
 inline QString previewGraphite() { return QStringLiteral("#111113"); }
 void setDark(bool dark, bool animate = false); // Persistence is owned by the switch.
-inline int motionThemeMs() { return 380; }   // light/dark crossfade
+inline int motionThemeMs() { return 240; }   // light/dark crossfade
 
 // ---- Paper, graphite and orange palette ----
 inline QString canvasBackground()    { return isDark() ? QStringLiteral("#09090B") : QStringLiteral("#F1EFE7"); }

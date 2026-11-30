@@ -57,6 +57,10 @@ configure_file(src/update_config.h.in generated/update_config.h @ONLY)
 configure_file(src/build_features.h.in generated/build_features.h @ONLY)
 
 set(MAGNITE_SOURCES
+    src/download_manager.cpp
+    src/download_manager.h
+    src/panels/downloadspanel.cpp
+    src/panels/downloadspanel.h
     src/widgets/wheelguard.cpp
     src/widgets/wheelguard.h
     src/testing/blueprint_tests.cpp

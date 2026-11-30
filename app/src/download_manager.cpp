@@ -1,0 +1,339 @@
+#include "download_manager.h"
+
+#include "backend_client.h"
+#include "panels/modelcard.h"
+
+#include <QDateTime>
+#include <QElapsedTimer>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QPointer>
+#include <QSettings>
+#include <QTimer>
+#include <QUrl>
+#include <QUrlQuery>
+
+#include <cmath>
+
+namespace {
+constexpr int kHistoryLimit = 60;
+constexpr int kPollMs = 500;
+
+QString stateKey(DownloadManager::State state) {
+    switch (state) {
+    case DownloadManager::State::Done: return "done";
+    case DownloadManager::State::Cancelled: return "cancelled";
+    default: return "failed";
+    }
+}
+
+DownloadManager::State stateFromKey(const QString &key) {
+    if (key == "done") return DownloadManager::State::Done;
+    if (key == "cancelled") return DownloadManager::State::Cancelled;
+    return DownloadManager::State::Failed;
+}
+
+qint64 nowMs() {
+    static QElapsedTimer clock;
+    if (!clock.isValid()) clock.start();
+    return clock.elapsed();
+}
+}  // namespace
+
+DownloadManager::DownloadManager(QObject *parent) : QObject(parent) {
+    m_poll = new QTimer(this);
+    m_poll->setInterval(kPollMs);
+    connect(m_poll, &QTimer::timeout, this, &DownloadManager::poll);
+    loadHistory();
+}
+
+void DownloadManager::setBackendClient(BackendClient *client) {
+    m_client = client;
+}
+
+QString DownloadManager::stateLabel(State state) {
+    switch (state) {
+    case State::Queued: return "Queued";
+    case State::Starting: return "Starting";
+    case State::Running: return "Downloading";
+    case State::Cancelling: return "Cancelling";
+    case State::Done: return "Completed";
+    case State::Failed: return "Failed";
+    case State::Cancelled: return "Cancelled";
+    }
+    return {};
+}
+
+QString DownloadManager::formatRate(double bytesPerSecond) {
+    if (bytesPerSecond < 1) return {};
+    return ModelCard::formatBytes(static_cast<qint64>(bytesPerSecond)) + "/s";
+}
+
+QString DownloadManager::formatEta(const Item &item) {
+    if (item.bytesPerSecond < 1 || item.bytesTotal <= item.bytesDone) return {};
+    const qint64 seconds = static_cast<qint64>((item.bytesTotal - item.bytesDone) / item.bytesPerSecond);
+    if (seconds >= 48 * 3600) return {};
+    if (seconds >= 3600) return QString("%1 h %2 min left").arg(seconds / 3600).arg((seconds % 3600) / 60);
+    if (seconds >= 60) return QString("%1 min left").arg((seconds + 30) / 60);
+    return QString("%1 s left").arg(qMax<qint64>(1, seconds));
+}
+
+bool DownloadManager::isPending(const QString &repo) const {
+    for (const auto &item : m_pending)
+        if (item.repo.compare(repo, Qt::CaseInsensitive) == 0) return true;
+    return false;
+}
+
+const DownloadManager::Item *DownloadManager::find(const QString &repo) const {
+    for (const auto &item : m_pending)
+        if (item.repo.compare(repo, Qt::CaseInsensitive) == 0) return &item;
+    for (const auto &item : m_history)
+        if (item.repo.compare(repo, Qt::CaseInsensitive) == 0) return &item;
+    return nullptr;
+}
+
+const DownloadManager::Item *DownloadManager::activeItem() const {
+    return !m_pending.isEmpty() && m_pending.first().active() ? &m_pending.first() : nullptr;
+}
+
+DownloadManager::Item *DownloadManager::activeMutable() {
+    return !m_pending.isEmpty() && m_pending.first().active() ? &m_pending.first() : nullptr;
+}
+
+QList<DownloadManager::Item> DownloadManager::pending() const { return m_pending; }
+
+int DownloadManager::pendingCount() const { return m_pending.size(); }
+
+void DownloadManager::enqueue(const QString &repo) {
+    const QString name = repo.trimmed();
+    if (name.isEmpty() || isPending(name)) return;
+    Item item;
+    item.repo = name;
+    item.state = State::Queued;
+    m_pending.append(item);
+    emit changed();
+    startNext();
+}
+
+void DownloadManager::startNext() {
+    if (m_pending.isEmpty() || activeItem() || !m_client || !m_client->isReady()) return;
+    Item &item = m_pending.first();
+    item.state = State::Starting;
+    item.started = QDateTime::currentDateTime();
+    item.progress = 0;
+    item.bytesDone = item.bytesTotal = 0;
+    item.bytesPerSecond = 0;
+    item.message.clear();
+    item.error.clear();
+    m_rateBytes = 0;
+    m_rateAtMs = nowMs();
+    const QString repo = item.repo;
+    emit started(repo);
+    emit changed();
+    QPointer<DownloadManager> guard(this);
+    m_client->post("/models/pull", QJsonObject{{"ref", repo}, {"source", "huggingface"}},
+                   [guard, repo](int code, const QJsonDocument &document) {
+        if (!guard) return;
+        Item *active = guard->activeMutable();
+        if (!active || active->repo != repo) return;
+        const QString id = document.object().value("id").toString();
+        if (code != 202 || id.isEmpty()) {
+            const QString detail = document.object().value("detail").toString();
+            guard->finishActive(State::Failed, detail.isEmpty() ? QString("Could not start the download (HTTP %1).").arg(code)
+                                                                : "Could not start the download. " + detail);
+            return;
+        }
+        active->job = id;
+        if (active->state == State::Cancelling) guard->sendCancel();
+        else active->state = State::Running;
+        guard->m_poll->start();
+        guard->poll();
+        emit guard->changed();
+    });
+}
+
+void DownloadManager::cancel(const QString &repo) {
+    for (int i = 0; i < m_pending.size(); ++i) {
+        Item &item = m_pending[i];
+        if (item.repo.compare(repo, Qt::CaseInsensitive) != 0) continue;
+        if (item.state == State::Queued) {
+            m_pending.removeAt(i);
+            emit changed();
+            return;
+        }
+        if (item.state == State::Cancelling) return;
+        item.state = State::Cancelling;
+        emit changed();
+        if (!item.job.isEmpty()) sendCancel();
+        return;
+    }
+}
+
+void DownloadManager::sendCancel() {
+    Item *active = activeMutable();
+    if (!active || active->job.isEmpty()) return;
+    if (!m_client || !m_client->isReady()) {
+        active->state = State::Running;
+        emit notice("Could not cancel the download: the local service is not ready.", true);
+        emit changed();
+        return;
+    }
+    const QString job = active->job;
+    QPointer<DownloadManager> guard(this);
+    m_client->post("/models/pull/" + job + "/cancel", {}, [guard, job](int code, const QJsonDocument &document) {
+        if (!guard) return;
+        Item *item = guard->activeMutable();
+        if (!item || item->job != job) return;
+        if (code == 200 || code == 202) return;   // the poll reports "cancelled"
+        if (code == 404) { guard->finishActive(State::Cancelled, "Download cancelled."); return; }
+        item->state = State::Running;
+        const QString detail = document.object().value("detail").toString();
+        emit guard->notice("Could not cancel the download of " + item->repo + ". " +
+                           (detail.isEmpty() ? QString("HTTP %1").arg(code) : detail), true);
+        emit guard->changed();
+    });
+}
+
+void DownloadManager::poll() {
+    Item *active = activeMutable();
+    if (!active || active->job.isEmpty() || m_polling || !m_client || !m_client->isReady()) return;
+    m_polling = true;
+    const QString job = active->job;
+    QPointer<DownloadManager> guard(this);
+    m_client->get("/models/pull/" + job, [guard, job](int code, const QJsonDocument &document) {
+        if (!guard) return;
+        guard->m_polling = false;
+        Item *item = guard->activeMutable();
+        if (!item || item->job != job) return;
+        if (code == 404) {
+            guard->finishActive(State::Failed, "The download stopped because the local service restarted. Retry to resume it.");
+            return;
+        }
+        if (code != 200) return;   // transient; keep polling
+        const QJsonObject status = document.object();
+        const qint64 done = static_cast<qint64>(status.value("bytes_done").toDouble());
+        const qint64 now = nowMs();
+        if (done > guard->m_rateBytes && now > guard->m_rateAtMs) {
+            const double instant = 1000.0 * (done - guard->m_rateBytes) / double(now - guard->m_rateAtMs);
+            item->bytesPerSecond = item->bytesPerSecond <= 0 ? instant : 0.75 * item->bytesPerSecond + 0.25 * instant;
+            guard->m_rateBytes = done;
+            guard->m_rateAtMs = now;
+        } else if (now - guard->m_rateAtMs > 5000) {
+            item->bytesPerSecond = 0;   // stalled (e.g. waiting to retry)
+        }
+        item->bytesDone = done;
+        item->bytesTotal = static_cast<qint64>(status.value("bytes_total").toDouble());
+        item->progress = status.value("progress").toDouble();
+        item->message = status.value("message").toString();
+        const QString value = status.value("status").toString();
+        if (value == "done") guard->finishActive(State::Done, "Downloaded and ready in Library.");
+        else if (value == "cancelled") guard->finishActive(State::Cancelled, "Download cancelled. Partial files were removed.");
+        else if (value == "error") {
+            const QString error = status.value("error").toString();
+            guard->finishActive(State::Failed, error.isEmpty() ? "Download failed." : error);
+        } else emit guard->changed();
+    });
+}
+
+void DownloadManager::finishActive(State state, const QString &message) {
+    Item *active = activeMutable();
+    if (!active) return;
+    m_poll->stop();
+    m_polling = false;
+    Item done = *active;
+    m_pending.removeFirst();
+    done.state = state;
+    done.finished = QDateTime::currentDateTime();
+    done.bytesPerSecond = 0;
+    if (state == State::Done) { done.progress = 100; done.bytesDone = qMax(done.bytesDone, done.bytesTotal); }
+    done.error = state == State::Done ? QString() : message;
+    done.message = message;
+    for (int i = m_history.size() - 1; i >= 0; --i)
+        if (m_history[i].repo.compare(done.repo, Qt::CaseInsensitive) == 0) m_history.removeAt(i);
+    m_history.prepend(done);
+    while (m_history.size() > kHistoryLimit) m_history.removeLast();
+    saveHistory();
+    emit changed();
+    emit finished(done.repo, state == State::Done, message);
+    if (state == State::Cancelled) emit cancelled(done.repo, message);
+    if (state == State::Failed) emit failed(done.repo, message);
+    if (state != State::Done) refreshPartials();
+    startNext();
+}
+
+void DownloadManager::removeFromHistory(const QString &repo) {
+    bool removed = false;
+    for (int i = m_history.size() - 1; i >= 0; --i)
+        if (m_history[i].repo.compare(repo, Qt::CaseInsensitive) == 0) { m_history.removeAt(i); removed = true; }
+    if (!removed) return;
+    saveHistory();
+    emit changed();
+}
+
+void DownloadManager::clearHistory() {
+    if (m_history.isEmpty()) return;
+    m_history.clear();
+    saveHistory();
+    emit changed();
+}
+
+void DownloadManager::refreshPartials() {
+    if (!m_client || !m_client->isReady()) return;
+    QPointer<DownloadManager> guard(this);
+    m_client->get("/models/partials", [guard](int code, const QJsonDocument &document) {
+        if (!guard || code != 200 || !document.isArray()) return;
+        guard->m_partials.clear();
+        for (const auto &entry : document.array()) guard->m_partials << entry.toObject();
+        emit guard->partialsChanged();
+    });
+    // Starting from a backend that just became ready: run anything that was queued meanwhile.
+    startNext();
+}
+
+void DownloadManager::deletePartial(const QString &repo) {
+    if (!m_client || !m_client->isReady()) return;
+    QUrlQuery query;
+    query.addQueryItem("repo", repo);
+    QPointer<DownloadManager> guard(this);
+    m_client->remove("/models/partials?" + query.toString(QUrl::FullyEncoded), [guard, repo](int code, const QJsonDocument &document) {
+        if (!guard) return;
+        if (code != 200 && code != 204 && code != 404) {
+            const QString detail = document.object().value("detail").toString();
+            emit guard->notice("Could not remove the partial files of " + repo + ". " +
+                               (detail.isEmpty() ? QString("HTTP %1").arg(code) : detail), true);
+        }
+        guard->refreshPartials();
+    });
+}
+
+void DownloadManager::loadHistory() {
+    const auto document = QJsonDocument::fromJson(QSettings().value("downloads/history").toByteArray());
+    for (const auto &value : document.array()) {
+        const QJsonObject entry = value.toObject();
+        Item item;
+        item.repo = entry.value("repo").toString();
+        if (item.repo.isEmpty()) continue;
+        item.state = stateFromKey(entry.value("state").toString());
+        item.bytesDone = static_cast<qint64>(entry.value("bytes_done").toDouble());
+        item.bytesTotal = static_cast<qint64>(entry.value("bytes_total").toDouble());
+        item.progress = entry.value("progress").toDouble();
+        item.message = entry.value("message").toString();
+        item.error = item.state == State::Done ? QString() : item.message;
+        item.started = QDateTime::fromString(entry.value("started").toString(), Qt::ISODate);
+        item.finished = QDateTime::fromString(entry.value("finished").toString(), Qt::ISODate);
+        m_history << item;
+    }
+}
+
+void DownloadManager::saveHistory() const {
+    QJsonArray entries;
+    for (const auto &item : m_history) {
+        entries.append(QJsonObject{
+            {"repo", item.repo}, {"state", stateKey(item.state)},
+            {"bytes_done", double(item.bytesDone)}, {"bytes_total", double(item.bytesTotal)},
+            {"progress", item.progress}, {"message", item.message},
+            {"started", item.started.toString(Qt::ISODate)}, {"finished", item.finished.toString(Qt::ISODate)},
+        });
+    }
+    QSettings().setValue("downloads/history", QJsonDocument(entries).toJson(QJsonDocument::Compact));
+}
