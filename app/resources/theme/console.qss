@@ -570,6 +570,15 @@ QPushButton#hubViewDetails, QPushButton#hubTextLink {
 QLabel#hubCardDescription { font-size: 12px; color: @textSecondary; }
 QLabel#hubPill { background: @insetBackground; color: @textSecondary; padding: 3px 8px; border-radius: 6px; font-size: 11px; }
 QLabel#hubLocalPill { background: @insetBackground; border: 1px solid transparent; border-radius: 10px; padding: 2px 8px; font-size: 11px; font-weight: 500; color: @statusSuccess; }
+/* Downloads workspace and download notices. */
+QLabel#downloadErrorPill { background: @insetBackground; border: 1px solid transparent; border-radius: 10px; padding: 2px 8px; font-size: 11px; font-weight: 500; color: @statusError; }
+QLabel#downloadActivePill { background: @insetBackground; border: 1px solid transparent; border-radius: 10px; padding: 2px 8px; font-size: 11px; font-weight: 500; color: @accentLabel; }
+QFrame#downloadRow { background: transparent; border: none; border-top: 1px solid @divider; border-radius: 0; }
+QFrame#downloadRow[first="true"] { border-top: none; }
+QFrame#hubDetailDownload { background: @insetBackground; border: 1px solid transparent; border-radius: 8px; }
+QLabel#appToastText { font-size: 13px; color: @textPrimary; }
+QLabel#appToastText[tone="error"] { color: @statusError; }
+QLabel#appToastText[tone="ok"] { color: @statusSuccess; }
 QLabel#hubCardValue { font-size: 13px; font-weight: 500; color: @textPrimary; }
 QLabel#hubCardValue[unknown="true"] { color: @textMuted; }
 QFrame#hubRule { background: @divider; border: none; }

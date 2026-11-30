@@ -1,5 +1,8 @@
 #pragma once
 
+#include <QPointer>
+#include <QPixmap>
+
 #include <QMainWindow>
 #include <QStackedWidget>
 #include <QPushButton>
@@ -31,6 +34,10 @@ class AdaptersPanel;
 class ChatPanel;
 class SettingsPanel;
 class DocsPanel;
+class DownloadsPanel;
+class DownloadManager;
+class FloatingPanel;
+class QTimer;
 class QPropertyAnimation;
 class QLabel;
 class UpdateManager;
@@ -53,6 +60,7 @@ public:
 
 protected:
     void changeEvent(QEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
 
 private slots:
     void onBackendStarted();
@@ -68,10 +76,15 @@ private:
     void showWorkspace();
     void startBackend();
     void notifyCompletion(const QString &kind, bool success, bool preview=false);
+    // A short in-app notice in the window's corner; "error" tone reads in the error colour.
+    void showToast(const QString &message, const QString &tone = {}, const QString &action = {},
+                   std::function<void()> onAction = {});
+    void placeToast();
     // First launch only: asks what to call the user (for the greeting). Never during verification runs.
     void askForNameIfNeeded();
     void loadPanelSettings();
-    void startPanelFade();
+    bool panelFadeWanted() const;
+    void startPanelFade(const QPixmap &outgoing);
     void setPillState(const char *state, const QString &text);
     void captureNextPanel(int index);
     void pullModelSelfTest(std::shared_ptr<int> failCount, std::function<void()> finish);
@@ -114,6 +127,14 @@ private:
     ChatPanel *m_chatPanel;
     BlueprintPanel *m_blueprintPanel = nullptr;
     DocsPanel *m_docsPanel = nullptr;
+    DownloadManager *m_downloads = nullptr;
+    DownloadsPanel *m_downloadsPanel = nullptr;
+    FloatingPanel *m_toast = nullptr;
+    QLabel *m_toastIcon = nullptr;
+    QLabel *m_toastText = nullptr;
+    QPushButton *m_toastAction = nullptr;
+    QTimer *m_toastTimer = nullptr;
+    std::function<void()> m_toastCallback;
     ChatStore *m_chatStore = nullptr;
     ChatHistoryList *m_history = nullptr;
     ChatHistoryController *m_historyController = nullptr;
@@ -127,12 +148,12 @@ private:
     void syncThemeButton();
     QLabel *m_statusPill;
     QLabel *m_connectionDot = nullptr;
-    QPropertyAnimation *m_crossfade;
+    QPointer<QWidget> m_panelFade;
     bool m_skipFade;
     bool m_selfTest;
     NoticeTracker m_notices;   // startup repair notices already shown (a restarted backend sends a new list)
     QString m_shotDir;
 
     // Panel indices
-    enum Panel { PanelModels, PanelTraining, PanelRag, PanelAdapters, PanelChat, PanelDocs, PanelHub, PanelBlueprints, PanelSettings, PanelCount };
+    enum Panel { PanelModels, PanelTraining, PanelRag, PanelAdapters, PanelChat, PanelDocs, PanelHub, PanelBlueprints, PanelDownloads, PanelSettings, PanelCount };
 };

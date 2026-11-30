@@ -37,6 +37,26 @@ def _default_pull_command(repo_id: str, cache_dir: str) -> list[str]:
     return [sys.executable, *flags, "-m", "backend.models.pull_worker", repo_id, cache_dir]
 
 
+# Waits before each further attempt after a transient failure (dropped connection,
+# Xet transfer error). Partial files are kept, so each attempt resumes.
+_RETRY_DELAYS = (3.0, 8.0, 20.0, 45.0)
+
+# Xet opens dozens of parallel range requests by default. On a slow link each one
+# then takes minutes and the CDN drops them mid-body ("error decoding response body").
+_FIRST_ATTEMPT_ENV = {
+    "HF_XET_CLIENT_AC_INITIAL_DOWNLOAD_CONCURRENCY": "4",
+    "HF_XET_CLIENT_AC_MAX_DOWNLOAD_CONCURRENCY": "8",
+}
+# Later attempts use plain HTTP, which resumes each partial file with a Range request.
+_RETRY_ENV = {"HF_HUB_DISABLE_XET": "1"}
+
+
+class _WorkerFailed(RuntimeError):
+    def __init__(self, message: str, retryable: bool) -> None:
+        super().__init__(message)
+        self.retryable = retryable
+
+
 class _Cancelled(Exception):
     """Raised inside a pull when the user cancelled it."""
 
@@ -127,7 +147,8 @@ class ModelRegistry:
     """Coordinates HF/Ollama downloads with the local SQLite store."""
 
     def __init__(self, store: ModelStore, hf_cache: Optional[str] = None,
-                 pull_command: Optional[Callable[[str, str], list[str]]] = None):
+                 pull_command: Optional[Callable[[str, str], list[str]]] = None,
+                 retry_delays: tuple[float, ...] = _RETRY_DELAYS):
         self._store = store
         self._api = HfApi()
         self._hf_cache = hf_cache if hf_cache is not None else HF_HUB_CACHE
@@ -136,6 +157,7 @@ class ModelRegistry:
         self._controls: dict[str, _PullControl] = {}
         self._pull_lock = threading.Lock()
         self._pull_command = pull_command or _default_pull_command
+        self._retry_delays = tuple(retry_delays)
         # Hub repo sizes by lower-cased repo id; only successful lookups are kept.
         self._size_cache: dict[str, int] = {}
         self._size_cache_limit = 2000
@@ -320,23 +342,45 @@ class ModelRegistry:
     def _hf_snapshot_path(self, repo_id: str, job_id: str) -> str:
         """Download in a child process and return the snapshot folder.
 
-        Returns "" if the download was cancelled; raises RuntimeError on failure.
-        Byte progress is copied onto the job as it arrives.
+        Transient failures are retried after a pause, resuming from the partial
+        files. Returns "" if the download was cancelled; raises RuntimeError on
+        failure. Byte progress is copied onto the job as it arrives.
         """
         job, control = self._jobs[job_id], self._controls[job_id]
+        attempts = len(self._retry_delays) + 1
+        for attempt in range(1, attempts + 1):
+            env = dict(os.environ)
+            env.update(_FIRST_ATTEMPT_ENV if attempt == 1 else _RETRY_ENV)
+            try:
+                return self._run_pull_worker(repo_id, job, control, env)
+            except _WorkerFailed as exc:
+                if not exc.retryable or attempt == attempts or control.cancel.is_set():
+                    raise RuntimeError(str(exc)) from None
+                delay = self._retry_delays[attempt - 1]
+                logger.warning("Download of %s failed (attempt %d of %d), retrying in %.0fs: %s",
+                               repo_id, attempt, attempts, delay, exc)
+                job.message = (f"Connection interrupted. Retrying in {delay:.0f}s "
+                               f"(attempt {attempt + 1} of {attempts})")
+                if control.cancel.wait(delay):
+                    return ""
+                job.message = f"Resuming download (attempt {attempt + 1} of {attempts})"
+        return ""
+
+    def _run_pull_worker(self, repo_id: str, job: PullJob, control: "_PullControl",
+                         env: dict[str, str]) -> str:
         command = self._pull_command(repo_id, self._hf_cache)
         with control.lock:
             if control.cancel.is_set():
                 return ""
             try:
                 control.proc = subprocess.Popen(
-                    command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                    command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, env=env,
                     stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace", bufsize=1)
             except OSError as exc:
                 raise RuntimeError(f"Could not start the download worker: {exc}") from exc
             proc = control.proc
 
-        result_path, error = "", ""
+        result_path, error, retryable = "", "", False
         noise: collections.deque[str] = collections.deque(maxlen=3)
         for line in proc.stdout:
             try:
@@ -356,6 +400,7 @@ class ModelRegistry:
                     job.progress = min(99.0, round(100.0 * job.bytes_done / job.bytes_total, 1))
             if "error" in message:
                 error = str(message["error"])
+                retryable = message.get("retryable") is True
             if message.get("result") == "ok":
                 result_path = str(message.get("path", ""))
         try:
@@ -366,7 +411,7 @@ class ModelRegistry:
         if control.cancel.is_set():
             return ""
         if error:
-            raise RuntimeError(error)
+            raise _WorkerFailed(error, retryable)
         if code != 0:
             detail = f": {noise[-1]}" if noise else ""
             raise RuntimeError(f"The download worker exited unexpectedly (code {code}){detail}")

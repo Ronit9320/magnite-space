@@ -12,6 +12,11 @@
 #include "panels/basepanel.h"
 #include "panels/modelspanel.h"
 #include "panels/modelhubpanel.h"
+#include "panels/downloadspanel.h"
+#include "download_manager.h"
+#include "widgets/floatingpanel.h"
+#include "widgets/button.h"
+#include <QResizeEvent>
 #include "panels/trainingpanel.h"
 #include "panels/trainingrunpanel.h"
 #include "panels/ragpanel.h"
@@ -55,7 +60,6 @@
 #include <QEasingCurve>
 #include <QFile>
 #include <QFrame>
-#include <QGraphicsOpacityEffect>
 #include <QHBoxLayout>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -67,6 +71,7 @@
 #include "widgets/overviewtile.h"
 #include "widgets/confirmation.h"
 #include <QPropertyAnimation>
+#include <QVariantAnimation>
 #include <QPixmap>
 #include <QPushButton>
 #include <QSettings>
@@ -143,7 +148,6 @@ MainWindow::MainWindow(QWidget *parent)
     , m_chatPanel(nullptr)
     , m_settingsPanel(nullptr)
     , m_statusPill(nullptr)
-    , m_crossfade(nullptr)
     , m_skipFade(false)
     , m_selfTest(QCoreApplication::arguments().contains("--selftest"))
 {
@@ -263,6 +267,7 @@ void MainWindow::setupUi() {
     // ---- Left menu ----
     QList<Sidebar::NavItem> workspaces{{"Model hub", "search", PanelHub},
                                     {"Library", "box", PanelModels},
+                                    {"Downloads", "download", PanelDownloads},
                                     {"Training", "graduation-cap", PanelTraining}};
     if (Features::blueprintsAndTools) workspaces.append({"Blueprints", "layers", PanelBlueprints});
     workspaces.append({"Docs", "file-text", PanelDocs});
@@ -318,6 +323,9 @@ void MainWindow::setupUi() {
     m_modelsPanel = new ModelsPanel();
     m_modelsPanel->useLibraryWorkspace();
     m_modelHubPanel = new ModelHubPanel();
+    m_downloads = new DownloadManager(this);
+    m_modelHubPanel->setDownloadManager(m_downloads);
+    m_downloadsPanel = new DownloadsPanel(m_downloads);
     m_trainingPanel = new TrainingPanel();
     m_ragPanel = new RagPanel();
     m_adaptersPanel = new AdaptersPanel();
@@ -370,6 +378,37 @@ void MainWindow::setupUi() {
     m_stack->addWidget(m_modelHubPanel);
     if (m_blueprintPanel) m_stack->addWidget(m_blueprintPanel);
     else m_stack->addWidget(new QWidget); // Keep PanelBlueprints' index stable.
+    m_stack->addWidget(m_downloadsPanel);
+    connect(m_downloadsPanel, &DownloadsPanel::browseRequested, this, [this] { switchPanel(PanelHub); });
+    connect(m_downloadsPanel, &DownloadsPanel::openRepository, this, [this](const QString &repo) {
+        switchPanel(PanelHub);
+        m_modelHubPanel->revealRepository(repo);
+    });
+    connect(m_modelHubPanel, &ModelHubPanel::downloadsRequested, this, [this] { switchPanel(PanelDownloads); });
+    connect(m_downloads, &DownloadManager::finished, this, [this](const QString &repo, bool success, const QString &message) {
+        const auto *item = m_downloads->find(repo);
+        const bool cancelled = item && item->state == DownloadManager::State::Cancelled;
+        if (success) {
+            showToast(QString("%1 downloaded.").arg(repo), "ok", "Open", [this, repo] {
+                switchPanel(PanelHub);
+                m_modelHubPanel->revealRepository(repo);
+            });
+        } else {
+            showToast(cancelled ? QString("Download of %1 cancelled.").arg(repo)
+                                : QString("Download of %1 failed: %2").arg(repo, message),
+                      "error", cancelled ? "Downloads" : "Retry", [this, repo, cancelled] {
+                if (cancelled) switchPanel(PanelDownloads);
+                else m_downloads->enqueue(repo);
+            });
+        }
+    });
+    connect(m_downloads, &DownloadManager::notice, this, [this](const QString &message, bool error) {
+        showToast(message, error ? "error" : QString(), "Downloads", [this] { switchPanel(PanelDownloads); });
+    });
+    connect(m_downloads, &DownloadManager::changed, this, [this] {
+        const int count = m_downloads->pendingCount();
+        m_sidebar->setBadge(PanelDownloads, count > 0 ? QString::number(count) : QString());
+    });
     connect(m_modelHubPanel, &ModelHubPanel::loadRequested, this, [this](const QString &id) {
         switchPanel(PanelChat);
         m_chatPanel->loadModel(id);
@@ -582,11 +621,17 @@ void MainWindow::switchPanel(int index) {
     // Persist whichever panel we're leaving, then show the new one. The nav
     // buttons mirror the active panel (also on programmatic switches, e.g.
     // selftest), then the incoming panel crossfades in.
+    const bool fade = panelFadeWanted() && m_workspacePages->currentWidget() == m_stack && m_stack->currentIndex() != index;
+    QPixmap outgoing;
+    if (fade) {
+        if (m_panelFade) delete m_panelFade.data();   // a quick second switch fades from what is on screen now
+        outgoing = m_stack->grab();
+    }
     m_workspacePages->setCurrentWidget(m_stack);
     m_stack->setCurrentIndex(index);
     m_sidebar->setVisible(!(index==PanelDocs && m_docsPanel->focusMode()));
     m_sidebar->setCurrentPanel(index);
-    startPanelFade();
+    startPanelFade(outgoing);
     savePanelSettings();
 }
 
@@ -598,37 +643,52 @@ void MainWindow::askForNameIfNeeded() {
     m_chatPanel->reloadContextSettings();   // a blank chat picks up the name at once
 }
 
-void MainWindow::startPanelFade() {
-    // Brief fade-in of the destination panel. Skipped in
-    // selftest mode so the panel navigation stays deterministic, and the
-    // effect is removed on completion so Qt doesn't keep an offscreen buffer.
-    if (m_selfTest || m_skipFade || QSettings().value("appearance/studio3ReducedMotion", false).toBool())
-        return;
-
-    if (m_crossfade) {
-        m_crossfade->stop();
-        delete m_crossfade;
-        m_crossfade = nullptr;
+namespace {
+// The page being left, painted on top of the new one and faded out. Unlike an opacity effect on
+// the whole page stack, which re-renders the incoming page offscreen on every animation frame,
+// this paints one still image, so switching stays smooth on heavy pages and large windows.
+class PanelFade : public QWidget {
+public:
+    PanelFade(QWidget *host, const QPixmap &still) : QWidget(host), m_still(still) {
+        setAttribute(Qt::WA_TransparentForMouseEvents);
+        setAttribute(Qt::WA_NoSystemBackground);
+        setFocusPolicy(Qt::NoFocus);
+        setGeometry(host->rect());
+        m_fade.setDuration(Theme::motionStandardMs());
+        m_fade.setEasingCurve(QEasingCurve::OutCubic);
+        m_fade.setStartValue(1.0);
+        m_fade.setEndValue(0.0);
+        QObject::connect(&m_fade, &QVariantAnimation::valueChanged, this, [this](const QVariant &value) {
+            m_opacity = value.toReal();
+            update();
+        });
+        QObject::connect(&m_fade, &QVariantAnimation::finished, this, &QObject::deleteLater);
+        show();
+        raise();
+        m_fade.start();
     }
-    m_stack->setGraphicsEffect(nullptr);
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter painter(this);
+        painter.setOpacity(m_opacity);
+        painter.drawPixmap(rect(), m_still);
+    }
+private:
+    QPixmap m_still;
+    QVariantAnimation m_fade;
+    qreal m_opacity = 1.0;
+};
+}  // namespace
 
-    auto *effect = new QGraphicsOpacityEffect(m_stack);
-    m_stack->setGraphicsEffect(effect);
-    effect->setOpacity(0.0);
+bool MainWindow::panelFadeWanted() const {
+    return !m_selfTest && !m_skipFade && m_stack->isVisible() &&
+           !QSettings().value("appearance/studio3ReducedMotion", false).toBool();
+}
 
-    m_crossfade = new QPropertyAnimation(effect, "opacity", this);
-    m_crossfade->setDuration(Theme::motionStandardMs());
-    m_crossfade->setStartValue(0.0);
-    m_crossfade->setEndValue(1.0);
-    m_crossfade->setEasingCurve(QEasingCurve::OutCubic);
-    connect(m_crossfade, &QPropertyAnimation::finished, this, [this]() {
-        if (m_crossfade) {
-            m_crossfade->deleteLater();
-            m_crossfade = nullptr;
-        }
-        m_stack->setGraphicsEffect(nullptr);
-    });
-    m_crossfade->start();
+void MainWindow::startPanelFade(const QPixmap &outgoing) {
+    if (m_panelFade) delete m_panelFade.data();
+    if (outgoing.isNull()) return;
+    m_panelFade = new PanelFade(m_stack, outgoing);
 }
 
 void MainWindow::setPillState(const char *state, const QString &text) {
@@ -755,6 +815,8 @@ void MainWindow::onBackendStarted() {
     m_modelsPanel->setBackendClient(m_backendClient);
     m_libraryPanel->setBackendClient(m_backendClient);
     m_modelHubPanel->setBackendClient(m_backendClient);
+    m_downloads->setBackendClient(m_backendClient);
+    m_downloads->refreshPartials();
     m_trainingPanel->setBackendClient(m_backendClient);
     m_runPanel->setBackendClient(m_backendClient);
     m_ragPanel->setBackendClient(m_backendClient);
@@ -903,10 +965,10 @@ void MainWindow::runSelfTest() {
         }
 
         // Switched-off builds redirect the Blueprints slot to Conversation.
-        const int lastWorkspace = Features::blueprintsAndTools ? int(PanelBlueprints) : int(PanelChat);
+        const int lastWorkspace = PanelDownloads;
         checkC(m_settingsWindow->isVisible() && m_stack->currentIndex()==lastWorkspace, "settings opens as a window above the current workspace");
         checkC((m_blueprintPanel != nullptr) == Features::blueprintsAndTools, "Blueprints exist only when the build profile enables them");
-        checkC(m_stack->count() == PanelCount-1, "eight workspace slots plus a settings window");
+        checkC(m_stack->count() == PanelCount-1, "nine workspace slots plus a settings window");
         switchPanel(PanelDocs);
         checkC(m_docsPanel->openArticle("model-learning"), "Docs opens a bundled reference in the real workspace");
         const bool sidebarCollapsed=m_sidebar->isCollapsed();
@@ -1656,6 +1718,80 @@ void MainWindow::ragSelfTest(std::shared_ptr<int> failCount,
                         });
                 });
         });
+}
+
+void MainWindow::showToast(const QString &message, const QString &tone, const QString &action,
+                           std::function<void()> onAction) {
+    if (!m_toast) {
+        // A direct child of the window: a stacked page would raise itself above it on every switch.
+        m_toast = new FloatingPanel(this);
+        m_toast->setObjectName("appToast");
+        m_toast->setAccessibleName("Notification");
+        auto *row = new QHBoxLayout(m_toast);
+        const int inset = FloatingPanel::shadowMargin() + FloatingPanel::padding;
+        row->setContentsMargins(inset + 8, inset + 4, inset + 4, inset + 4);
+        row->setSpacing(10);
+        m_toastIcon = new QLabel(m_toast);
+        m_toastIcon->setFixedSize(16, 16);
+        row->addWidget(m_toastIcon, 0, Qt::AlignTop);
+        m_toastText = new QLabel(m_toast);
+        m_toastText->setObjectName("appToastText");
+        m_toastText->setWordWrap(true);
+        m_toastText->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        row->addWidget(m_toastText, 1);
+        m_toastAction = new Button({}, m_toast);
+        m_toastAction->setAutoDefault(false);
+        connect(m_toastAction, &QPushButton::clicked, this, [this] {
+            m_toast->hide();
+            if (m_toastCallback) m_toastCallback();
+        });
+        row->addWidget(m_toastAction, 0, Qt::AlignVCenter);
+        auto *close = new Button(m_toast);
+        close->setObjectName("hubViewDetails");
+        close->setProperty("themeIcon", "window-close");
+        close->setIcon(Theme::coloredIcon("window-close", QColor(Theme::textSecondary())));
+        close->setIconSize(QSize(14, 14));
+        close->setFixedSize(28, 28);
+        close->setToolTip("Dismiss");
+        close->setAccessibleName("Dismiss notification");
+        connect(close, &QPushButton::clicked, m_toast, &QWidget::hide);
+        row->addWidget(close, 0, Qt::AlignVCenter);
+        m_toastTimer = new QTimer(m_toast);
+        m_toastTimer->setSingleShot(true);
+        connect(m_toastTimer, &QTimer::timeout, m_toast, &QWidget::hide);
+    }
+    const bool error = tone == "error";
+    m_toastText->setProperty("tone", tone);
+    m_toastText->style()->unpolish(m_toastText);
+    m_toastText->style()->polish(m_toastText);
+    m_toastText->setText(message);
+    const QString icon = error ? "info" : tone == "ok" ? "check" : "download";
+    m_toastIcon->setProperty("themeIcon", icon);
+    m_toastIcon->setPixmap(Theme::iconPixmap(icon, QColor(error ? Theme::statusError() : tone == "ok" ? Theme::statusSuccess() : Theme::textSecondary()),
+                                             16, devicePixelRatioF()));
+    m_toastAction->setText(action);
+    m_toastAction->setVisible(!action.isEmpty() && onAction);
+    m_toastCallback = std::move(onAction);
+    placeToast();
+    m_toast->show();
+    m_toast->raise();
+    // Errors stay longer so they can be read; hovering is not needed to keep them.
+    m_toastTimer->start(error ? 12000 : 6000);
+}
+
+void MainWindow::placeToast() {
+    if (!m_toast || !centralWidget()) return;
+    const QRect area = centralWidget()->geometry();
+    const int width = qMin(460, area.width() - 32);
+    m_toast->setFixedWidth(width);
+    m_toast->adjustSize();
+    const int margin = 20 - FloatingPanel::shadowMargin();
+    m_toast->move(area.right() - width - margin, area.bottom() - m_toast->height() - margin);
+}
+
+void MainWindow::resizeEvent(QResizeEvent *event) {
+    QMainWindow::resizeEvent(event);
+    if (m_toast && m_toast->isVisible()) placeToast();
 }
 
 void MainWindow::notifyCompletion(const QString &kind,bool success,bool preview) {

@@ -1,0 +1,88 @@
+#pragma once
+
+#include <QDateTime>
+#include <QJsonObject>
+#include <QList>
+#include <QObject>
+#include <QString>
+
+class BackendClient;
+class QTimer;
+
+// One place that owns every model download: the active job, the queue behind it,
+// finished history and unfinished (partial) downloads left in the model cache.
+// The Hub, the Downloads workspace and the main window all read from it.
+class DownloadManager : public QObject {
+    Q_OBJECT
+public:
+    enum class State { Queued, Starting, Running, Cancelling, Done, Failed, Cancelled };
+
+    struct Item {
+        QString repo;
+        QString job;
+        State state = State::Queued;
+        double progress = 0;      // 0..100
+        qint64 bytesDone = 0;
+        qint64 bytesTotal = 0;
+        double bytesPerSecond = 0;
+        QString message;          // backend's live status ("Retrying in 8s…")
+        QString error;
+        QDateTime started;
+        QDateTime finished;
+        bool active() const { return state == State::Starting || state == State::Running || state == State::Cancelling; }
+        bool pending() const { return state == State::Queued || active(); }
+    };
+
+    explicit DownloadManager(QObject *parent = nullptr);
+    void setBackendClient(BackendClient *client);
+
+    // Starts at once when nothing else is downloading; otherwise waits in the queue.
+    void enqueue(const QString &repo);
+    // Cancels the running download or takes a queued one out of the queue.
+    void cancel(const QString &repo);
+    void removeFromHistory(const QString &repo);
+    void clearHistory();
+
+    bool isPending(const QString &repo) const;
+    const Item *find(const QString &repo) const;   // pending first, then the latest history entry
+    const Item *activeItem() const;
+    QList<Item> pending() const;                   // active first, then the queue in order
+    const QList<Item> &history() const { return m_history; }
+    int pendingCount() const;
+
+    // Unfinished downloads left in the Hub cache: {repo, bytes, files, modified, ...}.
+    void refreshPartials();
+    void deletePartial(const QString &repo);
+    const QList<QJsonObject> &partials() const { return m_partials; }
+
+    static QString stateLabel(State state);
+    static QString formatRate(double bytesPerSecond);
+    static QString formatEta(const Item &item);
+
+signals:
+    void changed();                                // any item, queue or history changed
+    void partialsChanged();
+    void started(const QString &repo);
+    void finished(const QString &repo, bool success, const QString &message);
+    void cancelled(const QString &repo, const QString &message);
+    void failed(const QString &repo, const QString &message);
+    void notice(const QString &message, bool error);   // cancel/start problems worth telling the user
+
+private:
+    void startNext();
+    void poll();
+    void sendCancel();
+    void finishActive(State state, const QString &message);
+    void loadHistory();
+    void saveHistory() const;
+    Item *activeMutable();
+
+    BackendClient *m_client = nullptr;
+    QTimer *m_poll = nullptr;
+    QList<Item> m_pending;   // [0] is the active one when it is active()
+    QList<Item> m_history;   // newest first
+    QList<QJsonObject> m_partials;
+    bool m_polling = false;
+    qint64 m_rateBytes = 0;
+    qint64 m_rateAtMs = 0;
+};

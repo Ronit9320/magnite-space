@@ -2,6 +2,7 @@
 #include "panels/modelhubpanel.h"
 
 #include "backend_client.h"
+#include "download_manager.h"
 #include "panels/modelcard.h"
 #include "theme.h"
 #include "widgets/button.h"
@@ -343,17 +344,19 @@ ModelHubPanel::ModelHubPanel(QWidget *parent)
     m_progress->setFixedHeight(5);
     m_cancelButton = new Button("Cancel download", m_downloadStrip);
     m_cancelButton->setObjectName("hubCancelDownload");
+    m_viewDownloads = new Button("All downloads", m_downloadStrip);
+    m_viewDownloads->setAccessibleName("Open the Downloads workspace");
+    connect(m_viewDownloads, &QPushButton::clicked, this, &ModelHubPanel::downloadsRequested);
     download->addWidget(m_downloadText, 2);
     download->addWidget(m_progress, 1);
+    download->addWidget(m_viewDownloads);
     download->addWidget(m_cancelButton);
     contentLayout()->addWidget(m_downloadStrip);
     m_downloadStrip->hide();
     m_status = label("Connect to the backend to discover models.", "statusLabel", this);
     contentLayout()->addWidget(m_status);
     connect(m_cancelButton, &QPushButton::clicked, this, &ModelHubPanel::cancelDownload);
-    m_pullTimer = new QTimer(this);
-    m_pullTimer->setInterval(400);
-    connect(m_pullTimer, &QTimer::timeout, this, &ModelHubPanel::pollDownload);
+    setDownloadManager(new DownloadManager(this));
     auto *find = new QShortcut(QKeySequence::Find, this);
     find->setContext(Qt::WidgetWithChildrenShortcut);
     connect(find, &QShortcut::activated, this, [this] { backToDiscovery(); m_search->setFocus(); m_search->selectAll(); });
@@ -525,6 +528,7 @@ void ModelHubPanel::request(const QString &path, Reply reply) {
 
 void ModelHubPanel::setBackendClient(BackendClient *client) {
     m_client = client;
+    if (m_downloads) m_downloads->setBackendClient(client);
     refreshDevice();
     search();
 }
@@ -554,9 +558,9 @@ void ModelHubPanel::refreshLocalState() {
             local.insert(ref);
             m_localModels.insert(ref, model);
         }
-        for (auto &entry : m_models) entry["downloaded"] = local.contains(repoId(entry).toLower()) && repoId(entry) != m_pullRepo;
-        for (auto it = m_metadata.begin(); it != m_metadata.end(); ++it) it.value()["downloaded"] = local.contains(it.key().toLower()) && it.key() != m_pullRepo;
-        if (!m_detailRepo.isEmpty()) m_detailData["downloaded"] = local.contains(m_detailRepo.toLower()) && m_detailRepo != m_pullRepo;
+        for (auto &entry : m_models) entry["downloaded"] = local.contains(repoId(entry).toLower()) && !downloading(repoId(entry));
+        for (auto it = m_metadata.begin(); it != m_metadata.end(); ++it) it.value()["downloaded"] = local.contains(it.key().toLower()) && !downloading(it.key());
+        if (!m_detailRepo.isEmpty()) m_detailData["downloaded"] = local.contains(m_detailRepo.toLower()) && !downloading(m_detailRepo);
         updateDownloadUi();
         if (m_pages->currentIndex() == 0) renderCards();
     });
@@ -917,6 +921,10 @@ void ModelHubPanel::renderDetails() {
     m_detailAction = nullptr;
     m_detailDelete = nullptr;
     m_detailStatus = nullptr;
+    m_detailProgress = nullptr;
+    m_detailProgressText = nullptr;
+    m_detailProgressBar = nullptr;
+    m_detailCancel = nullptr;
     m_weight = nullptr;
     m_context = nullptr;
     m_estimate = nullptr;
@@ -970,6 +978,34 @@ void ModelHubPanel::renderDetails() {
     actions->addStretch();
     heading->addLayout(actions);
     m_detailLayout->addLayout(heading);
+
+    // While this model downloads (or waits in the queue) its page shows the live progress.
+    m_detailProgress = new QFrame(m_details);
+    m_detailProgress->setObjectName("hubDetailDownload");
+    auto *progressLayout = new QVBoxLayout(m_detailProgress);
+    progressLayout->setContentsMargins(16, 12, 16, 12);
+    progressLayout->setSpacing(8);
+    auto *progressTop = new QHBoxLayout;
+    progressTop->setSpacing(10);
+    m_detailProgressText = label({}, "hubValue", m_detailProgress);
+    progressTop->addWidget(m_detailProgressText, 1);
+    auto *allDownloads = new Button("All downloads", m_detailProgress);
+    connect(allDownloads, &QPushButton::clicked, this, &ModelHubPanel::downloadsRequested);
+    progressTop->addWidget(allDownloads);
+    m_detailCancel = new Button("Cancel", m_detailProgress);
+    m_detailCancel->setObjectName("hubDetailCancelDownload");
+    connect(m_detailCancel, &QPushButton::clicked, this, [this] { if (m_downloads) m_downloads->cancel(m_detailRepo); });
+    progressTop->addWidget(m_detailCancel);
+    progressLayout->addLayout(progressTop);
+    auto *detailBar = new ProgressBar(m_detailProgress);
+    detailBar->setRange(0, 100);
+    detailBar->setTextVisible(false);
+    detailBar->setFixedHeight(5);
+    detailBar->setAccessibleName("Download progress");
+    m_detailProgressBar = detailBar;
+    progressLayout->addWidget(detailBar);
+    m_detailProgress->hide();
+    m_detailLayout->addWidget(m_detailProgress);
 
     auto *stats = new QFrame(m_details);
     stats->setObjectName("hubStats");
@@ -1376,107 +1412,112 @@ void ModelHubPanel::showDeviceDetails() {
     dialog.exec();
 }
 
-void ModelHubPanel::startDownload() {
-    if (!m_pullRepo.isEmpty()) { status("A model download is already running. Cancel it or wait for completion."); return; }
-    if (m_detailRepo.isEmpty() || !m_client || !m_client->isReady()) return;
-    const QString message = QString("Download the complete repository %1?\n\nRepository size: %2\nAll repository files will be downloaded to the shared Hugging Face cache.\nReview the publisher’s license and access terms before downloading.")
-        .arg(m_detailRepo, bytes(m_detailData.value("total_bytes")));
-    if (!Ui::confirmAction(this, "Download repository", message, "Download repository")) return;
-    m_pullRepo = m_detailRepo;
-    m_pullJob.clear();
-    m_cancelling = false;
-    m_pullProgress = {};
-    updateDownloadUi();
-    const auto repo = m_pullRepo;
-    QPointer<ModelHubPanel> guard(this);
-    m_client->post("/models/pull", QJsonObject{{"ref", repo}, {"source", "huggingface"}}, [guard, repo](int code, const QJsonDocument &document) {
-        if (!guard || guard->m_pullRepo != repo) return;
-        if (code != 202 || document.object().value("id").toString().isEmpty()) {
-            guard->finishDownload("Could not start download. " + document.object().value("detail").toString(), false);
-            return;
-        }
-        guard->m_pullJob = document.object().value("id").toString();
-        guard->m_pullTimer->start();
-        if (guard->m_cancelling) guard->sendCancel();
-        guard->pollDownload();
+void ModelHubPanel::setDownloadManager(DownloadManager *manager) {
+    if (!manager || manager == m_downloads) return;
+    if (m_downloads) {
+        disconnect(m_downloads, nullptr, this, nullptr);
+        if (m_downloads->parent() == this) m_downloads->deleteLater();
+    }
+    m_downloads = manager;
+    if (m_client) m_downloads->setBackendClient(m_client);
+    connect(m_downloads, &DownloadManager::changed, this, &ModelHubPanel::updateDownloadUi);
+    connect(m_downloads, &DownloadManager::finished, this, &ModelHubPanel::onDownloadFinished);
+    connect(m_downloads, &DownloadManager::notice, this, [this](const QString &message, bool error) {
+        status(message, error ? "error" : QString());
     });
+    updateDownloadUi();
+}
+
+bool ModelHubPanel::downloading(const QString &repo) const {
+    return m_downloads && m_downloads->isPending(repo);
+}
+
+void ModelHubPanel::startDownload() {
+    if (m_detailRepo.isEmpty() || !m_client || !m_client->isReady() || downloading(m_detailRepo)) return;
+    const auto *active = m_downloads->activeItem();
+    QString message = QString("Download the complete repository %1?\n\nRepository size: %2\nAll repository files will be downloaded to the shared Hugging Face cache.\nReview the publisher’s license and access terms before downloading.")
+        .arg(m_detailRepo, bytes(m_detailData.value("total_bytes")));
+    if (active) message += QString("\n\n%1 is downloading now. This one starts when it finishes.").arg(active->repo);
+    if (!Ui::confirmAction(this, "Download repository", message, "Download repository")) return;
+    m_downloads->enqueue(m_detailRepo);
+    status(active ? QString("Queued %1. Follow it in Downloads.").arg(m_detailRepo) : QString());
 }
 
 void ModelHubPanel::cancelDownload() {
-    if (m_pullRepo.isEmpty() || m_cancelling) return;
-    m_cancelling = true;
-    updateDownloadUi();
-    if (!m_pullJob.isEmpty()) sendCancel();
+    if (const auto *active = m_downloads->activeItem()) m_downloads->cancel(active->repo);
 }
 
-void ModelHubPanel::sendCancel() {
-    if (!m_client || !m_client->isReady()) { m_cancelling = false; updateDownloadUi(); return; }
-    const auto job = m_pullJob;
-    QPointer<ModelHubPanel> guard(this);
-    m_client->post("/models/pull/" + job + "/cancel", {}, [guard, job](int code, const QJsonDocument &document) {
-        if (!guard || job != guard->m_pullJob) return;
-        if (code == 200 || code == 202) return;
-        guard->m_cancelling = false;
-        guard->updateDownloadUi();
-        guard->status("Could not cancel download. " + document.object().value("detail").toString(), "error");
-    });
-}
-
-void ModelHubPanel::pollDownload() {
-    if (m_pullJob.isEmpty() || m_polling || !m_client || !m_client->isReady()) return;
-    m_polling = true;
-    const auto job = m_pullJob;
-    request("/models/pull/" + job, [this, job](int code, const QJsonDocument &document) {
-        if (job != m_pullJob) return;
-        m_polling = false;
-        if (code == 404) {
-            finishDownload("Download job is no longer available. Refresh Library before retrying.", false);
-            return;
-        }
-        if (code != 200) {
-            status("Download status unavailable. Retrying; Cancel remains available.", "warn");
-            return;
-        }
-        m_pullProgress = document.object();
-        const auto value = m_pullProgress.value("status").toString();
-        if (value == "done") finishDownload("Model downloaded and available in Library.", true);
-        else if (value == "cancelled") finishDownload("Download cancelled. Partial files were removed.", false);
-        else if (value == "error") finishDownload("Download failed. " + m_pullProgress.value("error").toString(), false);
-        else updateDownloadUi();
-    });
-}
-
-void ModelHubPanel::finishDownload(const QString &message, bool success) {
-    const auto repo = m_pullRepo;
-    m_pullTimer->stop();
-    m_pullJob.clear();
-    m_pullRepo.clear();
-    m_polling = false;
-    m_cancelling = false;
+void ModelHubPanel::onDownloadFinished(const QString &repo, bool success, const QString &message) {
+    const bool cancelled = !success && m_downloads->find(repo) && m_downloads->find(repo)->state == DownloadManager::State::Cancelled;
     if (success) {
-        for (auto &entry : m_models) if (repoId(entry) == repo) entry["downloaded"] = true;
+        for (auto &entry : m_models) if (repoId(entry).compare(repo, Qt::CaseInsensitive) == 0) entry["downloaded"] = true;
         if (m_metadata.contains(repo)) m_metadata[repo]["downloaded"] = true;
-        if (m_detailRepo == repo) m_detailData["downloaded"] = true;
+        if (m_detailRepo.compare(repo, Qt::CaseInsensitive) == 0) m_detailData["downloaded"] = true;
         emit modelsChanged();
         emit downloadFinished(true);
-    } else if (message.startsWith("Download failed") || message.startsWith("Could not start")) emit downloadFinished(false);
-    emit downloadActivity(repo, success ? "Completed" : message.startsWith("Download cancelled") ? "Cancelled" : "Failed", message);
-    status(message, success ? "ok" : QString());
+    } else if (!cancelled) emit downloadFinished(false);
+    emit downloadActivity(repo, success ? "Completed" : cancelled ? "Cancelled" : "Failed", message);
+    const QString text = success ? QString("%1 downloaded and available in Library.").arg(repo)
+                       : cancelled ? QString("Download of %1 cancelled. Partial files were removed.").arg(repo)
+                                   : QString("Download of %1 failed. %2").arg(repo, message);
+    status(text, success ? "ok" : "error");
     updateDownloadUi();
     if (m_pages->currentIndex() == 0) renderCards();
 }
 
 void ModelHubPanel::updateDownloadUi() {
-    m_downloadStrip->setVisible(!m_pullRepo.isEmpty());
-    const int progress = qBound(0, static_cast<int>(m_pullProgress.value("progress").toDouble()), 100);
-    m_downloadText->setText(m_cancelling ? "Cancelling " + m_pullRepo + "…" : QString("%1 · %2% · %3 / %4").arg(m_pullRepo).arg(progress).arg(bytes(m_pullProgress.value("bytes_done")), bytes(m_pullProgress.value("bytes_total"))));
-    m_progress->setValue(progress);
-    m_cancelButton->setEnabled(!m_cancelling);
-    m_cancelButton->setText(m_cancelling ? "Cancelling…" : "Cancel download");
+    using State = DownloadManager::State;
+    const auto *active = m_downloads ? m_downloads->activeItem() : nullptr;
+    const int queued = m_downloads ? m_downloads->pendingCount() - (active ? 1 : 0) : 0;
+    m_downloadStrip->setVisible(active != nullptr);
+    if (active) {
+        const int progress = qBound(0, static_cast<int>(active->progress), 100);
+        QString text = active->state == State::Cancelling ? "Cancelling " + active->repo + "…"
+                     : active->state == State::Starting ? "Starting " + active->repo + "…"
+                     : QString("%1 · %2% · %3 / %4").arg(active->repo).arg(progress)
+                           .arg(ModelCard::formatBytes(active->bytesDone), ModelCard::formatBytes(active->bytesTotal));
+        const QString rate = DownloadManager::formatRate(active->bytesPerSecond);
+        if (!rate.isEmpty() && active->state == State::Running) text += " · " + rate;
+        if (queued > 0) text += QString(" · %1 queued").arg(queued);
+        m_downloadText->setText(text);
+        m_progress->setValue(progress);
+        m_cancelButton->setEnabled(active->state != State::Cancelling);
+        m_cancelButton->setText(active->state == State::Cancelling ? "Cancelling…" : "Cancel download");
+    }
+    const auto *item = m_downloads && !m_detailRepo.isEmpty() && m_downloads->isPending(m_detailRepo) ? m_downloads->find(m_detailRepo) : nullptr;
+    if (m_detailProgress) {
+        m_detailProgress->setVisible(item != nullptr);
+        if (item) {
+            const int progress = qBound(0, static_cast<int>(item->progress), 100);
+            QString text;
+            switch (item->state) {
+            case State::Queued: text = "Queued — starts when the current download finishes"; break;
+            case State::Starting: text = "Starting download…"; break;
+            case State::Cancelling: text = "Cancelling and removing partial files…"; break;
+            default: {
+                QStringList parts{QString("Downloading · %1%").arg(progress)};
+                if (item->bytesTotal > 0) parts << ModelCard::formatBytes(item->bytesDone) + " of " + ModelCard::formatBytes(item->bytesTotal);
+                const QString rate = DownloadManager::formatRate(item->bytesPerSecond);
+                if (!rate.isEmpty()) parts << rate;
+                const QString eta = DownloadManager::formatEta(*item);
+                if (!eta.isEmpty()) parts << eta;
+                text = parts.join(" · ");
+                if (item->message.startsWith("Connection") || item->message.startsWith("Resuming")) text += "\n" + item->message;
+            }
+            }
+            m_detailProgressText->setText(text);
+            m_detailProgressBar->setVisible(item->state != State::Queued);
+            m_detailProgressBar->setValue(progress);
+            m_detailCancel->setEnabled(item->state != State::Cancelling);
+            m_detailCancel->setText(item->state == State::Queued ? "Remove from queue" : "Cancel");
+        }
+    }
     if (m_detailAction) {
         const bool local = m_detailData.value("downloaded").toBool();
-        m_detailAction->setText(local ? "Load in Conversation" : "Download repository");
-        m_detailAction->setEnabled(!m_deleting && (local || (m_pullRepo.isEmpty() && !m_detailLoading && m_detailError.isEmpty())));
+        m_detailAction->setText(local ? "Load in Conversation"
+                                : item ? (item->state == State::Queued ? "Queued" : QString("Downloading %1%").arg(qBound(0, int(item->progress), 100)))
+                                : m_downloads && m_downloads->activeItem() ? "Queue download" : "Download repository");
+        m_detailAction->setEnabled(!m_deleting && (local || (!item && !m_detailLoading && m_detailError.isEmpty())));
     }
     if (m_detailDelete) {
         const bool local = m_detailData.value("downloaded").toBool();

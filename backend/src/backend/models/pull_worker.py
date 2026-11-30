@@ -10,7 +10,7 @@ Protocol, one JSON object per stdout line (anything else is ignored):
     {"total": N}                  expected bytes, from repo metadata
     {"done": D, "total": T}       progress so far
     {"result": "ok", "path": P}   finished; P is the snapshot directory
-    {"error": "..."}              failed
+    {"error": "...", "retryable": B}  failed; B says whether trying again may help
 
 Usage: python -m backend.models.pull_worker <repo_id> <cache_dir>
 """
@@ -126,6 +126,30 @@ def _expected_bytes(repo_id: str) -> int:
         return 0
 
 
+def _retryable(exc: BaseException) -> bool:
+    """Whether a failed download may succeed if tried again.
+
+    Missing or gated repositories, refused access and a full disk fail the same
+    way every time. Everything else (dropped connections, timeouts, Xet transfer
+    errors, server hiccups) is worth another attempt.
+    """
+    import errno
+    from huggingface_hub import errors as hub_errors
+
+    permanent = tuple(getattr(hub_errors, name) for name in (
+        "RepositoryNotFoundError", "GatedRepoError", "RevisionNotFoundError",
+        "EntryNotFoundError", "DisabledRepoError") if hasattr(hub_errors, name))
+    if isinstance(exc, permanent):
+        return False
+    response = getattr(exc, "response", None)
+    status = getattr(response, "status_code", None)
+    if isinstance(status, int) and status in (400, 401, 403, 404, 451):
+        return False
+    if isinstance(exc, OSError) and exc.errno in (errno.ENOSPC, errno.EDQUOT, errno.EACCES, errno.EROFS):
+        return False
+    return not isinstance(exc, (ValueError, TypeError, KeyboardInterrupt))
+
+
 def _start_parent_watch(interval: float = _PARENT_POLL_SECONDS) -> None:
     """Exit if the backend dies, so a killed backend cannot leave a download running."""
     parent = os.getppid()
@@ -179,7 +203,7 @@ def main(argv: list[str] | None = None, out=None) -> int:
         return 0
     except Exception as exc:  # noqa: BLE001
         reporter.flush()
-        reporter.message({"error": str(exc) or type(exc).__name__})
+        reporter.message({"error": str(exc) or type(exc).__name__, "retryable": _retryable(exc)})
         return 1
 
 

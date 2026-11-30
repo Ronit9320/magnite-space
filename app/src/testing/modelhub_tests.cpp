@@ -1,6 +1,8 @@
 #include "testing/modelhub_tests.h"
 #include "testing/textfit.h"
 #include "panels/modelhubpanel.h"
+#include "panels/downloadspanel.h"
+#include "download_manager.h"
 #include "backend_client.h"
 #include "theme.h"
 
@@ -106,6 +108,9 @@ public:
                         pullState = "cancelled";
                         code = 202;
                         response = QJsonDocument(QJsonObject{});
+                    } else if (path == "/models/partials") {
+                        response = QJsonDocument(QJsonArray{QJsonObject{{"repo", "test/interrupted"}, {"bytes", 2.4e9}, {"files", 1},
+                                                                        {"modified", "2026-11-30T18:00:00Z"}, {"has_complete_files", false}}});
                     } else if (path == "/models/pull/hub-job") {
                         response = QJsonDocument(QJsonObject{{"status", pullState}, {"progress", 30}, {"bytes_done", 1e9}, {"bytes_total", 5e9}});
                     } else {
@@ -289,9 +294,44 @@ int runModelHubChecks(const QString &directory) {
     hub.findChild<QPushButton *>("hubDownloadModel")->click();
     auto *cancel = hub.findChild<QPushButton *>("hubCancelDownload");
     check(waitFor([&] { return cancel->isVisibleTo(&hub); }), "download has an always reachable cancel action");
+    {   // The model's own page shows that it is downloading, with progress and a cancel action.
+        auto *progress = hub.findChild<QWidget *>("hubDetailDownload");
+        check(waitFor([&] { return progress && progress->isVisibleTo(&hub) && hub.findChild<QPushButton *>("hubDownloadModel")->text().startsWith("Downloading"); }),
+              "the downloading model's page shows its progress");
+        check(waitFor([&] {
+                  if (progress) for (auto *text : progress->findChildren<QLabel *>()) if (text->text().contains("30%")) return true;
+                  return false; }), "the model page reports the download percentage");
+        check(!hub.findChild<QPushButton *>("hubDownloadModel")->isEnabled(), "a downloading model cannot be downloaded twice");
+        capture("modelhub-downloading");
+    }
+    DownloadsPanel downloads(hub.downloads());
+    downloads.resize(1000, 760);
+    downloads.show();
+    pump(150);
+    {
+        bool listed = false;
+        for (auto *text : downloads.findChildren<QLabel *>()) listed = listed || (text->isVisibleTo(&downloads) && text->text() == "test/model-1");
+        check(listed, "Downloads lists the active download");
+        check(waitFor([&] { for (auto *text : downloads.findChildren<QLabel *>()) if (text->isVisibleTo(&downloads) && text->text() == "test/interrupted") return true; return false; }),
+              "Downloads lists unfinished downloads from the model cache");
+        if (!directory.isEmpty()) downloads.grab().save(QDir(directory).filePath(QString("downloads-active-") + (Theme::isDark() ? "dark" : "light") + ".png"));
+    }
     cancel->click();
     check(waitFor([&] { return !cancel->isVisibleTo(&hub); }), "cancel completes through backend polling");
     check(fixture.requests.contains("/models/pull/hub-job/cancel"), "native cancel reaches backend");
+    {
+        bool redNotice = false;
+        for (auto *message : hub.findChildren<QLabel *>("statusLabel"))
+            redNotice = redNotice || (message->text().contains("cancelled") && message->property("state").toString() == "error");
+        check(redNotice, "a cancelled download is reported in the error tone");
+        pump(150);
+        bool errorPill = false;
+        for (auto *pill : downloads.findChildren<QLabel *>("downloadErrorPill")) errorPill = errorPill || (pill->isVisibleTo(&downloads) && pill->text() == "Cancelled");
+        check(errorPill, "Downloads history marks the cancelled download in the error tone");
+        if (!directory.isEmpty()) downloads.grab().save(QDir(directory).filePath(QString("downloads-history-") + (Theme::isDark() ? "dark" : "light") + ".png"));
+        hub.downloads()->clearHistory();
+    }
+    fixture.pullState = "running";
     hub.findChild<QPushButton *>("hubBack")->click();
     pump();
     fixture.holdNextDetail = true;

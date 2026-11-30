@@ -157,10 +157,21 @@ QPushButton *Sidebar::makeNavButton(const NavItem &item) {
     button->setProperty("label", item.label);
     connect(button, &QPushButton::clicked, this, [this, item]() { emit panelRequested(item.panel); });
     button->setMinimumHeight(kExpandedNavHeight);
-    auto *shortcut = new QShortcut(Shortcuts::workspace(item.panel), this);
-    connect(shortcut, &QShortcut::activated, button, &QPushButton::click);
+    if (item.panel <= 8) {   // Ctrl+1…Ctrl+9
+        auto *shortcut = new QShortcut(Shortcuts::workspace(item.panel), this);
+        connect(shortcut, &QShortcut::activated, button, &QPushButton::click);
+    }
     m_buttons.append(button);
     return button;
+}
+
+void Sidebar::setBadge(int panel, const QString &badge) {
+    for (auto *button : m_buttons) {
+        if (button->property("panel").toInt() != panel || button->property("badge").toString() == badge) continue;
+        button->setProperty("badge", badge);
+        applyPresentation();
+        return;
+    }
 }
 
 void Sidebar::setCurrentPanel(int panel) {
@@ -247,10 +258,12 @@ void Sidebar::applyPresentation() {
     for (auto *tag : m_tags) tag->setVisible(m_state.showLabels());
     for (auto *button : m_buttons) {
         const QString label = button->property("label").toString();
-        button->setText(m_state.showLabels() ? label : QString());
-        button->setAccessibleName(label);
-        button->setToolTip(collapsed ? label : label + " · " +
-            Shortcuts::label(Shortcuts::workspace(button->property("panel").toInt())));
+        const QString badge = button->property("badge").toString();
+        const QString shown = badge.isEmpty() ? label : label + "  ·  " + badge;
+        button->setText(m_state.showLabels() ? shown : QString());
+        button->setAccessibleName(badge.isEmpty() ? label : label + ", " + badge + " active");
+        const int panel = button->property("panel").toInt();
+        button->setToolTip(collapsed || panel > 8 ? shown : shown + " · " + Shortcuts::label(Shortcuts::workspace(panel)));
         button->setMinimumHeight(collapsed ? kCollapsedNavHeight : kExpandedNavHeight);
     }
     if (m_newChat) {
