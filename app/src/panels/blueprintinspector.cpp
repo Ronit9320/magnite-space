@@ -140,7 +140,8 @@ void BlueprintInspector::flush() {
         markCommitted(m_dataset);
     }
     for (const auto &[node, ports] : pending)
-        QTimer::singleShot(0, this, [this, node, ports] { emit nodeChanged(node, ports); });
+        // Init-captures: older Apple clang cannot capture structured bindings directly.
+        QTimer::singleShot(0, this, [this, node = node, ports = ports] { emit nodeChanged(node, ports); });
 }
 
 void BlueprintInspector::rebuild() {

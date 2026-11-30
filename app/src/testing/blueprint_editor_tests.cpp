@@ -1252,7 +1252,8 @@ void checkLibrary(BlueprintPreview &preview) {
     // A free corner of the canvas, clear of the nodes already there.
     const QPointF at = QPointF(view->freeArea().topLeft()) + QPointF(24, 24);
     const auto target = view->mapToScene(at.toPoint());
-    QDragEnterEvent enter(at, Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+    // Qt 6.8 takes a QPoint here; newer Qt converts it to a QPointF.
+    QDragEnterEvent enter(at.toPoint(), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
     QCoreApplication::sendEvent(view->viewport(), &enter);
     QDropEvent drop(at, Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
     QCoreApplication::sendEvent(view->viewport(), &drop);

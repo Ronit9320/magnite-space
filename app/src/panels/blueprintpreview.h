@@ -43,6 +43,8 @@ public:
     QString start(const QJsonObject &blueprint, const QString &input, const QString &target,
                   const QString &scenario, const QString &source, QString *error);
     void decide(const QString &id, bool approved, const QJsonObject &displayed = {});
+    // Approve a replacement as an addition to the end of the file. Only a live service offers it.
+    void addInstead(const QString &id, const QJsonObject &displayed);
     void cancel(const QString &id);
 
     using Result = std::function<void(const QJsonObject &, const QString &error)>;
@@ -114,7 +116,7 @@ private:
     void refreshRuns(const QString &query, bool openChat = false);
     void rememberRun(const QJsonObject &run);
     void connectRun(const QString &id);
-    void decideLive(const QString &id, bool approved, const QJsonObject &displayed);
+    void decideLive(const QString &id, const QString &choice, const QJsonObject &displayed);
     void cancelLive(const QString &id);
     void reviseLocal(const QJsonObject &revision, QJsonObject editor, Result done);
     void tick();
@@ -142,6 +144,8 @@ private:
     QHash<QString, qint64> m_cursors;
     QHash<QString, QList<Result>> m_refreshingRuns;
     QSet<QString> m_dirtyRuns;
+    QSet<QString> m_staleRuns;  // The last load failed; polled until one succeeds.
+    QSet<QString> m_unsettledRuns;  // Finished, with an action still shown as under way.
     QSet<QString> m_actions;
     QHash<QString, QString> m_actionErrors;
 };

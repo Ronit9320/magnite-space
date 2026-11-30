@@ -275,7 +275,7 @@ local vLLM chat engine. Install the locked Pi dependencies with Node 22.19 or la
 | Check Pi and the loaded model | `GET /inference/tool-runs/capabilities` reports availability, engine, `label`, and `native_tools` |
 | Start tool chat | `POST /inference/tool-runs` with `messages` and optional absolute `working_directory` |
 | Inspect pending actions or review audit history | `GET /blueprints/runs/{run_id}/approvals` |
-| Decide once | `POST /blueprints/runs/{run_id}/approvals/{approval_id}/decision` with the displayed `fingerprint` and `decision` of `approve_once` or `deny` |
+| Decide once | `POST /blueprints/runs/{run_id}/approvals/{approval_id}/decision` with the displayed `fingerprint` and `decision` of `approve_once`, `deny`, or `append_instead` |
 
 Tool chat returns a normal run ID with `surface: "chat"`. Follow, reconnect,
 or cancel using the Blueprint run routes above. Read the completed answer at
@@ -283,10 +283,21 @@ or cancel using the Blueprint run routes above. Read the completed answer at
 serve ordinary chat.
 
 A local Blueprint can pass `{"action":"open","target":"..."}`,
-`{"action":"read","target":"..."}`, or
+`{"action":"read","target":"..."}`,
+`{"action":"write","target":"...","content":"..."}`, or
 `{"action":"command","executable":"...","arguments":["..."]}` to its
 `approval` node. The run request may specify an absolute `working_directory`
 for either surface. Its default is `tool-workspace/` under `MAGNITE_HOME`.
+Write creates or replaces one regular file in an existing folder: UTF-8, at
+most 16,000 bytes, no control characters except newline, carriage return and tab,
+and no text direction overrides. Magnite's data folder is refused apart from
+`tool-workspace/`. A pending write's `action` also has `replaces` and, when
+replacing, `existing_bytes`. With `"append":true` the content is added to the
+end of an existing file instead; the pending `action` then has `append`.
+When the file reads as UTF-8 text and a replacement would lose every line of it,
+or it is too large to compare, the `action` has `can_append`, and `append_instead` approves the same
+content as an addition. The record then shows `decision: "approve_once"` with
+`appended: true`. Any other action answers `append_instead` with `409`.
 Open accepts a regular file, folder, or HTTP(S) URL. Read accepts a file or
 folder and returns its text or listing in the receipt's `output`. Files steps
 use two more kinds: `read-files` (`target` folder, `pattern`, `limit`; the
@@ -300,6 +311,14 @@ Their receipt has `outcome`, `exit_code`, and combined `output` capped at
 16,000 bytes. Open reports dispatch to the operating system. Output stays in
 the run's step history and is never written to the approval audit.
 
+When one model reply holds several tool calls, each is proposed in turn, in
+order, with exact repeats dropped. The four-action limit counts each one.
+
+The approval list also returns `output`, and `exit_code` for a command, on
+finished `command` and `read` records. These come from backend memory, for the
+50 most recent runs that produced output. They are never written to the audit or
+sent as an event, and are absent after a restart.
+
 SSE emits `approval` events containing the proposal ID, status, and
 fingerprint. Fetch approval details to show the exact pending action. The
 approval expires after 90 seconds. Display the normalized target or each
@@ -308,6 +327,14 @@ duplicate decision returns `409`. Another run's approval ID returns `404`.
 Pending approvals close with the run on cancellation or interruption.
 The event and audit history retain identifiers, kind, timing, and outcome.
 Exact pending action details are available while the approval awaits a decision.
+
+An attempt refused before approval is listed with status `rejected` and an
+`outcome` reason: `not_found`, `folder_not_found`, `not_a_file`,
+`shell_syntax`, `protected_location`, `invalid_request`, `action_limit`,
+`unknown_tool`, or `incomplete_call`. Its `kind` is `open`, `read`, `command`,
+`write`, or `unknown`, and its `action` names what was asked, never file content.
+These records are held in memory only: they emit no event, cannot be decided,
+and are gone after a restart.
 
 ## Other route groups
 

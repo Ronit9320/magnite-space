@@ -4,15 +4,16 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 import logging
 from pathlib import Path
-from threading import Event, RLock
+import sqlite3
+from threading import Event, RLock, Timer
 from time import monotonic
 from uuid import uuid4
 
 from backend.blueprints.bindings import BindingResolver
 from backend.blueprints.children import check_children_size, child_graphs, resolve_children
-from backend.blueprints.execute import (  # noqa: F401  (compare is part of this module's interface)
+from backend.blueprints.execute import (  # noqa: F401  (compare and storage_message are part of this module's interface)
     ExecutionContext, _json, compare, failure_outputs, run_for_each, run_step, run_subgraph, run_workflow,
-    step_inputs,
+    step_inputs, storage_issue, storage_message,
     validate_outputs,
 )
 from backend.blueprints.graph import Graph, graph_for, node_test_graph, validate_ports, validate_request
@@ -33,6 +34,7 @@ from backend.tooling.approvals import ToolBroker
 
 logger = logging.getLogger(__name__)
 _MAX_ACTIVE = 8
+SAVE_RETRY_SECONDS = 2.0
 # A trigger's run has no one watching, so an approval it needs waits up to 12 hours for a person.
 UNATTENDED_APPROVAL_S = 12 * 3600
 
@@ -155,7 +157,7 @@ class BlueprintRunner:
         session = BlueprintSession()
         default = Path(app_home()).absolute() / "tool-workspace"
 
-        def refuse(_node_id, _proposal):
+        def refuse(_node_id, _proposal, **_options):
             raise ValueError("Evaluations never ask for approval")
 
         try:
@@ -316,6 +318,12 @@ class BlueprintRunner:
             (self._triggered if trigger is not None else self._executor).submit(self._work, job)
         return run
 
+    def unsaved(self, run_id: str) -> RunSummary | None:
+        """A run that has finished but whose end could not be written yet."""
+        with self._lock:
+            job = self._jobs.get(run_id)
+            return job.run if job is not None and job.run.finished_at is not None else None
+
     def has_active(self) -> bool:
         with self._lock:
             return bool(self._working) or bool(self._jobs) or bool(self._evaluations)
@@ -325,6 +333,8 @@ class BlueprintRunner:
             job = self._jobs.get(run_id)
             if job is None:
                 return self.store.summary(run_id)
+            if job.run.finished_at is not None:  # Finished, and still waiting to be saved.
+                return job.run
             job.stop.set()
             self._finish(job, "cancelled")
             return job.run
@@ -362,10 +372,27 @@ class BlueprintRunner:
         remaining = (step for step in job.steps.values() if last_step is None or step.node_id != last_step.node_id)
         elapsed = (monotonic() - job.step_started) * 1000 if job.step_started is not None else None
         changed.extend(_terminal_steps(remaining, status, at, issue, elapsed))
-        run = job.run.model_copy(update={"status": status, "finished_at": at, "error": issue})
-        self.store.transition(run, changed, run_event=True, results_json=results_json)
-        job.run = run
-        del self._jobs[run.id]
+        job.run = job.run.model_copy(update={"status": status, "finished_at": at, "error": issue})
+        self._save(job.run, changed, results_json)
+
+    def _save(self, run: RunSummary, steps: list[Step], results_json: str | None, retrying: bool = False) -> None:
+        """Record a finished run. If storage fails, keep the job and try again until it works."""
+        try:
+            self.store.transition(run, steps, run_event=True, results_json=results_json)
+        except (sqlite3.Error, OSError) as exc:
+            if not retrying:
+                logger.warning("Could not save the end of run %s; retrying: %s", run.id, exc)
+            if not self._closing:  # Otherwise the next start marks it interrupted.
+                retry = Timer(SAVE_RETRY_SECONDS, self._retry_save, (run, steps, results_json))
+                retry.daemon = True
+                retry.start()
+            return
+        self._jobs.pop(run.id, None)
+
+    def _retry_save(self, run: RunSummary, steps: list[Step], results_json: str | None) -> None:
+        with self._lock:
+            if run.id in self._jobs and not self._closing:
+                self._save(run, steps, results_json, retrying=True)
 
     def _work(self, job: _Job) -> None:
         session = BlueprintSession() if job.run.mode == "local" else None
@@ -373,6 +400,11 @@ class BlueprintRunner:
             self._working += 1
         try:
             self._run_graph(job, session)
+        except sqlite3.Error as exc:
+            logger.warning("Run %s stopped because storage failed: %s", job.run.id, exc)
+            with self._lock:
+                if self._can_continue(job):
+                    self._finish(job, "failed", storage_issue(exc))
         except Exception:
             logger.exception("Unexpected Blueprint run failure (%s)", job.run.id)
             with self._lock:
@@ -416,9 +448,10 @@ class BlueprintRunner:
             session=session, stop=job.stop, tool_engine=job.tool_engine,
             clock=job.snapshot.clock or now(),
             datasets=self.resolver.datasets,
-            approve=lambda node_id, proposal: self.broker.perform(
+            approve=lambda node_id, proposal, **options: self.broker.perform(
                 job.run.id, node_id, proposal, Path(directory), job.stop, standing=job.snapshot.standing,
-                ttl=UNATTENDED_APPROVAL_S if job.snapshot.trigger_id else None))
+                ttl=UNATTENDED_APPROVAL_S if job.snapshot.trigger_id else None, **options),
+            reject=lambda node_id, kind, action, reason: self.broker.reject(job.run.id, node_id, kind, action, reason))
         for index, node_id in enumerate(job.graph.order):
             node = job.graph.nodes[node_id]
             inputs = job.snapshot.test_inputs if job.run.test_node else step_inputs(

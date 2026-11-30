@@ -12,6 +12,16 @@
 #include <QUrl>
 
 namespace {
+// A replacement the user approved as an addition is shown as what it became.
+void showAsAppend(QJsonObject &decision) {
+    decision["type"] = "Add to file";
+    if (decision.contains("content")) {
+        decision["append"] = true;
+        decision.remove("replaces");
+    }
+    for (const auto *field : {"removedLines", "totalLines", "removed", "canAppend"}) decision.remove(field);
+}
+
 using Result = BlueprintPreview::Result;
 
 QJsonObject findById(const QJsonArray &entries, const QString &id) {
@@ -476,17 +486,30 @@ QJsonObject editorGraph(const QJsonObject &revision, const QJsonObject &layout =
         {"description", layout["description"].toString()}, {"nodes", nodes}, {"edges", edges}, {"dirty", false}};
 }
 
-QString approvalType(const QString &kind) {
+QString approvalType(const QString &kind, const QJsonObject &action) {
     if (kind == "command") return "Run command";
     if (kind == "train") return "Start training";
     if (kind == "read") return "Read file or folder";
     if (kind == "read-files") return "Read files";
-    if (kind == "write") return "Write a file";
-    return "Open target";
+    if (kind == "open") return "Open target";
+    if (kind != "write") return "Tool request";
+    // A settled or refused write no longer says whether it created or replaced the file.
+    if (!action.contains("bytes")) return "Write file";
+    if (action["append"].toBool()) return "Add to file";
+    return action["replaces"].isObject() ? "Replace file" : "Create file";
 }
 
 qint64 timestamp(const QJsonValue &date) {
     return QDateTime::fromString(date.toString(), Qt::ISODateWithMs).toMSecsSinceEpoch();
+}
+
+// A finished run can be reported before its actions are settled, while storage is failing.
+bool unsettled(const QJsonObject &record) {
+    for (const auto &value : record["decisions"].toArray()) {
+        const auto status = value.toObject()["status"].toString();
+        if (status == "executing" || status == "approved" || status == "unavailable") return true;
+    }
+    return false;
 }
 
 bool active(const QJsonObject &record) {
@@ -568,13 +591,13 @@ QJsonObject displayRun(const QJsonObject &raw, const QJsonArray &approvals) {
         const bool pending = item["status"] == "pending" && !action.isEmpty() && active(record);
         const auto status = item["status"].toString();
         QJsonObject decision{{"id", item["id"]}, {"fingerprint", item["fingerprint"]}, {"stepId", item["node_id"]},
-            {"type", approvalType(item["kind"].toString())},
+            {"type", approvalType(item["kind"].toString(), action)},
             {"status", pending ? QString("waiting") : status == "pending" ? QString("unavailable") : status},
             {"expires", timestamp(item["expires_at"])}, {"outcome", item["outcome"]}};
         if (action.contains("executable")) {
             decision["executable"] = action["executable"];
             decision["args"] = action["arguments"];
-            decision["cwd"] = action["working_directory"];
+            if (action.contains("working_directory")) decision["cwd"] = action["working_directory"];
             if (action.contains("timeout_s")) decision["timeout"] = action["timeout_s"];
         } else if (item["kind"] == "train") {
             for (const auto *field : {"dataset", "rows", "base_model", "epochs", "rank", "learning_rate", "name"})
@@ -584,6 +607,26 @@ QJsonObject displayRun(const QJsonObject &raw, const QJsonArray &approvals) {
             for (const auto *field : {"pattern", "files", "sample", "bytes", "overwrite", "preview", "replaces",
                                       "renamed_from"})
                 if (action.contains(field)) decision[field] = action[field];
+        }
+        if (action.contains("content")) {
+            decision["content"] = action["content"];
+            if (action.contains("existing_bytes")) decision["existingBytes"] = action["existing_bytes"];
+            if (action.contains("append")) decision["append"] = action["append"];
+            if (action.contains("can_append")) decision["canAppend"] = action["can_append"];
+            if (action.contains("newline_first")) decision["newlineFirst"] = action["newline_first"];
+            if (action.contains("removed_lines")) {
+                decision["removedLines"] = action["removed_lines"];
+                decision["totalLines"] = action["total_lines"];
+                decision["removed"] = action["removed"];
+            }
+        }
+        if (item.contains("output")) {
+            decision["output"] = item["output"];
+            if (item.contains("exit_code")) decision["exitCode"] = item["exit_code"];
+        }
+        if (item["appended"].toBool()) {
+            decision["appended"] = true;
+            showAsAppend(decision);
         }
         if (pending) paused.insert(item["node_id"].toString());
         decisions.append(decision);
@@ -886,6 +929,8 @@ void BlueprintPreview::loadRun(const QString &id, Result done) {
     const auto epoch = m_session;
     const auto finish = [this, id, epoch](QJsonObject record, const QString &error) {
         if (epoch != m_session) return;
+        if (error.isEmpty()) m_staleRuns.remove(id);
+        else m_staleRuns.insert(id);
         if (record.isEmpty() && !error.isEmpty()) record = run(id);
         if (!record.isEmpty()) {
             // The broker redacts settled actions. Keep details already reviewed in this desktop session.
@@ -897,8 +942,13 @@ void BlueprintPreview::loadRun(const QString &id, Result done) {
                 const auto old = findById(previous, decision["id"].toString());
                 for (const auto *field : {"executable", "args", "cwd", "timeout", "target", "pattern", "files", "sample",
                                           "bytes", "overwrite", "preview", "replaces", "renamed_from", "dataset",
-                                          "rows", "base_model", "epochs", "rank", "learning_rate", "name"})
+                                          "rows", "base_model", "epochs", "rank", "learning_rate", "name", "content",
+                                          "existingBytes", "append", "newlineFirst", "removedLines", "totalLines",
+                                          "removed"})
                     if (old.contains(field)) decision[field] = old[field];
+                // A settled write no longer says whether it created or replaced the file.
+                if (old.contains("bytes")) decision["type"] = old["type"];
+                if (decision["appended"].toBool()) showAsAppend(decision);
                 decisions.replace(index, decision);
             }
             if (!decisions.isEmpty()) record["decisions"] = decisions;
@@ -907,6 +957,8 @@ void BlueprintPreview::loadRun(const QString &id, Result done) {
             else record["actionError"] = message;
         }
         if (!record.isEmpty()) rememberRun(record);
+        if (!active(record) && unsettled(record)) m_unsettledRuns.insert(id);
+        else m_unsettledRuns.remove(id);
         const auto waiters = m_refreshingRuns.take(id);
         for (const auto &waiter : waiters) waiter(record, error);
         if (m_dirtyRuns.remove(id)) loadRun(id);
@@ -954,14 +1006,14 @@ void BlueprintPreview::connectRun(const QString &id) {
         });
 }
 
-void BlueprintPreview::decideLive(const QString &id, bool approved, const QJsonObject &displayed) {
+void BlueprintPreview::decideLive(const QString &id, const QString &choice, const QJsonObject &displayed) {
     const auto approval = displayed["id"].toString();
     const auto fingerprint = displayed["fingerprint"].toString();
     if (!connected() || approval.isEmpty() || fingerprint.isEmpty() || displayed["status"] != "waiting" || m_actions.contains(id))
         return;
     m_actions.insert(id);
     request("POST", runPath(id) + "/approvals/" + segment(approval) + "/decision",
-        {{"decision", approved ? "approve_once" : "deny"}, {"fingerprint", fingerprint}},
+        {{"decision", choice}, {"fingerprint", fingerprint}},
         [this, id](int status, const QJsonDocument &doc) {
             m_actions.remove(id);
             m_actionErrors.remove(id);

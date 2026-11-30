@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 import json
+import sqlite3
 from threading import Event
 from time import monotonic
 from typing import Callable
@@ -40,9 +41,12 @@ class ExecutionContext:
     children: dict[str, ChildSnapshot]
     session: object | None
     stop: Event
-    approve: Callable[[str, dict], dict]
+    # (node id, proposal, **broker options) → receipt; see ToolBroker.perform.
+    approve: Callable[..., dict]
     progress: Callable[[int, int], None] = lambda done, total: None
     tool_engine: object | None = None
+    # (node id, kind, action, reason): records an agent's attempt refused before it reached the broker.
+    reject: Callable[[str, str, dict, str], None] | None = None
     # The Training dataset store, for Save to dataset steps.
     datasets: object | None = None
     clock: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
@@ -54,6 +58,20 @@ class ExecutionContext:
         if self.trace[0] > MAX_TRACE_BYTES:
             raise Problems([Issue(code="trace_limit", node_id=node_id, path=path,
                                   message="Run inputs and outputs exceed the 32 MiB trace limit")])
+
+
+def storage_message(error: Exception) -> str:
+    return (f"Magnite could not save to its data folder ({error}). "
+            "If the disk is full, free some space and try again.")
+
+
+def storage_issue(error: Exception, node_id: str | None = None) -> Issue:
+    return Issue(code="storage_unavailable", node_id=node_id, message=storage_message(error))
+
+
+def _invalid_input(exc: Exception) -> bool:
+    """Whether a proposal failed validation, directly or as the cause of a refused action."""
+    return isinstance(exc, ValidationError) or isinstance(exc.__cause__, ValidationError)
 
 
 def _json(value) -> str:
@@ -198,13 +216,24 @@ def _execute(node, inputs, ctx: ExecutionContext, feedback=()):
 
 
 def _run_tool(node: ToolNode, value, ctx: ExecutionContext) -> dict:
+    bridge = []  # An agent node's check for whether its Pi process is still there.
+
     def approve(proposal):
-        return ctx.approve(node.id, proposal)
+        # An approval or agent step lists refused proposals, as Tool mode shows them.
+        options = {"alive": bridge[0]} if bridge else {}
+        return ctx.approve(node.id, proposal, record_refusal=node.operation != "open", **options)
 
     if node.operation == "agent":
+        reject = None
+        if ctx.reject is not None:
+            def reject(kind, action, reason):
+                ctx.reject(node.id, kind, action, reason)
         try:
             return {"receipt": {"text": pi_bridge.run(value, ctx.tool_engine, approve, ctx.stop,
-                                                      working_directory=ctx.request.working_directory)}}
+                                                      working_directory=ctx.request.working_directory,
+                                                      watch=bridge.append, reject=reject)}}
+        except sqlite3.Error as exc:
+            raise Problems([storage_issue(exc, node.id)]) from exc
         except (ValueError, OSError, RuntimeError) as exc:
             raise Problems([Issue(code="pi_failed", node_id=node.id, message=str(exc))]) from exc
     if node.operation == "run-command":
@@ -217,9 +246,11 @@ def _run_tool(node: ToolNode, value, ctx: ExecutionContext) -> dict:
                               message="Use a Train adapter step to train an adapter")])
     try:
         result = approve(value)
+    except sqlite3.Error as exc:
+        raise Problems([storage_issue(exc, node.id)]) from exc
     except (ValueError, OSError, RuntimeError) as exc:
         message = "Invalid tool action or unavailable target"
-        if node.operation == "open" and isinstance(exc, ValidationError):
+        if node.operation == "open" and _invalid_input(exc):
             message = "Enter one line of text, at most 4,096 characters: a file or an http(s) address"
         elif node.operation == "open" and isinstance(exc, ValueError) and str(exc):
             message = str(exc)
@@ -246,8 +277,9 @@ def _run_command(node: ToolNode, inputs: dict, ctx: ExecutionContext) -> dict:
     try:
         result = ctx.approve(node.id, proposal)
     except (ValueError, OSError, RuntimeError) as exc:
-        if isinstance(exc, ValidationError):
-            where = exc.errors()[0]["loc"] if exc.errors() else ()
+        if _invalid_input(exc):
+            invalid = exc if isinstance(exc, ValidationError) else exc.__cause__
+            where = invalid.errors()[0]["loc"] if invalid.errors() else ()
             message = ("Start the command with the program to run" if "executable" in where
                        else "Each command argument can be at most 4,096 characters of valid text")
         elif isinstance(exc, ValueError) and str(exc):
@@ -295,7 +327,7 @@ def _run_training(node: TrainingNode, inputs: dict, ctx: ExecutionContext) -> di
     try:
         result = ctx.approve(node.id, proposal)
     except (ValueError, OSError, RuntimeError) as exc:
-        message = str(exc) if isinstance(exc, ValueError) and not isinstance(exc, ValidationError) and str(exc) \
+        message = str(exc) if isinstance(exc, ValueError) and not _invalid_input(exc) and str(exc) \
             else "The training request is invalid"
         raise Problems([Issue(code="invalid_training", node_id=node.id, path="inputs.dataset_id",
                               message=message)]) from exc

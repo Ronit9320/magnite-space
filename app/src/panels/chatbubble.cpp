@@ -95,10 +95,14 @@ ChatBubble::ChatBubble(Role role, const QString &text, QWidget *parent)
     m_content->setAccessibleName(role == User ? "Your message" : "Model response");
     m_content->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(m_content,&QWidget::customContextMenuRequested,this,[this](const QPoint &position) {
-        QMenu menu(this);
-        auto *copy = menu.addAction("Copy message");
-        if (menu.exec(m_content->mapToGlobal(position)) == copy)
-            QApplication::clipboard()->setText(m_parsed.answer.isEmpty() ? m_text : m_parsed.answer);
+        // A transcript can be rebuilt while this menu is open, deleting the bubble. So the menu
+        // runs no nested event loop, belongs to the window and carries its own copy of the text.
+        auto *menu = new QMenu(window());
+        menu->setAttribute(Qt::WA_DeleteOnClose);
+        const QString message = m_parsed.answer.isEmpty() ? m_text : m_parsed.answer;
+        connect(menu->addAction("Copy message"), &QAction::triggered, menu,
+                [message] { QApplication::clipboard()->setText(message); });
+        menu->popup(m_content->mapToGlobal(position));
     });
     m_content->setMargin(0);
 

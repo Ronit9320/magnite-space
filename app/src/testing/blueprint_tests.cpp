@@ -26,6 +26,7 @@
 #include <QGraphicsScene>
 #include <QGraphicsView>
 #include <QEventLoop>
+#include <QFile>
 #include <QLabel>
 #include <QLineEdit>
 #include <QInputDialog>
@@ -417,6 +418,13 @@ int runBlueprintChecks(const QString &captures) {
     const bool original = Theme::isDark();
     Theme::setDark(true);
     BlueprintPreview preview(nullptr, false);
+    {
+        // A reply without a "detail" field, as from a lost connection, once crashed the app here.
+        QString reason;
+        preview.runToolTask(QJsonArray{}, [&reason](const QJsonObject &, const QString &error) { reason = error; });
+        check(reason == "The local service is disconnected. Refresh status before retrying.",
+              "a task sent while disconnected reports why");
+    }
     BlueprintPanel panel(&preview);
     panel.resize(1120, 720);
     panel.show();
@@ -1035,9 +1043,16 @@ int runLiveBlueprintChecks(const QString &captures) {
     check(session.run(runId)["decisions"].toArray().first().toObject()["status"] == "denied",
           "the persisted approval audit records the denial");
 
+    const auto outputShows = [&](const QString &expected) {
+        for (const auto *box : panel.findChildren<QPlainTextEdit *>("blueprintCode"))
+            if (box->isVisible() && box->isReadOnly() && box->accessibleName() == "Action output"
+                && box->toPlainText().contains(expected)) return true;
+        return false;
+    };
+
     const auto python = QStandardPaths::findExecutable("python3");
     if (!python.isEmpty()) {
-        // The only command the check can approve prints Python's version.
+        // The commands the check approves only print Python's version or exit with a code.
         if (auto *target = visibleNamed<QComboBox>(panel, "Run target")) target->setCurrentIndex(0);
         if (auto *message = visibleNamed<QPlainTextEdit>(panel, "Run input"))
             message->setPlainText(BlueprintPreview::jsonText(QJsonObject{{"request",
@@ -1051,7 +1066,100 @@ int runLiveBlueprintChecks(const QString &captures) {
             check(waitForState(session, approvedId, "passed") &&
                 session.run(approvedId)["decisions"].toArray().first().toObject()["status"] == "completed",
                 "Approve once completes the exact command through the broker");
+            // No "Show action details" click: the result is there to be checked.
+            check(until([&] { return outputShows("Python 3") && visibleText(panel, "--version"); }),
+                  "a finished command shows what ran and what it printed");
+            for (auto *box : panel.findChildren<QPlainTextEdit *>("blueprintCode")) {
+                if (!box->isVisible() || box->accessibleName() != "Action output") continue;
+                for (auto *parent = box->parentWidget(); parent; parent = parent->parentWidget())
+                    if (auto *area = qobject_cast<QScrollArea *>(parent)) { area->ensureWidgetVisible(box); break; }
+            }
+            pump();
+            capture(panel, "live-command-output-dark");
         }
+
+        // Before the canvas check below switches the view away from the run form.
+        {
+            // File writes and refusals through the same approval node. Nothing leaves the scratch folder.
+            QTemporaryDir scratch;
+            const auto submit = [&](const QJsonObject &request) {
+                if (auto *target = visibleNamed<QComboBox>(panel, "Run target")) target->setCurrentIndex(0);
+                if (auto *message = visibleNamed<QPlainTextEdit>(panel, "Run input"))
+                    message->setPlainText(BlueprintPreview::jsonText(QJsonObject{{"request", request}}));
+                if (auto *start = visibleButton(panel, "Start run")) start->click();
+            };
+            const auto contents = [](const QString &path) {
+                QFile file(path);
+                return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray("<missing>");
+            };
+            const auto showsContent = [&](const QString &expected) {
+                for (const auto *box : panel.findChildren<QPlainTextEdit *>("blueprintCode"))
+                    if (box->isVisible() && box->isReadOnly() && box->toPlainText() == expected) return true;
+                return false;
+            };
+            const auto newestRun = [&] { return session.runs(graphId).first().toObject()["id"].toString(); };
+            const auto file = scratch.filePath("approved.txt");
+
+            submit({{"action", "write"}, {"target", file}, {"content", "from magnite space"}});
+            const bool creating = until([&] { return visibleButton(panel, "Approve once") && visibleText(panel, "Create file"); });
+            check(creating && showsContent("from magnite space") && !QFile::exists(file),
+                  "a write shows its content and waits for approval");
+            if (creating) {
+                const auto id = newestRun();
+                capture(panel, "live-write-approval-dark");
+                visibleButton(panel, "Approve once")->click();
+                check(waitForState(session, id, "passed") && contents(file) == "from magnite space",
+                      "an approved write creates the file with exactly that content");
+            }
+
+            submit({{"action", "write"}, {"target", file}, {"content", "second"}, {"overwrite", true}});
+            const bool replacing = until([&] { return visibleButton(panel, "Deny") && visibleText(panel, "Replace file"); });
+            check(replacing && visibleText(panel, "This replaces the current contents"),
+                  "replacing a file is declared before approval");
+            if (replacing) {
+                const auto id = newestRun();
+                Theme::setDark(false);
+                pump();
+                capture(panel, "live-replace-approval-light");
+                // The theme switch can leave the card hidden for a few milliseconds.
+                if (check(until([&] { return visibleButton(panel, "Deny"); }), "the card is still there after a theme switch"))
+                    visibleButton(panel, "Deny")->click();
+                check(waitForState(session, id, "failed") && contents(file) == "from magnite space",
+                      "a denied replacement leaves the file unchanged");
+                Theme::setDark(true);
+                pump();
+            }
+
+            if (!python.isEmpty()) {
+                submit({{"action", "command"}, {"executable", python},
+                        {"arguments", QJsonArray{"-c", "raise SystemExit(3)"}}});
+                const bool offered = until([&] { return visibleButton(panel, "Approve once") && visibleText(panel, "SystemExit"); });
+                check(offered, "a command that will fail waits for approval");
+                if (offered) {
+                    visibleButton(panel, "Approve once")->click();
+                    check(until([&] { return outputShows("(no output)") && visibleText(panel, "Output · exit code 3"); }),
+                          "a failed command that printed nothing says so with its exit code");
+                    for (auto *box : panel.findChildren<QPlainTextEdit *>("blueprintCode")) {
+                        if (!box->isVisible() || box->accessibleName() != "Action output") continue;
+                        for (auto *parent = box->parentWidget(); parent; parent = parent->parentWidget())
+                            if (auto *area = qobject_cast<QScrollArea *>(parent)) { area->ensureWidgetVisible(box); break; }
+                    }
+                    pump(600);
+                    capture(panel, "live-command-failed-dark");
+                }
+            }
+
+            submit({{"action", "read"}, {"target", scratch.filePath("missing.txt")}});
+            check(until([&] { return visibleText(panel, "Not run") && visibleText(panel, "The file does not exist."); }),
+                  "a refused action is shown with its reason");
+            pump(600);
+            capture(panel, "live-not-run-dark");
+        }
+
+        // The canvas check runs the request the run form holds, so put the command back.
+        if (auto *message = visibleNamed<QPlainTextEdit>(panel, "Run input"))
+            message->setPlainText(BlueprintPreview::jsonText(QJsonObject{{"request",
+                QJsonObject{{"action", "command"}, {"executable", python}, {"arguments", QJsonArray{"--version"}}}}}));
 
         // The same request started with Run on the canvas is approved on the canvas.
         if (auto *build = visibleButton(panel, "Build")) build->click();
@@ -1143,7 +1251,7 @@ int runLiveBlueprintChecks(const QString &captures) {
                 return found;
             };
             const bool approved = until([&] { return !filesRun.isEmpty(); }) && approveNext("Read files")
-                                  && approveNext("Write a file");
+                                  && approveNext("Create file");
             QFile report(workspace.filePath("report.json"));
             const bool written = approved && until([&] {
                                      reload();
@@ -1295,7 +1403,7 @@ int runLiveBlueprintChecks(const QString &captures) {
                 if (found) session.decide(w5Run, true, waiting);
                 return found;
             };
-            const bool w5Approved = until([&] { return !w5Run.isEmpty(); }) && approve("Read files") && approve("Write a file");
+            const bool w5Approved = until([&] { return !w5Run.isEmpty(); }) && approve("Read files") && approve("Create file");
             QFile labels(workspace.filePath("labels.md"));
             const bool w5Done = w5Approved && settled(w5Run) && session.run(w5Run)["status"] == "passed"
                                 && labels.open(QIODevice::ReadOnly);
@@ -1733,7 +1841,7 @@ int runLiveBlueprintChecks(const QString &captures) {
                     return found;
                 };
                 const bool tableDone = until([&] { return !tableRun.isEmpty(); }) && approveTable("Read files")
-                                       && approveTable("Write a file") && settled(tableRun);
+                                       && approveTable("Create file") && settled(tableRun);
                 QFile csv(workspace.filePath("papers.csv"));
                 const auto csvText = tableDone && csv.open(QIODevice::ReadOnly) ? QString::fromUtf8(csv.readAll()) : QString();
                 const auto list = session.run(tableRun)["result"].toObject()["list"].toString();
@@ -1794,6 +1902,8 @@ int runLiveBlueprintChecks(const QString &captures) {
                 const auto last = runs.last().toObject();
                 return last["toolChat"].toBool() && last["status"] == "passed" && last["result"].isString();
             }, 30000), "native Tool mode sends an ad hoc task through Pi and displays its answer");
+            check(until([&] { return visibleText(chat, "No actions ran"); }),
+                  "an answer without a completed action says so");
             capture(chat, "live-conversation-tool-reply");
             if (auto *message = visibleNamed<QPlainTextEdit>(chat, "Task message"))
                 message->setPlainText("Say ready again.");

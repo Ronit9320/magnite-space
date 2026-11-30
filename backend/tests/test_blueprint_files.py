@@ -53,18 +53,21 @@ class FileActionTests(_BrokerRuns):
         self.assertNotIn("audit-marker", json.dumps(self.client.get(path + "/approvals").json()))
 
     def test_write_creates_the_file_after_approval(self):
-        path = self.start("blueprints", {"action": "write", "target": "out/report.md", "content": "# Report"})
+        # Magnite's own data folder is never written, apart from its tool workspace.
+        target = "tool-workspace/out/report.md"
+        path = self.start("blueprints", {"action": "write", "target": target, "content": "# Report"})
         self.assertEqual(self.terminal(path)["status"], "failed")  # The parent folder must exist.
-        (self.home / "out").mkdir()
-        path = self.start("blueprints", {"action": "write", "target": "out/report.md", "content": "# Report"})
+        out = self.home / "tool-workspace" / "out"
+        out.mkdir(parents=True)
+        path = self.start("blueprints", {"action": "write", "target": target, "content": "# Report"})
         pending = self.pending(path)
         self.assertEqual((pending["kind"], pending["action"]["bytes"], pending["action"]["preview"]),
                          ("write", 8, "# Report"))
         self.assertEqual(self.decide(path, pending).status_code, 200)
         receipt = self.terminal(path)["results"]["result"]
         self.assertEqual(receipt["status"], "completed")
-        self.assertEqual((self.home / "out/report.md").read_text(), "# Report")
-        self.assertEqual([p.name for p in (self.home / "out").iterdir()], ["report.md"])  # No temp file left.
+        self.assertEqual((out / "report.md").read_text(), "# Report")
+        self.assertEqual([p.name for p in out.iterdir()], ["report.md"])  # No temp file left.
 
 
 class FileActionPrepareTests(unittest.TestCase):
@@ -228,18 +231,20 @@ def files_graph(fmt="json", pattern="*.md"):
 
 
 class FilesNodeTests(_BrokerRuns):
-    def run_graph(self, graph, inputs, mode="local"):
+    def run_graph(self, graph, inputs, mode="local", working_directory=None):
         saved = self.client.post("/blueprints", json=graph)
         self.assertEqual(saved.status_code, 201, saved.text)
         return self.client.post(f"/blueprints/{saved.json()['id']}/runs", json={
-            "mode": mode, "working_directory": str(self.home), "inputs": inputs})
+            "mode": mode, "working_directory": str(working_directory or self.home), "inputs": inputs})
 
     def test_read_then_write_pipeline(self):
-        inbox = self.home / "inbox"
+        work = self.home / "tool-workspace"  # Magnite's own data folder is never written, apart from this.
+        work.mkdir(exist_ok=True)
+        inbox = work / "inbox"
         inbox.mkdir()
         (inbox / "one.md").write_text("first")
         (inbox / "two.md").write_text("second")
-        response = self.run_graph(files_graph(), {"folder": "inbox"})
+        response = self.run_graph(files_graph(), {"folder": "inbox"}, working_directory=work)
         self.assertEqual(response.status_code, 202, response.text)
         path = f"/blueprints/runs/{response.json()['id']}"
         read = self.pending(path)
@@ -250,7 +255,7 @@ class FilesNodeTests(_BrokerRuns):
         self.assertEqual(self.decide(path, write).status_code, 200)
         run = self.terminal(path)
         self.assertEqual(run["status"], "passed", run.get("error"))
-        rows = json.loads((self.home / "report.json").read_text())
+        rows = json.loads((work / "report.json").read_text())
         self.assertEqual([row["name"] for row in rows], ["one.md", "two.md"])
         self.assertEqual(run["results"]["result"]["status"], "completed")
 

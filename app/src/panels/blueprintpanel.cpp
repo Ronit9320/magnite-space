@@ -44,6 +44,7 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMenu>
+#include <QLocale>
 #include <QPlainTextEdit>
 #include <QPointer>
 #include <QProgressBar>
@@ -172,7 +173,7 @@ QDialogButtonBox *dialogButtons(QDialog *dialog, QVBoxLayout *body, const QStrin
 QColor statusTone(const QString &status) {
     if (status == "passed" || status == "approved") return QColor(Theme::statusSuccess());
     if (status == "failed" || status == "denied") return QColor(Theme::statusError());
-    if (status == "waiting" || status == "expired") return QColor(Theme::statusWarning());
+    if (status == "waiting" || status == "expired" || status == "rejected") return QColor(Theme::statusWarning());
     if (status == "running") return QColor(Theme::comparisonSeries());
     return QColor(Theme::textMuted());
 }
@@ -190,7 +191,7 @@ QLabel *statusLabel(const QString &status) {
     QString tone = "idle";
     if (status == "passed" || status == "approved") tone = "ok";
     else if (status == "failed" || status == "denied") tone = "err";
-    else if (status == "waiting" || status == "expired") tone = "warn";
+    else if (status == "waiting" || status == "expired" || status == "rejected") tone = "warn";
     else if (status == "running" || status == "queued") tone = "run";
     auto *pill = label(BlueprintPreview::statusLabel(status), "blueprintStatusPill");
     pill->setProperty("tone", tone);
@@ -208,6 +209,19 @@ QJsonArray decisionsFor(const QJsonObject &run) {
     return run["decision"].isObject() ? QJsonArray{run["decision"]} : QJsonArray{};
 }
 
+// Plain text that scrolls both ways, so nothing in it can be hidden or read as markup.
+QPlainTextEdit *codeBox(QWidget *parent, const QString &name, const QString &text) {
+    auto *box = new QPlainTextEdit(parent);
+    box->setObjectName("blueprintCode");
+    box->setAccessibleName(name);
+    box->setReadOnly(true);
+    box->setLineWrapMode(QPlainTextEdit::NoWrap);
+    box->setPlainText(text);
+    const auto lines = qMin(text.count('\n') + 1, qsizetype(10));
+    box->setFixedHeight(qBound(56, int(lines) * box->fontMetrics().lineSpacing() + 32, 200));
+    return box;
+}
+
 QWidget *approvalView(BlueprintPreview *preview, const QJsonObject &run, const QJsonObject &decision) {
     auto *pane = new QFrame;
     pane->setObjectName("runToolCall");
@@ -219,9 +233,12 @@ QWidget *approvalView(BlueprintPreview *preview, const QJsonObject &run, const Q
     auto *header = new QHBoxLayout;
     auto *icon = label({});
     const auto kind = decision["type"].toString();
+    const bool writeKind = kind == "Create file" || kind == "Replace file" || kind == "Add to file"
+        || kind == "Write file";
     icon->setPixmap(Theme::coloredIcon(kind == "Read file or folder" ? "file-text"
-        : kind == "Write a file" ? "file-down"
-        : decision.contains("target") || kind == "Open target" || kind == "Read files" ? "folder" : "play",
+        : writeKind ? "file-down"
+        : kind != "Run command" && (decision.contains("target") || kind == "Open target" || kind == "Read files")
+            ? "folder" : "play",
         statusTone(status), 16).pixmap(16, 16));
     header->addWidget(icon);
     header->addWidget(label(decision["type"].toString(), "headingLabel"));
@@ -239,6 +256,9 @@ QWidget *approvalView(BlueprintPreview *preview, const QJsonObject &run, const Q
         line->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
         fieldLayout->addWidget(line);
     };
+    // Short writes show their whole text (and what a replacement removes); long ones a preview.
+    const bool writes = decision.contains("content");
+    const bool previewed = !writes && decision.contains("bytes");
     if (kind == "Start training") {
         detail("Dataset", QString("%1 · %2 rows").arg(decision["dataset"].toString()).arg(decision["rows"].toInt()));
         detail("Base checkpoint", decision["base_model"]);
@@ -248,7 +268,7 @@ QWidget *approvalView(BlueprintPreview *preview, const QJsonObject &run, const Q
     } else if (decision.contains("executable")) {
         detail("Executable", decision["executable"]);
         detail("Arguments", decision["args"]);
-        detail("Working directory", decision["cwd"]);
+        if (decision.contains("cwd")) detail("Working directory", decision["cwd"]);
         if (decision.contains("timeout")) detail("Time limit", QString("%1 s").arg(decision["timeout"].toInt()));
     } else if (kind == "Read files") {
         detail("Folder", decision["target"]);
@@ -258,12 +278,14 @@ QWidget *approvalView(BlueprintPreview *preview, const QJsonObject &run, const Q
         const int count = decision["files"].toInt();
         const auto more = count > sample.size() ? QString(", and %1 more").arg(count - sample.size()) : QString();
         detail("Files", QString("%1 · %2%3").arg(count).arg(sample.join(", "), more));
-    } else if (kind == "Write a file") {
-        detail("Path", decision["target"]);
+    } else if (decision.contains("target")) {
+        detail(writes || previewed || writeKind ? "Path" : "Target", decision["target"]);
+    }
+    if (decision["renamed_from"].isString())
+        detail("Saves as", QString("%1, because %2 exists")
+            .arg(QFileInfo(decision["target"].toString()).fileName(), decision["renamed_from"].toString()));
+    if (previewed) {
         detail("Size", QString("%1 bytes").arg(decision["bytes"].toInteger()));
-        if (decision["renamed_from"].isString())
-            detail("Saves as", QString("%1, because %2 exists")
-                .arg(QFileInfo(decision["target"].toString()).fileName(), decision["renamed_from"].toString()));
         if (decision["replaces"].isObject()) {
             // Replacing is the one write that loses data, so it says so in the approval itself.
             const auto old = decision["replaces"].toObject();
@@ -287,10 +309,49 @@ QWidget *approvalView(BlueprintPreview *preview, const QJsonObject &run, const Q
             fieldLayout->addWidget(toggle, 0, Qt::AlignLeft);
             fieldLayout->addWidget(preview);
         }
-    } else if (decision.contains("target")) {
-        detail("Target", decision["target"]);
     }
-    if (fieldLayout->count() && status != "waiting") {
+    if (writes) {
+        const auto size = QLocale().formattedDataSize(decision["existingBytes"].toInteger());
+        const bool append = decision["append"].toBool();
+        if (append) {
+            QString note = QString("This adds to the end of the file (%1 now). Nothing in it is removed.").arg(size);
+            if (decision["newlineFirst"].toBool()) note += " A line break is added first.";
+            fieldLayout->addWidget(wrapped(note));
+        } else if (decision["replaces"].isObject()) {
+            QString note = QString("This replaces the current contents (%1).").arg(size);
+            if (decision["content"].toString().isEmpty()) note += " This erases everything in the file.";
+            else if (decision.contains("removedLines")) {
+                const int removed = decision["removedLines"].toInt();
+                note += removed ? QString(" %1 of the file's %2 lines will be removed.")
+                                      .arg(removed).arg(decision["totalLines"].toInt())
+                                : QString(" Every existing line is kept.");
+            } else {  // Too large, binary or unreadable.
+                note += " Magnite did not compare the old and new contents.";
+            }
+            fieldLayout->addWidget(wrapped(note, "blueprintWarning"));
+            if (status == "waiting" && decision["canAppend"].toBool())
+                fieldLayout->addWidget(wrapped("To keep what is there, choose Add to end instead. It keeps the "
+                                               "file and adds the new contents on a new line at the end."));
+            const auto lost = decision["removed"].toString();
+            if (!lost.isEmpty()) {
+                fieldLayout->addWidget(label("Lines that will be removed", "cardMeta"));
+                fieldLayout->addWidget(codeBox(fields, "Lines that will be removed", lost));
+                fieldLayout->addWidget(label("New contents", "cardMeta"));
+            }
+        }
+        fieldLayout->addWidget(codeBox(fields, append ? "Added text" : "File content", decision["content"].toString()));
+    }
+    // What a command or read produced is what the user checks the answer against, so it is never folded away.
+    const bool produced = decision.contains("output");
+    if (produced) {
+        const int code = decision["exitCode"].toInt();
+        fieldLayout->addWidget(label(code ? QString("Output · exit code %1").arg(code) : QString("Output"),
+                                     "headingLabel"));
+        const auto printed = decision["output"].toString();
+        fieldLayout->addWidget(codeBox(fields, "Action output",
+                                       printed.trimmed().isEmpty() ? QString("(no output)") : printed));
+    }
+    if (fieldLayout->count() && !produced && status != "waiting" && status != "rejected") {
         auto *toggle = action("Show action details", false, true);
         toggle->setCheckable(true);
         body->addWidget(toggle, 0, Qt::AlignLeft);
@@ -317,18 +378,35 @@ QWidget *approvalView(BlueprintPreview *preview, const QJsonObject &run, const Q
         auto *deny = action("Deny");
         auto *approve = action("Approve once", true);
         const auto id = run["id"].toString();
-        for (auto *button : {deny, approve}) {
+        auto *instead = decision["canAppend"].toBool() ? action("Add to end instead") : nullptr;
+        for (auto *button : {deny, instead, approve}) {
+            if (!button) continue;
             button->setProperty("approvalFocus", id + decision["id"].toString() + button->text());
             button->setEnabled(!preview->live() || preview->connected());
-            QObject::connect(button, &Button::clicked, preview, [preview, id, decision, button, approve] {
-                preview->decide(id, button == approve, decision);
+            QObject::connect(button, &Button::clicked, preview, [preview, id, decision, button, approve, instead] {
+                if (button == instead) preview->addInstead(id, decision);
+                else preview->decide(id, button == approve, decision);
             });
         }
         actions->addWidget(expires);
         actions->addStretch();
         actions->addWidget(deny);
+        if (instead) actions->addWidget(instead);
         actions->addWidget(approve);
         body->addLayout(actions);
+    } else if (status == "rejected") {
+        static const QHash<QString, QString> reasons{
+            {"not_found", "The file does not exist."},
+            {"folder_not_found", "The folder does not exist."},
+            {"not_a_file", "That is not a regular file."},
+            {"shell_syntax", "Shell syntax such as | and > is not supported."},
+            {"protected_location", "Magnite's own data folder cannot be written to."},
+            {"invalid_request", "The request was not valid."},
+            {"action_limit", "The action limit for this task was reached."},
+            {"unknown_tool", "Magnite does not have that tool."},
+            {"incomplete_call", "The model's tool call was incomplete."}
+        };
+        body->addWidget(wrapped(reasons.value(outcome, reasons.value("invalid_request")), "blueprintWarning"));
     } else if (preview->live()) {
         static const QHash<QString, QString> outcomes{
             {"dispatched", "Passed to the desktop handler."},
@@ -336,6 +414,8 @@ QWidget *approvalView(BlueprintPreview *preview, const QJsonObject &run, const Q
             {"dispatch_failed", "The action could not be started."},
             {"nonzero_exit", "The process exited with an error."},
             {"timed_out", "The command timed out."},
+            {"bridge_stopped", "The tool process stopped, so this did not run."},
+            {"result_not_saved", "It may have run. Magnite could not record the result."},
             {"backend_interrupted", "The local service was interrupted."}
         };
         if (outcomes.contains(outcome)) body->addWidget(wrapped(outcomes.value(outcome)));
@@ -3232,7 +3312,8 @@ void ConversationRunPanel::rebuildTranscript() {
     if (runs.isEmpty()) {
         if (tool)
             addWelcome(m_messages, "TOOL MODE", "What would you like to do?",
-                       "Choose a local model and describe the task. You can review each action before it runs.");
+                       "Choose a local model and describe the task. You can review each action before it runs. "
+                       "Very small models often miss steps. Qwen3 1.7B or larger is recommended.");
         else
             addWelcome(m_messages, "BLUEPRINT", "Run a saved workflow",
                        "Choose a blueprint above to see its inputs. Results and tool approvals appear here.");
@@ -3299,7 +3380,17 @@ void ConversationRunPanel::rebuildTranscript() {
         if (status == "passed") {
             if (tool && run["result"].isString()) {
                 const auto model = run["model"].toString();
-                body->addWidget(wrapped(model.isEmpty() ? "Local model" : model, "cardMeta"));
+                auto caption = model.isEmpty() ? QString("Local model") : model;
+                // A command that ran and failed still ran.
+                const bool ran = std::any_of(decisions.begin(), decisions.end(), [](const auto &value) {
+                    const auto item = value.toObject();
+                    return item["status"] == "completed" || item["outcome"] == "nonzero_exit" ||
+                           item["outcome"] == "timed_out";
+                });
+                body->addWidget(wrapped(caption, "cardMeta"));
+                if (m_preview->live() && run["details"].toBool() && !ran)
+                    body->addWidget(wrapped("No actions ran. Nothing on your computer was changed or checked "
+                                            "for this reply.", "blueprintWarning"));
                 addChatBubble(body, ChatBubble::Assistant, run["result"].toString());
             } else if (!run["result"].isUndefined()) {
                 body->addWidget(label("Result", "headingLabel"));

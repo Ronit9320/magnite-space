@@ -98,9 +98,19 @@ try {
       return stream
     },
   })
-  const messages = start.messages.filter(message => message.role !== "system").map(message =>
-    message.role === "assistant" ? assistant([{ type: "text", text: message.content }], "stop")
-      : { ...message, timestamp: Date.now() })
+  // Earlier tasks arrive with the calls they made and the results, in chat form.
+  const fromChat = (message) => {
+    if (message.role === "tool") {
+      return { role: "toolResult", toolCallId: message.tool_call_id, toolName: message.name,
+        content: [{ type: "text", text: message.content }], isError: false, timestamp: Date.now() }
+    }
+    if (message.role !== "assistant") return { ...message, timestamp: Date.now() }
+    const calls = (message.tool_calls ?? []).map(call => ({ type: "toolCall", id: call.id,
+      name: call.function.name, arguments: call.function.arguments }))
+    return assistant([...(message.content ? [{ type: "text", text: message.content }] : []), ...calls],
+      calls.length ? "toolUse" : "stop")
+  }
+  const messages = start.messages.filter(message => message.role !== "system").map(fromChat)
   await agent.prompt(messages)
   if (agent.state.errorMessage) throw new Error(agent.state.errorMessage)
   const final = agent.state.messages.at(-1)

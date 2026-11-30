@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import sqlite3
 from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
@@ -17,7 +18,7 @@ from fastapi.routing import APIRoute
 
 from backend.blueprints.bindings import BindingResolver
 from backend.blueprints.graph import graph_for
-from backend.blueprints.runner import BlueprintRunner, RunnerUnavailable
+from backend.blueprints.runner import BlueprintRunner, RunnerUnavailable, storage_message
 from backend.blueprints.runtime import check_adapter, gguf_info, read_checkpoint
 from backend.blueprints.schemas import (
     SQLITE_MAX_INTEGER, Blueprint, BlueprintSummary, GenerationNode, NodeId, NodeTestRequest, Problems, RegistryId, Revision, Run, RunRequest,
@@ -49,6 +50,9 @@ class _BlueprintRoute(APIRoute):
                 # without emitting invalid Unicode or non-finite numbers from the body.
                 errors = [{key: item[key] for key in ("loc", "msg", "type")} for item in exc.errors()]
                 return Response(json.dumps({"detail": errors}), status_code=422,
+                                media_type="application/json")
+            except sqlite3.OperationalError as exc:
+                return Response(json.dumps({"detail": storage_message(exc)}), status_code=507,
                                 media_type="application/json")
 
         return handle
@@ -255,9 +259,15 @@ def list_runs(blueprint_id: str | None = None, limit: Limit = 50, offset: Offset
 
 @router.get("/runs/{run_id}", response_model=Run, response_model_exclude_none=True)
 def get_run(run_id: str):
-    run = blueprint_runner().store.run(run_id)
+    runner = blueprint_runner()
+    finished = runner.unsaved(run_id)  # Read first: a save in between only makes the stored run current.
+    run = runner.store.run(run_id)
     if run is None:
         raise HTTPException(404, detail="Blueprint run not found")
+    if finished is not None:
+        # The disk cannot take it yet, so the stored run still says "running".
+        run = run.model_copy(update={"status": finished.status, "finished_at": finished.finished_at,
+                                     "error": finished.error})
     return run
 
 
@@ -277,7 +287,8 @@ async def run_events(run_id: str, after: Offset = 0,
             raise HTTPException(422, detail="Invalid Last-Event-ID")
         after = max(after, int(last_event_id))
 
-    store = blueprint_runner().store
+    runner = blueprint_runner()
+    store = runner.store
     if await run_in_threadpool(store.summary, run_id) is None:
         raise HTTPException(404, detail="Blueprint run not found")
 
@@ -290,8 +301,8 @@ async def run_events(run_id: str, after: Offset = 0,
             for event in events:
                 cursor = event["sequence"]
                 yield f"id: {cursor}\nevent: {event['kind']}\ndata: {event['payload']}\n\n"
-            if terminal:
-                return
+            if terminal or await run_in_threadpool(runner.unsaved, run_id) is not None:
+                return  # The app reloads the run when its stream ends.
             if events or keepalive_at <= loop.time():
                 if not events:
                     yield ": keep-alive\n\n"

@@ -506,6 +506,8 @@ BlueprintPreview::BlueprintPreview(BackendClient *backend, QObject *parent, bool
             for (const auto &waiters : waiting)
                 for (const auto &waiter : waiters) waiter({}, "The local service connection changed.");
             m_dirtyRuns.clear();
+            m_staleRuns.clear();
+            m_unsettledRuns.clear();
             m_serviceError = connected() ? QString{} : QString("The local service is disconnected. Reconnecting…");
             emit serviceChanged();
             if (!connected()) return;
@@ -525,9 +527,10 @@ BlueprintPreview::BlueprintPreview(BackendClient *backend, QObject *parent, bool
                 const auto record = value.toObject();
                 const auto id = record["id"].toString();
                 const auto state = record["status"].toString();
-                if ((state == "queued" || state == "running" || state == "waiting") &&
-                    !m_streams.contains(id) && !m_refreshingRuns.contains(id))
-                    loadRun(id);
+                // An open stream only reports new events: a failed load has to be asked for again.
+                const bool changing = (state == "queued" || state == "running" || state == "waiting") &&
+                                      (!m_streams.contains(id) || m_staleRuns.contains(id));
+                if ((changing || m_unsettledRuns.contains(id)) && !m_refreshingRuns.contains(id)) loadRun(id);
             }
         });
         m_timer->start(2500);
@@ -1356,7 +1359,7 @@ void BlueprintPreview::storeRuns() {
 
 void BlueprintPreview::decide(const QString &id, bool approved, const QJsonObject &displayed) {
     if (live()) {
-        decideLive(id, approved, displayed);
+        decideLive(id, approved ? "approve_once" : "deny", displayed);
         return;
     }
     for (int i = 0; i < m_runs.size(); ++i) {
@@ -1375,6 +1378,10 @@ void BlueprintPreview::decide(const QString &id, bool approved, const QJsonObjec
         updateRun(i, run);
         return;
     }
+}
+
+void BlueprintPreview::addInstead(const QString &id, const QJsonObject &displayed) {
+    if (live()) decideLive(id, "append_instead", displayed);
 }
 
 void BlueprintPreview::cancel(const QString &id) {
@@ -1406,7 +1413,7 @@ QString BlueprintPreview::statusLabel(const QString &status) {
         {"passed", "Completed"}, {"failed", "Failed"}, {"cancelled", "Cancelled"}, {"denied", "Denied"},
         {"expired", "Expired"}, {"queued", "Queued"}, {"skipped", "Skipped"}, {"approved", "Approved once"},
         {"pending", "Pending"}, {"unavailable", "Unavailable"}, {"executing", "Executing"},
-        {"completed", "Completed"}, {"interrupted", "Interrupted"}};
+        {"completed", "Completed"}, {"interrupted", "Interrupted"}, {"rejected", "Not run"}};
     return labels.value(status, status);
 }
 
