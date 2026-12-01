@@ -17,6 +17,7 @@ class ConversationRunPanel;
 class QButtonGroup;
 class QStackedWidget;
 class QComboBox;
+class ComboBox;
 class QPlainTextEdit;
 class QPushButton;
 class QCheckBox;
@@ -96,6 +97,8 @@ signals:
     void currentChatChanged(const QString &id);   // "" when a blank chat is shown
     void busyChanged(bool busy);
     void adaptersRequested();
+    // A model finished loading; `name` is the short name shown in the picker. The window shows a toast.
+    void modelLoaded(const QString &name);
 
 private slots:
     void onLoadModel();
@@ -121,6 +124,7 @@ private:
     void setupUi();
     void showOrdinaryChat();
     void showMode(int mode, const QString &blueprint = {});
+    void placeModeBar(QWidget *footer);
     QVBoxLayout *addDrawer(const QString &title, const QString &name, QPushButton *toggle);
     void requestEngineStatus(const QString &error = {});
     void applyEngineStatus(const QJsonObject &status);
@@ -171,7 +175,7 @@ private:
     void renderTranscript(int pathCount = -1, const QStringList &trailingNotes = QStringList());
 
     BackendClient *m_client;
-    QComboBox *m_modelCombo;
+    ComboBox *m_modelCombo;
     QComboBox *m_engineCombo;
     QSpinBox *m_maxTokensSpin;
     QDoubleSpinBox *m_tempSpin;
@@ -203,6 +207,7 @@ private:
     QStackedWidget *m_chatContents = nullptr;
     QButtonGroup *m_modes = nullptr;
     QWidget *m_modeBar = nullptr;
+    QWidget *m_chatFooter = nullptr;   // row under the Chat composer that holds m_modeBar in Chat mode
     QWidget *m_modelToolbar = nullptr;
     QLabel *m_toolModelStatus = nullptr;
     QLabel *m_chatAdapter = nullptr;

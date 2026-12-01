@@ -30,6 +30,7 @@
 #include "widgets/toggleswitch.h"
 #include "widgets/combobox.h"
 #include "widgets/utilizationmeter.h"
+#include <QApplication>
 #include <QButtonGroup>
 #include <QDoubleSpinBox>
 #include <QHBoxLayout>
@@ -130,8 +131,7 @@ void ChatPanel::setupUi() {
         modeBar->addWidget(button);
     }
     modeBar->addStretch();
-    m_modeBar->hide();
-    contentLayout()->addWidget(m_modeBar);
+    m_modeBar->hide();   // placed under the active composer by placeModeBar() once the run panels exist
 
     m_modelToolbar = new QWidget(this);
     auto *toolbar = new QHBoxLayout(m_modelToolbar);
@@ -150,6 +150,16 @@ void ChatPanel::setupUi() {
         m_modelCombo->setToolTip(text.isEmpty() ? "Choose a model or enter its ID" : selectedModelId());
     });
     m_modelCombo->setToolTip("Choose a model or enter its ID");
+    connect(m_modelCombo, &QComboBox::activated, this, [this] {
+        // A model picked from the list is a finished choice: leave no text cursor blinking after its name.
+        // The arrow keys in the closed box also emit activated; they keep the cursor to go on choosing.
+        if (!m_modelCombo->closingPopup()) return;
+        m_modelCombo->lineEdit()->deselect();
+        // The list hands focus back to the box as it closes, so let that settle first.
+        QTimer::singleShot(0, m_modelCombo, [combo = m_modelCombo] {
+            if (auto *focus = combo->window()->focusWidget(); focus == combo || focus == combo->lineEdit()) focus->clearFocus();
+        });
+    });
     toolbar->addWidget(m_modelCombo);
     m_modelButton = new QPushButton("Load model", this);
     m_modelButton->setObjectName("conversationModelAction");
@@ -388,6 +398,11 @@ void ChatPanel::setupUi() {
     conversation->addWidget(m_meter->banner());
     conversation->addWidget(composer->parentWidget());
     conversation->addWidget(m_meter->bar());
+    m_chatFooter = new QWidget(column);
+    auto *chatFooter = new QHBoxLayout(m_chatFooter);
+    chatFooter->setContentsMargins(0, 0, 0, 0);
+    m_chatFooter->hide();
+    conversation->addWidget(m_chatFooter);
     auto *shortcutHint = new QLabel("Enter to send · Shift+Enter for a new line", this);
     shortcutHint->setProperty("chatShortcutHint",true);
     shortcutHint->setAlignment(Qt::AlignCenter);
@@ -624,7 +639,11 @@ void ChatPanel::onLoadModel() {
         if (status == 200) {
             const auto model = doc.object();
             panel->applyEngineStatus(model);
-            panel->setStatus("Loaded " + model["loaded_model"].toString() + ".");
+            // The toast confirms the load; the line under the composer stays clear instead of showing a cache path.
+            panel->setStatus({});
+            QString name = panel->m_modelCombo->currentText().trimmed();
+            if (name.isEmpty()) name = model["loaded_model"].toString();
+            emit panel->modelLoaded(name.section(':', -1).section(QStringLiteral("--"), -1).section('/', -1));
             if (panel->m_chatContents->currentIndex() == 0) panel->m_input->setFocus();
         } else {
             panel->updateActions();
@@ -1297,7 +1316,7 @@ void ChatPanel::setRunPanels(ConversationRunPanel *tool, ConversationRunPanel *b
     m_blueprintMode = blueprint;
     m_chatContents->addWidget(tool);
     m_chatContents->addWidget(blueprint);
-    m_modeBar->show();
+    placeModeBar(m_chatFooter);
     connect(m_modes, &QButtonGroup::idClicked, this, [this](int mode) { showMode(mode); });
     connect(tool, &ConversationRunPanel::activityChanged, this, &ChatPanel::updateActions);
 }
@@ -1306,6 +1325,7 @@ void ChatPanel::showMode(int mode, const QString &blueprint) {
     if (mode >= m_chatContents->count()) return;
     m_modes->button(mode)->setChecked(true);
     m_chatContents->setCurrentIndex(mode);
+    placeModeBar(mode == 1 ? m_toolMode->composerFooter() : mode == 2 ? m_blueprintMode->composerFooter() : m_chatFooter);
     m_modelToolbar->setVisible(mode != 2);
     m_toolModelStatus->setVisible(mode == 1 && !m_toolModelStatus->text().isEmpty());
     m_chatAdapter->setVisible(mode == 0 && m_modelLoaded && !m_chatAdapter->text().isEmpty());
@@ -1318,6 +1338,22 @@ void ChatPanel::showMode(int mode, const QString &blueprint) {
         m_blueprintMode->activate(blueprint);
     } else {
         m_input->setFocus();
+    }
+}
+
+// One row of mode buttons follows the visible mode, sitting right under that mode's composer.
+void ChatPanel::placeModeBar(QWidget *footer) {
+    if (!footer || m_modeBar->parentWidget() == footer) return;
+    auto *previous = m_modeBar->parentWidget();
+    const bool hadFocus = m_modeBar->isAncestorOf(QApplication::focusWidget());
+    if (previous && previous->layout()) previous->layout()->removeWidget(m_modeBar);
+    if (previous && previous != this) previous->hide();
+    m_modeBar->setParent(footer);
+    footer->layout()->addWidget(m_modeBar);
+    m_modeBar->show();
+    footer->show();
+    if (hadFocus) {
+        if (auto *checked = m_modes->checkedButton()) checked->setFocus(Qt::OtherFocusReason);
     }
 }
 

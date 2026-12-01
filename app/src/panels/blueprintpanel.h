@@ -188,6 +188,8 @@ public:
     void activate(const QString &blueprint = {});
     void modelChanged(bool changing);
     bool hasActiveTask() const;
+    // Empty row right under the composer; the chat panel puts its mode buttons there.
+    QWidget *composerFooter() const { return m_composerFooter; }
 
 signals:
     void runRequested(const QString &id);
@@ -216,6 +218,7 @@ private:
     Button *m_send;
     Button *m_stop = nullptr;
     Button *m_newTask = nullptr;
+    QWidget *m_composerFooter = nullptr;
     QJsonObject m_chatGraph;
     QString m_preferredBlueprint;
     QStringList m_taskRuns;

@@ -5,6 +5,7 @@
 #include "panels/blueprintpanel.h"
 #include "panels/blueprintpreview.h"
 #include "panels/chatbubble.h"
+#include "panels/chatpanel.h"
 
 #include <QClipboard>
 #include <QDateTime>
@@ -14,6 +15,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QPlainTextEdit>
+#include <QPushButton>
 #include <QPointer>
 #include <QTcpServer>
 #include <QTcpSocket>
@@ -376,6 +378,45 @@ void aReplyWithoutActionsIsFlagged(const Check &check) {
     }
 }
 
+// Chat, Tool mode and Blueprint switch from a row under the composer of whichever mode is shown.
+void modeButtonsSitUnderTheComposer(const Check &check) {
+    BackendClient client;
+    BlueprintPreview preview(client, nullptr);
+    ChatPanel chat;
+    auto *tool = new ConversationRunPanel(&preview, ConversationRunPanel::Mode::Tool);
+    auto *blueprint = new ConversationRunPanel(&preview, ConversationRunPanel::Mode::Blueprint);
+    chat.setRunPanels(tool, blueprint);
+    chat.resize(1100, 760);
+    chat.show();
+    pump(200);
+    const struct { const char *button; const char *composer; const char *what; } modes[] = {
+        {"Tool mode", "toolTaskComposer", "Tool mode's buttons sit right under its composer"},
+        {"Blueprint", "workflowComposer", "Blueprint's buttons sit right under its composer"},
+        {"Chat", "chatComposer", "Chat's buttons sit right under its composer"},
+    };
+    for (const auto &mode : modes) {
+        if (auto *button = visibleButton(chat, mode.button)) button->click();
+        pump(150);
+        QWidget *composer = nullptr;
+        for (auto *frame : chat.findChildren<QWidget *>(mode.composer))
+            if (frame->isVisible()) composer = frame;
+        QPushButton *chatButton = visibleButton(chat, "Chat");
+        bool below = false;
+        if (composer && chatButton) {
+            const QRect box(composer->mapTo(&chat, QPoint()), composer->size());
+            const QRect pill(chatButton->mapTo(&chat, QPoint()), chatButton->size());
+            // Below the composer (the context bar may sit between), within its width, and close to it.
+            below = pill.top() >= box.bottom() && pill.top() - box.bottom() < 60 &&
+                    pill.left() >= box.left() - 1 && pill.right() <= box.right() + 1;
+        }
+        int rows = 0;
+        for (const char *name : {"Chat", "Tool mode", "Blueprint"}) rows += visibleButton(chat, name) != nullptr;
+        check(below && rows == 3, mode.what);
+        if (const auto folder = qEnvironmentVariable("MAGNITE_TOOLMODE_CAPTURE"); !folder.isEmpty())
+            chat.grab().save(folder + "/modes-" + QString(mode.composer) + ".png");
+    }
+}
+
 } // namespace
 
 int runToolModeChecks(const QString &only) {
@@ -392,6 +433,7 @@ int runToolModeChecks(const QString &only) {
     if (only.isEmpty() || only == "unrecorded") anUnrecordedActionIsNotCalledCancelled(check);
     if (only.isEmpty() || only == "unsettled") anUnsettledCardIsCheckedAgain(check);
     if (only.isEmpty() || only == "silent") aReplyWithoutActionsIsFlagged(check);
+    if (only.isEmpty() || only == "modes") modeButtonsSitUnderTheComposer(check);
     fprintf(stderr, "[toolmode] %s (%d failures)\n", failures ? "FAIL" : "PASS", failures);
     return failures;
 }

@@ -3016,6 +3016,11 @@ ConversationRunPanel::ConversationRunPanel(BlueprintPreview *preview, Mode mode,
     actions->addWidget(m_send);
     composer->addLayout(actions);
     layout->addWidget(composer->parentWidget());
+    m_composerFooter = new QWidget(column);
+    auto *footer = new QHBoxLayout(m_composerFooter);
+    footer->setContentsMargins(0, 0, 0, 0);
+    m_composerFooter->hide();
+    layout->addWidget(m_composerFooter);
 
     connect(m_send, &Button::clicked, this, &ConversationRunPanel::send);
     connect(m_input, &QPlainTextEdit::textChanged, this, &ConversationRunPanel::updateActions);

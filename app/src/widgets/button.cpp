@@ -130,7 +130,8 @@ void Button::paintEvent(QPaintEvent *) {
     if (!isEnabled()) { fill=QColor(Theme::insetBackground()); ink=QColor(Theme::textMuted()); border=QColor(Qt::transparent); if (ghost) { fill.setAlpha(0); border.setAlpha(0); } }
     if (hasFocus() && isEnabled()) {
         if (!isDown() && !isChecked()) fill=hover;
-        if (m_keyboardFocus) border=QColor(primary?Theme::accentText():Theme::accentLabel());
+        // Icon-only buttons get the neutral keyboard ring from KeyboardFocusRing, never an accent outline.
+        if (m_keyboardFocus && !(text().isEmpty() && !icon().isNull())) border=QColor(primary?Theme::accentText():Theme::accentLabel());
     }
     const QRectF bounds=QRectF(rect()).adjusted(1,1,-1,-1);
     painter.setBrush(fill);

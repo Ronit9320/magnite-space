@@ -16,10 +16,14 @@ public:
     void showPopup() override;
     void hidePopup() override;
     bool isAnimating() const;
+    // True while the list that just closed is delivering its choice (until the event loop runs again),
+    // so `activated` can tell a pick from the list from the arrow keys in the closed box.
+    bool closingPopup() const { return m_closingPopup; }
 
 protected:
     void paintEvent(QPaintEvent *event) override;
     bool eventFilter(QObject *watched,QEvent *event) override;
 private:
     MotionValue *m_arrow;
+    bool m_closingPopup = false;
 };

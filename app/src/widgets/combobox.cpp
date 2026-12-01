@@ -8,6 +8,7 @@
 #include <QPainter>
 #include <QStyleOptionComboBox>
 #include <QStylePainter>
+#include <QTimer>
 #include <QStyledItemDelegate>
 
 namespace {
@@ -96,7 +97,13 @@ void ComboBox::fitPopupToRows() {
 }
 
 void ComboBox::showPopup() { QComboBox::showPopup(); m_arrow->to(view()->isVisible()?1:0,isVisible()); }
-void ComboBox::hidePopup() { QComboBox::hidePopup(); m_arrow->to(0,isVisible()); }
+void ComboBox::hidePopup() {
+    QComboBox::hidePopup();
+    m_arrow->to(0,isVisible());
+    // Qt closes the list, then emits activated for the clicked row.
+    m_closingPopup=true;
+    QTimer::singleShot(0,this,[this] { m_closingPopup=false; });
+}
 bool ComboBox::isAnimating() const { return m_arrow->running(); }
 bool ComboBox::eventFilter(QObject *watched,QEvent *event) {
     if (watched==view() && (event->type()==QEvent::Show || event->type()==QEvent::Hide))

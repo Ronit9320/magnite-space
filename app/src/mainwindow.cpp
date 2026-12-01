@@ -355,6 +355,9 @@ void MainWindow::setupUi() {
     // The strip's + asks exactly like the list's New chat row, and is busy exactly when the row is.
     connect(m_sidebar, &Sidebar::newChatRequested, m_history, &ChatHistoryList::newChatRequested);
     connect(m_chatPanel, &ChatPanel::busyChanged, m_sidebar, &Sidebar::setBusy);
+    connect(m_chatPanel, &ChatPanel::modelLoaded, this, [this](const QString &name) {
+        showToast(QString("%1 loaded.").arg(name), "ok");
+    });
     m_sidebar->setBusy(m_chatPanel->isBusy());
     m_sidebar->setAnimationsEnabled(!verificationRun());
     m_settingsPanel = new SettingsPanel();

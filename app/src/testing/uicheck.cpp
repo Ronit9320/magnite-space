@@ -656,6 +656,37 @@ int runUiCheck(const QString &captures) {
         check(shown && !KeyboardFocusRing::target() && !ring->isVisible(),
               "keyboard focus draws a ring around the button; mouse focus never does");
     }
+    {
+        // Icons never get an orange outline. Keyboard focus on an icon-only button draws a neutral ring.
+        QWidget host; auto *row=new QHBoxLayout(&host);
+        auto *icon=new QPushButton(&host); icon->setIcon(Theme::coloredIcon("search",QColor(Theme::textSecondary()),18));
+        auto *text=new QPushButton("Text",&host);
+        row->addWidget(icon); row->addWidget(text);
+        host.show(); pump(40);
+        QFocusEvent in(QEvent::FocusIn,Qt::TabFocusReason); QApplication::sendEvent(icon,&in); pump(20);
+        bool accent=false, neutral=false;
+        if (auto *ring=host.findChild<QWidget *>("keyboardFocusRing"); ring && ring->isVisible()) {
+            const QImage image=ring->grab().toImage();
+            const QColor orange(Theme::accentLabel()), grey(Theme::controlBorder());
+            for (int y=0;y<image.height();++y) for (int x=0;x<image.width();++x) {
+                const QColor c=image.pixelColor(x,y);
+                const auto near=[&c](const QColor &t) { return qAbs(c.red()-t.red())<24 && qAbs(c.green()-t.green())<24 && qAbs(c.blue()-t.blue())<24; };
+                accent|=near(orange); neutral|=near(grey);
+            }
+        }
+        QFocusEvent out(QEvent::FocusOut,Qt::MouseFocusReason); QApplication::sendEvent(icon,&out); pump(20);
+        check(neutral && !accent && KeyboardFocusRing::ringColor(text)==QColor(Theme::accentLabel()),
+              "keyboard focus on an icon-only button draws a neutral ring; text buttons keep the accent ring");
+        // A click focuses a sidebar control; no rule may outline it in the accent.
+        const QString orange=Theme::accentLabel().toLower();
+        bool outlined=false;
+        for (const auto &rule : Theme::qss().toLower().split('}')) {
+            const QString selector=rule.section('{',0,0), body=rule.section('{',1);
+            const bool icons=selector.contains("navbtn")||selector.contains("sidebartoggle")||selector.contains("sidebarnewchat")||selector.contains("themetoggle")||selector.contains("conversationicon");
+            outlined|=icons && selector.contains(":focus") && body.contains("border") && body.contains(orange);
+        }
+        check(!outlined,"no sidebar or toolbar icon is outlined in orange when focused");
+    }
     if (qEnvironmentVariableIsSet("MAGNITE_DOCS_DESIGN_CHECK")) return runDocsChecks(captures)?1:0;
     Fixture fixture;
     if (!fixture.listen(QHostAddress::LocalHost,0)) { check(false,"loopback fixture server: "+fixture.errorString()); return 1; }
@@ -2322,11 +2353,51 @@ int runUiCheck(const QString &captures) {
         check(waitUntil([&] { return !chat.isBusy() && modelAction->isEnabled() && modelAction->text() == "Load model"; })
               && !fixture.inferenceLoaded && !send->isEnabled() && input->toPlainText() == "Draft to keep",
               "unload clears the loaded model and preserves the draft");
+        QString loadedName;
+        const auto announce = QObject::connect(&chat, &ChatPanel::modelLoaded, &chat, [&](const QString &name) { loadedName = name; });
         picker->setEditText("studio/sample-model");
         modelAction->click();
         check(waitUntil([&] { return modelAction->isEnabled() && modelAction->text() == "Unload model"; })
               && fixture.inferenceLoaded, "the same button offers Unload model after loading");
+        // The toast uses the picker's readable name ("Sample local model"), never an ID or a cache path.
+        check(!loadedName.isEmpty() && loadedName == picker->currentText() && !loadedName.contains('/')
+              && !status->text().startsWith("Loaded"),
+              "a finished load is announced for a toast by its short name, not as a status line");
+        QObject::disconnect(announce);
         input->clear();
+    }
+    {
+        // Picking a model from the list is a finished choice: no text cursor stays blinking after its name.
+        auto *picker = chat.findChild<QComboBox *>("conversationModelPicker");
+        while (picker->count() < 2) picker->addItem(QString("Sample model %1").arg(picker->count()), "studio/sample-model");
+        picker->setCurrentIndex(0);
+        // An editable combo keeps focus itself and shows the cursor in its line edit.
+        const auto editing = [&] { auto *focus = chat.window()->focusWidget(); return focus == picker || focus == picker->lineEdit(); };
+        chat.activateWindow();
+        picker->lineEdit()->setFocus();
+        pump();
+        const bool editingBefore = editing();
+        picker->showPopup();
+        auto *view = picker->view();
+        waitUntil([&] { return view->isVisible(); }, 1500);
+        pump(QApplication::doubleClickInterval() + 100);   // a release right after opening is ignored
+        const QModelIndex row = view->model()->index(1, 0);
+        view->setCurrentIndex(row);
+        const QPointF at = view->visualRect(row).center();
+        QMouseEvent release(QEvent::MouseButtonRelease, at, view->viewport()->mapToGlobal(at), Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(view->viewport(), &release);
+        waitUntil([&] { return !view->isVisible(); }, 1500);
+        pump(200);
+        check(editingBefore && picker->currentIndex() == 1 && !editing(),
+              "choosing a model from the list leaves no text cursor in the picker");
+        // The arrow keys in the closed picker still step through models while it keeps the cursor.
+        picker->lineEdit()->setFocus();
+        pump();
+        key(picker, Qt::Key_Up);
+        pump(100);
+        check(picker->currentIndex() == 0 && editing(),
+              "the arrow keys step through models without leaving the picker");
+        picker->setEditText("studio/sample-model");
     }
     auto *utilization = chat.findChild<QLabel *>("conversationUtilization");
     check(utilization && waitUntil([&] { return utilization->text() == "GPU 94%"; }),
