@@ -44,8 +44,8 @@ BasePanel::BasePanel(const QString &title, QWidget *parent, bool customHeader)
     content->setLayout(m_contentLayout);
     m_contentLayout->setContentsMargins(0,0,0,0);
     m_contentLayout->setSpacing(8);
-    if (title == "Conversation" || title == "Settings" || title == "Docs" || title == "Model hub" || title == "Library") {
-        if (title == "Settings" || title == "Docs") root->setContentsMargins(0,0,0,0);
+    if (title == "Conversation" || title == "Settings" || title == "Docs" || title == "Model hub" || title == "Library" || title == "Downloads") {
+        if (title == "Settings" || title == "Docs" || title == "Downloads") root->setContentsMargins(0,0,0,0);
         root->addWidget(content,1);
         return;
     }

@@ -573,6 +573,9 @@ QLabel#hubLocalPill { background: @insetBackground; border: 1px solid transparen
 /* Downloads workspace and download notices. */
 QLabel#downloadErrorPill { background: @insetBackground; border: 1px solid transparent; border-radius: 10px; padding: 2px 8px; font-size: 11px; font-weight: 500; color: @statusError; }
 QLabel#downloadActivePill { background: @insetBackground; border: 1px solid transparent; border-radius: 10px; padding: 2px 8px; font-size: 11px; font-weight: 500; color: @accentLabel; }
+QWidget#downloadsPanel { background: transparent; }
+/* Inside the Downloads window (a surface-filled popup), section cards sit on the canvas tone, as in Settings. */
+QWidget#downloadsPanel QFrame#hubSurface { background: @canvasBackground; }
 QFrame#downloadRow { background: transparent; border: none; border-top: 1px solid @divider; border-radius: 0; }
 QFrame#downloadRow[first="true"] { border-top: none; }
 QFrame#hubDetailDownload { background: @insetBackground; border: 1px solid transparent; border-radius: 8px; }
