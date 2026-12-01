@@ -378,9 +378,11 @@ void MainWindow::setupUi() {
     m_stack->addWidget(m_modelHubPanel);
     if (m_blueprintPanel) m_stack->addWidget(m_blueprintPanel);
     else m_stack->addWidget(new QWidget); // Keep PanelBlueprints' index stable.
-    m_stack->addWidget(m_downloadsPanel);
-    connect(m_downloadsPanel, &DownloadsPanel::browseRequested, this, [this] { switchPanel(PanelHub); });
+    // Downloads opens as a large window above the workspace, like Settings.
+    m_downloadsWindow = new SettingsWindow(m_downloadsPanel, "Downloads", "downloadsWindow", this);
+    connect(m_downloadsPanel, &DownloadsPanel::browseRequested, this, [this] { m_downloadsWindow->reject(); switchPanel(PanelHub); });
     connect(m_downloadsPanel, &DownloadsPanel::openRepository, this, [this](const QString &repo) {
+        m_downloadsWindow->reject();
         switchPanel(PanelHub);
         m_modelHubPanel->revealRepository(repo);
     });
@@ -613,11 +615,18 @@ void MainWindow::switchPanel(int index) {
         index = PanelModels;
     }
     if(index==PanelSettings) {
+        if(m_downloadsWindow->isVisible())m_downloadsWindow->reject();
         m_sidebar->setCurrentPanel(m_stack->currentIndex());
         m_settingsWindow->openSettings();return;
     }
+    if(index==PanelDownloads) {
+        if(m_settingsWindow->isVisible())m_settingsWindow->reject();
+        m_sidebar->setCurrentPanel(m_stack->currentIndex());
+        m_downloadsWindow->openWindow();return;
+    }
     if(index<0 || index>=m_stack->count())return;
     if(m_settingsWindow->isVisible())m_settingsWindow->reject();
+    if(m_downloadsWindow->isVisible())m_downloadsWindow->reject();
     // Persist whichever panel we're leaving, then show the new one. The nav
     // buttons mirror the active panel (also on programmatic switches, e.g.
     // selftest), then the incoming panel crossfades in.
@@ -760,7 +769,7 @@ void MainWindow::captureNextPanel(int index) {
     // MAGNITE_SCREENSHOT_DWELL_MS keeps each panel up long enough for its polled data to arrive.
     const int dwell = qBound(300, qEnvironmentVariable("MAGNITE_SCREENSHOT_DWELL_MS", "300").toInt(), 30000);
     QTimer::singleShot(dwell, this, [this, index]() {
-        const QPixmap pm = index==PanelSettings ? m_settingsWindow->grab() : this->grab();
+        const QPixmap pm = index==PanelSettings ? m_settingsWindow->grab() : index==PanelDownloads ? m_downloadsWindow->grab() : this->grab();
         const QString path = QStringLiteral("%1/panel-%2.png").arg(m_shotDir).arg(index);
         if (!pm.save(path)) {
             fprintf(stderr, "[screenshot] FAIL: %s\n", qUtf8Printable(path));
@@ -965,10 +974,10 @@ void MainWindow::runSelfTest() {
         }
 
         // Switched-off builds redirect the Blueprints slot to Conversation.
-        const int lastWorkspace = PanelDownloads;
-        checkC(m_settingsWindow->isVisible() && m_stack->currentIndex()==lastWorkspace, "settings opens as a window above the current workspace");
+        const int lastWorkspace = Features::blueprintsAndTools ? int(PanelBlueprints) : int(PanelChat);
+        checkC(m_settingsWindow->isVisible() && !m_downloadsWindow->isVisible() && m_stack->currentIndex()==lastWorkspace, "settings opens as a window above the current workspace");
         checkC((m_blueprintPanel != nullptr) == Features::blueprintsAndTools, "Blueprints exist only when the build profile enables them");
-        checkC(m_stack->count() == PanelCount-1, "nine workspace slots plus a settings window");
+        checkC(m_stack->count() == PanelCount-2, "eight workspace slots plus Downloads and Settings windows");
         switchPanel(PanelDocs);
         checkC(m_docsPanel->openArticle("model-learning"), "Docs opens a bundled reference in the real workspace");
         const bool sidebarCollapsed=m_sidebar->isCollapsed();
@@ -1722,6 +1731,8 @@ void MainWindow::ragSelfTest(std::shared_ptr<int> failCount,
 
 void MainWindow::showToast(const QString &message, const QString &tone, const QString &action,
                            std::function<void()> onAction) {
+    // With the Downloads window open the outcome is already in front of the user, in its list.
+    if (m_downloadsWindow && m_downloadsWindow->isVisible()) return;
     if (!m_toast) {
         // A direct child of the window: a stacked page would raise itself above it on every switch.
         m_toast = new FloatingPanel(this);
@@ -1795,7 +1806,7 @@ void MainWindow::resizeEvent(QResizeEvent *event) {
 }
 
 void MainWindow::notifyCompletion(const QString &kind,bool success,bool preview) {
-    if(!preview && (verificationRun() || isActiveWindow() || m_settingsWindow->isActiveWindow()))return;
+    if(!preview && (verificationRun() || isActiveWindow() || m_settingsWindow->isActiveWindow() || m_downloadsWindow->isActiveWindow()))return;
     if(!preview && !QSettings().value("notifications/"+kind,true).toBool())return;
     const QString title=kind=="training"?(success?"Training finished":"Training needs attention"):(success?"Model download finished":"Model download needs attention");
     const QString message=preview?"Test notification — your workspace is ready.":title;

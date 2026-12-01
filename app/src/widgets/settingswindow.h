@@ -23,7 +23,11 @@ class SettingsWindow : public QDialog {
     Q_OBJECT
   public:
     SettingsWindow(SettingsPanel* panel, QWidget* parent);
+    // The same large utility window around another panel (e.g. Downloads). The panel closes it
+    // through a closeRequested() signal.
+    SettingsWindow(QWidget* panel, const QString& title, const QString& name, QWidget* parent);
     void openSettings();
+    void openWindow() { openSettings(); }
     bool motionRunning() const;
   public slots:
     void done(int result) override;
@@ -33,6 +37,7 @@ class SettingsWindow : public QDialog {
     void paintEvent(QPaintEvent* event) override;
 
   private:
+    void setUp(QWidget* panel);
     void positionWindow();
     void animate(bool closing, int result = Rejected);
     QWidget* m_scrim;

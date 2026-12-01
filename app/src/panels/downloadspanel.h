@@ -21,6 +21,7 @@ public:
 signals:
     void openRepository(const QString &repo);
     void browseRequested();
+    void closeRequested();
 
 protected:
     void showEvent(QShowEvent *event) override;

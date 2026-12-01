@@ -64,18 +64,8 @@ SettingsWindow::SettingsWindow(SettingsPanel* panel, QWidget* parent)
     : QDialog(parent, Qt::Dialog | Qt::FramelessWindowHint), m_scrim(new Scrim(parent)),
       m_fade(new QPropertyAnimation(this, "windowOpacity", this)) {
     setObjectName("settingsWindow");
-    setAttribute(Qt::WA_TranslucentBackground);
     setWindowTitle("Settings — Magnite Space");
-    setWindowModality(Qt::WindowModal);
-    setMinimumSize(760, 560);
-    resize(960, 662);
-    auto* body = new QVBoxLayout(this);
-    body->setContentsMargins(1, 1, 1, 1);
-    body->addWidget(panel);
-    m_scrim->hide();
-    parent->installEventFilter(this);
-    m_fade->setDuration(Theme::motionFastMs());
-    m_fade->setEasingCurve(QEasingCurve::OutCubic);
+    setUp(panel);
     connect(panel, &SettingsPanel::closeRequested, this, &QDialog::reject);
     connect(panel, &SettingsPanel::settingsChanged, this, [this] {
         if (MotionValue::reduced()) {
@@ -85,6 +75,30 @@ SettingsWindow::SettingsWindow(SettingsPanel* panel, QWidget* parent)
                 QDialog::done(m_finishResult);
         }
     });
+}
+
+SettingsWindow::SettingsWindow(QWidget* panel, const QString& title, const QString& name, QWidget* parent)
+    : QDialog(parent, Qt::Dialog | Qt::FramelessWindowHint), m_scrim(new Scrim(parent)),
+      m_fade(new QPropertyAnimation(this, "windowOpacity", this)) {
+    setObjectName(name);
+    setWindowTitle(title + " — Magnite Space");
+    setUp(panel);
+    if (panel->metaObject()->indexOfSignal("closeRequested()") >= 0)
+        connect(panel, SIGNAL(closeRequested()), this, SLOT(reject()));
+}
+
+void SettingsWindow::setUp(QWidget* panel) {
+    setAttribute(Qt::WA_TranslucentBackground);
+    setWindowModality(Qt::WindowModal);
+    setMinimumSize(760, 560);
+    resize(960, 662);
+    auto* body = new QVBoxLayout(this);
+    body->setContentsMargins(1, 1, 1, 1);
+    body->addWidget(panel);
+    m_scrim->hide();
+    parentWidget()->installEventFilter(this);
+    m_fade->setDuration(Theme::motionFastMs());
+    m_fade->setEasingCurve(QEasingCurve::OutCubic);
     connect(this, &QDialog::finished, this, [this] {
         m_scrim->hide();
         setWindowOpacity(1);

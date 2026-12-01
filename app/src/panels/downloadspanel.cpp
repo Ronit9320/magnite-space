@@ -112,13 +112,8 @@ DownloadsPanel::DownloadsPanel(DownloadManager *downloads, QWidget *parent)
     setObjectName("downloadsPanel");
     auto *body = new QWidget(this);
     auto *page = new QVBoxLayout(body);
-    page->setContentsMargins(0, 0, 0, 0);
+    page->setContentsMargins(0, 0, 10, 24);
     page->setSpacing(18);
-    auto *title = label("Downloads", "hubPageTitle", body);
-    title->setTextInteractionFlags(Qt::NoTextInteraction);
-    page->addWidget(title);
-    m_summary = label({}, "panelSubtitle", body);
-    page->addWidget(m_summary);
 
     QHBoxLayout *activeHeader = nullptr;
     m_pending = section(body, page, "In progress", &activeHeader);
@@ -141,6 +136,28 @@ DownloadsPanel::DownloadsPanel(DownloadManager *downloads, QWidget *parent)
     historyHeader->addWidget(m_clearHistory);
     page->addStretch();
 
+    // Window header, as in Settings: title and summary, a close button, and a drag region.
+    auto *heading = new QHBoxLayout;
+    heading->setContentsMargins(34, 26, 24, 0);
+    auto *copy = new QVBoxLayout;
+    copy->setSpacing(8);
+    auto *title = label("Downloads", "settingsTitle", this);
+    title->setTextInteractionFlags(Qt::NoTextInteraction);
+    title->setProperty("windowDragRegion", true);
+    copy->addWidget(title);
+    m_summary = label({}, "panelSubtitle", this);
+    m_summary->setProperty("windowDragRegion", true);
+    copy->addWidget(m_summary);
+    heading->addLayout(copy, 1);
+    auto *close = new Button("×", this);
+    close->setObjectName("settingsClose");
+    close->setAccessibleName("Close downloads");
+    close->setFixedSize(30, 30);
+    connect(close, &QPushButton::clicked, this, &DownloadsPanel::closeRequested);
+    heading->addWidget(close, 0, Qt::AlignTop);
+    contentLayout()->addLayout(heading);
+    contentLayout()->addSpacing(20);
+
     auto *scroll = new QScrollArea(this);
     scroll->setObjectName("cardScroll");
     scroll->setWidgetResizable(true);
@@ -148,7 +165,10 @@ DownloadsPanel::DownloadsPanel(DownloadManager *downloads, QWidget *parent)
     scroll->viewport()->setAutoFillBackground(false);
     scroll->setWidget(body);
     EdgeScrollBar::attach(scroll);
-    contentLayout()->addWidget(scroll, 1);
+    auto *scrollRow = new QHBoxLayout;
+    scrollRow->setContentsMargins(34, 0, 14, 0);
+    scrollRow->addWidget(scroll, 1);
+    contentLayout()->addLayout(scrollRow, 1);
 
     connect(m_downloads, &DownloadManager::changed, this, [this] {
         if (structure() != m_structure) rebuild();

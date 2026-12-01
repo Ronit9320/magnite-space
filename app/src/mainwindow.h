@@ -141,6 +141,7 @@ private:
     std::unique_ptr<QTemporaryDir> m_chatTemp;   // verification runs keep their chats here, never in the real data folder
     SettingsPanel *m_settingsPanel;
     SettingsWindow *m_settingsWindow=nullptr;
+    SettingsWindow *m_downloadsWindow=nullptr;
     QSystemTrayIcon *m_notificationTray=nullptr;
 
     Sidebar *m_sidebar = nullptr;
