@@ -45,9 +45,6 @@ public:
     // Verification runs turn the slide off; reduced motion in Settings does too.
     void setAnimationsEnabled(bool enabled) { m_animated = enabled; }
 
-    // Short live count after a workspace's label (e.g. active downloads); empty clears it.
-    void setBadge(int panel, const QString &badge);
-
     ChatHistoryList *history() const { return m_history; }
     QWidget *brandSeal() const { return m_seal; }
 

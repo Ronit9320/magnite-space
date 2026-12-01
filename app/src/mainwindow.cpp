@@ -267,7 +267,6 @@ void MainWindow::setupUi() {
     // ---- Left menu ----
     QList<Sidebar::NavItem> workspaces{{"Model hub", "search", PanelHub},
                                     {"Library", "box", PanelModels},
-                                    {"Downloads", "download", PanelDownloads},
                                     {"Training", "graduation-cap", PanelTraining}};
     if (Features::blueprintsAndTools) workspaces.append({"Blueprints", "layers", PanelBlueprints});
     workspaces.append({"Docs", "file-text", PanelDocs});
@@ -387,6 +386,7 @@ void MainWindow::setupUi() {
         m_modelHubPanel->revealRepository(repo);
     });
     connect(m_modelHubPanel, &ModelHubPanel::downloadsRequested, this, [this] { switchPanel(PanelDownloads); });
+    connect(m_libraryPanel, &LibraryPanel::downloadsRequested, this, [this] { switchPanel(PanelDownloads); });
     connect(m_downloads, &DownloadManager::finished, this, [this](const QString &repo, bool success, const QString &message) {
         const auto *item = m_downloads->find(repo);
         const bool cancelled = item && item->state == DownloadManager::State::Cancelled;
@@ -409,7 +409,8 @@ void MainWindow::setupUi() {
     });
     connect(m_downloads, &DownloadManager::changed, this, [this] {
         const int count = m_downloads->pendingCount();
-        m_sidebar->setBadge(PanelDownloads, count > 0 ? QString::number(count) : QString());
+        m_libraryPanel->setDownloadBadge(count > 0 ? QString::number(count) : QString());
+        updateDownloadIndicator();
     });
     connect(m_modelHubPanel, &ModelHubPanel::loadRequested, this, [this](const QString &id) {
         switchPanel(PanelChat);
@@ -489,6 +490,17 @@ void MainWindow::setupUi() {
     breadcrumb->setToolTip(breadcrumb->text());
     barLayout->addWidget(breadcrumb, 1);
     barLayout->setSpacing(12);
+    // Shown only while a model downloads or waits: progress at a glance, and the Downloads window.
+    m_downloadIndicator = new Button(bar);
+    m_downloadIndicator->setObjectName("downloadIndicator");
+    m_downloadIndicator->setFlat(true);
+    m_downloadIndicator->setProperty("themeIcon", "download");
+    m_downloadIndicator->setIcon(Theme::coloredIcon("download", QColor(Theme::textSecondary()), 16));
+    m_downloadIndicator->setIconSize(QSize(16, 16));
+    m_downloadIndicator->setCursor(Qt::PointingHandCursor);
+    m_downloadIndicator->hide();
+    connect(m_downloadIndicator, &QPushButton::clicked, this, [this] { switchPanel(PanelDownloads); });
+    barLayout->addWidget(m_downloadIndicator);
     barLayout->addWidget(connection);
     auto *separator = new QFrame(bar);
     separator->setObjectName("headerDivider");
@@ -1788,6 +1800,23 @@ void MainWindow::showToast(const QString &message, const QString &tone, const QS
     m_toast->raise();
     // Errors stay longer so they can be read; hovering is not needed to keep them.
     m_toastTimer->start(error ? 12000 : 6000);
+}
+
+void MainWindow::updateDownloadIndicator() {
+    if (!m_downloadIndicator) return;
+    const auto *active = m_downloads->activeItem();
+    const int count = m_downloads->pendingCount();
+    m_downloadIndicator->setVisible(count > 0);
+    if (!count) return;
+    QString text = active ? (active->state == DownloadManager::State::Running
+                                 ? QString("Downloading %1%").arg(qBound(0, int(active->progress), 100))
+                                 : DownloadManager::stateLabel(active->state) + "…")
+                          : QString("%1 queued").arg(count);
+    if (active && count > 1) text += QString(" · %1 queued").arg(count - 1);
+    m_downloadIndicator->setText(text);
+    const QString detail = active ? active->repo : QString();
+    m_downloadIndicator->setToolTip(detail.isEmpty() ? "Open Downloads" : detail + " — open Downloads");
+    m_downloadIndicator->setAccessibleName(text + (detail.isEmpty() ? QString() : ", " + detail));
 }
 
 void MainWindow::placeToast() {

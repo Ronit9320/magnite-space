@@ -83,6 +83,13 @@ LibraryPanel::LibraryPanel(ModelsPanel *models, AdaptersPanel *adapters)
     identity->addWidget(text("Library", "hubPageTitle", this));
     identity->addWidget(text("Organize local models and adapters by project and folder.", "panelSubtitle", this));
     header->addLayout(identity, 1);
+    m_downloadsButton = new Button("Downloads", this);
+    m_downloadsButton->setObjectName("libraryDownloads");
+    m_downloadsButton->setProperty("themeIcon", "download");
+    m_downloadsButton->setIcon(Theme::coloredIcon("download", QColor(Theme::textSecondary()), 16));
+    m_downloadsButton->setToolTip("Downloading, queued, unfinished and past model downloads");
+    connect(m_downloadsButton, &QPushButton::clicked, this, &LibraryPanel::downloadsRequested);
+    header->addWidget(m_downloadsButton);
     m_action = new Button(this);
     m_action->setProperty("primary", true);
     m_action->setMinimumWidth(174);
@@ -781,4 +788,9 @@ void LibraryPanel::save() {
     QSettings().setValue("library/organization", QJsonDocument(QJsonObject{{"projects", m_projectNames},
                          {"folders", m_folderNames}, {"items", m_memberships}, {"history", m_events}, {"collections", m_collectionInfo}}).toJson(QJsonDocument::Compact));
     emit organizationChanged();
+}
+
+void LibraryPanel::setDownloadBadge(const QString &badge) {
+    m_downloadsButton->setText(badge.isEmpty() ? QString("Downloads") : QString("Downloads · %1").arg(badge));
+    m_downloadsButton->setAccessibleName(badge.isEmpty() ? QString("Downloads") : QString("Downloads, %1 active").arg(badge));
 }
