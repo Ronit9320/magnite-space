@@ -80,6 +80,7 @@ private:
     void showToast(const QString &message, const QString &tone = {}, const QString &action = {},
                    std::function<void()> onAction = {});
     void placeToast();
+    void updateDownloadIndicator();
     // First launch only: asks what to call the user (for the greeting). Never during verification runs.
     void askForNameIfNeeded();
     void loadPanelSettings();
@@ -130,6 +131,7 @@ private:
     DownloadManager *m_downloads = nullptr;
     DownloadsPanel *m_downloadsPanel = nullptr;
     FloatingPanel *m_toast = nullptr;
+    QPushButton *m_downloadIndicator = nullptr;
     QLabel *m_toastIcon = nullptr;
     QLabel *m_toastText = nullptr;
     QPushButton *m_toastAction = nullptr;

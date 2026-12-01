@@ -30,6 +30,7 @@ signals:
     void organizationChanged();
     void openChatRequested(const QString &id);
     void retryDownload(const QString &repo);
+    void downloadsRequested();
 private:
     void updateView();
     void filterItems();
@@ -48,6 +49,11 @@ private:
     AdaptersPanel *m_adapters;
     TabWidget *m_tabs;
     Button *m_action;
+    Button *m_downloadsButton = nullptr;
+public:
+    // Live count shown on the Downloads button (empty when nothing is downloading or queued).
+    void setDownloadBadge(const QString &badge);
+private:
     QLabel *m_storage;
     QLabel *m_diskUsage;
     ProgressBar *m_meter;
