@@ -182,7 +182,7 @@ private:
     QCheckBox *m_ragCheck;
     QPushButton *m_settingsToggle = nullptr;
     QPushButton *m_knowledgeToggle = nullptr;
-    QPushButton *m_knowledgeContext = nullptr;
+    QPushButton *m_composerKnowledge = nullptr;   // the icon under the composer that flips m_ragCheck
     QWidget *m_knowledgeDrawer = nullptr;
     void fitKnowledgeDrawer();   // wide enough for its content at the current interface size
     bool m_drawerFitPending = false;

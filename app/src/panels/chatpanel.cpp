@@ -364,18 +364,18 @@ void ChatPanel::setupUi() {
     m_input->installEventFilter(this);
     composer->addWidget(m_input);
     auto *actions = new QHBoxLayout();
-    m_ragCheck = new ToggleSwitch("Your knowledge", this);
+    // The switch itself lives in the Knowledge drawer ("Use in this conversation"); until the drawer
+    // takes it, it stays hidden. Under the composer there is only an icon that flips it.
+    m_ragCheck = new ToggleSwitch(QString(), this);
+    m_ragCheck->setAccessibleName("Use in this conversation");
     m_ragCheck->setToolTip("Include matching passages from documents in your Knowledge workspace.");
-    actions->addWidget(m_ragCheck);
-    m_knowledgeContext = new Button("Knowledge off", this);
-    m_knowledgeContext->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
-    m_knowledgeContext->setMinimumWidth(145);
-    m_knowledgeContext->setProperty("themeIcon", "database");
-    m_knowledgeContext->setIcon(Theme::coloredIcon("database", QColor(Theme::textSecondary()), 16));
-    m_knowledgeContext->hide();
-    actions->addWidget(m_knowledgeContext);
-    connect(m_knowledgeContext, &QPushButton::clicked, this, &ChatPanel::showKnowledge);
+    m_ragCheck->hide();
+    m_composerKnowledge = toolbarIcon(this, "Knowledge off", "database");
+    m_composerKnowledge->setObjectName("composerKnowledgeToggle");
+    actions->addWidget(m_composerKnowledge);
+    connect(m_composerKnowledge, &QPushButton::clicked, m_ragCheck, &QCheckBox::toggle);
     connect(m_ragCheck, &QCheckBox::toggled, this, &ChatPanel::updateKnowledgeContext);
+    updateKnowledgeContext();
     m_activity = new StudioCanvas(this);
     m_activity->setProperty("brandMark",true);
     m_activity->setProperty("activityIndicator",true);
@@ -1207,9 +1207,8 @@ void ChatPanel::setKnowledgePanel(RagPanel *panel) {
     m_knowledgeUseHint->setTextFormat(Qt::PlainText);
     useCopy->addWidget(m_knowledgeUseHint);
     useRow->addLayout(useCopy, 1);
-    m_ragCheck->setText({});
-    m_ragCheck->setAccessibleName("Use in this conversation");
     useRow->addWidget(m_ragCheck, 0, Qt::AlignVCenter);
+    m_ragCheck->show();
     body->addSpacing(4);
     body->addWidget(use);
     body->addSpacing(6);
@@ -1228,7 +1227,6 @@ void ChatPanel::setKnowledgePanel(RagPanel *panel) {
     panel->setAutoFillBackground(false);
     body->addWidget(scroll, 1);
     m_knowledgeToggle->show();
-    m_knowledgeContext->show();
     connect(panel, &RagPanel::sourceScopeChanged, this, &ChatPanel::updateKnowledgeContext);
     connect(m_knowledgeToggle, &QPushButton::toggled, this, [this](bool open) { if (open) fitKnowledgeDrawer(); });
     updateKnowledgeContext();
@@ -1292,8 +1290,16 @@ void ChatPanel::addCitations(MessageRow *row, const QJsonArray &sources) {
 void ChatPanel::updateKnowledgeContext() {
     const bool enabled = m_ragCheck->isChecked();
     const int count = m_knowledge ? m_knowledge->enabledSourceCount() : 0;
-    m_knowledgeContext->setText(!enabled ? "Knowledge off" : count == 0 ? "Select sources" :
-                                count == 1 ? "1 source enabled" : QString("%1 sources enabled").arg(count));
+    // On: the accent; off: the quiet toolbar tone. The tone is kept as a property so a theme change repaints it.
+    m_composerKnowledge->setProperty("themeIconTone", enabled ? QVariant("accent") : QVariant());
+    m_composerKnowledge->setIcon(Theme::coloredIcon("database",
+        QColor(enabled ? Theme::accentPrimary() : Theme::textSecondary()), 18));
+    const QString sources = !m_knowledge ? QString()
+        : count == 0 ? QString(" · select sources") : count == 1 ? QString(" · 1 source") : QString(" · %1 sources").arg(count);
+    const QString state = enabled ? "Knowledge on" + sources : QString("Knowledge off");
+    m_composerKnowledge->setAccessibleName(state);
+    m_composerKnowledge->setToolTip(state + (enabled ? "\nClick to stop using your documents in this conversation."
+                                                     : "\nClick to use your documents in this conversation."));
     if (!m_knowledge || m_restoringKnowledge) return;
     QJsonObject knowledge{{"enabled", enabled}};
     if (m_knowledge->documentScope().isArray()) knowledge["document_ids"] = m_knowledge->documentScope();

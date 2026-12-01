@@ -343,7 +343,8 @@ void Theme::setDark(bool dark, bool animate) {
         if (auto *button = qobject_cast<QAbstractButton *>(widget);
             button && button->property("themeIcon").isValid())
             button->setIcon(coloredIcon(button->property("themeIcon").toString(),
-                QColor(button->property("themeIconTone")=="error" ? statusError() : textSecondary())));
+                QColor(button->property("themeIconTone")=="error" ? statusError()
+                       : button->property("themeIconTone")=="accent" ? accentPrimary() : textSecondary())));
     }
     for (auto *window : updatingWindows) { window->setUpdatesEnabled(true); window->update(); }
     for (auto *fade : fades) fade->start();

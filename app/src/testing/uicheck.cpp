@@ -2407,6 +2407,86 @@ int runUiCheck(const QString &captures) {
     check(token.width()<=350 && token.height()>150,"long unbroken responses wrap without clipping height");
     host.hide(); chat.hide();
 
+    {
+        // Under the composer, Knowledge is one database icon: a click flips it for this conversation
+        // (orange on, grey off), mirrors the drawer's switch, never opens the drawer, and follows each chat.
+        QTemporaryDir knowledgeChats; ChatStore store(knowledgeChats.path() + "/chats");
+        const auto savedChat = [&](bool enabled) {
+            ChatTree tree; tree.addChild(ChatTree::kRoot, "user", enabled ? "with knowledge" : "without knowledge");
+            tree.setKnowledge(QJsonObject{{"enabled", enabled}});
+            const QString id = store.create(); store.save(id, tree); return id;
+        };
+        const QString withKnowledge = savedChat(true), withoutKnowledge = savedChat(false);
+        ChatPanel panel; panel.setKnowledgePanel(new RagPanel); panel.setChatStore(&store);
+        panel.resize(900, 640); panel.show(); pump();
+        auto *icon = panel.findChild<QPushButton *>("composerKnowledgeToggle");
+        auto *use = panel.findChild<QFrame *>("knowledgeUseCard");
+        auto *drawerSwitch = use ? use->findChild<QCheckBox *>() : nullptr;
+        auto *drawer = panel.findChild<QWidget *>("conversationKnowledge");
+        auto *drawerToggle = panel.findChild<QPushButton *>("conversationKnowledgeToggle");
+        auto *composer = panel.findChild<QWidget *>("chatComposer");
+        const auto tinted = [&](const QString &token) {   // the icon's strokes are drawn in this colour
+            const QImage image = icon->icon().pixmap(18, 18).toImage();
+            const QColor want(token); int hits = 0;
+            for (int y = 0; y < image.height(); ++y) for (int x = 0; x < image.width(); ++x) {
+                const QColor c = image.pixelColor(x, y);
+                if (c.alpha() > 200 && qAbs(c.red() - want.red()) < 12 && qAbs(c.green() - want.green()) < 12 && qAbs(c.blue() - want.blue()) < 12) ++hits;
+            }
+            return hits > 4;
+        };
+        const auto drawerClosed = [&] { return drawer && !drawer->isVisibleTo(&panel) && drawerToggle && !drawerToggle->isChecked(); };
+        bool onlyIcon = icon && composer && icon->text().isEmpty() && composer->isAncestorOf(icon) && icon->isVisibleTo(&panel);
+        if (composer) for (auto *button : composer->findChildren<QAbstractButton *>())
+            onlyIcon &= !button->isVisibleTo(&panel) || !button->text().contains("nowledge");
+        check(onlyIcon && drawerSwitch && !composer->isAncestorOf(drawerSwitch),
+              "the composer shows Knowledge only as a database icon; the switch lives in the drawer");
+
+        panel.openChat(withoutKnowledge); pump();
+        check(!drawerSwitch->isChecked() && tinted(Theme::textSecondary()) && !tinted(Theme::accentPrimary())
+              && icon->accessibleName() == "Knowledge off" && icon->toolTip().startsWith("Knowledge off"),
+              "Knowledge off: the composer icon is grey and says it is off");
+        icon->click(); pump();
+        check(drawerSwitch->isChecked() && tinted(Theme::accentPrimary()) && drawerClosed()
+              && icon->accessibleName() == "Knowledge on · select sources",
+              "clicking the composer icon turns Knowledge on (orange, names the sources) without opening the drawer");
+        const bool wasDark = Theme::isDark();
+        Theme::setDark(!wasDark); pump();
+        const bool keptOnFlip = tinted(Theme::accentPrimary());
+        Theme::setDark(wasDark); pump();
+        check(keptOnFlip && tinted(Theme::accentPrimary()), "a theme change keeps the on icon orange");
+        if (!captures.isEmpty()) {
+            Theme::setDark(true); pump(120);
+            capture(composer, "composer-knowledge-on-dark");
+        }
+        icon->click(); pump();
+        check(!drawerSwitch->isChecked() && tinted(Theme::textSecondary()) && drawerClosed(),
+              "clicking it again turns Knowledge off without opening the drawer");
+        if (!captures.isEmpty()) {
+            capture(composer, "composer-knowledge-off-dark");
+            Theme::setDark(wasDark); pump();
+        }
+        drawerSwitch->click(); pump();
+        const bool followsOn = tinted(Theme::accentPrimary()) && icon->accessibleName().startsWith("Knowledge on");
+        drawerSwitch->click(); pump();
+        check(followsOn && tinted(Theme::textSecondary()) && icon->accessibleName() == "Knowledge off",
+              "the composer icon follows the drawer's Use in this conversation switch");
+
+        panel.openChat(withKnowledge); pump();
+        check(drawerSwitch->isChecked() && tinted(Theme::accentPrimary()), "opening a chat saved with Knowledge on shows the icon on");
+        panel.openChat(withoutKnowledge); pump();
+        check(!drawerSwitch->isChecked() && tinted(Theme::textSecondary()), "opening a chat saved with Knowledge off shows the icon off");
+        icon->click(); pump();
+        panel.openChat(withKnowledge); pump();
+        icon->click(); pump();   // and off here
+        panel.openChat(withoutKnowledge); pump();
+        const bool keptOn = drawerSwitch->isChecked() && tinted(Theme::accentPrimary());
+        panel.openChat(withKnowledge); pump();
+        check(keptOn && !drawerSwitch->isChecked() && tinted(Theme::textSecondary())
+              && store.load(withoutKnowledge)->knowledge()["enabled"].toBool() && !store.load(withKnowledge)->knowledge()["enabled"].toBool(),
+              "a composer-icon change is saved with that chat and restored when switching back");
+        panel.flushSave(); panel.hide();
+    }
+
     if (!captures.isEmpty()) {
         ChatPanel header;
         header.setKnowledgePanel(new RagPanel);
