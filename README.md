@@ -1,134 +1,263 @@
-# Magnite Space
+<div align="center">
 
-Train adapters, run models, and chat with your documents on your own machine.
-Magnite Space is a native C++20/Qt 6 desktop app backed by a local Python service.
-The release scope is local training, inference, and RAG; hosted inference and
-cloud training are excluded.
+<img src="docs/assets/brand/symbol.svg" alt="" width="96" height="96">
 
-**[magnite-spacev0.2 (v0.2-preview)](https://github.com/Ronit9320/magnite_llm/releases/tag/v0.2-preview):**
-a development preview for Linux x86-64 (AppImage), macOS on Apple silicon (DMG)
-and Windows x86-64 (installer), with signed in-app updates on all three. The
-Linux and Windows packages run models on the CPU; the macOS package uses the
-Apple GPU (Metal/MPS). Blueprints and Tool mode are still in
-development and are not part of this release.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/brand/wordmark-on-dark.svg">
+  <img src="docs/assets/brand/wordmark-on-light.svg" alt="Magnite Space" width="360">
+</picture>
 
-The macOS build is not notarized and the Windows installer is not code-signed,
-so both systems warn on first launch: see
-[macOS first launch](docs/MACOS_FIRST_LAUNCH.md) and
-[Windows first launch](docs/WINDOWS_FIRST_LAUNCH.md). The
-[installation guide](docs/INSTALL.md) covers all three packages,
-[release notes](docs/release/RELEASE_NOTES.md) list what changed, and
-[current limitations](docs/LIMITATIONS.md) list what is not done yet.
-How releases are built and published: [release pipeline](docs/development/RELEASE_PIPELINE.md)
-and [native package evidence](docs/development/NATIVE_PACKAGES.md).
+### Train, run and talk to language models on your own machine.
 
-Capture the current interface using the [screenshot instructions](docs/release/SCREENSHOTS.md).
+A native C++20 / Qt 6 desktop app with a local Python engine for model downloads,<br>
+LoRA fine-tuning, streaming inference and chat over your own documents.
 
-## What you can do
+[![Latest release](https://img.shields.io/github/v/release/Ronit9320/magnite_llm?include_prereleases&label=release&color=FF4A0E)](https://github.com/Ronit9320/magnite_llm/releases)
+[![License: MIT](https://img.shields.io/badge/license-MIT-201411)](LICENSE)
+![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20macOS%20%7C%20Windows-555)
+![C++20 / Qt 6](https://img.shields.io/badge/C%2B%2B20-Qt%206-41CD52?logo=qt&logoColor=white)
+![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white)
 
-- Download and manage Hugging Face models; connect to an existing Ollama service.
-- Fine-tune transformer models with LoRA or QLoRA and track training jobs.
-- Export, import, and activate trained adapters through the PEFT/torch engine.
-- In development, not in v0.2-preview: typed local workflows in Blueprints and Tool mode, with tool requests you review before they run. [Blueprints guide](docs/BLUEPRINTS.md)
-- Run local streaming inference with llama.cpp, torch, or an optional vLLM installation.
-- Ingest PDF, text, Markdown, and HTML documents, test retrieval, and use RAG in chat.
-- Explore the offline Docs reference: ML concepts, dataset quality, training results, examples and primary sources. Save useful articles and return to your reading position.
-- Watch how full the model's context is (ring, bar or banner, set in Settings) and let Magnite Space compact older messages automatically when a chat gets long.
-- Use the Studio 03 interface with light/dark themes and reduced motion.
+[**Download**](https://github.com/Ronit9320/magnite_llm/releases) ·
+[Install guide](docs/INSTALL.md) ·
+[Workflows](docs/WORKFLOWS.md) ·
+[Local API](docs/LOCAL_API.md) ·
+[Limitations](docs/LIMITATIONS.md) ·
+[Contributing](CONTRIBUTING.md)
 
-## Compatibility
+<br>
 
-| Workflow | Input / dependency | Current status |
-| --- | --- | --- |
-| GGUF inference | GGUF weights, llama-cpp-python | Tiny-model checks recorded on Linux; on macOS arm64 (M1) verified up to 1.5B models with Metal; hardware acceleration depends on the installed build |
-| Transformer inference | Compatible HF/local transformer weights, `[ml]` | torch path exercised with tiny models |
-| LoRA training | Transformer base weights and JSONL/CSV/text dataset, `[ml]` | Tiny-model workflow exercised; on macOS arm64 runs on MPS (12-step runs, M1) |
-| QLoRA training | Supported GPU and bitsandbytes quantization, `[ml]` | Historical tiny-model check; not a promise of support on every device; not supported on macOS |
-| Trained adapter inference | PEFT adapter and matching base model, `[ml]` | Activation restarts torch; clearing unloads the model |
-| RAG | sentence-transformers; pypdf for PDF, both in `[ml]` | Local SQLite/NumPy retrieval; first use may download embedding weights |
-| vLLM / Ollama | Separately installed engine/service | Integrations exist; live release verification pending |
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/screenshots/training-studio-light.png">
+  <img src="docs/assets/screenshots/training-studio-dark.png" alt="Magnite Space Training studio: experiment results, loss curves and local GPU usage" width="880">
+</picture>
 
-GGUF weights are for the inference path, not the ordinary PEFT training input.
-The local service uses a custom SSE protocol and is not a drop-in OpenAI API.
-See [API examples](docs/LOCAL_API.md) and [known limitations](docs/LIMITATIONS.md).
-The [backend process map](docs/development/BACKEND_PROCESS.md) traces startup and service calls;
-the [backend audit](docs/development/BACKEND_AUDIT.md) records findings, tests, and remaining gaps.
+</div>
 
-## Build and run
+> [!NOTE]
+> **Magnite Space is a development preview.** The current release is
+> [**magnite-spacev0.2 (v0.2-preview)**](https://github.com/Ronit9320/magnite_llm/releases/tag/v0.2-preview)
+> for Linux x86-64, macOS on Apple silicon and Windows x86-64. Expect rough edges,
+> and read the [known limitations](docs/LIMITATIONS.md) before relying on it.
 
-Requires Python 3.10+, CMake 3.20+, a C++20 compiler, and Qt 6 Widgets, Network,
-and Svg development packages, plus OpenSSL Crypto development files. Python dependencies may compile native code,
-including llama-cpp-python. See [installation details](docs/INSTALL.md).
+## Contents
+
+- [Why Magnite Space](#why-magnite-space)
+- [Features](#features)
+- [Screenshots](#screenshots)
+- [Download](#download)
+- [Build from source](#build-from-source)
+- [Supported workflows](#supported-workflows)
+- [How it works](#how-it-works)
+- [Privacy](#privacy)
+- [Documentation](#documentation)
+- [Contributing](#contributing)
+- [License](#license)
+
+## Why Magnite Space
+
+- **Everything stays local.** Training, inference and document search run on your
+  computer. There is no account, no cloud training and no telemetry.
+- **One app for the whole loop.** Find a model, fine-tune an adapter on your data,
+  compare runs, then chat with the result. No notebooks or glue scripts.
+- **Native, not a web wrapper.** A Qt 6 desktop client supervises a FastAPI backend
+  on a random loopback port, guarded by a per-launch secret.
+- **Clear about what it can do.** Every engine and platform claim is backed by recorded
+  checks, and what is not verified yet is listed in [limitations](docs/LIMITATIONS.md).
+
+## Features
+
+| Feature | What it does |
+| --- | --- |
+| 🧭 **Model hub** | Search Hugging Face, see parameter counts, context size, license and a memory estimate for *your* device, compare models side by side and download them in the background. Connect an existing Ollama service. |
+| 📚 **Library** | Local models and adapters organized by project and folder, plus a Downloads view with resume, cancel and history. |
+| 🎯 **Training studio** | LoRA and QLoRA fine-tuning from JSONL, CSV or plain text, with live loss, learning rate, gradient norm, throughput and GPU memory. |
+| 🔭 **Run observatory** | Review finished runs, compare against a baseline and reuse a run's settings for the next experiment. |
+| 💬 **Conversation** | Streaming chat with llama.cpp, torch or vLLM. Markdown replies, edit-and-resend with versions, collapsible thinking, pinned chats and projects. A context meter compacts older messages when a chat gets long. |
+| 🗂️ **Knowledge (RAG)** | Add PDF, text, Markdown and HTML files. Hybrid keyword + vector search, a choice of embedding models, and a "try a question" panel that shows exactly which passages the model will see. |
+| 🧩 **Adapters** | Activate a trained adapter in chat, export it as a portable archive and import it elsewhere. |
+| 📖 **Docs** | An offline reference built into the app: a guided first hour, ML concepts, dataset quality, reading training results and primary sources. |
+| 🎨 **Studio interface** | Light and dark themes, reduced motion, keyboard navigation and a Settings window with diagnostics, storage controls and signed in-app updates. |
+
+**In development on `dev`, not in v0.2-preview:**
+
+| Feature | What it does |
+| --- | --- |
+| 🧪 **Blueprints** | Build typed local workflows on a canvas from model, knowledge, transform, tool and output steps. Test them, rerun them and inspect a full trace of every run. [Blueprints guide](docs/BLUEPRINTS.md) |
+| 🛠️ **Tool mode** | Let a local model propose commands and file edits, and review each request before it runs. |
+
+## Screenshots
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/assets/screenshots/model-hub.png" alt="Model hub search results with device memory bar"><br><sub><b>Model hub</b>: search, filter and size models for your device</sub></td>
+    <td width="50%"><img src="docs/assets/screenshots/model-details.png" alt="Model details with weight variant and memory estimate"><br><sub><b>Model details</b>: pick a weight variant and see the memory it needs</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/assets/screenshots/conversation-knowledge.png" alt="Conversation with the Knowledge drawer open"><br><sub><b>Conversation + Knowledge</b>: chat with your documents</sub></td>
+    <td><img src="docs/assets/screenshots/training-observatory.png" alt="Run observatory comparing training runs"><br><sub><b>Run observatory</b>: compare experiments against a baseline</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/assets/screenshots/docs-reference.png" alt="Built-in offline Docs reference"><br><sub><b>Docs</b>: the offline reference, inside the full app window</sub></td>
+    <td><img src="docs/assets/screenshots/settings.png" alt="Settings window on the Runtime page"><br><sub><b>Settings</b>: runtime, storage, diagnostics and updates</sub></td>
+  </tr>
+</table>
+
+<details>
+<summary><b>Blueprints and Tool mode</b> (in development)</summary>
+<br>
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/assets/screenshots/blueprints-canvas.png" alt="Blueprint canvas with model and transform steps"><br><sub><b>Blueprint canvas</b>: typed steps with a per-node model and adapter</sub></td>
+    <td width="50%"><img src="docs/assets/screenshots/blueprints-run.png" alt="Blueprint run with per-step timings and a failed step"><br><sub><b>Run trace</b>: inputs, outputs and timing for every step</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/assets/screenshots/tool-approval.png" alt="Tool mode command waiting for approval"><br><sub><b>Tool mode</b>: every command waits for your approval</sub></td>
+    <td><img src="docs/assets/screenshots/downloads.png" alt="Downloads view with an active and an unfinished download"><br><sub><b>Downloads</b>: progress, resume and history</sub></td>
+  </tr>
+</table>
+
+</details>
+
+<sub>Screenshots use the app's built-in synthetic fixture data. See
+[how they are captured](docs/release/SCREENSHOTS.md).</sub>
+
+## Download
+
+Get the packages from the [releases page](https://github.com/Ronit9320/magnite_llm/releases).
+Each one bundles Qt and its own Python runtime and updates itself from
+**Settings → Updates**, with signed update metadata.
+
+| Platform | Package | Acceleration | First launch |
+| --- | --- | --- | --- |
+| 🐧 Linux x86-64 (glibc 2.35+) | `.AppImage` | CPU | `chmod +x`, then run it from a writable folder |
+| 🍎 macOS 14+, Apple silicon | `.dmg` | Metal / MPS | [Not notarized: approve once](docs/MACOS_FIRST_LAUNCH.md) |
+| 🪟 Windows 10 (1809+) / 11, x64 | `-setup.exe` | CPU | [Not code-signed: approve once](docs/WINDOWS_FIRST_LAUNCH.md) |
+
+Check each download against the release's `SHA256SUMS`. The full
+[installation guide](docs/INSTALL.md) covers updates, FUSE-less Linux systems and
+where data is stored.
+
+## Build from source
+
+You need Python 3.10+, CMake 3.20+, a C++20 compiler, Qt 6 (Widgets, Network, Svg)
+development packages and OpenSSL Crypto development files.
 
 ```bash
 git clone https://github.com/Ronit9320/magnite_llm.git
 cd magnite_llm
 python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install -e 'backend[ml]'
+python -m pip install -e 'backend[ml]'   # use -e backend for GGUF chat only
 cmake -S app -B build
-cmake --build build -j2
+cmake --build build -j4
 ./build/magnite-app
 ```
 
-For GGUF inference without training/RAG, install `-e backend` instead. Keep the
-binary in `build/` and the virtual environment in `.venv/`: backend discovery
-currently depends on this checkout layout. vLLM and Ollama are separate installs.
+Keep the binary in `build/` and the virtual environment in `.venv/`: a source build
+finds its backend from that layout. vLLM and Ollama are separate installs. On Windows,
+see [BUILD_WINDOWS.md](BUILD_WINDOWS.md).
 
-Start with the [workflow guide](docs/WORKFLOWS.md) and the small
-[example inputs](examples/README.md). For failures, use the
-[troubleshooting guide](docs/TROUBLESHOOTING.md).
+<details>
+<summary><b>Run the checks</b></summary>
 
-## Architecture and data
-
-```text
-Qt desktop: Model hub | Library | Training | Conversation (+ Knowledge) | Docs | Settings (window)
-                         |
-                 BackendClient HTTP/SSE
-                         |
-           FastAPI on 127.0.0.1:<random port>
-       /models /datasets /training /adapters /inference /rag /health
-                         |
-       Local engines, SQLite stores, model and embedding caches
+```bash
+PYTHONPATH=backend/src .venv/bin/python -m unittest discover -s backend/tests -v
+QT_QPA_PLATFORM=offscreen ./build/magnite-app --theme-check
+QT_QPA_PLATFORM=offscreen ./build/magnite-app --ui-check
+QT_QPA_PLATFORM=offscreen ./build/magnite-app --selftest
 ```
 
-The client starts and supervises the backend; the C++ shell never performs ML.
-Application data defaults to `~/.magnite` on Linux. `MAGNITE_HOME` overrides it;
-model hub caches and Qt settings have separate locations. See
-[storage and privacy](docs/STORAGE_AND_PRIVACY.md) before moving or backing up data.
+End-to-end checks with tiny real models (`MAGNITE_SELFTEST_INFERENCE=1`,
+`_TRAINING`, `_ADAPTER`, `_RAG` and more) are listed in
+[CONTRIBUTING.md](CONTRIBUTING.md#verification).
 
-Training, inference, and document processing run locally. Model searches and
-weight downloads contact Hugging Face; Ollama uses its configured service URL.
-Preview update checks contact GitHub.
-There is no application telemetry implementation. Cached weights are needed
-for offline work. The backend is intended for local desktop use. When the app
-launches it, every request needs a per-launch secret and a loopback `Host`; a
-backend you start by hand without `MAGNITE_API_TOKEN` has no credential check.
-Linux integration checks now cover authenticated API access and updater coordination;
-macOS results for earlier builds are recorded separately.
+</details>
 
-## Development and release
+New here? Follow the [workflow guide](docs/WORKFLOWS.md) with the small
+[example inputs](examples/README.md). If something fails, see
+[troubleshooting](docs/TROUBLESHOOTING.md).
 
-- [Contributing and verification](CONTRIBUTING.md)
-- [Current native package evidence](docs/development/NATIVE_PACKAGES.md)
-- [Documentation consistency review](docs/development/DOCUMENTATION_REVIEW.md)
-- [Historical source verification](docs/release/VERIFICATION.md)
-- [Release checklist](RELEASE_CHECKLIST.md) and [release notes](docs/release/RELEASE_NOTES.md)
-- [Current theme rules and branch workflow](CONTRIBUTING.md)
-- [Security reporting](SECURITY.md)
+## Supported workflows
 
-The [September audit](docs/development/AUDIT_2026-09-27.md) preserves historical defects and their
-subsequent repairs; its follow-up supersedes the original findings. It is not a
-promise that every engine or hardware configuration has been tested.
+| Workflow | Needs | Status |
+| --- | --- | --- |
+| GGUF inference | GGUF weights, llama-cpp-python | Checked with tiny models on Linux; up to 1.5B models with Metal on an M1 |
+| Transformer inference | HF/local transformer weights, `[ml]` | torch path checked with tiny models |
+| LoRA training | Transformer base model + JSONL/CSV/text dataset, `[ml]` | Tiny-model workflow checked; runs on MPS on Apple silicon |
+| QLoRA training | Supported GPU + bitsandbytes, `[ml]` | Historical tiny-model check; not supported on macOS |
+| Adapter chat | PEFT adapter + matching base model, `[ml]` | Activating restarts the torch engine |
+| RAG | sentence-transformers, pypdf (in `[ml]`) | Local SQLite + NumPy; first use may download embedding weights |
+| vLLM / Ollama | Installed separately | Integrations exist; live release checks pending |
+
+GGUF weights are for inference, not training. The local service uses its own SSE
+protocol and is not a drop-in OpenAI API: see the [API examples](docs/LOCAL_API.md).
+
+## How it works
+
+```mermaid
+flowchart LR
+    subgraph Desktop["Qt 6 desktop app (C++20)"]
+        UI["Model hub · Library · Training<br/>Conversation + Knowledge · Docs · Settings"]
+        BC["BackendClient<br/>HTTP + SSE"]
+        BM["BackendManager<br/>spawns and supervises"]
+    end
+    subgraph Backend["FastAPI backend on 127.0.0.1:random port"]
+        R["/models /datasets /training<br/>/adapters /inference /rag /health"]
+    end
+    subgraph Local["On your disk"]
+        E["llama.cpp · torch/PEFT · vLLM"]
+        S[("SQLite stores<br/>model and embedding caches")]
+    end
+    UI --> BC -- "Bearer token, loopback only" --> R
+    BM -. starts .-> Backend
+    R --> E
+    R --> S
+```
+
+The desktop client starts and supervises the backend and never does ML itself.
+Heavy libraries (torch, transformers, PEFT, bitsandbytes) load lazily, so the app starts
+without the `[ml]` extras. The [architecture notes](docs/development/architecture.md)
+and the [backend process map](docs/development/BACKEND_PROCESS.md) go deeper.
+
+## Privacy
+
+- Training, inference and document processing run locally. There is no telemetry.
+- Model searches and downloads contact Hugging Face. Ollama uses the service URL you
+  configure. Update checks contact GitHub and can be switched off.
+- An app-launched backend accepts only loopback requests carrying a per-launch secret.
+- Data lives in `~/.magnite` (Linux/macOS) or `%APPDATA%/Magnite` (Windows);
+  `MAGNITE_HOME` overrides it.
+
+Details, backups and deletion: [storage and privacy](docs/STORAGE_AND_PRIVACY.md).
+
+## Documentation
+
+| Using the app | Building and releasing |
+| --- | --- |
+| [Installation](docs/INSTALL.md) | [Contributing and verification](CONTRIBUTING.md) |
+| [Workflows](docs/WORKFLOWS.md) | [Windows source build](BUILD_WINDOWS.md) |
+| [Blueprints and Tool mode](docs/BLUEPRINTS.md) | [Developer docs index](docs/development/README.md) |
+| [Local API](docs/LOCAL_API.md) | [Release pipeline](docs/development/RELEASE_PIPELINE.md) |
+| [Storage and privacy](docs/STORAGE_AND_PRIVACY.md) | [Native package evidence](docs/development/NATIVE_PACKAGES.md) |
+| [Troubleshooting](docs/TROUBLESHOOTING.md) | [Release checklist](RELEASE_CHECKLIST.md) |
+| [Known limitations](docs/LIMITATIONS.md) | [Release notes](docs/release/RELEASE_NOTES.md) · [Changelog](CHANGELOG.md) |
+
+## Contributing
+
+Contributions are welcome. Branch from `dev`, follow the theme rules and run the checks
+in [CONTRIBUTING.md](CONTRIBUTING.md). Report security issues privately as described
+in [SECURITY.md](SECURITY.md).
 
 ## License
 
-Magnite Space's original code, documentation, and example inputs are under the
-[MIT license](LICENSE). Third-party assets and dependencies retain their own
-terms; see [third-party notices](THIRD_PARTY_NOTICES.md). Model and dataset licenses
-are separate from the app's license.
+Magnite Space's code, documentation and example inputs are [MIT licensed](LICENSE).
+Third-party assets and dependencies keep their own terms; see
+[third-party notices](THIRD_PARTY_NOTICES.md). Model and dataset licenses are separate
+from the app's.
 
-## Windows build
-
-Most Windows users should use the installer from the releases page. To build from
-source on Windows, see [BUILD_WINDOWS.md](BUILD_WINDOWS.md).
+<div align="center">
+<br>
+<sub>Built for people who want their models, data and experiments on their own machine.</sub>
+</div>
