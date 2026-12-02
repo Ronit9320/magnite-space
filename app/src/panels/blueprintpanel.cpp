@@ -26,6 +26,7 @@
 #include "widgets/edgescrollbar.h"
 #include "widgets/floatingpanel.h"
 #include "widgets/settingswindow.h"
+#include "widgets/holdpaint.h"
 #include "widgets/shortcuts.h"
 #include "widgets/spinbox.h"
 #include "widgets/surface.h"
@@ -2524,7 +2525,9 @@ void BlueprintPanel::openRun(const QString &id) {
             if (!error.isEmpty() && run.isEmpty()) { Ui::showNotice(self, "Inspect run", error); return; }
             self->showRun(id, run);
         };
-        const auto cached = m_preview->run(id);
+        // A summary from the run list has no steps yet: wait for them instead of showing an empty trace first.
+        auto cached = m_preview->run(id);
+        if (!cached["details"].toBool()) cached = {};
         if (!cached.isEmpty()) display(cached, QString{});
         m_preview->loadRun(id, [display, cached](const auto &run, const auto &error) {
             if (cached.isEmpty()) display(run, error);
@@ -2757,6 +2760,8 @@ void BlueprintPanel::refreshRun() {
                                  "cardMeta"));
         row->addWidget(label(BlueprintPreview::duration(step["duration"].toInteger(-1)), "blueprintCode"));
         auto *arrow = label(button->isChecked() ? "⌄" : "›", "cardMeta");
+        arrow->setFixedWidth(12);  // the two arrows differ in width, which would shift the time beside them
+        arrow->setAlignment(Qt::AlignCenter);
         row->addWidget(arrow);
         cardLayout->addLayout(row);
         if (step.contains("error")) {
@@ -2819,6 +2824,8 @@ void BlueprintPanel::refreshRun() {
         m_trace->addSpacing(6);
         connect(button, &QPushButton::toggled, info, [this, info, arrow, id](bool expanded) {
             m_expanded.insert(id, expanded);
+            // Otherwise the steps flash squeezed into, or spread over, the page's old height.
+            Ui::holdPaint(m_traceScroll);
             info->setVisible(expanded);
             arrow->setText(expanded ? "⌄" : "›");
         });

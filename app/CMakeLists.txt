@@ -110,6 +110,7 @@ set(MAGNITE_SOURCES
     src/widgets/blueprintscene.h
     src/widgets/blueprintstyle.cpp
     src/widgets/blueprintstyle.h
+    src/widgets/holdpaint.h
     src/widgets/blueprintview.cpp
     src/widgets/blueprintview.h
     src/panels/modelhubpanel.cpp

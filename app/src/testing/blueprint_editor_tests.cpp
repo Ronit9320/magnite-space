@@ -24,6 +24,7 @@
 #include <QListWidget>
 #include <QMimeData>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QShortcut>
 #include <QCursor>
 #include <QDir>
@@ -1119,6 +1120,59 @@ void checkWorkspaceFixes(BlueprintPreview &preview, const QString &captures) {
     check(listed && updated, "Recent runs updates while it is open");
     pump(250);
     check(visibleText(panel, "Last run completed"), "the library row shows the newest run result");
+
+    // Opening or closing a step of an inspected run never paints the steps at a size they do not keep.
+    for (auto *button : panel.findChildren<QPushButton *>())
+        if (button->isVisible() && button->text() == "Open" && visibleText(*button->parentWidget(), "Fix run")) {
+            button->click();
+            break;
+        }
+    pump(100);
+    if (auto *bar = panel.findChild<BlueprintTopBar *>())
+        if (auto *history = visibleButton(*bar, "Run history")) history->click();
+    pump(100);
+    if (auto *inspect = visibleButton(panel, "Inspect")) inspect->click();
+    pump(200);
+    QList<QPushButton *> steps;
+    for (auto *step : panel.findChildren<QPushButton *>("blueprintStep"))
+        if (step->isVisible()) steps << step;
+    struct Frames : QObject {
+        QHash<QObject *, QList<QRect>> cards;  // every geometry each card was painted with
+        bool headersMoved = false;
+        bool eventFilter(QObject *object, QEvent *event) override {
+            auto *card = qobject_cast<QWidget *>(object);
+            if (event->type() == QEvent::Paint && card && card->objectName() == "blueprintStepCard") {
+                cards[card] << card->geometry();
+                headersMoved |= card->findChild<QPushButton *>("blueprintStep")->y() != 0;
+            }
+            return false;
+        }
+    };
+    bool steady = steps.size() > 3;
+    const auto toggle = [&](QPushButton *step) {
+        QHash<QObject *, QRect> before;
+        for (auto *each : steps) before[each->parentWidget()] = each->parentWidget()->geometry();
+        Frames frames;
+        qApp->installEventFilter(&frames);
+        click(step, step->rect().center());
+        pump(50);
+        qApp->removeEventFilter(&frames);
+        steady &= !frames.headersMoved;
+        for (auto it = frames.cards.cbegin(); it != frames.cards.cend(); ++it)
+            for (const auto &painted : it.value())
+                steady &= painted == before[it.key()] || painted == qobject_cast<QWidget *>(it.key())->geometry();
+    };
+    for (auto *step : steps) toggle(step);
+    if (auto *trace = panel.findChild<QScrollArea *>("blueprintRunDetails")) {
+        steady &= trace->verticalScrollBar()->maximum() > 0;  // otherwise nothing could be squeezed
+        trace->verticalScrollBar()->setValue(trace->verticalScrollBar()->maximum() / 2);
+        pump(50);
+    }
+    save(panel, "blueprints-inspected-run-dark.png");
+    for (auto *step : steps) toggle(step);
+    check(steady, "opening and closing the steps of an inspected run paints no squeezed or shifted frame");
+    if (auto *library = visibleNamed<QPushButton>(panel, "Back to library")) library->click();
+    pump(50);
     preview.deleteBlueprint("fix-run");
 
     // The dashes of a running wire travel from the output to the input.
@@ -1749,6 +1803,34 @@ void checkDetails(BlueprintPreview &preview) {
     select(first);
     key(view->viewport(), Qt::Key_I, {}, "i");
     pump(50);
+    // Every node and tab gets the height its own text needs, up to the free canvas.
+    {
+        QSet<int> heights;
+        bool fits = true;
+        auto *scroll = details->findChild<QScrollArea *>("blueprintDetailsScroll");
+        for (const auto &value : nodes) {
+            const auto id = value.toObject()["id"].toString();
+            details->hide();
+            select(id);
+            key(view->viewport(), Qt::Key_I, {}, "i");
+            pump(50);
+            for (const char *name : {"Inputs & outputs", "Last run", "Overview"}) {
+                tab(name);
+                heights.insert(details->height());
+                const auto *page = scroll->widget()->layout();
+                const auto open = view->openArea().adjusted(0, -FloatingPanel::shadowMargin(), 0, FloatingPanel::shadowMargin());
+                const bool full = details->height() == open.height();
+                fits &= (full || (scroll->verticalScrollBar()->maximum() == 0
+                                          && scroll->viewport()->height() == page->totalHeightForWidth(scroll->viewport()->width())))
+                    && open.top() <= details->y() && details->geometry().bottom() <= open.bottom();
+            }
+        }
+        check(fits && heights.size() > 4, "the details window is as tall as the open tab of its node needs");
+        details->hide();
+        select(first);
+        key(view->viewport(), Qt::Key_I, {}, "i");
+        pump(50);
+    }
     const auto about = docs[BlueprintPreview::operationId(nodes.at(0).toObject())].toObject()["about"].toString();
     check(details->isVisible() && !about.isEmpty() && visibleText(*details, about.left(30)),
           "i opens the details window for the selected node");
