@@ -425,7 +425,7 @@
         [
           "create",
           "Create and connect nodes",
-          "<p>Open <strong>Blueprints</strong> in the sidebar. <strong>Create new</strong> starts an empty workflow, and the <strong>Request triage example</strong> creates an editable draft to learn from.</p><ol><li>Choose <strong>Add node</strong> and pick a card, or reuse one from <strong>Saved nodes</strong>.</li><li>Click an output dot, then a matching input dot, to connect them. An output can feed several inputs; each input has one source.</li><li>Select a node and use <strong>Configure</strong> to set its operation, ports and settings. For Model and Reasoning nodes, choose a downloaded Transformers checkpoint.</li></ol><p><strong>Workflow nodes</strong> lists every node and its links; selecting a link reveals the node at the other end.</p>"
+          "<p>Open <strong>Blueprints</strong> in the sidebar. <strong>Create new</strong> starts an empty workflow, and the library lists your blueprints with their last run.</p><ol><li>Choose <strong>Add node</strong> and pick a card, or reuse one from <strong>Saved nodes</strong>.</li><li>Click an output dot, then a matching input dot, to connect them. An output can feed several inputs; each input has one source.</li><li>Select a node and use <strong>Configure</strong> to set its operation, ports and settings. For Model and Reasoning nodes, choose a downloaded Transformers checkpoint.</li></ol><p><strong>Workflow nodes</strong> lists every node and its links; selecting a link reveals the node at the other end.</p>"
         ],
         [
           "save",

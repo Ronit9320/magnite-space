@@ -20,10 +20,12 @@ public:
     // node is empty for a library entry; anchor is the rectangle (in the parent) it opens beside.
     void showFor(const QString &operation, const QJsonObject &node, const QJsonObject &graph,
                  const QJsonObject &lastStep, const QRect &anchor);
+    // Shows a canvas node's current name, wires and last run, keeping the open tab and the window's place.
+    void refresh(const QJsonObject &node, const QJsonObject &graph, const QJsonObject &lastStep);
     // The explanations for every operation, keyed by operation id (from :/blueprints/node-docs.json).
     static QJsonObject docs();
-    // The node the window describes, or empty for a library entry.
-    QString nodeId() const { return m_nodeId; }
+    // The canvas node the window describes, or empty for a library entry.
+    QString nodeId() const { return m_graph.isEmpty() ? QString() : m_nodeId; }
 
 signals:
     void editRequested(const QString &nodeId);
@@ -36,6 +38,7 @@ protected:
     void mouseReleaseEvent(QMouseEvent *event) override;
 
 private:
+    void fill(const QString &operation, const QJsonObject &node, const QJsonObject &graph, const QJsonObject &lastStep);
     void place(const QRect &anchor);
 
     const BlueprintPreview &m_preview;
@@ -51,5 +54,7 @@ private:
     QWidget *m_lastRunTab;
     QHBoxLayout *m_footer;
     QString m_nodeId;
+    QJsonObject m_graph;
+    QJsonObject m_lastStep;
     QPoint m_dragFrom;
 };

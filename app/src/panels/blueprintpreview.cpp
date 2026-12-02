@@ -366,7 +366,7 @@ BlueprintPreview::BlueprintPreview(BackendClient *backend, QObject *parent, bool
         catalog.append(QJsonObject{{"id", "append-rows"}, {"kind", "dataset"}, {"label", "Save to dataset"},
             {"detail", "Add rows to a Training dataset, found by name or created on first use. No approval: it is the app's own data."},
             {"settings", QJsonArray{QJsonObject{{"key", "dataset_name"}, {"label", "Training dataset"},
-                {"default", "Blueprint examples"}, {"placeholder", "Triage corrections"}}}},
+                {"default", "Blueprint examples"}, {"placeholder", "Corrected examples"}}}},
             {"in", QJsonArray{port("rows", "Rows", "array")}},
             {"out", QJsonArray{port("receipt", "Receipt", "receipt")}}});
         catalog.append(QJsonObject{{"id", "train-lora"}, {"kind", "training"}, {"label", "Train adapter"},

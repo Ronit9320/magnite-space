@@ -52,7 +52,9 @@ BlueprintNodeFields::BlueprintNodeFields(BlueprintPreview &preview, const QStrin
     body->setContentsMargins(0, 0, 0, 0);
     body->setSpacing(7);
     m_kind = new ComboBox;
-    m_operation = new ComboBox;
+    // Not shown: the node library adds each operation as its own node. It still tracks the current one.
+    m_operation = new ComboBox(this);
+    m_operation->hide();
     for (const auto &value : m_preview.fixtures()["nodeTypes"].toArray()) {
         const auto entry = value.toObject();
         m_kind->addItem(entry["label"].toString(), entry["id"].toString());
@@ -61,7 +63,6 @@ BlueprintNodeFields::BlueprintNodeFields(BlueprintPreview &preview, const QStrin
     if (!kind.isEmpty() && m_kind->findData(kind) < 0) m_kind->addItem("Unavailable · " + kind, kind);
     m_kind->setCurrentIndex(qMax(0, m_kind->findData(kind)));
     Surface::field(body, "Node kind", m_kind);
-    Surface::field(body, "What it does", m_operation);
     m_detail = caption({});
     body->addWidget(m_detail);
     m_name = new QLineEdit(node["name"].toString());
@@ -533,7 +534,7 @@ QJsonObject BlueprintNodeFields::build(QString *error, QWidget **focus) const {
         return QJsonObject{};
     };
     const auto code = m_operation->currentData().toString();
-    if (code.isEmpty()) return fail("Choose what this node does.", m_operation);
+    if (code.isEmpty()) return fail("Choose a node kind.", m_kind);
     const auto nodeId = m_original["id"].toString(BlueprintPreview::id());
     auto node = code == BlueprintPreview::operationId(m_original)
         ? m_original : m_preview.makeNode(code, nodeId, m_original["x"].toInt(), m_original["y"].toInt());
@@ -677,7 +678,7 @@ QJsonObject BlueprintNodeFields::build(QString *error, QWidget **focus) const {
     return node;
 }
 
-QWidget *BlueprintNodeFields::firstField() const { return m_operation; }
+QWidget *BlueprintNodeFields::firstField() const { return m_kind; }
 
 void BlueprintNodeFields::setHelpShown(bool shown) {
     if (m_helpShown == shown) return;

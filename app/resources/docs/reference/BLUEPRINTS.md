@@ -8,8 +8,10 @@ its active adapter with ordinary messages. Activate trained weights in
 and result.
 
 Open **Blueprints** from the desktop sidebar to build a workflow from typed steps.
-**Create new** starts an empty workflow. **Request triage example** creates an
-editable draft that summarizes a request and returns a structured review record.
+**Create new** starts an empty workflow. The library lists every blueprint with its
+revision and last run; search it by name or description. **Recent runs** updates
+while it is open. Enter starts a run from an input box and Shift+Enter adds a line
+(Settings can change the send key).
 
 1. Open **Add node** on the canvas. Choose a built-in card or open **Saved
    nodes**, then configure the operation and ports. The
@@ -49,11 +51,13 @@ connects two local Model nodes through a typed JSON transform. It includes a
 portable graph, sample tickets with expected results, and fixture and live
 tests for trying linked LoRA adapters.
 
-## Assemble a request-triage workflow
+## Assemble a request-record workflow
 
-Choose **Request triage example** in Blueprints. Select **Summarize request**,
-choose a local Transformers checkpoint in **Configure**, then save the
-revision. Open **Test & run** and enter a request such as
+Choose **Create new** and add the steps in the table below. Select the Model node
+(**Summarize request**), choose a local Transformers checkpoint, set **Response
+format** to **Plain text**, then save the revision. Changing the response format
+also changes the format instruction in the system prompt and keeps the rest of it.
+ Open **Test & run** and enter a request such as
 “Please send replacement labels for order 245.” The run returns a JSON object
 with a model-written `summary` and a fixed `status` of `Needs review`. Each
 step shows its inputs and outputs in the run trace. The saved revision can also
@@ -64,8 +68,8 @@ run from Blueprint mode in Conversation.
 | Incoming request | Text supplied at run time | Text on `value` |
 | Summarize request | The text on `value`, plus the system prompt saved on the Model node | Text on `value` (Plain text response) |
 | Review status | A JSON string saved on the Constant node | Text on `value` |
-| Build triage record | Text on `summary` and `status` | JSON object with those two keys |
-| Triage record | The assembled object | The workflow result |
+| Build record | Text on `summary` and `status` | JSON object with those two keys |
+| Record | The assembled object | The workflow result |
 
 Model, Reasoning, and Build an object nodes let you add named data ports. In
 **Configure**, the key is used in connections, JSON and node tests. The label is

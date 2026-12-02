@@ -43,10 +43,12 @@ signals:
 
 protected:
     void changeEvent(QEvent *event) override;
+    void showEvent(QShowEvent *event) override;
     bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
     void showRecentRuns();
+    void setupLibrary(QVBoxLayout *page);
     void refreshLibrary();
     void openBlueprint(const QString &id);
     void showBlueprint(const QJsonObject &graph);
@@ -54,7 +56,6 @@ private:
     void setupCreatePage();
     void showCreatePage();
     void createBlueprint();
-    void createTriageExample();
     void editDetails();
     void deleteBlueprint(const QString &id);
     void duplicate(const QJsonObject &graph);
@@ -79,7 +80,8 @@ private:
                            const QString &fromNode, const QString &outPort);
     void configureNode(const QString &id);
     void saveNodeTemplate(const QString &id);
-    void addNode(const QJsonObject &node);
+    // reveal moves the camera to the node; a node dropped at a chosen spot stays where the person put it.
+    void addNode(const QJsonObject &node, bool reveal = true);
     void removeNode(const QString &id);
     void showNodeMenu(const QString &id, const QPoint &screenPosition, const QPointF &graphPosition);
     void renameNode(const QString &id);
@@ -105,6 +107,8 @@ private:
     void startRun();
     void runFromCanvas();
     void showNodeDetails(const QString &id);
+    QJsonObject lastStep(const QString &node) const;
+    void refreshDetails();
     void showEntryDetails(const BlueprintLibraryDock::Entry &entry, const QRect &anchor);
     void showCanvasRun(const QJsonObject &run);
     void showRunToast(const QJsonObject &run);
@@ -128,6 +132,12 @@ private:
 
     QStackedWidget *m_pages;
     QWidget *m_library;
+    QWidget *m_libraryTools = nullptr;
+    QLineEdit *m_librarySearch = nullptr;
+    ComboBox *m_libraryFilter = nullptr;
+    QLabel *m_libraryCount = nullptr;
+    QTimer *m_libraryRefresh = nullptr;
+    QHash<QString, QString> m_runStatuses;
     QWidget *m_workspace;
     QWidget *m_createPage;
     QLineEdit *m_newName;

@@ -26,6 +26,7 @@
 #include "widgets/edgescrollbar.h"
 #include "widgets/floatingpanel.h"
 #include "widgets/settingswindow.h"
+#include "widgets/shortcuts.h"
 #include "widgets/spinbox.h"
 #include "widgets/surface.h"
 #include "widgets/tabwidget.h"
@@ -207,6 +208,49 @@ QLabel *statusLabel(const QString &status) {
 bool running(const QJsonObject &run) {
     const auto status = run["status"].toString();
     return status == "running" || status == "waiting" || status == "queued";
+}
+
+// Where a run was started from, in the words the app uses for that place.
+QString runSource(const QJsonObject &run) {
+    const auto source = run["source"].toString();
+    return source != "Local chat" ? source : run["toolChat"].toBool() ? QString("Tool mode") : QString("Conversation");
+}
+
+QString runTime(const QJsonObject &run) {
+    return QDateTime::fromMSecsSinceEpoch(run["created"].toInteger()).toString("d MMM, h:mm AP");
+}
+
+// One rounded surface holding divided rows, as in the Library panel.
+QVBoxLayout *listSurface(QVBoxLayout *parent) {
+    auto *surface = new QFrame;
+    surface->setObjectName("libraryListSurface");
+    auto *layout = new QVBoxLayout(surface);
+    layout->setContentsMargins(1, 1, 1, 1);
+    layout->setSpacing(0);
+    parent->addWidget(surface);
+    return layout;
+}
+
+// A row with an icon, a title and a detail line; the caller adds its badges and actions.
+QHBoxLayout *listRow(QVBoxLayout *list, const QString &icon, const QColor &tone, const QString &title, const QString &detail) {
+    auto *frame = new QFrame;
+    frame->setObjectName("libraryListRow");
+    auto *row = new QHBoxLayout(frame);
+    row->setContentsMargins(14, 11, 14, 11);
+    row->setSpacing(8);
+    auto *glyph = label({});
+    glyph->setPixmap(Theme::coloredIcon(icon, tone, 16).pixmap(16, 16));
+    row->addWidget(glyph);
+    row->addSpacing(4);
+    auto *identity = new QVBoxLayout;
+    identity->setSpacing(3);
+    identity->addWidget(wrapped(title, "hubSectionTitle"));
+    identity->addWidget(wrapped(detail, "hubMeta"));
+    row->addLayout(identity, 1);
+    if (list->count()) list->itemAt(list->count() - 1)->widget()->setProperty("lastRow", false);
+    frame->setProperty("lastRow", true);
+    list->addWidget(frame);
+    return row;
 }
 
 QJsonArray decisionsFor(const QJsonObject &run) {
@@ -542,7 +586,7 @@ BlueprintPanel::BlueprintPanel(BlueprintPreview *preview, QWidget *parent)
     m_service = wrapped({}, "blueprintWarning");
     m_service->hide();
     library->addWidget(m_service);
-    library->addWidget(scroller(&m_libraryBody), 1);
+    setupLibrary(library);
 
     // The editor is full-bleed; the library and create pages keep the panel gutter.
     connect(m_pages, &QStackedWidget::currentChanged, this, [this, root] {
@@ -605,8 +649,12 @@ BlueprintPanel::BlueprintPanel(BlueprintPreview *preview, QWidget *parent)
     connect(m_bar, &BlueprintTopBar::fullscreenClicked, this, &BlueprintPanel::toggleFullscreen);
     connect(m_preview, &BlueprintPreview::savedChanged, this, &BlueprintPanel::refreshLibrary);
     connect(m_preview, &BlueprintPreview::runChanged, this, [this](const QString &id) {
+        // The list shows each blueprint's last status; progress within a run does not change it.
+        const auto status = m_preview->run(id)["status"].toString();
+        if (std::exchange(m_runStatuses[id], status) != status) m_libraryRefresh->start();
         if (id == m_runId) refreshRun();
         if (id == m_canvasRunId) showCanvasRun(m_preview->run(id));
+        refreshDetails();
         if (m_bar->view() == BlueprintTopBar::View::RunHistory) refreshHistory();
     });
     connect(m_preview, &BlueprintPreview::serviceChanged, this, [this] {
@@ -636,149 +684,211 @@ void BlueprintPanel::showLibrary() {
     ++m_navigation;
     refreshLibrary();
     m_pages->setCurrentWidget(m_library);
+    m_preview->refreshHistory({});
+}
+
+void BlueprintPanel::showEvent(QShowEvent *event) {
+    QWidget::showEvent(event);
+    // Runs can start elsewhere (Conversation, a schedule) while another panel is open.
+    if (m_pages->currentWidget() == m_library) m_preview->refreshHistory({});
 }
 
 void BlueprintPanel::showRecentRuns() {
     SettingsDetailDialog dialog(this);
+    dialog.setObjectName("blueprintRecentRuns");
     dialog.setWindowTitle("Recent runs");
     auto *body = new QVBoxLayout(&dialog);
     titleBar(body, dialog.windowTitle());
-    auto *runs = new QListWidget;
-    runs->setAccessibleName("Recent Blueprint and chat runs");
-    for (const auto &value : m_preview->recentRuns()) {
-        const auto run = value.toObject();
-        const auto time = QDateTime::fromMSecsSinceEpoch(run["created"].toInteger()).toString("d MMM, h:mm AP");
-        auto *item = new QListWidgetItem(run["name"].toString() + " · " +
-            BlueprintPreview::statusLabel(run["status"].toString()) + " · " + time, runs);
-        item->setData(Qt::UserRole, run["id"].toString());
-    }
-    if (!runs->count()) body->addWidget(wrapped("Start a run to see it here."));
-    runs->setCurrentRow(0);
-    body->addWidget(runs);
-    const auto buttons = dialogButtons(&dialog, body, "Inspect run");
-    for (auto *button : buttons->buttons())
-        if (buttons->buttonRole(button) == QDialogButtonBox::AcceptRole) button->setEnabled(runs->count() > 0);
-    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
-    connect(runs, &QListWidget::itemActivated, &dialog, &QDialog::accept);
-    dialog.resize(480, 330);
-    if (dialog.exec() == QDialog::Accepted && runs->currentItem())
-        openRun(runs->currentItem()->data(Qt::UserRole).toString());
+    QVBoxLayout *runs;
+    body->addWidget(scroller(&runs), 1);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    body->addWidget(buttons);
+    QString chosen;
+    QJsonArray shown;
+    const auto render = [&] {
+        // Only what a row shows: a running step's progress must not rebuild the list under the pointer.
+        QJsonArray next;
+        for (const auto &value : m_preview->recentRuns()) {
+            const auto run = value.toObject();
+            QJsonObject row;
+            for (const auto *key : {"id", "name", "status", "created", "ended", "target", "source", "toolChat"})
+                if (run.contains(key)) row[key] = run[key];
+            next.append(row);
+        }
+        if (runs->count() && next == shown) return;
+        shown = next;
+        clear(runs);
+        if (shown.isEmpty()) {
+            auto *empty = wrapped("Start a run to see it here.", "blueprintDetailsEmpty");
+            empty->setAlignment(Qt::AlignCenter);
+            runs->addWidget(empty);
+        } else {
+            auto *list = listSurface(runs);
+            for (const auto &value : std::as_const(shown)) {
+                const auto run = value.toObject();
+                QStringList detail;
+                if (!run["target"].toString().isEmpty()) detail << "Node test";
+                detail << runSource(run) << runTime(run);
+                if (run.contains("ended"))
+                    detail << BlueprintPreview::duration(run["ended"].toInteger() - run["created"].toInteger());
+                auto *row = listRow(list, statusIcon(run["status"].toString()), statusTone(run["status"].toString()),
+                                    run["name"].toString(), detail.join(" · "));
+                row->addWidget(statusLabel(run["status"].toString()));
+                auto *open = action("Inspect", false, true);
+                open->setAccessibleName("Inspect " + run["name"].toString());
+                row->addWidget(open);
+                connect(open, &Button::clicked, &dialog, [&dialog, &chosen, id = run["id"].toString()] {
+                    chosen = id;
+                    dialog.accept();
+                });
+            }
+        }
+        runs->addStretch();
+    };
+    render();
+    connect(m_preview, &BlueprintPreview::runChanged, &dialog, render);
+    // Scheduled runs start in the backend, so ask for them while the list is open.
+    m_preview->refreshHistory({});
+    auto *poll = new QTimer(&dialog);
+    connect(poll, &QTimer::timeout, &dialog, [this] { m_preview->refreshHistory({}); });
+    poll->start(5000);
+    dialog.resize(640, 460);
+    if (dialog.exec() == QDialog::Accepted && !chosen.isEmpty()) openRun(chosen);
 }
 
-void BlueprintPanel::refreshLibrary() {
-    clear(m_libraryBody);
-    const auto saved = m_preview->saved();
+// The page header and filters stay put; refreshLibrary only rebuilds the list below them.
+void BlueprintPanel::setupLibrary(QVBoxLayout *page) {
     auto *header = new QHBoxLayout;
+    header->setSpacing(8);
+    header->setContentsMargins(0, 0, 6, 0);  // the list below leaves 6px for its scroll bar
     auto *titles = new QVBoxLayout;
-    titles->setSpacing(4);
-    titles->addWidget(label("Blueprints", "blueprintTitle"));
+    titles->addWidget(label("Blueprints", "hubPageTitle"));
     titles->addWidget(wrapped("Chain local models, rules and tools into workflows you can test, rerun and run from Conversation.",
-                              "cardMeta"));
+                              "panelSubtitle"));
     header->addLayout(titles, 1);
-    auto *create = action("Create new", true);
-    create->setObjectName("blueprintCreate");
-    create->setIcon(Theme::coloredIcon("plus", QColor(Theme::accentText()), 16));
-    connect(create, &Button::clicked, this, &BlueprintPanel::showCreatePage);
+    const auto headerAction = [this, header](const QString &text, const QString &icon) {
+        auto *button = action(text);
+        if (!icon.isEmpty()) {
+            button->setProperty("themeIcon", icon);
+            button->setIcon(Theme::coloredIcon(icon, QColor(Theme::textSecondary()), 16));
+        }
+        header->addWidget(button);
+        return button;
+    };
     if (m_preview->live()) {
-        auto *recent = action("Recent runs");
-        connect(recent, &Button::clicked, this, &BlueprintPanel::showRecentRuns);
-        auto *connections = action("Connections");
+        auto *connections = headerAction("Connections", {});
         connections->setObjectName("blueprintConnectionsButton");
         connect(connections, &Button::clicked, this, [this] {
             const auto id = openBlueprintConnections(*m_preview, this);
             if (!id.isEmpty()) openBlueprint(id);
         });
-        header->addWidget(connections, 0, Qt::AlignTop);
-        header->addSpacing(8);
-        header->addWidget(recent, 0, Qt::AlignTop);
-        header->addSpacing(8);
     }
-    header->addWidget(create, 0, Qt::AlignTop);
-    m_libraryBody->addLayout(header);
-    m_libraryBody->addSpacing(18);
+    auto *recent = headerAction("Recent runs", "play");
+    connect(recent, &Button::clicked, this, &BlueprintPanel::showRecentRuns);
+    auto *create = action("Create new", true);
+    create->setObjectName("blueprintCreate");
+    create->setIcon(Theme::coloredIcon("plus", QColor(Theme::accentText()), 16));
+    connect(create, &Button::clicked, this, &BlueprintPanel::showCreatePage);
+    header->addWidget(create);
+    page->addLayout(header);
+    page->addSpacing(12);
 
-    // Ways to start: prominent in an empty library, below the list otherwise.
-    auto *starts = new QHBoxLayout;
-    starts->setSpacing(10);
-    const auto startCard = [this, starts](const QString &icon, const QString &title, const QString &detail,
-                                          auto slot) {
-        auto *card = new Button;
-        card->setObjectName("blueprintStartCard");
-        card->setAccessibleName(title);
-        card->setAccessibleDescription(detail);
-        card->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-        card->setFixedHeight(82);
-        auto *body = new QVBoxLayout(card);
-        body->setContentsMargins(14, 11, 14, 11);
-        body->setSpacing(4);
-        auto *top = new QHBoxLayout;
-        top->setSpacing(7);
-        auto *glyph = label({});
-        glyph->setFixedSize(16, 16);
-        glyph->setPixmap(Theme::coloredIcon(icon, QColor(Theme::accentLabel()), 16).pixmap(16, 16));
-        top->addWidget(glyph);
-        top->addWidget(label(title, "headingLabel"), 1);
-        body->addLayout(top);
-        auto *caption = wrapped(detail, "cardMeta");
-        caption->setAttribute(Qt::WA_TransparentForMouseEvents);
-        body->addWidget(caption);
-        for (auto *child : card->findChildren<QLabel *>()) child->setAttribute(Qt::WA_TransparentForMouseEvents);
-        connect(card, &Button::clicked, this, slot);
-        starts->addWidget(card, 1);
-    };
-    startCard("plus", "Blank workflow", "Start with an empty canvas and add the steps you need.",
-              &BlueprintPanel::showCreatePage);
-    if (m_preview->live())
-        startCard("file-text", "Request triage example",
-                  "Summarize an incoming request with a local model and return a review record.",
-                  &BlueprintPanel::createTriageExample);
+    m_libraryTools = new QWidget;
+    auto *tools = new QHBoxLayout(m_libraryTools);
+    tools->setContentsMargins(0, 0, 6, 0);
+    m_librarySearch = new QLineEdit;
+    m_librarySearch->setPlaceholderText("Search blueprints…");
+    m_librarySearch->setAccessibleName("Search blueprints");
+    m_librarySearch->setClearButtonEnabled(true);
+    m_librarySearch->addAction(Theme::coloredIcon("search", QColor(Theme::textMuted()), 16), QLineEdit::LeadingPosition);
+    tools->addWidget(m_librarySearch, 1);
+    m_libraryFilter = new ComboBox;
+    m_libraryFilter->setAccessibleName("Filter blueprints");
+    m_libraryFilter->addItems({"All blueprints", "Saved revisions", "Drafts and edits"});
+    if (!m_preview->live()) m_libraryFilter->hide();  // fixture blueprints are always saved
+    tools->addWidget(m_libraryFilter);
+    page->addWidget(m_libraryTools);
+    m_libraryCount = label({}, "hubMeta");
+    page->addWidget(m_libraryCount);
+    page->addWidget(scroller(&m_libraryBody), 1);
+    connect(m_librarySearch, &QLineEdit::textChanged, this, &BlueprintPanel::refreshLibrary);
+    connect(m_libraryFilter, &QComboBox::currentIndexChanged, this, &BlueprintPanel::refreshLibrary);
+    // Several runs can change at once; rebuild the list once, and only while it is on screen.
+    m_libraryRefresh = new QTimer(this);
+    m_libraryRefresh->setSingleShot(true);
+    m_libraryRefresh->setInterval(150);
+    connect(m_libraryRefresh, &QTimer::timeout, this, [this] {
+        if (m_pages->currentWidget() == m_library) refreshLibrary();
+    });
+}
 
-    if (saved.isEmpty()) {
-        m_libraryBody->addWidget(label("Start a workflow", "headingLabel"));
-        m_libraryBody->addSpacing(6);
-        m_libraryBody->addLayout(starts);
-        m_libraryBody->addStretch();
-        return;
-    }
-    m_libraryBody->addWidget(label(m_preview->live() ? "Drafts and saved blueprints" : "Saved blueprints", "headingLabel"));
+void BlueprintPanel::refreshLibrary() {
+    clear(m_libraryBody);
+    const auto saved = m_preview->saved();
+    m_libraryTools->setVisible(!saved.isEmpty());
+    m_libraryCount->setVisible(!saved.isEmpty());
+    const auto query = m_librarySearch->text().trimmed();
+    const int filter = m_libraryFilter->currentIndex();
+    QJsonArray matches;
     for (const auto &value : saved) {
         const auto graph = value.toObject();
+        const bool draft = !graph["revision"].toInt() || graph["dirty"].toBool();
+        if ((filter == 1 && !graph["revision"].toInt()) || (filter == 2 && !draft)) continue;
+        if (!graph["name"].toString().contains(query, Qt::CaseInsensitive)
+            && !graph["description"].toString().contains(query, Qt::CaseInsensitive)) continue;
+        matches.append(graph);
+    }
+    m_libraryCount->setText(matches.size() == saved.size() ? countOf(saved.size(), "blueprint")
+                                                           : QString("%1 of %2").arg(matches.size()).arg(countOf(saved.size(), "blueprint")));
+    if (matches.isEmpty()) {
+        m_libraryBody->addStretch(2);
+        auto *glyph = label({});
+        glyph->setPixmap(Theme::coloredIcon(saved.isEmpty() ? "layers" : "search", QColor(Theme::textMuted()), 28).pixmap(28, 28));
+        m_libraryBody->addWidget(glyph, 0, Qt::AlignHCenter);
+        m_libraryBody->addSpacing(8);
+        m_libraryBody->addWidget(label(saved.isEmpty() ? "No blueprints yet" : "No matching blueprints", "hubSectionTitle"),
+                                 0, Qt::AlignHCenter);
+        auto *hint = wrapped(saved.isEmpty() ? "Choose Create new to start with an empty canvas and add the steps you need."
+                                             : "Try another search or filter.", "hubMeta");
+        hint->setAlignment(Qt::AlignCenter);
+        m_libraryBody->addWidget(hint);
+        m_libraryBody->addStretch(3);
+        return;
+    }
+    m_libraryBody->addSpacing(4);
+    auto *list = listSurface(m_libraryBody);
+    for (const auto &value : std::as_const(matches)) {
+        const auto graph = value.toObject();
         const auto id = graph["id"].toString();
-        auto *card = Surface::card(m_library);
-        auto *row = new QHBoxLayout;
-        auto *text = new QVBoxLayout;
-        text->setSpacing(3);
-        auto *name = new QHBoxLayout;
-        name->addWidget(label(graph["name"].toString(), "headingLabel"));
+        const auto title = graph["name"].toString();
+        QStringList detail;
+        const auto description = graph["description"].toString().simplified();
+        if (!description.isEmpty()) detail << description;
+        QStringList facts;
+        if (graph["nodes"].isArray()) facts << countOf(graph["nodes"].toArray().size(), "node");
+        const auto recent = m_preview->runs(id);
+        if (recent.isEmpty()) facts << "Not run yet";
+        else {
+            const auto run = recent.first().toObject();
+            facts << "Last run " + BlueprintPreview::statusLabel(run["status"].toString()).toLower() + ", " + runTime(run);
+        }
+        detail << facts.join(" · ");
+        auto *row = listRow(list, "layers", QColor(Theme::textSecondary()), title, detail.join('\n'));
         const auto revision = graph["revision"].toInt();
-        auto *badge = label(revision ? QString("Revision %1").arg(revision) : QString("Draft"), "blueprintRevision");
-        name->addWidget(badge, 0, Qt::AlignVCenter);
         if (revision && graph["dirty"].toBool()) {
             auto *unsaved = label("Unsaved edits", "blueprintRevision");
             unsaved->setProperty("state", "warn");
-            name->addWidget(unsaved, 0, Qt::AlignVCenter);
+            row->addWidget(unsaved, 0, Qt::AlignVCenter);
         }
-        name->addStretch();
-        text->addLayout(name);
-        const auto description = graph["description"].toString().trimmed();
-        if (!description.isEmpty()) text->addWidget(wrapped(description));
-        QStringList detail;
-        if (graph["nodes"].isArray()) detail << QString("%1 nodes").arg(graph["nodes"].toArray().size());
-        const auto recent = m_preview->runs(id);
-        if (!recent.isEmpty())
-            detail << "Last run " + BlueprintPreview::statusLabel(recent.first().toObject()["status"].toString()).toLower();
-        if (!detail.isEmpty()) text->addWidget(wrapped(detail.join(" · "), "cardMeta"));
-        row->addLayout(text, 1);
+        row->addWidget(label(revision ? QString("Revision %1").arg(revision) : QString("Draft"), "blueprintRevision"), 0, Qt::AlignVCenter);
         auto *duplicateButton = iconAction("copy", "Duplicate blueprint");
         auto *remove = iconAction("trash", "Delete blueprint");
         auto *open = action("Open");
-        row->addWidget(duplicateButton, 0, Qt::AlignVCenter);
-        row->addWidget(remove, 0, Qt::AlignVCenter);
-        row->addWidget(open, 0, Qt::AlignVCenter);
+        row->addWidget(duplicateButton);
+        row->addWidget(remove);
+        row->addWidget(open);
         connect(remove, &Button::clicked, this, [this, id] { deleteBlueprint(id); });
-        card->addLayout(row);
-        m_libraryBody->addSpacing(7);
-        m_libraryBody->addWidget(card->parentWidget());
         connect(open, &Button::clicked, this, [this, id] { openBlueprint(id); });
         connect(duplicateButton, &Button::clicked, this, [this, graph, id] {
             if (!m_preview->live() || graph["nodes"].isArray()) { duplicate(graph); return; }
@@ -789,10 +899,6 @@ void BlueprintPanel::refreshLibrary() {
             });
         });
     }
-    m_libraryBody->addSpacing(22);
-    m_libraryBody->addWidget(label("Start something new", "headingLabel"));
-    m_libraryBody->addSpacing(6);
-    m_libraryBody->addLayout(starts);
     m_libraryBody->addStretch();
 }
 
@@ -816,7 +922,7 @@ void BlueprintPanel::setupCreatePage() {
     form->addSpacing(5);
     m_newName = new QLineEdit;
     m_newName->setMaxLength(60);
-    m_newName->setPlaceholderText("e.g. Request triage");
+    m_newName->setPlaceholderText("e.g. Summarize documents");
     Surface::field(form, "Name", m_newName);
     m_newDescription = new QPlainTextEdit;
     m_newDescription->setPlaceholderText("What will this blueprint do?");
@@ -869,41 +975,6 @@ void BlueprintPanel::createBlueprint() {
         return;
     }
     openBlueprint(id);
-}
-
-void BlueprintPanel::createTriageExample() {
-    auto request = m_preview->makeNode("input", "request", 0, 0);
-    request["name"] = "Incoming request";
-    auto agent = m_preview->makeNode("generate", "triage", 245, 0);
-    agent["name"] = "Summarize request";
-    agent["response"] = "text";
-    agent["maxTokens"] = 160;
-    agent["prompt"] = "Summarize the request in one sentence. Include what the requester needs. Use only the request as evidence.";
-    auto status = m_preview->makeNode("constant", "status", 245, 175);
-    status["name"] = "Review status";
-    status["setting"] = "\"Needs review\"";
-    auto record = m_preview->makeNode("build-object", "record", 490, 0);
-    record["name"] = "Build triage record";
-    const QJsonObject text{{"type", "string"}};
-    record["in"] = QJsonArray{
-        QJsonObject{{"id", "summary"}, {"name", "Summary"}, {"type", "text"}, {"schema", text}},
-        QJsonObject{{"id", "status"}, {"name", "Status"}, {"type", "text"}, {"schema", text}}};
-    auto output = m_preview->makeNode("output", "result", 735, 0);
-    output["name"] = "Triage record";
-    for (const auto &side : {"in", "out"}) {
-        output[side] = QJsonArray{QJsonObject{{"id", "value"}, {"name", "Record"}, {"type", "object"},
-                                             {"schema", QJsonObject{{"type", "object"}}}}};
-    }
-    const auto id = BlueprintPreview::id();
-    const QJsonObject graph{{"id", id}, {"revision", 0}, {"dirty", true}, {"name", "Request triage"},
-        {"description", "Summarize an incoming request with a local model and return a review record."},
-        {"nodes", QJsonArray{request, agent, status, record, output}},
-        {"edges", QJsonArray{
-            QJsonObject{{"from", "request"}, {"out", "value"}, {"to", "triage"}, {"in", "value"}},
-            QJsonObject{{"from", "triage"}, {"out", "value"}, {"to", "record"}, {"in", "summary"}},
-            QJsonObject{{"from", "status"}, {"out", "value"}, {"to", "record"}, {"in", "status"}},
-            QJsonObject{{"from", "record"}, {"out", "value"}, {"to", "result"}, {"in", "value"}}}}};
-    if (saveGraph(graph, false)) openBlueprint(id);
 }
 
 void BlueprintPanel::editDetails() {
@@ -1315,6 +1386,7 @@ void BlueprintPanel::refreshEditor(bool fit) {
     }
     m_libraryDock->setGraph(m_graph, warnings);
     refreshInspector();
+    refreshDetails();
     if (m_preview->live()) refreshRunOptions();
 }
 
@@ -1514,18 +1586,28 @@ void BlueprintPanel::addEntry(const BlueprintLibraryDock::Entry &entry, std::opt
         node["x"] = qRound(point.x());
         node["y"] = qRound(point.y());
     }
-    addNode(node);
+    // A node put at a chosen spot is already in view: moving the camera would snap the canvas away from the pointer.
+    addNode(node, !at);
 }
 
 void BlueprintPanel::showNodeDetails(const QString &id) {
     const auto node = findById(m_graph["nodes"].toArray(), id);
     auto *item = m_canvas->graphScene()->node(id);
     if (node.isEmpty() || !item) return;
-    QJsonObject lastStep;
-    const auto runs = m_preview->runs(m_graph["id"].toString());
-    if (!runs.isEmpty()) lastStep = findById(runs.first().toObject()["steps"].toArray(), id);
     const auto anchor = m_canvas->mapFromScene(item->sceneBoundingRect()).boundingRect();
-    m_details->showFor(BlueprintPreview::operationId(node), node, m_graph, lastStep, anchor);
+    m_details->showFor(BlueprintPreview::operationId(node), node, m_graph, lastStep(id), anchor);
+}
+
+QJsonObject BlueprintPanel::lastStep(const QString &node) const {
+    const auto runs = m_preview->runs(m_graph["id"].toString());
+    return runs.isEmpty() ? QJsonObject{} : findById(runs.first().toObject()["steps"].toArray(), node);
+}
+
+// An open node details window follows the graph and its latest run.
+void BlueprintPanel::refreshDetails() {
+    const auto id = m_details->nodeId();
+    if (m_details->isHidden() || id.isEmpty()) return;
+    m_details->refresh(findById(m_graph["nodes"].toArray(), id), m_graph, lastStep(id));
 }
 
 void BlueprintPanel::showEntryDetails(const BlueprintLibraryDock::Entry &entry, const QRect &anchor) {
@@ -1555,7 +1637,7 @@ void BlueprintPanel::saveNodeTemplate(const QString &id) {
     }
 }
 
-void BlueprintPanel::addNode(const QJsonObject &source) {
+void BlueprintPanel::addNode(const QJsonObject &source, bool reveal) {
     auto graph = m_graph;
     auto nodes = graph["nodes"].toArray();
     auto node = source;
@@ -1579,8 +1661,8 @@ void BlueprintPanel::addNode(const QJsonObject &source) {
     graph["nodes"] = nodes;
     const auto previous = m_selected;
     m_selected = node["id"].toString();
-    if (saveGraph(graph)) m_canvas->revealNode(m_selected);
-    else m_selected = previous;
+    if (!saveGraph(graph)) m_selected = previous;
+    else if (reveal || bounds.topLeft() != start) m_canvas->revealNode(m_selected);
 }
 
 void BlueprintPanel::removeNode(const QString &id) {
@@ -2101,6 +2183,7 @@ QWidget *BlueprintPanel::setupRun() {
     m_input->setAccessibleName("Run input");
     m_input->setFixedHeight(112);
     m_input->setTabChangesFocus(true);
+    m_input->installEventFilter(this);
     card->addWidget(m_input);
     // File and folder Inputs: pick the path instead of typing it.
     m_choosePath = action("Choose…");
@@ -2820,9 +2903,7 @@ void BlueprintPanel::refreshHistory() {
             row->addWidget(box);
         };
         column(statusLabel(status), columns[0].second);
-        auto source = run["source"].toString();
-        if (source == "Local chat") source = run["toolChat"].toBool() ? "Tool mode" : "Conversation";
-        auto *sourceLabel = label(source, "cardMeta");
+        auto *sourceLabel = label(runSource(run), "cardMeta");
         sourceLabel->setFixedWidth(columns[1].second);
         row->addWidget(sourceLabel);
         auto *elapsed = label(run.contains("ended")
@@ -2830,7 +2911,7 @@ void BlueprintPanel::refreshHistory() {
         elapsed->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
         elapsed->setFixedWidth(columns[2].second);
         row->addWidget(elapsed);
-        auto *when = label(QDateTime::fromMSecsSinceEpoch(run["created"].toInteger()).toString("d MMM, h:mm AP"), "cardMeta");
+        auto *when = label(runTime(run), "cardMeta");
         when->setFixedWidth(columns[3].second);
         row->addWidget(when);
         auto *open = action("Inspect", false, true);
@@ -2845,6 +2926,13 @@ void BlueprintPanel::refreshHistory() {
 
 bool BlueprintPanel::eventFilter(QObject *watched, QEvent *event) {
     if (watched == m_canvas && event->type() == QEvent::Resize) applyCompactRule();
+    if (watched == m_input && event->type() == QEvent::KeyPress) {
+        auto *key = static_cast<QKeyEvent *>(event);
+        if (Shortcuts::sends(key)) {
+            if (!key->isAutoRepeat() && m_start->isEnabled()) startRun();
+            return true;
+        }
+    }
     return QWidget::eventFilter(watched, event);
 }
 
@@ -2853,6 +2941,7 @@ void BlueprintPanel::changeEvent(QEvent *event) {
     if (m_dark == Theme::isDark()) return;
     m_dark = Theme::isDark();
     QTimer::singleShot(0, this, [this] {
+        refreshLibrary();
         refreshEditor();
         refreshRun();
         if (m_bar->view() == BlueprintTopBar::View::RunHistory) refreshHistory();
@@ -3010,7 +3099,7 @@ ConversationRunPanel::ConversationRunPanel(BlueprintPreview *preview, Mode mode,
     m_input->setAccessibleName(tool ? "Task message" : "Workflow inputs");
     m_input->setTabChangesFocus(true);
     m_input->setFixedHeight(tool ? 74 : 86);
-    if (tool) m_input->installEventFilter(this);
+    m_input->installEventFilter(this);
     m_attachments = new AttachmentTray(tool ? AttachmentTray::Mode::Extract : AttachmentTray::Mode::PathOnly, this);
     m_attachments->addDropTarget(composer->parentWidget());
     m_attachments->addDropTarget(m_input->viewport());
@@ -3061,11 +3150,6 @@ ConversationRunPanel::ConversationRunPanel(BlueprintPreview *preview, Mode mode,
             m_error->setVisible(!text.isEmpty());
         });
     }
-    if (!tool) {
-        auto *sendKey = new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_Return), m_input);
-        sendKey->setContext(Qt::WidgetShortcut);
-        connect(sendKey, &QShortcut::activated, this, &ConversationRunPanel::send);
-    }
     connect(m_preview, &BlueprintPreview::runChanged, this, [this, tool](const QString &id) {
         const auto run = m_preview->run(id);
         if (run["source"] != "Local chat" || tool != isToolTask(run)) return;
@@ -3094,10 +3178,7 @@ ConversationRunPanel::ConversationRunPanel(BlueprintPreview *preview, Mode mode,
 bool ConversationRunPanel::eventFilter(QObject *watched, QEvent *event) {
     if (watched == m_input && event->type() == QEvent::KeyPress) {
         auto *key = static_cast<QKeyEvent *>(event);
-        if ((key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter)
-            && !(key->modifiers() & Qt::ShiftModifier)
-            && (QSettings().value("chat/sendKey", "enter").toString() != "modified"
-                || (key->modifiers() & Qt::ControlModifier))) {
+        if (Shortcuts::sends(key)) {
             if (!key->isAutoRepeat()) send();
             return true;
         }

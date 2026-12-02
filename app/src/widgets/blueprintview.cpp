@@ -842,5 +842,6 @@ void BlueprintView::dropEvent(QDropEvent *event) {
         return;
     }
     event->acceptProposedAction();
+    m_autoFit = false;  // a later resize must not refit the canvas away from where the node was put
     emit entryDropped(event->mimeData()->data(BlueprintStyle::entryMimeType), mapToScene(event->position().toPoint()));
 }
