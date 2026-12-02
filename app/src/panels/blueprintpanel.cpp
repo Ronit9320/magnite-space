@@ -2023,7 +2023,9 @@ void BlueprintPanel::toggleFullscreen() {
     auto *dialog = new QDialog(this, Qt::Dialog | Qt::FramelessWindowHint);
     m_fullscreenDialog = dialog;
     dialog->setWindowTitle("Workflow canvas");
-    dialog->setWindowModality(Qt::WindowModal);
+    // Not WindowModal: on macOS that makes the dialog a sheet, and when the main window is already
+    // fullscreen AppKit aborts the app as the sheet finishes going fullscreen too.
+    dialog->setWindowModality(Qt::ApplicationModal);
     auto *layout = new QVBoxLayout(dialog);
     layout->setContentsMargins(0, 0, 0, 0);
     m_canvasPages->removeWidget(m_canvas);

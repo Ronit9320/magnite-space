@@ -661,6 +661,23 @@ int runBlueprintChecks(const QString &captures) {
     }
     check(canvas->window() == &panel && canvas->isVisible(), "leaving fullscreen restores the original canvas");
 
+    // With the window already fullscreen (the green button on macOS), a window-modal canvas is a sheet,
+    // and AppKit aborted the app in about half of the attempts as that sheet finished going fullscreen.
+    panel.showFullScreen();
+    pump(1500);
+    if (auto *full = visibleNamed<QPushButton>(panel, "Fullscreen canvas")) full->click();
+    pump(1500);
+    const bool nestedFullscreen = canvas->window() != &panel && canvas->window()->isFullScreen() &&
+                                  canvas->window()->windowModality() != Qt::WindowModal;
+    if (auto *exit = visibleNamed<QPushButton>(*canvas->window(), "Exit fullscreen")) exit->click();
+    pump(300);
+    panel.showNormal();
+    pump(1500);
+    panel.resize(1120, 720);
+    pump();
+    check(nestedFullscreen && canvas->window() == &panel && canvas->isVisible(),
+          "the canvas goes fullscreen and back while the window is already fullscreen");
+
     const auto graph = preview.example();
     const QJsonObject badEdge{{"from", "input"}, {"out", "text"}, {"to", "lookup"}, {"in", "index"}};
     check(preview.connectionError(graph, badEdge).contains("Text cannot connect to Integer"),
