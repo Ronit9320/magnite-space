@@ -68,7 +68,10 @@ inline QStringList nativeFrames(QWidget *root) {
         struct Shield { QPointer<QWidget> widget; bool own; };
         QList<Shield> shields;
         for (auto *child : frame->findChildren<QWidget *>(Qt::FindDirectChildrenOnly)) {
-            shields.append({child, child->testAttribute(Qt::WA_SetPalette)});
+            Shield shield;
+            shield.widget = child;
+            shield.own = child->testAttribute(Qt::WA_SetPalette);
+            shields.append(shield);
             child->setPalette(child->palette());
         }
         frame->setPalette(poison);
