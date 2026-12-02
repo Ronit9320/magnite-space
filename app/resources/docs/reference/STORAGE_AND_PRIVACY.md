@@ -22,10 +22,10 @@ then legacy `HUGGINGFACE_HUB_CACHE`, then `HF_HOME/hub`, then
 `XDG_CACHE_HOME/huggingface/hub` or `~/.cache/huggingface/hub`. Set environment
 variables before starting the app. Refreshing the model library discovers
 existing base-model snapshots without downloading them. See the
-[backend process map](development/BACKEND_PROCESS.md) for selection and completeness rules.
+backend process map (repository: `docs/development/BACKEND_PROCESS.md`) for selection and completeness rules.
 Windows package/lifecycle checks passed in the hosted Windows Server environment;
 consumer Windows 10/11 desktop acceptance remains separate. See
-[native package evidence](development/NATIVE_PACKAGES.md).
+native package evidence (repository: `docs/development/NATIVE_PACKAGES.md`).
 
 ## Network activity
 
@@ -55,8 +55,16 @@ Blueprint run history also keeps typed inputs and outputs, dataset snapshots,
 and local model and adapter paths. Removing a saved blueprint does not delete
 its recorded runs. The approval audit keeps decisions and outcomes. Exact
 pending tool details are available for review while a decision is pending, and
-the original task or step values can still contain sensitive data.
-[Workflow and permission guide](BLUEPRINTS.md)
+the original task or step values can still contain sensitive data. The content of
+a file a tool asks to write is shown while approval is pending and kept in the
+app's memory until it closes. The approval audit stores neither that content nor
+its path. Attempts refused before approval are kept in memory only.
+What an approved command or read produced is shown on its card from memory and is
+not written to the approval audit or its events. A Blueprint run's step history
+still keeps the Tool approval node's receipt, output included, and a model's
+answer may repeat parts of it. Output can contain serial numbers, user names or
+file contents, so check screenshots before sharing them.
+Workflow and permission guide
 
 Settings → Updates checks GitHub for preview releases and downloads signed update
 metadata and application packages. Startup checks are enabled by default and can

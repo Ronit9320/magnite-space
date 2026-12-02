@@ -3181,8 +3181,8 @@ void ConversationRunPanel::refreshComposer() {
             QString hint = "Choose a saved workflow to see its inputs.";
             if (!m_preview->serviceError().isEmpty()) hint = m_preview->serviceError();
             else if (m_blueprint->count() == 1) hint = m_preview->saved().isEmpty()
-                ? "Create a workflow in Blueprints, then choose Save revision."
-                : "Open your draft in Blueprints and choose Save revision to make it available here.";
+                ? "Create a workflow in Blueprints, then choose Publish."
+                : "Open your draft in Blueprints and choose Publish to make it available here.";
             m_inputHint->setText(hint);
             return;
         }

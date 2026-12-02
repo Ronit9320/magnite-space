@@ -1296,10 +1296,13 @@ void DocsPanel::showSources() {
                    "the app.</p><h3>Primary references</h3><p>Links to official ML, data "
                    "and model documentation. Internet is needed only to open these external "
                    "pages.</p><h3>What already exists locally</h3>";
+    int bundled = 0;
     for (const auto &id : m_library.sourceIds())
-        if (const auto *source = m_library.source(id); source && source->local)
+        if (const auto *source = m_library.source(id); source && source->local) {
+            ++bundled;
             html += "<p><a href=\"magnite-source:" + id + "\">" + source->label.toHtmlEscaped() + " ↗</a></p>";
-    html += "<p>16 reference articles are bundled with the app. Docs does not "
+        }
+    html += "<p>" + QString::number(bundled) + " reference documents are bundled with the app. Docs does not "
             "download documentation in the background or connect to an AI "
             "service. Saved articles and reading positions stay in this app’s "
             "local preferences.</p>";

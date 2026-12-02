@@ -14,6 +14,8 @@
         <file alias="docs/reference/LIMITATIONS.md">resources/docs/reference/LIMITATIONS.md</file>
         <file alias="docs/reference/STORAGE_AND_PRIVACY.md">resources/docs/reference/STORAGE_AND_PRIVACY.md</file>
         <file alias="docs/reference/TROUBLESHOOTING.md">resources/docs/reference/TROUBLESHOOTING.md</file>
+        <file alias="docs/reference/MACOS_FIRST_LAUNCH.md">resources/docs/reference/MACOS_FIRST_LAUNCH.md</file>
+        <file alias="docs/reference/WINDOWS_FIRST_LAUNCH.md">resources/docs/reference/WINDOWS_FIRST_LAUNCH.md</file>
 
         <!-- Theme stylesheet (placeholders resolved by Theme::qss at runtime) -->
         <file alias="theme/theme.qss">resources/theme/console.qss</file>

@@ -54,7 +54,9 @@ and [the release checklist](../RELEASE_CHECKLIST.md) for remaining acceptance wo
   nodes can select compatible PEFT adapters within a run. Clearing the chat
   adapter unloads inference. [Blueprint capabilities](BLUEPRINTS.md#supported-runtimes-and-checkpoints)
 - Cancellation is cooperative. Download progress and independent job
-  management need further work; model-pull history is not durable and has no cancel API.
+  management need further work. A download can be cancelled (partial files are removed)
+  or resumed from Library → Downloads, but the backend does not keep model-pull job history
+  across restarts.
   RAG ingest and reindex report progress (`GET /rag/activity`) and stop within one
   embedding batch; the Knowledge panel shows that progress with a Cancel button.
 - RAG indexing-time hints are estimates: until a real ingest or reindex has run, the
