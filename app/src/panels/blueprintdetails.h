@@ -8,7 +8,7 @@ class BlueprintPreview;
 class QButtonGroup;
 class QHBoxLayout;
 class QLabel;
-class QStackedWidget;
+class QScrollArea;
 class QVBoxLayout;
 
 // A small movable window that explains a node: what it does, its pins and its last run.
@@ -40,6 +40,11 @@ protected:
 private:
     void fill(const QString &operation, const QJsonObject &node, const QJsonObject &graph, const QJsonObject &lastStep);
     void place(const QRect &anchor);
+    void showTab(int tab);
+    // The part of the canvas the floating panels leave free, in the parent's coordinates.
+    QRect area() const;
+    // Makes the window as tall as the open tab needs, up to the free canvas height, keeping its top edge.
+    void fit();
 
     const BlueprintPreview &m_preview;
     QWidget *m_header;
@@ -47,7 +52,9 @@ private:
     QLabel *m_title;
     QLabel *m_subtitle;
     QButtonGroup *m_tabs;
-    QStackedWidget *m_pages;
+    QWidget *m_pages;  // the three tab pages, of which one is shown
+    QScrollArea *m_scroll;
+    QWidget *m_foot;
     QVBoxLayout *m_overview;
     QVBoxLayout *m_ports;
     QVBoxLayout *m_lastRun;
