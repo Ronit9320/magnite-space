@@ -16,6 +16,7 @@ from backend.routes.inference import router as inference_router
 from backend.routes.models import router as models_router, _registry_setup
 from backend.rag.store import StoreBusy
 from backend.routes.rag import _rag_setup, rag_router
+from backend.routes.attachments import router as attachments_router
 from backend.routes.tooling import router as tooling_router
 from backend.routes.training import (
     datasets_router,
@@ -91,6 +92,7 @@ app.include_router(training_router)
 app.include_router(datasets_router)
 app.include_router(adapters_router)
 app.include_router(rag_router)
+app.include_router(attachments_router)
 if BLUEPRINTS_AND_TOOLS:
     app.include_router(blueprints_router)
     app.include_router(tooling_router)

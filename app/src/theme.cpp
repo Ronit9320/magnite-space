@@ -343,7 +343,8 @@ void Theme::setDark(bool dark, bool animate) {
         if (auto *button = qobject_cast<QAbstractButton *>(widget);
             button && button->property("themeIcon").isValid())
             button->setIcon(coloredIcon(button->property("themeIcon").toString(),
-                QColor(button->property("themeIconTone")=="error" ? statusError() : textSecondary())));
+                QColor(button->property("themeIconTone")=="error" ? statusError()
+                       : button->property("themeIconTone")=="accent" ? accentPrimary() : textSecondary())));
     }
     for (auto *window : updatingWindows) { window->setUpdatesEnabled(true); window->update(); }
     for (auto *fade : fades) fade->start();
@@ -503,7 +504,8 @@ int Theme::selfCheck() {
         "database", "graduation-cap", "folder", "layers", "message-circle",
         "settings", "search", "refresh-cw", "download", "trash", "plus",
         "file-up", "file-down", "send", "circle-stop", "chevron-up", "chevron-down",
-        "pencil", "chevron-left", "chevron-right", "copy", "check", "expand", "shrink", "brain", "user", "info"};
+        "pencil", "chevron-left", "chevron-right", "copy", "check", "expand", "shrink", "brain", "user", "info",
+        "x", "file-text"};
     for (const char *name : kIcons) {
         const QString hit = QStringLiteral(":/icons/%1.svg").arg(QString::fromLatin1(name));
         check(name, !loadText(hit).isEmpty());

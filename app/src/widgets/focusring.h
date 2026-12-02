@@ -29,6 +29,15 @@ public:
     // The control the ring currently surrounds (for tests), or nullptr.
     static QWidget *target() { return instance() ? instance()->m_target.data() : nullptr; }
 
+    // Icon-only buttons never carry the accent: their ring is the neutral control border.
+    static bool iconOnly(const QWidget *widget) {
+        const auto *button = qobject_cast<const QAbstractButton *>(widget);
+        return button && button->text().isEmpty() && !button->icon().isNull();
+    }
+    static QColor ringColor(const QWidget *target) {
+        return QColor(iconOnly(target) ? Theme::controlBorder() : Theme::accentLabel());
+    }
+
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override {
         switch (event->type()) {
@@ -79,7 +88,7 @@ private:
         void paintEvent(QPaintEvent *) override {
             QPainter painter(this);
             painter.setRenderHint(QPainter::Antialiasing);
-            QPen pen{QColor(Theme::accentLabel())}; // braces: not a function declaration (MSVC, clang)
+            QPen pen{ringColor(KeyboardFocusRing::target())}; // braces: not a function declaration (MSVC, clang)
             pen.setWidthF(2.0);
             painter.setPen(pen);
             painter.setBrush(Qt::NoBrush);

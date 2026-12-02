@@ -2,6 +2,7 @@
 #include "build_features.h"
 #include "testing/blueprint_tests.h"
 #include "testing/toolmode_tests.h"
+#include "testing/attachment_tests.h"
 #include "testing/blueprint_editor_tests.h"
 #include "testing/modelhub_tests.h"
 #include "widgets/smoothwheel.h"
@@ -593,6 +594,7 @@ int runUiCheck(const QString &captures) {
         }
         return runLiveBlueprintChecks(captures) ? 1 : 0;
     }
+    if (qEnvironmentVariableIsSet("MAGNITE_ATTACH_CHECK")) return runAttachmentChecks() ? 1 : 0;
     if (qEnvironmentVariableIsSet("MAGNITE_TOOLMODE_CHECK")) {
         const auto group = qEnvironmentVariable("MAGNITE_TOOLMODE_CHECK");
         return runToolModeChecks(group == "1" ? QString() : group) ? 1 : 0;
@@ -655,6 +657,37 @@ int runUiCheck(const QString &captures) {
         focus(second,QEvent::FocusOut,Qt::MouseFocusReason); focus(first,QEvent::FocusIn,Qt::MouseFocusReason); pump(20);
         check(shown && !KeyboardFocusRing::target() && !ring->isVisible(),
               "keyboard focus draws a ring around the button; mouse focus never does");
+    }
+    {
+        // Icons never get an orange outline. Keyboard focus on an icon-only button draws a neutral ring.
+        QWidget host; auto *row=new QHBoxLayout(&host);
+        auto *icon=new QPushButton(&host); icon->setIcon(Theme::coloredIcon("search",QColor(Theme::textSecondary()),18));
+        auto *text=new QPushButton("Text",&host);
+        row->addWidget(icon); row->addWidget(text);
+        host.show(); pump(40);
+        QFocusEvent in(QEvent::FocusIn,Qt::TabFocusReason); QApplication::sendEvent(icon,&in); pump(20);
+        bool accent=false, neutral=false;
+        if (auto *ring=host.findChild<QWidget *>("keyboardFocusRing"); ring && ring->isVisible()) {
+            const QImage image=ring->grab().toImage();
+            const QColor orange(Theme::accentLabel()), grey(Theme::controlBorder());
+            for (int y=0;y<image.height();++y) for (int x=0;x<image.width();++x) {
+                const QColor c=image.pixelColor(x,y);
+                const auto near=[&c](const QColor &t) { return qAbs(c.red()-t.red())<24 && qAbs(c.green()-t.green())<24 && qAbs(c.blue()-t.blue())<24; };
+                accent|=near(orange); neutral|=near(grey);
+            }
+        }
+        QFocusEvent out(QEvent::FocusOut,Qt::MouseFocusReason); QApplication::sendEvent(icon,&out); pump(20);
+        check(neutral && !accent && KeyboardFocusRing::ringColor(text)==QColor(Theme::accentLabel()),
+              "keyboard focus on an icon-only button draws a neutral ring; text buttons keep the accent ring");
+        // A click focuses a sidebar control; no rule may outline it in the accent.
+        const QString orange=Theme::accentLabel().toLower();
+        bool outlined=false;
+        for (const auto &rule : Theme::qss().toLower().split('}')) {
+            const QString selector=rule.section('{',0,0), body=rule.section('{',1);
+            const bool icons=selector.contains("navbtn")||selector.contains("sidebartoggle")||selector.contains("sidebarnewchat")||selector.contains("themetoggle")||selector.contains("conversationicon");
+            outlined|=icons && selector.contains(":focus") && body.contains("border") && body.contains(orange);
+        }
+        check(!outlined,"no sidebar or toolbar icon is outlined in orange when focused");
     }
     if (qEnvironmentVariableIsSet("MAGNITE_DOCS_DESIGN_CHECK")) return runDocsChecks(captures)?1:0;
     Fixture fixture;
@@ -2322,11 +2355,51 @@ int runUiCheck(const QString &captures) {
         check(waitUntil([&] { return !chat.isBusy() && modelAction->isEnabled() && modelAction->text() == "Load model"; })
               && !fixture.inferenceLoaded && !send->isEnabled() && input->toPlainText() == "Draft to keep",
               "unload clears the loaded model and preserves the draft");
+        QString loadedName;
+        const auto announce = QObject::connect(&chat, &ChatPanel::modelLoaded, &chat, [&](const QString &name) { loadedName = name; });
         picker->setEditText("studio/sample-model");
         modelAction->click();
         check(waitUntil([&] { return modelAction->isEnabled() && modelAction->text() == "Unload model"; })
               && fixture.inferenceLoaded, "the same button offers Unload model after loading");
+        // The toast uses the picker's readable name ("Sample local model"), never an ID or a cache path.
+        check(!loadedName.isEmpty() && loadedName == picker->currentText() && !loadedName.contains('/')
+              && !status->text().startsWith("Loaded"),
+              "a finished load is announced for a toast by its short name, not as a status line");
+        QObject::disconnect(announce);
         input->clear();
+    }
+    {
+        // Picking a model from the list is a finished choice: no text cursor stays blinking after its name.
+        auto *picker = chat.findChild<QComboBox *>("conversationModelPicker");
+        while (picker->count() < 2) picker->addItem(QString("Sample model %1").arg(picker->count()), "studio/sample-model");
+        picker->setCurrentIndex(0);
+        // An editable combo keeps focus itself and shows the cursor in its line edit.
+        const auto editing = [&] { auto *focus = chat.window()->focusWidget(); return focus == picker || focus == picker->lineEdit(); };
+        chat.activateWindow();
+        picker->lineEdit()->setFocus();
+        pump();
+        const bool editingBefore = editing();
+        picker->showPopup();
+        auto *view = picker->view();
+        waitUntil([&] { return view->isVisible(); }, 1500);
+        pump(QApplication::doubleClickInterval() + 100);   // a release right after opening is ignored
+        const QModelIndex row = view->model()->index(1, 0);
+        view->setCurrentIndex(row);
+        const QPointF at = view->visualRect(row).center();
+        QMouseEvent release(QEvent::MouseButtonRelease, at, view->viewport()->mapToGlobal(at), Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(view->viewport(), &release);
+        waitUntil([&] { return !view->isVisible(); }, 1500);
+        pump(200);
+        check(editingBefore && picker->currentIndex() == 1 && !editing(),
+              "choosing a model from the list leaves no text cursor in the picker");
+        // The arrow keys in the closed picker still step through models while it keeps the cursor.
+        picker->lineEdit()->setFocus();
+        pump();
+        key(picker, Qt::Key_Up);
+        pump(100);
+        check(picker->currentIndex() == 0 && editing(),
+              "the arrow keys step through models without leaving the picker");
+        picker->setEditText("studio/sample-model");
     }
     auto *utilization = chat.findChild<QLabel *>("conversationUtilization");
     check(utilization && waitUntil([&] { return utilization->text() == "GPU 94%"; }),
@@ -2335,6 +2408,86 @@ int runUiCheck(const QString &captures) {
     ChatBubble token(ChatBubble::Assistant,QString(600,'x'),&host); host.show(); pump();
     check(token.width()<=350 && token.height()>150,"long unbroken responses wrap without clipping height");
     host.hide(); chat.hide();
+
+    {
+        // Under the composer, Knowledge is one database icon: a click flips it for this conversation
+        // (orange on, grey off), mirrors the drawer's switch, never opens the drawer, and follows each chat.
+        QTemporaryDir knowledgeChats; ChatStore store(knowledgeChats.path() + "/chats");
+        const auto savedChat = [&](bool enabled) {
+            ChatTree tree; tree.addChild(ChatTree::kRoot, "user", enabled ? "with knowledge" : "without knowledge");
+            tree.setKnowledge(QJsonObject{{"enabled", enabled}});
+            const QString id = store.create(); store.save(id, tree); return id;
+        };
+        const QString withKnowledge = savedChat(true), withoutKnowledge = savedChat(false);
+        ChatPanel panel; panel.setKnowledgePanel(new RagPanel); panel.setChatStore(&store);
+        panel.resize(900, 640); panel.show(); pump();
+        auto *icon = panel.findChild<QPushButton *>("composerKnowledgeToggle");
+        auto *use = panel.findChild<QFrame *>("knowledgeUseCard");
+        auto *drawerSwitch = use ? use->findChild<QCheckBox *>() : nullptr;
+        auto *drawer = panel.findChild<QWidget *>("conversationKnowledge");
+        auto *drawerToggle = panel.findChild<QPushButton *>("conversationKnowledgeToggle");
+        auto *composer = panel.findChild<QWidget *>("chatComposer");
+        const auto tinted = [&](const QString &token) {   // the icon's strokes are drawn in this colour
+            const QImage image = icon->icon().pixmap(18, 18).toImage();
+            const QColor want(token); int hits = 0;
+            for (int y = 0; y < image.height(); ++y) for (int x = 0; x < image.width(); ++x) {
+                const QColor c = image.pixelColor(x, y);
+                if (c.alpha() > 200 && qAbs(c.red() - want.red()) < 12 && qAbs(c.green() - want.green()) < 12 && qAbs(c.blue() - want.blue()) < 12) ++hits;
+            }
+            return hits > 4;
+        };
+        const auto drawerClosed = [&] { return drawer && !drawer->isVisibleTo(&panel) && drawerToggle && !drawerToggle->isChecked(); };
+        bool onlyIcon = icon && composer && icon->text().isEmpty() && composer->isAncestorOf(icon) && icon->isVisibleTo(&panel);
+        if (composer) for (auto *button : composer->findChildren<QAbstractButton *>())
+            onlyIcon &= !button->isVisibleTo(&panel) || !button->text().contains("nowledge");
+        check(onlyIcon && drawerSwitch && !composer->isAncestorOf(drawerSwitch),
+              "the composer shows Knowledge only as a database icon; the switch lives in the drawer");
+
+        panel.openChat(withoutKnowledge); pump();
+        check(!drawerSwitch->isChecked() && tinted(Theme::textSecondary()) && !tinted(Theme::accentPrimary())
+              && icon->accessibleName() == "Knowledge off" && icon->toolTip().startsWith("Knowledge off"),
+              "Knowledge off: the composer icon is grey and says it is off");
+        icon->click(); pump();
+        check(drawerSwitch->isChecked() && tinted(Theme::accentPrimary()) && drawerClosed()
+              && icon->accessibleName() == "Knowledge on · select sources",
+              "clicking the composer icon turns Knowledge on (orange, names the sources) without opening the drawer");
+        const bool wasDark = Theme::isDark();
+        Theme::setDark(!wasDark); pump();
+        const bool keptOnFlip = tinted(Theme::accentPrimary());
+        Theme::setDark(wasDark); pump();
+        check(keptOnFlip && tinted(Theme::accentPrimary()), "a theme change keeps the on icon orange");
+        if (!captures.isEmpty()) {
+            Theme::setDark(true); pump(120);
+            capture(composer, "composer-knowledge-on-dark");
+        }
+        icon->click(); pump();
+        check(!drawerSwitch->isChecked() && tinted(Theme::textSecondary()) && drawerClosed(),
+              "clicking it again turns Knowledge off without opening the drawer");
+        if (!captures.isEmpty()) {
+            capture(composer, "composer-knowledge-off-dark");
+            Theme::setDark(wasDark); pump();
+        }
+        drawerSwitch->click(); pump();
+        const bool followsOn = tinted(Theme::accentPrimary()) && icon->accessibleName().startsWith("Knowledge on");
+        drawerSwitch->click(); pump();
+        check(followsOn && tinted(Theme::textSecondary()) && icon->accessibleName() == "Knowledge off",
+              "the composer icon follows the drawer's Use in this conversation switch");
+
+        panel.openChat(withKnowledge); pump();
+        check(drawerSwitch->isChecked() && tinted(Theme::accentPrimary()), "opening a chat saved with Knowledge on shows the icon on");
+        panel.openChat(withoutKnowledge); pump();
+        check(!drawerSwitch->isChecked() && tinted(Theme::textSecondary()), "opening a chat saved with Knowledge off shows the icon off");
+        icon->click(); pump();
+        panel.openChat(withKnowledge); pump();
+        icon->click(); pump();   // and off here
+        panel.openChat(withoutKnowledge); pump();
+        const bool keptOn = drawerSwitch->isChecked() && tinted(Theme::accentPrimary());
+        panel.openChat(withKnowledge); pump();
+        check(keptOn && !drawerSwitch->isChecked() && tinted(Theme::textSecondary())
+              && store.load(withoutKnowledge)->knowledge()["enabled"].toBool() && !store.load(withKnowledge)->knowledge()["enabled"].toBool(),
+              "a composer-icon change is saved with that chat and restored when switching back");
+        panel.flushSave(); panel.hide();
+    }
 
     if (!captures.isEmpty()) {
         ChatPanel header;
@@ -4367,6 +4520,7 @@ int runUiCheck(const QString &captures) {
     // Deliver pending callbacks while their panels still exist.
     client.abortAll(); pump();
     failures += runModelHubChecks(captures);
+    failures += runAttachmentChecks();
     // Blueprints are not part of switched-off builds; dev builds keep covering them.
     if (Features::blueprintsAndTools) failures += runBlueprintChecks(captures) + runBlueprintEditorChecks(captures) + runToolModeChecks();
     else std::printf("[blueprints] SKIP: switched off in this build\n");

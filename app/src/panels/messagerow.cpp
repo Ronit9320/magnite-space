@@ -1,6 +1,7 @@
 #include "panels/messagerow.h"
 
 #include "theme.h"
+#include "widgets/attachmenttray.h"
 #include "widgets/versionswitcher.h"
 
 #include <QApplication>
@@ -315,4 +316,12 @@ bool MessageRow::eventFilter(QObject *watched, QEvent *event) {
         }
     }
     return QWidget::eventFilter(watched, event);
+}
+
+void MessageRow::setAttachments(const QList<Attachment> &items) {
+    if (m_role != ChatBubble::User || items.isEmpty()) return;
+    if (auto *old = findChild<QWidget *>(QStringLiteral("messageAttachments"), Qt::FindDirectChildrenOnly)) old->deleteLater();
+    QWidget *chips = attachmentChipRow(items, this);
+    static_cast<QVBoxLayout *>(layout())->insertWidget(0, chips);
+    m_lineHost->setVisible(!m_bubble->text().trimmed().isEmpty());
 }

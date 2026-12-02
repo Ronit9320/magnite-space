@@ -17,6 +17,7 @@ class ConversationRunPanel;
 class QButtonGroup;
 class QStackedWidget;
 class QComboBox;
+class ComboBox;
 class QPlainTextEdit;
 class QPushButton;
 class QCheckBox;
@@ -36,6 +37,7 @@ class RagPanel;
 class QNetworkReply;
 class QShowEvent;
 class UtilizationMeter;
+class AttachmentTray;
 
 // Chat / Inference panel: converse with the active model.
 // Presentation: real chat bubbles (Variant B) in a scroll area, with a pinned
@@ -96,6 +98,8 @@ signals:
     void currentChatChanged(const QString &id);   // "" when a blank chat is shown
     void busyChanged(bool busy);
     void adaptersRequested();
+    // A model finished loading; `name` is the short name shown in the picker. The window shows a toast.
+    void modelLoaded(const QString &name);
 
 private slots:
     void onLoadModel();
@@ -116,11 +120,13 @@ private:
         enum Kind { NewMessage, Edit, Retry } kind = NewMessage;
         ChatTree::NodeId anchor = ChatTree::kRoot;   // Edit: the message being replaced; Retry: the reply being replaced
         QString text;                                // NewMessage/Edit: the user text; Retry: the user message's text
+        QJsonArray attachments;                      // NewMessage/Edit: files sent ahead of the text
     };
 
     void setupUi();
     void showOrdinaryChat();
     void showMode(int mode, const QString &blueprint = {});
+    void placeModeBar(QWidget *footer);
     QVBoxLayout *addDrawer(const QString &title, const QString &name, QPushButton *toggle);
     void requestEngineStatus(const QString &error = {});
     void applyEngineStatus(const QJsonObject &status);
@@ -171,14 +177,14 @@ private:
     void renderTranscript(int pathCount = -1, const QStringList &trailingNotes = QStringList());
 
     BackendClient *m_client;
-    QComboBox *m_modelCombo;
+    ComboBox *m_modelCombo;
     QComboBox *m_engineCombo;
     QSpinBox *m_maxTokensSpin;
     QDoubleSpinBox *m_tempSpin;
     QCheckBox *m_ragCheck;
     QPushButton *m_settingsToggle = nullptr;
     QPushButton *m_knowledgeToggle = nullptr;
-    QPushButton *m_knowledgeContext = nullptr;
+    QPushButton *m_composerKnowledge = nullptr;   // the icon under the composer that flips m_ragCheck
     QWidget *m_knowledgeDrawer = nullptr;
     void fitKnowledgeDrawer();   // wide enough for its content at the current interface size
     bool m_drawerFitPending = false;
@@ -203,12 +209,15 @@ private:
     QStackedWidget *m_chatContents = nullptr;
     QButtonGroup *m_modes = nullptr;
     QWidget *m_modeBar = nullptr;
+    QWidget *m_chatFooter = nullptr;   // row under the Chat composer that holds m_modeBar in Chat mode
     QWidget *m_modelToolbar = nullptr;
     QLabel *m_toolModelStatus = nullptr;
     QLabel *m_chatAdapter = nullptr;
     ConversationRunPanel *m_toolMode = nullptr;
     ConversationRunPanel *m_blueprintMode = nullptr;
     QPlainTextEdit *m_input;
+    AttachmentTray *m_attachments = nullptr;   // the "+" and file chips of the Chat composer
+    QString m_attachWarning;                    // the tray's warning while it is in the status line
     QPushButton *m_sendButton;
     QPushButton *m_modelButton = nullptr;
     UtilizationMeter *m_utilization = nullptr;

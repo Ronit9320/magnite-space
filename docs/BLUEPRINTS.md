@@ -61,7 +61,9 @@ revision. Open **Test & run** and enter a request such as
 “Please send replacement labels for order 245.” The run returns a JSON object
 with a model-written `summary` and a fixed `status` of `Needs review`. Each
 step shows its inputs and outputs in the run trace. The saved revision can also
-run from Blueprint mode in Conversation.
+run from Blueprint mode in Conversation. There, **+** fills a workflow's file or
+folder Input with a path (a menu asks which Input when there are several), and
+dropping a file or folder fills the first matching Input; typing the path still works.
 
 | Step | Input | Output |
 | --- | --- | --- |
@@ -299,6 +301,8 @@ queued runs and executes one at a time. Linked dataset snapshots are limited to
 Choose **Tool mode** in Conversation and load a supported local model from the
 model toolbar. Send a task and follow up in the same conversation, or choose
 **New task** for a fresh context. **Task history** opens a recent turn.
+Select **+** (or drop files) to attach files to a task; they work as in Chat
+(see Workflows) and the task includes each file's path.
 If you run Magnite from source, install Node 22.19 or later
 and the [locked Pi dependencies](development/blueprints/PI_INTEGRATION.md#development-runtime).
 Native packages that include Pi ship their own Node runtime.
