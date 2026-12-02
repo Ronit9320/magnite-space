@@ -123,8 +123,9 @@ WireItem::WireItem(const QJsonObject &edge, PinItem *from, PinItem *to)
     : m_edge(edge), m_from(from), m_to(to), m_dash(new QVariantAnimation) {
     setFlag(ItemIsSelectable);
     setZValue(0);
-    m_dash->setStartValue(0.0);
-    m_dash->setEndValue(6.0);  // one period of the {3, 3} dash pattern, so the loop doesn't hitch
+    // A falling offset moves the dashes along the path, from the output to the input.
+    m_dash->setStartValue(6.0);  // one period of the {3, 3} dash pattern, so the loop doesn't hitch
+    m_dash->setEndValue(0.0);
     m_dash->setDuration(600);
     m_dash->setLoopCount(-1);
     QObject::connect(m_dash, &QVariantAnimation::valueChanged, [this] { update(); });

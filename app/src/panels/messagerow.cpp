@@ -1,6 +1,7 @@
 #include "panels/messagerow.h"
 
 #include "theme.h"
+#include "widgets/shortcuts.h"
 #include "widgets/attachmenttray.h"
 #include "widgets/versionswitcher.h"
 
@@ -310,8 +311,8 @@ bool MessageRow::eventFilter(QObject *watched, QEvent *event) {
             userCancel();
             return true;
         }
-        if ((key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter) && (key->modifiers() & Qt::ControlModifier)) {
-            userSave();   // Ctrl on Windows/Linux, Cmd on macOS
+        if (Shortcuts::sends(key)) {   // the same key as the composer; Ctrl is Cmd on macOS
+            if (!key->isAutoRepeat()) userSave();
             return true;
         }
     }

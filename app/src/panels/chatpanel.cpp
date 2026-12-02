@@ -509,10 +509,7 @@ bool ChatPanel::eventFilter(QObject *watched, QEvent *event) {
     }
     if (watched == m_input && event->type() == QEvent::KeyPress) {
         auto *key = static_cast<QKeyEvent *>(event);
-        if ((key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter)
-            && !(key->modifiers() & Qt::ShiftModifier)
-            && (QSettings().value("chat/sendKey","enter").toString() != "modified"
-                || (key->modifiers() & Qt::ControlModifier))) {
+        if (Shortcuts::sends(key)) {
             if (!key->isAutoRepeat() && m_sendButton->isEnabled()) onSend();
             return true;
         }

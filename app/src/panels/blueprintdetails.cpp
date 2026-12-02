@@ -189,6 +189,26 @@ BlueprintDetails::BlueprintDetails(const BlueprintPreview &preview, QWidget *par
 
 void BlueprintDetails::showFor(const QString &operation, const QJsonObject &node, const QJsonObject &graph,
                                const QJsonObject &lastStep, const QRect &anchor) {
+    fill(operation, node, graph, lastStep);
+    m_tabs->button(0)->click();
+    place(anchor);
+    show();
+    raise();
+}
+
+void BlueprintDetails::refresh(const QJsonObject &node, const QJsonObject &graph, const QJsonObject &lastStep) {
+    if (node.isEmpty()) {  // deleted while the window was open
+        hide();
+        return;
+    }
+    if (graph["nodes"] == m_graph["nodes"] && graph["edges"] == m_graph["edges"] && lastStep == m_lastStep) return;
+    fill(BlueprintPreview::operationId(node), node, graph, lastStep);
+}
+
+void BlueprintDetails::fill(const QString &operation, const QJsonObject &node, const QJsonObject &graph,
+                            const QJsonObject &lastStep) {
+    m_graph = graph;
+    m_lastStep = lastStep;
     const auto spec = m_preview.operation(operation);
     const auto doc = docs().value(operation).toObject();
     const auto kind = spec["kind"].toString(node["kind"].toString());
@@ -335,11 +355,6 @@ void BlueprintDetails::showFor(const QString &operation, const QJsonObject &node
         connect(test, &Button::clicked, this, [this, id] { emit testRequested(id); });
     }
     m_footer->addStretch();
-
-    m_tabs->button(0)->click();
-    place(anchor);
-    show();
-    raise();
 }
 
 void BlueprintDetails::place(const QRect &anchor) {

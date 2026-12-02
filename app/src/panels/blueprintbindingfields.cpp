@@ -29,6 +29,12 @@ QJsonObject findById(const QJsonArray &array, const QString &id) {
     return {};
 }
 
+// The instruction each response format needs in the system prompt.
+QString formatPrompt(const QString &response) {
+    return response == "text" ? QStringLiteral("Reply in plain text only. Do not return JSON.")
+                              : QStringLiteral("Return only the requested JSON value.");
+}
+
 void emitOnFocusOut(QPlainTextEdit *edit, QObject *watched, QEvent *event, const std::function<void()> &notify) {
     if (watched == edit && event->type() == QEvent::FocusOut && edit->document()->isModified()) {
         edit->document()->setModified(false);
@@ -82,7 +88,7 @@ BlueprintBindingFields::BlueprintBindingFields(BlueprintPreview &preview, const 
     m_response->addItem("Plain text", "text");
     m_response->setCurrentIndex(node["response"] == "text" ? 1 : 0);
     Surface::field(body, "Response format", m_response);
-    m_prompt = new QPlainTextEdit(node["prompt"].toString("Return only the requested JSON value."));
+    m_prompt = new QPlainTextEdit(node["prompt"].toString(formatPrompt("json")));
     m_prompt->setTabChangesFocus(true);
     m_prompt->setFixedHeight(100);
     m_prompt->installEventFilter(this);
@@ -96,7 +102,17 @@ BlueprintBindingFields::BlueprintBindingFields(BlueprintPreview &preview, const 
     });
     connect(m_adapters, &ComboBox::currentIndexChanged, this, &BlueprintBindingFields::edited);
     connect(m_budget, &SpinBox::editingFinished, this, &BlueprintBindingFields::edited);
-    connect(m_response, &ComboBox::currentIndexChanged, this, &BlueprintBindingFields::edited);
+    connect(m_response, &ComboBox::currentIndexChanged, this, [this] {
+        // Swap the format instruction and keep everything else the person wrote.
+        const auto now = m_response->currentData().toString();
+        const auto before = formatPrompt(now == "text" ? "json" : "text");
+        auto prompt = m_prompt->toPlainText();
+        if (prompt.trimmed().isEmpty()) prompt = formatPrompt(now);
+        else if (prompt.contains(before)) prompt.replace(before, formatPrompt(now));
+        else if (!prompt.contains(formatPrompt(now))) prompt = prompt.trimmed() + "\n\n" + formatPrompt(now);
+        m_prompt->setPlainText(prompt);
+        emit edited();
+    });
 }
 
 bool BlueprintBindingFields::eventFilter(QObject *watched, QEvent *event) {

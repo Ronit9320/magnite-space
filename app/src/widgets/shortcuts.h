@@ -1,5 +1,7 @@
 #pragma once
+#include <QKeyEvent>
 #include <QKeySequence>
+#include <QSettings>
 
 // Use these sequences for both activation and platform-native reference text.
 namespace Shortcuts {
@@ -20,6 +22,13 @@ inline QKeySequence modifiedSend() {
 }
 inline QKeySequence newLine() {
     return QKeySequence(Qt::SHIFT | Qt::Key_Enter);
+}
+// Whether a key press in a message box sends it, following Settings > Send messages with.
+inline bool sends(const QKeyEvent* key) {
+    return (key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter)
+        && !(key->modifiers() & Qt::ShiftModifier)
+        && (QSettings().value("chat/sendKey", "enter").toString() != "modified"
+            || (key->modifiers() & Qt::ControlModifier));
 }
 inline QString label(const QKeySequence& sequence) {
     return sequence.toString(QKeySequence::NativeText);
