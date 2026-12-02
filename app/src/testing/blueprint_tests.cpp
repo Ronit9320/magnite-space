@@ -1282,6 +1282,38 @@ int runLiveBlueprintChecks(const QString &captures) {
                 std::fprintf(stderr, "[blueprints-live] files run %s: approved=%d %s\n", qPrintable(filesRun), approved,
                              QJsonDocument(session.run(filesRun)).toJson(QJsonDocument::Compact).left(3000).constData());
             check(ok, "files node reads a folder and writes a report after approvals");
+
+            // A folder Input with a long name must not widen the Run setup column past its viewport:
+            // the column has no horizontal scroll bar, so the whole card was cut off on the right.
+            auto pathNodes = published["nodes"].toArray();
+            auto pathNode = pathNodes.first().toObject();
+            pathNode["name"] = "Folder (try examples/documents)";
+            pathNode["input_type"] = "folder";
+            pathNodes.replace(0, pathNode);
+            auto longName = published;
+            longName["nodes"] = pathNodes;
+            longName["dirty"] = true;
+            session.saveBlueprint(longName);
+            pump();
+            panel.showLibrary();
+            pump();
+            for (auto *button : panel.findChildren<QPushButton *>()) {
+                if (button->isVisible() && button->text() == "Open"
+                    && visibleText(*button->parentWidget(), "Folder report check")) {
+                    button->click();
+                    break;
+                }
+            }
+            if (until([&] { return visibleButton(panel, "Test cases"); })) visibleButton(panel, "Test cases")->click();
+            pump();
+            auto *choose = panel.findChild<QPushButton *>("blueprintChoosePath");
+            QScrollArea *setup = nullptr;
+            for (QWidget *up = panel.findChild<QWidget *>("blueprintRunSetup"); up && !setup; up = up->parentWidget())
+                setup = qobject_cast<QScrollArea *>(up);
+            const bool fits = until([&] { return choose && choose->isVisible(); }) && setup
+                              && choose->mapTo(setup->viewport(), QPoint(choose->width(), 0)).x() <= setup->viewport()->width();
+            check(fits, "a long folder Input name keeps the Run setup card inside its column");
+            capture(panel, "live-run-setup-long-path");
         }
     }
 

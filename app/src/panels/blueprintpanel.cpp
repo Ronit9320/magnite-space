@@ -2108,6 +2108,9 @@ QWidget *BlueprintPanel::setupRun() {
     m_choosePath = action("Choose…");
     m_choosePath->setObjectName("blueprintChoosePath");
     m_choosePath->hide();
+    // Its label can carry a long Input name; never let that widen the fixed-width setup column past its
+    // viewport (the scroller has no horizontal bar, so the whole card would be cut off on the right).
+    m_choosePath->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
     card->addWidget(m_choosePath);
     connect(m_choosePath, &Button::clicked, this, &BlueprintPanel::choosePath);
     m_scenarioField = makeField("Fixture scenario", m_scenario);
@@ -2162,9 +2165,12 @@ void BlueprintPanel::refreshRunOptions() {
         m_start->setEnabled(m_preview->connected() && !m_starting && (nodeOnly || !draft));
         const auto path = pathInput();
         m_choosePath->setVisible(!nodeOnly && !path.isEmpty());
-        if (!path.isEmpty())
-            m_choosePath->setText(QString(path["input_type"] == "file" ? "Choose a file for %1…" : "Choose a folder for %1…")
-                                      .arg(path["name"].toString()));
+        if (!path.isEmpty()) {
+            const bool file = path["input_type"] == "file";
+            m_choosePath->setText(file ? "Choose a file…" : "Choose a folder…");
+            m_choosePath->setToolTip(QString(file ? "Choose a file for %1" : "Choose a folder for %1")
+                                         .arg(path["name"].toString()));
+        }
         const bool saved = m_graph["revision"].toInteger() > 0;
         m_automate->setVisible(saved && !nodeOnly);
         m_evaluate->setVisible(saved && !nodeOnly);
