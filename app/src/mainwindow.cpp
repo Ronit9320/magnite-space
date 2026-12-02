@@ -23,6 +23,8 @@
 #include "testing/ragparams_tests.h"
 #include "panels/adapterspanel.h"
 #include "panels/chatpanel.h"
+#include "panels/chatbubble.h"
+#include "widgets/attachmenttray.h"
 #include "panels/blueprintpanel.h"
 #include "panels/blueprintpreview.h"
 #include "panels/chathistorycontroller.h"
@@ -56,6 +58,7 @@
 #include <QElapsedTimer>
 #include <QHideEvent>
 #include <QPainter>
+#include <QPdfWriter>
 #include <QShowEvent>
 #include <QEasingCurve>
 #include <QFile>
@@ -67,6 +70,8 @@
 #include <QLabel>
 #include <QKeyEvent>
 #include <QPlainTextEdit>
+#include <QDoubleSpinBox>
+#include <QRandomGenerator>
 #include "panels/chatbubble.h"
 #include "widgets/overviewtile.h"
 #include "widgets/confirmation.h"
@@ -1116,6 +1121,8 @@ void MainWindow::runSelfTest() {
                         ragSelfTest(failCount, finish);
                     } else if (qEnvironmentVariableIsSet("MAGNITE_SELFTEST_TOOLMODE")) {
                         toolModeSelfTest(failCount, finish);
+                    } else if (qEnvironmentVariableIsSet("MAGNITE_SELFTEST_ATTACH")) {
+                        attachmentSelfTest(failCount, finish);
                     } else {
                         chatErrorSelfTest(failCount, finish);
                     }
@@ -1331,6 +1338,112 @@ void MainWindow::inferenceSelfTest(std::shared_ptr<int> failCount,
                             finish();
                         });
                 });
+        });
+}
+
+void MainWindow::attachmentSelfTest(std::shared_ptr<int> failCount, std::function<void()> finish) {
+    const QString model = qEnvironmentVariable("MAGNITE_SELFTEST_ATTACH_MODEL", "HuggingFaceTB/SmolLM2-135M-Instruct");
+    const QString engine = qEnvironmentVariable("MAGNITE_SELFTEST_ATTACH_ENGINE", "torch");
+    const QString digits = QString::number(QRandomGenerator::global()->bounded(100000, 999999));
+    const QString codeword = "MAGNOLIA-" + digits;
+    // Two files, as a person would attach them: Markdown notes, and a PDF that holds the codeword.
+    const QString notesPath = QDir::temp().filePath(QString("magnite-selftest-agenda-%1.md").arg(digits));
+    const QString path = QDir::temp().filePath(QString("magnite-selftest-minutes-%1.pdf").arg(digits));
+    QFile notes(notesPath);
+    if (!notes.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        ++(*failCount);
+        fprintf(stderr, "[selftest] FAIL: write attachment files\n");
+        finish();
+        return;
+    }
+    notes.write("# Agenda\n\n- Budget review\n- Hiring plan\n");
+    notes.close();
+    {
+        QPdfWriter pdf(path);
+        QPainter painter(&pdf);
+        painter.setFont(QFont("Helvetica", 12));
+        painter.drawText(QRect(0, 0, pdf.width(), pdf.height() / 4), Qt::TextWordWrap,
+                         QString("Meeting minutes, 2 December. The secret codeword is %1. Nothing else was decided.").arg(codeword));
+    }
+    // Ends the test: unloads the model, removes the file and the probe panel.
+    auto done = [this, failCount, finish, path, notesPath](ChatPanel *probe) {
+        QFile::remove(path);
+        QFile::remove(notesPath);
+        if (probe) probe->deleteLater();
+        m_backendClient->post("/inference/unload", QJsonObject(), [failCount, finish](int s, const QJsonDocument &) {
+            if (s != 200) ++(*failCount);
+            fprintf(stderr, "[selftest] %s attachment unload\n", s == 200 ? "ok:" : "FAIL:");
+            finish();
+        });
+    };
+    // Calls `next(true)` once `ready` holds, or `next(false)` after `timeoutMs`.
+    auto poll = std::make_shared<std::function<void(std::function<bool()>, int, std::function<void(bool)>)>>();
+    *poll = [this, poll](std::function<bool()> ready, int timeoutMs, std::function<void(bool)> next) {
+        if (ready()) { next(true); return; }
+        if (timeoutMs <= 0) { next(false); return; }
+        QTimer::singleShot(200, this, [poll, ready, timeoutMs, next] { (*poll)(ready, timeoutMs - 200, next); });
+    };
+
+    m_backendClient->post("/inference/load", QJsonObject{{"model", model}, {"engine", engine}},
+        [this, failCount, model, codeword, digits, path, notesPath, done, poll](int loadStatus, const QJsonDocument &doc) {
+            if (loadStatus != 200) {
+                ++(*failCount);
+                fprintf(stderr, "[selftest] FAIL: attachment model load %s (status=%d, %s)\n", qUtf8Printable(model),
+                        loadStatus, qUtf8Printable(doc.object()["detail"].toString()));
+                done(nullptr);
+                return;
+            }
+            fprintf(stderr, "[selftest] ok: attachment model loaded %s\n", qUtf8Printable(model));
+            auto *probe = new ChatPanel(this);
+            probe->setAttribute(Qt::WA_DontShowOnScreen);
+            probe->resize(1000, 700);
+            probe->setBackendClient(m_backendClient);
+            probe->show();
+            probe->refreshEngineStatus();
+            if (auto *temperature = probe->findChild<QDoubleSpinBox *>()) temperature->setValue(0.0);
+            auto *tray = probe->findChild<AttachmentTray *>();
+            auto *input = probe->findChild<QPlainTextEdit *>("chatInput");
+            auto *send = probe->findChild<QPushButton *>("primaryBtn");
+            if (!tray || !input || !send) {
+                ++(*failCount);
+                fprintf(stderr, "[selftest] FAIL: chat composer pieces missing\n");
+                done(probe);
+                return;
+            }
+            tray->addPaths({notesPath, path});
+            (*poll)([tray] { return !tray->busy(); }, 30000, [=](bool read) {
+                const auto files = tray->attachments();
+                const bool attached = read && files.size() == 2 && files.last().kind == "pdf" && files.last().text.contains(codeword)
+                                      && files.first().kind == "md";
+                if (!attached) ++(*failCount);
+                fprintf(stderr, "[selftest] %s attachment extracted (%d file(s), %d tokens)\n", attached ? "ok:" : "FAIL:",
+                        int(files.size()), files.isEmpty() ? 0 : files.last().tokens);
+                if (!attached) { done(probe); return; }
+                input->setPlainText("What is the secret codeword in the meeting minutes? Reply with the codeword only.");
+                (*poll)([send] { return send->isEnabled(); }, 15000, [=](bool enabled) {
+                    if (!enabled) {
+                        ++(*failCount);
+                        fprintf(stderr, "[selftest] FAIL: Send never enabled\n");
+                        done(probe);
+                        return;
+                    }
+                    send->click();
+                    auto reply = [probe] {
+                        QString text;
+                        for (auto *bubble : probe->findChildren<ChatBubble *>())
+                            if (bubble->role() == ChatBubble::Assistant) text = bubble->answerText();
+                        return text;
+                    };
+                    (*poll)([probe, reply] { return !probe->isBusy() && !reply().isEmpty(); }, 180000, [=](bool finished) {
+                        const QString answer = reply();
+                        const bool ok = finished && answer.contains(digits);
+                        if (!ok) ++(*failCount);
+                        fprintf(stderr, "[selftest] %s attachment reached the model: reply=\"%s\" (codeword %s)\n",
+                                ok ? "ok:" : "FAIL:", qUtf8Printable(answer.left(200).simplified()), qUtf8Printable(codeword));
+                        done(probe);
+                    });
+                });
+            });
         });
 }
 

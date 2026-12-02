@@ -1,5 +1,8 @@
 #include "panels/blueprintpanel.h"
 
+#include "attachments.h"
+#include "widgets/attachmenttray.h"
+
 #include "panels/blueprintautomation.h"
 #include "panels/blueprintconnections.h"
 #include "textformat.h"
@@ -44,6 +47,8 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMenu>
+#include <QSet>
+#include <utility>
 #include <QLocale>
 #include <QPlainTextEdit>
 #include <QPointer>
@@ -2866,7 +2871,15 @@ QLabel *resultText(const QJsonValue &value) {
     return text;
 }
 
-void addChatBubble(QVBoxLayout *layout, ChatBubble::Role role, const QString &text) {
+void addChatBubble(QVBoxLayout *layout, ChatBubble::Role role, const QString &content) {
+    QString text = content;
+    if (role == ChatBubble::User) {
+        // A task sent with files carries them as <attached_file> blocks ahead of the text: show chips instead.
+        QList<Attachment> files;
+        text = Attachments::split(content, &files);
+        if (QWidget *chips = attachmentChipRow(files, layout->parentWidget())) layout->addWidget(chips);
+        if (!files.isEmpty() && text.trimmed().isEmpty()) return;
+    }
     auto *bubble = new ChatBubble(role, text, layout->parentWidget());
     bubble->setWidthReference(layout->parentWidget());
     layout->addWidget(bubble, 0, role == ChatBubble::User ? Qt::AlignRight : Qt::AlignLeft);
@@ -2953,6 +2966,7 @@ ConversationRunPanel::ConversationRunPanel(BlueprintPreview *preview, Mode mode,
     connect(m_newTask, &Button::clicked, this, [this] {
         m_taskRuns.clear();
         m_input->clear();
+        if (m_attachments) m_attachments->clear();
         m_error->hide();
         rebuildTranscript();
         updateActions();
@@ -2997,11 +3011,24 @@ ConversationRunPanel::ConversationRunPanel(BlueprintPreview *preview, Mode mode,
     m_input->setTabChangesFocus(true);
     m_input->setFixedHeight(tool ? 74 : 86);
     if (tool) m_input->installEventFilter(this);
+    m_attachments = new AttachmentTray(tool ? AttachmentTray::Mode::Extract : AttachmentTray::Mode::PathOnly, this);
+    m_attachments->addDropTarget(composer->parentWidget());
+    m_attachments->addDropTarget(m_input->viewport());
+    if (tool) {
+        m_attachments->setExtractor([this](const QString &path, int reserve, AttachmentTray::Reply done) {
+            m_preview->extractAttachment(path, reserve, std::move(done));
+        });
+    } else {
+        m_attachments->setPicker([this] { return pickWorkflowPath(); });
+        m_attachments->setPathHandler([this](const QString &path, QString *error) { return workflowPath(path, error); });
+    }
+    composer->addWidget(m_attachments->chips());
     composer->addWidget(m_input);
     m_error = wrapped({}, "blueprintError");
     m_error->hide();
     composer->addWidget(m_error);
     auto *actions = new QHBoxLayout;
+    if (m_attachments) actions->addWidget(m_attachments->button());
     m_inputHint = wrapped({});
     actions->addWidget(m_inputHint, 1);
     if (tool) {
@@ -3024,6 +3051,16 @@ ConversationRunPanel::ConversationRunPanel(BlueprintPreview *preview, Mode mode,
 
     connect(m_send, &Button::clicked, this, &ConversationRunPanel::send);
     connect(m_input, &QPlainTextEdit::textChanged, this, &ConversationRunPanel::updateActions);
+    if (m_attachments) {
+        connect(m_attachments, &AttachmentTray::changed, this, [this] {
+            if (m_mode == Mode::Blueprint) applyWorkflowInputs();
+            updateActions();
+        });
+        connect(m_attachments, &AttachmentTray::warning, this, [this](const QString &text) {
+            m_error->setText(text);
+            m_error->setVisible(!text.isEmpty());
+        });
+    }
     if (!tool) {
         auto *sendKey = new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_Return), m_input);
         sendKey->setContext(Qt::WidgetShortcut);
@@ -3135,6 +3172,8 @@ void ConversationRunPanel::refreshComposer() {
         m_chatGraph = {};
         m_blueprint->setToolTip(m_blueprint->currentText());
         m_input->hide();
+        m_attachments->clear();
+        applyWorkflowInputs();
         updateActions();
         if (id.isEmpty()) {
             QString hint = "Choose a saved workflow to see its inputs.";
@@ -3148,12 +3187,10 @@ void ConversationRunPanel::refreshComposer() {
         const auto apply = [self = QPointer(this), request](const QJsonObject &graph, const QString &error) {
             if (!self || self->m_selection != request) return;
             self->m_chatGraph = graph;
-            const auto contracts = BlueprintPreview::inputContracts(graph, {});
-            self->m_input->setVisible(error.isEmpty() && !contracts.isEmpty());
-            const bool text = contracts.size() == 1 && contracts.begin().value().toObject()["type"] == "string";
-            self->m_input->setPlaceholderText(text ? "Enter text…" : "Enter JSON…");
-            self->m_inputHint->setText(error.isEmpty() ? inputHint(contracts, false) : error);
+            self->m_attachments->clear();   // chips filled the previous workflow's Inputs
             self->m_readyToSend = error.isEmpty();
+            self->applyWorkflowInputs();
+            if (!error.isEmpty()) self->m_inputHint->setText(error);
             self->updateActions();
         };
         if (!m_preview->live()) {
@@ -3188,11 +3225,13 @@ void ConversationRunPanel::refreshComposer() {
 }
 
 void ConversationRunPanel::updateActions() {
-    const bool text = !m_input->toPlainText().trimmed().isEmpty();
+    const bool attached = m_attachments && !m_attachments->isEmpty();
+    const bool text = !m_input->toPlainText().trimmed().isEmpty() || attached;
     const bool tool = m_mode == Mode::Tool;
     const bool active = hasActiveTask();
-    const bool needsInput = tool || !BlueprintPreview::inputContracts(m_chatGraph, {}).isEmpty();
-    m_send->setEnabled(m_readyToSend && !m_starting && !active && (!needsInput || text));
+    const bool needsInput = tool || !typedContracts().isEmpty();
+    m_send->setEnabled(m_readyToSend && !m_starting && !active && (!needsInput || text) &&
+                       !(attached && m_attachments->busy()));
     m_newTask->setEnabled(!active && (!m_taskRuns.isEmpty() || text));
     if (tool) {
         m_stop->setVisible(active && !m_starting);
@@ -3204,15 +3243,26 @@ void ConversationRunPanel::updateActions() {
 void ConversationRunPanel::send() {
     if (!m_send->isEnabled()) return;
     const bool tool = m_mode == Mode::Tool;
-    const auto original = m_input->toPlainText();
+    const auto typed = m_input->toPlainText();
+    const auto files = m_attachments ? m_attachments->attachments() : QList<Attachment>{};
+    // Files go ahead of the typed text as <attached_file> blocks (the transcript turns them back into chips).
+    const auto original = files.isEmpty() || !tool ? typed : Attachments::compose(files, typed.trimmed());
     QString error;
     m_error->hide();
     if (!m_preview->live()) {
         const auto scenario = !tool ? "normal" :
             original.contains("version", Qt::CaseInsensitive) ? "command" : "approval";
-        const auto id = m_preview->start(m_chatGraph, original, {}, scenario, "Local chat", &error);
+        QString runInput = original;
+        if (!tool && !files.isEmpty()) {
+            const auto merged = workflowInput(BlueprintPreview::inputContracts(m_chatGraph, {}), files, original, &error);
+            if (error.isEmpty()) runInput = BlueprintPreview::jsonText(merged);
+        }
+        const auto id = error.isEmpty() ? m_preview->start(m_chatGraph, runInput, {}, scenario, "Local chat", &error) : QString{};
         if (!id.isEmpty() && !m_taskRuns.contains(id)) m_taskRuns.append(id);
-        if (error.isEmpty()) m_input->clear();
+        if (error.isEmpty()) {
+            m_input->clear();
+            m_attachments->clear();
+        }
         m_error->setText(error);
         m_error->setVisible(!error.isEmpty());
         rebuildTranscript();
@@ -3221,8 +3271,11 @@ void ConversationRunPanel::send() {
     }
 
     const auto input = tool ? QJsonObject{} :
-        collectInput(BlueprintPreview::inputContracts(m_chatGraph, {}), original, &error);
-    if (tool && original.size() > 128000) error = "A task message can contain up to 128,000 characters.";
+        workflowInput(BlueprintPreview::inputContracts(m_chatGraph, {}), files, original, &error);
+    if (tool && original.size() > 128000)
+        error = files.isEmpty() ? "A task message can contain up to 128,000 characters."
+                                : "With its attached files this task is " + QLocale(QLocale::English).toString(original.size())
+                                      + " characters; a task message can contain up to 128,000.";
     if (!error.isEmpty()) {
         m_error->setText(error);
         m_error->show();
@@ -3232,11 +3285,12 @@ void ConversationRunPanel::send() {
     m_starting = true;
     updateActions();
     if (tool) emit activityChanged();
-    const auto done = [self = QPointer(this), original, tool](const auto &run, const auto &error) {
+    const auto done = [self = QPointer(this), typed, tool](const auto &run, const auto &error) {
         if (!self) return;
         self->m_starting = false;
         if (!run.isEmpty() && !self->m_taskRuns.contains(run["id"].toString())) self->m_taskRuns.append(run["id"].toString());
-        if (error.isEmpty() && self->m_input->toPlainText() == original) self->m_input->clear();
+        if (error.isEmpty() && self->m_input->toPlainText() == typed) self->m_input->clear();
+        if (error.isEmpty() && self->m_attachments) self->m_attachments->clear();
         self->m_error->setText(error);
         self->m_error->setVisible(!error.isEmpty());
         self->rebuildTranscript();
@@ -3253,6 +3307,113 @@ void ConversationRunPanel::send() {
     } else {
         m_preview->runLive(m_chatGraph, input, {}, true, done);
     }
+}
+
+QJsonObject ConversationRunPanel::workflowInput(const QJsonObject &contracts, const QList<Attachment> &files,
+                                               const QString &text, QString *error) {
+    QJsonObject typed = contracts;
+    for (const auto &file : files) typed.remove(file.input);
+    QJsonObject input = collectInput(typed, text, error);
+    if (!error->isEmpty()) return {};
+    for (const auto &file : files)
+        if (contracts.contains(file.input)) input[file.input] = file.path;
+    return input;
+}
+
+QList<QJsonObject> ConversationRunPanel::pathInputs() const {
+    QList<QJsonObject> out;
+    for (const auto &value : m_chatGraph["nodes"].toArray()) {
+        const auto node = value.toObject();
+        const auto type = node["input_type"].toString();
+        if (node["kind"] == "input" && (type == "file" || type == "folder")) out.append(node);
+    }
+    return out;
+}
+
+QJsonObject ConversationRunPanel::typedContracts() const {
+    auto contracts = BlueprintPreview::inputContracts(m_chatGraph, {});
+    if (m_attachments) for (const auto &file : m_attachments->attachments()) contracts.remove(file.input);
+    return contracts;
+}
+
+// The text box, its hint and the "+" follow which Inputs are still to be typed.
+void ConversationRunPanel::applyWorkflowInputs() {
+    if (m_mode != Mode::Blueprint) return;
+    const bool chosen = !m_chatGraph.isEmpty();
+    const bool takesPaths = chosen && m_readyToSend && !pathInputs().isEmpty();
+    m_attachments->button()->setEnabled(takesPaths);
+    m_attachments->button()->setToolTip(!chosen ? "Choose a saved workflow first."
+                                        : takesPaths ? "Attach a file or folder for this workflow's Input"
+                                                     : "This workflow doesn't take files.");
+    if (!chosen || !m_readyToSend) return;
+    const auto contracts = typedContracts();
+    m_input->setVisible(!contracts.isEmpty());
+    const bool text = contracts.size() == 1 && contracts.begin().value().toObject()["type"] == "string";
+    m_input->setPlaceholderText(text ? "Enter text…" : "Enter JSON…");
+    QString hint = contracts.isEmpty() ? (m_attachments->isEmpty() ? inputHint(contracts, false)
+                                                                   : QString("Ready to run with the attached path."))
+                                       : inputHint(contracts, false);
+    if (takesPaths && m_attachments->isEmpty()) hint += " Or attach with +.";
+    m_inputHint->setText(hint);
+}
+
+QStringList ConversationRunPanel::pickWorkflowPath() {
+    const auto inputs = pathInputs();
+    if (inputs.isEmpty()) return {};
+    QJsonObject node = inputs.first();
+    if (inputs.size() > 1) {
+        QMenu menu(this);
+        for (const auto &candidate : inputs) {
+            auto *item = menu.addAction(candidate["name"].toString() + " (" + candidate["input_type"].toString() + ")");
+            item->setData(candidate["id"].toString());
+        }
+        auto *button = m_attachments->button();
+        const auto *chosen = menu.exec(button->mapToGlobal(QPoint(0, button->height())));
+        if (!chosen) return {};
+        for (const auto &candidate : inputs)
+            if (candidate["id"].toString() == chosen->data().toString()) node = candidate;
+    }
+    const auto name = node["name"].toString();
+    const auto path = node["input_type"] == "folder"
+        ? QFileDialog::getExistingDirectory(this, "Choose a folder for " + name)
+        : QFileDialog::getOpenFileName(this, "Choose a file for " + name);
+    if (path.isEmpty()) return {};
+    m_pickInput = node["id"].toString();
+    return {path};
+}
+
+std::optional<Attachment> ConversationRunPanel::workflowPath(const QString &path, QString *error) {
+    const QFileInfo info(path);
+    const QString picked = std::exchange(m_pickInput, QString());
+    if (!info.exists()) { *error = info.fileName() + " wasn't found."; return std::nullopt; }
+    const QString type = info.isDir() ? "folder" : "file";
+    const auto inputs = pathInputs();
+    QJsonObject target;
+    for (const auto &node : inputs)
+        if (node["id"].toString() == picked) target = node;
+    if (target.isEmpty()) {
+        // A drop: the first Input of the right type, preferring one that has no path yet.
+        QSet<QString> filled;
+        for (const auto &file : m_attachments->attachments()) filled.insert(file.input);
+        for (const auto &node : inputs) {
+            if (node["input_type"] != type) continue;
+            if (target.isEmpty() || (filled.contains(target["id"].toString()) && !filled.contains(node["id"].toString())))
+                target = node;
+        }
+    }
+    if (target.isEmpty() || target["input_type"] != type) {
+        *error = type == "folder" ? "This workflow doesn't take folders." : "This workflow doesn't take files.";
+        return std::nullopt;
+    }
+    const auto files = m_attachments->attachments();
+    for (int index = 0; index < files.size(); ++index)
+        if (files[index].input == target["id"].toString()) { m_attachments->remove(index); break; }   // one path per Input
+    Attachment item;
+    item.name = target["name"].toString() + ": " + info.fileName();
+    item.path = info.absoluteFilePath();
+    item.kind = type;
+    item.input = target["id"].toString();
+    return item;
 }
 
 void ConversationRunPanel::openTaskHistory() {

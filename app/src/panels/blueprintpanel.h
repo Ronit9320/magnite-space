@@ -5,6 +5,8 @@
 #include <QHash>
 #include <QJsonObject>
 #include <QWidget>
+
+#include "attachments.h"
 #include "panels/blueprintlibrarydock.h"
 #include <optional>
 
@@ -16,6 +18,7 @@ class BlueprintQuickAdd;
 class FloatingPanel;
 class QTimer;
 class BlueprintPreview;
+class AttachmentTray;
 class Button;
 class ComboBox;
 class QDialog;
@@ -190,6 +193,10 @@ public:
     bool hasActiveTask() const;
     // Empty row right under the composer; the chat panel puts its mode buttons there.
     QWidget *composerFooter() const { return m_composerFooter; }
+    // A workflow run's inputs: each attached path fills its Input; the typed text fills the others
+    // (plain text for a single text Input, otherwise a JSON object keyed by Input).
+    static QJsonObject workflowInput(const QJsonObject &contracts, const QList<Attachment> &files,
+                                     const QString &text, QString *error);
 
 signals:
     void runRequested(const QString &id);
@@ -207,10 +214,19 @@ private:
     void rebuildTranscript();
     void refreshComposer();
     void openTaskHistory();
+    // Blueprint mode: the chosen workflow's file and folder Inputs, the Inputs still typed, and turning a
+    // picked or dropped path into a chip for one of them.
+    QList<QJsonObject> pathInputs() const;
+    QJsonObject typedContracts() const;
+    void applyWorkflowInputs();
+    QStringList pickWorkflowPath();
+    std::optional<Attachment> workflowPath(const QString &path, QString *error);
     BlueprintPreview *m_preview;
     const Mode m_mode;
     ComboBox *m_blueprint = nullptr;
     QPlainTextEdit *m_input;
+    AttachmentTray *m_attachments = nullptr;   // the "+" and chips: files for a task, or paths for workflow Inputs
+    QString m_pickInput;                       // Blueprint: the Input the "+" menu chose for the next path
     QScrollArea *m_scroll;
     QVBoxLayout *m_messages;
     QLabel *m_error;

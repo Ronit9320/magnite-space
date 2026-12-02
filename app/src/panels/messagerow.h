@@ -1,6 +1,7 @@
 #pragma once
 
 #include "panels/chatbubble.h"
+#include "attachments.h"
 #include "panels/chattree.h"
 
 #include <QWidget>
@@ -25,6 +26,9 @@ public:
     ChatBubble *bubble() const { return m_bubble; }
     ChatTree::NodeId node() const { return m_node; }
     void setNode(ChatTree::NodeId node);
+    // User rows: read-only chips for the files sent with the message, above the bubble. A message with
+    // files and no text shows only the chips.
+    void setAttachments(const QList<Attachment> &items);
 
     // `index` is 0-based; the switcher is hidden unless `total` is above 1.
     void setVersion(int index, int total);

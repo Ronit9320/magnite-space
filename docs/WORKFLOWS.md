@@ -26,6 +26,28 @@ the [Blueprints guide](BLUEPRINTS.md).
 Auto respects the global engine override. If an incompatible override was saved,
 choose an explicit compatible engine or reset Settings to Auto.
 
+### Attach files to a message
+
+Select **+** at the left of the composer, or drop files onto it, to give the model
+a file to work with. Each file appears as a chip above the text box; select × to
+remove it. The file's text is sent ahead of your message, and the sent message
+shows the chips rather than the file's contents.
+
+- Supported: plain text, Markdown, code and other text formats, PDF (text layer)
+  and HTML. Images and Word, Excel or PowerPoint files are not supported yet:
+  save them as PDF or plain text first. Scanned PDFs without a text layer have no
+  readable text.
+- Limits: 2 MB for text files, 25 MB for PDFs, and up to 10 files per message.
+  A file that does not fit in the loaded model's context, together with the
+  other attached files and the Response tokens reserve, is refused with a
+  message giving its size. Files count toward the context meter while you write.
+- Saved chats keep each file's text, so reopening, editing or retrying a message
+  sends the same content even if the original file has moved or changed.
+
+Tool mode attaches files the same way; the task includes each file's path, so
+the model can also propose changes to it. In Blueprint mode, **+** fills the
+chosen workflow's file or folder Input instead (see Blueprints).
+
 ## Prepare data and train
 
 1. Download a compatible transformer base model; do not select a GGUF snapshot.

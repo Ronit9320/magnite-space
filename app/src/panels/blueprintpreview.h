@@ -66,6 +66,8 @@ public:
     void runLive(const QJsonObject &graph, const QJsonValue &input, const QString &target,
                  bool chat, Result done);
     void runToolTask(const QJsonArray &messages, Result done);
+    // POST /attachments/extract for a file attached in Tool mode. Fixture previews refuse with a 422.
+    void extractAttachment(const QString &path, int reserve, std::function<void(int, const QJsonObject &)> done);
     void loadRun(const QString &id, Result done = {});
     void refreshHistory(const QString &id);
     void toolCapability(Result done);

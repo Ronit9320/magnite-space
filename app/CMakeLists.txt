@@ -62,6 +62,12 @@ set(MAGNITE_SOURCES
     src/panels/downloadspanel.cpp
     src/panels/downloadspanel.h
     src/widgets/wheelguard.cpp
+    src/attachments.cpp
+    src/attachments.h
+    src/widgets/attachmenttray.cpp
+    src/widgets/attachmenttray.h
+    src/testing/attachment_tests.cpp
+    src/testing/attachment_tests.h
     src/widgets/wheelguard.h
     src/testing/blueprint_tests.cpp
     src/testing/toolmode_tests.cpp

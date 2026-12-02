@@ -863,6 +863,17 @@ void BlueprintPreview::runToolTask(const QJsonArray &messages, Result done) {
     submitRun("/inference/tool-runs", {{"messages", messages}}, std::move(done));
 }
 
+void BlueprintPreview::extractAttachment(const QString &path, int reserve,
+                                         std::function<void(int, const QJsonObject &)> done) {
+    if (!live()) {
+        done(422, QJsonObject{{"detail", QJsonObject{{"code", "unsupported"},
+                                                     {"message", "Attachments need the local service."}}}});
+        return;
+    }
+    request("POST", "/attachments/extract", QJsonObject{{"path", path}, {"max_tokens", reserve}},
+            [done = std::move(done)](int status, const QJsonDocument &doc) { done(status, doc.object()); });
+}
+
 void BlueprintPreview::submitRun(const QString &path, const QJsonObject &body, Result done) {
     request("POST", path, body, [this, done = std::move(done)](int status, const QJsonDocument &doc) {
         if (status != 202) { done({}, errorText(status, doc)); return; }

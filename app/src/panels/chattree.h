@@ -56,12 +56,15 @@ public:
     void setKnowledge(const QJsonObject &knowledge) { m_knowledge = knowledge; }
     QJsonArray citations(NodeId id) const { return valid(id) ? node(id).citations : QJsonArray(); }
     void setCitations(NodeId id, const QJsonArray &citations) { if (valid(id)) node(id).citations = citations; }
+    // Files attached to a user message (Attachments::toJson entries). messages() sends them ahead of its text.
+    QJsonArray attachments(NodeId id) const { return valid(id) ? node(id).attachments : QJsonArray(); }
+    void setAttachments(NodeId id, const QJsonArray &attachments) { if (valid(id)) node(id).attachments = attachments; }
 
     bool isEmpty() const;
     void clear();
 
     // The whole tree as plain JSON, every version included, ids preserved:
-    // {"nodes":[{id,parent,role,content,children,activeChild,notes,compaction}],"rootChildren":[…],"rootActive":id}.
+    // {"nodes":[{id,parent,role,content,children,activeChild,notes,compaction,citations,attachments?}],"rootChildren":[…],"rootActive":id}.
     QJsonObject toJson() const;
     // nullopt unless the JSON is a complete, self-consistent tree (ids, parent/child links, reachability,
     // active children, roles, snapshots). Nothing half-valid is ever returned.
@@ -77,6 +80,7 @@ private:
         QStringList notes;
         Compaction compaction;
         QJsonArray citations;
+        QJsonArray attachments;
     };
     bool valid(NodeId id) const { return id >= 1 && id <= m_nodes.size(); }
     Node &node(NodeId id) { return m_nodes[id - 1]; }

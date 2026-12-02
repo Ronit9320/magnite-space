@@ -1,5 +1,6 @@
 #include "panels/chattree.h"
 
+#include "attachments.h"
 #include "reasoning.h"
 
 #include <algorithm>
@@ -64,8 +65,9 @@ QList<QJsonObject> ChatTree::messages(int pathCount) const {
     for (int i = 0; i < count; ++i)
         // A model's thinking is shown on screen but not sent back: it only costs context.
         out.append(QJsonObject{{"role", node(path.at(i)).role},
-                               {"content", node(path.at(i)).role == "assistant" ? Reasoning::answerOnly(node(path.at(i)).content)
-                                                                                : node(path.at(i)).content}});
+                               {"content", node(path.at(i)).role == "assistant"
+                                               ? Reasoning::answerOnly(node(path.at(i)).content)
+                                               : Attachments::compose(node(path.at(i)).attachments, node(path.at(i)).content)}});
     return out;
 }
 
@@ -107,15 +109,18 @@ QJsonObject ChatTree::toJson() const {
         const Node &n = m_nodes.at(i);
         QJsonArray notes;
         for (const QString &note : n.notes) notes.append(note);
-        nodes.append(QJsonObject{{"id", i + 1},
-                                 {"parent", n.parent},
-                                 {"role", n.role},
-                                 {"content", n.content},
-                                 {"children", ids(n.children)},
-                                 {"activeChild", n.activeChild},
-                                 {"notes", notes},
-                                 {"citations", n.citations},
-                                 {"compaction", QJsonObject{{"summary", n.compaction.summary}, {"covered", n.compaction.covered}}}});
+        QJsonObject entry{{"id", i + 1},
+                          {"parent", n.parent},
+                          {"role", n.role},
+                          {"content", n.content},
+                          {"children", ids(n.children)},
+                          {"activeChild", n.activeChild},
+                          {"notes", notes},
+                          {"citations", n.citations},
+                          {"compaction", QJsonObject{{"summary", n.compaction.summary}, {"covered", n.compaction.covered}}}};
+        // Only messages with files carry the field, so chats without any stay byte-for-byte as before.
+        if (!n.attachments.isEmpty()) entry["attachments"] = n.attachments;
+        nodes.append(entry);
     }
     return QJsonObject{{"nodes", nodes}, {"rootChildren", ids(m_rootChildren)}, {"rootActive", m_rootActive}, {"knowledge", m_knowledge}};
 }
@@ -171,6 +176,13 @@ std::optional<ChatTree> ChatTree::fromJson(const QJsonObject &json) {
         n.role = role;
         n.content = o.value("content").toString();
         n.citations = o.value("citations").toArray();
+        // Optional (older chats have none); when present every entry must be a well-formed attachment.
+        if (o.contains("attachments")) {
+            if (!o.value("attachments").isArray()) return std::nullopt;
+            for (const QJsonValue &item : o.value("attachments").toArray())
+                if (!Attachments::fromJson(item)) return std::nullopt;
+            n.attachments = o.value("attachments").toArray();
+        }
         n.activeChild = active;
         n.compaction = Compaction{compaction.toObject().value("summary").toString(), covered};
     }

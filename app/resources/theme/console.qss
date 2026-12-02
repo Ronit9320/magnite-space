@@ -205,6 +205,12 @@ QPushButton[conversationIcon="true"]:hover, QPushButton[conversationIcon="true"]
     background: @surfaceFillHover;
 }
 QPushButton[conversationIcon="true"]:checked { background: @surfaceFillActive; }
+/* Files attached in a composer (removable) and on a sent message (read-only). */
+QFrame#attachmentChip { background: @insetBackground; border: 1px solid @divider; border-radius: 8px; }
+QLabel#attachmentChipName { color: @textPrimary; font-size: 12px; font-weight: 500; background: transparent; }
+QLabel#attachmentChipMeta { color: @textMuted; font-size: 11px; background: transparent; }
+QLabel#attachmentChipIcon { background: transparent; }
+QPushButton#attachmentChipRemove { border-radius: 6px; }
 QPushButton#conversationModelAction { border: none; background: @surfaceFill; }
 QPushButton#conversationModelAction:hover, QPushButton#conversationModelAction:focus { background: @surfaceFillHover; }
 QPushButton#conversationModelAction:pressed { background: @surfaceFillActive; }

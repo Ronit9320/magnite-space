@@ -2,6 +2,7 @@
 #include "build_features.h"
 #include "testing/blueprint_tests.h"
 #include "testing/toolmode_tests.h"
+#include "testing/attachment_tests.h"
 #include "testing/blueprint_editor_tests.h"
 #include "testing/modelhub_tests.h"
 #include "widgets/smoothwheel.h"
@@ -593,6 +594,7 @@ int runUiCheck(const QString &captures) {
         }
         return runLiveBlueprintChecks(captures) ? 1 : 0;
     }
+    if (qEnvironmentVariableIsSet("MAGNITE_ATTACH_CHECK")) return runAttachmentChecks() ? 1 : 0;
     if (qEnvironmentVariableIsSet("MAGNITE_TOOLMODE_CHECK")) {
         const auto group = qEnvironmentVariable("MAGNITE_TOOLMODE_CHECK");
         return runToolModeChecks(group == "1" ? QString() : group) ? 1 : 0;
@@ -4518,6 +4520,7 @@ int runUiCheck(const QString &captures) {
     // Deliver pending callbacks while their panels still exist.
     client.abortAll(); pump();
     failures += runModelHubChecks(captures);
+    failures += runAttachmentChecks();
     // Blueprints are not part of switched-off builds; dev builds keep covering them.
     if (Features::blueprintsAndTools) failures += runBlueprintChecks(captures) + runBlueprintEditorChecks(captures) + runToolModeChecks();
     else std::printf("[blueprints] SKIP: switched off in this build\n");

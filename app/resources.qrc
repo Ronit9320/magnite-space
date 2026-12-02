@@ -71,6 +71,7 @@
         <file alias="icons/ellipsis.svg">resources/icons/ellipsis.svg</file>
         <file alias="icons/expand.svg">resources/icons/expand.svg</file>
         <file alias="icons/shrink.svg">resources/icons/shrink.svg</file>
+        <file alias="icons/x.svg">resources/icons/x.svg</file>
         <file alias="icons/window-close.svg">resources/icons/window-close.svg</file>
         <file alias="icons/window-minimize.svg">resources/icons/window-minimize.svg</file>
         <file alias="icons/window-maximize.svg">resources/icons/window-maximize.svg</file>

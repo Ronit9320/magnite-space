@@ -37,6 +37,7 @@ class RagPanel;
 class QNetworkReply;
 class QShowEvent;
 class UtilizationMeter;
+class AttachmentTray;
 
 // Chat / Inference panel: converse with the active model.
 // Presentation: real chat bubbles (Variant B) in a scroll area, with a pinned
@@ -119,6 +120,7 @@ private:
         enum Kind { NewMessage, Edit, Retry } kind = NewMessage;
         ChatTree::NodeId anchor = ChatTree::kRoot;   // Edit: the message being replaced; Retry: the reply being replaced
         QString text;                                // NewMessage/Edit: the user text; Retry: the user message's text
+        QJsonArray attachments;                      // NewMessage/Edit: files sent ahead of the text
     };
 
     void setupUi();
@@ -214,6 +216,8 @@ private:
     ConversationRunPanel *m_toolMode = nullptr;
     ConversationRunPanel *m_blueprintMode = nullptr;
     QPlainTextEdit *m_input;
+    AttachmentTray *m_attachments = nullptr;   // the "+" and file chips of the Chat composer
+    QString m_attachWarning;                    // the tray's warning while it is in the status line
     QPushButton *m_sendButton;
     QPushButton *m_modelButton = nullptr;
     UtilizationMeter *m_utilization = nullptr;

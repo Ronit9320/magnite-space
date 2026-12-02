@@ -99,6 +99,9 @@ private:
     void adapterSelfTest(std::shared_ptr<int> failCount, std::function<void()> finish);
     void ragSelfTest(std::shared_ptr<int> failCount, std::function<void()> finish);
     void toolModeSelfTest(std::shared_ptr<int> failCount, std::function<void()> finish);
+    // Loads a small instruct model, attaches a file holding a random codeword in the real Chat composer,
+    // sends, and passes when the reply contains the codeword (MAGNITE_SELFTEST_ATTACH=1).
+    void attachmentSelfTest(std::shared_ptr<int> failCount, std::function<void()> finish);
     void pollTrainingForAdapter(const QString &jobId, int attempts,
                                 std::shared_ptr<int> failCount, std::function<void()> finish);
     void activateAdapterSelfTest(const QString &adapterId,

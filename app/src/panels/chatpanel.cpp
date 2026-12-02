@@ -5,6 +5,9 @@
 #include <QKeyEvent>
 #include <QTextCursor>
 #include "panels/chatpanel.h"
+
+#include "attachments.h"
+#include "widgets/attachmenttray.h"
 #include "panels/blueprintpanel.h"
 #include "panels/chatstore.h"
 #include "panels/ragpanel.h"
@@ -362,8 +365,18 @@ void ChatPanel::setupUi() {
     m_input->setFixedHeight(64);
     m_input->setTabChangesFocus(true);
     m_input->installEventFilter(this);
+    m_attachments = new AttachmentTray(AttachmentTray::Mode::Extract, this);
+    m_attachments->addDropTarget(composer->parentWidget());
+    m_attachments->addDropTarget(m_input->viewport());
+    m_attachments->setExtractor([this](const QString &path, int reserve, AttachmentTray::Reply done) {
+        if (!m_client || !m_client->isReady()) { done(0, QJsonObject{{"detail", "the local service is not connected."}}); return; }
+        m_client->post("/attachments/extract", QJsonObject{{"path", path}, {"max_tokens", reserve}},
+                       [done](int status, const QJsonDocument &doc) { done(status, doc.object()); });
+    });
+    composer->addWidget(m_attachments->chips());
     composer->addWidget(m_input);
     auto *actions = new QHBoxLayout();
+    actions->addWidget(m_attachments->button());
     // The switch itself lives in the Knowledge drawer ("Use in this conversation"); until the drawer
     // takes it, it stays hidden. Under the composer there is only an icon that flips it.
     m_ragCheck = new ToggleSwitch(QString(), this);
@@ -440,6 +453,20 @@ void ChatPanel::setupUi() {
     auto usageMayHaveChanged = [this]() { if (m_modelLoaded) m_usageTimer->start(); };
     connect(m_input, &QPlainTextEdit::textChanged, this, usageMayHaveChanged);
     connect(m_maxTokensSpin, qOverload<int>(&QSpinBox::valueChanged), this, usageMayHaveChanged);
+    m_attachments->setReserve(m_maxTokensSpin->value());
+    connect(m_maxTokensSpin, qOverload<int>(&QSpinBox::valueChanged), m_attachments, &AttachmentTray::setReserve);
+    connect(m_attachments, &AttachmentTray::changed, this, [this, usageMayHaveChanged] {
+        updateActions();
+        usageMayHaveChanged();
+    });
+    connect(m_attachments, &AttachmentTray::warning, this, [this](const QString &text) {
+        if (text.isEmpty()) {
+            if (!m_attachWarning.isEmpty() && m_statusLabel->text() == m_attachWarning) setStatus("Ready.");
+        } else {
+            setStatus(text, "warn");
+        }
+        m_attachWarning = text;
+    });
     connect(m_meter, &ContextMeter::newChatRequested, this, &ChatPanel::onClearChat);
     reloadContextSettings();
     updateActions();
@@ -691,12 +718,16 @@ void ChatPanel::ensureTrailingStretch() {
 void ChatPanel::onSend() {
     if (m_modelOperation != ModelOperation::Idle || m_preparing) return;
     const QString text = m_input->toPlainText().trimmed();
-    if (text.isEmpty() || m_streaming) return;
+    if ((text.isEmpty() && m_attachments->isEmpty()) || m_streaming) return;
+    if (m_attachments->busy()) {
+        setStatus("Still reading the attached files…", "warn");
+        return;
+    }
     if (anyEditing()) {
         setStatus("Finish or cancel your edit first.", "warn");
         return;
     }
-    beginSend(PendingSend{PendingSend::NewMessage, ChatTree::kRoot, text});
+    beginSend(PendingSend{PendingSend::NewMessage, ChatTree::kRoot, text, Attachments::toJsonArray(m_attachments->attachments())});
 }
 
 bool ChatPanel::beginSend(const PendingSend &send) {
@@ -727,6 +758,7 @@ MessageRow *ChatPanel::makeRow(ChatBubble::Role role, ChatTree::NodeId node, con
     connect(row, &MessageRow::editRequested, this, &ChatPanel::onEditRequested);
     connect(row, &MessageRow::editSaved, this, &ChatPanel::onEditSaved);
     connect(row, &MessageRow::editCancelled, this, [this]() { updateActions(); });
+    if (role == ChatBubble::User) row->setAttachments(Attachments::fromJsonArray(m_tree.attachments(node)));
     addCitations(row, m_tree.citations(node));
     return row;
 }
@@ -787,7 +819,7 @@ void ChatPanel::onEditSaved(ChatTree::NodeId node, const QString &text) {
     // The editor has already closed. If the send cannot start, give the text back.
     // Saving a message that never got a reply, unchanged, sends it again rather than adding a second copy.
     const bool resend = node == m_tree.lastOnPath() && m_tree.role(node) == "user" && text == m_tree.content(node);
-    if (!beginSend(PendingSend{resend ? PendingSend::Retry : PendingSend::Edit, node, text})) {
+    if (!beginSend(PendingSend{resend ? PendingSend::Retry : PendingSend::Edit, node, text, m_tree.attachments(node)})) {
         if (MessageRow *row = rowForNode(node)) row->beginEdit(text);
     }
     updateActions();
@@ -837,7 +869,8 @@ void ChatPanel::measureThenSend(const PendingSend &send) {
     updateActions();
     m_stopButton->setEnabled(true);
     QJsonArray messages = effectiveMessages(prefixCount(send));
-    if (send.kind != PendingSend::Retry) messages.append(QJsonObject{{"role", "user"}, {"content", send.text}});
+    if (send.kind != PendingSend::Retry)
+        messages.append(QJsonObject{{"role", "user"}, {"content", Attachments::compose(send.attachments, send.text)}});
     QJsonObject body;
     body["messages"] = messages;
     body["max_tokens"] = m_maxTokensSpin->value();
@@ -871,7 +904,8 @@ void ChatPanel::compactThenSend(const PendingSend &send) {
     const QList<QJsonObject> path = m_tree.messages(prefix);
     QJsonArray posted;
     for (int i = base.covered; i < path.size(); ++i) posted.append(path.at(i));
-    if (send.kind != PendingSend::Retry) posted.append(QJsonObject{{"role", "user"}, {"content", send.text}});
+    if (send.kind != PendingSend::Retry)
+        posted.append(QJsonObject{{"role", "user"}, {"content", Attachments::compose(send.attachments, send.text)}});
     QJsonObject body;
     body["messages"] = posted;
     body["previous_summary"] = base.summary;
@@ -964,7 +998,10 @@ void ChatPanel::startSend(const PendingSend &send) {
     const QString text = send.text;
     m_activeSend = PendingSend();
     m_followOutput = true;
-    if (send.kind == PendingSend::NewMessage) m_input->clear();   // an edit leaves the composer's draft alone
+    if (send.kind == PendingSend::NewMessage) {   // an edit leaves the composer's draft alone
+        m_input->clear();
+        m_attachments->clear();
+    }
 
     // Add the user message to the conversation (an edit becomes a new version of the message it
     // replaces), with the compaction and dividers that led to it.
@@ -982,6 +1019,7 @@ void ChatPanel::startSend(const PendingSend &send) {
     } else {
         const ChatTree::NodeId parent = send.kind == PendingSend::Edit ? m_tree.parentOf(send.anchor) : m_tree.lastOnPath();
         m_replyParent = m_tree.addChild(parent, "user", text);
+        m_tree.setAttachments(m_replyParent, send.attachments);
         if (m_pendingCompaction) m_tree.setCompaction(m_replyParent, *m_pendingCompaction);
         for (const QString &note : m_pendingNotes) m_tree.addNote(m_replyParent, note);
         m_pendingCompaction.reset();
@@ -1505,7 +1543,7 @@ void ChatPanel::refreshContextUsage() {
         return;
     }
     QJsonArray messages = effectiveMessages();
-    const QString draft = m_input->toPlainText().trimmed();
+    const QString draft = Attachments::compose(m_attachments->attachments(), m_input->toPlainText().trimmed());
     if (!draft.isEmpty()) messages.append(QJsonObject{{"role", "user"}, {"content", draft}});
     QJsonObject body;
     body["messages"] = messages;
@@ -1569,7 +1607,9 @@ void ChatPanel::updateActions() {
     const bool ready = m_client && m_client->isReady();
     const bool toolBusy = m_toolMode && m_toolMode->hasActiveTask();
     for (auto *button : m_modes->buttons()) button->setEnabled(!busy);
-    m_sendButton->setEnabled(m_modelLoaded && !busy && !toolBusy && !m_input->toPlainText().trimmed().isEmpty());
+    const bool attached = m_attachments && !m_attachments->isEmpty();
+    const bool hasDraft = !m_input->toPlainText().trimmed().isEmpty() || attached;
+    m_sendButton->setEnabled(m_modelLoaded && !busy && !toolBusy && hasDraft && !(attached && m_attachments->busy()));
     m_modelButton->setEnabled(ready && !busy && !toolBusy);
     switch (m_modelOperation) {
     case ModelOperation::Loading: m_modelButton->setText("Loading…"); break;

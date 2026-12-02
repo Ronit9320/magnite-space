@@ -139,7 +139,11 @@ QString ChatStore::titleFor(const ChatTree &tree) {
     const QList<ChatTree::NodeId> path = tree.activePath();
     if (path.isEmpty()) return QStringLiteral("New chat");
     // The first version of the first message, so editing it later does not rename the chat.
-    QString text = tree.content(tree.versionsOf(path.first()).first()).simplified();
+    const ChatTree::NodeId first = tree.versionsOf(path.first()).first();
+    QString text = tree.content(first).simplified();
+    // A first message with only files is named after the first file.
+    if (text.isEmpty() && !tree.attachments(first).isEmpty())
+        text = tree.attachments(first).first().toObject().value("name").toString().simplified();
     if (text.isEmpty()) return QStringLiteral("New chat");
     if (text.size() > kTitleLength) {
         text = text.left(kTitleLength);
