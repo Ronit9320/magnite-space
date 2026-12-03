@@ -4,6 +4,21 @@
         <file alias="blueprints/node-docs.json">resources/blueprints/node-docs.json</file>
         <file alias="blueprints/order-preview.json">resources/blueprints/order-preview.json</file>
         <file alias="docs/catalog.json">resources/docs/catalog.json</file>
+        <file alias="docs/images/blueprints-editor-dark.png">resources/docs/images/blueprints-editor-dark.png</file>
+        <file alias="docs/images/blueprints-editor-light.png">resources/docs/images/blueprints-editor-light.png</file>
+        <file alias="docs/images/blueprints-library-dark.png">resources/docs/images/blueprints-library-dark.png</file>
+        <file alias="docs/images/blueprints-library-light.png">resources/docs/images/blueprints-library-light.png</file>
+        <file alias="docs/images/blueprints-model-binding.png">resources/docs/images/blueprints-model-binding.png</file>
+        <file alias="docs/images/blueprints-node-details-dark.png">resources/docs/images/blueprints-node-details-dark.png</file>
+        <file alias="docs/images/blueprints-node-details-light.png">resources/docs/images/blueprints-node-details-light.png</file>
+        <file alias="docs/images/blueprints-quick-add-dark.png">resources/docs/images/blueprints-quick-add-dark.png</file>
+        <file alias="docs/images/blueprints-quick-add-light.png">resources/docs/images/blueprints-quick-add-light.png</file>
+        <file alias="docs/images/blueprints-run-details-dark.png">resources/docs/images/blueprints-run-details-dark.png</file>
+        <file alias="docs/images/blueprints-run-details-light.png">resources/docs/images/blueprints-run-details-light.png</file>
+        <file alias="docs/images/blueprints-run-history.png">resources/docs/images/blueprints-run-history.png</file>
+        <file alias="docs/images/blueprints-test-cases.png">resources/docs/images/blueprints-test-cases.png</file>
+        <file alias="docs/images/conversation-blueprint-run.png">resources/docs/images/conversation-blueprint-run.png</file>
+        <file alias="docs/images/tool-approval.png">resources/docs/images/tool-approval.png</file>
         <!-- Installed-app update steps that run after the client exits (see update_manager.cpp). -->
         <file alias="updates/install-macos.sh">../packaging/macos/update_install.sh</file>
         <file alias="updates/install-windows.ps1">../packaging/windows/update_install.ps1</file>

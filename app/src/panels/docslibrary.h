@@ -41,6 +41,10 @@ class DocsLibrary {
     const DocsArticle *neighbor(const QString &id, int direction) const;
     QStringList types() const;
     QList<DocsMatch> search(const QString &query) const;
+    // Articles whose text links to `id`: one entry per linking article, naming the first section with the link.
+    QList<DocsMatch> backlinks(const QString &id) const;
+    // Estimated reading time in whole minutes (about 220 words a minute).
+    int readingMinutes(const QString &id) const;
     QStringList sourceIds() const { return m_sources.keys(); }
     static QString plainText(const QString &html);
     static QStringList terms(const QString &query);

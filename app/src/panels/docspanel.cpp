@@ -340,7 +340,6 @@ bool DocsPanel::openLink(const QUrl &link) {
     QString id, section;
     return DocsLibrary::parseArticleLink(link, &id, &section) && openArticle(id, section);
 }
-void DocsPanel::showOverview() { navigate(Route{}); }
 void DocsPanel::showLibrary(bool saved) {
     Route route;
     route.kind = saved ? "saved" : "library";
@@ -439,13 +438,12 @@ void DocsPanel::renderNavigation() {
         b->setFlat(true);
         b->setCheckable(true);
         b->setChecked(m_route.kind == kind);
-        const QString icon = kind == "overview" ? "file-text" : kind == "library" ? "layers" : "folder";
+        const QString icon = kind == "library" ? "layers" : "bookmark";
         b->setIcon(Theme::coloredIcon(icon, QColor(Theme::textSecondary()), 15));
         b->setIconSize(QSize(15, 15));
         m_navigationBody->addWidget(b);
         return b;
     };
-    nav("Overview", "overview", [this] { showOverview(); });
     nav(QString("All articles   %1").arg(m_library.articles().size()), "library", [this] { showLibrary(); });
     m_savedButton = nav(QString("Saved articles   %1").arg(m_saved.size()), "saved", [this] { showLibrary(true); });
     m_navigationBody->addSpacing(18);
@@ -558,7 +556,19 @@ void DocsPanel::render(bool keepOffset, const QString &focusObject) {
     m_content = new QWidget;
     m_content->setObjectName("docsPage");
     m_content->setMinimumWidth(0);
-    auto *body = new QVBoxLayout(m_content);
+    // Text reads best in a bounded column, so wide windows centre the page instead of stretching lines.
+    auto *outer = new QHBoxLayout(m_content);
+    outer->setContentsMargins(0, 0, 0, 0);
+    outer->setSpacing(0);
+    auto *column = new QWidget;
+    column->setObjectName("docsColumn");
+    column->setMinimumWidth(0);
+    column->setMaximumWidth(m_route.kind == "article" ? 880 : 1120);
+    column->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    outer->addStretch(1);
+    outer->addWidget(column, 100);
+    outer->addStretch(1);
+    auto *body = new QVBoxLayout(column);
     body->setContentsMargins(m_compact ? 22 : 38, 30, m_compact ? 22 : 38, 36);
     body->setSpacing(20);
     updateResponsive();
@@ -582,7 +592,7 @@ void DocsPanel::render(bool keepOffset, const QString &focusObject) {
     else if (m_route.kind == "library" || m_route.kind == "saved")
         renderCollection(body);
     else
-        renderOverview(body);
+        renderCollection(body);
     body->addStretch();
     m_scroll->setWidget(m_content);
     m_layoutClass = layoutClass();
@@ -648,171 +658,6 @@ DocsCard *DocsPanel::articleCard(const DocsArticle &article, bool libraryCard) {
     connect(card, &QPushButton::clicked, this, [this, id = article.id] { openArticle(id); });
     return card;
 }
-void DocsPanel::renderOverview(QVBoxLayout *body) {
-    auto *topline = new QHBoxLayout;
-    auto *eyebrow = text("THE MAGNITE REFERENCE", "docsEyebrow");
-    eyebrow->setWordWrap(false);
-    topline->addWidget(eyebrow);
-    topline->addStretch();
-    auto *offline = text("●  Local articles · Primary sources", "docsOffline");
-    offline->setWordWrap(false);
-    topline->addWidget(offline);
-    body->addLayout(topline);
-    body->addWidget(text("Learn the workspace.\nUnderstand your models.", "docsHero"));
-    body->addWidget(text("Step-by-step guides to every part of Magnite Space, and the ideas behind "
-                         "models, data and training.",
-                         "docsIntro"));
-    if (const auto *recent = m_library.article(m_lastArticle)) {
-        auto *b = action(
-            "Recently opened: " + recent->title + " →", [this, id = recent->id] { openArticle(id); }, "docsRecent");
-        b->setFlat(true);
-        b->setProperty("leftAligned", true);
-        body->addWidget(b);
-    }
-    auto *overview = new QHBoxLayout;
-    overview->setSpacing(24);
-    auto *primary = new QVBoxLayout;
-    primary->setSpacing(22);
-    auto *feature = frame("docsFeature");
-    auto *featureLayout = new QVBoxLayout(feature);
-    featureLayout->setContentsMargins(24, 24, 24, 20);
-    featureLayout->setSpacing(10);
-    featureLayout->addWidget(text("START HERE", "docsEyebrow"));
-    featureLayout->addWidget(text("Your first hour in Magnite Space.", "docsFeatureTitle"));
-    featureLayout->addWidget(text("Follow these in order, or jump to the part you need.", "docsCardDescription"));
-    featureLayout->addSpacing(6);
-    // Builds without Blueprints visit Model hub & Library in that step instead.
-    const QStringList path = m_library.article("blueprints")
-        ? QStringList{"welcome", "first-model", "conversations", "knowledge", "blueprints", "training-studio"}
-        : QStringList{"welcome", "first-model", "hub-library", "conversations", "knowledge", "training-studio"};
-    int step = 0;
-    for (const auto &id : path) {
-        const auto *a = m_library.article(id);
-        if (!a)
-            continue;
-        auto *row = new DocsCard;
-        row->setProperty("docsRole", "pathStep");
-        row->setFlat(true);
-        row->setProperty("articleId", id);
-        row->setAccessibleName(QString("Step %1: %2").arg(step + 1).arg(a->title));
-        auto *line = new QHBoxLayout(row);
-        line->setContentsMargins(0, 9, 0, 9);
-        line->setSpacing(14);
-        auto *number = text(QString::number(++step), "docsPathNumber");
-        number->setWordWrap(false);
-        number->setFixedWidth(22);
-        line->addWidget(number, 0, Qt::AlignTop);
-        auto *copy = new QVBoxLayout;
-        copy->setSpacing(3);
-        copy->addWidget(text(a->title, "docsQuestion"));
-        copy->addWidget(text(a->description, "docsHint"));
-        line->addLayout(copy, 1);
-        line->addWidget(text("→", "docsHint"), 0, Qt::AlignVCenter);
-        transparentToMouse(row);
-        connect(row, &QPushButton::clicked, this, [this, id] { openArticle(id); });
-        featureLayout->addWidget(row);
-    }
-    featureLayout->addSpacing(8);
-    featureLayout->addWidget(action("Start the tour →", [this] { openArticle("welcome"); }, "primaryBtn"), 0,
-                             Qt::AlignLeft);
-    primary->addWidget(feature);
-    auto *concepts = new QHBoxLayout;
-    concepts->addWidget(text("Popular articles", "docsSectionTitle"));
-    concepts->addStretch();
-    auto *all = action("All articles →", [this] { showLibrary(); }, "docsTextButton");
-    all->setFlat(true);
-    concepts->addWidget(all);
-    primary->addLayout(concepts);
-    auto *grid = new QGridLayout;
-    grid->setSpacing(12);
-    // Articles about switched-off features are not in the library; fill their places.
-    QStringList featured;
-    for (const auto &id : {"blueprints", "tool-mode", "knowledge", "model-learning", "data-quality", "lora",
-                           "training-studio", "rag"})
-        if (featured.size() < 6 && m_library.article(id))
-            featured << id;
-    const int columns = mainWidth() >= 650 ? 2 : 1;
-    for (int i = 0; i < featured.size(); ++i)
-        if (const auto *a = m_library.article(featured[i]))
-            grid->addWidget(articleCard(*a), i / columns, i % columns);
-    for (int c = 0; c < columns; ++c)
-        grid->setColumnStretch(c, 1);
-    primary->addLayout(grid);
-    overview->addLayout(primary, 3);
-    auto *questions = frame("docsQuestions");
-    auto *q = new QVBoxLayout(questions);
-    q->setContentsMargins(mainWidth() >= 860 ? 24 : 0, 8, 0, 8);
-    q->setSpacing(16);
-    q->addWidget(text("QUESTIONS WORTH ASKING", "docsEyebrow"));
-    q->addWidget(text("Follow a question.", "docsSectionTitle"));
-    q->addWidget(text("Open the explanation that connects to what you’re working on.", "docsCardDescription"));
-    const QList<QStringList> prompts{{"How do I turn a repeated task into a workflow?", "blueprints", "idea"},
-                                     {"What can Tool mode do on my computer?", "tool-mode", "approvals"},
-                                     {"Where does my data live?", "settings-data", "storage"},
-                                     {"What is the model actually learning?", "model-learning", "objective"},
-                                     {"Is my validation data really unseen?", "data-distribution", "split"},
-                                     {"How does retrieval differ from training?", "rag", "retrieval"}};
-    for (const auto &p : prompts) {
-        if (!m_library.article(p[1]))
-            continue;
-        auto *card = new DocsCard;
-        card->setFlat(true);
-        auto *row = new QHBoxLayout(card);
-        row->setContentsMargins(0, 14, 0, 14);
-        row->addWidget(text(p[0], "docsQuestion"), 1);
-        row->addWidget(text("↗", "docsHint"));
-        transparentToMouse(card);
-        connect(card, &QPushButton::clicked, this, [this, p] { openArticle(p[1], p[2]); });
-        q->addWidget(card);
-        rule(q);
-    }
-    q->addWidget(text("Articles connect concepts, examples and app behavior. "
-                      "Explore them in any order.",
-                      "docsHint"));
-    q->addStretch();
-    if (mainWidth() >= 860) {
-        questions->setMinimumWidth(220);
-        questions->setMaximumWidth(280);
-        overview->addWidget(questions, 1);
-        body->addLayout(overview);
-    } else {
-        body->addLayout(overview);
-        body->addWidget(questions);
-    }
-    rule(body);
-    body->addWidget(text("Browse by subject", "docsSectionTitle"));
-    auto *subjects = new QGridLayout;
-    subjects->setSpacing(12);
-    int i = 0;
-    const int count = mainWidth() >= 700 ? 3 : mainWidth() >= 500 ? 2 : 1;
-    for (const auto &group : m_library.groups()) {
-        auto *card = new DocsCard;
-        auto *l = new QVBoxLayout(card);
-        l->setContentsMargins(18, 18, 18, 18);
-        l->addWidget(text(group, "docsCardTitle"));
-        l->addWidget(text(m_library.groupDescription(group), "docsCardDescription"));
-        int n = 0;
-        for (const auto &a : m_library.articles())
-            if (a.group == group)
-                ++n;
-        l->addWidget(text(QString("%1 article%2   →").arg(n).arg(n == 1 ? "" : "s"), "docsEyebrow"));
-        transparentToMouse(card);
-        connect(card, &QPushButton::clicked, this, [this, group] {
-            Route r;
-            r.kind = "library";
-            r.topic = group;
-            navigate(r);
-        });
-        subjects->addWidget(card, i / count, i % count);
-        ++i;
-    }
-    for (int c = 0; c < count; ++c)
-        subjects->setColumnStretch(c, 1);
-    body->addLayout(subjects);
-    body->addWidget(action(
-        "Keep the context, and the sources.   Sources & offline access ↗", [this] { showSources(); },
-        "docsSourcesBanner"));
-}
 QWidget *DocsPanel::collectionRow(const DocsArticle &article) {
     // One row of the article list: the card opens the article, the bookmark beside it saves it.
     auto *row = new QFrame;
@@ -842,8 +687,9 @@ QWidget *DocsPanel::collectionRow(const DocsArticle &article) {
     content->addLayout(identity, 1);
     auto *type = text(article.type.left(1) + article.type.mid(1).toLower(), "docsTypeChip");
     type->setWordWrap(false);
-    type->setVisible(mainWidth() >= 560);
     content->addWidget(type, 0, Qt::AlignVCenter);
+    if (mainWidth() < 560)
+        type->hide();   // only after it has a parent: showing a parentless widget opens it as a window
     transparentToMouse(card);
     connect(card, &QPushButton::clicked, this, [this, id = article.id] { openArticle(id); });
     line->addWidget(card, 1);
@@ -895,6 +741,15 @@ void DocsPanel::renderCollection(QVBoxLayout *body) {
         offline->setWordWrap(false);
         row->addWidget(offline);
         body->addWidget(facts);
+    }
+    if (const auto *recent = m_library.article(m_lastArticle); recent && !saved) {
+        auto *resume = action("Continue reading: " + recent->title, [this, id = recent->id] { openArticle(id); },
+                              "docsRecent");
+        resume->setFlat(true);
+        resume->setProperty("leftAligned", true);
+        resume->setIcon(Theme::coloredIcon("file-text", QColor(Theme::accentLabel()), 14));
+        resume->setProperty("themeIcon", "file-text");
+        body->addWidget(resume, 0, Qt::AlignLeft);
     }
     auto *filters = new QHBoxLayout;
     filters->setSpacing(8);
@@ -1052,7 +907,7 @@ void DocsPanel::renderReader(QVBoxLayout *body) {
     auto *tools = new QHBoxLayout(m_readerTools);
     tools->setContentsMargins(22, 8, 22, 8);
     tools->setSpacing(12);
-    auto *back = action("← Reference", [this] { showOverview(); }, "docsTextButton");
+    auto *back = action("← All articles", [this] { showLibrary(); }, "docsTextButton");
     back->setFlat(true);
     tools->addWidget(back);
     tools->addWidget(text(article->shortTitle, "docsHint"), 1);
@@ -1087,19 +942,47 @@ void DocsPanel::renderReader(QVBoxLayout *body) {
                 if (a.id == article->id)
                     position = total;
             }
-        body->addWidget(text(QString("%1   ·   %2   ·   %3 of %4")
-                                 .arg(article->type, article->group.toUpper()).arg(position).arg(total),
+        body->addWidget(text(QString("%1 OF %2 IN %3").arg(position).arg(total).arg(article->group.toUpper()),
                              "docsEyebrow"));
     }
     body->addWidget(text(article->title, "docsHeading"));
     body->addWidget(text(article->description, "docsIntro"));
+    {
+        // Facts about the article as quiet chips: format, reading time, sections and incoming links.
+        auto *facts = new QHBoxLayout;
+        facts->setSpacing(8);
+        const int links = m_library.backlinks(article->id).size();
+        QStringList chips{article->type.left(1) + article->type.mid(1).toLower(),
+                          QString("%1 min read").arg(m_library.readingMinutes(article->id)),
+                          QString("%1 sections").arg(article->sections.size())};
+        if (links)
+            chips << QString("Linked from %1 %2").arg(links).arg(links == 1 ? "article" : "articles");
+        for (const auto &chip : chips) {
+            auto *label = text(chip, "docsTypeChip");
+            label->setWordWrap(false);
+            facts->addWidget(label);
+        }
+        facts->addStretch();
+        body->addLayout(facts);
+    }
     auto *actions = new QHBoxLayout;
+    actions->setSpacing(8);
     auto *save = action(
         m_saved.contains(article->id) ? "Saved article ✓" : "Save article",
         [this, id = article->id] { toggleSaved(id); }, "docsSaveArticle");
     save->setCheckable(true);
     save->setChecked(m_saved.contains(article->id));
     actions->addWidget(save);
+    const auto place = workspaceFor(article->id);
+    if (!place.first.isEmpty()) {
+        auto *go = action("Open " + place.second, [this, key = place.first] { emit workspaceRequested(key); },
+                          "docsOpenWorkspace");
+        go->setProperty("workspace", place.first);
+        go->setToolTip("Go to " + place.second + " in Magnite Space");
+        go->setIcon(Theme::coloredIcon("chevron-right", QColor(Theme::textSecondary()), 14));
+        go->setProperty("themeIcon", "chevron-right");
+        actions->addWidget(go);
+    }
     actions->addStretch();
     body->addLayout(actions);
     rule(body);
@@ -1164,7 +1047,11 @@ void DocsPanel::renderReader(QVBoxLayout *body) {
         connect(heading, &QPushButton::toggled, links, &QWidget::setVisible);
         body->addWidget(toc);
     }
+    bool firstSection = true;
     for (const auto &section : article->sections) {
+        if (!firstSection)
+            rule(body);
+        firstSection = false;
         auto *host = new QWidget;
         host->setObjectName("docsSection");
         host->setProperty("sectionId", section.id);
@@ -1222,6 +1109,77 @@ void DocsPanel::renderReader(QVBoxLayout *body) {
         body->addSpacing(8);
         body->addLayout(pager);
     }
+    const auto incoming = m_library.backlinks(article->id);
+    if (!incoming.isEmpty()) {
+        rule(body);
+        auto *heading = new QVBoxLayout;
+        heading->setSpacing(3);
+        heading->addWidget(text("Linked from", "docsSectionTitle"));
+        heading->addWidget(text("Articles that point here, and the section that does.", "docsRowMeta"));
+        body->addLayout(heading);
+        auto *surface = frame("docsListSurface");
+        auto *list = new QVBoxLayout(surface);
+        list->setContentsMargins(4, 4, 4, 4);
+        list->setSpacing(0);
+        for (int i = 0; i < incoming.size(); ++i) {
+            const auto *from = m_library.article(incoming[i].articleId);
+            if (!from)
+                continue;
+            if (i) {
+                auto *divider = frame("docsListDivider");
+                divider->setFixedHeight(1);
+                list->addWidget(divider);
+            }
+            auto *row = new DocsCard;
+            row->setFlat(true);
+            row->setProperty("docsRole", "backlink");
+            row->setProperty("articleId", from->id);
+            row->setProperty("sectionId", incoming[i].sectionId);
+            row->setAccessibleName(from->title + ", section " + incoming[i].heading);
+            auto *line = new QHBoxLayout(row);
+            line->setContentsMargins(12, 10, 12, 10);
+            line->setSpacing(12);
+            auto *tile = frame("docsRowIcon");
+            tile->setFixedSize(30, 30);
+            auto *tileLayout = new QVBoxLayout(tile);
+            tileLayout->setContentsMargins(0, 0, 0, 0);
+            tileLayout->addWidget(symbol(from->icon, 14), 0, Qt::AlignCenter);
+            line->addWidget(tile, 0, Qt::AlignVCenter);
+            auto *copy = new QVBoxLayout;
+            copy->setSpacing(2);
+            copy->addWidget(text(from->title, "docsRowTitle"));
+            copy->addWidget(text("In “" + incoming[i].heading + "”", "docsRowMeta"));
+            line->addLayout(copy, 1);
+            auto *arrow = new QLabel;
+            arrow->setPixmap(Theme::coloredIcon("chevron-right", QColor(Theme::textMuted()), 14).pixmap(14, 14));
+            line->addWidget(arrow, 0, Qt::AlignVCenter);
+            transparentToMouse(row);
+            connect(row, &QPushButton::clicked, this,
+                    [this, id = from->id, section = incoming[i].sectionId] { openArticle(id, section); });
+            list->addWidget(row);
+        }
+        body->addWidget(surface);
+    }
+    if (!article->related.isEmpty()) {
+        rule(body);
+        auto *heading = new QVBoxLayout;
+        heading->setSpacing(3);
+        heading->addWidget(text("Related reading", "docsSectionTitle"));
+        heading->addWidget(text("Other explanations connected to this subject.", "docsRowMeta"));
+        body->addLayout(heading);
+        auto *related = new QGridLayout;
+        related->setSpacing(12);
+        int i = 0;
+        const int columns = mainWidth() >= 860 ? 2 : 1;
+        for (const auto &id : article->related)
+            if (const auto *a = m_library.article(id)) {
+                related->addWidget(articleCard(*a), i / columns, i % columns);
+                ++i;
+            }
+        for (int c = 0; c < columns; ++c)
+            related->setColumnStretch(c, 1);
+        body->addLayout(related);
+    }
     rule(body);
     body->addWidget(text("SOURCES & FURTHER READING", "docsEyebrow"));
     body->addWidget(text("Concepts are linked to primary references. Magnite Space-specific "
@@ -1238,26 +1196,24 @@ void DocsPanel::renderReader(QVBoxLayout *body) {
             b->setToolTip(source->local ? "Read bundled reference" : "Open official reference in your browser");
             body->addWidget(b);
         }
-    rule(body);
-    body->addWidget(text("Related reading", "docsSectionTitle"));
-    body->addWidget(text("Other explanations connected to this subject.", "docsHint"));
-    auto *related = new QGridLayout;
-    related->setSpacing(12);
-    int i = 0;
-    const int columns = mainWidth() >= 860 ? 2 : 1;
-    for (const auto &id : article->related)
-        if (const auto *a = m_library.article(id)) {
-            related->addWidget(articleCard(*a), i / columns, i % columns);
-            ++i;
-        }
-    for (int c = 0; c < columns; ++c)
-        related->setColumnStretch(c, 1);
-    body->addLayout(related);
+}
+QPair<QString, QString> DocsPanel::workspaceFor(const QString &id) {
+    static const QMap<QString, QPair<QString, QString>> places{
+        {"first-model", {"hub", "Model hub"}},          {"hub-library", {"hub", "Model hub"}},
+        {"conversations", {"chat", "Conversations"}},   {"tool-mode", {"chat", "Conversations"}},
+        {"knowledge", {"chat", "Conversations"}},       {"blueprints", {"blueprints", "Blueprints"}},
+        {"blueprint-nodes", {"blueprints", "Blueprints"}}, {"blueprint-examples", {"blueprints", "Blueprints"}},
+        {"blueprint-runs", {"blueprints", "Blueprints"}}, {"blueprint-safety", {"blueprints", "Blueprints"}},
+        {"blueprint-models", {"blueprints", "Blueprints"}}, {"training-studio", {"training", "Training"}},
+        {"first-run", {"training", "Training"}},        {"dataset-format", {"training", "Training"}},
+        {"settings-data", {"settings", "Settings"}},    {"shortcuts", {"settings", "Settings"}},
+        {"install-updates", {"settings", "Settings"}},  {"adapters", {"library", "Library"}}};
+    return places.value(id);
 }
 void DocsPanel::addArticleBody(QVBoxLayout *body, const QString &html) {
     QRegularExpression special("<(div|figure) "
                                "(?:class=\"(concept-flow|flow-diagram|article-callout|distribution-"
-                               "example)\"|id=\"dataset-example\")>");
+                               "example|screenshot)\"[^>]*|id=\"dataset-example\")>");
     int cursor = 0;
     while (cursor < html.size()) {
         const auto match = special.match(html, cursor);
@@ -1275,6 +1231,8 @@ void DocsPanel::addArticleBody(QVBoxLayout *body, const QString &html) {
         const auto kind = match.captured(2);
         if (part.startsWith("<div id="))
             addExample(body);
+        else if (kind == "screenshot")
+            addFigure(body, part);
         else if (kind == "article-callout") {
             auto *box = frame("docsCallout");
             auto *l = new QVBoxLayout(box);
@@ -1286,6 +1244,7 @@ void DocsPanel::addArticleBody(QVBoxLayout *body, const QString &html) {
             QString content = part.mid(start, part.lastIndexOf("</div>") - start);
             content.replace("</strong>", "</strong></p><p>");
             view->setContent("<p>" + content + "</p>");
+            connect(view, &QTextBrowser::anchorClicked, this, &DocsPanel::handleTextLink);
             l->addWidget(view);
             body->addWidget(box);
         } else if (kind == "concept-flow") {
@@ -1301,6 +1260,60 @@ void DocsPanel::addArticleBody(QVBoxLayout *body, const QString &html) {
                                                                                               : DocsDiagram::Learning));
         cursor = close;
     }
+}
+void DocsPanel::addFigure(QVBoxLayout *body, const QString &part) {
+    static const QRegularExpression imageAttr("data-image=\"([a-z0-9-]+)\"");
+    static const QRegularExpression captionTag("<figcaption>(.*?)</figcaption>");
+    const QString image = imageAttr.match(part).captured(1);
+    const QString caption = DocsLibrary::plainText(captionTag.match(part).captured(1)).trimmed();
+    auto *figure = new DocsFigure(image, caption);
+    if (!figure->isValid()) {
+        delete figure;
+        return;
+    }
+    auto *host = new QWidget;
+    host->setObjectName("docsFigureHost");
+    auto *layout = new QVBoxLayout(host);
+    layout->setContentsMargins(0, 4, 0, 4);
+    layout->setSpacing(8);
+    figure->setProperty("image", image);
+    layout->addWidget(figure);
+    if (!caption.isEmpty())
+        layout->addWidget(text(caption, "docsFigureCaption"));
+    connect(figure, &DocsFigure::activated, this, [this, image, caption] { showFigure(image, caption); });
+    body->addWidget(host);
+}
+void DocsPanel::showFigure(const QString &image, const QString &caption) {
+    const QPixmap pixmap(DocsFigure::resourceFor(image, Theme::isDark()));
+    if (pixmap.isNull())
+        return;
+    SettingsDetailDialog dialog(this);
+    dialog.setObjectName("docsFigureDialog");
+    dialog.setWindowTitle(caption.isEmpty() ? QStringLiteral("Screenshot") : caption);
+    const QSize available = window()->size() - QSize(60, 60);
+    const QSize natural = pixmap.size() / pixmap.devicePixelRatio();
+    const QSize shown = natural.boundedTo(available - QSize(48, 110)).expandedTo(QSize(1, 1));
+    const QSize fitted = natural.scaled(shown, Qt::KeepAspectRatio);
+    auto *root = new QVBoxLayout(&dialog);
+    root->setContentsMargins(24, 20, 24, 20);
+    root->setSpacing(12);
+    auto *header = new QHBoxLayout;
+    header->addWidget(text(caption.isEmpty() ? QStringLiteral("Screenshot") : caption, "docsRowTitle"), 1);
+    header->addWidget(Ui::dialogCloseButton(&dialog));
+    root->addLayout(header);
+    auto *picture = new QLabel;
+    picture->setObjectName("docsFigureFull");
+    picture->setAccessibleName(caption);
+    const qreal ratio = devicePixelRatioF();
+    QPixmap scaled = pixmap.scaled(fitted * ratio, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    scaled.setDevicePixelRatio(ratio);
+    picture->setPixmap(scaled);
+    picture->setAlignment(Qt::AlignCenter);
+    root->addWidget(picture, 1);
+    root->addWidget(text("Captured from the app with sample data. Your screen shows your own models and files.",
+                         "docsHint"));
+    dialog.resize(fitted.width() + 48, fitted.height() + 110);
+    dialog.exec();
 }
 void DocsPanel::addExample(QVBoxLayout *body) {
     auto *box = frame("docsExample");

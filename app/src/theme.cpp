@@ -10,6 +10,7 @@
 #include <QImage>
 #include <QPainter>
 #include <QPixmap>
+#include <QPixmapCache>
 #include <QSvgRenderer>
 #include <QWidget>
 
@@ -169,6 +170,11 @@ QString Theme::monoFont() {
 // ---- Icon helper (design doc §9 icon set) ----
 QPixmap Theme::iconPixmap(const QString &lucideName, const QColor &color, int size, qreal dpr) {
     if (!color.isValid() || color.alpha() == 0) return QPixmap();
+    // Pages build many identical icons (every list row, every rebuild); render each tint and size once.
+    const QString key = QStringLiteral("magnite-icon:%1:%2:%3:%4").arg(lucideName, color.name(QColor::HexArgb))
+                            .arg(size).arg(dpr);
+    QPixmap cached;
+    if (QPixmapCache::find(key, &cached)) return cached;
     const QString svg = loadText(QStringLiteral(":/icons/%1.svg").arg(lucideName));
     if (svg.isEmpty()) return QPixmap();
     const QByteArray tinted = tintSvg(svg, color).toUtf8();
@@ -184,6 +190,7 @@ QPixmap Theme::iconPixmap(const QString &lucideName, const QColor &color, int si
     // Retina left only the top-left quarter of each glyph visible.
     renderer.render(&p, QRectF(0, 0, size, size));
     p.end();
+    QPixmapCache::insert(key, pm);
     return pm;
 }
 

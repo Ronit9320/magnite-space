@@ -486,13 +486,14 @@ QPushButton#windowClose, QPushButton#windowMinimize, QPushButton#windowMaximize 
 
 /* Offline Docs reference workspace. */
 QWidget#docsPanel, QWidget#docsPage, QScrollArea#docsScroll, QTextBrowser#docsRichText { background: transparent; border: none; }
+/* Article text lines up with its headings and stays plain when clicked to select. */
+QTextBrowser#docsRichText, QTextBrowser#docsRichText:focus { background: transparent; border: none; padding: 0; }
 QFrame#docsToolbar, QFrame#docsReaderTools { background: @surfaceFill; border: none; border-bottom: 1px solid @divider; }
 QWidget#docsNavigation { background: @surfaceFill; border-right: 1px solid @divider; }
 QWidget#docsContents { border-left: 1px solid @divider; }
 QLabel#docsToolbarTitle { font-family: @headingFont; font-weight: 600; font-size: 16px; }
 QLineEdit#docsSearch { background: @canvasBackground; border: 1px solid transparent; border-radius: 8px; padding: 9px 12px; font-size: 12px; }
 QLineEdit#docsSearch:focus { border-color: @accentLabel; }
-QLabel#docsHero { font-family: @headingFont; font-size: 36px; font-weight: 500; color: @textPrimary; }
 QLabel#docsHeading { font-family: @headingFont; font-size: 36px; font-weight: 500; color: @textPrimary; }
 QLabel#docsIntro { font-size: 14px; color: @textSecondary; line-height: 160%; }
 QLabel#docsSectionTitle { font-family: @headingFont; font-size: 20px; font-weight: 500; color: @textPrimary; }
@@ -504,9 +505,12 @@ QLabel#docsHint { font-size: 11px; color: @textMuted; }
 QLabel#docsEyebrow { font-size: 11px; font-weight: 500; color: @textMuted; letter-spacing: 1px; }
 QLabel#docsOffline { font-size: 11px; color: @accentLabel; }
 QLabel#docsQuestion { font-size: 13px; color: @textPrimary; }
-QLabel#docsPathNumber { font-family: @headingFont; font-size: 16px; font-weight: 500; color: @accentLabel; }
-QFrame#docsFeature, QFrame#docsInlineContents, QFrame#docsExample { background: @surfaceFill; border: 1px solid transparent; border-radius: 10px; }
-QFrame#docsCallout { background: @surfaceFill; border: none; border-left: 3px solid transparent; border-radius: 6px; }
+QFrame#docsInlineContents, QFrame#docsExample { background: @surfaceFill; border: 1px solid transparent; border-radius: 10px; }
+QFrame#docsCallout { background: @accentSurface; border: none; border-left: 3px solid @accentPrimary; border-radius: 6px; }
+QLabel#docsFigureCaption { font-size: 12px; color: @textMuted; }
+QWidget#docsColumn, QWidget#docsFigureHost { background: transparent; }
+QPushButton#docsOpenWorkspace { padding: 6px 12px; }
+QPushButton#docsRecent { padding: 6px 10px; font-size: 12px; }
 QFrame#docsRule { background: @divider; border: none; }
 QLabel#docsStatus { background: @surfaceFill; padding: 10px 22px; border-top: 1px solid @divider; color: @textSecondary; font-size: 12px; }
 QPushButton#docsNav, QPushButton#docsArticleNav, QPushButton#docsSubject, QPushButton#docsSectionLink { padding: 7px 10px; min-height: 16px; font-size: 12px; }
@@ -516,7 +520,7 @@ QWidget#docsTopicBranch { background: transparent; }
 QFrame#docsTreeGuide { background: @divider; border: none; }
 QPushButton#docsNav:checked, QPushButton#docsArticleNav:checked, QPushButton#docsSectionLink:checked { color: @accentLabel; }
 QPushButton#docsSources { padding: 8px 0; font-size: 11px; }
-QPushButton#docsTextButton, QPushButton#docsRecent { padding: 5px 10px; min-height: 18px; font-size: 12px; }
+QPushButton#docsTextButton { padding: 5px 10px; min-height: 18px; font-size: 12px; }
 QPushButton#docsSectionLink { padding: 8px 6px; font-size: 11px; }
 QPushButton#docsPermalink { min-width: 16px; padding: 4px 6px; color: @textMuted; }
 QPushButton#docsBookmark { padding: 0; min-height: 0; min-width: 0; }
@@ -539,9 +543,7 @@ QPushButton#docsCopyExample, QPushButton#docsWrapExample, QPushButton#docsDownlo
 QPlainTextEdit#docsExampleCode { background: @canvasBackground; color: @textPrimary; border: none; border-radius: 6px; padding: 12px; font-family: @monoFont; font-size: 12px; }
 
 QWidget#docsPanel { background: @canvasBackground; }
-QLabel#docsFeatureTitle { font-family: @headingFont; font-size: 28px; font-weight: 500; color: @textPrimary; }
 QPushButton#docsHistoryBack, QPushButton#docsHistoryForward, QPushButton#docsMenu { padding: 0; min-width: 0; min-height: 28px; }
-QFrame#docsQuestions { border: none; border-left: 1px solid @divider; }
 
 
 /* Native desktop model discovery. */
