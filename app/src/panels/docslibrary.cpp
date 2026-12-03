@@ -336,3 +336,41 @@ bool DocsLibrary::parseArticleLink(const QUrl &link, QString *id, QString *secti
     *section = anchor;
     return true;
 }
+
+QList<DocsMatch> DocsLibrary::backlinks(const QString &id) const {
+    QList<DocsMatch> result;
+    if (!article(id))
+        return result;
+    const QString target = "magnite-docs://article/" + id;
+    for (const auto &other : m_articles) {
+        if (other.id == id)
+            continue;
+        for (const auto &section : other.sections) {
+            int at = section.html.indexOf(target);
+            bool found = false;
+            while (at >= 0 && !found) {
+                const int after = at + target.size();
+                found = after < section.html.size() && (section.html[after] == '"' || section.html[after] == '?');
+                at = section.html.indexOf(target, after);
+            }
+            if (found) {
+                DocsMatch match;
+                match.articleId = other.id;
+                match.sectionId = section.id;
+                match.heading = section.title;
+                result << match;
+                break;
+            }
+        }
+    }
+    return result;
+}
+int DocsLibrary::readingMinutes(const QString &id) const {
+    const auto *found = article(id);
+    if (!found)
+        return 0;
+    int words = 0;
+    for (const auto &section : found->sections)
+        words += section.text.split(' ', Qt::SkipEmptyParts).size();
+    return qMax(1, (words + 219) / 220);
+}

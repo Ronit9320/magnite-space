@@ -29,7 +29,6 @@ class DocsPanel : public BasePanel {
     QString activeSection() const { return m_activeSection; }
     bool openArticle(const QString &id, const QString &section = {});
     bool openLink(const QUrl &link);
-    void showOverview();
     void showLibrary(bool saved = false);
     void showSearch(const QString &query);
     void setFocusMode(bool focus);
@@ -39,6 +38,8 @@ class DocsPanel : public BasePanel {
     std::function<QString(const QString &)> chooseExampleDestination;
   signals:
     void focusModeChanged(bool focus);
+    // Asks the main window for a workspace: hub, library, training, blueprints, chat or settings.
+    void workspaceRequested(const QString &workspace);
 
   protected:
     void resizeEvent(QResizeEvent *event) override;
@@ -49,7 +50,7 @@ class DocsPanel : public BasePanel {
 
   private:
     struct Route {
-        QString kind = "overview", id, section, query, topic, type;
+        QString kind = "library", id, section, query, topic, type;
         bool operator==(const Route &) const = default;
     };
     void setupUi();
@@ -57,12 +58,14 @@ class DocsPanel : public BasePanel {
     void goHistory(int direction);
     void render(bool keepOffset = false, const QString &focusObject = {});
     void renderNavigation();
-    void renderOverview(QVBoxLayout *body);
     void renderCollection(QVBoxLayout *body);
     void renderSearch(QVBoxLayout *body);
     void renderReader(QVBoxLayout *body);
     void addArticleBody(QVBoxLayout *body, const QString &html);
     void addExample(QVBoxLayout *body);
+    void addFigure(QVBoxLayout *body, const QString &part);
+    void showFigure(const QString &image, const QString &caption);
+    static QPair<QString, QString> workspaceFor(const QString &articleId);
     void updateExample();
     void downloadExample();
     void toggleSaved(const QString &id);

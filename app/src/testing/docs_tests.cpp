@@ -176,6 +176,72 @@ int runDocsChecks(const QString &captures) {
                 top->click();
             pump(500);
             check(reading->verticalScrollBar()->value() == 0 && top && !top->isVisible(), "back-to-top returns to the start");
+            {
+                int links = 0;
+                for (const auto &a : docs.library().articles())
+                    for (const auto &section : a.sections)
+                        links += section.html.count("magnite-docs://article/");
+                check(links >= 100, "articles link to each other throughout their text");
+                docs.openArticle("lora");
+                pump();
+                QList<QPushButton *> incoming;
+                for (auto *card : docs.findChildren<DocsCard *>())
+                    if (card->property("docsRole") == "backlink" && card->isVisible())
+                        incoming << card;
+                check(incoming.size() >= 3 && incoming.size() == docs.library().backlinks("lora").size(),
+                      "an article lists the articles that link to it");
+                if (!incoming.isEmpty()) {
+                    const QString from = incoming.first()->property("articleId").toString();
+                    const QString section = incoming.first()->property("sectionId").toString();
+                    incoming.first()->click();
+                    pump();
+                    check(docs.currentArticleId() == from && docs.activeSection() == section,
+                          "a backlink opens the linking article at the section that links");
+                }
+                docs.openArticle("training-studio");
+                pump();
+                QString requested;
+                auto connection = QObject::connect(&docs, &DocsPanel::workspaceRequested,
+                                                   [&](const QString &workspace) { requested = workspace; });
+                if (auto *go = button(&docs, "docsOpenWorkspace"))
+                    go->click();
+                QObject::disconnect(connection);
+                check(requested == "training", "an app guide opens its workspace");
+                docs.showLibrary();
+                pump();
+                auto *resume = button(&docs, "docsRecent");
+                check(resume && resume->text().contains(docs.library().article("training-studio")->title),
+                      "All articles offers to continue the last article");
+            }
+            if (Features::blueprintsAndTools) {
+                docs.openArticle("blueprints", "create");
+                pump(180);
+                QList<DocsFigure *> figures;
+                for (auto *figure : docs.findChildren<DocsFigure *>())
+                    if (figure->isVisible())
+                        figures << figure;
+                bool drawn = !figures.isEmpty();
+                for (auto *figure : figures)
+                    drawn &= figure->isValid() && figure->height() >= figure->heightForWidth(figure->width()) - 2 &&
+                             !figure->accessibleName().isEmpty();
+                check(drawn, "Blueprint articles show captioned screenshots at the column width");
+                bool opened = false;
+                if (!figures.isEmpty()) {
+                    QTimer::singleShot(60, qApp, [&] {
+                        if (auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget())) {
+                            auto *full = dialog->findChild<QLabel *>("docsFigureFull");
+                            opened = full && !full->pixmap().isNull();
+                            dialog->accept();
+                        }
+                    });
+                    key(figures.first(), Qt::Key_Return);
+                }
+                check(opened, "Enter on a screenshot shows it full size");
+                for (bool shade : {false, true})
+                    check(QFile::exists(DocsFigure::resourceFor("blueprints-editor", shade)) &&
+                              DocsFigure::resourceFor("blueprints-editor", shade).endsWith(shade ? "dark.png" : "light.png"),
+                          "screenshots follow the light or dark theme");
+            }
             docs.openArticle("welcome");
             pump();
             QPushButton *next = nullptr, *previous = nullptr;
@@ -199,12 +265,10 @@ int runDocsChecks(const QString &captures) {
             for (auto *card : docs.findChildren<DocsCard *>())
                 if (card->property("docsRole") == "next") hasNext = true;
             check(!hasNext, "the last article has no Next");
-            docs.showOverview();
+            docs.showLibrary();
             pump();
-            int steps = 0;
-            for (auto *card : docs.findChildren<DocsCard *>())
-                if (card->property("docsRole") == "pathStep" && card->isVisible()) ++steps;
-            check(steps == 6, "overview shows the six-step start-here path");
+            check(!button(&docs, "docsNavOverview") && docs.findChild<QComboBox *>("docsTopicFilter"),
+                  "Docs opens on All articles; there is no separate overview page");
         }
         for (const auto &article : docs.library().articles()) {
             check(docs.openArticle(article.id), qPrintable("open article " + article.id));
@@ -275,7 +339,7 @@ int runDocsChecks(const QString &captures) {
         pump(240);
         const auto position = settings.value("docs/positions/model-learning").toMap();
         check(position.value("offset").toInt() > 0, "reading position is saved quietly");
-        docs.showOverview();
+        docs.showLibrary();
         pump();
         docs.openArticle("model-learning");
         pump();
@@ -289,11 +353,6 @@ int runDocsChecks(const QString &captures) {
         pump();
         check(!docs.focusMode(), "Escape restores navigation from focus mode");
         check(!button(&docs, "docsTextSize"), "reader has no Aa text-size control");
-        docs.showOverview();
-        pump();
-        auto *featureTitle = docs.findChild<QLabel *>("docsFeatureTitle");
-        check(featureTitle && featureTitle->height() >= featureTitle->heightForWidth(featureTitle->width()),
-              "overview feature title is fully visible");
         docs.showLibrary();
         pump();
         auto *subject = docs.findChild<QComboBox *>("docsTopicFilter");
@@ -366,7 +425,7 @@ int runDocsChecks(const QString &captures) {
         }
         check(localOpened && externalCalls == 1, "bundled Markdown opens offline in an opaque app-owned dialog");
         docs.resize(640, 760);
-        docs.showOverview();
+        docs.showLibrary();
         pump(180);
         check(button(&docs, "docsMenu")->isVisible(), "compact windows expose the topic drawer");
         button(&docs, "docsMenu")->click();
@@ -402,9 +461,6 @@ int runDocsChecks(const QString &captures) {
                 pump(180);
                 const QString suffix = shade ? "dark" : "light";
                 docs.resize(1240, 900);
-                docs.showOverview();
-                pump(220);
-                docs.grab().save(captures + "/docs-home-" + suffix + ".png");
                 docs.showLibrary();
                 pump(220);
                 docs.grab().save(captures + "/docs-library-" + suffix + ".png");
@@ -413,6 +469,16 @@ int runDocsChecks(const QString &captures) {
                 docs.grab().save(captures + "/docs-library-compact-" + suffix + ".png");
                 docs.resize(1240, 900);
                 pump(180);
+                if (Features::blueprintsAndTools) {
+                    docs.openArticle("blueprints", "create");
+                    pump(220);
+                    docs.grab().save(captures + "/docs-blueprints-figure-" + suffix + ".png");
+                }
+                docs.openArticle("lora");
+                pump(220);
+                scroll->verticalScrollBar()->setValue(scroll->verticalScrollBar()->maximum());
+                pump(150);
+                docs.grab().save(captures + "/docs-lora-end-" + suffix + ".png");
                 for (const auto &id :
                      QStringList{"model-learning", "data-distribution", "dataset-format", "generalization", "first-model",
                                  Features::blueprintsAndTools ? "blueprints" : "conversations"}) {
@@ -430,7 +496,7 @@ int runDocsChecks(const QString &captures) {
                     }
                 }
                 docs.resize(640, 760);
-                docs.showOverview();
+                docs.showLibrary();
                 pump(180);
                 docs.grab().save(captures + "/docs-compact-" + suffix + ".png");
             }

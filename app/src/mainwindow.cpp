@@ -449,6 +449,13 @@ void MainWindow::setupUi() {
     connect(m_modelHubPanel, &ModelHubPanel::modelsChanged, m_chatPanel, &ChatPanel::refreshModels);
     connect(m_modelHubPanel, &ModelHubPanel::modelsChanged, m_trainingPanel, &TrainingPanel::refreshOptions);
     connect(m_modelHubPanel, &ModelHubPanel::downloadFinished, this, [this](bool success) { notifyCompletion("downloads", success); });
+    connect(m_docsPanel, &DocsPanel::workspaceRequested, this, [this](const QString &workspace) {
+        static const QMap<QString, int> panels{{"hub", PanelHub},           {"library", PanelModels},
+                                               {"training", PanelTraining}, {"blueprints", PanelBlueprints},
+                                               {"chat", PanelChat},         {"settings", PanelSettings}};
+        if (panels.contains(workspace) && (workspace != "blueprints" || Features::blueprintsAndTools))
+            switchPanel(panels.value(workspace));
+    });
     connect(m_docsPanel, &DocsPanel::focusModeChanged, this, [this](bool focus){
         m_sidebar->setVisible(!(m_stack->currentWidget()==m_docsPanel && focus));
     });
