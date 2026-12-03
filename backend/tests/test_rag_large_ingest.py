@@ -11,7 +11,7 @@ import numpy as np
 from fastapi import HTTPException
 
 from backend.rag import activity as activity_module
-from backend.rag import embeddings, memguard
+from backend.rag import context, embeddings, memguard
 from backend.rag.activity import exclusive, get_activity
 from backend.rag.batching import IngestCancelled
 from backend.rag.memguard import MemoryGuardTripped
@@ -161,7 +161,9 @@ class IngestTestCase(unittest.IsolatedAsyncioTestCase):
                 self.embed_hook(len(self.calls))
             return vectors(len(texts))
 
+        # context.py imports is_available by name, so it needs its own patch.
         for p in (patch.object(embeddings, "is_available", return_value=True),
+                  patch.object(context, "is_available", return_value=True),
                   patch.object(embeddings, "embed_documents", side_effect=embed_documents),
                   patch.object(embeddings, "embed_query", side_effect=lambda t, m, d=0: vectors(1)[0]),
                   patch.object(memguard, "available_memory_mb", return_value=50_000.0)):

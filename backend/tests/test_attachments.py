@@ -1,4 +1,5 @@
 """Composer attachments: extraction rules and POST /attachments/extract (offline, fake engine)."""
+import importlib.util
 import tempfile
 import unittest
 from pathlib import Path
@@ -8,6 +9,8 @@ import test_regressions as fixtures
 from backend import attachments
 from backend.attachments import AttachmentError, envelope, extract
 from backend.routes import attachments as attachments_route
+
+needs_pypdf = unittest.skipUnless(importlib.util.find_spec("pypdf"), "pypdf is not installed (ml extra)")
 
 
 def text_pdf(phrase: str) -> bytes:
@@ -71,11 +74,13 @@ class ExtractTests(unittest.TestCase):
         self.assertNotIn("<p>", item.text)
         self.assertNotIn("x()", item.text)
 
+    @needs_pypdf
     def test_pdf_extracts(self):
         item = extract(str(self.write("paper.pdf", text_pdf("Hello attachment"))))
         self.assertEqual(item.kind, "pdf")
         self.assertIn("Hello attachment", item.text)
 
+    @needs_pypdf
     def test_pdf_without_text(self):
         from pypdf import PdfWriter
         writer = PdfWriter()
@@ -87,6 +92,7 @@ class ExtractTests(unittest.TestCase):
         self.assertEqual(error.code, "empty")
         self.assertIn("no readable text", error.message)
 
+    @needs_pypdf
     def test_pdf_unreadable(self):
         error = self.refused(self.write("broken.pdf", b"%PDF-1.7\ntruncated"))
         self.assertEqual(error.code, "pdf_unreadable")

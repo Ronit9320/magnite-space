@@ -132,6 +132,9 @@ class PinnedModelTests(EmbedderTestCase):
 class ReindexPinsItsModel(EmbedderTestCase):
     def setUp(self):
         super().setUp()
+        available = patch.object(embeddings, "is_available", return_value=True)   # the fake encoder stands in
+        available.start()
+        self.addCleanup(available.stop)
         self.dir = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
         previous = get_rag_store()
