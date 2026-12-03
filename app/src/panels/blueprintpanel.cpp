@@ -2106,7 +2106,9 @@ void BlueprintPanel::toggleFullscreen() {
     auto *dialog = new QDialog(this, Qt::Dialog | Qt::FramelessWindowHint);
     m_fullscreenDialog = dialog;
     dialog->setWindowTitle("Workflow canvas");
-    dialog->setWindowModality(Qt::WindowModal);
+    // Not WindowModal: on macOS that makes the dialog a sheet, and when the main window is already
+    // fullscreen AppKit aborts the app as the sheet finishes going fullscreen too.
+    dialog->setWindowModality(Qt::ApplicationModal);
     auto *layout = new QVBoxLayout(dialog);
     layout->setContentsMargins(0, 0, 0, 0);
     m_canvasPages->removeWidget(m_canvas);
@@ -2190,6 +2192,9 @@ QWidget *BlueprintPanel::setupRun() {
     m_choosePath = action("Choose…");
     m_choosePath->setObjectName("blueprintChoosePath");
     m_choosePath->hide();
+    // Its label can carry a long Input name; never let that widen the fixed-width setup column past its
+    // viewport (the scroller has no horizontal bar, so the whole card would be cut off on the right).
+    m_choosePath->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
     card->addWidget(m_choosePath);
     connect(m_choosePath, &Button::clicked, this, &BlueprintPanel::choosePath);
     m_scenarioField = makeField("Fixture scenario", m_scenario);
@@ -2244,9 +2249,12 @@ void BlueprintPanel::refreshRunOptions() {
         m_start->setEnabled(m_preview->connected() && !m_starting && (nodeOnly || !draft));
         const auto path = pathInput();
         m_choosePath->setVisible(!nodeOnly && !path.isEmpty());
-        if (!path.isEmpty())
-            m_choosePath->setText(QString(path["input_type"] == "file" ? "Choose a file for %1…" : "Choose a folder for %1…")
-                                      .arg(path["name"].toString()));
+        if (!path.isEmpty()) {
+            const bool file = path["input_type"] == "file";
+            m_choosePath->setText(file ? "Choose a file…" : "Choose a folder…");
+            m_choosePath->setToolTip(QString(file ? "Choose a file for %1" : "Choose a folder for %1")
+                                         .arg(path["name"].toString()));
+        }
         const bool saved = m_graph["revision"].toInteger() > 0;
         m_automate->setVisible(saved && !nodeOnly);
         m_evaluate->setVisible(saved && !nodeOnly);
@@ -3267,8 +3275,8 @@ void ConversationRunPanel::refreshComposer() {
             QString hint = "Choose a saved workflow to see its inputs.";
             if (!m_preview->serviceError().isEmpty()) hint = m_preview->serviceError();
             else if (m_blueprint->count() == 1) hint = m_preview->saved().isEmpty()
-                ? "Create a workflow in Blueprints, then choose Save revision."
-                : "Open your draft in Blueprints and choose Save revision to make it available here.";
+                ? "Create a workflow in Blueprints, then choose Publish."
+                : "Open your draft in Blueprints and choose Publish to make it available here.";
             m_inputHint->setText(hint);
             return;
         }

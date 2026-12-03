@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import importlib.util
 import unittest
 
 from backend.blueprints.constrain import JsonPrefix, answer_schema
 from backend.blueprints.schemas import ModelNode
+
+needs_torch = unittest.skipUnless(importlib.util.find_spec("torch"), "torch is not installed (ml extra)")
 
 TRIAGE = {"type": "object", "properties": {"queue": {"type": "string"}, "priority": {"type": "integer"}},
           "required": ["queue", "priority"], "additionalProperties": False}
@@ -58,6 +61,7 @@ class AnswerSchemaTests(unittest.TestCase):
         self.assertIsNone(answer_schema(model({"value": TRIAGE}, constrain=False)))
 
 
+@needs_torch
 class TorchConstraintTests(unittest.TestCase):
     def test_processor_masks_tokens_that_break_the_schema(self):
         import torch
@@ -106,6 +110,7 @@ class ReviewFixTests(unittest.TestCase):
 
         return JsonConstraint(Tokenizer(), TRIAGE, prompt_length=1, reasoning=reasoning), decoded
 
+    @needs_torch
     def test_other_stop_tokens_cannot_end_an_incomplete_answer(self):
         import torch
 
@@ -114,6 +119,7 @@ class ReviewFixTests(unittest.TestCase):
         chosen = processor(torch.tensor([[9, 0]]), torch.tensor([[0.0, 1.0, 9.0, 0.0]])).argmax().item()
         self.assertEqual(chosen, 1)
 
+    @needs_torch
     def test_reasoning_decodes_only_the_answer_once_thinking_ends(self):
         import torch
 

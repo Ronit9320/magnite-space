@@ -1,6 +1,6 @@
 {
   "format_version": 1,
-  "reviewed": "2026-11-19",
+  "reviewed": "2026-12-03",
   "groups": [
     {
       "name": "Getting started",
@@ -112,6 +112,16 @@
       "url": "reference/BLUEPRINTS.md",
       "kind": "Bundled reference",
       "requires": "blueprints_and_tools"
+    },
+    "macos": {
+      "label": "Magnite Space · First launch on macOS",
+      "url": "reference/MACOS_FIRST_LAUNCH.md",
+      "kind": "Bundled reference"
+    },
+    "windows": {
+      "label": "Magnite Space · First launch on Windows",
+      "url": "reference/WINDOWS_FIRST_LAUNCH.md",
+      "kind": "Bundled reference"
     }
   },
   "articles": [
@@ -188,7 +198,7 @@
         [
           "choose",
           "Choose a model that fits",
-          "<p>Open <strong>Model hub</strong> and search for a model family, or browse the most downloaded models. Small instruction-tuned models (under about 2 billion parameters) load quickly and are a good first test.</p><p>Open a model to see its details. The memory estimate adds the weights and the context cache for the context length you choose and compares them with your device. Treat it as advice: other applications share the same memory.</p><div class=\"article-callout\"><strong>GGUF or Transformers?</strong>GGUF files run with llama.cpp and are ideal for chat. Training and Blueprint Model nodes need a Transformers checkpoint (Safetensors weights with a tokenizer).</div>",
+          "<p>Open <strong>Model hub</strong> and search for a model family, or browse the most downloaded models. Small instruction-tuned models (under about 2 billion parameters) load quickly and are a good first test.</p><p>Open a model to see its details. The memory estimate adds the weights and the context cache for the context length you choose and compares them with your device. Treat it as advice: other applications share the same memory.</p><div class=\"article-callout\"><strong>GGUF or Transformers?</strong>GGUF files run with llama.cpp and are ideal for chat. Training needs a Transformers checkpoint (Safetensors weights with a tokenizer); Blueprint Model nodes accept a Transformers or a GGUF checkpoint.</div>",
           {
             "requires": "blueprints_and_tools"
           }
@@ -204,7 +214,7 @@
         [
           "download",
           "Download it",
-          "<p>Choose <strong>Download repository</strong>. The app downloads the whole repository into the shared Hugging Face cache and shows progress at the bottom of Model hub. One download runs at a time; <strong>Cancel download</strong> removes its unfinished files.</p><p>When it finishes, the model appears in <strong>Library</strong>. If a download fails part-way, its leftover files are listed in Settings → Storage &amp; privacy → Partial downloads.</p>"
+          "<p>Choose <strong>Download repository</strong>. The app downloads the whole repository into the shared Hugging Face cache and shows its progress in the downloads indicator in the top bar. One download runs at a time and the rest wait in a queue. Open <strong>Library → Downloads</strong> to see what is in progress, queued, unfinished and finished; <strong>Cancel</strong> removes a download's unfinished files.</p><p>When it finishes, the model appears in <strong>Library</strong>. If a download stops part-way, <strong>Library → Downloads → Unfinished downloads</strong> offers <strong>Resume</strong> or <strong>Delete files</strong>; the same leftovers are listed in Settings → Storage &amp; privacy → Partial downloads.</p>"
         ],
         [
           "chat",
@@ -278,6 +288,11 @@
           "<p>The gear icon opens <strong>Model settings</strong>: the engine (Auto follows Settings → Runtime), <strong>Temperature</strong> for how varied replies are, and <strong>Response tokens</strong> for the longest reply. The active adapter is shown here; <strong>Manage adapters</strong> opens Library → Adapters.</p><p>Activating an adapter reloads inference with its base model. Compare its replies with the base model on the same prompts to see what training changed.</p>"
         ],
         [
+          "attach",
+          "Attach files",
+          "<p>Select <strong>+</strong> at the left of the composer, or drop files onto it, to give the model a file to work with. Each file appears as a chip above the text box; select × to remove it. The file's text is sent ahead of your message, and the sent message shows the chips rather than the file's contents.</p><ul><li><strong>Supported:</strong> plain text, Markdown, code and other text formats, PDF (text layer) and HTML. Images and Word, Excel or PowerPoint files are not supported yet: save them as PDF or plain text first. Scanned PDFs without a text layer have no readable text.</li><li><strong>Limits:</strong> 2 MB for text files, 25 MB for PDFs and up to 10 files per message. A file that does not fit in the loaded model's context, together with the other attached files and the Response tokens reserve, is refused with a message giving its size. Files count toward the context meter while you write.</li><li><strong>Saved chats</strong> keep each file's text, so reopening, editing or retrying a message sends the same content even if the original file has moved or changed.</li></ul><p>Tool mode attaches files the same way, and the task includes each file's path so the model can propose changes to it. In Blueprint mode, <strong>+</strong> fills the chosen workflow's file or folder Input with a path instead.</p>"
+        ],
+        [
           "knowledge",
           "Answer from your documents",
           "<p>The database icon opens <strong>Knowledge</strong>. Turn on <strong>Use in this conversation</strong> to add matching passages from your documents to each prompt; the passages used appear with the reply. See <a href=\"magnite-docs://article/knowledge\">Knowledge</a>.</p>"
@@ -314,6 +329,11 @@
           "<p>The gear icon opens <strong>Model settings</strong>: the engine (Auto follows Settings → Runtime), <strong>Temperature</strong> for how varied replies are, and <strong>Response tokens</strong> for the longest reply. The active adapter is shown here; <strong>Manage adapters</strong> opens Library → Adapters.</p><p>Activating an adapter reloads inference with its base model. Compare its replies with the base model on the same prompts to see what training changed.</p>"
         ],
         [
+          "attach",
+          "Attach files",
+          "<p>Select <strong>+</strong> at the left of the composer, or drop files onto it, to give the model a file to work with. Each file appears as a chip above the text box; select × to remove it. The file's text is sent ahead of your message, and the sent message shows the chips rather than the file's contents.</p><ul><li><strong>Supported:</strong> plain text, Markdown, code and other text formats, PDF (text layer) and HTML. Images and Word, Excel or PowerPoint files are not supported yet: save them as PDF or plain text first. Scanned PDFs without a text layer have no readable text.</li><li><strong>Limits:</strong> 2 MB for text files, 25 MB for PDFs and up to 10 files per message. A file that does not fit in the loaded model's context, together with the other attached files and the Response tokens reserve, is refused with a message giving its size. Files count toward the context meter while you write.</li><li><strong>Saved chats</strong> keep each file's text, so reopening, editing or retrying a message sends the same content even if the original file has moved or changed.</li></ul>"
+        ],
+        [
           "knowledge",
           "Answer from your documents",
           "<p>The database icon opens <strong>Knowledge</strong>. Turn on <strong>Use in this conversation</strong> to add matching passages from your documents to each prompt; the passages used appear with the reply. See <a href=\"magnite-docs://article/knowledge\">Knowledge</a>.</p>"
@@ -348,12 +368,17 @@
         [
           "start",
           "Give it a task",
-          "<p>Open a conversation, choose <strong>Tool mode</strong> and load a supported local model. Describe the task and send it. Follow up in the same conversation to build on earlier turns, or choose <strong>New task</strong> for a clean context. <strong>Task history</strong> reopens a recent turn.</p><p>Small models can misunderstand tool formats. If replies are malformed, try a larger instruction-tuned model.</p>"
+          "<p>Open a conversation, choose Tool mode and load a supported local model. Describe the task and send it. Select <strong>+</strong> (or drop files) to attach files; the task includes each file's path, so the model can also propose changes to it. Follow up in the same conversation to build on earlier turns, or choose New task for a clean context. Task history reopens a recent turn.</p><p>Small models can misunderstand tool formats and often miss steps. If replies are malformed, try a larger instruction-tuned model; Qwen3 1.7B or larger is recommended.</p>"
         ],
         [
           "approvals",
           "Approving actions",
-          "<p>Each proposed action appears inline with exactly what will happen: the file or address to open, the file or folder to read, or the program, its arguments and working directory for a command.</p><ul><li><strong>Approve once</strong> allows that one action for this run.</li><li><strong>Deny</strong> rejects it and tells the model.</li></ul><p>An approval request expires after 90 seconds. Repeating the same request needs a new decision.</p><div class=\"article-callout\"><strong>Commands run as you</strong>An approved command runs with your account's permissions and can change files or start programs. Read every argument and deny anything you did not intend.</div>"
+          "<p>Each proposed action appears inline with exactly what will happen: the file or address to open, the file or folder to read, or the program, its arguments and working directory for a command.</p><ul><li><strong>Approve once</strong> allows that one action for this run.</li><li><strong>Deny</strong> rejects it and tells the model.</li></ul><p>An approval request expires after 90 seconds. Repeating the same request needs a new decision. If one reply asks for several actions, each gets its own card, one after another; denying one still asks about the rest, so cancel the run to stop it.</p><div class=\"article-callout\"><strong>Commands run as you</strong>An approved command runs with your account's permissions and can change files or start programs. Read every argument and deny anything you did not intend.</div>"
+        ],
+        [
+          "results",
+          "What happened and what did not",
+          "<p>A finished command or read card shows what ran and an <strong>Output</strong> box with what it produced, plus the exit code when a command failed. Compare the answer with it: a model can misreport what a command printed. Cards keep this in memory only, so it is gone after the app closes. Output can hold sensitive details, so check screenshots before sharing them.</p><p>A tool can also create or replace a text file. The card says <strong>Create file</strong> or <strong>Replace file</strong>, shows the resolved path and the exact content, and warns before replacing. The folder must already exist, content is limited to 16,000 bytes (in practice roughly 2–3 KB per model reply), Magnite's own data folder is protected apart from <code>tool-workspace/</code>, and there is no partial edit.</p><p>Attempts that did not run appear as <strong>Not run</strong> cards with the reason, such as a missing file or a command that needs a shell (<code>|</code>, <code>&gt;</code>, <code>&lt;</code>, <code>&amp;</code>, <code>;</code>). An answer from a task where nothing ran is marked <strong>No actions ran</strong>: small models sometimes describe results they never produced, so check that line and the cards.</p>"
         ],
         [
           "limits",
@@ -379,7 +404,7 @@
         [
           "add",
           "Add documents",
-          "<p>Open a conversation and choose the database icon to open <strong>Knowledge</strong>. Under <strong>Documents</strong>, choose <strong>Add files…</strong> to index PDF, text, Markdown or HTML files. Each document has a switch to include or leave it out. The first time, the embedding model is downloaded. Your original files are never changed or moved.</p><p>Scanned PDFs without a text layer cannot be read; extract the text first.</p>"
+          "<p>Open a conversation and choose the database icon to open <strong>Knowledge</strong>. Under <strong>Documents</strong>, choose <strong>Add files…</strong> to index PDF, text, Markdown or HTML files. Each document has a switch to include or leave it out. The first time, the embedding model is downloaded. Your original files are never changed or moved.</p><p>Scanned PDFs without a text layer cannot be read; extract the text first.</p><p>To delete documents from Knowledge, select them and choose <strong>Remove</strong>, or choose <strong>Clear all</strong>. This deletes only their index; your files stay where they are.</p>"
         ],
         [
           "index",
@@ -389,12 +414,12 @@
         [
           "search",
           "Search and use it in a conversation",
-          "<p>Use <strong>Try a question</strong> to preview which passages match before you ask the model. Hybrid search combines keyword and vector matching. Choose which documents are included with <strong>Select sources</strong>.</p><p>Turn on <strong>Use in this conversation</strong> at the top of the panel. Matching passages are added to each prompt and shown with the reply, so you can check where an answer came from.</p><div class=\"article-callout\"><strong>Retrieval is not memory</strong>The model reads the passages for this prompt only. A good match does not guarantee a faithful answer; compare the reply with the source passage.</div>"
+          "<p>Use <strong>Try a question</strong> to preview which passages match before you ask the model. Hybrid search combines keyword and vector matching. Use each document's switch to choose which documents are searched.</p><p>Turn on <strong>Use in this conversation</strong> at the top of the panel. Matching passages are added to each prompt and shown with the reply, so you can check where an answer came from.</p><div class=\"article-callout\"><strong>Retrieval is not memory</strong>The model reads the passages for this prompt only. A good match does not guarantee a faithful answer; compare the reply with the source passage.</div>"
         ],
         [
           "blueprints",
           "Use Knowledge in workflows",
-          "<p>The <strong>Knowledge</strong> node in Blueprints searches the same documents and returns numbered passages ready for a Model prompt. See <a href=\"magnite-docs://article/blueprint-nodes\">the node reference</a> and <a href=\"magnite-docs://article/rag\">Retrieval, context and model knowledge</a> for the ideas behind it.</p><p>Select documents and choose <strong>Remove</strong>, or <strong>Clear all</strong>, to delete their index only; your files stay where they are.</p>",
+          "<p>The <strong>Knowledge</strong> node in Blueprints searches the same documents and returns numbered passages ready for a Model prompt. See <a href=\"magnite-docs://article/blueprint-nodes\">the node reference</a> and <a href=\"magnite-docs://article/rag\">Retrieval, context and model knowledge</a> for the ideas behind it.</p>",
           {
             "requires": "blueprints_and_tools"
           }
@@ -411,7 +436,7 @@
       "group": "Using Magnite Space",
       "type": "GUIDE",
       "icon": "layers",
-      "description": "Turn a repeated task into a saved, typed workflow of model, data, search and tool steps.",
+      "description": "Turn a repeated task into a saved, typed workflow of model, data, search, file and tool steps.",
       "sources": [
         "blueprints",
         "workflow"
@@ -420,27 +445,47 @@
         [
           "idea",
           "What a Blueprint is",
-          "<p>A Blueprint is a graph of steps (nodes) connected by typed ports. Data flows from inputs, through transforms, models and searches, to outputs. Because every port has a type, the editor can check a workflow before it runs and the trace shows exactly what each step received and produced.</p><div class=\"concept-flow\"><span>Input</span><i>→</i><span>Transform</span><i>→</i><span>Model</span><i>→</i><span>Output</span></div>"
+          "<p>A Blueprint is a graph of steps (nodes) connected by typed ports. Data flows from inputs, through transforms, models and searches, to outputs. Because every port has a type, the editor can check a workflow before it runs and the trace shows exactly what each step received and produced.</p><div class=\"concept-flow\"><span>Input</span><i>→</i><span>Transform</span><i>→</i><span>Model</span><i>→</i><span>Output</span></div><p>Small local models are the design target: constrain their answers to a shape, retry when they miss, and fall back to a larger step only when needed. Steps that touch your files or run programs always ask first.</p>"
+        ],
+        [
+          "start",
+          "Start from an example",
+          "<p>Open <strong>Blueprints</strong> in the sidebar. <strong>Create new</strong> starts an empty canvas.</p><p>The first time the app connects, Blueprints also receives nine example blueprints, with sample files in <code>tool-workspace/examples/</code>. Model steps use the smallest local checkpoint you have, or ask you to choose one. Each example is saved once; one you delete does not come back.</p><table><thead><tr><th>Example</th><th>What it does</th></tr></thead><tbody><tr><td><strong>A · Summarize one file</strong></td><td>Try folder <code>examples/documents</code> and file <code>report.md</code>. Saves <code>summary.md</code>.</td></tr><tr><td><strong>B · Literature table</strong> (with <strong>Read one paper</strong>)</td><td>Try <code>examples/papers</code>. Writes <code>literature.csv</code>, newest first, and a <code>synthesis.md</code>.</td></tr><tr><td><strong>C · Support inbox</strong></td><td>Triage one email, Answer one email (from your Knowledge documents), Apply rules, Process one email, Morning inbox (try <code>examples/inbox</code> and <code>[]</code>) and Learn from corrections, which saves corrected rows and trains an adapter. Triage one email has three labeled cases for Evaluate.</td></tr></tbody></table>"
         ],
         [
           "create",
           "Create and connect nodes",
-          "<p>Open <strong>Blueprints</strong> in the sidebar. <strong>Create new</strong> starts an empty workflow, and the library lists your blueprints with their last run.</p><ol><li>Choose <strong>Add node</strong> and pick a card, or reuse one from <strong>Saved nodes</strong>.</li><li>Click an output dot, then a matching input dot, to connect them. An output can feed several inputs; each input has one source.</li><li>Select a node and use <strong>Configure</strong> to set its operation, ports and settings. For Model and Reasoning nodes, choose a downloaded Transformers checkpoint.</li></ol><p><strong>Workflow nodes</strong> lists every node and its links; selecting a link reveals the node at the other end.</p>"
+          "<p>Open <strong>Blueprints</strong> in the sidebar. <strong>Create new</strong> starts an empty workflow, and the library lists your blueprints with their last run.</p><ol><li>Choose <strong>Add node</strong>, or pick a card from the node library on the left. Search it (press <code>/</code>) or filter by family: Sources, Transform, Flow, Knowledge, Workflows, Models, Tools, Output and <strong>Saved</strong>, your reusable copies. Right-click a node and choose <strong>Save to node library…</strong> to keep a configured one.</li><li>Click an output dot, then a matching input dot, to connect them, or right-click a node and choose <strong>Connect ports…</strong>. An output can feed several inputs; each input has one source.</li><li>Right-click a node and choose <strong>Configure node…</strong> to set its operation, ports and settings. For Model and Reasoning nodes, choose a downloaded Transformers or GGUF checkpoint, then use <strong>Change binding…</strong> for the system prompt, response format, output token budget and, for Transformers checkpoints, a LoRA adapter.</li></ol><p><strong>Workflow nodes</strong> lists every node and its links; selecting a link reveals the node at the other end. The <a href=\"magnite-docs://article/blueprint-nodes\">node reference</a> describes every step.</p>"
         ],
         [
           "save",
-          "Check, save and run",
-          "<p><strong>Check readiness</strong> reports missing bindings, incompatible adapters, token budgets and runtime needs. <strong>Save revision</strong> publishes the current graph; earlier revisions are kept.</p><p>Open <strong>Test &amp; run</strong> to test one node with sample inputs or run the whole workflow. Inputs are a JSON object keyed by Input node, or plain text when there is a single text input. The run trace shows each step's inputs, outputs and timing. <strong>Run history</strong> reopens earlier runs, even after the graph changes.</p>"
+          "Check, publish and run",
+          "<p>The check beside the tabs reads <strong>Ready to run</strong> or the number of issues. Select it to step through missing bindings, incompatible adapters, token budgets and runtime needs. <strong>Publish</strong> saves the current graph as a new revision; earlier revisions are kept, and a revision records the graph and its selected bindings.</p><p>Choose <strong>Run</strong> to run the whole workflow. A draft with unpublished changes asks to <strong>Save and run</strong>. The <strong>Test cases</strong> tab holds the run setup: pick the whole blueprint or a single node, a sample or your own input, then <strong>Start run</strong>. Inputs are a JSON object keyed by Input node (or by port name for a node test), or plain text when there is a single text input. An Input can also be a file or folder; <strong>Choose…</strong> fills in the path.</p><p>The run trace shows each step's inputs, outputs and timing. <strong>Run history</strong> reopens earlier runs, even after the graph changes.</p>"
         ],
         [
           "conversation",
           "Run it from a conversation",
-          "<p>Choose <strong>Open in Conversation</strong>, or pick <strong>Blueprint</strong> mode in a conversation and select a workflow. The picker shows each workflow's latest saved revision. Tool nodes ask for approval inline, just like <a href=\"magnite-docs://article/tool-mode\">Tool mode</a>.</p><p>Runs you start here form a session. <strong>New run</strong> starts an empty one, and <strong>Run history</strong> reopens any earlier run, with its workflow selected so you can run it again. Runs are saved on this computer, so history survives a restart.</p>"
+          "<p>Choose <strong>Open in Conversation</strong>, or pick <strong>Blueprint</strong> mode in a conversation and select a workflow. The picker shows each workflow's latest published revision. Steps that need approval ask inline, just like <a href=\"magnite-docs://article/tool-mode\">Tool mode</a>.</p><p>When the workflow has a file or folder Input, the <strong>+</strong> button at the left of the composer fills it with a path (a menu asks which Input when there are several), and dropping a file or folder on the composer fills the first matching Input. Typing the path still works.</p><p>Runs you start here form a session. <strong>New run</strong> starts an empty one, and <strong>Run history</strong> reopens any earlier run, with its workflow selected so you can run it again. <strong>Open full run</strong> shows the recorded steps in Blueprints. Runs are saved on this computer, so history survives a restart.</p>"
         ],
         [
           "adapters",
           "Train a step",
-          "<p>To specialize one Model step, open <strong>Training jobs…</strong> on a saved Model or Reasoning node and add examples with named inputs and outputs. When the job completes, select the new weights on an <strong>Adapter</strong> node connected to the model's LoRA adapter input.</p><div class=\"article-callout\"><strong>One run at a time</strong>Up to eight runs can wait in the queue; they execute one at a time and release the checkpoint when they finish.</div>"
+          "<p>To specialize one Model step, publish the workflow, right-click the Model or Reasoning node and choose <strong>Train adapter…</strong>. Add examples with named inputs and outputs and queue the job; follow it in Training. When it completes, <strong>Bind completed adapter</strong> publishes a new revision that uses the weights. GGUF checkpoints cannot use LoRA adapters.</p><p>Older workflows may contain an <strong>Adapter</strong> node wired to the model's LoRA adapter input. It keeps working, but new workflows choose the adapter in the binding.</p><div class=\"article-callout\"><strong>One run at a time</strong>Up to eight runs can wait in the queue; they execute one at a time and release the checkpoint when they finish.</div>"
+        ],
+        [
+          "paths",
+          "Branches, failures and reliable JSON",
+          "<ul><li><strong>Branch</strong> sends its value down a true or a false path. Steps on the other path are skipped, so a model there costs nothing; the trace marks them \"Skipped · not on the path taken\". <strong>Merge</strong> continues with whichever path ran.</li><li><strong>If this step fails</strong> (in the inspector) either stops the run or takes the failure path: the step gets a <strong>Failed</strong> pin carrying the error and its inputs, and the steps wired to it run instead. Model and Reasoning steps can also <strong>retry</strong> one to three times; each retry tells the model why its last answer was rejected.</li><li><strong>Constrained JSON</strong> keeps a Model answer to the output ports' shape while it is generated (types, required fields, no unknown fields). Value rules such as a minimum are checked afterwards and can be retried. Reasoning answers are constrained after the thinking on Torch and checked afterwards on GGUF.</li></ul><p>Together these give the small-model-first pattern: a small Model with one retry and a failure path into a Reasoning step, joined again with Merge.</p>"
+        ],
+        [
+          "batch",
+          "Files, folders and reusable blueprints",
+          "<p><strong>Read files</strong> and <strong>Write a file</strong> work on real files, so they run only in local mode and each asks for approval. One approval covers a folder read, and the card shows the pattern, the number of files and the first names. A write shows the exact path, size and a preview, and replaces an existing file only when <strong>Overwrite</strong> is Yes. PDF and HTML files become text; binary files come back with empty text and <code>skipped: \"binary\"</code>.</p><p><strong>Run a blueprint</strong> runs a published revision as one step, pinned to the revision you picked. <strong>For each item</strong> runs one once per list item and returns <code>results</code> and <code>errors</code>; its child cannot contain Files or Tool steps. Workflows nest at most three levels deep and a blueprint cannot call itself. The <strong>Connections</strong> view beside <strong>Recent runs</strong> draws every blueprint as a card with a line to each blueprint it runs, so you can re-pin a step to the latest revision or replace the child.</p><div class=\"article-callout\"><strong>Limits</strong>Read files returns at most 1,000 files (default 200) and 8 MiB of text; Write a file at most 16 MiB; For each at most 1,000 items. Runs with Tool, Files or Workflow steps start only from the desktop app.</div>"
+        ],
+        [
+          "automation",
+          "Learn, run automatically and evaluate",
+          "<ul><li><strong>Save to dataset</strong> adds rows to a Training dataset, found by name or created the first time. It changes only the app's own data, so it asks for no approval, but runs only in local runs.</li><li><strong>Train adapter</strong> queues a LoRA adapter from a Training dataset after you approve it, and returns at once; follow the job in Training.</li><li><strong>Run automatically…</strong> (in Test cases) starts the latest revision on a schedule, or when new files arrive in a folder. Triggers run only while Magnite is open; a daily time missed while it was closed runs once at start-up. Standing approvals let these runs read the watched folder and write files in one chosen folder. Commands, opening files and training always wait for a person.</li><li><strong>Evaluate…</strong> runs the published revision once per labeled case and reports the pass rate overall and per field, the failing cases and the previous revision's result. Blueprints with Files or Tool steps cannot be evaluated, because they would ask for approval once per case.</li></ul>"
         ]
       ],
       "requires": "blueprints_and_tools"
@@ -460,22 +505,32 @@
         [
           "data",
           "Inputs, data and outputs",
-          "<table><thead><tr><th>Node</th><th>What it does</th></tr></thead><tbody><tr><td><strong>Input</strong></td><td>Takes a value supplied when the run starts and emits it.</td></tr><tr><td><strong>Dataset</strong></td><td>Provides typed JSON rows, inline or from a dataset imported in Training.</td></tr><tr><td><strong>Knowledge</strong></td><td>Searches Knowledge documents for a query and returns results plus numbered context passages.</td></tr><tr><td><strong>Output</strong></td><td>Exposes a typed value in the run result.</td></tr></tbody></table>"
+          "<table><thead><tr><th>Node</th><th>What it does</th></tr></thead><tbody><tr><td><strong>Input</strong></td><td>Takes a value supplied when the run starts and emits it. It can be text, a file or a folder path.</td></tr><tr><td><strong>Dataset</strong></td><td>Provides typed JSON rows, inline or from a dataset imported in Training.</td></tr><tr><td><strong>Save to dataset</strong></td><td>Adds rows to a Training dataset, created on first use. Local runs only; needs no approval.</td></tr><tr><td><strong>Knowledge</strong></td><td>Searches Knowledge documents for a query and returns results plus numbered context passages ready for a Model prompt.</td></tr><tr><td><strong>Output</strong></td><td>Exposes a typed value in the run result.</td></tr></tbody></table>"
         ],
         [
           "transform",
           "Transform operations",
-          "<table><thead><tr><th>Operation</th><th>Result</th></tr></thead><tbody><tr><td>Pass through</td><td>Forwards a value unchanged.</td></tr><tr><td>Parse JSON</td><td>Turns JSON text into a typed value.</td></tr><tr><td>Get object field / Get first item</td><td>Picks one field from an object, or the first item of an array.</td></tr><tr><td>Count items</td><td>Returns the length of an array.</td></tr><tr><td>Format as text</td><td>Turns any value into text; structured values become JSON.</td></tr><tr><td>Provide a constant</td><td>Emits a fixed value saved on the node.</td></tr><tr><td>Build an object</td><td>Combines named inputs into one object.</td></tr><tr><td>Fill a text template</td><td>Inserts inputs into text with <code>{key}</code> placeholders.</td></tr><tr><td>Compare two values</td><td>Returns true or false for equals, ordering or contains.</td></tr><tr><td>Choose a value</td><td>Returns one of two inputs based on a condition. Both inputs are computed.</td></tr><tr><td>Validate data</td><td>Checks a value against rules and fails the step at the first problem.</td></tr><tr><td>Filter rows / Sort rows</td><td>Keeps rows matching a rule such as <code>amount &gt;= 100</code>, or orders rows by a field.</td></tr></tbody></table>"
+          "<table><thead><tr><th>Operation</th><th>Result</th></tr></thead><tbody><tr><td>Parse JSON</td><td>Turns JSON text into a typed value.</td></tr><tr><td>Provide a constant</td><td>Emits a fixed value saved on the node.</td></tr><tr><td>Build an object / Merge objects</td><td>Combines named inputs into one object, or combines two to eight records; later inputs win.</td></tr><tr><td>Fill a text template</td><td>Inserts inputs into text with <code>{key}</code> placeholders.</td></tr><tr><td>Compare two values</td><td>Returns true or false for equals, ordering or contains.</td></tr><tr><td>Choose a value</td><td>Returns one of two inputs based on a condition. Both inputs are computed; use Branch to skip work.</td></tr><tr><td>Validate data</td><td>Checks a value against rules and fails the step at the first problem.</td></tr><tr><td>Get field</td><td>Reads a value by path, such as <code>customer.address.city</code> or <code>items[0].price</code>, with an optional default.</td></tr><tr><td>Pick item / Pluck field</td><td>Takes the first, last or n-th item of a list; or one field from every row, as a list.</td></tr><tr><td>Summarize rows</td><td>Counts rows and totals, averages, smallest or largest values, overall or per group.</td></tr><tr><td>Filter rows / Sort rows</td><td>Keeps rows matching rules such as <code>amount &gt;= 100</code> (all or any of several), or orders rows by a field.</td></tr><tr><td>Split text / Join</td><td>Cuts text into lines, paragraphs, sentences, chunks or by a separator (at most 10,000 pieces); or turns a list into one text, optionally through a template such as <code>- {title} ({year})</code>.</td></tr><tr><td>Extract with pattern</td><td>Finds the first match, every match or named groups of a regular expression; a pattern that runs longer than one second stops.</td></tr><tr><td>Calculate</td><td>Works out a number or true/false from named inputs: <code>+ - * / // % **</code>, comparisons, <code>and or not</code> and <code>min max abs round floor ceil</code>. Nothing else is accepted.</td></tr><tr><td>Current date</td><td>The time the run started, as <code>iso</code>, <code>date</code>, <code>time</code> or a pattern like <code>YYYY-MM-DD</code>.</td></tr></tbody></table><p>Many settings can come from an earlier step instead: turn on <strong>Take from a wire</strong> under the setting and the step gets an input pin of that name. Older graphs that use Pass through, Format as text, Get first item or Count items still run; Pick item and Summarize rows replace the last two.</p>"
+        ],
+        [
+          "flow",
+          "Flow and workflow",
+          "<table><thead><tr><th>Node</th><th>What it does</th></tr></thead><tbody><tr><td><strong>Branch</strong></td><td>Sends a value down the true or the false path. Steps on the other path are skipped.</td></tr><tr><td><strong>Merge</strong></td><td>Takes two to eight inputs and continues with the one from the path that ran.</td></tr><tr><td><strong>Run a blueprint</strong></td><td>Runs a published revision of a saved blueprint as one step. Its pins are the child's Input and Output nodes.</td></tr><tr><td><strong>For each item</strong></td><td>Runs a published revision once per list item and returns <code>results</code> and <code>errors</code>. The child cannot read or write files.</td></tr></tbody></table>"
         ],
         [
           "models",
-          "Models, adapters and tools",
-          "<table><thead><tr><th>Node</th><th>What it does</th></tr></thead><tbody><tr><td><strong>Model</strong></td><td>Generates text or typed JSON from named inputs with a local Transformers checkpoint.</td></tr><tr><td><strong>Reasoning</strong></td><td>Like Model, for checkpoints with explicit thinking support; returns a typed final answer.</td></tr><tr><td><strong>Adapter</strong></td><td>Attaches trained LoRA weights to a compatible Model or Reasoning node.</td></tr><tr><td><strong>Tool</strong></td><td>Requests an action, waits for your approval, then returns a receipt.</td></tr></tbody></table><p>For a Model node with several outputs, ask for a JSON object keyed by the output names. Plain-text response mode uses a single text output.</p>"
+          "Models and training",
+          "<table><thead><tr><th>Node</th><th>What it does</th></tr></thead><tbody><tr><td><strong>Model</strong></td><td>Generates text or typed JSON from named inputs with a local Transformers or GGUF checkpoint. Transformers checkpoints can use a LoRA adapter, chosen in the binding.</td></tr><tr><td><strong>Reasoning</strong></td><td>Like Model, for checkpoints with explicit thinking support; returns a typed final answer.</td></tr><tr><td><strong>Train adapter</strong></td><td>Queues a LoRA adapter on a base checkpoint from a Training dataset after you approve it.</td></tr></tbody></table><p>For a Model node with several outputs, ask for a JSON object keyed by the output names. Plain-text response mode uses a single text output.</p>"
+        ],
+        [
+          "tools",
+          "Files and tools",
+          "<table><thead><tr><th>Node</th><th>What it does</th></tr></thead><tbody><tr><td><strong>Read files</strong></td><td>Takes a folder and returns one row per matching file with its <code>path</code>, <code>name</code> and <code>text</code>, after one approval.</td></tr><tr><td><strong>Write a file</strong></td><td>Saves a value as text, JSON, CSV or Markdown to a path in an existing folder after an approval that shows the path and a preview.</td></tr><tr><td><strong>Run command</strong></td><td>Runs one program from a command template such as <code>scripts/notify.sh {path}</code>. Each <code>{field}</code> fills only its own word and no shell runs. The approval card shows the program, every argument, the working folder and the time limit (1 to 600 seconds).</td></tr><tr><td><strong>Open</strong></td><td>Opens a file from the working folder, or an http(s) address, in its usual app, after approval.</td></tr></tbody></table><div class=\"article-callout\"><strong>Commands run as you</strong>Shells and interpreters (such as <code>sh -c</code> or <code>python -c</code>) are refused when an argument takes a value; put the steps in a script and pass it the value. A value that starts with <code>-</code> reaches the program as an option, so check the arguments on the approval card.</div><p>The older Request approval, Adapter and Pi Agent nodes are no longer offered. Graphs that contain Request approval or Adapter still run; a Pi Agent node shows a validation error until you replace it with a Model node.</p>"
         ],
         [
           "types",
           "Ports and types",
-          "<p>Ports carry text, numbers, booleans, arrays or objects. An integer output can feed a number input. Refine array and object schemas in the inspector, including item types and required fields. The key is used in connections and JSON; the label is what the canvas shows.</p>"
+          "<p>Ports carry text, numbers, booleans, arrays or objects. An integer output can feed a number input. Refine array and object schemas in the inspector, including item types and required fields. The key is used in connections and JSON; the label is what the canvas shows. Model, Reasoning and Build an object nodes let you add named data ports.</p>"
         ]
       ],
       "requires": "blueprints_and_tools"
@@ -573,7 +628,7 @@
         [
           "pages",
           "What each page controls",
-          "<table><thead><tr><th>Page</th><th>Controls</th></tr></thead><tbody><tr><td>General</td><td>Your name for greetings, keyboard shortcuts, resetting preferences.</td></tr><tr><td>Appearance</td><td>Light, dark or System theme, interface size and Reduce motion.</td></tr><tr><td>Chat</td><td>Send key, context meter style and automatic compaction.</td></tr><tr><td>Runtime</td><td>The default inference engine.</td></tr><tr><td>Storage &amp; privacy</td><td>Data directory, model cache, partial downloads, exporting and deleting chats.</td></tr><tr><td>Notifications</td><td>Alerts when training or downloads finish.</td></tr><tr><td>Diagnostics</td><td>Backend status, installed engines, hardware and logs.</td></tr><tr><td>Updates</td><td>Checking for and installing preview updates.</td></tr></tbody></table>"
+          "<table><thead><tr><th>Page</th><th>Controls</th></tr></thead><tbody><tr><td>General</td><td>Your name for greetings, keyboard shortcuts, resetting preferences.</td></tr><tr><td>Appearance</td><td>Light, dark or System theme, interface size, Reduce motion, the background grid and whether the window opens maximized.</td></tr><tr><td>Chat</td><td>Send key, context meter style and automatic compaction.</td></tr><tr><td>Runtime</td><td>The default inference engine.</td></tr><tr><td>Storage &amp; privacy</td><td>Data directory, model cache, partial downloads, exporting and deleting chats.</td></tr><tr><td>Notifications</td><td>Alerts when training or downloads finish.</td></tr><tr><td>Diagnostics</td><td>Backend status, installed engines, hardware and logs.</td></tr><tr><td>Updates</td><td>Checking for and installing preview updates.</td></tr><tr><td>Profile</td><td>A summary of your workspace on this computer, and a shortcut to edit your name.</td></tr></tbody></table>"
         ],
         [
           "storage",
@@ -702,7 +757,7 @@
         [
           "local-engine",
           "Match the local engine",
-          "<p>Magnite Space separates inference from training. Auto selects a compatible inference engine; individual overrides live in Playground model settings. Training uses the Python training runtime and supported transformer weights.</p><p>An installed package does not guarantee that every architecture or device will work. Read the capability message and resource estimate for the configuration you select.</p>"
+          "<p>Magnite Space separates inference from training. Auto selects a compatible inference engine; individual overrides live in the Model settings of a conversation. Training uses the Python training runtime and supported transformer weights.</p><p>An installed package does not guarantee that every architecture or device will work. Read the capability message and resource estimate for the configuration you select.</p>"
         ]
       ]
     },

@@ -661,6 +661,23 @@ int runBlueprintChecks(const QString &captures) {
     }
     check(canvas->window() == &panel && canvas->isVisible(), "leaving fullscreen restores the original canvas");
 
+    // With the window already fullscreen (the green button on macOS), a window-modal canvas is a sheet,
+    // and AppKit aborted the app in about half of the attempts as that sheet finished going fullscreen.
+    panel.showFullScreen();
+    pump(1500);
+    if (auto *full = visibleNamed<QPushButton>(panel, "Fullscreen canvas")) full->click();
+    pump(1500);
+    const bool nestedFullscreen = canvas->window() != &panel && canvas->window()->isFullScreen() &&
+                                  canvas->window()->windowModality() != Qt::WindowModal;
+    if (auto *exit = visibleNamed<QPushButton>(*canvas->window(), "Exit fullscreen")) exit->click();
+    pump(300);
+    panel.showNormal();
+    pump(1500);
+    panel.resize(1120, 720);
+    pump();
+    check(nestedFullscreen && canvas->window() == &panel && canvas->isVisible(),
+          "the canvas goes fullscreen and back while the window is already fullscreen");
+
     const auto graph = preview.example();
     const QJsonObject badEdge{{"from", "input"}, {"out", "text"}, {"to", "lookup"}, {"in", "index"}};
     check(preview.connectionError(graph, badEdge).contains("Text cannot connect to Integer"),
@@ -1267,6 +1284,38 @@ int runLiveBlueprintChecks(const QString &captures) {
                 std::fprintf(stderr, "[blueprints-live] files run %s: approved=%d %s\n", qPrintable(filesRun), approved,
                              QJsonDocument(session.run(filesRun)).toJson(QJsonDocument::Compact).left(3000).constData());
             check(ok, "files node reads a folder and writes a report after approvals");
+
+            // A folder Input with a long name must not widen the Run setup column past its viewport:
+            // the column has no horizontal scroll bar, so the whole card was cut off on the right.
+            auto pathNodes = published["nodes"].toArray();
+            auto pathNode = pathNodes.first().toObject();
+            pathNode["name"] = "Folder (try examples/documents)";
+            pathNode["input_type"] = "folder";
+            pathNodes.replace(0, pathNode);
+            auto longName = published;
+            longName["nodes"] = pathNodes;
+            longName["dirty"] = true;
+            session.saveBlueprint(longName);
+            pump();
+            panel.showLibrary();
+            pump();
+            for (auto *button : panel.findChildren<QPushButton *>()) {
+                if (button->isVisible() && button->text() == "Open"
+                    && visibleText(*button->parentWidget(), "Folder report check")) {
+                    button->click();
+                    break;
+                }
+            }
+            if (until([&] { return visibleButton(panel, "Test cases"); })) visibleButton(panel, "Test cases")->click();
+            pump();
+            auto *choose = panel.findChild<QPushButton *>("blueprintChoosePath");
+            QScrollArea *setup = nullptr;
+            for (QWidget *up = panel.findChild<QWidget *>("blueprintRunSetup"); up && !setup; up = up->parentWidget())
+                setup = qobject_cast<QScrollArea *>(up);
+            const bool fits = until([&] { return choose && choose->isVisible(); }) && setup
+                              && choose->mapTo(setup->viewport(), QPoint(choose->width(), 0)).x() <= setup->viewport()->width();
+            check(fits, "a long folder Input name keeps the Run setup card inside its column");
+            capture(panel, "live-run-setup-long-path");
         }
     }
 

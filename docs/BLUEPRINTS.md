@@ -17,38 +17,44 @@ revision and last run; search it by name or description. **Recent runs** updates
 while it is open. Enter starts a run from an input box and Shift+Enter adds a line
 (Settings can change the send key).
 
-1. Open **Add node** on the canvas. Choose a built-in card or open **Saved
-   nodes**, then configure the operation and ports. The
-   [node catalog](development/blueprints/NODE_CATALOG.md) lists the available
-   operations. Click an output dot and then a matching input dot, or use
-   **Connect** to select both ports. Expand a node in **Workflow nodes** to
-   see incoming and outgoing links. Selecting a link in the tree reveals the
-   node at its other end.
-2. For a Model or Reasoning node, choose a downloaded Transformers or GGUF checkpoint
-   in **Configure**. Use **Change binding** for the system prompt, response
-   format, and output token budget. A Reasoning node requires a checkpoint
-   with explicit thinking support. To reuse trained weights, configure an
-   **Adapter** node and connect it to the checkpoint node's **LoRA adapter**
-   input. Existing workflows can also use a direct adapter binding.
-3. Choose **Save revision** to publish the graph in the local library. Saved
-   revisions record the graph and selected binding IDs. To train an adapter, open
-   **Training jobs…** on a saved Model or Reasoning node and add JSON examples
-   with named `inputs` and `outputs`. When a job completes, select the new
-   weights on the Adapter node. For a direct binding, **Bind completed adapter** creates a new saved
-   revision.
-4. Open **Test & run**. An isolated node test accepts inputs keyed by port
-   name. A full run accepts a JSON object keyed by Input node ID. Both accept
-   plain text when there is only one string input. **Run history** reopens a
-   run and its trace, even if the graph has since changed.
+1. Open **Add node** on the canvas, or pick a card from the node library on the
+   left (search it, or press `/`). **Saved** holds reusable copies of configured
+   nodes; right-click a node and choose **Save to node library…** to add one.
+   The [node catalog](development/blueprints/NODE_CATALOG.md) lists the available
+   operations. Click an output dot and then a matching input dot, or right-click
+   a node and choose **Connect ports…**. Expand a node in **Workflow nodes** to see incoming
+   and outgoing links. Selecting a link in the tree reveals the node at its other
+   end.
+2. For a Model or Reasoning node, choose a downloaded Transformers or GGUF
+   checkpoint in **Configure node…**. Use **Change binding…** for the system prompt,
+   response format, output token budget and, for a Transformers checkpoint, a
+   LoRA adapter. A Reasoning node requires a checkpoint with explicit thinking
+   support. Older workflows can still contain an **Adapter** node wired to the
+   model's **LoRA adapter** input; it keeps working, but new workflows choose the
+   adapter in the binding.
+3. The check beside the tabs reads **Ready to run** or the number of issues;
+   select it to step through missing bindings, incompatible adapters, token
+   budgets and runtime requirements. Choose **Publish** to save the graph as a
+   new revision in the local library. Revisions record the graph and the
+   selected binding IDs, and earlier ones are kept. To train an adapter for a
+   published Model or Reasoning node, right-click it, choose **Train adapter…**
+   and add JSON examples with named `inputs` and `outputs`. When the job
+   completes, **Bind completed adapter** makes a new revision that uses it (or
+   select the weights on a legacy Adapter node).
+4. Choose **Run** to run the whole workflow; a draft with unpublished changes
+   asks to **Save and run** first. The **Test cases** tab holds the run setup:
+   choose the whole blueprint or one node, a sample or your own input, then
+   **Start run**. An isolated node test accepts inputs keyed by port name. A full
+   run accepts a JSON object keyed by Input node ID. Both accept plain text when
+   there is only one string input. **Run history** reopens a run and its trace,
+   even if the graph has since changed.
 5. Choose **Open in Conversation** in the editor, or select **Blueprint** in
    Conversation and pick a workflow. The picker shows each workflow's latest
-   saved revision. Use **Save revision** to make a new draft or an edit
-   available there. **Open full run** opens the recorded steps in Blueprints.
+   published revision, so **Publish** a new draft or an edit to make it available
+   there. **Open full run** opens the recorded steps in Blueprints.
 
 A Dataset node can supply inline JSON rows or use a dataset registered in
-Training. Set the row schema on the Dataset's output port. **Check readiness**
-reports missing bindings, incompatible adapters, token budgets, and runtime
-requirements.
+Training. Set the row schema on the Dataset's output port.
 
 The [support ticket routing example](development/blueprints/WORKFLOW_EXAMPLES.md)
 connects two local Model nodes through a typed JSON transform. It includes a
@@ -58,11 +64,11 @@ tests for trying linked LoRA adapters.
 ## Assemble a request-record workflow
 
 Choose **Create new** and add the steps in the table below. Select the Model node
-(**Summarize request**), choose a local Transformers checkpoint, set **Response
-format** to **Plain text**, then save the revision. Changing the response format
-also changes the format instruction in the system prompt and keeps the rest of it.
- Open **Test & run** and enter a request such as
-“Please send replacement labels for order 245.” The run returns a JSON object
+(**Summarize request**), choose a local Transformers or GGUF checkpoint in
+**Configure node…**, set **Response format** to **Plain text**, then choose
+**Publish**. Changing the response format also changes the format instruction in
+the system prompt and keeps the rest of it. Open **Test cases**, enter a request such as
+“Please send replacement labels for order 245.”, and choose **Start run**. The run returns a JSON object
 with a model-written `summary` and a fixed `status` of `Needs review`. Each
 step shows its inputs and outputs in the run trace. The saved revision can also
 run from Blueprint mode in Conversation. There, **+** fills a workflow's file or
@@ -92,7 +98,7 @@ others are listed as “no thinking”.
 The Pi Agent node was removed. Older graphs that contain one still open, and
 the node shows a validation error until you replace it with a Model node that
 uses **Plain text** responses and holds the instructions in its system prompt.
-Workflows run from **Test & run** or Blueprint mode in Conversation.
+Workflows run from **Run**, **Test cases** or Blueprint mode in Conversation.
 
 ## Examples
 
@@ -282,7 +288,7 @@ format. Exact acceptance evidence and platform coverage are in the
 | --- | --- | --- | --- |
 | Torch/PEFT with SmolLM2-135M-Instruct | Local text | Model with a trained LoRA verified on Linux CPU. Its template lacks explicit thinking. | Eligible when loaded and Pi is available |
 | Torch/PEFT with Qwen3-0.6B | Local text | Reasoning with a typed JSON result verified on Linux CPU | Real ad hoc Pi reply verified on Linux CPU |
-| llama.cpp with GGUF | Local chat and Playground | Model and Reasoning nodes run GGUF files through llama.cpp with greedy decoding, up to an 8,192-token context. No LoRA adapters; Reasoning needs a chat template with a thinking mode | Eligible when loaded and Pi is available |
+| llama.cpp with GGUF | Local chat | Model and Reasoning nodes run GGUF files through llama.cpp with greedy decoding, up to an 8,192-token context. No LoRA adapters; Reasoning needs a chat template with a thinking mode | Eligible when loaded and Pi is available |
 | Local vLLM | Local text | Use Torch/PEFT for Model and Reasoning nodes | Eligible when loaded and Pi is available |
 | Ollama | Local text | Use a Transformers or GGUF checkpoint for Model and Reasoning nodes | Use a supported loaded engine for Pi |
 | Package without optional ML dependencies | GGUF with llama.cpp | Model and Reasoning nodes run GGUF checkpoints. Use a package with ML support for Transformers checkpoints, adapters or training. | Pi can use a supported loaded GGUF model |

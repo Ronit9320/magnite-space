@@ -672,8 +672,9 @@ int runUiCheck(const QString &captures) {
             const QColor orange(Theme::accentLabel()), grey(Theme::controlBorder());
             for (int y=0;y<image.height();++y) for (int x=0;x<image.width();++x) {
                 const QColor c=image.pixelColor(x,y);
-                const auto near=[&c](const QColor &t) { return qAbs(c.red()-t.red())<24 && qAbs(c.green()-t.green())<24 && qAbs(c.blue()-t.blue())<24; };
-                accent|=near(orange); neutral|=near(grey);
+                // Not "near": windows.h defines that as an empty macro.
+                const auto closeTo=[&c](const QColor &t) { return qAbs(c.red()-t.red())<24 && qAbs(c.green()-t.green())<24 && qAbs(c.blue()-t.blue())<24; };
+                accent|=closeTo(orange); neutral|=closeTo(grey);
             }
         }
         QFocusEvent out(QEvent::FocusOut,Qt::MouseFocusReason); QApplication::sendEvent(icon,&out); pump(20);

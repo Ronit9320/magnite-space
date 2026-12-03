@@ -1,8 +1,8 @@
 # Preview limitations
 
 Reviewed 2026-11-20 for magnite-spacev0.2 (v0.2-preview).
-See [native package evidence](development/NATIVE_PACKAGES.md) for exact builds
-and [the release checklist](../RELEASE_CHECKLIST.md) for remaining acceptance work.
+See native package evidence (repository: `docs/development/NATIVE_PACKAGES.md`) for exact builds
+and the release checklist (repository: `RELEASE_CHECKLIST.md`) for remaining acceptance work.
 
 ## Distribution and platform coverage
 
@@ -52,9 +52,11 @@ and [the release checklist](../RELEASE_CHECKLIST.md) for remaining acceptance wo
   needs supported hardware and bitsandbytes; it is explicitly unsupported on macOS.
 - Ordinary chat adapter activation restarts the Torch engine. Blueprint Model
   nodes can select compatible PEFT adapters within a run. Clearing the chat
-  adapter unloads inference. [Blueprint capabilities](BLUEPRINTS.md#supported-runtimes-and-checkpoints)
+  adapter unloads inference. Blueprint capabilities
 - Cancellation is cooperative. Download progress and independent job
-  management need further work; model-pull history is not durable and has no cancel API.
+  management need further work. A download can be cancelled (partial files are removed)
+  or resumed from Library → Downloads, but the backend does not keep model-pull job history
+  across restarts.
   RAG ingest and reindex report progress (`GET /rag/activity`) and stop within one
   embedding batch; the Knowledge panel shows that progress with a Cancel button.
 - RAG indexing-time hints are estimates: until a real ingest or reindex has run, the

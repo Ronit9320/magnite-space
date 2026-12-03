@@ -1,35 +1,66 @@
 # Local workflows
 
-These instructions describe the current app. Use the [example inputs](../examples/README.md)
+These instructions describe the current app. Use the example inputs (repository: `examples/README.md`)
 for a small walkthrough; they are format demonstrations, not a useful training corpus.
-The sidebar opens Model hub, Library, Training and Docs; Chat and Knowledge
-(document retrieval) live in Conversation. That is what the v0.2-preview packages
+The sidebar opens Model hub, Library, Training, Docs and your conversations;
+Chat and Knowledge (document retrieval) live in Conversation, and Settings opens
+in its own window. That is what the v0.2-preview packages
 contain. Builds with Blueprints and Tool mode switched on (the `dev` branch) also
 show a Blueprints workspace and Tool mode and Blueprint runs in Conversation; see
-the [Blueprints guide](BLUEPRINTS.md).
+the Blueprints guide.
 
 ## Download, load, and chat
 
-1. Open Models, search a Hugging Face repository, select a result, and Download.
-2. Wait for completion, then refresh Local Models if necessary.
-3. Open Chat, select the downloaded model, choose Auto or a compatible engine,
-   and load it. GGUF uses llama.cpp; transformer weights use torch/vLLM.
+1. Open Model hub, search for a model, open it with View model, and choose a
+   weight variant. The local setup panel estimates the memory it needs on this
+   device. Select Download repository.
+2. Follow progress from the top-bar downloads indicator or Library → Downloads,
+   where interrupted downloads can be resumed. Finished models appear in
+   Library → Models.
+3. Open a conversation, select the downloaded model and Load model. Auto picks
+   the engine; choose another in the conversation's model settings. GGUF uses
+   llama.cpp; transformer weights use torch/vLLM.
 4. Send a short prompt. Enter sends; Shift+Enter inserts a newline.
 5. Stop generation before switching models. Unload to release the inference model.
 
 Auto respects the global engine override. If an incompatible override was saved,
 choose an explicit compatible engine or reset Settings to Auto.
 
+### Attach files to a message
+
+Select **+** at the left of the composer, or drop files onto it, to give the model
+a file to work with. Each file appears as a chip above the text box; select × to
+remove it. The file's text is sent ahead of your message, and the sent message
+shows the chips rather than the file's contents.
+
+- Supported: plain text, Markdown, code and other text formats, PDF (text layer)
+  and HTML. Images and Word, Excel or PowerPoint files are not supported yet:
+  save them as PDF or plain text first. Scanned PDFs without a text layer have no
+  readable text.
+- Limits: 2 MB for text files, 25 MB for PDFs, and up to 10 files per message.
+  A file that does not fit in the loaded model's context, together with the
+  other attached files and the Response tokens reserve, is refused with a
+  message giving its size. Files count toward the context meter while you write.
+- Saved chats keep each file's text, so reopening, editing or retrying a message
+  sends the same content even if the original file has moved or changed.
+
+Tool mode attaches files the same way; the task includes each file's path, so
+the model can also propose changes to it. In Blueprint mode, **+** fills the
+chosen workflow's file or folder Input instead (see Blueprints).
+
 ## Prepare data and train
 
 1. Download a compatible transformer base model; do not select a GGUF snapshot.
-2. In Training, import `examples/training.jsonl`, `examples/training.csv`, or
+2. In Training → Studio, start a New run and import `examples/training.jsonl`, `examples/training.csv`, or
    `examples/training.txt`. Select the imported dataset and base model.
 3. Start with LoRA and quantization None on a compatible setup. Choose a small
    rank/batch/context configuration appropriate to the model and hardware.
 4. Set the adapter name and training parameters, then start. Observe status,
-   loss, and steps. A job may queue behind another training job.
-5. On success, find the adapter in Adapters. Cancel requests cooperative stopping;
+   loss, learning rate, gradient norm, throughput and device memory. A job may
+   queue behind another training job.
+5. Review finished runs in Training → Observatory, compare one against a
+   baseline, or reuse its settings for the next run. The adapter appears in
+   Library → Adapters. Cancel requests cooperative stopping;
    an active native operation may need to return first.
 
 Supported JSONL records include `{"text":"..."}`, valid role/content message
@@ -48,7 +79,7 @@ QLoRA requires a working quantization backend and compatible hardware. The
 
 ## Use, export, and import adapters
 
-1. Activate a completed adapter from Adapters. This restarts inference using its
+1. Activate a completed adapter from Library → Adapters. This restarts inference using its
    base model and PEFT/torch weights; it is not zero-restart native multi-LoRA.
 2. Chat and confirm the active adapter is shown.
 3. Clear/deactivate the adapter when finished. This unloads inference; load a
@@ -67,19 +98,22 @@ resolved base snapshot path; that snapshot must remain accessible for activation
 
 ## Add documents and use RAG
 
-1. Open Knowledge & retrieval and Add Documents. Try `examples/observatory.md`.
-2. Wait for embedding/registration. First use may download `all-MiniLM-L6-v2`.
-3. Set chunk size and overlap in **words**, with overlap smaller than size, and
-   choose top-k. Some API schema descriptions still incorrectly say tokens.
-4. Search “When is the observatory library open?” in the query laboratory.
+1. In a conversation, open the Knowledge drawer and Add files. Try
+   `examples/observatory.md`.
+2. Wait for embedding. The drawer shows progress and a Cancel button. First use
+   may download the embedding model (MiniLM by default on smaller machines).
+3. Under Retrieval settings, set chunk size and overlap in **words**, with
+   overlap smaller than size, and choose top-k. Chunk size is clamped to the
+   embedding model's limit.
+4. Search “When is the observatory library open?” under Try a question.
    Inspect the retrieved passage: the example says Tuesday and Thursday, 18:00–21:00.
-5. Enable document retrieval in Chat and ask the same question with a loaded model.
+5. Turn on Use in this conversation and ask the same question with a loaded model.
 6. Compare the response with the retrieved passage. Retrieval success does not
    guarantee that a small/random model will answer faithfully.
 
 Text PDFs are supported; OCR for scanned PDFs is not implemented. The SQLite/NumPy
-store is local. Changing the embedding model while documents exist is blocked;
-there is no automatic reindex migration. Removing a document deletes its indexed
+store is local. Choosing another embedding model re-embeds the stored chunks
+(reindexing) without needing the original files. Removing a document deletes its indexed
 representation, not the source document on disk.
 
-For a short demonstration sequence, see the [demo runbook](release/DEMO.md).
+For a short demonstration sequence, see the demo runbook (repository: `docs/release/DEMO.md`).
