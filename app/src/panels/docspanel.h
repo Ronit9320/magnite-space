@@ -17,6 +17,7 @@ class QScrollArea;
 class QTimer;
 class QVBoxLayout;
 class DocsCard;
+class MotionValue;
 
 class DocsPanel : public BasePanel {
     Q_OBJECT
@@ -81,12 +82,15 @@ class DocsPanel : public BasePanel {
     QPushButton *action(const QString &text, const std::function<void()> &callback,
                         const char *objectName = "secondaryBtn");
     void savePosition();
+    void scrollToTop();
+    void updateBackToTop();
+    QWidget *collectionRow(const DocsArticle &article);
 
     DocsLibrary m_library;
     Route m_route;
     QList<Route> m_history;
     int m_historyIndex = 0;
-    QSet<QString> m_saved, m_collapsed;
+    QSet<QString> m_saved, m_expanded;
     QString m_lastArticle, m_activeSection, m_example = "jsonl", m_layoutClass;
     bool m_focus = false, m_compact = false, m_navOpen = false, m_wrap = true;
     bool m_restoring = false, m_ready = false, m_refreshPending = false;
@@ -99,6 +103,8 @@ class DocsPanel : public BasePanel {
     QScrollArea *m_topicScroll = nullptr, *m_scroll = nullptr;
     QLineEdit *m_search = nullptr;
     QLabel *m_status = nullptr, *m_toolbarSubtitle = nullptr;
+    QPushButton *m_backToTop = nullptr;
+    MotionValue *m_topMotion = nullptr;
     QPushButton *m_menu = nullptr, *m_back = nullptr, *m_forward = nullptr, *m_savedButton = nullptr;
     QTimer *m_saveTimer = nullptr, *m_resizeTimer = nullptr;
     QMap<QString, QPointer<QWidget>> m_sections;

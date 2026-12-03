@@ -60,6 +60,15 @@ int runDocsChecks(const QString &captures) {
         docs.resize(1240, 900);
         docs.show();
         pump(220);
+        {
+            // A fresh panel lists subjects only: every one starts collapsed.
+            int articleLinks = 0, subjects = 0;
+            for (auto *b : docs.findChildren<QPushButton *>("docsArticleNav"))
+                articleLinks += b->isVisible();
+            for (auto *b : docs.findChildren<QPushButton *>("docsSubject"))
+                subjects += b->isVisible();
+            check(subjects == 7 && articleLinks == 0, "every topic subject starts collapsed");
+        }
         // Builds without Blueprints and Tool mode omit their three articles.
         const int expectedArticles = Features::blueprintsAndTools ? 26 : 23;
         check(docs.library().error().isEmpty() && docs.library().articles().size() == expectedArticles &&
@@ -140,6 +149,33 @@ int runDocsChecks(const QString &captures) {
             pump(120);
         }
         {
+            docs.openArticle("data-quality");
+            pump();
+            QPushButton *link = nullptr;
+            for (auto *b : docs.findChildren<QPushButton *>("docsArticleNav"))
+                if (b->isVisible() && b->property("articleId") == "data-quality")
+                    link = b;
+            QWidget *subject = nullptr;
+            for (auto *b : docs.findChildren<QPushButton *>("docsSubject"))
+                if (b->isVisible() && b->text() == "Understanding data")
+                    subject = b;
+            check(link && link->isChecked() && subject && link->mapTo(&docs, QPoint()).x() >= subject->mapTo(&docs, QPoint()).x() + 14,
+                  "opening an article expands its subject and indents its topics beneath it");
+            bool caretless = true;
+            for (auto *view : docs.findChildren<DocsTextView *>())
+                caretless &= view->cursorWidth() == 0;
+            check(caretless, "article text is selectable without an editing caret");
+            auto *reading = docs.findChild<QScrollArea *>("docsScroll");
+            auto *top = button(&docs, "docsBackToTop");
+            check(top && !top->isVisible(), "back-to-top waits until the reader scrolls");
+            reading->verticalScrollBar()->setValue(reading->verticalScrollBar()->maximum());
+            pump(120);
+            check(top && top->isVisible() && reading->viewport()->rect().contains(reading->viewport()->mapFrom(&docs, top->mapTo(&docs, top->rect().center()))),
+                  "the end of a long article offers a floating back-to-top arrow");
+            if (top)
+                top->click();
+            pump(500);
+            check(reading->verticalScrollBar()->value() == 0 && top && !top->isVisible(), "back-to-top returns to the start");
             docs.openArticle("welcome");
             pump();
             QPushButton *next = nullptr, *previous = nullptr;
@@ -267,6 +303,21 @@ int runDocsChecks(const QString &captures) {
         pump();
         check(docs.findChild<QScrollArea *>("docsScroll")->widget()->findChildren<DocsCard *>().size() == 3,
               "subject filter narrows the library to its three data references");
+        {
+            QPushButton *mark = nullptr;
+            for (auto *b : docs.findChildren<QPushButton *>("docsBookmark"))
+                if (b->property("articleId") == "data-distribution")
+                    mark = b;
+            if (mark)
+                mark->click();
+            check(mark && mark->isChecked() &&
+                      settings.value("docs/savedArticles").toStringList().contains("data-distribution"),
+                  "the bookmark beside a listed article saves it");
+            if (mark)
+                mark->click();
+            check(mark && !settings.value("docs/savedArticles").toStringList().contains("data-distribution"),
+                  "selecting the bookmark again removes it");
+        }
         docs.openArticle("data-quality");
         pump();
         button(&docs, "docsHistoryBack")->click();
@@ -354,6 +405,14 @@ int runDocsChecks(const QString &captures) {
                 docs.showOverview();
                 pump(220);
                 docs.grab().save(captures + "/docs-home-" + suffix + ".png");
+                docs.showLibrary();
+                pump(220);
+                docs.grab().save(captures + "/docs-library-" + suffix + ".png");
+                docs.resize(640, 760);
+                pump(180);
+                docs.grab().save(captures + "/docs-library-compact-" + suffix + ".png");
+                docs.resize(1240, 900);
+                pump(180);
                 for (const auto &id :
                      QStringList{"model-learning", "data-distribution", "dataset-format", "generalization", "first-model",
                                  Features::blueprintsAndTools ? "blueprints" : "conversations"}) {

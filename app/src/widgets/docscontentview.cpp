@@ -39,6 +39,8 @@ DocsTextView::DocsTextView(QWidget *parent, bool expand) : QTextBrowser(parent),
     setMinimumWidth(0);
     setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard | Qt::LinksAccessibleByMouse |
                             Qt::LinksAccessibleByKeyboard);
+    // Reading text is selectable but never shows an editing caret.
+    setCursorWidth(0);
     document()->setDocumentMargin(0);
     auto option = document()->defaultTextOption();
     option.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
