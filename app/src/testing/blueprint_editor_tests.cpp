@@ -799,11 +799,14 @@ void checkOverlays(BlueprintPreview &preview) {
 
     // No border: the body's edge pixels are the panel fill, like the pixels just inside them.
     if (dock) {
+        // grab() is in device pixels, so sample at the scaled margin (QT_SCALE_FACTOR=2 doubles it).
         const QImage image = dock->grab().toImage();
-        const int m = FloatingPanel::shadowMargin();
+        const qreal ratio = image.devicePixelRatio();
+        const int m = qRound(FloatingPanel::shadowMargin() * ratio);
+        const int inside = qRound(3 * ratio);
         const QColor fill(Theme::blueprintPanelFill());
         const int cx = image.width() / 2, cy = image.height() / 2;
-        const QPoint topEdge(cx, m), topInside(cx, m + 3), leftEdge(m, cy), leftInside(m + 3, cy);
+        const QPoint topEdge(cx, m), topInside(cx, m + inside), leftEdge(m, cy), leftInside(m + inside, cy);
         const QPoint topOut(cx, m - 1), leftOut(m - 1, cy);
         const QColor border(Theme::surfaceBorder());
         check(image.pixelColor(topEdge) == fill && image.pixelColor(topInside) == fill
