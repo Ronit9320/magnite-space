@@ -468,7 +468,7 @@
         [
           "start",
           "Start from an example",
-          "<p>Open <strong>Blueprints</strong> in the sidebar. <strong>Create new</strong> starts an empty canvas.</p><p>The first time the app connects, Blueprints also receives nine example blueprints, with sample files in <code>tool-workspace/examples/</code>. Model steps use the smallest local checkpoint you have, or ask you to choose one. Each example is saved once; one you delete does not come back.</p><table><thead><tr><th>Example</th><th>What it does</th></tr></thead><tbody><tr><td><strong>A · Summarize one file</strong></td><td>Try folder <code>examples/documents</code> and file <code>report.md</code>. Saves <code>summary.md</code>.</td></tr><tr><td><strong>B · Literature table</strong> (with <strong>Read one paper</strong>)</td><td>Try <code>examples/papers</code>. Writes <code>literature.csv</code>, newest first, and a <code>synthesis.md</code>.</td></tr><tr><td><strong>C · Support inbox</strong></td><td>Triage one email, Answer one email (from your Knowledge documents), Apply rules, Process one email, Morning inbox (try <code>examples/inbox</code> and <code>[]</code>) and Learn from corrections, which saves corrected rows and trains an adapter. Triage one email has three labeled cases for Evaluate.</td></tr></tbody></table>"
+          "<p>Open <strong>Blueprints</strong> in the sidebar. <strong>Create new</strong> starts an empty canvas.</p><p>The first time the app connects, Blueprints also receives nine example blueprints, with sample files in <code>tool-workspace/examples/</code>. Model steps use the smallest local checkpoint you have, or ask you to choose one. Each example is saved once; one you delete does not come back.</p><table><thead><tr><th>Example</th><th>What it does</th></tr></thead><tbody><tr><td><strong>A · Summarize one file</strong></td><td>Try folder <code>examples/documents</code> and file <code>report.md</code>. Saves <code>summary.md</code>.</td></tr><tr><td><strong>B · Literature table</strong> (with <strong>Read one paper</strong>)</td><td>Try <code>examples/papers</code>. Writes <code>literature.csv</code>, newest first, and a <code>synthesis.md</code>.</td></tr><tr><td><strong>C · Support inbox</strong></td><td>Triage one email, Answer one email (from your Knowledge documents), Apply rules, Process one email, Morning inbox (try <code>examples/inbox</code> and <code>[]</code>) and Learn from corrections, which saves corrected rows and trains an adapter. Triage one email has three labeled cases for Evaluate.</td></tr></tbody></table><p><a href=\"magnite-docs://article/blueprint-examples\">Blueprint examples, step by step</a> walks through each one.</p>"
         ],
         [
           "create",
@@ -478,7 +478,7 @@
         [
           "save",
           "Check, publish and run",
-          "<p>The check beside the tabs reads <strong>Ready to run</strong> or the number of issues. Select it to step through missing bindings, incompatible adapters, token budgets and runtime needs. <strong>Publish</strong> saves the current graph as a new revision; earlier revisions are kept, and a revision records the graph and its selected bindings.</p><p>Choose <strong>Run</strong> to run the whole workflow. A draft with unpublished changes asks to <strong>Save and run</strong>. The <strong>Test cases</strong> tab holds the run setup: pick the whole blueprint or a single node, a sample or your own input, then <strong>Start run</strong>. Inputs are a JSON object keyed by Input node (or by port name for a node test), or plain text when there is a single text input. An Input can also be a file or folder; <strong>Choose…</strong> fills in the path.</p><p>The run trace shows each step's inputs, outputs and timing. <strong>Run history</strong> reopens earlier runs, even after the graph changes.</p>"
+          "<p>The check beside the tabs reads <strong>Ready to run</strong> or the number of issues. Select it to step through missing bindings, incompatible adapters, token budgets and runtime needs. <strong>Publish</strong> saves the current graph as a new revision; earlier revisions are kept, and a revision records the graph and its selected bindings.</p><p>Choose <strong>Run</strong> to run the whole workflow. A draft with unpublished changes asks to <strong>Save and run</strong>. The <strong>Test cases</strong> tab holds the run setup: pick the whole blueprint or a single node, a sample or your own input, then <strong>Start run</strong>. Inputs are a JSON object keyed by Input node (or by port name for a node test), or plain text when there is a single text input. An Input can also be a file or folder; <strong>Choose…</strong> fills in the path.</p><p>The run trace shows each step's inputs, outputs and timing. <strong>Run history</strong> reopens earlier runs, even after the graph changes.</p><p><a href=\"magnite-docs://article/blueprint-runs\">Run, debug and automate Blueprints</a> covers inputs, the trace, failures and limits in more detail.</p>"
         ],
         [
           "conversation",
@@ -498,7 +498,7 @@
         [
           "batch",
           "Files, folders and reusable blueprints",
-          "<p><strong>Read files</strong> and <strong>Write a file</strong> work on real files, so they run only in local mode and each asks for approval. One approval covers a folder read, and the card shows the pattern, the number of files and the first names. A write shows the exact path, size and a preview, and replaces an existing file only when <strong>Overwrite</strong> is Yes. PDF and HTML files become text; binary files come back with empty text and <code>skipped: \"binary\"</code>.</p><p><strong>Run a blueprint</strong> runs a published revision as one step, pinned to the revision you picked. <strong>For each item</strong> runs one once per list item and returns <code>results</code> and <code>errors</code>; its child cannot contain Files or Tool steps. Workflows nest at most three levels deep and a blueprint cannot call itself. The <strong>Connections</strong> view beside <strong>Recent runs</strong> draws every blueprint as a card with a line to each blueprint it runs, so you can re-pin a step to the latest revision or replace the child.</p><div class=\"article-callout\"><strong>Limits</strong>Read files returns at most 1,000 files (default 200) and 8 MiB of text; Write a file at most 16 MiB; For each at most 1,000 items. Runs with Tool, Files or Workflow steps start only from the desktop app.</div>"
+          "<p><strong>Read files</strong> and <strong>Write a file</strong> work on real files, so they run only in local mode and each asks for approval. One approval covers a folder read, and the card shows the pattern, the number of files and the first names. A write shows the exact path, size and a preview, and replaces an existing file only when <strong>Overwrite</strong> is Yes. PDF and HTML files become text; binary files come back with empty text and <code>skipped: \"binary\"</code>.</p><p><strong>Run a blueprint</strong> runs a published revision as one step, pinned to the revision you picked. <strong>For each item</strong> runs one once per list item and returns <code>results</code> and <code>errors</code>; its child cannot contain Files or Tool steps. Workflows nest at most three levels deep and a blueprint cannot call itself. The <strong>Connections</strong> view beside <strong>Recent runs</strong> draws every blueprint as a card with a line to each blueprint it runs, so you can re-pin a step to the latest revision or replace the child.</p><div class=\"article-callout\"><strong>Limits</strong>Read files returns at most 1,000 files (default 200) and 8 MiB of text; Write a file at most 16 MiB; For each at most 1,000 items. Runs with Tool, Files or Workflow steps start only from the desktop app.</div><p>Every action that leaves the app asks first; <a href=\"magnite-docs://article/blueprint-safety\">Approvals, permissions and run records</a> lists what each card shows and what a run keeps.</p>"
         ],
         [
           "automation",
@@ -538,7 +538,7 @@
         [
           "models",
           "Models and training",
-          "<table><thead><tr><th>Node</th><th>What it does</th></tr></thead><tbody><tr><td><strong>Model</strong></td><td>Generates text or typed JSON from named inputs with a local Transformers or GGUF checkpoint. Transformers checkpoints can use a LoRA adapter, chosen in the binding.</td></tr><tr><td><strong>Reasoning</strong></td><td>Like Model, for checkpoints with explicit thinking support; returns a typed final answer.</td></tr><tr><td><strong>Train adapter</strong></td><td>Queues a LoRA adapter on a base checkpoint from a Training dataset after you approve it.</td></tr></tbody></table><p>For a Model node with several outputs, ask for a JSON object keyed by the output names. Plain-text response mode uses a single text output.</p>"
+          "<table><thead><tr><th>Node</th><th>What it does</th></tr></thead><tbody><tr><td><strong>Model</strong></td><td>Generates text or typed JSON from named inputs with a local Transformers or GGUF checkpoint. Transformers checkpoints can use a LoRA adapter, chosen in the binding.</td></tr><tr><td><strong>Reasoning</strong></td><td>Like Model, for checkpoints with explicit thinking support; returns a typed final answer.</td></tr><tr><td><strong>Train adapter</strong></td><td>Queues a LoRA adapter on a base checkpoint from a Training dataset after you approve it.</td></tr></tbody></table><p>For a Model node with several outputs, ask for a JSON object keyed by the output names. Plain-text response mode uses a single text output.</p><p>See <a href=\"magnite-docs://article/blueprint-models\">Models in Blueprints</a> for supported checkpoints, constrained JSON and the small-model-first pattern.</p>"
         ],
         [
           "tools",
@@ -552,6 +552,190 @@
         ]
       ],
       "requires": "blueprints_and_tools"
+    },
+    {
+      "id": "blueprint-examples",
+      "title": "Blueprint examples, step by step",
+      "short": "Blueprint examples",
+      "group": "Using Magnite Space",
+      "type": "GUIDE",
+      "icon": "play",
+      "description": "Walk through the bundled example workflows, then build a small one of your own from five steps.",
+      "sources": [
+        "blueprints",
+        "workflow"
+      ],
+      "requires": "blueprints_and_tools",
+      "sections": [
+        [
+          "tour",
+          "The nine bundled examples",
+          "<p>The first time the app connects, the Blueprints library receives nine examples, and their sample files are copied to <code>tool-workspace/examples/</code> inside the data folder. Model steps use the smallest local checkpoint you have downloaded, or ask you to choose one. Each example is added once; if you delete one it does not come back, so duplicate an example before changing it heavily.</p><table><thead><tr><th>Example</th><th>What it shows</th></tr></thead><tbody><tr><td><strong>A · Summarize one file</strong></td><td>Inputs → Read files → Pick item → text template → Model → Write a file: the smallest useful workflow with approvals.</td></tr><tr><td><strong>B · Literature table</strong> and <strong>Read one paper</strong></td><td>A reusable child blueprint run once per file with For each, a small model with a Reasoning fallback, and a CSV table plus a written synthesis.</td></tr><tr><td><strong>C · Support inbox</strong> (six blueprints)</td><td>Typed JSON answers, Knowledge, rules with Calculate and Branch, a command, labeled test cases and learning from corrections.</td></tr></tbody></table>"
+        ],
+        [
+          "summarize",
+          "Example A: summarize one file",
+          "<ol><li>Open <strong>Example A · Summarize one file</strong> and the <strong>Test cases</strong> tab.</li><li>Fill the folder Input with <code>examples/documents</code> and the file Input with <code>report.md</code>. <strong>Choose…</strong> fills in a path for you.</li><li>Choose <strong>Start run</strong>. The Read files step asks to read the folder: the card shows the pattern, how many files match and their first names. Approve it.</li><li>Pick item takes the file, a text template turns it into a prompt and the Model step writes the summary. The Write a file step then asks to save <code>summary.md</code>, showing the exact path, size and a preview.</li><li>Open the run trace to see what each step received and returned.</li></ol><p>Point the Inputs at your own folder to reuse it. Writing replaces an existing file only when the step's <strong>Overwrite</strong> setting is Yes.</p>"
+        ],
+        [
+          "literature",
+          "Example B: a table from many files",
+          "<p>Run <strong>Example B · Literature table</strong> with <code>examples/papers</code>. Read files returns one row per paper. <strong>For each item</strong> runs the child blueprint <strong>Read one paper</strong> on every row. The child splits the paper into chunks, takes the first, and asks a small Model for typed fields (title, year, method, data, results and limits); if that fails, a Reasoning step tries more carefully and Merge keeps whichever answer exists. Back in the parent, Sort rows puts the papers newest first and Write a file saves them as <code>literature.csv</code>. Join lists the findings for a Reasoning step that writes <code>synthesis.md</code>, and papers that could not be read are listed separately.</p><p>While For each runs the canvas shows progress such as <code>12 / 200</code> on the node. Open <strong>Read one paper</strong> on its own to improve the extraction; publish it, then re-pin the parent step to the new revision from Connections.</p>"
+        ],
+        [
+          "inbox",
+          "Example C: a support inbox",
+          "<table><thead><tr><th>Blueprint</th><th>What it does</th></tr></thead><tbody><tr><td>Triage one email</td><td>A small Model returns typed JSON: queue, priority, customer, order ID, refund amount and a summary, with a Reasoning fallback and a Validate step. It comes with three labeled cases for <strong>Evaluate…</strong>.</td></tr><tr><td>Answer one email</td><td>Searches your Knowledge documents, drafts a reply and checks whether it cites a passage; with no documents it says a person will follow up.</td></tr><tr><td>Apply rules</td><td>Decides whether a person must review: a refund over 100 or priority 4 and up.</td></tr><tr><td>Process one email</td><td>Runs the three above for one email.</td></tr><tr><td>Morning inbox</td><td>Try <code>examples/inbox</code> and <code>[]</code>. Processes every email, writes a triage table and a report, then asks to run <code>examples/scripts/notify.sh</code>.</td></tr><tr><td>Learn from corrections</td><td>Saves corrected rows to a Training dataset and queues an adapter.</td></tr></tbody></table>"
+        ],
+        [
+          "first-own",
+          "Build your first one: a request record",
+          "<p>Choose <strong>Create new</strong> and add five steps:</p><table><thead><tr><th>Step</th><th>Node</th><th>Produces</th></tr></thead><tbody><tr><td>Incoming request</td><td>Input (text)</td><td>The text you type at run time</td></tr><tr><td>Summarize request</td><td>Model, response format Plain text</td><td>A one-line summary</td></tr><tr><td>Review status</td><td>Transform · Provide a constant: <code>\"Needs review\"</code></td><td>Fixed text</td></tr><tr><td>Build record</td><td>Transform · Build an object with ports <code>summary</code> and <code>status</code></td><td>One JSON object</td></tr><tr><td>Record</td><td>Output</td><td>The workflow result</td></tr></tbody></table><p>Wire them in order, choose a checkpoint in the Model step's <strong>Configure node…</strong>, and <strong>Publish</strong>. In Test cases enter “Please send replacement labels for order 245.” and start the run: the result is an object with a model-written <code>summary</code> and the status <code>Needs review</code>.</p>"
+        ],
+        [
+          "adapt",
+          "Make an example your own",
+          "<ul><li>Change one thing at a time and run the same test case after each change.</li><li>Give a Model step a short, specific system prompt and typed output ports; JSON with named fields is easier to check than free text.</li><li>Add labeled cases and use Evaluate before and after a prompt change, so you see the pass rate move rather than judging from one run.</li><li>Once it works, run it from a conversation in Blueprint mode or set it to <a href=\"magnite-docs://article/blueprint-runs?section=automatic\">run automatically</a>.</li></ul>"
+        ]
+      ]
+    },
+    {
+      "id": "blueprint-runs",
+      "title": "Run, debug and automate Blueprints",
+      "short": "Runs & automation",
+      "group": "Using Magnite Space",
+      "type": "GUIDE",
+      "icon": "refresh-cw",
+      "description": "Start runs with the right inputs, read the trace, handle failures, schedule runs and measure a workflow with labeled cases.",
+      "sources": [
+        "blueprints",
+        "workflow"
+      ],
+      "requires": "blueprints_and_tools",
+      "sections": [
+        [
+          "inputs",
+          "Give a run its inputs",
+          "<p>In <strong>Test cases</strong>, choose the whole blueprint or one node, then a saved sample or your own input.</p><ul><li>A full run takes a JSON object keyed by Input node, for example <code>{\"request\": \"Where is my order?\"}</code>.</li><li>A single-node test takes an object keyed by that node's input port names.</li><li>When there is only one text input, plain text works for both.</li><li>File and folder Inputs get a <strong>Choose…</strong> button that fills in the path.</li></ul><p>A draft with unpublished changes asks to <strong>Save and run</strong>, because runs always use a published revision.</p>"
+        ],
+        [
+          "trace",
+          "Read the run trace",
+          "<p>The trace lists every step with its inputs, outputs and timing, in the order they ran. Use it to find the first step whose output is wrong; everything after it only inherits the problem.</p><table><thead><tr><th>Trace label</th><th>Meaning</th></tr></thead><tbody><tr><td>Skipped · not on the path taken</td><td>A Branch sent the value down the other path; the step did not run.</td></tr><tr><td>Passed after 2 retries</td><td>A Model step's first answers were rejected and it was asked again with the reason.</td></tr><tr><td>Took the failure path</td><td>The step failed and its Failed pin ran the steps wired to it.</td></tr></tbody></table><p><strong>Run history</strong> reopens any earlier run with its trace, even after the graph has changed. For each lists its first 200 items in the trace, then a count of the rest.</p>"
+        ],
+        [
+          "failures",
+          "When a step fails",
+          "<ul><li><strong>Missing binding or checkpoint</strong>: the check beside the tabs lists it before the run starts; select it to jump to the step.</li><li><strong>Model answer rejected</strong>: give the step one or two retries, simplify its output ports, or use a larger checkpoint.</li><li><strong>Validate data or Calculate fails</strong>: the message names the rule or input; check the trace for the value it received.</li><li><strong>Approval denied or expired</strong>: the action does not happen; start the run again when you are ready to approve it.</li><li><strong>Command exits with an error</strong>: the step stops unless <em>If it exits with an error</em> is set to continue with the exit code. A timeout always stops it.</li></ul><p>Set <strong>If this step fails</strong> to take the failure path when you can handle the problem inside the workflow, for example by sending the input to a larger model.</p>"
+        ],
+        [
+          "automatic",
+          "Run automatically",
+          "<p><strong>Run automatically…</strong> in Test cases starts the latest published revision:</p><ul><li><strong>On a schedule</strong>: every day at a set time, or every few minutes.</li><li><strong>When files arrive</strong> in a folder and stay unchanged for a few seconds. The folder goes to one Input and the new file names to another.</li></ul><p>Triggers run only while Magnite is open. A daily time missed while the app was closed runs once at start-up. Standing approvals let these runs read the watched folder and write files in one chosen folder without asking; commands, opening files and training still wait for a person, for up to 12 hours. The Connections view marks blueprints that run automatically.</p>"
+        ],
+        [
+          "evaluate",
+          "Measure it with labeled cases",
+          "<p><strong>Evaluate…</strong> runs the published revision once per labeled case. A case has <code>inputs</code> and the <code>expected</code> value of each Output. The report gives the pass rate overall and per field, the failing cases, and how the previous revision did. Text is compared without case or surrounding spaces.</p><p>Write cases for the common situations and for the awkward ones you have seen fail. Blueprints with Files or Tool steps cannot be evaluated, because they would ask for approval once per case; test the core logic in a child blueprint and evaluate that.</p>"
+        ],
+        [
+          "connections",
+          "Connections between blueprints",
+          "<p><strong>Connections</strong>, beside Recent runs, draws every blueprint as a card, callers on the left, with a line for each Run a blueprint or For each step labeled with the revision it pins. A dashed amber line pins an older revision than the latest; a dashed red line runs a blueprint that was deleted.</p><p>Select a line to <strong>Use the latest revision</strong> or <strong>Replace</strong> the child with another blueprint. Either saves a new revision of the caller. If the caller would be left with unconnected pins, nothing changes and the message says what to connect.</p>"
+        ],
+        [
+          "limits",
+          "Limits",
+          "<table><thead><tr><th>What</th><th>Limit</th></tr></thead><tbody><tr><td>Runs waiting or running</td><td>8, executed one at a time</td></tr><tr><td>Nesting of blueprints</td><td>3 levels; a blueprint cannot call itself</td></tr><tr><td>For each</td><td>1,000 items (default 200); no Files or Tool steps in the child</td></tr><tr><td>Read files</td><td>1,000 files (default 200) and 8 MiB of text</td></tr><tr><td>Write a file</td><td>16 MiB</td></tr><tr><td>Split text</td><td>10,000 pieces</td></tr><tr><td>Dataset snapshots / step trace</td><td>16 MiB / 32 MiB per run</td></tr><tr><td>Command time limit</td><td>1–600 seconds, default 60</td></tr></tbody></table><p>Runs with Tool, Files or Workflow steps start only from the desktop app.</p>"
+        ]
+      ]
+    },
+    {
+      "id": "blueprint-safety",
+      "title": "Approvals, permissions and run records",
+      "short": "Approvals & safety",
+      "group": "Using Magnite Space",
+      "type": "CONCEPT",
+      "icon": "info",
+      "description": "Which steps ask before acting, what each approval card shows, and what a run keeps on this computer.",
+      "sources": [
+        "blueprints",
+        "privacy"
+      ],
+      "requires": "blueprints_and_tools",
+      "sections": [
+        [
+          "who-asks",
+          "What asks first",
+          "<table><thead><tr><th>Step</th><th>Approval</th></tr></thead><tbody><tr><td>Read files</td><td>One approval per folder read</td></tr><tr><td>Write a file</td><td>Every write</td></tr><tr><td>Run command, Open</td><td>Every action</td></tr><tr><td>Train adapter</td><td>Every job</td></tr><tr><td>Save to dataset</td><td>None: it changes only the app's own data, and runs only in local runs</td></tr><tr><td>Model, Knowledge, Transform, Flow</td><td>None: they compute inside the app</td></tr></tbody></table><p>Nothing runs on a model's say-so. A model step can only produce values; the steps you wired decide what is done with them, and every action outside the app waits for you.</p>"
+        ],
+        [
+          "cards",
+          "Read the approval card",
+          "<ul><li><strong>Read files</strong>: the folder, the pattern, the number of matching files and the first names.</li><li><strong>Write a file</strong>: the exact path, the size, a preview and whether it replaces a file.</li><li><strong>Run command</strong>: the program, every argument, the working folder and the time limit.</li><li><strong>Open</strong>: the file or http(s) address to open.</li><li><strong>Train adapter</strong>: the dataset and its rows, the base checkpoint and the settings.</li></ul><p>Approvals that a child blueprint asks for appear on the parent step, in Test cases and on the canvas.</p>"
+        ],
+        [
+          "commands",
+          "How commands stay contained",
+          "<p>A command template such as <code>scripts/notify.sh {path}</code> is split into words when you save it, and each <code>{field}</code> fills only its own word. No shell runs, so a value containing spaces, <code>;</code>, <code>|</code> or <code>$(...)</code> is passed as plain text and can never add a command. The first word is the program and cannot take a value.</p><p>Programs that run their arguments as code are refused when an argument takes a value: shells such as <code>sh -c</code> or <code>cmd /c</code>, interpreters such as <code>python -c</code>, and <code>env</code>, <code>xargs</code>, <code>ssh</code>, <code>git</code>, <code>find</code>, <code>awk</code> and <code>sed</code>. Put the steps in a script and pass it the value. A value that starts with <code>-</code> still reaches the program as an option, so read the arguments on the card. On Windows, write paths with forward slashes.</p><div class=\"article-callout\"><strong>Commands run as you</strong>An approved command has your account's permissions. It can change files or start other programs; deny anything you did not intend.</div>"
+        ],
+        [
+          "standing",
+          "Standing approvals for automatic runs",
+          "<p>A blueprint set to run automatically can hold two standing approvals: reading the watched folder, and writing files in one folder you choose. Nothing else is pre-approved. Commands, opening files and training always wait for a person, for up to 12 hours.</p>"
+        ],
+        [
+          "records",
+          "What a run keeps",
+          "<p>Run history is stored on this computer in the data folder. It keeps each step's typed inputs and outputs, dataset snapshots, and local model and adapter paths. Deleting a blueprint does not delete its recorded runs.</p><p>The approval audit keeps each decision and its outcome. The content of a file a step asks to write is shown while the approval is pending and kept in memory until the app closes; the audit stores neither that content nor its path. Command output may contain serial numbers, user names or file contents, so treat run history as private when you back up or share your profile, and check screenshots before sharing them.</p>"
+        ]
+      ]
+    },
+    {
+      "id": "blueprint-models",
+      "title": "Models in Blueprints: checkpoints, engines and adapters",
+      "short": "Models in Blueprints",
+      "group": "Using Magnite Space",
+      "type": "REFERENCE",
+      "icon": "cpu",
+      "description": "Which checkpoints Model and Reasoning steps accept, how they generate, and how to make small models reliable.",
+      "sources": [
+        "blueprints",
+        "limits"
+      ],
+      "requires": "blueprints_and_tools",
+      "sections": [
+        [
+          "checkpoints",
+          "Which checkpoints work",
+          "<p>Model and Reasoning steps load the checkpoint chosen in their binding and release it when the run ends.</p><ul><li><strong>Transformers</strong>: a complete, unquantized Safetensors checkpoint of a decoder-only model, with its tokenizer files. These can use a LoRA adapter.</li><li><strong>GGUF</strong>: a single file run through llama.cpp with greedy decoding and up to an 8,192-token context. No LoRA adapters. A GGUF without a chat template runs with a plain prompt.</li></ul><p>When a registered model has both, the Transformers weights are used. A package without the optional ML components runs GGUF checkpoints only.</p>"
+        ],
+        [
+          "reasoning",
+          "Model or Reasoning",
+          "<p>A <strong>Reasoning</strong> step is for checkpoints whose chat template supports explicit thinking; others are listed as “no thinking” and cannot be chosen. It thinks first and then returns a typed final answer. Use it where a task needs several steps of work, and a plain Model step where a direct answer is enough: thinking costs time and tokens.</p>"
+        ],
+        [
+          "json",
+          "Typed answers and constrained JSON",
+          "<p>For a step with several outputs, ask for a JSON object keyed by the output names. With <strong>constrained JSON</strong> the answer is kept to the ports' shape while it is generated: types, required fields and no unknown fields. Value rules such as a minimum are checked afterwards and can trigger a retry. Reasoning answers are constrained after the thinking on Torch and checked afterwards on GGUF.</p><p>Keep output schemas small. Several simple fields (a category from a short list, a number, a short text) are far more reliable with small models than one large nested object.</p>"
+        ],
+        [
+          "small-first",
+          "The small-model-first pattern",
+          "<div class=\"concept-flow\"><span>Small Model, 1 retry</span><i>→</i><span>Failed pin</span><i>→</i><span>Reasoning step</span><i>→</i><span>Merge</span></div><p>Most inputs are handled quickly by the small model. Only the ones it cannot answer in the required shape go to the larger step, and Merge continues with whichever answer exists. Put a Branch before an expensive step when a cheap rule can decide it is not needed: skipped steps cost nothing.</p>"
+        ],
+        [
+          "memory",
+          "Memory, budgets and the readiness check",
+          "<p>The check beside the tabs estimates the memory a step needs from the checkpoint's weights, the device and the output token budget. If it does not fit, choose a smaller checkpoint or lower the budget. Leave room in the context for the input and the output together; a long input with a large budget can exceed a small model's window.</p>"
+        ],
+        [
+          "train",
+          "Specialize a step with an adapter",
+          "<ol><li>Publish the workflow.</li><li>Right-click the Model or Reasoning step and choose <strong>Train adapter…</strong>.</li><li>Add examples as JSON with named <code>inputs</code> and <code>outputs</code> matching the step's ports, and queue the job.</li><li>Follow it in Training. When it completes, <strong>Bind completed adapter</strong> publishes a revision that uses it.</li></ol><p>Adapters need PEFT LoRA weights trained on the same base checkpoint with a compatible tokenizer. The <strong>Learn from corrections</strong> example shows the same loop built from Save to dataset and Train adapter steps.</p>"
+        ]
+      ]
     },
     {
       "id": "training-studio",
@@ -1191,6 +1375,76 @@
       ]
     },
     {
+      "id": "shortcuts",
+      "title": "Keyboard shortcuts",
+      "short": "Keyboard shortcuts",
+      "group": "Help & reference",
+      "type": "REFERENCE",
+      "icon": "settings",
+      "description": "Move between workspaces, write messages and use Docs without the mouse.",
+      "sources": [
+        "workflow"
+      ],
+      "sections": [
+        [
+          "app",
+          "Across the app",
+          "<table><thead><tr><th>Action</th><th>Windows and Linux</th><th>macOS</th></tr></thead><tbody><tr><td>Open Settings</td><td>Ctrl+,</td><td>Command+,</td></tr><tr><td>New conversation</td><td>Ctrl+N</td><td>Command+N</td></tr><tr><td>Switch workspace</td><td>Ctrl+1 … Ctrl+9</td><td>Command+1 … Command+9</td></tr><tr><td>Collapse or expand the sidebar</td><td>Ctrl+B</td><td>Command+B</td></tr><tr><td>Close a dialog or drawer</td><td>Escape</td><td>Escape</td></tr></tbody></table><p>Hover over a sidebar item to see its number. Settings → General → Keyboard shortcuts shows the list with your platform's key names.</p>"
+        ],
+        [
+          "messages",
+          "Writing messages",
+          "<table><thead><tr><th>Action</th><th>Keys</th></tr></thead><tbody><tr><td>Send</td><td>Enter, or Ctrl+Enter if Settings → Chat → Send message with is set to it</td></tr><tr><td>New line</td><td>Shift+Enter</td></tr></tbody></table>"
+        ],
+        [
+          "docs",
+          "In Docs",
+          "<table><thead><tr><th>Action</th><th>Keys</th></tr></thead><tbody><tr><td>Open Docs</td><td>Ctrl+6 (Command+6)</td></tr><tr><td>Search</td><td>/ or Ctrl+K (Command+K)</td></tr><tr><td>Back and forward</td><td>Alt+Left and Alt+Right</td></tr><tr><td>Open a search result or a pasted section link</td><td>Enter in the search box</td></tr><tr><td>Switch dataset example tabs</td><td>Left and Right arrows, Home, End</td></tr><tr><td>Leave focus mode or close the topic drawer</td><td>Escape</td></tr></tbody></table>"
+        ],
+        [
+          "focus",
+          "Keyboard focus",
+          "<p>Tab and Shift+Tab move between controls, and a focus ring shows where you are once you start using the keyboard. Space activates a focused button. In the compact topic drawer, Tab stays inside the drawer until you close it.</p>"
+        ]
+      ]
+    },
+    {
+      "id": "install-updates",
+      "title": "Install, first launch and updates",
+      "short": "Install & updates",
+      "group": "Help & reference",
+      "type": "GUIDE",
+      "icon": "download",
+      "description": "Check a download, open the app for the first time on each platform, and keep it up to date.",
+      "sources": [
+        "install",
+        "macos",
+        "windows"
+      ],
+      "sections": [
+        [
+          "packages",
+          "Packages",
+          "<table><thead><tr><th>Platform</th><th>Package</th><th>Runs models on</th></tr></thead><tbody><tr><td>Linux x86-64 (glibc 2.35+)</td><td>AppImage</td><td>CPU</td></tr><tr><td>macOS 14+, Apple silicon</td><td>Disk image (.dmg)</td><td>Apple GPU (Metal)</td></tr><tr><td>Windows 10 (1809+) and 11, x64</td><td>Per-user installer (.exe)</td><td>CPU</td></tr></tbody></table><p>Each package bundles Qt and its own Python runtime; nothing else needs installing. Download only from the project's GitHub releases, and compare the file with the release's <code>SHA256SUMS</code> before opening it.</p>"
+        ],
+        [
+          "first-launch",
+          "First launch",
+          "<ul><li><strong>Linux</strong>: make the AppImage executable (<code>chmod +x</code>), keep it in a folder you can write to, and run it. Without FUSE, run it with <code>--appimage-extract-and-run</code>.</li><li><strong>macOS</strong>: the build is not notarized, so the first launch is blocked. Drag the app to Applications, open it once, then choose <strong>Open Anyway</strong> in System Settings → Privacy &amp; Security and confirm. Later launches work normally.</li><li><strong>Windows</strong>: the installer is not signed with a Microsoft certificate, so SmartScreen warns before it runs. Smart App Control blocks it entirely.</li></ul><p>The bundled first-launch guides for macOS and Windows below have the exact steps.</p>"
+        ],
+        [
+          "updates",
+          "Updates",
+          "<p>Settings → Updates checks for new previews, downloads them and installs when you choose <strong>Restart to install</strong>. Every update is checked against a signature built into the app and its SHA-256 before anything changes, and your data stays where it is.</p><ul><li><strong>Linux</strong>: the AppImage must be writable, in a writable folder and not a symlink. A version that does not start is rolled back.</li><li><strong>macOS</strong>: open the app from Applications or another writable folder, not from the disk image. A version that does not start is rolled back. macOS may ask to allow App Management.</li><li><strong>Windows</strong>: the setup program installs the update; a version that does not start is reported but not rolled back.</li></ul><p>A preview that changes the data format cannot be installed in place; install it from the release page instead.</p>"
+        ],
+        [
+          "source",
+          "Running from source",
+          "<p>A source build needs a C++20 compiler, CMake 3.20 or later, Qt 6 development libraries and Python 3.10 or later. Install the backend into <code>.venv</code> beside the checkout: <code>pip install -e backend</code> for GGUF chat, or <code>-e 'backend[ml]'</code> to add training, Transformers models and Knowledge. Run the app as <code>build/magnite-app</code> inside the checkout, so it can find the backend.</p>"
+        ]
+      ]
+    },
+    {
       "id": "glossary",
       "title": "Machine learning vocabulary",
       "short": "Glossary",
@@ -1348,12 +1602,14 @@
     "blueprints": [
       "blueprint-nodes",
       "tool-mode",
-      "knowledge"
+      "knowledge",
+      "blueprint-examples"
     ],
     "blueprint-nodes": [
       "blueprints",
       "knowledge",
-      "lora"
+      "lora",
+      "blueprint-examples"
     ],
     "training-studio": [
       "first-run",
@@ -1364,6 +1620,36 @@
       "hub-library",
       "conversations",
       "troubleshooting"
+    ],
+    "blueprint-examples": [
+      "blueprints",
+      "blueprint-runs",
+      "blueprint-nodes"
+    ],
+    "blueprint-runs": [
+      "blueprint-examples",
+      "blueprint-safety",
+      "blueprint-models"
+    ],
+    "blueprint-safety": [
+      "tool-mode",
+      "blueprint-runs",
+      "settings-data"
+    ],
+    "blueprint-models": [
+      "blueprint-nodes",
+      "lora",
+      "adapters"
+    ],
+    "shortcuts": [
+      "welcome",
+      "conversations",
+      "settings-data"
+    ],
+    "install-updates": [
+      "settings-data",
+      "troubleshooting",
+      "first-model"
     ]
   }
 }
