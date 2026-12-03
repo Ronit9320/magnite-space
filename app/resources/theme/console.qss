@@ -510,14 +510,30 @@ QFrame#docsCallout { background: @surfaceFill; border: none; border-left: 3px so
 QFrame#docsRule { background: @divider; border: none; }
 QLabel#docsStatus { background: @surfaceFill; padding: 10px 22px; border-top: 1px solid @divider; color: @textSecondary; font-size: 12px; }
 QPushButton#docsNav, QPushButton#docsArticleNav, QPushButton#docsSubject, QPushButton#docsSectionLink { padding: 7px 10px; min-height: 16px; font-size: 12px; }
-QPushButton#docsArticleNav { padding-left: 20px; font-size: 11px; }
-QPushButton#docsSubject { font-weight: 500; font-size: 11px; }
+QPushButton#docsArticleNav { padding: 6px 10px; font-size: 11px; }
+QPushButton#docsSubject { font-weight: 500; font-size: 12px; padding-left: 6px; }
+QWidget#docsTopicBranch { background: transparent; }
+QFrame#docsTreeGuide { background: @divider; border: none; }
 QPushButton#docsNav:checked, QPushButton#docsArticleNav:checked, QPushButton#docsSectionLink:checked { color: @accentLabel; }
 QPushButton#docsSources { padding: 8px 0; font-size: 11px; }
 QPushButton#docsTextButton, QPushButton#docsRecent { padding: 5px 10px; min-height: 18px; font-size: 12px; }
 QPushButton#docsSectionLink { padding: 8px 6px; font-size: 11px; }
 QPushButton#docsPermalink { min-width: 16px; padding: 4px 6px; color: @textMuted; }
-QPushButton#docsBookmark { padding: 5px 10px; font-size: 11px; }
+QPushButton#docsBookmark { padding: 0; min-height: 0; min-width: 0; }
+QPushButton#docsBackToTop { padding: 0; min-height: 0; min-width: 0; }
+QLabel#docsPageTitle { font-family: @headingFont; font-size: 24px; font-weight: 600; color: @textPrimary; }
+QLabel#docsPageSubtitle { font-size: 12px; color: @textSecondary; }
+QFrame#docsFacts { background: @surfaceFill; border: none; border-radius: 10px; }
+QLabel#docsListHeading { font-family: @headingFont; font-size: 14px; font-weight: 600; color: @textPrimary; }
+QLabel#docsGroupTitle { font-family: @headingFont; font-size: 16px; font-weight: 600; color: @textPrimary; }
+QLabel#docsCountChip { background: @insetBackground; color: @textMuted; border-radius: 8px; padding: 1px 7px; font-size: 11px; }
+QFrame#docsListSurface, QFrame#docsEmpty { background: @surfaceFill; border: 1px solid transparent; border-radius: 10px; }
+QFrame#docsListRow { background: transparent; border: none; }
+QFrame#docsListDivider { background: @divider; border: none; margin: 0 12px; }
+QFrame#docsRowIcon { background: @accentSurface; border: none; border-radius: 8px; }
+QLabel#docsRowTitle { font-size: 13px; font-weight: 500; color: @textPrimary; }
+QLabel#docsRowMeta { font-size: 12px; color: @textSecondary; }
+QLabel#docsTypeChip { background: @insetBackground; color: @textSecondary; border-radius: 6px; padding: 3px 8px; font-size: 11px; }
 QPushButton#docsExampleTab { padding: 6px 9px; font-size: 11px; }
 QPushButton#docsCopyExample, QPushButton#docsWrapExample, QPushButton#docsDownloadExample { padding: 6px 9px; font-size: 11px; }
 QPlainTextEdit#docsExampleCode { background: @canvasBackground; color: @textPrimary; border: none; border-radius: 6px; padding: 12px; font-family: @monoFont; font-size: 12px; }

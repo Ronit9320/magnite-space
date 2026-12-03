@@ -34,6 +34,8 @@
         <file alias="fonts/JetBrainsMono-Medium.ttf">resources/fonts/JetBrainsMono-Medium.ttf</file>
 
         <!-- Lucide-style line icons (provenance tracked in THIRD_PARTY_NOTICES.md), stroke="currentColor", tinted by Theme::coloredIcon -->
+        <file alias="icons/arrow-up.svg">resources/icons/arrow-up.svg</file>
+        <file alias="icons/bookmark.svg">resources/icons/bookmark.svg</file>
         <file alias="icons/box.svg">resources/icons/box.svg</file>
         <file alias="icons/check.svg">resources/icons/check.svg</file>
         <file alias="icons/check-white.svg">resources/icons/check-white.svg</file>
