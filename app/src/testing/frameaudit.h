@@ -67,7 +67,7 @@ inline QStringList nativeFrames(QWidget *root) {
         // Children (viewport, scroll bars, headers) keep their colours: only the frame itself is tested.
         struct Shield { QPointer<QWidget> widget; bool own; };
         QList<Shield> shields;
-        for (auto *child : frame->findChildren<QWidget *>(Qt::FindDirectChildrenOnly)) {
+        for (auto *child : frame->findChildren<QWidget *>(QString(), Qt::FindDirectChildrenOnly)) {
             Shield shield;
             shield.widget = child;
             shield.own = child->testAttribute(Qt::WA_SetPalette);
