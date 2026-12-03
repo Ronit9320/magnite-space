@@ -872,8 +872,8 @@ void ChatPanel::measureThenSend(const PendingSend &send) {
     body["messages"] = messages;
     body["max_tokens"] = m_maxTokensSpin->value();
     const quint64 requestId = ++m_prepareRequest;
-    m_prepareReply = m_client->post("/inference/context-usage", body, [this, requestId, send](int status, const QJsonDocument &doc) {
-        if (requestId != m_prepareRequest) return;
+    m_prepareReply = m_client->post("/inference/context-usage", body, [this, panel = QPointer<ChatPanel>(this), requestId, send](int status, const QJsonDocument &doc) {
+        if (!panel || requestId != m_prepareRequest) return;
         bool compact = false;
         if (status == 200) {
             const QJsonObject usage = doc.object();
@@ -910,8 +910,8 @@ void ChatPanel::compactThenSend(const PendingSend &send) {
     body["target_fill"] = m_autoCompactPercent / 100.0;
     body["keep_recent"] = kKeepRecent;
     const quint64 requestId = m_prepareRequest;
-    m_prepareReply = m_client->post("/inference/compact", body, [this, requestId, send, base](int status, const QJsonDocument &doc) {
-        if (requestId != m_prepareRequest) return;
+    m_prepareReply = m_client->post("/inference/compact", body, [this, panel = QPointer<ChatPanel>(this), requestId, send, base](int status, const QJsonDocument &doc) {
+        if (!panel || requestId != m_prepareRequest) return;
         m_preparing = false;
         m_stopButton->setEnabled(false);
         updateActions();
@@ -1546,8 +1546,9 @@ void ChatPanel::refreshContextUsage() {
     body["messages"] = messages;
     body["max_tokens"] = m_maxTokensSpin->value();
     const quint64 requestId = ++m_usageRequest;
-    m_client->post("/inference/context-usage", body, [this, requestId](int status, const QJsonDocument &doc) {
-        if (requestId != m_usageRequest) return;
+    // The client outlives this panel, so a reply can arrive after the panel is gone (e.g. at shutdown).
+    m_client->post("/inference/context-usage", body, [this, panel = QPointer<ChatPanel>(this), requestId](int status, const QJsonDocument &doc) {
+        if (!panel || requestId != m_usageRequest) return;
         if (status == 200) {
             const QJsonObject usage = doc.object();
             m_meter->setUsage(usage["used"].toInt(), usage["reserved"].toInt(), usage["limit"].toInt(),
