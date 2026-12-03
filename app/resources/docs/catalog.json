@@ -1,6 +1,6 @@
 {
   "format_version": 1,
-  "reviewed": "2026-12-03",
+  "reviewed": "2026-12-04",
   "groups": [
     {
       "name": "Getting started",
@@ -141,7 +141,7 @@
         [
           "local",
           "Everything runs on this computer",
-          "<p>Magnite Space is a desktop workspace for running, adapting and combining open language models. Inference, training, document search and workflows run locally. The app talks to the internet only for Hub search, model downloads and update checks.</p><p>The desktop window starts and supervises a local service on your machine. When the status in the title bar reads <strong>Connected</strong>, that service is ready.</p>"
+          "<p>Magnite Space is a desktop workspace for running, adapting and combining open language models. Inference, training, document search and workflows run locally. The app talks to the internet only for Hub search, model downloads and update checks.</p><p>The desktop window starts and supervises a local service on your machine. When the status in the title bar reads <strong>Connected</strong>, that service is ready.</p><p>What does reach the network, and when:</p><ul><li><strong>Model hub</strong> searches and downloads talk to Hugging Face and its download servers.</li><li><strong>Knowledge</strong> downloads its embedding model the first time you add documents.</li><li><strong>Updates</strong> asks GitHub for preview releases. It sends ordinary request details such as your IP address and the app version, never prompts, documents or model files. Turn off start-up checks in Settings → Updates.</li></ul><p>The app has no telemetry. Your prompts, files and datasets are used only by the local service.</p>"
         ],
         [
           "map",
@@ -178,7 +178,7 @@
         [
           "help",
           "Finding your way",
-          "<p>Search Docs from the box at the top of this page; results jump straight to the matching section. Save articles you return to, and use the back and forward arrows like a browser. Each article ends with links to the next article and related reading.</p><div class=\"article-callout\"><strong>Shortcuts</strong>Open Settings → General → Keyboard shortcuts for the full list.</div>"
+          "<p>Search Docs from the box at the top of this page; results jump straight to the matching section. Save articles you return to, and use the back and forward arrows like a browser. Each article ends with links to the next article and related reading.</p><div class=\"article-callout\"><strong>Shortcuts</strong>Open Settings → General → Keyboard shortcuts for the full list.</div><table><thead><tr><th>In Docs</th><th>Keys</th></tr></thead><tbody><tr><td>Open Docs</td><td>Ctrl+6 (Command+6 on macOS)</td></tr><tr><td>Search Docs</td><td>/ or Ctrl+K (Command+K)</td></tr><tr><td>Back and forward</td><td>Alt+Left and Alt+Right</td></tr><tr><td>Leave focus mode or close the topic drawer</td><td>Escape</td></tr></tbody></table><p>Select text in an article to copy it. The arrow in the lower corner of a long page takes you back to the top, and <strong>#</strong> beside a section heading copies a link to that section.</p>"
         ]
       ]
     },
@@ -198,7 +198,7 @@
         [
           "choose",
           "Choose a model that fits",
-          "<p>Open <strong>Model hub</strong> and search for a model family, or browse the most downloaded models. Small instruction-tuned models (under about 2 billion parameters) load quickly and are a good first test.</p><p>Open a model to see its details. The memory estimate adds the weights and the context cache for the context length you choose and compares them with your device. Treat it as advice: other applications share the same memory.</p><div class=\"article-callout\"><strong>GGUF or Transformers?</strong>GGUF files run with llama.cpp and are ideal for chat. Training needs a Transformers checkpoint (Safetensors weights with a tokenizer); Blueprint Model nodes accept a Transformers or a GGUF checkpoint.</div>",
+          "<p>Open <strong>Model hub</strong> and search for a model family, or browse the most downloaded models. Small instruction-tuned models (under about 2 billion parameters) load quickly and are a good first test.</p><p>Open a model to see its details. The memory estimate adds the weights and the context cache for the context length you choose and compares them with your device. Treat it as advice: other applications share the same memory.</p><div class=\"article-callout\"><strong>GGUF or Transformers?</strong>GGUF files run with llama.cpp and are ideal for chat. Training needs a Transformers checkpoint (Safetensors weights with a tokenizer); Blueprint Model nodes accept a Transformers or a GGUF checkpoint.</div><p>A quick way to judge size: the weights need roughly <em>parameters × bytes per weight</em>. At 16-bit precision that is about 2 bytes per parameter, so a 1-billion-parameter model needs about 2 GB; a 4-bit GGUF file needs a little over half a byte per parameter, about 0.6 GB for the same model. The context cache comes on top and grows with the context length you choose.</p><table><thead><tr><th>Model size</th><th>What to expect</th></tr></thead><tbody><tr><td>Under 1B parameters</td><td>Loads in seconds; good for testing the app, weak at following complex instructions.</td></tr><tr><td>1B–4B</td><td>A sensible first choice on most laptops; useful for short, focused tasks.</td></tr><tr><td>7B and up</td><td>Noticeably better answers, but needs several gigabytes of free memory and replies more slowly, especially on a CPU.</td></tr></tbody></table><p>Prefer an <em>instruction-tuned</em> (Instruct or Chat) model for conversations. A base model continues text rather than answering questions.</p>",
           {
             "requires": "blueprints_and_tools"
           }
@@ -206,7 +206,7 @@
         [
           "choose",
           "Choose a model that fits",
-          "<p>Open <strong>Model hub</strong> and search for a model family, or browse the most downloaded models. Small instruction-tuned models (under about 2 billion parameters) load quickly and are a good first test.</p><p>Open a model to see its details. The memory estimate adds the weights and the context cache for the context length you choose and compares them with your device. Treat it as advice: other applications share the same memory.</p><div class=\"article-callout\"><strong>GGUF or Transformers?</strong>GGUF files run with llama.cpp and are ideal for chat. Training needs a Transformers checkpoint (Safetensors weights with a tokenizer).</div>",
+          "<p>Open <strong>Model hub</strong> and search for a model family, or browse the most downloaded models. Small instruction-tuned models (under about 2 billion parameters) load quickly and are a good first test.</p><p>Open a model to see its details. The memory estimate adds the weights and the context cache for the context length you choose and compares them with your device. Treat it as advice: other applications share the same memory.</p><div class=\"article-callout\"><strong>GGUF or Transformers?</strong>GGUF files run with llama.cpp and are ideal for chat. Training needs a Transformers checkpoint (Safetensors weights with a tokenizer).</div><p>A quick way to judge size: the weights need roughly <em>parameters × bytes per weight</em>. At 16-bit precision that is about 2 bytes per parameter, so a 1-billion-parameter model needs about 2 GB; a 4-bit GGUF file needs a little over half a byte per parameter, about 0.6 GB for the same model. The context cache comes on top and grows with the context length you choose.</p><table><thead><tr><th>Model size</th><th>What to expect</th></tr></thead><tbody><tr><td>Under 1B parameters</td><td>Loads in seconds; good for testing the app, weak at following complex instructions.</td></tr><tr><td>1B–4B</td><td>A sensible first choice on most laptops; useful for short, focused tasks.</td></tr><tr><td>7B and up</td><td>Noticeably better answers, but needs several gigabytes of free memory and replies more slowly, especially on a CPU.</td></tr></tbody></table><p>Prefer an <em>instruction-tuned</em> (Instruct or Chat) model for conversations. A base model continues text rather than answering questions.</p>",
           {
             "requires": "!blueprints_and_tools"
           }
@@ -214,17 +214,17 @@
         [
           "download",
           "Download it",
-          "<p>Choose <strong>Download repository</strong>. The app downloads the whole repository into the shared Hugging Face cache and shows its progress in the downloads indicator in the top bar. One download runs at a time and the rest wait in a queue. Open <strong>Library → Downloads</strong> to see what is in progress, queued, unfinished and finished; <strong>Cancel</strong> removes a download's unfinished files.</p><p>When it finishes, the model appears in <strong>Library</strong>. If a download stops part-way, <strong>Library → Downloads → Unfinished downloads</strong> offers <strong>Resume</strong> or <strong>Delete files</strong>; the same leftovers are listed in Settings → Storage &amp; privacy → Partial downloads.</p>"
+          "<p>Choose <strong>Download repository</strong>. The app downloads the whole repository into the shared Hugging Face cache and shows its progress in the downloads indicator in the top bar. One download runs at a time and the rest wait in a queue. Open <strong>Library → Downloads</strong> to see what is in progress, queued, unfinished and finished; <strong>Cancel</strong> removes a download's unfinished files.</p><p>When it finishes, the model appears in <strong>Library</strong>. If a download stops part-way, <strong>Library → Downloads → Unfinished downloads</strong> offers <strong>Resume</strong> or <strong>Delete files</strong>; the same leftovers are listed in Settings → Storage &amp; privacy → Partial downloads.</p><p>Some repositories are <strong>gated</strong>: the publisher asks you to accept a license on Hugging Face before files can be downloaded. A refused download usually means the repository name is wrong, you are offline, or access has not been approved yet.</p><p>Hub models are stored in the shared Hugging Face cache rather than in Magnite's data folder, so a model you already downloaded with other tools can appear in Library without downloading it again.</p>"
         ],
         [
           "chat",
           "Load it and send a message",
-          "<p>Choose <strong>Load in Conversation</strong>, or open a conversation and pick the model in the toolbar, then choose <strong>Load model</strong>. The engine is chosen automatically from the model format; you can override it under <strong>Model settings</strong>.</p><p>Type a prompt and press Enter to send (Shift+Enter adds a line). <strong>Stop</strong> ends a reply early. The meter in the toolbar shows how much of the model's context the conversation uses.</p><div class=\"concept-flow\"><span>Model hub</span><i>→</i><span>Download</span><i>→</i><span>Load model</span><i>→</i><span>Send</span></div>"
+          "<p>Choose <strong>Load in Conversation</strong>, or open a conversation and pick the model in the toolbar, then choose <strong>Load model</strong>. The engine is chosen automatically from the model format; you can override it under <strong>Model settings</strong>.</p><p>Type a prompt and press Enter to send (Shift+Enter adds a line). <strong>Stop</strong> ends a reply early. The meter in the toolbar shows how much of the model's context the conversation uses.</p><div class=\"concept-flow\"><span>Model hub</span><i>→</i><span>Download</span><i>→</i><span>Load model</span><i>→</i><span>Send</span></div><table><thead><tr><th>Model format</th><th>Engine Auto chooses</th></tr></thead><tbody><tr><td>GGUF file</td><td>llama.cpp</td></tr><tr><td>Transformers checkpoint (Safetensors)</td><td>torch, or vLLM where it is installed and selected</td></tr></tbody></table><p>Model settings can also pick an Ollama model served on this computer. Stop a reply before you switch models, and unload a model you no longer need to free its memory.</p>"
         ],
         [
           "next",
           "Where to go next",
-          "<p>Adjust <strong>Temperature</strong> and <strong>Response tokens</strong> in Model settings to change how varied and how long replies are. When you finish, unload the model to free memory for training or another model.</p><p>Read <a href=\"magnite-docs://article/tokens-context\">Tokens, context and what the model actually sees</a> to understand the context meter, or <a href=\"magnite-docs://article/conversations\">Conversations</a> for everything the conversation view can do.</p>"
+          "<p>Adjust <strong>Temperature</strong> and <strong>Response tokens</strong> in Model settings to change how varied and how long replies are. When you finish, unload the model to free memory for training or another model.</p><p>Read <a href=\"magnite-docs://article/tokens-context\">Tokens, context and what the model actually sees</a> to understand the context meter, or <a href=\"magnite-docs://article/conversations\">Conversations</a> for everything the conversation view can do.</p><p>The defaults are a temperature of <strong>0.7</strong> (range 0–2) and <strong>256</strong> response tokens (up to 8,192). Lower temperatures such as 0–0.3 give steadier, more repeatable answers for extraction and factual questions; values above 1 give more varied text and more mistakes.</p>"
         ]
       ]
     },
@@ -245,7 +245,7 @@
         [
           "search",
           "Search and filter the Hub",
-          "<p>Model hub searches Hugging Face. Use <strong>Filters</strong> to narrow results by task, publisher and format, or show only models already on this computer. Sort by downloads, likes, size or name, and use <strong>Load more</strong> to see further results.</p><p>Tick <strong>Compare</strong> on up to three models to see their parameters, context length, license and size side by side.</p>"
+          "<p>Model hub searches Hugging Face. Use <strong>Filters</strong> to narrow results by task, publisher and format, or show only models already on this computer. Sort by downloads, likes, size or name, and use <strong>Load more</strong> to see further results.</p><p>Tick <strong>Compare</strong> on up to three models to see their parameters, context length, license and size side by side.</p><p>Search by family or publisher name (for example <em>Qwen</em>, <em>Llama</em> or <em>Gemma</em>) rather than a full repository name. A GGUF repository usually holds several files of the same model at different quantization levels; choose the variant on the model page before downloading.</p>"
         ],
         [
           "details",
@@ -255,12 +255,17 @@
         [
           "library",
           "Organize your Library",
-          "<p><strong>Library</strong> has three tabs:</p><ul><li><strong>Models</strong>: everything downloaded or imported. Filter by source, load a model, or delete it. Use <em>Import model…</em> to add a GGUF file from disk without copying it.</li><li><strong>Adapters</strong>: LoRA weights from Training or imported archives. Activate, export or delete them.</li><li><strong>Projects</strong>: folders that group conversations and files. Pin the ones you use most.</li></ul>"
+          "<p><strong>Library</strong> has three tabs:</p><ul><li><strong>Models</strong>: everything downloaded or imported. Filter by source, load a model, or delete it. Use <em>Import model…</em> to add a GGUF file from disk without copying it.</li><li><strong>Adapters</strong>: LoRA weights from Training or imported archives. Activate, export or delete them.</li><li><strong>Projects</strong>: folders that group conversations and files. Pin the ones you use most.</li></ul><p><strong>Downloads</strong> at the top of Library, or the indicator in the top bar, lists what is downloading, queued, unfinished and finished. One download runs at a time.</p>"
+        ],
+        [
+          "cache",
+          "Where downloaded models live",
+          "<p>Hub models live in the Hugging Face cache, which other tools share. Magnite looks for it in this order:</p><ol><li><code>HF_HUB_CACHE</code></li><li><code>HUGGINGFACE_HUB_CACHE</code> (older name)</li><li><code>HF_HOME/hub</code></li><li><code>XDG_CACHE_HOME/huggingface/hub</code>, or <code>~/.cache/huggingface/hub</code></li></ol><p>Set these environment variables before starting the app. Refreshing Library finds complete model snapshots that are already there without downloading anything. A folder holding only an adapter, only a tokenizer or an unfinished download is not listed as a base model.</p>"
         ],
         [
           "delete",
           "Free up space",
-          "<p>Deleting a Hub model removes its files from the shared Hugging Face cache, which other tools may also use. A model that is loaded or used by a running training job cannot be deleted. Adapters trained on a model stop working until the model is downloaded again; the confirmation tells you how many.</p><p>Settings → Storage &amp; privacy shows how much space the cache and workspace use, and lists unfinished downloads you can delete.</p>"
+          "<p>Deleting a Hub model removes its files from the shared Hugging Face cache, which other tools may also use. A model that is loaded or used by a running training job cannot be deleted. Adapters trained on a model stop working until the model is downloaded again; the confirmation tells you how many.</p><p>Settings → Storage &amp; privacy shows how much space the cache and workspace use, and lists unfinished downloads you can delete.</p><p>Deletion removes the selected revision from the shared cache, including models another app downloaded, not only Magnite's listing. Files that another revision still uses can remain. Deleting is not a secure erase of the disk.</p>"
         ]
       ]
     },
@@ -285,7 +290,7 @@
         [
           "settings",
           "Model settings and adapters",
-          "<p>The gear icon opens <strong>Model settings</strong>: the engine (Auto follows Settings → Runtime), <strong>Temperature</strong> for how varied replies are, and <strong>Response tokens</strong> for the longest reply. The active adapter is shown here; <strong>Manage adapters</strong> opens Library → Adapters.</p><p>Activating an adapter reloads inference with its base model. Compare its replies with the base model on the same prompts to see what training changed.</p>"
+          "<p>The gear icon opens <strong>Model settings</strong>: the engine (Auto follows Settings → Runtime), <strong>Temperature</strong> for how varied replies are, and <strong>Response tokens</strong> for the longest reply. The active adapter is shown here; <strong>Manage adapters</strong> opens Library → Adapters.</p><p>Activating an adapter reloads inference with its base model. Compare its replies with the base model on the same prompts to see what training changed.</p><table><thead><tr><th>Setting</th><th>Default</th><th>What it changes</th></tr></thead><tbody><tr><td>Engine</td><td>Auto (global setting)</td><td>vLLM, llama.cpp, torch or Ollama for this model; Auto follows Settings → Runtime.</td></tr><tr><td>Response tokens</td><td>256</td><td>The longest reply, from 1 to 8,192 tokens. It is also reserved in the context window while you write.</td></tr><tr><td>Temperature</td><td>0.7</td><td>From 0 to 2. Lower is steadier, higher is more varied.</td></tr></tbody></table>"
         ],
         [
           "attach",
@@ -300,7 +305,7 @@
         [
           "history",
           "History, projects and context",
-          "<p>Conversations are saved on this computer and listed in the sidebar under <strong>Conversations</strong>, where you can search them. <strong>New conversation</strong> starts a fresh one. Move conversations into Library projects to keep related work together.</p><p>The context meter shows how full the model's context window is. When a long conversation approaches the limit, start a new one or let Settings → Chat compact older messages automatically.</p><div class=\"article-callout\"><strong>Your data</strong>Conversations stay in your data directory. Export or delete them all from Settings → Storage &amp; privacy.</div>"
+          "<p>Conversations are saved on this computer and listed in the sidebar under <strong>Conversations</strong>, where you can search them. <strong>New conversation</strong> starts a fresh one. Move conversations into Library projects to keep related work together.</p><p>The context meter shows how full the model's context window is. When a long conversation approaches the limit, start a new one or let Settings → Chat compact older messages automatically.</p><div class=\"article-callout\"><strong>Your data</strong>Conversations stay in your data directory. Export or delete them all from Settings → Storage &amp; privacy.</div><ul><li><strong>Context meter</strong> (Settings → Chat) shows as a ring, a bar, a ring with a banner, or not at all. Warnings begin at 70% of the window.</li><li><strong>Auto-compact</strong> is off by default. Set it between 70% and 90% and, when you send at that level, older messages are summarized for the model. Your original messages stay visible in the chat.</li><li><strong>Send message with</strong> chooses Enter or a modified Enter; the other combination always adds a new line.</li></ul>"
         ]
       ],
       "requires": "blueprints_and_tools"
@@ -326,7 +331,7 @@
         [
           "settings",
           "Model settings and adapters",
-          "<p>The gear icon opens <strong>Model settings</strong>: the engine (Auto follows Settings → Runtime), <strong>Temperature</strong> for how varied replies are, and <strong>Response tokens</strong> for the longest reply. The active adapter is shown here; <strong>Manage adapters</strong> opens Library → Adapters.</p><p>Activating an adapter reloads inference with its base model. Compare its replies with the base model on the same prompts to see what training changed.</p>"
+          "<p>The gear icon opens <strong>Model settings</strong>: the engine (Auto follows Settings → Runtime), <strong>Temperature</strong> for how varied replies are, and <strong>Response tokens</strong> for the longest reply. The active adapter is shown here; <strong>Manage adapters</strong> opens Library → Adapters.</p><p>Activating an adapter reloads inference with its base model. Compare its replies with the base model on the same prompts to see what training changed.</p><table><thead><tr><th>Setting</th><th>Default</th><th>What it changes</th></tr></thead><tbody><tr><td>Engine</td><td>Auto (global setting)</td><td>vLLM, llama.cpp, torch or Ollama for this model; Auto follows Settings → Runtime.</td></tr><tr><td>Response tokens</td><td>256</td><td>The longest reply, from 1 to 8,192 tokens. It is also reserved in the context window while you write.</td></tr><tr><td>Temperature</td><td>0.7</td><td>From 0 to 2. Lower is steadier, higher is more varied.</td></tr></tbody></table>"
         ],
         [
           "attach",
@@ -341,7 +346,7 @@
         [
           "history",
           "History, projects and context",
-          "<p>Conversations are saved on this computer and listed in the sidebar under <strong>Conversations</strong>, where you can search them. <strong>New conversation</strong> starts a fresh one. Move conversations into Library projects to keep related work together.</p><p>The context meter shows how full the model's context window is. When a long conversation approaches the limit, start a new one or let Settings → Chat compact older messages automatically.</p><div class=\"article-callout\"><strong>Your data</strong>Conversations stay in your data directory. Export or delete them all from Settings → Storage &amp; privacy.</div>"
+          "<p>Conversations are saved on this computer and listed in the sidebar under <strong>Conversations</strong>, where you can search them. <strong>New conversation</strong> starts a fresh one. Move conversations into Library projects to keep related work together.</p><p>The context meter shows how full the model's context window is. When a long conversation approaches the limit, start a new one or let Settings → Chat compact older messages automatically.</p><div class=\"article-callout\"><strong>Your data</strong>Conversations stay in your data directory. Export or delete them all from Settings → Storage &amp; privacy.</div><ul><li><strong>Context meter</strong> (Settings → Chat) shows as a ring, a bar, a ring with a banner, or not at all. Warnings begin at 70% of the window.</li><li><strong>Auto-compact</strong> is off by default. Set it between 70% and 90% and, when you send at that level, older messages are summarized for the model. Your original messages stay visible in the chat.</li><li><strong>Send message with</strong> chooses Enter or a modified Enter; the other combination always adds a new line.</li></ul>"
         ]
       ],
       "requires": "!blueprints_and_tools"
@@ -384,6 +389,14 @@
           "limits",
           "Limits and workspace",
           "<p>A task can take at most six model turns and four actions. Commands get a direct argument list (no shell) and a 30-second time limit, and their output is returned to the model. The default working directory is <code>tool-workspace</code> inside the app's data folder.</p><p>The run record keeps inputs, outputs and a redacted log of decisions. Treat it as private data when you back up or share your profile.</p>"
+        ],
+        [
+          "good-tasks",
+          "Writing tasks that work",
+          "<ul><li><strong>Name the files and folders</strong>, or attach them, instead of asking the model to search your disk.</li><li><strong>Ask for one outcome per task</strong>: “list the Markdown files in notes/ and summarize each in one line” works better than a broad goal.</li><li><strong>Say what the answer should look like</strong>, such as a table, a file to write or a short list.</li><li><strong>Check the cards, not just the answer.</strong> With six turns and four actions per task, a long job is better split into several tasks.</li></ul><p>Deny an action you do not understand; the model is told and can try another way.</p>",
+          {
+            "requires": "blueprints_and_tools"
+          }
         ]
       ],
       "requires": "blueprints_and_tools"
@@ -404,17 +417,22 @@
         [
           "add",
           "Add documents",
-          "<p>Open a conversation and choose the database icon to open <strong>Knowledge</strong>. Under <strong>Documents</strong>, choose <strong>Add files…</strong> to index PDF, text, Markdown or HTML files. Each document has a switch to include or leave it out. The first time, the embedding model is downloaded. Your original files are never changed or moved.</p><p>Scanned PDFs without a text layer cannot be read; extract the text first.</p><p>To delete documents from Knowledge, select them and choose <strong>Remove</strong>, or choose <strong>Clear all</strong>. This deletes only their index; your files stay where they are.</p>"
+          "<p>Open a conversation and choose the database icon to open <strong>Knowledge</strong>. Under <strong>Documents</strong>, choose <strong>Add files…</strong> to index PDF, text, Markdown or HTML files. Each document has a switch to include or leave it out. The first time, the embedding model is downloaded. Your original files are never changed or moved.</p><p>Scanned PDFs without a text layer cannot be read; extract the text first.</p><p>To delete documents from Knowledge, select them and choose <strong>Remove</strong>, or choose <strong>Clear all</strong>. This deletes only their index; your files stay where they are.</p><p>Indexing shows its progress in the panel with a <strong>Cancel</strong> button; cancelling stops within one embedding batch. The first time you index, the panel's time estimate is based on speeds measured on a small laptop, so it can be far off on your hardware until a real run has been measured.</p>"
         ],
         [
           "index",
           "How documents are indexed",
-          "<p>Each document is split into chunks of a set number of words, with some overlap so ideas that cross a boundary are kept together. Each chunk is turned into an embedding: a vector that places similar meanings close together.</p><div class=\"concept-flow\"><span>Document</span><i>→</i><span>Chunks</span><i>→</i><span>Embeddings</span><i>→</i><span>Search index</span></div><p>Change chunk size, overlap and the embedding model under <strong>Retrieval settings</strong> at the bottom of the panel. Changing the embedding model offers to <strong>Re-index</strong> existing documents.</p>"
+          "<p>Each document is split into chunks of a set number of words, with some overlap so ideas that cross a boundary are kept together. Each chunk is turned into an embedding: a vector that places similar meanings close together.</p><div class=\"concept-flow\"><span>Document</span><i>→</i><span>Chunks</span><i>→</i><span>Embeddings</span><i>→</i><span>Search index</span></div><p>Change chunk size, overlap and the embedding model under <strong>Retrieval settings</strong> at the bottom of the panel. Changing the embedding model offers to <strong>Re-index</strong> existing documents.</p><table><thead><tr><th>Setting</th><th>Default</th><th>Notes</th></tr></thead><tbody><tr><td>Chunk size</td><td>320 words</td><td>64–4,096. Clamped to what the embedding model can read: with the compact MiniLM model (256 tokens) chunks are about 150 words.</td></tr><tr><td>Overlap</td><td>40 words</td><td>Must be smaller than the chunk size.</td></tr><tr><td>Passages per question (top-k)</td><td>4</td><td>1–20. More passages give more context but use more of the model's window.</td></tr><tr><td>Minimum score</td><td>0 (off)</td><td>A similarity floor; see below.</td></tr><tr><td>Embedding model</td><td>BGE-M3 with 16 GB of memory or a CUDA GPU; otherwise the compact all-MiniLM-L6-v2</td><td>The long-context presets (BGE-M3, Qwen3-Embedding) read longer chunks but need about 3 GB of memory and index far more slowly on a small laptop.</td></tr></tbody></table><p>Chunks start and end on sentence boundaries where possible; a single very long sentence is cut into fixed windows. Re-indexing with another embedding model uses the stored text, so the original files are not needed.</p>"
         ],
         [
           "search",
           "Search and use it in a conversation",
-          "<p>Use <strong>Try a question</strong> to preview which passages match before you ask the model. Hybrid search combines keyword and vector matching. Use each document's switch to choose which documents are searched.</p><p>Turn on <strong>Use in this conversation</strong> at the top of the panel. Matching passages are added to each prompt and shown with the reply, so you can check where an answer came from.</p><div class=\"article-callout\"><strong>Retrieval is not memory</strong>The model reads the passages for this prompt only. A good match does not guarantee a faithful answer; compare the reply with the source passage.</div>"
+          "<p>Use <strong>Try a question</strong> to preview which passages match before you ask the model. Hybrid search combines keyword and vector matching. Use each document's switch to choose which documents are searched.</p><p>Turn on <strong>Use in this conversation</strong> at the top of the panel. Matching passages are added to each prompt and shown with the reply, so you can check where an answer came from.</p><div class=\"article-callout\"><strong>Retrieval is not memory</strong>The model reads the passages for this prompt only. A good match does not guarantee a faithful answer; compare the reply with the source passage.</div><p><strong>Hybrid</strong> search (the default) runs a keyword search over the chunk text and a vector search over the embeddings, then fuses the two rankings. It finds exact names and codes as well as paraphrases. <strong>Vector</strong> mode uses similarity alone. Keyword matching is weak for Chinese, Japanese and Korean text, where the vector search still helps.</p><p>The minimum score is a similarity floor, so with a threshold set an exact keyword match can still be dropped when its meaning scores low. Leave it at 0 unless irrelevant passages keep appearing.</p>"
+        ],
+        [
+          "limits",
+          "What Knowledge cannot read",
+          "<ul><li><strong>Scanned PDFs</strong> have no text layer and there is no OCR; extract the text first.</li><li><strong>Tables and multi-column pages</strong> in PDFs can come out jumbled, which hurts both search and answers. A Markdown or plain-text copy works better.</li><li><strong>Very large libraries</strong>: the index is searched exactly, in memory, up to about 250,000 chunks; beyond that it is read from disk and slows down.</li><li><strong>Images</strong> inside documents are ignored.</li></ul>"
         ],
         [
           "blueprints",
@@ -552,12 +570,12 @@
         [
           "studio",
           "Studio: set up a run in Train",
-          "<p>Open <strong>Training</strong>. <strong>Train</strong> sits at the top of Studio: it holds the settings for your next run. Below it you see the latest run's results and saved configuration, so you can set up the next iteration with the last one in view.</p><ol><li>Choose a base model (a Transformers checkpoint, not GGUF).</li><li>Choose an imported dataset, or <em>Import file…</em>: JSONL, CSV or plain text.</li><li>Choose <strong>Edit settings</strong> to adjust the method (LoRA or QLoRA), epochs, learning rate, batch size and sequence length. <em>Advanced settings</em> and <em>Output options</em> hold the rest.</li></ol><p><strong>+ New run</strong> opens the same settings in a larger dialog. Save a recipe as a preset to reuse it. The resource estimate shows whether the run should fit your device.</p>"
+          "<p>Open <strong>Training</strong>. <strong>Train</strong> sits at the top of Studio: it holds the settings for your next run. Below it you see the latest run's results and saved configuration, so you can set up the next iteration with the last one in view.</p><ol><li>Choose a base model (a Transformers checkpoint, not GGUF).</li><li>Choose an imported dataset, or <em>Import file…</em>: JSONL, CSV or plain text.</li><li>Choose <strong>Edit settings</strong> to adjust the method (LoRA or QLoRA), epochs, learning rate, batch size and sequence length. <em>Advanced settings</em> and <em>Output options</em> hold the rest.</li></ol><p><strong>+ New run</strong> opens the same settings in a larger dialog. Save a recipe as a preset to reuse it. The resource estimate shows whether the run should fit your device.</p><table><thead><tr><th>Setting</th><th>Default</th></tr></thead><tbody><tr><td>Method</td><td>LoRA (QLoRA uses 4-bit or 8-bit base weights)</td></tr><tr><td>Rank / alpha</td><td>8 / 16</td></tr><tr><td>Target modules</td><td><code>q_proj,v_proj</code></td></tr><tr><td>Epochs</td><td>3</td></tr><tr><td>Learning rate</td><td>0.0002</td></tr><tr><td>Batch size</td><td>1</td></tr><tr><td>Sequence length</td><td>512 tokens</td></tr><tr><td>Validation split</td><td>0% (up to 50%)</td></tr><tr><td>Seed</td><td>42</td></tr></tbody></table><p>See <a href=\"magnite-docs://article/parameters\">How training parameters change the experiment</a> for what each one does.</p>"
         ],
         [
           "watch",
           "Watch it run",
-          "<p>Start the run and follow its steps, loss and device usage live. The <strong>Event log</strong> records what happened, including warnings and errors; use <strong>Follow latest</strong> to stay at the newest entry. <strong>Stop run</strong> asks the trainer to stop at the next safe point.</p><div class=\"concept-flow\"><span>Base model + dataset</span><i>→</i><span>Recipe</span><i>→</i><span>Run</span><i>→</i><span>Adapter</span></div>"
+          "<p>Start the run and follow its steps, loss and device usage live. The <strong>Event log</strong> records what happened, including warnings and errors; use <strong>Follow latest</strong> to stay at the newest entry. <strong>Stop run</strong> asks the trainer to stop at the next safe point.</p><div class=\"concept-flow\"><span>Base model + dataset</span><i>→</i><span>Recipe</span><i>→</i><span>Run</span><i>→</i><span>Adapter</span></div><p>The first messages are <em>Loading base model</em> and <em>Preparing dataset</em>; steps start after that. Only one training job runs at a time, and others wait in the queue. Stopping is cooperative: a step that is already running finishes first. A stopped or failed run cannot be resumed; start a new run with the same settings.</p>"
         ],
         [
           "observatory",
@@ -567,7 +585,7 @@
         [
           "use",
           "Use the result",
-          "<p>A finished run produces an adapter in Library → Adapters. Activate it and compare its replies with the base model on prompts it did not train on. See <a href=\"magnite-docs://article/first-run\">Anatomy of a training run</a> for the full workflow.</p>"
+          "<p>A finished run produces an adapter in Library → Adapters. Activate it and compare its replies with the base model on prompts it did not train on. See <a href=\"magnite-docs://article/first-run\">Anatomy of a training run</a> for the full workflow.</p><p>Unload the chat model before a long run: inference and training compete for the same memory.</p>"
         ]
       ]
     },
@@ -593,12 +611,17 @@
         [
           "prepare",
           "Prepare the base and dataset",
-          "<p>In Library, download or locate compatible transformer weights. In Training, import a UTF-8 JSONL, CSV or text file. Review the imported row count and inspect the examples before starting.</p><p>A useful first dataset is consistent, easy to inspect, and specific to your task. Keep a separate set of evaluation prompts that the model will not train on.</p>"
+          "<p>In Library, download or locate compatible transformer weights. In Training, import a UTF-8 JSONL, CSV or text file. Review the imported row count and inspect the examples before starting.</p><p>A useful first dataset is consistent, easy to inspect, and specific to your task. Keep a separate set of evaluation prompts that the model will not train on.</p><p>Do not have data yet? <a href=\"magnite-docs://article/dataset-format\">Dataset structure and conversation formats</a> has two-row examples in each format you can download, import and train on to check the whole workflow in a few minutes before preparing real data.</p>"
         ],
         [
           "configure",
           "Make a small, named experiment",
           "<p>Open the run configuration in Training. Select the base model and imported dataset. Give the adapter a descriptive name. Begin with LoRA and quantization None when your setup supports them.</p><p>Choose a batch size and sequence length that fit your machine. The resource estimate is advisory. A successful short run checks the workflow; it does not prove the recipe will generalize.</p><div class=\"article-callout\"><strong>Keep the comparison simple</strong>Record the dataset, base snapshot and configuration. Change one important setting at a time.</div>"
+        ],
+        [
+          "worked-example",
+          "A first experiment, step by step",
+          "<ol><li>Write 20–50 examples of one behavior, such as answering support questions in a fixed three-part structure. Set aside 10 more requests that are <em>not</em> in the file.</li><li>Import the file and check the row count matches what you wrote.</li><li>Choose a small instruction-tuned Transformers model, LoRA, rank 8, three epochs and the default learning rate. Name the adapter after the dataset and date.</li><li>Run it, then activate the adapter and send your 10 held-back requests. Send the same requests to the base model.</li><li>Note which replies improved, which got worse, and whether unrelated prompts still work. Change one thing, such as more examples or another epoch, and repeat.</li></ol>"
         ],
         [
           "observe",
@@ -628,12 +651,12 @@
         [
           "pages",
           "What each page controls",
-          "<table><thead><tr><th>Page</th><th>Controls</th></tr></thead><tbody><tr><td>General</td><td>Your name for greetings, keyboard shortcuts, resetting preferences.</td></tr><tr><td>Appearance</td><td>Light, dark or System theme, interface size, Reduce motion, the background grid and whether the window opens maximized.</td></tr><tr><td>Chat</td><td>Send key, context meter style and automatic compaction.</td></tr><tr><td>Runtime</td><td>The default inference engine.</td></tr><tr><td>Storage &amp; privacy</td><td>Data directory, model cache, partial downloads, exporting and deleting chats.</td></tr><tr><td>Notifications</td><td>Alerts when training or downloads finish.</td></tr><tr><td>Diagnostics</td><td>Backend status, installed engines, hardware and logs.</td></tr><tr><td>Updates</td><td>Checking for and installing preview updates.</td></tr><tr><td>Profile</td><td>A summary of your workspace on this computer, and a shortcut to edit your name.</td></tr></tbody></table>"
+          "<table><thead><tr><th>Page</th><th>Controls</th></tr></thead><tbody><tr><td>General</td><td>Your name for greetings, keyboard shortcuts, resetting preferences.</td></tr><tr><td>Appearance</td><td>Light, dark or System theme, interface size, Reduce motion, the background grid and whether the window opens maximized.</td></tr><tr><td>Chat</td><td>Send key, context meter style and automatic compaction.</td></tr><tr><td>Runtime</td><td>The default inference engine.</td></tr><tr><td>Storage &amp; privacy</td><td>Data directory, model cache, partial downloads, exporting and deleting chats.</td></tr><tr><td>Notifications</td><td>Alerts when training or downloads finish.</td></tr><tr><td>Diagnostics</td><td>Backend status, installed engines, hardware and logs.</td></tr><tr><td>Updates</td><td>Checking for and installing preview updates.</td></tr><tr><td>Profile</td><td>A summary of your workspace on this computer, and a shortcut to edit your name.</td></tr></tbody></table><p>Changes to the default engine apply to the next model you load; the current model keeps its engine. torch and Ollama are chosen per conversation in Model settings rather than globally.</p>"
         ],
         [
           "storage",
           "Where your data lives",
-          "<p>Conversations, datasets, adapters, Knowledge indexes and Blueprints live in the data directory (<code>~/.magnite</code> on Linux and macOS, <code>%APPDATA%/Magnite</code> on Windows). Downloaded Hub models live in the shared Hugging Face cache, which other tools can also use.</p><p>You can choose another data directory; the change applies after a restart and existing data is not moved.</p>",
+          "<p>Conversations, datasets, adapters, Knowledge indexes and Blueprints live in the data directory (<code>~/.magnite</code> on Linux and macOS, <code>%APPDATA%/Magnite</code> on Windows). Downloaded Hub models live in the shared Hugging Face cache, which other tools can also use.</p><p>You can choose another data directory; the change applies after a restart and existing data is not moved.</p><p>The <code>MAGNITE_HOME</code> environment variable overrides both the default and the saved choice. App preferences, such as theme, saved Docs articles and window size, are kept separately in your system's settings store (on Linux usually under <code>~/.config</code>).</p>",
           {
             "requires": "blueprints_and_tools"
           }
@@ -641,7 +664,7 @@
         [
           "storage",
           "Where your data lives",
-          "<p>Conversations, datasets, adapters and Knowledge indexes live in the data directory (<code>~/.magnite</code> on Linux and macOS, <code>%APPDATA%/Magnite</code> on Windows). Downloaded Hub models live in the shared Hugging Face cache, which other tools can also use.</p><p>You can choose another data directory; the change applies after a restart and existing data is not moved.</p>",
+          "<p>Conversations, datasets, adapters and Knowledge indexes live in the data directory (<code>~/.magnite</code> on Linux and macOS, <code>%APPDATA%/Magnite</code> on Windows). Downloaded Hub models live in the shared Hugging Face cache, which other tools can also use.</p><p>You can choose another data directory; the change applies after a restart and existing data is not moved.</p><p>The <code>MAGNITE_HOME</code> environment variable overrides both the default and the saved choice. App preferences, such as theme, saved Docs articles and window size, are kept separately in your system's settings store (on Linux usually under <code>~/.config</code>).</p>",
           {
             "requires": "!blueprints_and_tools"
           }
@@ -652,9 +675,14 @@
           "<ul><li><strong>Partial downloads</strong> lists unfinished Hub downloads and their size; delete them to reclaim space.</li><li>Delete models from Library or a model's Hub page.</li><li><strong>Export chats</strong> saves every conversation to one JSON file; <strong>Delete chats…</strong> removes them.</li></ul>"
         ],
         [
+          "backup",
+          "Back up and restore",
+          "<ol><li>Stop training jobs and unload the model.</li><li>Close the app so the local service exits.</li><li>Copy the whole data directory and the app's settings folder.</li><li>Back up your original datasets and documents, and any models you cannot download again, separately.</li></ol><p>Restore with the same app version and the same folder paths first: records can contain absolute paths, and there is no automatic migration between versions. Changing the data-directory setting alone does not move a store.</p>"
+        ],
+        [
           "privacy",
           "Privacy",
-          "<p>Inference, training and document search run locally. Hub search, downloads and update checks use the internet. Diagnostics and logs stay on your computer unless you choose to share them.</p>"
+          "<p>Inference, training and document search run locally. Hub search, downloads and update checks use the internet. Diagnostics and logs stay on your computer unless you choose to share them.</p><p>The local service listens only on this computer (loopback) and requires a secret that changes on every launch. It runs with your account's permissions; there is no encryption at rest, so use your operating system's account and disk protections. Logs and exported adapter metadata can contain file paths and model names: review them before sharing.</p>"
         ]
       ]
     },
@@ -680,12 +708,17 @@
         [
           "objective",
           "Loss turns an example into a learning signal",
-          "<p>During training, the example supplies target tokens. The loss penalizes predictions that assign insufficient probability to those targets. Many positions in a sequence can contribute to this signal.</p><p>Consequently, the examples you choose shape what the optimizer is rewarded for predicting. A repeated phrase, a particular response format, and a domain-specific answer can all become part of the learning signal.</p>"
+          "<p>During training, the example supplies target tokens. The loss penalizes predictions that assign insufficient probability to those targets. Many positions in a sequence can contribute to this signal.</p><p>Consequently, the examples you choose shape what the optimizer is rewarded for predicting. A repeated phrase, a particular response format, and a domain-specific answer can all become part of the learning signal.</p><p>A worked example. The usual loss for language models is <em>cross-entropy</em>: the negative logarithm of the probability the model gave the correct next token. If the model gives the target token a probability of 0.9, the loss at that position is −ln 0.9 ≈ 0.11. At 0.1 it is −ln 0.1 ≈ 2.30. The reported loss averages this over the positions in a batch, so a drop from 2.3 to 0.1 means the model went from giving the targets about 10% to about 90% probability on average.</p>"
         ],
         [
           "updates",
           "Gradients connect loss to trainable parameters",
           "<p>A gradient describes how a small change to a parameter would change the loss locally. Gradient-based optimization uses this information to adjust trainable parameters over repeated batches. The learning rate influences the scale of the update; actual optimizers may also maintain state from previous updates.</p><div class=\"article-callout\"><strong>Pretraining and adaptation</strong>Fine-tuning begins with pretrained parameters. In Magnite Space’s LoRA flow, the base weights stay frozen and the adapter parameters are trained.</div>"
+        ],
+        [
+          "generation",
+          "From probabilities to a reply",
+          "<p>At generation time the model scores every token in its vocabulary, the scores become probabilities, and one token is picked. <strong>Temperature</strong> reshapes those probabilities before the pick: near 0 the most likely token almost always wins, which gives steady, repeatable text; higher values flatten the distribution so less likely tokens are chosen more often. The chosen token is appended to the context and the process repeats until the model emits an end token or reaches the response-token limit.</p><p>Because every token is chosen from probabilities, the same prompt can give different replies. Compare models with several samples or a low temperature rather than a single reply.</p>"
         ],
         [
           "behavior",
@@ -712,7 +745,7 @@
         [
           "representation",
           "Text is represented through a tokenizer",
-          "<p>A tokenizer maps text to entries in a model’s vocabulary. A token may represent a whole word, part of a word, punctuation or another unit. Subword methods make it possible to represent many words using a vocabulary of reusable pieces.</p><p>The representation depends on the tokenizer. Equal character counts or word counts do not imply equal token counts, and two models may represent the same string differently.</p><div class=\"concept-flow\"><span>Original text</span><i>→</i><span>Tokenizer + vocabulary</span><i>→</i><span>Token IDs</span></div>"
+          "<p>A tokenizer maps text to entries in a model’s vocabulary. A token may represent a whole word, part of a word, punctuation or another unit. Subword methods make it possible to represent many words using a vocabulary of reusable pieces.</p><p>The representation depends on the tokenizer. Equal character counts or word counts do not imply equal token counts, and two models may represent the same string differently.</p><div class=\"concept-flow\"><span>Original text</span><i>→</i><span>Tokenizer + vocabulary</span><i>→</i><span>Token IDs</span></div><p>A rough rule for English prose with common tokenizers is about three-quarters of a word, or four characters, per token. Code, numbers, rare words and many other languages need more tokens for the same text, so measure with the model you will use rather than relying on the rule.</p>"
         ],
         [
           "format",
@@ -723,6 +756,11 @@
           "limits",
           "Length limits change the examples you train on",
           "<p>Magnite Space’s training sequence-length setting limits the tokenized input. If an example is truncated, some of the original text is excluded. Inspect long examples with particular care when the useful answer is near the end.</p><p>A chat context window is a separate runtime limit. Magnite Space’s context calculation also reserves room for the requested output. Changing a training sequence-length setting does not increase that inference limit.</p>"
+        ],
+        [
+          "budget",
+          "What fills a chat context window",
+          "<table><thead><tr><th>Part</th><th>Notes</th></tr></thead><tbody><tr><td>System prompt and chat template</td><td>Role markers and instructions added around every message.</td></tr><tr><td>Conversation history</td><td>Earlier messages and replies, or their summary after compaction.</td></tr><tr><td>Attached files</td><td>The full text of each attachment.</td></tr><tr><td>Knowledge passages</td><td>The retrieved chunks, when Knowledge is on.</td></tr><tr><td>Response reserve</td><td>Room kept free for the reply (Response tokens).</td></tr></tbody></table><p>The context meter adds these up. When they no longer fit, shorten the history, attach less, retrieve fewer passages or lower Response tokens.</p>"
         ],
         [
           "interpretation",
@@ -747,17 +785,17 @@
         [
           "three-artifacts",
           "Three artifacts, three jobs",
-          "<table><thead><tr><th>Artifact</th><th>What it is for</th></tr></thead><tbody><tr><td>Transformers base weights</td><td>The pretrained model used by Magnite Space’s LoRA training flow.</td></tr><tr><td>GGUF model</td><td>A model for local inference with a compatible llama.cpp engine.</td></tr><tr><td>LoRA adapter</td><td>A small learned addition that needs its matching base weights.</td></tr></tbody></table>"
+          "<table><thead><tr><th>Artifact</th><th>What it is for</th></tr></thead><tbody><tr><td>Transformers base weights</td><td>The pretrained model used by Magnite Space’s LoRA training flow.</td></tr><tr><td>GGUF model</td><td>A model for local inference with a compatible llama.cpp engine.</td></tr><tr><td>LoRA adapter</td><td>A small learned addition that needs its matching base weights.</td></tr></tbody></table><p>A Transformers checkpoint is a folder: <code>config.json</code> describes the architecture, <code>*.safetensors</code> files hold the weights, and tokenizer files define the vocabulary and chat template. A GGUF file packs weights, tokenizer and settings into one file, usually quantized. Names such as <code>Q4_K_M</code> or <code>Q8_0</code> give the approximate bits per weight: lower numbers are smaller and faster but lose more quality.</p>"
         ],
         [
           "choose-a-base",
           "Choose a base for your task",
-          "<p>Check the model’s architecture, tokenizer, license and runtime support. Start with a model your machine can load reliably. A larger download is not automatically a better starting point for your data or device.</p><p>Use a stable base snapshot when comparing experiments. Keep the same model and evaluation prompts while you test a dataset or recipe change.</p>"
+          "<p>Check the model’s architecture, tokenizer, license and runtime support. Start with a model your machine can load reliably. A larger download is not automatically a better starting point for your data or device.</p><p>Use a stable base snapshot when comparing experiments. Keep the same model and evaluation prompts while you test a dataset or recipe change.</p><p>Instruction-tuned models (often named Instruct or Chat) have already been trained to follow requests and are the usual starting point for both chat and adapters. Base models continue text and suit training on plain documents. Check the license on the model card before using a model or an adapter built on it in your work.</p>"
         ],
         [
           "local-engine",
           "Match the local engine",
-          "<p>Magnite Space separates inference from training. Auto selects a compatible inference engine; individual overrides live in the Model settings of a conversation. Training uses the Python training runtime and supported transformer weights.</p><p>An installed package does not guarantee that every architecture or device will work. Read the capability message and resource estimate for the configuration you select.</p>"
+          "<p>Magnite Space separates inference from training. Auto selects a compatible inference engine; individual overrides live in the Model settings of a conversation. Training uses the Python training runtime and supported transformer weights.</p><p>An installed package does not guarantee that every architecture or device will work. Read the capability message and resource estimate for the configuration you select.</p><table><thead><tr><th>Engine</th><th>Runs</th><th>Notes</th></tr></thead><tbody><tr><td>llama.cpp</td><td>GGUF files</td><td>Efficient on CPUs and Apple silicon; adapters only as GGUF at load time.</td></tr><tr><td>torch</td><td>Transformers checkpoints</td><td>The engine used for trained LoRA adapters.</td></tr><tr><td>vLLM</td><td>Transformers checkpoints</td><td>Optional; for supported GPUs, writes its log to <code>vllm.log</code> in the data folder.</td></tr><tr><td>Ollama</td><td>Models served by Ollama</td><td>Uses a running Ollama service on this computer.</td></tr></tbody></table>"
         ]
       ]
     },
@@ -777,7 +815,7 @@
         [
           "define-success",
           "Define a visible result",
-          "<p>Choose a task you can recognize in the output. For example: answer support requests in a specific structure, extract a few fields, or follow a concise house style. Write representative examples of the desired response.</p><p>Training data should demonstrate the behavior you want. Repeated contradictions make the task harder to learn.</p>"
+          "<p>Choose a task you can recognize in the output. For example: answer support requests in a specific structure, extract a few fields, or follow a concise house style. Write representative examples of the desired response.</p><p>Training data should demonstrate the behavior you want. Repeated contradictions make the task harder to learn.</p><p>Adapters are best at <em>how</em> a model answers: format, tone, structure, a fixed set of labels. They are an unreliable way to add new facts; for reference material that changes, use <a href=\"magnite-docs://article/rag\">retrieval</a> instead. A few dozen consistent, carefully written examples often show whether a format is being learned; a broad behavior needs many more, covering the situations you care about.</p>"
         ],
         [
           "patterns",
@@ -788,6 +826,11 @@
           "review-data",
           "Review examples before importing",
           "<ul><li>Remove empty rows, malformed records and accidental duplicates.</li><li>Keep instructions and answers consistent with the intended task.</li><li>Inspect unusually long examples; a sequence-length limit can truncate them.</li><li>Use data you are allowed to process, and remove content that should not become part of an adapter.</li></ul>"
+        ],
+        [
+          "checklist",
+          "A five-minute review",
+          "<ol><li>Read twenty random rows, not just the first ones.</li><li>Sort by length and read the longest and the shortest few.</li><li>Search for repeated openings, signatures or disclaimers that you do not want copied.</li><li>Look for two similar requests with different answers, and decide which one is right.</li><li>Check for names, addresses, keys or other private details that should not end up in an adapter.</li></ol>"
         ],
         [
           "holdout",
@@ -823,7 +866,7 @@
         [
           "duplicates",
           "Repeated records can cross a split",
-          "<p>A random row split can put copies or near-copies of an example on both sides. Evaluation then measures familiarity with related material as well as performance on unseen cases. Review duplicates and shared origins before treating a held-out set as independent.</p>"
+          "<p>A random row split can put copies or near-copies of an example on both sides. Evaluation then measures familiarity with related material as well as performance on unseen cases. Review duplicates and shared origins before treating a held-out set as independent.</p><p>Exact duplicates are easy to find by comparing rows after trimming whitespace and changing case. Near-duplicates, such as the same message with a different greeting or a template filled in with different names, need a closer look; they inflate a validation score just as much.</p>"
         ],
         [
           "split",
@@ -834,6 +877,11 @@
           "leakage",
           "Preprocessing can leak information too",
           "<p>Leakage occurs when evaluation information influences model development in a way that would not be available for a genuinely new request. Fit learned preprocessing on training data, and use the corresponding transformation on held-out data. Revising a recipe repeatedly against the same test set also changes what that score can tell you.</p>"
+        ],
+        [
+          "practice",
+          "Prepare the split yourself when it matters",
+          "<p>Because the built-in split is by row, create separate files when the boundary matters: for example, one file of conversations from January to October to train on and a second from November to evaluate against, or all examples from one customer in the same file. Train on the first file with a validation split of zero, then compare the adapter and the base model on requests from the second.</p>"
         ]
       ]
     },
@@ -853,17 +901,17 @@
         [
           "formats",
           "Pick a supported format",
-          "<p>Magnite Space accepts UTF-8 JSONL, CSV and plain text. JSONL stores one complete JSON object per line. Message records preserve roles; a prompt/response pair is normalized into a user message and an assistant message.</p><div id=\"dataset-example\"></div><div class=\"article-callout\"><strong>These are format examples</strong>The sample contains only two rows. It is meant to test ingestion, not train a useful assistant.</div>"
+          "<p>Magnite Space accepts UTF-8 JSONL, CSV and plain text. JSONL stores one complete JSON object per line. Message records preserve roles; a prompt/response pair is normalized into a user message and an assistant message.</p><div id=\"dataset-example\"></div><div class=\"article-callout\"><strong>These are format examples</strong>The sample contains only two rows. It is meant to test ingestion, not train a useful assistant.</div><p>The file extension chooses the parser: <code>.jsonl</code>, <code>.ndjson</code> and <code>.json</code> are read as JSONL (one object per line, not a JSON array), <code>.csv</code> as CSV, and anything else as plain text. Files must be UTF-8; a byte-order mark is accepted.</p>"
         ],
         [
           "other-fields",
           "Other supported record shapes",
-          "<p>You can also use a text field, instruction/input/output records, or a messages array with valid role and content strings. Plain-text import creates normalized training examples.</p><p>Keep a consistent schema within a file. Check row-level errors rather than assuming an import skipped a malformed record.</p>"
+          "<p>You can also use a text field, instruction/input/output records, or a messages array with valid role and content strings. Plain-text import creates normalized training examples.</p><p>Keep a consistent schema within a file. Check row-level errors rather than assuming an import skipped a malformed record.</p><table><thead><tr><th>JSONL record</th><th>How it is used</th></tr></thead><tbody><tr><td><code>messages</code></td><td>A list of <code>role</code>/<code>content</code> objects; roles must be system, user or assistant.</td></tr><tr><td><code>instruction</code>, optional <code>input</code>, <code>output</code></td><td>Instruction and input become one user message; output becomes the assistant reply.</td></tr><tr><td><code>prompt</code> and <code>response</code></td><td>A user message and an assistant reply. Both must be non-empty.</td></tr><tr><td><code>prompt</code> and <code>completion</code></td><td>Joined with a newline into one text.</td></tr><tr><td><code>text</code></td><td>Trained as plain text.</td></tr><tr><td><code>input</code>, <code>instruction</code> or <code>content</code> alone</td><td>Trained as plain text.</td></tr></tbody></table><p>CSV files use the same rules when a column is named text, instruction, prompt, content or input; otherwise each row's first non-empty column becomes the text. In plain-text files, blank lines separate examples and a long paragraph is split at sentence boundaries into pieces of about 900 characters.</p>"
         ],
         [
           "import-checks",
           "Check the imported result",
-          "<p>Open Training, import the file, and verify the row count and dataset selection. Dataset files referenced by queued or running jobs cannot be deleted. Magnite Space’s current CSV field limit is 131,072 characters.</p><p>For conversational examples, inspect how the selected model’s tokenizer formats messages. The training sequence length is a separate setting from the number of dataset rows.</p>"
+          "<p>Open Training, import the file, and verify the row count and dataset selection. Dataset files referenced by queued or running jobs cannot be deleted. Magnite Space’s current CSV field limit is 131,072 characters.</p><p>For conversational examples, inspect how the selected model’s tokenizer formats messages. The training sequence length is a separate setting from the number of dataset rows.</p><p>An import stops at the first bad row and names it, for example “Row 12: prompt and response must be nonempty strings” or “Row 3: invalid JSON”. Fix that row and import again; nothing is partly imported. The app keeps a normalized copy of the data, so editing the original file later does not change an imported dataset.</p>"
         ]
       ]
     },
@@ -884,17 +932,17 @@
         [
           "recipe",
           "Read the recipe in groups",
-          "<table><thead><tr><th>Control</th><th>What to consider</th></tr></thead><tbody><tr><td>Learning rate</td><td>The starting optimizer step size. Record it and compare controlled runs.</td></tr><tr><td>Epochs / max steps</td><td>How long training runs. A positive max-step setting limits the run by optimizer steps.</td></tr><tr><td>Batch size</td><td>Examples processed together per device. It affects memory requirements.</td></tr><tr><td>Sequence length</td><td>The maximum training input length after tokenization; longer examples can be truncated.</td></tr><tr><td>Rank / alpha</td><td>Adapter size and scaling.</td></tr><tr><td>Validation split / seed</td><td>Held-out evaluation and reproducibility of the data split.</td></tr></tbody></table>"
+          "<table><thead><tr><th>Control</th><th>What to consider</th></tr></thead><tbody><tr><td>Learning rate</td><td>The starting optimizer step size. Record it and compare controlled runs.</td></tr><tr><td>Epochs / max steps</td><td>How long training runs. A positive max-step setting limits the run by optimizer steps.</td></tr><tr><td>Batch size</td><td>Examples processed together per device. It affects memory requirements.</td></tr><tr><td>Sequence length</td><td>The maximum training input length after tokenization; longer examples can be truncated.</td></tr><tr><td>Rank / alpha</td><td>Adapter size and scaling.</td></tr><tr><td>Validation split / seed</td><td>Held-out evaluation and reproducibility of the data split.</td></tr></tbody></table><p>Defaults and ranges in Magnite Space:</p><table><thead><tr><th>Control</th><th>Default</th><th>Range</th></tr></thead><tbody><tr><td>Learning rate</td><td>0.0002</td><td>above 0, up to 1</td></tr><tr><td>Epochs</td><td>3</td><td>1–100</td></tr><tr><td>Max steps</td><td>0 (use epochs)</td><td>up to 100,000</td></tr><tr><td>Batch size</td><td>1</td><td>1–128</td></tr><tr><td>Sequence length</td><td>512</td><td>8–8,192 tokens</td></tr><tr><td>Rank / alpha</td><td>8 / 16</td><td>1–512 / 1–1,024</td></tr><tr><td>Dropout</td><td>0.05</td><td>0 to below 1</td></tr><tr><td>Warm-up</td><td>3% of steps</td><td>0–100%</td></tr><tr><td>Validation split</td><td>0</td><td>0–50%</td></tr><tr><td>Seed</td><td>42</td><td>any whole number</td></tr></tbody></table><p>Steps per epoch are the training rows divided by the batch size, rounded up: 200 rows at batch size 4 give 50 steps per epoch and 150 steps over three epochs. Warm-up raises the learning rate gradually over the first steps.</p>"
         ],
         [
           "controlled-run",
           "Make the comparison interpretable",
-          "<p>Save a named configuration, use the same base snapshot and dataset, and change one major control at a time. A seed helps make a comparison more repeatable, but results can still differ across hardware and runtime versions.</p><p>Use a short run to check that the chosen inputs and runtime work. Evaluate quality with held-out examples before increasing the duration.</p>"
+          "<p>Save a named configuration, use the same base snapshot and dataset, and change one major control at a time. A seed helps make a comparison more repeatable, but results can still differ across hardware and runtime versions.</p><p>Use a short run to check that the chosen inputs and runtime work. Evaluate quality with held-out examples before increasing the duration.</p><p>Typical first adjustments: if loss barely moves, try more epochs or a somewhat higher learning rate; if loss falls fast while validation loss rises, try fewer epochs, a lower learning rate or more varied data. Raise the rank only when a lower one clearly underfits.</p>"
         ],
         [
           "capability",
           "Read capability messages",
-          "<p>Magnite Space probes supported quantization and estimates memory for the selected recipe. Treat the estimate as advisory. If a target-module name is not present on an architecture, the current fallback may use all-linear; inspect the saved run and log.</p>"
+          "<p>Magnite Space probes supported quantization and estimates memory for the selected recipe. Treat the estimate as advisory. If a target-module name is not present on an architecture, the current fallback may use all-linear; inspect the saved run and log.</p><p>On NVIDIA GPUs training uses 16-bit mixed precision automatically. Quantized (QLoRA) runs also use gradient checkpointing, which saves memory by recomputing some values and runs more slowly.</p>"
         ]
       ]
     },
@@ -927,7 +975,7 @@
         [
           "score",
           "A metric is a view of behavior",
-          "<p>Training loss summarizes the fitted objective. Validation loss can help reveal a widening gap between training and held-out behavior. Rising validation loss alongside falling training loss is a reason to investigate overfitting, rather than assume more updates will help.</p><p>Compare loss with consistent preprocessing and evaluation data. Also inspect task-specific behavior: answer correctness, useful formatting, failure cases and performance on less common inputs. A single average can leave important differences hidden.</p>"
+          "<p>Training loss summarizes the fitted objective. Validation loss can help reveal a widening gap between training and held-out behavior. Rising validation loss alongside falling training loss is a reason to investigate overfitting, rather than assume more updates will help.</p><p>Compare loss with consistent preprocessing and evaluation data. Also inspect task-specific behavior: answer correctness, useful formatting, failure cases and performance on less common inputs. A single average can leave important differences hidden.</p><ul><li><strong>Underfitting</strong>: training and validation loss both stay high; answers ignore the pattern you trained.</li><li><strong>A good fit</strong>: both fall and level off close together; held-out prompts show the new behavior.</li><li><strong>Overfitting</strong>: training loss keeps falling while validation loss rises; replies copy training phrases or fail on slightly different requests.</li></ul>"
         ],
         [
           "magnite",
@@ -952,7 +1000,7 @@
         [
           "loss",
           "Training loss is one signal",
-          "<p>Training loss measures the objective on training examples. A lower value by itself does not establish that the adapter performs better on new requests. Check outputs against your task and compare with the base model.</p>"
+          "<p>Training loss measures the objective on training examples. A lower value by itself does not establish that the adapter performs better on new requests. Check outputs against your task and compare with the base model.</p><p>Magnite records loss at every step. With a small batch size each step sees only a few examples, so the curve is jagged; judge the trend, using the chart's smoothing, rather than single points. A sudden spike that does not recover, or a loss shown as not a number, usually points to a learning rate that is too high.</p>"
         ],
         [
           "validation",
@@ -962,7 +1010,7 @@
         [
           "telemetry",
           "Separate device and run readings",
-          "<table><thead><tr><th>Signal</th><th>How to read it</th></tr></thead><tbody><tr><td>Loss / validation</td><td>Recorded measurements for the selected run.</td></tr><tr><td>Steps per second</td><td>Training throughput, not generated chat tokens per second.</td></tr><tr><td>Device memory / utilization</td><td>Device-wide usage; other processes may contribute.</td></tr><tr><td>Missing value</td><td>Unknown or not measured, never an assumed zero.</td></tr></tbody></table>"
+          "<table><thead><tr><th>Signal</th><th>How to read it</th></tr></thead><tbody><tr><td>Loss / validation</td><td>Recorded measurements for the selected run.</td></tr><tr><td>Steps per second</td><td>Training throughput, not generated chat tokens per second.</td></tr><tr><td>Device memory / utilization</td><td>Device-wide usage; other processes may contribute.</td></tr><tr><td>Missing value</td><td>Unknown or not measured, never an assumed zero.</td></tr></tbody></table><p>Learning-rate charts show warm-up at the start: the rate climbs over the first 3% of steps, then falls. Gradient norm measures how large each update is; brief spikes are normal, but steadily growing values are another sign the learning rate is too high.</p>"
         ],
         [
           "next-step",
@@ -989,7 +1037,7 @@
         [
           "budget",
           "Training has several memory costs",
-          "<p>Loading base weights is only part of the budget. Adapter training also needs intermediate activations and optimizer-related state. A model that fits for inference can still exceed memory during training.</p><p>Quantized base weights may reduce one part of the requirement. They do not remove all other allocations.</p>"
+          "<p>Loading base weights is only part of the budget. Adapter training also needs intermediate activations and optimizer-related state. A model that fits for inference can still exceed memory during training.</p><p>Quantized base weights may reduce one part of the requirement. They do not remove all other allocations.</p><table><thead><tr><th>Part</th><th>Rough size</th></tr></thead><tbody><tr><td>Base weights, 16-bit</td><td>2 bytes per parameter: about 3 GB for 1.5B, 14 GB for 7B</td></tr><tr><td>Base weights, 4-bit</td><td>A little over half a byte per parameter</td></tr><tr><td>LoRA adapter and its optimizer state</td><td>Small: usually well under 1% of the base parameters</td></tr><tr><td>Activations</td><td>Grow with batch size × sequence length; often the part that runs out</td></tr></tbody></table><p>Halving the sequence length or the batch size roughly halves the activation memory.</p>"
         ],
         [
           "reduce",
@@ -999,7 +1047,7 @@
         [
           "platform",
           "Check the platform",
-          "<p>Supported devices and optional packages vary by build. Magnite Space’s Diagnostics view shows package availability and device measurements. Missing measurements remain unknown. The current app does not support QLoRA on macOS.</p>"
+          "<p>Supported devices and optional packages vary by build. Magnite Space’s Diagnostics view shows package availability and device measurements. Missing measurements remain unknown. The current app does not support QLoRA on macOS.</p><p>The published Linux and Windows packages train on the CPU, which works for small models but is slow; the macOS package uses the Apple GPU (Metal). Unload the chat model before training so the two do not compete for memory.</p>"
         ]
       ]
     },
@@ -1021,12 +1069,12 @@
         [
           "lora-concept",
           "A small addition to a frozen base",
-          "<p>LoRA keeps the pretrained weights fixed and learns smaller update matrices. The trained adapter works together with the base model. You can keep separate adapters for different tasks without copying a full trained model for each one.</p><div class=\"flow-diagram\"><div class=\"flow-node\">Base weights<br><small>Frozen</small></div><span class=\"flow-arrow\">+</span><div class=\"flow-node adapter\">LoRA adapter<br><small>Trainable</small></div><span class=\"flow-arrow\">→</span><div class=\"flow-node\">Adapted model<br><small>Base + adapter</small></div></div>"
+          "<p>LoRA keeps the pretrained weights fixed and learns smaller update matrices. The trained adapter works together with the base model. You can keep separate adapters for different tasks without copying a full trained model for each one.</p><div class=\"flow-diagram\"><div class=\"flow-node\">Base weights<br><small>Frozen</small></div><span class=\"flow-arrow\">+</span><div class=\"flow-node adapter\">LoRA adapter<br><small>Trainable</small></div><span class=\"flow-arrow\">→</span><div class=\"flow-node\">Adapted model<br><small>Base + adapter</small></div></div><p>How small is it? For one 4,096 × 4,096 weight matrix, a rank-8 LoRA update adds two thin matrices with 8 × (4,096 + 4,096) = 65,536 trainable values, against 16.8 million in the original: about 0.4%. The adapter file holds only these additions, which is why it is megabytes rather than gigabytes.</p>"
         ],
         [
           "rank",
           "What rank changes",
-          "<p>Rank controls the size of the low-rank update. A larger rank adds trainable parameters and memory cost; it is not a guarantee of better output. Alpha affects update scaling, and target modules determine where the adapter is applied.</p>"
+          "<p>Rank controls the size of the low-rank update. A larger rank adds trainable parameters and memory cost; it is not a guarantee of better output. Alpha affects update scaling, and target modules determine where the adapter is applied.</p><p>The update is multiplied by alpha ÷ rank, so the defaults (alpha 16, rank 8) scale it by 2. If you raise the rank, raise alpha with it to keep the same scale. Magnite applies the adapter to the attention projections <code>q_proj</code> and <code>v_proj</code> by default; when a model names its layers differently the trainer maps them or falls back to all linear layers, and the event log says which. Dropout (0.05 by default) randomly ignores part of the update during training to reduce overfitting.</p>"
         ],
         [
           "quantization",
@@ -1052,17 +1100,17 @@
         [
           "retrieval",
           "How retrieval works in Magnite Space",
-          "<p>Knowledge imports documents, divides their text into chunks and stores searchable embeddings locally. A query retrieves relevant passages that can be added to the chat context. This does not update the chat model’s weights.</p>"
+          "<p>Knowledge imports documents, divides their text into chunks and stores searchable embeddings locally. A query retrieves relevant passages that can be added to the chat context. This does not update the chat model’s weights.</p><div class=\"concept-flow\"><span>Your question</span><i>→</i><span>Search the index</span><i>→</i><span>Top passages</span><i>→</i><span>Prompt + passages</span><i>→</i><span>Reply</span></div><p>Each question is searched separately. The passages are added to that prompt only and shown with the reply, so you can see what the model was given.</p>"
         ],
         [
           "choose",
           "Choose the workflow for your goal",
-          "<p>For changing reference material, try retrieval and check the passages it finds. For a repeated output behavior, consider an adapter and evaluate it on held-out examples. You can use both workflows, but evaluate each contribution separately.</p>"
+          "<p>For changing reference material, try retrieval and check the passages it finds. For a repeated output behavior, consider an adapter and evaluate it on held-out examples. You can use both workflows, but evaluate each contribution separately.</p><table><thead><tr><th></th><th>Retrieval (Knowledge)</th><th>Adapter (Training)</th></tr></thead><tbody><tr><td>Best for</td><td>Facts and documents that change</td><td>A consistent format, tone or task</td></tr><tr><td>Update by</td><td>Adding or removing a document</td><td>Training a new run</td></tr><tr><td>Shows its source</td><td>Yes, the passages used</td><td>No</td></tr><tr><td>Costs</td><td>Context window space on every question</td><td>Training time and memory, once</td></tr></tbody></table>"
         ],
         [
           "local",
           "What to check locally",
-          "<p>The first embedding-model use can require a download. Current chunk size and overlap controls are measured in words. Scanned PDFs need OCR that Magnite Space does not currently provide.</p><p>A retrieved passage does not guarantee a faithful response from the model. Read the source passage and verify important details. Removing a document from the index does not remove the original source file.</p>"
+          "<p>The first embedding-model use can require a download. Current chunk size and overlap controls are measured in words. Scanned PDFs need OCR that Magnite Space does not currently provide.</p><p>A retrieved passage does not guarantee a faithful response from the model. Read the source passage and verify important details. Removing a document from the index does not remove the original source file.</p><p>If answers ignore the passages, check the passages first with Try a question. Poor passages usually mean chunks that are too large or too small for your documents, a question worded differently from the text, or a PDF whose text came out jumbled. Good passages with a poor answer usually mean the model is too small or the context is too full.</p>"
         ]
       ]
     },
@@ -1082,7 +1130,7 @@
         [
           "activate",
           "Activate with the matching base",
-          "<p>Open Adapters after a successful run and activate the new adapter. Magnite Space uses its recorded base model with the PEFT/torch inference flow. Activation restarts the inference model; it is not a zero-restart multi-adapter switch.</p><p>Make sure the resolved base snapshot remains accessible. An adapter is not a standalone set of full model weights.</p>"
+          "<p>Open Adapters after a successful run and activate the new adapter. Magnite Space uses its recorded base model with the PEFT/torch inference flow. Activation restarts the inference model; it is not a zero-restart multi-adapter switch.</p><p>Make sure the resolved base snapshot remains accessible. An adapter is not a standalone set of full model weights.</p><p>Adapters run with the torch engine. llama.cpp loads only GGUF-format adapters, and only when the model is loaded, so a trained adapter is used through the Transformers base model, not a GGUF copy of it.</p>"
         ],
         [
           "compare",
@@ -1092,7 +1140,7 @@
         [
           "export",
           "Export a portable copy",
-          "<p>Magnite Space exports an adapter archive with metadata and safetensors weights. It does not include the base model. Import expects a valid Magnite Space adapter export and rejects a duplicate registered ID.</p><p>Keep a known-good export before deleting an adapter. Record the dataset and run configuration alongside your result.</p>"
+          "<p>Magnite Space exports an adapter archive with metadata and safetensors weights. It does not include the base model. Import expects a valid Magnite Space adapter export and rejects a duplicate registered ID.</p><p>Keep a known-good export before deleting an adapter. Record the dataset and run configuration alongside your result.</p><p>An import needs a valid LoRA configuration and <code>adapter_model.safetensors</code>. Pickle weights (<code>adapter_model.bin</code>) are refused because loading them could run code. The adapter's metadata records the base model snapshot it was trained on, and that snapshot must still be available on the computer that activates it.</p>"
         ]
       ]
     },
@@ -1113,17 +1161,17 @@
         [
           "import",
           "Dataset import fails",
-          "<p>Check the encoding, file format and row number in the error. JSONL needs one valid JSON object per line. Prompt/response values need nonempty strings. The current CSV field-size limit can reject oversized records.</p>"
+          "<p>Check the encoding, file format and row number in the error. JSONL needs one valid JSON object per line. Prompt/response values need nonempty strings. The current CSV field-size limit can reject oversized records.</p><p>Common messages: <em>invalid JSON</em> (a line is not a complete object, often a trailing comma or a pretty-printed record over several lines); <em>missing or extra CSV fields</em> (an unquoted comma or line break inside a value); <em>must be UTF-8 encoded text</em> (re-save the file as UTF-8).</p>"
         ],
         [
           "load",
           "Base model or runtime is unavailable",
-          "<p>Confirm that training is using compatible transformer weights, not a GGUF-only snapshot. Review installed package versions in Diagnostics and the selected run’s capability message. Keep the original base snapshot accessible when activating an adapter.</p>"
+          "<p>Confirm that training is using compatible transformer weights, not a GGUF-only snapshot. Review installed package versions in Diagnostics and the selected run’s capability message. Keep the original base snapshot accessible when activating an adapter.</p><p>“Training dependencies missing” in a source install means the backend was installed without its ML extras; install <code>backend[ml]</code> into the same environment the app uses. QLoRA additionally needs bitsandbytes and a supported GPU, and is not available on macOS; use plain LoRA there.</p>"
         ],
         [
           "memory",
           "Training stops with a memory error",
-          "<p>Inspect the device-wide memory reading and other active work. Reduce batch size or sequence length, then retry a short run with one change recorded. Use a smaller model if the available memory remains insufficient.</p>"
+          "<p>Inspect the device-wide memory reading and other active work. Reduce batch size or sequence length, then retry a short run with one change recorded. Use a smaller model if the available memory remains insufficient.</p><p>Unload the chat model first: a loaded model and a training run on the same device compete for memory. Then try, in order: a shorter sequence length, batch size 1, QLoRA where supported, a smaller base model.</p>"
         ],
         [
           "result",
@@ -1131,9 +1179,14 @@
           "<p>Inspect your dataset for inconsistent targets and repeated examples. Compare the adapter against the base on prompts that were not used for training. Confirm that the intended adapter is active. A successful training status confirms execution, not model quality.</p>"
         ],
         [
+          "other",
+          "Other common problems",
+          "<table><thead><tr><th>Symptom</th><th>What to check</th></tr></thead><tbody><tr><td>Stop or Cancel seems slow</td><td>Cancelling is cooperative: loading, embedding or a training step has to return first.</td></tr><tr><td>Context exceeds the limit</td><td>Start a new conversation, lower Response tokens or retrieve fewer passages.</td></tr><tr><td>Adapter import rejected</td><td>Use a complete Magnite export; an adapter whose ID is already registered is refused.</td></tr><tr><td>Adapter chat fails</td><td>The matching Transformers base model must be available; a GGUF copy does not satisfy it.</td></tr><tr><td>Data-directory change has no effect</td><td>Restart the app; <code>MAGNITE_HOME</code> takes precedence and existing data is not moved.</td></tr><tr><td>“Data folder already in use”</td><td>Another copy of the app or backend uses the same data directory. Close it; do not delete the lock file.</td></tr></tbody></table>"
+        ],
+        [
           "report",
           "Collect a useful report",
-          "<p>Record the configuration and error text. Settings → Diagnostics offers a reviewable report with runtime details. Local logs can include file paths and model names; inspect what you copy before sharing.</p>"
+          "<p>Record the configuration and error text. Settings → Diagnostics offers a reviewable report with runtime details. Local logs can include file paths and model names; inspect what you copy before sharing.</p><p>A useful report names the app version, operating system, hardware, engine and model format, the steps that reproduce the problem and the error text. Leave out private datasets, tokens and your whole data folder.</p>"
         ]
       ]
     },
@@ -1154,7 +1207,7 @@
         [
           "terms",
           "The working vocabulary",
-          "<table><thead><tr><th>Term</th><th>Meaning here</th></tr></thead><tbody><tr><td>Base model</td><td>The pretrained weights an adapter is built for.</td></tr><tr><td>Adapter</td><td>Learned task-specific parameters used with the base.</td></tr><tr><td>Dataset</td><td>The examples imported for a training job.</td></tr><tr><td>Token</td><td>A piece of text produced by the model’s tokenizer.</td></tr><tr><td>Sequence length</td><td>The training input-length limit after tokenization.</td></tr><tr><td>Epoch</td><td>A pass through the training examples.</td></tr><tr><td>Step</td><td>A recorded optimizer update in the run.</td></tr><tr><td>Validation</td><td>Evaluation on held-out examples.</td></tr><tr><td>Quantization</td><td>A lower-precision representation of model weights.</td></tr><tr><td>RAG</td><td>Retrieval-augmented generation: add relevant passages to the context.</td></tr></tbody></table>"
+          "<table><thead><tr><th>Term</th><th>Meaning here</th></tr></thead><tbody><tr><td>Base model</td><td>The pretrained weights an adapter is built for.</td></tr><tr><td>Adapter</td><td>Learned task-specific parameters used with the base.</td></tr><tr><td>Dataset</td><td>The examples imported for a training job.</td></tr><tr><td>Token</td><td>A piece of text produced by the model’s tokenizer.</td></tr><tr><td>Sequence length</td><td>The training input-length limit after tokenization.</td></tr><tr><td>Epoch</td><td>A pass through the training examples.</td></tr><tr><td>Step</td><td>A recorded optimizer update in the run.</td></tr><tr><td>Validation</td><td>Evaluation on held-out examples.</td></tr><tr><td>Quantization</td><td>A lower-precision representation of model weights.</td></tr><tr><td>RAG</td><td>Retrieval-augmented generation: add relevant passages to the context.</td></tr></tbody></table><table><thead><tr><th>Term</th><th>Meaning here</th></tr></thead><tbody><tr><td>Context window</td><td>The most tokens a model can consider at once, prompt and reply together.</td></tr><tr><td>Chat template</td><td>The tokenizer's rule for turning roles and messages into one sequence.</td></tr><tr><td>Temperature</td><td>How strongly generation favors the most likely tokens; lower is steadier.</td></tr><tr><td>Loss</td><td>How poorly the model predicted the training targets; lower means a closer fit.</td></tr><tr><td>Learning rate</td><td>The size of each optimizer update.</td></tr><tr><td>Batch size</td><td>Examples processed together for one update.</td></tr><tr><td>Overfitting</td><td>Fitting the training data in a way that does not carry over to new inputs.</td></tr><tr><td>LoRA</td><td>Low-rank adaptation: training small update matrices beside frozen base weights.</td></tr><tr><td>QLoRA</td><td>LoRA on a base model loaded with 4-bit or 8-bit weights.</td></tr><tr><td>Rank</td><td>The size of a LoRA update; higher means more trainable values.</td></tr><tr><td>GGUF</td><td>A single-file model format for llama.cpp, usually quantized.</td></tr><tr><td>Safetensors</td><td>A weight file format that cannot run code when loaded.</td></tr><tr><td>Embedding</td><td>A vector that places texts with similar meaning close together.</td></tr><tr><td>Chunk</td><td>A passage of a document stored and searched as one unit.</td></tr><tr><td>Top-k</td><td>How many passages retrieval returns per question.</td></tr><tr><td>Engine</td><td>The runtime that loads a model and generates text: llama.cpp, torch, vLLM or Ollama.</td></tr></tbody></table>"
         ],
         [
           "read-controls",
