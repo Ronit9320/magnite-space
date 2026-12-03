@@ -47,15 +47,17 @@ inline bool visibleText(QWidget &parent, const QString &fragment) {
 }
 
 inline void drag(QWidget *widget, const QPointF &from, const QPointF &to, int holdMs = 0) {
+    // Build each event just before it is sent. Mouse events made without a device share one pointer
+    // state, so a move built up front rewrites the press's scene position and the press misses its item.
     QMouseEvent press(QEvent::MouseButtonPress, from, widget->mapToGlobal(from.toPoint()),
         Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(widget, &press);
     QMouseEvent move(QEvent::MouseMove, to, widget->mapToGlobal(to.toPoint()),
         Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
-    QMouseEvent release(QEvent::MouseButtonRelease, to, widget->mapToGlobal(to.toPoint()),
-        Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
-    QCoreApplication::sendEvent(widget, &press);
     QCoreApplication::sendEvent(widget, &move);
     if (holdMs) pump(holdMs);
+    QMouseEvent release(QEvent::MouseButtonRelease, to, widget->mapToGlobal(to.toPoint()),
+        Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
     QCoreApplication::sendEvent(widget, &release);
 }
 
