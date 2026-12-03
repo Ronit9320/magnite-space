@@ -69,8 +69,8 @@ int runDocsChecks(const QString &captures) {
                 subjects += b->isVisible();
             check(subjects == 7 && articleLinks == 0, "every topic subject starts collapsed");
         }
-        // Builds without Blueprints and Tool mode omit their three articles.
-        const int expectedArticles = Features::blueprintsAndTools ? 26 : 23;
+        // Builds without Blueprints and Tool mode omit their seven articles.
+        const int expectedArticles = Features::blueprintsAndTools ? 32 : 25;
         check(docs.library().error().isEmpty() && docs.library().articles().size() == expectedArticles &&
                   docs.library().groups().size() == 7,
               "every complete offline article for this build in seven subjects");
