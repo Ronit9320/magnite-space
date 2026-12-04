@@ -20,7 +20,7 @@ All three native package jobs and the combined artifact gate passed for
 `3ee0a4c325faaa7b97b23ae116a6f3a0002e7a4c` in
 [run 41081185134](https://github.com/Ronit9320/magnite_llm/actions/runs/41081185134).
 Phase 4 and later phases remain NOT STARTED. See the implementation record below and
-[integration inventory](MULTIPLATFORM_INTEGRATION_INVENTORY.md).
+[integration inventory](archive/MULTIPLATFORM_INTEGRATION_INVENTORY.md).
 
 The owner requested this Markdown handoff only for this session. Do not interpret
 its creation as permission to merge branches, push changes, publish another
@@ -208,7 +208,7 @@ through recurring manual version edits.
 ## Phase 0 — inventory and integration preparation
 
 Status: **COMPLETE** — 2026-10-30; inventory and Linux baseline recorded in
-[MULTIPLATFORM_INTEGRATION_INVENTORY.md](MULTIPLATFORM_INTEGRATION_INVENTORY.md).
+[MULTIPLATFORM_INTEGRATION_INVENTORY.md](archive/MULTIPLATFORM_INTEGRATION_INVENTORY.md).
 The actual pushed Windows branch is `windows-build-fix` (`2350dff`), not `windows`.
 Integration started at local dev `f3d8d36`, retaining its planning commit above
 remote dev `af5fb18`.
@@ -483,7 +483,7 @@ behaviour changes; this plan must not become the sole source of user instruction
   created `release/integration` from that commit. Windows was pushed as
   `windows-build-fix`, tip `2350dff`. Full inputs, merge bases, shared-file review,
   tool versions and baseline results are in the
-  [inventory](MULTIPLATFORM_INTEGRATION_INVENTORY.md).
+  [inventory](archive/MULTIPLATFORM_INTEGRATION_INVENTORY.md).
 - Phase 0 COMPLETE. Reviewed and integrated Mac `86950a8`, with semantic
   resolutions preserving Linux updater behavior and dependency pins. No Windows
   merge yet: Phase 2 depends on Phase 1 native acceptance. All source branches
