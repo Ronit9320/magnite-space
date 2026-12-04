@@ -1,6 +1,9 @@
 # app/src/testing/ — desktop verification
 
-These suites are compiled into `magnite-app` and started by CLI flags in `main.cpp`. The only
+These suites are compiled into `magnite-app` and started by CLI flags in `main.cpp`. This is deliberate:
+the package smoke tests (`packaging/smoke_appimage.py`, `packaging/windows/smoke_package.py`,
+`packaging/macos/verify_installed.sh`) run `--ui-check` and `--selftest` against the installed app,
+so don't move them into a separate test-only binary. The only
 separate test binary is `magnite-update-tests` (`update_tests.cpp`, CTest).
 
 | Flag / env | What runs | Where |
