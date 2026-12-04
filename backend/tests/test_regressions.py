@@ -35,6 +35,8 @@ from backend.training.datasets import DatasetStore, _normalize_jsonl, _normalize
 from backend.training.jobs import TrainingJobManager
 from backend.training.schemas import TrainingConfig
 from backend.request_work import request_work, ClientDisconnected
+from backend.training.trainer import _resolve_base
+from backend.rag.chunking import extract_content, extract_text
 
 
 class FakeEngine(BaseEngine):
@@ -474,4 +476,99 @@ class StoreTests(unittest.TestCase):
             restored.shutdown()
 
 
-if __name__ == '__main__': unittest.main()
+
+
+class OctoberApiTests(unittest.IsolatedAsyncioTestCase):
+    asyncSetUp = ApiTests.asyncSetUp
+    asyncTearDown = ApiTests.asyncTearDown
+    archive = ApiTests.archive
+
+    async def test_export_urls_are_unique_and_immutable(self):
+        urls = []
+        for identifier in ('adapter:collision', 'adapter-collision', 'adapter:collision'):
+            if identifier != 'adapter:collision' or not urls:
+                path = self.archive(record=dict(id=identifier, name=identifier, base_model='test', path=''))
+                self.assertEqual((await self.client.post('/adapters/import', json={'path': str(path)})).status_code, 201)
+            result = await self.client.post('/adapters/export/' + identifier)
+            self.assertEqual(result.status_code, 200, result.text)
+            urls.append(result.json()['download_path'])
+        self.assertEqual(len(set(urls)), 3)
+        for url, expected in zip(urls, ('adapter:collision', 'adapter-collision', 'adapter:collision')):
+            import io
+            response = await self.client.get(url)
+            with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+                self.assertEqual(json.loads(archive.read('record.json'))['id'], expected)
+        results = await asyncio.gather(
+            self.client.get(urls[0]),
+            self.client.post('/adapters/export/adapter:collision'),
+            self.client.post('/adapters/export/adapter:collision'))
+        self.assertTrue(all(result.status_code == 200 for result in results))
+        self.assertNotEqual(results[1].json()['download_path'], results[2].json()['download_path'])
+        self.assertEqual(results[0].content, (await self.client.get(urls[0])).content)
+        rec = adapters._get_store().get('adapter:collision')
+        rec.path = str(self.root/'missing')
+        adapters._get_store().upsert(rec)
+        self.assertEqual((await self.client.post('/adapters/export/'+rec.id)).status_code, 400)
+        self.assertEqual((await self.client.get(urls[0])).status_code, 200)
+
+    async def test_corrupt_weights_and_incomplete_config_are_rejected(self):
+        for corrupt_config in (False, True):
+            path = self.archive()
+            with zipfile.ZipFile(path) as z:
+                contents = {n: z.read(n) for n in z.namelist()}
+            contents['weights/adapter_config.json' if corrupt_config else 'weights/adapter_model.safetensors'] = (
+                b'{"peft_type":"LORA"}' if corrupt_config else b'not a tensor')
+            with zipfile.ZipFile(path, 'w') as z:
+                for name, data in contents.items(): z.writestr(name, data)
+            response = await self.client.post('/adapters/import', json={'path': str(path)})
+            self.assertEqual(response.status_code, 400, response.text)
+            self.assertEqual(adapters._get_store().list(), [])
+            self.assertEqual(list((self.root/'adapters/imports').iterdir()), [])
+
+    async def test_model_mismatch_chat_and_completion(self):
+        for endpoint, body in [('chat', {'messages':[{'role':'user','content':'hi'}]}), ('completion', {'prompt':'hi'})]:
+            for stream in (False, True):
+                response = await self.client.post('/inference/'+endpoint, json={**body, 'model':'different', 'stream':stream})
+                self.assertEqual(response.status_code, 400, response.text)
+                response = await self.client.post('/inference/'+endpoint, json={**body, 'model':'test', 'stream':stream})
+                self.assertEqual(response.status_code, 200, response.text)
+
+    async def test_registered_snapshot_is_used_by_training_and_activation(self):
+        from backend.routes import models
+        from backend.models.schemas import ModelRecord
+        from backend.adapters.schemas import AdapterRecord
+        path = self.root/'snapshot'
+        path.mkdir()
+        record = ModelRecord(id='huggingface:owner--model', name='x', source='huggingface', ref='owner/model', path=str(path))
+        models._get_registry()._store.upsert(record)
+        self.assertEqual(_resolve_base(record.id), str(path))
+        rec = AdapterRecord(id='a', name='a', base_model=record.id, path=str(self.root))
+        adapters._get_store().upsert(rec)
+        with patch('backend.inference.supervisor.TorchPeftEngine', return_value=FakeEngine('test')) as engine:
+            self.sup.activate_adapter(rec.id)
+            engine.assert_called_once_with(str(path), str(self.root))
+        path.rmdir()
+        with self.assertRaises(ValueError): _resolve_base(record.id)
+
+    async def test_raw_and_path_documents_match_and_bad_pdf_is_400(self):
+        with patch.object(rag.embeddings, 'is_available', return_value=True), patch.object(rag.embeddings, 'embed_documents', side_effect=lambda texts, model, truncate_dim=0: np.ones((len(texts),2),dtype=np.float32)):
+            for kind, content in [('html','<script>irrelevant</script><p>Actual answer</p>'), ('md','# Actual answer\n[link](https://example.com)')]:
+                path = self.root/('doc.'+kind)
+                path.write_text(content)
+                self.assertEqual(chunk_text(extract_content(content, kind)), chunk_text(extract_text(str(path), kind)))
+                for body, expected in (({'name':path.name, 'kind':kind, 'content':content}, 201), ({'path':str(path)}, 409)):
+                    response = await self.client.post('/rag/documents', json=body)
+                    # The path ingest yields the very same chunks as the raw one, so it is refused as a duplicate.
+                    self.assertEqual(response.status_code, expected, response.text)
+                    if expected == 409:
+                        self.assertIn('already in Knowledge', response.text)
+            path = self.root/'broken.pdf'
+            path.write_bytes(b'%PDF-1.7\ntruncated')
+            response = await self.client.post('/rag/documents', json={'path':str(path)})
+            self.assertEqual(response.status_code, 400, response.text)
+            response = await self.client.post('/rag/documents', json={'name':'raw.pdf','content':'%PDF-1.7'})
+            self.assertEqual(response.status_code, 400)
+
+
+if __name__ == "__main__":
+    unittest.main()

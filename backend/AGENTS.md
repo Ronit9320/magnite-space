@@ -43,7 +43,8 @@ Python ≥3.10 package `backend` (`src/backend/`), started by the desktop app or
 
 `PYTHONPATH=backend/src .venv/bin/python -m unittest discover -s backend/tests -v` (offline). Lint: `ruff check --config backend/pyproject.toml backend tools packaging` (CI runs it; syntax must work on Python 3.10).
 To find the tests for a module, use the "Backend modules and the tests that import them" table in
-`CODEMAP.md`. Many older fixes live in campaign files (`test_break_fixes_2026_11.py`,
-`test_october_fixes.py`, `test_regressions.py`, `test_backend_audit.py`). Put new tests in the
-subsystem file (`test_rag_*.py`, `test_model_*.py`, `test_blueprint_*.py`, …).
+`CODEMAP.md`. Test files are named by subsystem (`test_rag_*.py`, `test_model_*.py`,
+`test_training_*.py`, `test_blueprint_*.py`, `test_inference_requests.py`,
+`test_startup_and_shutdown.py`, …); add new tests to the matching file, not to a per-campaign file.
+`test_regressions.py` holds the shared API fixtures (`ApiTests`, `FakeEngine`) that other files reuse.
 `live_*.py` scripts need real models and are not part of discovery.
