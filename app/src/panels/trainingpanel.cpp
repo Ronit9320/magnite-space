@@ -1520,7 +1520,7 @@ void TrainingPanel::requestEstimate() {
         const double available=memory["available_bytes"].toDouble();
         const double low=e["memory_low_bytes"].toDouble(), high=e["memory_high_bytes"].toDouble();
         QStringList lines;
-        lines << (high>0 ? "Memory needed: ~"+gb(low)+"–"+gb(high) : "Memory needed: unavailable for this model");
+        lines << (high>0 ? "Memory needed: "+TrainingFormat::memoryRange(low,high) : "Memory needed: unavailable for this model");
         lines << (available>0 ? memory["kind"].toString()+" available: "+gb(available) : memory["kind"].toString()+": available memory unknown");
         if (e["adapter_bytes"].toDouble()>0) lines << "Adapter: ~"+formatBytes(static_cast<qint64>(e["adapter_bytes"].toDouble()));
         if (e["duration_high_seconds"].toDouble()>0)
@@ -1529,7 +1529,7 @@ void TrainingPanel::requestEstimate() {
         else lines << "Estimated time: calibrates after a matching run";
         if (e["steps"].isDouble()) lines << QString("%1 optimiser steps").arg(e["steps"].toInt());
         m_estimateLabel->setText(lines.join("    ·    "));
-        m_budgetSummary->setText(high>0 ? "~"+gb(low)+"–"+gb(high)+" estimated" : "Estimate unavailable for this model");
+        m_budgetSummary->setText(high>0 ? TrainingFormat::memoryRange(low,high)+" estimated" : "Estimate unavailable for this model");
         m_estimateLabel->setToolTip(e["assumptions"].toString()+"\n"+e["detail"].toString());
         if (available>0 && high>0) { m_memoryBar->setValue(qBound(0,qRound(high/available*100),100)); m_memoryBar->show(); }
     });
@@ -2039,15 +2039,17 @@ void TrainingPanel::requestDialogEstimate() {
         {"target_modules",recipe["targetModules"]},{"quantization",precision.startsWith("4-bit")?"4bit":precision.startsWith("8-bit")?"8bit":"none"},
         {"validation_split",recipe["validationSplit"].toDouble()/100}};
     const int generation=m_dialogEstimateGeneration;
-    m_client->post("/training/estimate",body,[this,generation](int status,const QJsonDocument &doc) {
+    const auto advice=TrainingFormat::memoryAdvice(recipe["batchSize"].toInt(),recipe["maxLength"].toInt(),recipe["rank"].toInt(),
+                                                   m_quantizationAvailable,precision!="None");
+    m_client->post("/training/estimate",body,[this,generation,advice](int status,const QJsonDocument &doc) {
         if (!m_configuring || generation!=m_dialogEstimateGeneration || !m_dialogEstimate) return;
         if (status!=200 || !doc.isObject()) { m_dialogEstimate->setText("Resource estimate unavailable. Change a setting to retry. Training can still be started."); return; }
         const auto estimate=doc.object(); const auto memory=estimate["memory"].toObject();
         const double low=estimate["memory_low_bytes"].toDouble(),high=estimate["memory_high_bytes"].toDouble(),available=memory["available_bytes"].toDouble();
         auto gb=[](double bytes) { return formatBytes(static_cast<qint64>(bytes)); };
-        QString summary=high>0 ? (qFuzzyCompare(low,high)?"~"+gb(high):"~"+gb(low)+"–"+gb(high))+" estimated" : "Memory estimate unavailable for this model";
+        QString summary=high>0 ? TrainingFormat::memoryRange(low,high)+" estimated" : "Memory estimate unavailable for this model";
         if (available>0) summary+=" · "+gb(available)+" "+memory["kind"].toString()+" available";
-        if (available>0 && high>available) summary+="\nMay exceed available memory. Try a smaller batch or shorter sequence.";
+        if (available>0 && high>available) summary+="\n"+advice;
         summary+="\nAdvisory estimate; actual usage depends on the training workload.";
         m_dialogEstimate->setText(summary); m_dialogEstimate->setToolTip(estimate["assumptions"].toString()+"\n"+estimate["detail"].toString());
         QTimer::singleShot(0,this,&TrainingPanel::fitRunDialog);   // the estimate (and any warning) may need more room

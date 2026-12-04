@@ -524,6 +524,48 @@ void staleDatasetChecks() {
         dialog->reject();
     }
 }
+
+// Item 13: memory advice names only settings that can still go down.
+void memoryAdviceChecks() {
+    using TrainingFormat::memoryAdvice;
+    const auto minimal = memoryAdvice(1, 128, 4, false, false);
+    check(!minimal.contains("batch") && !minimal.contains("sequence") && !minimal.contains("rank") && minimal.contains("smaller base model"),
+          "settings already at their floor are not suggested: " + minimal);
+    const auto roomy = memoryAdvice(8, 2048, 64, true, false);
+    check(roomy.contains("smaller batch size") && roomy.contains("shorter max sequence length") && roomy.contains("lower LoRA rank") && roomy.contains("4-bit"),
+          "settings with room are suggested: " + roomy);
+    check(!memoryAdvice(8, 2048, 64, true, true).contains("4-bit"), "4-bit is not suggested when it is already on");
+    check(!memoryAdvice(8, 2048, 64, false, false).contains("4-bit"), "4-bit is not suggested where it is unavailable");
+    check(minimal.startsWith("May exceed available memory. Try "), "the advice reads as one sentence: " + minimal);
+    check(TrainingFormat::memoryRange(7.80e9, 7.84e9) == "~7.8 GB" && TrainingFormat::memoryRange(7.0e9, 7.8e9) == "~7.0 GB–7.8 GB",
+          "memory ranges collapse only when both ends read the same: " + TrainingFormat::memoryRange(7.80e9, 7.84e9));
+
+    RouteFixture fixture;
+    if (!fixture.listen(QHostAddress::LocalHost)) { check(false, "fixture listens"); return; }
+    fixture.routes["/models"] = json(QJsonArray{model("huggingface:org--tiny", "tiny", "huggingface", "org/tiny", "/m/tiny")});
+    fixture.routes["/datasets"] = json(QJsonArray{QJsonObject{{"id", "d1"}, {"name", "notes"}, {"rows", 60}}});
+    fixture.routes["/training/jobs"] = "[]";
+    fixture.routes["/training/estimate"] = json(QJsonObject{{"memory_low_bytes", 7.80e9}, {"memory_high_bytes", 7.84e9},
+                                                            {"memory", QJsonObject{{"available_bytes", 5.0e9}, {"kind", "unified memory"}}}});
+    BackendClient client;
+    client.setBaseUrl(QString("http://127.0.0.1:%1").arg(fixture.serverPort()));
+    TrainingPanel training;
+    training.resize(1300, 900);
+    training.setBackendClient(&client);
+    training.show();
+    check(waitFor([&fixture] { return fixture.requests.contains("GET /datasets") && fixture.requests.contains("GET /models"); }), "inputs are requested");
+    pump(150);
+    training.applySettingsJson(R"({"baseModel":"tiny","dataset":"notes","batchSize":1,"maxLength":512,"rank":8})");
+    for (auto *button : training.findChildren<QPushButton *>()) if (button->text() == "+ New run") { button->click(); break; }
+    auto *dialog = training.findChild<QDialog *>("trainingRunDialog");
+    auto *estimate = dialog ? dialog->findChild<QLabel *>("trainingDialogEstimate") : nullptr;
+    check(estimate && waitFor([estimate] { return estimate->text().contains("May exceed"); }), "the dialog warns about memory: " + (estimate ? estimate->text() : QString()));
+    if (!estimate) return;
+    check(!estimate->text().contains("batch"), "batch 1 is not told to use a smaller batch: " + estimate->text());
+    check(estimate->text().contains("shorter max sequence length"), "a 512-token run is told to shorten it: " + estimate->text());
+    check(estimate->text().contains("~7.8 GB estimated") && !estimate->text().contains("7.8 GB–7.8 GB"), "a range that rounds to one value shows once: " + estimate->text());
+    dialog->reject();
+}
 }  // namespace
 
 int runBehaviourChecks() {
@@ -541,6 +583,7 @@ int runBehaviourChecks() {
     baselineChooserChecks();
     runNameChecks();
     staleDatasetChecks();
+    memoryAdviceChecks();
     fprintf(stderr, "[behaviour] %s (%d failures)\n", failures ? "FAIL" : "PASS", failures);
     return failures;
 }

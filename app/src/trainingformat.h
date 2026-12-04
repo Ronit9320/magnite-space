@@ -72,4 +72,24 @@ inline QString uniqueRunName(const QString &name, const QStringList &existing) {
     return base + QLatin1Char(' ') + QString::number(next);
 }
 
+// "~7.8 GB" when both ends read the same, otherwise "~7.0 GB–7.8 GB".
+inline QString memoryRange(double low, double high) {
+    const QString a = formatBytes(static_cast<qint64>(low)), b = formatBytes(static_cast<qint64>(high));
+    return QStringLiteral("~") + (a == b ? b : a + QStringLiteral("–") + b);
+}
+
+// What to change when a run may not fit, naming only settings that can still go down:
+// batch above 1, sequence above 128 tokens, rank above 4, 4-bit where available and off.
+inline QString memoryAdvice(int batch, int maxLength, int rank, bool quantizationAvailable, bool quantized) {
+    QStringList options;
+    if (batch > 1) options << QStringLiteral("a smaller batch size");
+    if (maxLength > 128) options << QStringLiteral("a shorter max sequence length");
+    if (rank > 4) options << QStringLiteral("a lower LoRA rank");
+    if (quantizationAvailable && !quantized) options << QStringLiteral("4-bit precision (QLoRA)");
+    options << QStringLiteral("a smaller base model");
+    QString list = options.takeLast();
+    if (!options.isEmpty()) list = options.join(QStringLiteral(", ")) + QStringLiteral(" or ") + list;
+    return QStringLiteral("May exceed available memory. Try ") + list + QLatin1Char('.');
+}
+
 }  // namespace TrainingFormat
