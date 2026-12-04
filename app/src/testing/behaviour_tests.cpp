@@ -1154,6 +1154,60 @@ void deviceWordingChecks() {
     check(dialogTexts.filter("Not reported").isEmpty(), "unreported readings are left out: " + dialogTexts.join(" | "));
     check(!dialogTexts.contains("Runtime") && dialogTexts.filter("SYSTEM").isEmpty(), "no SYSTEM runtime row: " + dialogTexts.join(" | "));
 }
+// Item 29: Compare says up front when it is full, clears its message, and its dialog can view or download each model.
+void compareChecks() {
+    RouteFixture fixture;
+    if (!fixture.listen(QHostAddress::LocalHost)) { check(false, "fixture listens"); return; }
+    QJsonArray models;
+    for (int i = 0; i < 4; ++i)
+        models.append(QJsonObject{{"repo_id", QString("org/m%1").arg(i)}, {"pipeline_tag", "text-generation"}, {"formats", QJsonArray{"gguf"}},
+                                  {"downloads", 100 - i}, {"downloaded", i == 1}});
+    fixture.routes["/models/discover"] = json(models);
+    fixture.routes["/models/sizes"] = "{}";
+    fixture.routes["/training/telemetry"] = "{}";
+    fixture.routes["/models/hub-detail"] = json(QJsonObject{{"repo_id", "org/m2"}, {"pipeline_tag", "text-generation"}});
+    BackendClient client;
+    client.setBaseUrl(QString("http://127.0.0.1:%1").arg(fixture.serverPort()));
+    ModelHubPanel hub;
+    hub.resize(1180, 850);
+    hub.setBackendClient(&client);
+    hub.show();
+    auto compareButton = [&hub](const QString &repo) -> QPushButton * {
+        for (auto *button : hub.findChildren<QPushButton *>("hubCardCompare"))
+            if (button->property("hubRepo").toString() == repo && button->isVisibleTo(&hub)) return button;
+        return nullptr;
+    };
+    check(waitFor([&] { return compareButton("org/m3") != nullptr; }), "four cards load");
+    for (int i = 0; i < 3; ++i) if (auto *button = compareButton(QString("org/m%1").arg(i))) button->click();
+    pump(50);
+    auto *fourth = compareButton("org/m3");
+    check(fourth && !fourth->isEnabled() && fourth->toolTip().contains("three"), "the fourth Compare is disabled with the reason: " + (fourth ? fourth->toolTip() : QString()));
+    if (fourth) fourth->click();
+    pump(30);
+    QStringList shown;
+    QTimer::singleShot(150, [&shown, &hub] {
+        auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        if (!dialog) return;
+        for (auto *button : dialog->findChildren<QPushButton *>()) if (button->isVisibleTo(dialog)) shown << button->objectName() + ":" + button->text() + ":" + (button->isEnabled() ? "on" : "off");
+        for (auto *button : dialog->findChildren<QPushButton *>("hubCompareView"))
+            if (button->property("hubRepo").toString() == "org/m2") { button->click(); return; }
+        dialog->reject();
+        Q_UNUSED(hub);
+    });
+    hub.findChild<QPushButton *>("hubCompareModels")->click();
+    check(shown.filter(QRegularExpression("^hubCompareView:View:on")).size() == 3, "each model can be viewed from the comparison: " + shown.join(" | "));
+    check(shown.filter(QRegularExpression("^hubCompareDownload:Download:on")).size() == 2 && shown.contains("hubCompareDownload:Downloaded:off"),
+          "each model can be downloaded, and a downloaded one says so: " + shown.join(" | "));
+    check(waitFor([&hub] { auto *c = hub.findChild<QPushButton *>("hubDetailCompare"); return c && c->isVisibleTo(&hub); }), "View opens that model's page");
+    if (auto *back = hub.findChild<QAbstractButton *>("hubBack")) back->click();
+    pump(50);
+    for (auto *button : hub.findChildren<QPushButton *>()) if (button->text() == "Clear comparison") { button->click(); break; }
+    pump(30);
+    QStringList visible;
+    for (auto *label : hub.findChildren<QLabel *>()) if (label->isVisibleTo(&hub)) visible << label->text();
+    check(visible.filter("Compare up to three").isEmpty(), "clearing the comparison clears its message: " + visible.filter("Compare up").join(" | "));
+    check(compareButton("org/m3") && compareButton("org/m3")->isEnabled(), "after clearing, every card can be compared again");
+}
 }  // namespace
 
 int runBehaviourChecks() {
@@ -1185,6 +1239,7 @@ int runBehaviourChecks() {
     variantDownloadChecks();
     cardFillerChecks();
     deviceWordingChecks();
+    compareChecks();
     fprintf(stderr, "[behaviour] %s (%d failures)\n", failures ? "FAIL" : "PASS", failures);
     return failures;
 }

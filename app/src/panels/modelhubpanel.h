@@ -75,6 +75,7 @@ private:
     void showDeviceDetails();
     void startDownload();
     void startVariantDownload();
+    void updateCompareAvailability();
     void updateVariantAction();
     void cancelDownload();
     void deleteLocalModel();

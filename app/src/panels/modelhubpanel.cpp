@@ -561,7 +561,7 @@ void ModelHubPanel::setupDiscovery() {
         m_filterButton->setAccessibleName(expanded ? "Hide model filters" : "Show model filters");
     });
     connect(m_compareButton, &QPushButton::clicked, this, &ModelHubPanel::showComparison);
-    connect(clear, &QPushButton::clicked, this, [this] { m_compared.clear(); m_comparisonData.clear(); renderCards();
+    connect(clear, &QPushButton::clicked, this, [this] { m_compared.clear(); m_comparisonData.clear(); status({}); renderCards();
         if (m_pages->currentIndex() == 1) renderDetails(); });
 }
 
@@ -833,6 +833,7 @@ void ModelHubPanel::renderCards() {
     m_compareTray->setVisible(!m_compared.isEmpty());
     m_compareCount->setText(m_compared.size() == 1 ? QString("1 of 3 selected · Select one more to compare") : QString("%1 of 3 models selected").arg(m_compared.size()));
     m_compareButton->setEnabled(m_compared.size() >= 2);
+    updateCompareAvailability();
     m_cardHost->updateGeometry();
 }
 
@@ -848,6 +849,18 @@ void ModelHubPanel::toggleComparison(const QString &repo, bool checked) {
     m_compareTray->setVisible(!m_compared.isEmpty());
     m_compareCount->setText(m_compared.size() == 1 ? QString("1 of 3 selected · Select one more to compare") : QString("%1 of 3 models selected").arg(m_compared.size()));
     m_compareButton->setEnabled(m_compared.size() >= 2);
+    updateCompareAvailability();
+}
+
+// A full comparison (three models) disables every other Compare button and says why, before any click.
+void ModelHubPanel::updateCompareAvailability() {
+    auto apply = [this](QPushButton *button, const QString &repo) {
+        const bool full = m_compared.size() >= 3 && !m_compared.contains(repo);
+        button->setEnabled(!full);
+        button->setToolTip(full ? QString("Compare holds three models. Remove one to add another.") : QString("Select up to three models to compare"));
+    };
+    for (auto *button : findChildren<QPushButton *>("hubCardCompare")) apply(button, button->property("hubRepo").toString());
+    for (auto *button : findChildren<QPushButton *>("hubDetailCompare")) apply(button, m_detailRepo);
 }
 
 void ModelHubPanel::showComparison() {
@@ -907,7 +920,28 @@ void ModelHubPanel::showComparison() {
         auto *name = modelLink(repo, header);
         name->setObjectName("hubComparisonModelName");
         heading->addWidget(name);
+        // Act on a model straight from the comparison: open its page, or download it from there.
+        auto *actionCell = new QWidget(header);
+        auto *actionRow = new QHBoxLayout(actionCell);
+        actionRow->setContentsMargins(0, 2, 0, 0);
+        actionRow->setSpacing(8);
+        auto *view = new Button("View", actionCell);
+        view->setObjectName("hubCompareView");
+        view->setProperty("hubRepo", repo);
+        view->setAccessibleName("View " + repo);
+        connect(view, &QPushButton::clicked, &dialog, [this, &dialog, repo] { dialog.accept(); openDetails(repo); });
+        const bool local = model.value("downloaded").toBool(), busy = downloading(repo);
+        auto *download = new Button(local ? "Downloaded" : busy ? "Downloading…" : "Download", actionCell);
+        download->setObjectName("hubCompareDownload");
+        download->setProperty("hubRepo", repo);
+        download->setAccessibleName("Download " + repo);
+        download->setEnabled(!local && !busy);
+        connect(download, &QPushButton::clicked, &dialog, [this, &dialog, repo] { dialog.accept(); openDetails(repo); startDownload(); });
+        actionRow->addWidget(view);
+        actionRow->addWidget(download);
+        actionRow->addStretch();
         heading->addStretch();
+        heading->addWidget(actionCell);   // on the header's bottom edge, level across columns
         connect(name, &QPushButton::clicked, &dialog, [this, &dialog, repo] {
             dialog.accept();
             openDetails(repo);
@@ -1031,6 +1065,7 @@ void ModelHubPanel::renderDetails() {
         compare->setChecked(m_compared.contains(m_detailRepo));
         compare->setText(compare->isChecked() ? "Added to comparison" : "Compare");
     });
+    QTimer::singleShot(0, this, &ModelHubPanel::updateCompareAvailability);
     auto *actions = new QVBoxLayout;
     actions->setSpacing(8);
     m_detailAction = new Button({}, m_details);
