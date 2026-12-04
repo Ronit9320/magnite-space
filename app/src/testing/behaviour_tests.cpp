@@ -3,6 +3,7 @@
 #include "backend_client.h"
 #include "modellabels.h"
 #include "panels/trainingpanel.h"
+#include "panels/chatpanel.h"
 
 #include <QComboBox>
 #include <QElapsedTimer>
@@ -137,12 +138,50 @@ void trainingModelListChecks() {
     check(bge >= 0 && combo->itemData(bge, Qt::ToolTipRole).toString() == embed, "the disabled entry explains why");
     check(bge >= 0 && combo->itemText(bge).endsWith("not trainable"), "the entry says it is not trainable");
 }
+void chatPickerChecks() {
+    RouteFixture fixture;
+    if (!fixture.listen(QHostAddress::LocalHost)) { check(false, "fixture listens"); return; }
+    const QString snapshotB = "/cache/models--b--Smol-GGUF/snapshots/0123456789abcdef0123456789abcdef01234567";
+    QJsonArray models{
+        model("huggingface:a--Smol-GGUF", "Smol-GGUF", "huggingface", "a/Smol-GGUF", "/cache/models--a--Smol-GGUF/snapshots/fedcba"),
+        model("huggingface:b--Smol-GGUF", "Smol-GGUF", "huggingface", "b/Smol-GGUF", snapshotB),
+    };
+    fixture.routes["/models"] = json(models);
+    // The backend reports the loaded model as its resolved cache path, not its registry id.
+    const QJsonObject loaded{{"engine", QJsonObject{{"name", "llamacpp"}, {"description", "llama.cpp"}}}, {"loaded_model", snapshotB}};
+    fixture.routes["/inference/load"] = json(loaded);
+    BackendClient client;
+    client.setBaseUrl(QString("http://127.0.0.1:%1").arg(fixture.serverPort()));
+    ChatPanel chat;
+    chat.setBackendClient(&client);
+    auto *picker = chat.findChild<QComboBox *>("conversationModelPicker");
+    check(waitFor([picker] { return picker && picker->count() == 2; }), "chat lists the local models");
+    if (!picker || picker->count() != 2) return;
+    check(picker->itemText(0) != picker->itemText(1), "two repos with the same file name are told apart in the chat picker");
+    QStringList toast;
+    QObject::connect(&chat, &ChatPanel::modelLoaded, &chat, [&toast](const QString &name) { toast << name; });
+    chat.loadModel("huggingface:b--Smol-GGUF");
+    check(waitFor([&toast] { return toast.count() == 1; }), "loading a model announces it");
+    check(picker->currentText() == "Smol-GGUF · b", "after loading, the picker shows the model name, not its cache path: " + picker->currentText());
+    check(!toast.isEmpty() && toast.first() == "Smol-GGUF · b",
+          "the loaded toast uses the picker's name: " + toast.join(" | "));
+    // A model downloaded after the chat list was read: the picker refreshes and shows its name.
+    models.append(model("huggingface:c--Fresh", "Fresh", "huggingface", "c/Fresh", "/cache/models--c--Fresh/snapshots/1111"));
+    fixture.routes["/models"] = json(models);
+    fixture.routes["/inference/load"] = json(QJsonObject{{"engine", loaded["engine"]}, {"loaded_model", "/cache/models--c--Fresh/snapshots/1111"}});
+    chat.loadModel("huggingface:c--Fresh");
+    check(waitFor([&toast] { return toast.count() == 2; }), "loading a newly downloaded model announces it");
+    check(waitFor([picker] { return picker->currentText() == "Fresh"; }),
+          "a newly downloaded model shows its name after loading: " + picker->currentText());
+    check(toast.count() == 2 && toast.last() == "Fresh", "the toast names the new model");
+}
 }  // namespace
 
 int runBehaviourChecks() {
     failures = 0;
     modelLabelChecks();
     trainingModelListChecks();
+    chatPickerChecks();
     fprintf(stderr, "[behaviour] %s (%d failures)\n", failures ? "FAIL" : "PASS", failures);
     return failures;
 }

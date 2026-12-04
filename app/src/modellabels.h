@@ -5,6 +5,7 @@
 #include <QJsonArray>
 #include <QStringList>
 #include <QJsonObject>
+#include <QRegularExpression>
 #include <QString>
 #include <QVector>
 
@@ -21,6 +22,21 @@ inline QString displayName(const QJsonObject &model) {
     if (!name.isEmpty()) return name;
     // "huggingface:Qwen--Qwen3-0.6B" -> "Qwen3-0.6B"
     return model.value("id").toString().section(':', -1).section(QStringLiteral("--"), -1).section('/', -1);
+}
+
+// A readable name for a model reference that is not in a list: a registry id
+// ("huggingface:Qwen--Qwen3-0.6B"), a Hub cache path (".../models--org--repo/snapshots/<hash>")
+// or a file path ("/models/smol.Q4_K_M.gguf").
+inline QString nameFromRef(const QString &ref) {
+    const QStringList parts = ref.split(QRegularExpression(QStringLiteral("[/\\\\]")), Qt::SkipEmptyParts);
+    for (const auto &part : parts)
+        if (part.startsWith(QStringLiteral("models--"))) return part.section(QStringLiteral("--"), -1);
+    if (parts.size() > 1) {
+        QString file = parts.last();
+        if (file.endsWith(QStringLiteral(".gguf"), Qt::CaseInsensitive)) file.chop(5);
+        return file;
+    }
+    return ref.section(':', -1).section(QStringLiteral("--"), -1);
 }
 
 // Who the entry comes from: the Hub publisher, or where a non-Hub model lives.

@@ -78,7 +78,10 @@ private:
     // The picker shows readable names; these map between them and backend model IDs.
     static QString displayModelName(const QJsonObject &model);
     QString selectedModelId() const;
+    // Select by registry id, cache path or Hub ref; an unknown model refreshes the list first.
     void selectModelId(const QString &id);
+    // The picker's name for a model reference (id or resolved path), else a readable fallback.
+    QString modelLabel(const QString &ref) const;
 
 protected:
     void changeEvent(QEvent *event) override;
@@ -259,6 +262,11 @@ private:
     QTimer *m_usageTimer = nullptr;
     quint64 m_usageRequest = 0;
     bool m_modelLoaded = false;
+    QJsonArray m_models;            // last /models list, for matching paths back to entries
+    QString m_pendingModel;         // selected before the list knew it; applied after the refresh
+    QString m_loadedRef;            // engine's loaded_model, as last reported
+    int modelRow(const QString &ref) const;
+    void loadModelRef(const QString &modelRef);
     int m_autoCompactPercent = 85;
     bool m_preparing = false;          // measuring or compacting before a send
     quint64 m_prepareRequest = 0;
