@@ -211,6 +211,8 @@ private:
     QMenu *m_runMenu = nullptr;
     // The training job this device is running (or queued), when it can still be stopped.
     bool canStopActiveRun() const;
+    // Run A of the comparison follows the run on screen, with the baseline it was last compared with.
+    void followDisplayedRunInComparison();
     QPushButton *m_loadPreset = nullptr;
     QPlainTextEdit *m_log;
     QWidget *m_logBody = nullptr;

@@ -16,6 +16,7 @@
 #include <QListWidget>
 #include <QMenu>
 #include <QTabBar>
+#include <QDateTime>
 #include <QPushButton>
 #include <QProgressBar>
 #include <QTableWidget>
@@ -399,6 +400,57 @@ void trainingStopChecks() {
     check(waitFor([&fixture] { return fixture.requests.contains("POST /training/cancel/run2"); }), "Stop active run cancels run2");
     check(badge->text().contains("Completed"), "the finished run on screen keeps its own badge: " + badge->text());
 }
+
+// Item 10: the baseline is the user's choice, labelled so two runs with one name differ, and remembered per run.
+void baselineChooserChecks() {
+    const QJsonObject labelled{{"id", "aaaaaa11"}, {"name", "test2"}, {"created_at", "2026-12-04T10:00:00Z"}};
+    const QString when = QDateTime::fromString("2026-12-04T10:00:00Z", Qt::ISODate).toLocalTime().toString("d MMM HH:mm");
+    check(TrainingFormat::runLabel(labelled) == "test2 · " + when + " · #aaaaaa", "run label has date and short id: " + TrainingFormat::runLabel(labelled));
+    check(TrainingFormat::runLabel({{"id", "x1"}}).startsWith("Untitled run"), "a nameless run still has a label");
+
+    RouteFixture fixture;
+    if (!fixture.listen(QHostAddress::LocalHost)) { check(false, "fixture listens"); return; }
+    fixture.routes["/models"] = "[]";
+    fixture.routes["/datasets"] = "[]";
+    fixture.routes["/training/jobs"] = json(QJsonArray{trainingJob("aaaaaa11", "test2", "done", "2026-12-04T10:00:00Z"),
+                                                       trainingJob("bbbbbb22", "test2", "done", "2026-12-03T09:00:00Z"),
+                                                       trainingJob("cccccc33", "other", "done", "2026-12-02T08:00:00Z")});
+    BackendClient client;
+    client.setBaseUrl(QString("http://127.0.0.1:%1").arg(fixture.serverPort()));
+    TrainingPanel training;
+    training.resize(1300, 900);
+    training.setBackendClient(&client);
+    training.show();
+    auto *runA = training.findChild<QComboBox *>("compareRunA");
+    auto *runB = training.findChild<QComboBox *>("compareRunB");
+    auto *runs = training.findChild<QListWidget *>("trainingRuns");
+    auto *summary = training.findChild<QLabel *>("trainingComparisonSummary");
+    check(runA && runB && runs && summary, "comparison controls are findable");
+    if (!runA || !runB || !runs || !summary) return;
+    check(waitFor([runs] { return runs->count() == 3; }), "three runs are listed");
+    auto selectRun = [runs](const QString &id) {
+        for (int i = 0; i < runs->count(); ++i) if (runs->item(i)->data(Qt::UserRole).toString() == id) runs->setCurrentRow(i);
+        pump(60);
+    };
+    training.findChild<QTabBar *>("trainingWorkspaceTabs")->setCurrentIndex(1);
+    selectRun("aaaaaa11");
+    training.findChild<QPushButton *>("trainingCompareAction")->click();
+    pump(100);
+    check(runA->currentData().toString() == "aaaaaa11", "comparison starts from the run on screen: " + runA->currentText());
+    check(runB->currentData().toString().isEmpty() && runB->currentText() == "Choose a baseline", "no baseline is picked for the user: " + runB->currentText());
+    QStringList labels;
+    for (int i = 1; i < runB->count(); ++i) labels << runB->itemText(i);
+    check(labels.filter("test2").size() == 2 && labels.filter("#aaaaaa").size() == 1 && labels.filter("#bbbbbb").size() == 1,
+          "same-named runs are told apart: " + labels.join(" | "));
+    runB->setCurrentIndex(runB->findData("bbbbbb22"));
+    pump(60);
+    check(summary->text().contains("#bbbbbb"), "the summary names the baseline unambiguously: " + summary->text());
+    selectRun("cccccc33");
+    check(runA->currentData().toString() == "cccccc33" && runB->currentData().toString().isEmpty(), "another run starts without a baseline: " + runB->currentText());
+    selectRun("aaaaaa11");
+    check(runB->currentData().toString() == "bbbbbb22", "a run's baseline is remembered: " + runB->currentText());
+}
+
 }  // namespace
 
 int runBehaviourChecks() {
@@ -413,6 +465,7 @@ int runBehaviourChecks() {
     memoryFitChecks();
     hubCardChecks();
     trainingStopChecks();
+    baselineChooserChecks();
     fprintf(stderr, "[behaviour] %s (%d failures)\n", failures ? "FAIL" : "PASS", failures);
     return failures;
 }

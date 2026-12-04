@@ -690,7 +690,20 @@ void TrainingPanel::setupUi() {
         selectors->addWidget(combo,1);
         connect(combo,&QComboBox::currentIndexChanged,this,&TrainingPanel::updateComparison);
     }
-    m_compareA->setAccessibleName("Run A, orange"); m_compareB->setAccessibleName("Run B, blue");
+    m_compareA->setAccessibleName("Run A, orange"); m_compareB->setAccessibleName("Baseline, blue");
+    // Each run remembers the baseline it was last compared with; a run without one starts unchosen.
+    connect(m_compareA,&QComboBox::currentIndexChanged,this,[this] {
+        const auto saved=QSettings().value("training/baselines/"+m_compareA->currentData().toString()).toString();
+        const QSignalBlocker blocker(m_compareB); m_compareB->setCurrentIndex(qMax(0,saved.isEmpty()?0:m_compareB->findData(saved)));
+        updateComparison();
+    });
+    // Restores and list refreshes block B's signals, so a change here is the user's choice.
+    connect(m_compareB,&QComboBox::currentIndexChanged,this,[this] {
+        const auto run=m_compareA->currentData().toString(), baseline=m_compareB->currentData().toString();
+        if (run.isEmpty() || run==baseline) return;
+        if (baseline.isEmpty()) QSettings().remove("training/baselines/"+run);
+        else QSettings().setValue("training/baselines/"+run,baseline);
+    });
     compare->addLayout(selectors);
     m_comparisonHint=new QLabel("Choose two runs to compare measured results and settings.",this);
     m_comparisonHint->setWordWrap(true); m_comparisonHint->setObjectName("cardMeta");
@@ -721,7 +734,7 @@ void TrainingPanel::setupUi() {
     connect(m_archiveToggle,&QPushButton::toggled,this,[this](bool open) {
         m_archive->setVisible(m_workspaceTabs->currentIndex()==0 || open);
         m_comparisonPanel->setVisible(open && m_workspaceTabs->currentIndex()==1); m_compareSummary->setVisible(open && m_workspaceTabs->currentIndex()==1);
-        if (open && m_compareA->count()>2 && m_compareA->currentIndex()==0) { m_compareA->setCurrentIndex(1); m_compareB->setCurrentIndex(2); }
+        if (open && m_compareA->currentIndex()==0) followDisplayedRunInComparison();
         if (!open && !m_displayedJob.isEmpty()) renderJob(m_displayedJob);
         else updateComparison();
     });
@@ -1365,15 +1378,20 @@ void TrainingPanel::refreshJobs() {
     });
 }
 
+void TrainingPanel::followDisplayedRunInComparison() {
+    const int index=m_compareA->findData(m_displayedJob["id"].toString());
+    if (index>0) m_compareA->setCurrentIndex(index);   // restores that run's baseline
+}
+
 void TrainingPanel::refreshComparisonOptions() {
     for (auto *combo : {m_compareA,m_compareB}) {
         const auto selected=combo->currentData().toString();
         const QSignalBlocker blocker(combo);
         combo->clear();
-        combo->addItem(combo==m_compareA ? "Choose run A" : "Choose run B",QString());
+        combo->addItem(combo==m_compareA ? "Choose a run" : "Choose a baseline",QString());
         for (const auto &value : m_jobs) {
             const auto job=value.toObject();
-            combo->addItem(job["name"].toString()+" · "+job["status"].toString()+" · "+job["id"].toString().left(8),job["id"].toString());
+            combo->addItem(TrainingFormat::runLabel(job),job["id"].toString());
         }
         const int index=combo->findData(selected);
         combo->setCurrentIndex(qMax(0,index));
@@ -1451,7 +1469,7 @@ void TrainingPanel::updateComparison() {
     m_comparisonTable->verticalScrollBar()->setValue(previousScroll);
     if (m_workspaceTabs->currentIndex()==1 && m_archiveToggle->isChecked() && !m_displayedJob.isEmpty()) {
         const auto baseline=m_displayedJob["id"]==b["id"]?a:b;
-        m_compareSummary->setText("Baseline  "+baseline["name"].toString()+"    ·    Orange: selected run    /    Blue: baseline");
+        m_compareSummary->setText("Baseline  "+TrainingFormat::runLabel(baseline)+"    ·    Orange: selected run    /    Blue: baseline");
         m_lossChart->setComparison(m_displayedJob["history"].toArray(),baseline["history"].toArray(),total);
     }
 }
@@ -1761,6 +1779,7 @@ void TrainingPanel::selectRun(const QString &id) {
         for (int i=0;i<m_runs->count();++i) if (m_runs->item(i)->data(Qt::UserRole).toString()==id) {
             m_runs->setCurrentRow(i); m_experiments->selectRow(i); break;
         }
+        if (m_workspaceTabs->currentIndex()==1 && m_archiveToggle->isChecked()) followDisplayedRunInComparison();
         updateComparison(); return;
     }
 }

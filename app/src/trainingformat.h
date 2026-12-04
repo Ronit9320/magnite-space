@@ -2,6 +2,7 @@
 
 #include "textformat.h"
 
+#include <QDateTime>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QString>
@@ -40,6 +41,17 @@ inline int progressPercent(int step, int total, double backendProgress, const QS
 inline QString epochText(double epoch, int epochs) {
     if (!std::isfinite(epoch) || epoch < 0) return countOf(epochs, QStringLiteral("epoch")) + QStringLiteral(" planned");
     return QStringLiteral("Epoch %1 of %2").arg(epoch, 0, 'f', 1).arg(epochs);
+}
+
+// "test2 · 4 Dec 15:30 · #a1b2c3": the date and a short id tell same-named runs apart.
+inline QString runLabel(const QJsonObject &job) {
+    QString name = job.value(QStringLiteral("name")).toString().trimmed();
+    if (name.isEmpty()) name = QStringLiteral("Untitled run");
+    QStringList parts{name};
+    const auto created = QDateTime::fromString(job.value(QStringLiteral("created_at")).toString(), Qt::ISODate);
+    if (created.isValid()) parts << created.toLocalTime().toString(QStringLiteral("d MMM HH:mm"));
+    parts << QStringLiteral("#") + job.value(QStringLiteral("id")).toString().left(6);
+    return parts.join(QStringLiteral(" · "));
 }
 
 }  // namespace TrainingFormat
