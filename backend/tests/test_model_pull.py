@@ -24,7 +24,7 @@ import httpx
 
 from backend.models import pull_worker
 from backend.models.registry import ModelRegistry
-from backend.models.schemas import PullJob, model_id
+from backend.models.schemas import model_id
 from backend.models.store import ModelStore
 from backend.routes import models
 from backend.server import app

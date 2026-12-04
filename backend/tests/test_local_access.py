@@ -1,6 +1,5 @@
 """Only the app that started the backend may drive it (ISSUE-011, adr/0009)."""
 import os
-import signal
 import subprocess
 import sys
 import tempfile

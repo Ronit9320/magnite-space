@@ -840,7 +840,7 @@ class ReplyParsingTests(unittest.TestCase):
         self.assertEqual(pi_bridge.proposal(json.loads(line.split(" -> ", 1)[1]))["arguments"], [str(desk / "Work")])
 
     def test_without_a_documents_folder_the_copy_example_stays_in_a_folder_that_exists(self):
-        home = self._home("Desktop")
+        self._home("Desktop")
         with patch("backend.tooling.pi_bridge.sys.platform", "darwin"):
             line = next(line for line in pi_bridge.system_prompt(None).splitlines() if line.startswith("copy "))
         self.assertEqual(line, 'copy report.txt on my desktop to report-copy.txt -> ' + json.dumps(

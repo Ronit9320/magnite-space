@@ -5,13 +5,12 @@ import json
 import os
 from pathlib import Path
 import queue
-import sqlite3
 import tempfile
 import threading
 import time
 import types
 import unittest
-from unittest.mock import patch, MagicMock
+from unittest.mock import patch
 import zipfile
 
 import httpx

@@ -13,7 +13,7 @@ import zipfile
 import numpy as np
 
 import test_regressions as fixtures
-from backend.routes import adapters, rag, training
+from backend.routes import adapters, rag
 from backend.training.datasets import DatasetStore, CSV_FIELD_LIMIT
 from backend.training.jobs import TrainingJobManager
 from backend.training.schemas import TrainingConfig

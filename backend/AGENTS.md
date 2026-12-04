@@ -41,7 +41,7 @@ Python ≥3.10 package `backend` (`src/backend/`), started by the desktop app or
 
 ## Tests
 
-`PYTHONPATH=backend/src .venv/bin/python -m unittest discover -s backend/tests -v` (offline).
+`PYTHONPATH=backend/src .venv/bin/python -m unittest discover -s backend/tests -v` (offline). Lint: `ruff check --config backend/pyproject.toml backend tools packaging` (CI runs it; syntax must work on Python 3.10).
 To find the tests for a module, use the "Backend modules and the tests that import them" table in
 `CODEMAP.md`. Many older fixes live in campaign files (`test_break_fixes_2026_11.py`,
 `test_october_fixes.py`, `test_regressions.py`, `test_backend_audit.py`). Put new tests in the

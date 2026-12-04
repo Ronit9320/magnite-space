@@ -287,14 +287,14 @@ and ui-check suites in `app/src/testing/`.
 | `backend.routes` | `test_attachments.py`, `test_blueprint_gguf.py`, `test_break_fixes_2026_11.py`, `test_cache_discovery.py`, `test_hub_metadata.py`, `test_model_delete.py`, `test_model_pull.py`, `test_model_search.py`, `test_model_sizes.py`, `test_october_fixes.py`, `test_partial_downloads.py`, `test_quantization_support.py`, `test_rag_cancel_save.py`, `test_rag_context_packing.py`, `test_rag_embedder.py`, `test_rag_embedder_lifecycle.py`, `test_rag_hybrid_search.py`, `test_rag_ingest_input.py`, `test_rag_large_ingest.py`, `test_rag_low_fixes.py`, `test_rag_reindex.py`, `test_rag_speed_hint.py`, `test_rag_store_resilience.py`, `test_rag_ui_contract.py`, `test_regressions.py`, `test_runtime_packages.py`, `test_system_settings.py`, `test_training_estimates.py`, `test_usage_stats.py` |
 | `backend.routes.adapters` | `test_blueprints.py`, `test_october_fixes.py`, `test_regressions.py` |
 | `backend.routes.attachments` | — |
-| `backend.routes.blueprints` | `test_blueprint_examples.py`, `test_blueprint_triggers.py`, `test_blueprints.py`, `test_tool_approvals.py` |
+| `backend.routes.blueprints` | `test_blueprint_triggers.py`, `test_blueprints.py`, `test_tool_approvals.py` |
 | `backend.routes.health` | — |
 | `backend.routes.inference` | `test_october_fixes.py`, `test_rag_context_packing.py`, `test_regressions.py` |
 | `backend.routes.models` | `live_blueprint_support.py`, `live_workflow.py`, `test_blueprint_learning.py`, `test_blueprints.py`, `test_cache_discovery.py`, `test_hub_metadata.py`, `test_model_delete.py`, `test_model_pull.py`, `test_model_search.py`, `test_model_sizes.py`, `test_october_fixes.py`, `test_partial_downloads.py`, `test_regressions.py` |
 | `backend.routes.rag` | `test_october_fixes.py`, `test_rag_cancel_save.py`, `test_rag_embedder.py`, `test_rag_embedder_lifecycle.py`, `test_rag_hybrid_search.py`, `test_rag_ingest_input.py`, `test_rag_large_ingest.py`, `test_rag_low_fixes.py`, `test_rag_reindex.py`, `test_rag_speed_hint.py`, `test_rag_store_resilience.py`, `test_rag_ui_contract.py`, `test_regressions.py` |
 | `backend.routes.system` | `test_runtime_packages.py`, `test_system_settings.py`, `test_usage_stats.py` |
 | `backend.routes.tooling` | — |
-| `backend.routes.training` | `test_blueprint_learning.py`, `test_blueprints.py`, `test_model_delete.py`, `test_october_fixes.py`, `test_training_estimates.py` |
+| `backend.routes.training` | `test_blueprint_learning.py`, `test_blueprints.py`, `test_model_delete.py`, `test_training_estimates.py` |
 | `backend.runtime_packages` | — |
 | `backend.server` | `live_blueprint_support.py`, `live_workflow.py`, `test_backend_audit.py`, `test_blueprint_files.py`, `test_blueprint_workflows.py`, `test_blueprints.py`, `test_cache_discovery.py`, `test_feature_profile.py`, `test_hub_metadata.py`, `test_model_delete.py`, `test_model_pull.py`, `test_model_search.py`, `test_model_sizes.py`, `test_partial_downloads.py`, `test_rag_embedder.py`, `test_rag_hybrid_search.py`, `test_rag_large_ingest.py`, `test_rag_reindex.py`, `test_rag_speed_hint.py`, `test_rag_ui_contract.py`, `test_regressions.py`, `test_runtime_packages.py`, `test_tool_approvals.py`, `test_usage_stats.py` |
 | `backend.textcheck` | — |

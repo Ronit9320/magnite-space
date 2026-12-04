@@ -131,7 +131,7 @@ class RegistrySizesTests(unittest.TestCase):
         self.assertLess(elapsed, 30 * 0.05 * 0.6, "30 serial requests would take 1.5s")
 
     def test_a_slow_hub_cannot_hold_the_response_forever(self):
-        api = self.use(FakeApi({"slow/repo": info(1)}, delay=1.5))
+        self.use(FakeApi({"slow/repo": info(1)}, delay=1.5))
         started = time.monotonic()
         result = self.registry.repo_sizes(["slow/repo"], timeout=0.2)
         self.assertEqual(result, {"slow/repo": None})

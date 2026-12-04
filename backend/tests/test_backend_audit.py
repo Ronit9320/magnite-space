@@ -1,7 +1,6 @@
 """Service failure paths and adapter output ownership regressions."""
 from pathlib import Path
 import tempfile
-import threading
 import types
 import unittest
 from unittest.mock import MagicMock, patch

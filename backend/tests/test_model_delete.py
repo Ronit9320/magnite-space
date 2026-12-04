@@ -14,7 +14,7 @@ import httpx
 
 from backend.inference.supervisor import get_supervisor
 from backend.models.registry import ModelRegistry
-from backend.models.schemas import ModelRecord, model_id
+from backend.models.schemas import ModelRecord
 from backend.models.store import ModelStore
 from backend.routes import models, training
 from backend.server import app

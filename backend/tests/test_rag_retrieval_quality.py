@@ -4,7 +4,6 @@ Break report 2026-11-20: F7 (only the start of a long message was searched), F14
 instructions-with-authority), F8 (the keyword leg never matched Chinese/Japanese substrings).
 """
 import os
-import re
 import shutil
 import tempfile
 import unittest

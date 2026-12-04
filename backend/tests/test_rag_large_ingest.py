@@ -10,7 +10,6 @@ import httpx
 import numpy as np
 from fastapi import HTTPException
 
-from backend.rag import activity as activity_module
 from backend.rag import context, embeddings, memguard
 from backend.rag.activity import exclusive, get_activity
 from backend.rag.batching import IngestCancelled
@@ -218,7 +217,7 @@ class BatchingTests(IngestTestCase):
 class ProgressTests(IngestTestCase):
     async def test_progress_phases_and_final_state(self):
         await asyncio.to_thread(rag._ingest_document, self.request(64 * 40, name="book.txt"))
-        first, last = self.calls[0][1], self.calls[-1][1]
+        first = self.calls[0][1]
         self.assertTrue(first["active"])
         self.assertEqual((first["kind"], first["name"], first["phase"], first["total"]), ("ingest", "book.txt", "embedding", 40))
         self.assertEqual([snap["done"] for _, snap in self.calls], [0, 16, 32])

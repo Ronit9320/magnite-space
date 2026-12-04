@@ -49,6 +49,10 @@ jobs:
           node-version: '22.19.0'
       - name: Install the Pi bridge packages
         run: npm ci --ignore-scripts --prefix backend/src/backend/tooling/pi
+      - name: Lint Python (ruff; config in backend/pyproject.toml)
+        run: |
+          .venv/bin/python -m pip install ruff==0.16.3
+          .venv/bin/ruff check --config backend/pyproject.toml backend tools packaging
       - name: Offline backend regressions
         env:
           PYTHONPATH: backend/src
