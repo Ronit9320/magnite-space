@@ -57,7 +57,7 @@ The implementation assumes a single desktop-oriented backend process. Module-lev
 | --- | --- |
 | [`app/CMakeLists.txt`](../../app/CMakeLists.txt) | C++20 executable, explicit source list, Qt dependencies, automatic Qt resource/meta-object processing |
 | [`app/src/main.cpp`](../../app/src/main.cpp) | QApplication identity, theme setup, command-line verification modes, window creation |
-| [`app/src/mainwindow.cpp`](../../app/src/mainwindow.cpp) | Navigation, service wiring, panel settings, backend status, desktop selftests and screenshots |
+| [`app/src/mainwindow.cpp`](../../app/src/mainwindow.cpp) | Navigation, service wiring, panel settings, backend status and screenshots; the `--selftest` flows are in [`mainwindow_selftest.cpp`](../../app/src/mainwindow_selftest.cpp) |
 | [`app/src/backend_manager.cpp`](../../app/src/backend_manager.cpp) | Python process launch, port discovery, readiness, termination |
 | [`app/src/backend_client.cpp`](../../app/src/backend_client.cpp) | Asynchronous JSON requests, SSE parsing, request aborts, atomic downloads |
 | [`app/src/panels/`](../../app/src/panels/) | Workspaces (Library, Model Hub, Training, Chat with its Knowledge drawer, Docs, Blueprints, Downloads, Settings) and their parts; see [`panels/AGENTS.md`](../../app/src/panels/AGENTS.md) |

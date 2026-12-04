@@ -8,7 +8,8 @@ does ML. Root `AGENTS.md` has build and verify commands; `CONTRIBUTING.md` has t
 | Area | Files |
 | --- | --- |
 | Startup, CLI flags (`--selftest`, `--ui-check`, `--theme-check`, `--screenshot`, …) | `main.cpp` |
-| Window, panel wiring, sidebar, notifications, the `--selftest` e2e flows | `mainwindow.cpp/.h` |
+| Window, panel wiring, sidebar, notifications | `mainwindow.cpp/.h` |
+| The `--selftest` end-to-end flows (methods of `MainWindow`) | `mainwindow_selftest.cpp` |
 | Backend process (spawn, port, token, restart) | `backend_manager.*`, `restart_policy.h` |
 | HTTP/SSE client used by every panel | `backend_client.*` |
 | Model downloads shared by Model Hub and Downloads (Models still pulls on its own) | `download_manager.*` |

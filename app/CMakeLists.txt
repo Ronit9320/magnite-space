@@ -66,6 +66,7 @@ set(MAGNITE_SOURCES
     src/download_manager.h
     src/main.cpp
     src/mainwindow.cpp
+    src/mainwindow_selftest.cpp
     src/reasoning.h
     src/systemappearance.cpp
     src/theme.cpp

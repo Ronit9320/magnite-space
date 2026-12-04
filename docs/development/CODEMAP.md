@@ -27,7 +27,7 @@ Source: `backend/src/backend/routes/adapters.py`
 
 | Method | Path | Handler | Desktop callers |
 | --- | --- | --- | --- |
-| GET | `/adapters` | `list_adapters` | `mainwindow.cpp`, `panels/adapterspanel.cpp`, `panels/blueprintbackend.cpp`, `panels/modelhubpanel.cpp`, `panels/modelspanel.cpp`, `testing/uicheck.cpp` |
+| GET | `/adapters` | `list_adapters` | `mainwindow_selftest.cpp`, `panels/adapterspanel.cpp`, `panels/blueprintbackend.cpp`, `panels/modelhubpanel.cpp`, `panels/modelspanel.cpp`, `testing/uicheck.cpp` |
 | POST | `/adapters/export/{adapter_id}` | `export_adapter` | `panels/adapterspanel.cpp` |
 | GET | `/adapters/export/{filename}` | `export_download` | — |
 | POST | `/adapters/import` | `import_adapter` | `panels/adapterspanel.cpp` |
@@ -94,15 +94,15 @@ Source: `backend/src/backend/routes/inference.py`
 
 | Method | Path | Handler | Desktop callers |
 | --- | --- | --- | --- |
-| POST | `/inference/adapter` | `set_adapter` | `mainwindow.cpp`, `panels/adapterspanel.cpp` |
-| POST | `/inference/chat` | `chat` | `mainwindow.cpp`, `panels/chatpanel.cpp`, `testing/attachment_tests.cpp`, `testing/uicheck.cpp` |
+| POST | `/inference/adapter` | `set_adapter` | `mainwindow_selftest.cpp`, `panels/adapterspanel.cpp` |
+| POST | `/inference/chat` | `chat` | `mainwindow_selftest.cpp`, `panels/chatpanel.cpp`, `testing/attachment_tests.cpp`, `testing/uicheck.cpp` |
 | POST | `/inference/compact` | `compact` | `panels/chatpanel.cpp`, `testing/uicheck.cpp` |
 | POST | `/inference/completion` | `completion` | — |
 | POST | `/inference/context-usage` | `context_usage` | `panels/chatpanel.cpp`, `testing/attachment_tests.cpp`, `testing/uicheck.cpp` |
-| POST | `/inference/load` | `load_model` | `mainwindow.cpp`, `panels/chatpanel.cpp`, `testing/blueprint_tests.cpp`, `testing/uicheck.cpp` |
+| POST | `/inference/load` | `load_model` | `mainwindow_selftest.cpp`, `panels/chatpanel.cpp`, `testing/blueprint_tests.cpp`, `testing/uicheck.cpp` |
 | POST | `/inference/settings` | `runtime_settings` | `mainwindow.cpp` |
-| GET | `/inference/status` | `status` | `mainwindow.cpp`, `panels/adapterspanel.cpp`, `panels/chatpanel.cpp`, `panels/modelspanel.cpp`, `testing/attachment_tests.cpp`, `testing/uicheck.cpp` |
-| POST | `/inference/unload` | `unload_model` | `mainwindow.cpp`, `panels/chatpanel.cpp`, `testing/attachment_tests.cpp`, `testing/uicheck.cpp` |
+| GET | `/inference/status` | `status` | `mainwindow_selftest.cpp`, `panels/adapterspanel.cpp`, `panels/chatpanel.cpp`, `panels/modelspanel.cpp`, `testing/attachment_tests.cpp`, `testing/uicheck.cpp` |
+| POST | `/inference/unload` | `unload_model` | `mainwindow_selftest.cpp`, `panels/chatpanel.cpp`, `testing/attachment_tests.cpp`, `testing/uicheck.cpp` |
 
 ### `backend.routes.models`
 
@@ -110,14 +110,14 @@ Source: `backend/src/backend/routes/models.py`
 
 | Method | Path | Handler | Desktop callers |
 | --- | --- | --- | --- |
-| GET | `/models` | `list_models` | `mainwindow.cpp`, `panels/chatpanel.cpp`, `panels/modelhubpanel.cpp`, `panels/modelspanel.cpp`, `panels/trainingpanel.cpp`, `testing/attachment_tests.cpp`, `testing/uicheck.cpp` |
+| GET | `/models` | `list_models` | `mainwindow_selftest.cpp`, `panels/chatpanel.cpp`, `panels/modelhubpanel.cpp`, `panels/modelspanel.cpp`, `panels/trainingpanel.cpp`, `testing/attachment_tests.cpp`, `testing/uicheck.cpp` |
 | GET | `/models/discover` | `discover_hub` | `panels/modelhubpanel.cpp`, `testing/modelhub_tests.cpp` |
 | GET | `/models/hub-detail` | `hub_detail` | `panels/modelhubpanel.cpp`, `testing/modelhub_tests.cpp` |
 | POST | `/models/import` | `import_local_model` | `panels/modelspanel.cpp` |
 | DELETE | `/models/partials` | `delete_partial_download` | `download_manager.cpp`, `panels/settingspanel.cpp`, `testing/modelhub_tests.cpp` |
 | GET | `/models/partials` | `list_partial_downloads` | `download_manager.cpp`, `panels/settingspanel.cpp`, `testing/modelhub_tests.cpp` |
-| POST | `/models/pull` | `pull_model` | `download_manager.cpp`, `mainwindow.cpp`, `panels/modelspanel.cpp`, `testing/modelhub_tests.cpp`, `testing/uicheck.cpp` |
-| GET | `/models/pull/{job_id}` | `pull_status` | `download_manager.cpp`, `mainwindow.cpp`, `panels/modelspanel.cpp`, `testing/modelhub_tests.cpp`, `testing/uicheck.cpp` |
+| POST | `/models/pull` | `pull_model` | `download_manager.cpp`, `mainwindow_selftest.cpp`, `panels/modelspanel.cpp`, `testing/modelhub_tests.cpp`, `testing/uicheck.cpp` |
+| GET | `/models/pull/{job_id}` | `pull_status` | `download_manager.cpp`, `mainwindow_selftest.cpp`, `panels/modelspanel.cpp`, `testing/modelhub_tests.cpp`, `testing/uicheck.cpp` |
 | POST | `/models/pull/{job_id}/cancel` | `cancel_pull` | `download_manager.cpp`, `panels/modelspanel.cpp`, `testing/modelhub_tests.cpp`, `testing/uicheck.cpp` |
 | GET | `/models/search` | `search_hub` | `panels/modelspanel.cpp`, `testing/uicheck.cpp` |
 | GET | `/models/sizes` | `hub_sizes` | `panels/modelhubpanel.cpp`, `panels/modelspanel.cpp`, `testing/modelhub_tests.cpp`, `testing/uicheck.cpp` |
@@ -134,11 +134,11 @@ Source: `backend/src/backend/routes/rag.py`
 | POST | `/rag/clear` | `clear_documents` | `panels/ragpanel.cpp`, `testing/uicheck.cpp` |
 | GET | `/rag/config` | `get_config` | `testing/uicheck.cpp` |
 | POST | `/rag/config` | `set_config` | `panels/ragpanel.cpp`, `testing/blueprint_tests.cpp`, `testing/uicheck.cpp` |
-| GET | `/rag/documents` | `list_documents` | `mainwindow.cpp`, `panels/modelspanel.cpp`, `panels/ragpanel.cpp`, `testing/uicheck.cpp` |
-| POST | `/rag/documents` | `ingest_document` | `mainwindow.cpp`, `panels/modelspanel.cpp`, `panels/ragpanel.cpp`, `testing/blueprint_tests.cpp`, `testing/uicheck.cpp` |
-| DELETE | `/rag/documents/{doc_id}` | `delete_document` | `mainwindow.cpp`, `panels/ragpanel.cpp` |
+| GET | `/rag/documents` | `list_documents` | `mainwindow_selftest.cpp`, `panels/modelspanel.cpp`, `panels/ragpanel.cpp`, `testing/uicheck.cpp` |
+| POST | `/rag/documents` | `ingest_document` | `mainwindow_selftest.cpp`, `panels/modelspanel.cpp`, `panels/ragpanel.cpp`, `testing/blueprint_tests.cpp`, `testing/uicheck.cpp` |
+| DELETE | `/rag/documents/{doc_id}` | `delete_document` | `mainwindow_selftest.cpp`, `panels/ragpanel.cpp` |
 | GET | `/rag/embedders` | `list_embedders` | `panels/ragpanel.cpp`, `testing/uicheck.cpp` |
-| POST | `/rag/query` | `query_documents` | `mainwindow.cpp`, `panels/ragpanel.cpp`, `testing/uicheck.cpp` |
+| POST | `/rag/query` | `query_documents` | `mainwindow_selftest.cpp`, `panels/ragpanel.cpp`, `testing/uicheck.cpp` |
 | POST | `/rag/reindex` | `reindex` | `panels/ragpanel.cpp`, `testing/uicheck.cpp` |
 | GET | `/rag/status` | `rag_status` | `panels/ragpanel.cpp`, `testing/uicheck.cpp` |
 
@@ -175,15 +175,15 @@ Source: `backend/src/backend/routes/training.py`
 | Method | Path | Handler | Desktop callers |
 | --- | --- | --- | --- |
 | GET | `/datasets` | `list_datasets` | `panels/blueprintbackend.cpp`, `panels/trainingpanel.cpp`, `testing/uicheck.cpp` |
-| POST | `/datasets/ingest` | `ingest_dataset` | `mainwindow.cpp`, `panels/trainingpanel.cpp` |
+| POST | `/datasets/ingest` | `ingest_dataset` | `mainwindow_selftest.cpp`, `panels/trainingpanel.cpp` |
 | DELETE | `/datasets/{dataset_id}` | `delete_dataset` | — |
 | GET | `/datasets/{dataset_id}` | `get_dataset` | — |
 | POST | `/training/cancel/{job_id}` | `cancel_training` | `panels/trainingpanel.cpp`, `testing/uicheck.cpp` |
-| GET | `/training/capabilities` | `training_capabilities` | `mainwindow.cpp`, `panels/trainingpanel.cpp` |
+| GET | `/training/capabilities` | `training_capabilities` | `mainwindow_selftest.cpp`, `panels/trainingpanel.cpp` |
 | POST | `/training/estimate` | `training_estimate` | `panels/trainingpanel.cpp`, `testing/uicheck.cpp` |
 | GET | `/training/jobs` | `training_jobs` | `panels/blueprintbackend.cpp`, `panels/modelspanel.cpp`, `panels/trainingpanel.cpp`, `testing/uicheck.cpp` |
-| POST | `/training/start` | `start_training` | `mainwindow.cpp`, `panels/trainingpanel.cpp`, `testing/uicheck.cpp` |
-| GET | `/training/status/{job_id}` | `training_status` | `mainwindow.cpp`, `panels/trainingpanel.cpp`, `panels/trainingrunpanel.cpp`, `testing/uicheck.cpp` |
+| POST | `/training/start` | `start_training` | `mainwindow_selftest.cpp`, `panels/trainingpanel.cpp`, `testing/uicheck.cpp` |
+| GET | `/training/status/{job_id}` | `training_status` | `mainwindow_selftest.cpp`, `panels/trainingpanel.cpp`, `panels/trainingrunpanel.cpp`, `testing/uicheck.cpp` |
 | GET | `/training/telemetry` | `training_telemetry` | `panels/chatpanel.cpp`, `panels/modelhubpanel.cpp`, `panels/trainingpanel.cpp`, `testing/modelhub_tests.cpp`, `testing/uicheck.cpp` |
 
 ## Desktop files and the routes they call
@@ -191,7 +191,8 @@ Source: `backend/src/backend/routes/training.py`
 | C++ file | Routes |
 | --- | --- |
 | `download_manager.cpp` | `DELETE /models/partials`<br>`GET /models/partials`<br>`POST /models/pull`<br>`GET /models/pull/{job_id}`<br>`POST /models/pull/{job_id}/cancel`<br>`DELETE /models/{model_id}`<br>`GET /models/{model_id}` |
-| `mainwindow.cpp` | `GET /adapters`<br>`POST /datasets/ingest`<br>`GET /health`<br>`POST /inference/adapter`<br>`POST /inference/chat`<br>`POST /inference/load`<br>`POST /inference/settings`<br>`GET /inference/status`<br>`POST /inference/unload`<br>`GET /models`<br>`POST /models/pull`<br>`GET /models/pull/{job_id}`<br>`GET /rag/documents`<br>`POST /rag/documents`<br>`DELETE /rag/documents/{doc_id}`<br>`POST /rag/query`<br>`GET /training/capabilities`<br>`POST /training/start`<br>`GET /training/status/{job_id}`<br>`POST /updates/quiesce`<br>`POST /updates/resume` |
+| `mainwindow.cpp` | `GET /health`<br>`POST /inference/settings`<br>`POST /updates/quiesce`<br>`POST /updates/resume` |
+| `mainwindow_selftest.cpp` | `GET /adapters`<br>`POST /datasets/ingest`<br>`POST /inference/adapter`<br>`POST /inference/chat`<br>`POST /inference/load`<br>`GET /inference/status`<br>`POST /inference/unload`<br>`GET /models`<br>`POST /models/pull`<br>`GET /models/pull/{job_id}`<br>`GET /rag/documents`<br>`POST /rag/documents`<br>`DELETE /rag/documents/{doc_id}`<br>`POST /rag/query`<br>`GET /training/capabilities`<br>`POST /training/start`<br>`GET /training/status/{job_id}` |
 | `panels/adapterspanel.cpp` | `GET /adapters`<br>`POST /adapters/export/{adapter_id}`<br>`POST /adapters/import`<br>`DELETE /adapters/{adapter_id}`<br>`POST /inference/adapter`<br>`GET /inference/status` |
 | `panels/blueprintautomation.cpp` | `GET /blueprints/evaluations/{evaluation_id}`<br>`GET /blueprints/{blueprint_id}/evaluation-cases`<br>`PUT /blueprints/{blueprint_id}/evaluation-cases`<br>`GET /blueprints/{blueprint_id}/evaluations`<br>`POST /blueprints/{blueprint_id}/evaluations`<br>`DELETE /blueprints/{blueprint_id}/trigger`<br>`GET /blueprints/{blueprint_id}/trigger`<br>`PUT /blueprints/{blueprint_id}/trigger` |
 | `panels/blueprintbackend.cpp` | `GET /adapters`<br>`POST /attachments/extract`<br>`GET /blueprints`<br>`POST /blueprints/capabilities`<br>`GET /blueprints/checkpoints`<br>`GET /blueprints/checkpoints/{model_id}`<br>`GET /blueprints/runs`<br>`GET /blueprints/runs/{run_id}`<br>`GET /blueprints/runs/{run_id}/approvals`<br>`POST /blueprints/runs/{run_id}/approvals/{approval_id}/decision`<br>`POST /blueprints/runs/{run_id}/cancel`<br>`GET /blueprints/runs/{run_id}/events`<br>`DELETE /blueprints/{blueprint_id}`<br>`GET /blueprints/{blueprint_id}`<br>`PUT /blueprints/{blueprint_id}`<br>`POST /blueprints/{blueprint_id}/node-tests`<br>`PUT /blueprints/{blueprint_id}/nodes/{node_id}/adapter`<br>`POST /blueprints/{blueprint_id}/nodes/{node_id}/training`<br>`POST /blueprints/{blueprint_id}/runs`<br>`GET /datasets`<br>`POST /inference/tool-runs`<br>`GET /inference/tool-runs/capabilities`<br>`GET /training/jobs` |
