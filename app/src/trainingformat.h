@@ -92,4 +92,33 @@ inline QString memoryAdvice(int batch, int maxLength, int rank, bool quantizatio
     return QStringLiteral("May exceed available memory. Try ") + list + QLatin1Char('.');
 }
 
+// A dataset preview from GET /datasets/{id}/preview: what kind of samples it holds, how many,
+// and the first two as "“prompt” → “reply”" (chat) or "“text”" (plain text).
+inline QString datasetPreviewText(const QJsonObject &preview) {
+    const QString kind = preview.value(QStringLiteral("kind")).toString();
+    QStringList lines{(kind == QLatin1String("chat") ? QStringLiteral("Chat conversations")
+                       : kind == QLatin1String("mixed") ? QStringLiteral("Chat and plain text")
+                                                        : QStringLiteral("Plain text"))
+                      + QStringLiteral(" · ") + countOf(preview.value(QStringLiteral("total")).toInt(), QStringLiteral("row"))};
+    auto quote = [](QString text) {
+        text = text.simplified();
+        if (text.size() > 80) text = text.left(79).trimmed() + QStringLiteral("…");
+        return QStringLiteral("“") + text + QStringLiteral("”");
+    };
+    const auto rows = preview.value(QStringLiteral("rows")).toArray();
+    for (int i = 0; i < rows.size() && i < 2; ++i) {
+        const auto row = rows.at(i).toObject();
+        if (!row.contains(QStringLiteral("messages"))) { lines << quote(row.value(QStringLiteral("text")).toString()); continue; }
+        QString prompt, reply;
+        for (const auto &value : row.value(QStringLiteral("messages")).toArray()) {
+            const auto message = value.toObject();
+            const QString role = message.value(QStringLiteral("role")).toString();
+            if (role == QLatin1String("user") && prompt.isEmpty()) prompt = message.value(QStringLiteral("content")).toString();
+            if (role == QLatin1String("assistant")) reply = message.value(QStringLiteral("content")).toString();
+        }
+        lines << quote(prompt) + QStringLiteral(" → ") + quote(reply);
+    }
+    return lines.join(QLatin1Char('\n'));
+}
+
 }  // namespace TrainingFormat

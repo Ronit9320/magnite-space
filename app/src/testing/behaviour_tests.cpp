@@ -826,6 +826,47 @@ void runModelNameChecks() {
           "run details name the model and dataset: " + detailTexts().section("Base model", 1).left(80));
     check(!detailTexts().contains("huggingface:"), "run details show no internal model id");
 }
+
+// Item 19: the run dialog shows what the chosen dataset holds, not just its row count.
+void datasetPreviewChecks() {
+    const QJsonObject chat{{"kind", "chat"}, {"total", 60}, {"rows", QJsonArray{
+        QJsonObject{{"messages", QJsonArray{QJsonObject{{"role", "user"}, {"content", "What is 2+2?"}},
+                                            QJsonObject{{"role", "assistant"}, {"content", "4"}}}}},
+        QJsonObject{{"messages", QJsonArray{QJsonObject{{"role", "user"}, {"content", "Capital of France?"}},
+                                            QJsonObject{{"role", "assistant"}, {"content", "Paris"}}}}}}}};
+    const auto chatText = TrainingFormat::datasetPreviewText(chat);
+    check(chatText.startsWith("Chat conversations · 60 rows"), "chat datasets say what they are: " + chatText);
+    check(chatText.contains("“What is 2+2?” → “4”") && chatText.contains("“Capital of France?” → “Paris”"), "chat samples read prompt → reply: " + chatText);
+    const auto plain = TrainingFormat::datasetPreviewText({{"kind", "text"}, {"total", 1}, {"rows", QJsonArray{QJsonObject{{"text", "Hello"}}}}});
+    check(plain == "Plain text · 1 row\n“Hello”", "plain text datasets show their lines: " + plain);
+    check(TrainingFormat::datasetPreviewText({{"kind", "mixed"}, {"total", 2}, {"rows", QJsonArray{}}}).startsWith("Chat and plain text · 2 rows"), "mixed datasets say so");
+
+    RouteFixture fixture;
+    if (!fixture.listen(QHostAddress::LocalHost)) { check(false, "fixture listens"); return; }
+    fixture.routes["/models"] = "[]";
+    fixture.routes["/datasets"] = json(QJsonArray{QJsonObject{{"id", "d1"}, {"name", "notes"}, {"rows", 60}}});
+    fixture.routes["/datasets/d1/preview"] = json(chat);
+    fixture.routes["/training/jobs"] = "[]";
+    BackendClient client;
+    client.setBaseUrl(QString("http://127.0.0.1:%1").arg(fixture.serverPort()));
+    TrainingPanel training;
+    training.resize(1300, 900);
+    training.setBackendClient(&client);
+    training.show();
+    check(waitFor([&fixture] { return fixture.requests.contains("GET /datasets"); }), "datasets are requested");
+    pump(150);
+    training.applySettingsJson(R"({"dataset":"notes"})");
+    for (auto *button : training.findChildren<QPushButton *>()) if (button->text() == "+ New run") { button->click(); break; }
+    auto *dialog = training.findChild<QDialog *>("trainingRunDialog");
+    auto *preview = dialog ? dialog->findChild<QLabel *>("trainingDatasetPreview") : nullptr;
+    check(preview && waitFor([preview, dialog] { return preview->isVisibleTo(dialog) && preview->text().contains("Paris"); }),
+          "the dialog previews the chosen dataset: " + (preview ? preview->text() : QString()));
+    auto *dataset = dialog ? dialog->findChild<QComboBox *>("trainingDraft_dataset") : nullptr;
+    if (dataset) dataset->setCurrentText("");
+    check(preview && waitFor([preview, dialog] { return !preview->isVisibleTo(dialog); }), "no preview without a dataset");
+    if (dialog) dialog->reject();
+}
+
 // Item 14 follow-up: the unified "Max sequence length" fits the run configuration card at Large text.
 void largeTextLabelChecks() {
     const int storedSize = QSettings().value("appearance/interfaceSize", 1).toInt();
@@ -865,6 +906,7 @@ int runBehaviourChecks() {
     qloraAvailabilityChecks();
     runResultChecks();
     runModelNameChecks();
+    datasetPreviewChecks();
     largeTextLabelChecks();
     fprintf(stderr, "[behaviour] %s (%d failures)\n", failures ? "FAIL" : "PASS", failures);
     return failures;

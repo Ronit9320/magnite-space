@@ -402,6 +402,7 @@ QDialog#trainingRunDialog QLabel#trainingDialogStatus { font-size: 11px; color: 
 QDialog#trainingRunDialog QLabel#trainingDialogStatus[state="error"] { color: @statusError; }
 QDialog#trainingRunDialog QLabel#trainingDialogStatus[state="warn"] { color: @statusWarning; }
 QDialog#trainingRunDialog QLabel#trainingDraftNameNote { color: @statusWarning; font-size: 11px; }
+QDialog#trainingRunDialog QLabel#trainingDatasetPreview { color: @textSecondary; font-size: 11px; }
 QWidget#trainingPage QFrame#trainingFeedback { background: @insetBackground; border: 1px solid transparent; border-radius: 6px; }
 QWidget#trainingPage QFrame#trainingFeedback QLabel#statusLabel { background: transparent; border: none; padding: 0; }
 QWidget#trainingPage QPushButton#trainingDismissStatus { padding: 0; border: none; min-width: 30px; max-width: 30px; min-height: 30px; max-height: 30px; }   /* the 30 px target of dialog close buttons */

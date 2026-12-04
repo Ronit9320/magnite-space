@@ -229,6 +229,9 @@ private:
     // Readable names for a run's stored model reference and dataset id (the ids go in tooltips).
     QString modelName(const QString &ref) const;
     QString datasetName(const QString &id) const;
+    // Shows the dialog's chosen dataset kind and first samples under the dataset field.
+    void requestDatasetPreview();
+    int m_previewGeneration = 0;
     // Marks the loss-change note as an improvement ("good"), a regression ("bad") or neither ("").
     void setLossTrend(const QString &trend);
     bool m_staleDatasetCheckPending = false;   // the dialog opened before the dataset list arrived

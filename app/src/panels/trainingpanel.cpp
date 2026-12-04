@@ -1927,6 +1927,8 @@ void TrainingPanel::openRunDialog() {
     auto *inputActions=new QHBoxLayout(); auto *folder=new Button("Model folder…",body); folder->setObjectName("trainingDraftFolder");
     auto *importDataset=new Button("Import dataset…",body); importDataset->setObjectName("trainingDraftImport");
     inputActions->addWidget(folder); inputActions->addWidget(importDataset); inputActions->addStretch(); form->addLayout(inputActions);
+    auto *datasetPreview=text({},"trainingDatasetPreview"); datasetPreview->hide(); form->addWidget(datasetPreview);
+    connect(qobject_cast<QComboBox *>(m_dialogEditors.value("dataset")),&QComboBox::currentTextChanged,this,&TrainingPanel::requestDatasetPreview);
     connect(folder,&QPushButton::clicked,this,&TrainingPanel::onBrowseBaseModel); connect(importDataset,&QPushButton::clicked,this,&TrainingPanel::onBrowseDataset);
     auto *fields=new QGridLayout(); fields->setHorizontalSpacing(16); fields->setVerticalSpacing(7);
     auto integer=[this,body,text](QGridLayout *grid,int row,int col,const QString &key,const QString &title,QSpinBox *source) {
@@ -1987,8 +1989,24 @@ void TrainingPanel::openRunDialog() {
     m_dialogLayout->addWidget(container);
     m_runDialog->setMaximumSize(qMax(360,available.width()-40),qMax(360,available.height()-60));
     m_runDialog->resize(qMin(700,available.width()-40),qMin(720,available.height()-60));
-    clearStaleDraftDataset();
+    clearStaleDraftDataset(); requestDatasetPreview();
     wireScrolling(container); fitRunDialog(); m_runDialog->show(); m_runDialog->raise(); m_runDialog->activateWindow(); name->setFocus(); queueDialogEstimate();
+}
+
+void TrainingPanel::requestDatasetPreview() {
+    auto *dataset=m_configuring?qobject_cast<QComboBox *>(m_dialogEditors.value("dataset")):nullptr;
+    auto *preview=m_runDialog->findChild<QLabel *>("trainingDatasetPreview");
+    if (!dataset || !preview) return;
+    const int generation=++m_previewGeneration;
+    const int index=m_datasetCombo->findText(dataset->currentText().trimmed());
+    if (index<0 || dataset->currentText().trimmed().isEmpty() || !m_client || !m_client->isReady()) { preview->hide(); return; }
+    m_client->get("/datasets/"+m_datasetCombo->itemData(index).toString()+"/preview?limit=2",[this,generation](int status,const QJsonDocument &doc) {
+        auto *preview=m_runDialog->findChild<QLabel *>("trainingDatasetPreview");
+        if (!m_configuring || generation!=m_previewGeneration || !preview) return;
+        preview->setVisible(status==200 && doc.isObject());
+        if (preview->isVisibleTo(m_runDialog)) preview->setText(TrainingFormat::datasetPreviewText(doc.object()));
+        QTimer::singleShot(0,this,&TrainingPanel::fitRunDialog);
+    });
 }
 
 void TrainingPanel::clearStaleDraftDataset() {
