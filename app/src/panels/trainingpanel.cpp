@@ -871,6 +871,13 @@ void TrainingPanel::applyQuantizationAvailability() {
         auto *items=qobject_cast<QStandardItemModel *>(method->model());
         items->item(1)->setEnabled(m_quantizationAvailable);
         items->item(1)->setToolTip(m_quantizationDetail);
+        // Like the Full fine-tuning row, the reason is in the row itself; the tooltip has the details.
+#ifdef Q_OS_MACOS
+        const QString unavailable="QLoRA · not available on Mac";
+#else
+        const QString unavailable="QLoRA · not available here";
+#endif
+        items->item(1)->setText(m_quantizationAvailable?"QLoRA":unavailable);
     }
     if (m_quantizationAvailable) {
         m_qloraCheck->setEnabled(true);

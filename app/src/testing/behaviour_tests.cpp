@@ -667,6 +667,31 @@ void emptyStudioChecks() {
     check(waitFor([badge] { return badge->isVisibleTo(badge->window()) && badge->text().contains("Completed"); }), "a run brings its badge back");
     check(!note->isVisibleTo(&training), "and replaces the empty note with its readings");
 }
+
+// Item 16: where 4-bit training is unavailable the QLoRA row says so in its own text, like Full fine-tuning.
+void qloraAvailabilityChecks() {
+    RouteFixture fixture;
+    if (!fixture.listen(QHostAddress::LocalHost)) { check(false, "fixture listens"); return; }
+    const QString reason = "4-bit/8-bit QLoRA is not supported on macOS. Choose quantization 'None' (LoRA trains on the Apple GPU).";
+    fixture.routes["/models"] = "[]";
+    fixture.routes["/datasets"] = "[]";
+    fixture.routes["/training/jobs"] = "[]";
+    fixture.routes["/training/capabilities"] = json(QJsonObject{{"quantization", false}, {"quantization_detail", reason}});
+    BackendClient client;
+    client.setBaseUrl(QString("http://127.0.0.1:%1").arg(fixture.serverPort()));
+    TrainingPanel training;
+    training.setBackendClient(&client);
+    auto *method = training.findChild<QComboBox *>("trainingMethod");
+    auto *items = method ? qobject_cast<QStandardItemModel *>(method->model()) : nullptr;
+    check(items != nullptr, "training method list is findable");
+    if (!items) return;
+    check(waitFor([items] { return !(items->item(1)->flags() & Qt::ItemIsEnabled); }), "QLoRA is disabled where 4-bit is unavailable");
+    check(items->item(1)->text().startsWith("QLoRA · not available"), "the QLoRA row says why without hovering: " + items->item(1)->text());
+    check(items->item(1)->toolTip() == reason, "its tooltip carries the backend's reason: " + items->item(1)->toolTip());
+    check(!(items->item(2)->flags() & Qt::ItemIsEnabled) && items->item(2)->text().contains("not available"), "Full fine-tuning stays visibly unavailable");
+    training.applySettingsJson(R"j({"qlora":true,"quantization":"4-bit (NF4)"})j");
+    check(method->currentIndex() == 0, "a saved 4-bit recipe falls back to LoRA: " + method->currentText());
+}
 }  // namespace
 
 int runBehaviourChecks() {
@@ -687,6 +712,7 @@ int runBehaviourChecks() {
     memoryAdviceChecks();
     trainingLabelChecks();
     emptyStudioChecks();
+    qloraAvailabilityChecks();
     fprintf(stderr, "[behaviour] %s (%d failures)\n", failures ? "FAIL" : "PASS", failures);
     return failures;
 }
