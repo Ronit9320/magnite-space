@@ -1,0 +1,64 @@
+#pragma once
+
+#include "textformat.h"
+
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QRegularExpression>
+#include <QString>
+
+// Facts about a Hub model that more than one view shows, decided in one place.
+namespace ModelFacts {
+
+// The full quantisation name in a GGUF file name, upper-case: "IQ4_NL", "UD-Q4_K_XL",
+// "Q8_0", "BF16". Empty when the name carries none.
+inline QString quantLabel(const QString &path) {
+    static const QRegularExpression pattern(
+        QStringLiteral("(?:^|[-_.])((?:UD-)?(?:I?Q\\d(?:_[A-Z0-9]+)*|BF16|F16|F32))(?=[-_.]|$)"),
+        QRegularExpression::CaseInsensitiveOption);
+    QString name = path.section('/', -1);
+    if (name.endsWith(QStringLiteral(".gguf"), Qt::CaseInsensitive)) name.chop(5);
+    QString found;
+    auto matches = pattern.globalMatch(name);
+    while (matches.hasNext()) found = matches.next().captured(1);   // the last one: "Q3-...-Q4_K_M"
+    return found.toUpper();
+}
+
+// Single-file GGUF variants: no projector files, and no shards (one shard is not the variant's size).
+inline bool isVariantFile(const QString &path) {
+    static const QRegularExpression shard(QStringLiteral("-\\d{5}-of-\\d{5}"));
+    return path.endsWith(QStringLiteral(".gguf"), Qt::CaseInsensitive) && !path.contains(QStringLiteral("mmproj"), Qt::CaseInsensitive)
+           && !shard.match(path).hasMatch();
+}
+
+inline bool ggufOnly(const QJsonObject &model) {
+    const auto formats = model.value("formats").toArray();
+    return formats.contains(QStringLiteral("gguf")) && !formats.contains(QStringLiteral("safetensors"))
+           && !formats.contains(QStringLiteral("pytorch"));
+}
+
+struct WeightFact {
+    QString label;
+    QString value;     // empty when unknown
+    QString tooltip;
+};
+
+// GGUF-only repositories ship quantised files, so a two-bytes-per-parameter figure
+// would be wrong: they show their smallest model file once the file list is known.
+inline WeightFact weightFact(const QJsonObject &model) {
+    if (ggufOnly(model)) {
+        double smallest = -1;
+        for (const auto &value : model.value("files").toArray()) {
+            const auto file = value.toObject();
+            const double size = file.value("size_bytes").toDouble(-1);
+            if (isVariantFile(file.value("path").toString()) && size > 0 && (smallest < 0 || size < smallest)) smallest = size;
+        }
+        return {QStringLiteral("Smallest GGUF"), smallest > 0 ? formatBytes(static_cast<qint64>(smallest)) : QString(),
+                QStringLiteral("Size of the smallest GGUF variant. Open the model to compare variants.")};
+    }
+    const double parameters = model.value("parameters").toDouble();
+    return {QStringLiteral("FP16 weights"), parameters > 0 ? formatBytes(static_cast<qint64>(parameters * 2)) : QString(),
+            QStringLiteral("FP16 weight size assumes two bytes per parameter. Cache and runtime overhead need additional memory.")};
+}
+
+}  // namespace ModelFacts

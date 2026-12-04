@@ -1,5 +1,6 @@
 #include "widgets/confirmation.h"
 #include "panels/modelhubpanel.h"
+#include "modelfacts.h"
 
 #include "backend_client.h"
 #include "download_manager.h"
@@ -734,21 +735,24 @@ void ModelHubPanel::renderCards() {
         if (!model.value("license").toString().isEmpty()) tags << model.value("license").toString();
         addPills(body, tags);
         auto *metrics = new QHBoxLayout;
-        const double parameters = model.value("parameters").toDouble();
-        for (const auto &pair : QList<QPair<QString, QString>>{
-                 {"Max. context", tokens(model.value("context_length"))},
-                 {"Repository size", bytes(model.value("total_bytes"))},
-                 {"FP16 weights", parameters > 0 ? ModelCard::formatBytes(static_cast<qint64>(parameters * 2)) : "Not reported"}}) {
+        const auto weights = ModelFacts::weightFact(model);
+        // Search results carry no context length for most repositories; the details page
+        // reads it from the configuration, and the card shows that value once it is known.
+        struct Metric { QString title, value, unknownText, unknownTip; };
+        for (const auto &metric : QList<Metric>{
+                 {"Max. context", tokens(model.value("context_length")), "Open to see", "Open the model to read its context length from its configuration"},
+                 {"Repository size", bytes(model.value("total_bytes")), "—", "Repository size not reported by the Hub"},
+                 {weights.label, weights.value.isEmpty() ? QStringLiteral("Not reported") : weights.value,
+                  ModelFacts::ggufOnly(model) ? "Open to see" : "—", weights.tooltip}}) {
             auto *column = new QVBoxLayout;
             column->setSpacing(6);
-            column->addWidget(label(pair.first, "hubSmallMeta", frame));
-            // A quiet dash keeps the grid scannable when the publisher left a value out.
-            const bool unknown = pair.second == "Not reported";
-            auto *value = label(unknown ? QStringLiteral("—") : pair.second, "hubCardValue", frame);
+            column->addWidget(label(metric.title, "hubSmallMeta", frame));
+            const bool unknown = metric.value == "Not reported";
+            auto *value = label(unknown ? metric.unknownText : metric.value, "hubCardValue", frame);
+            value->setToolTip(unknown ? metric.unknownTip : (metric.title == weights.label ? weights.tooltip : QString()));
             if (unknown) {
                 value->setProperty("unknown", true);
-                value->setToolTip(pair.first + " not reported by the publisher");
-                value->setAccessibleName(pair.first + ": not reported");
+                value->setAccessibleName(metric.title + ": " + metric.unknownTip);
             }
             column->addWidget(value);
             metrics->addLayout(column, 1);
@@ -844,7 +848,7 @@ void ModelHubPanel::showComparison() {
         captionLayout->addStretch();
         grid->addWidget(caption, 0, 0);
     }
-    const QStringList fields = {"Parameters", "Max. context", "Repository size", "FP16 weights", "License", "Task", "Weight formats", "Languages"};
+    const QStringList fields = {"Parameters", "Max. context", "Repository size", "Weights", "License", "Task", "Weight formats", "Languages"};
     for (int row = 0; row < fields.size(); ++row) {
         auto *cell = new QFrame(body);
         cell->setObjectName("hubComparisonCell");
@@ -877,8 +881,9 @@ void ModelHubPanel::showComparison() {
         grid->addWidget(header, 0, column + 1);
         grid->setColumnStretch(column + 1, 1);
         const double parameters = model.value("parameters").toDouble();
+        const auto weights = ModelFacts::weightFact(model);
         const QStringList values = {number(parameters), tokens(model.value("context_length")), bytes(model.value("total_bytes")),
-            parameters > 0 ? ModelCard::formatBytes(static_cast<qint64>(parameters * 2)) : "Not reported",
+            weights.value.isEmpty() ? QStringLiteral("Not reported") : weights.value + " (" + weights.label.toLower() + ")",
             known(model.value("license").toString()), taskName(model), strings(model.value("formats")), strings(model.value("languages"))};
         for (int row = 0; row < values.size(); ++row) {
             auto *cell = new QFrame(body);
@@ -895,7 +900,7 @@ void ModelHubPanel::showComparison() {
     auto *scroll = qobject_cast<QScrollArea *>(scrollPage(body, &dialog));
     scroll->setObjectName("hubComparisonScroll");
     layout->addWidget(scroll, 1);
-    layout->addWidget(label("FP16 weights exclude KV cache and runtime overhead. Check each model’s local setup for a context-specific estimate.", "hubSmallMeta", &dialog));
+    layout->addWidget(label("Weight sizes exclude KV cache and runtime overhead. Check each model’s local setup for a context-specific estimate.", "hubSmallMeta", &dialog));
     auto *buttons = new QHBoxLayout;
     buttons->addStretch();
     auto *close = new Button("Close", &dialog);
@@ -1210,9 +1215,9 @@ void ModelHubPanel::renderDetails() {
     for (const auto &entry : inventory) {
         const auto file = entry.toObject();
         const auto path = file.value("path").toString();
-        if (path.endsWith(".gguf", Qt::CaseInsensitive) && !path.contains(QRegularExpression("-\\d{5}-of-\\d{5}"))) {
-            const auto quant = QRegularExpression("(Q[2-8]_[A-Za-z0-9_]+)").match(path);
-            const QString title = quant.hasMatch() ? quant.captured(1) + " · " + bytes(file.value("size_bytes")) : path;
+        if (ModelFacts::isVariantFile(path)) {
+            const auto quant = ModelFacts::quantLabel(path);
+            const QString title = (quant.isEmpty() ? path.section('/', -1) : quant) + " · " + bytes(file.value("size_bytes"));
             m_weight->addItem(title, file.value("size_bytes").toDouble(-1));
             m_weight->setItemData(m_weight->count() - 1, path, Qt::ToolTipRole);
         }

@@ -4,10 +4,14 @@
 #include "modellabels.h"
 #include "trainingformat.h"
 #include "textformat.h"
+#include "modelfacts.h"
+#include "panels/modelhubpanel.h"
 #include "panels/trainingpanel.h"
 #include "panels/chatpanel.h"
 
 #include <QComboBox>
+#include <QAbstractButton>
+#include <QUrlQuery>
 #include <QLabel>
 #include <QListWidget>
 #include <QProgressBar>
@@ -249,6 +253,73 @@ void memoryUnitChecks() {
     check(training.computeText("capacity").startsWith(formatBytes(8589934592LL)), "training capacity matches the shared formatter: " + training.computeText("capacity"));
     check(formatBytes(8589934592LL) == "8.6 GB" && formatBytes(412000000) == "412.0 MB", "the shared formatter is decimal");
 }
+void modelFactChecks() {
+    using ModelFacts::quantLabel;
+    const QList<QPair<QString, QString>> cases{
+        {"Qwen3-0.6B-IQ4_NL.gguf", "IQ4_NL"}, {"Qwen3-0.6B-IQ4_XS.gguf", "IQ4_XS"},
+        {"Qwen3-0.6B-UD-Q4_K_XL.gguf", "UD-Q4_K_XL"}, {"Qwen3-0.6B-UD-IQ1_S.gguf", "UD-IQ1_S"},
+        {"Qwen3-0.6B-Q4_K_M.gguf", "Q4_K_M"}, {"model.Q8_0.gguf", "Q8_0"}, {"Qwen3-0.6B-BF16.gguf", "BF16"},
+        {"smollm2-135m-instruct-q4_k_m.gguf", "Q4_K_M"}, {"sub/dir/Llama-3.2-1B-F16.gguf", "F16"}, {"weights.gguf", ""}};
+    for (const auto &[path, expected] : cases)
+        check(quantLabel(path) == expected, QString("quant label of %1 is '%2', got '%3'").arg(path, expected, quantLabel(path)));
+    const QJsonObject gguf{{"formats", QJsonArray{"gguf"}}, {"parameters", 6e8}};
+    auto fact = ModelFacts::weightFact(gguf);
+    check(fact.label == "Smallest GGUF" && fact.value.isEmpty(), "a GGUF-only repo has no FP16 figure before its files are known: " + fact.label);
+    QJsonObject withFiles = gguf;
+    withFiles["files"] = QJsonArray{QJsonObject{{"path", "a-BF16.gguf"}, {"size_bytes", 1.2e9}}, QJsonObject{{"path", "mmproj-a.gguf"}, {"size_bytes", 1e8}},
+                                    QJsonObject{{"path", "a-Q4_K_M.gguf"}, {"size_bytes", 3.5e8}}};
+    fact = ModelFacts::weightFact(withFiles);
+    check(fact.label == "Smallest GGUF" && fact.value == formatBytes(350000000), "a GGUF repo shows its smallest model file: " + fact.value);
+    fact = ModelFacts::weightFact(QJsonObject{{"formats", QJsonArray{"safetensors"}}, {"parameters", 6e8}});
+    check(fact.label == "FP16 weights" && fact.value == formatBytes(1200000000), "original weights keep the FP16 estimate: " + fact.value);
+}
+
+QStringList cardTexts(ModelHubPanel &hub, const QString &repo) {
+    QStringList texts;
+    for (auto *frame : hub.findChildren<QWidget *>("hubModelCard"))
+        if (frame->property("repo").toString() == repo)
+            for (auto *label : frame->findChildren<QLabel *>()) texts << label->text();
+    return texts;
+}
+
+void hubCardChecks() {
+    RouteFixture fixture;
+    if (!fixture.listen(QHostAddress::LocalHost)) { check(false, "fixture listens"); return; }
+    fixture.routes["/models/discover"] = json(QJsonArray{
+        QJsonObject{{"repo_id", "org/Chat-GGUF"}, {"pipeline_tag", "text-generation"}, {"formats", QJsonArray{"gguf"}}, {"parameters", 6e8}},
+        QJsonObject{{"repo_id", "org/Chat"}, {"pipeline_tag", "text-generation"}, {"formats", QJsonArray{"safetensors"}}, {"parameters", 6e8}}});
+    fixture.routes["/models/sizes"] = json(QJsonObject{{"org/Chat-GGUF", 2e9}, {"org/Chat", 1.2e9}});
+    fixture.routes["/training/telemetry"] = json(QJsonObject{{"accelerator", "SYSTEM"}, {"kind", "unified memory"}, {"total_bytes", 8e9}, {"used_bytes", 5e9}});
+    fixture.routes["/models/hub-detail"] = json(QJsonObject{
+        {"repo_id", "org/Chat-GGUF"}, {"pipeline_tag", "text-generation"}, {"formats", QJsonArray{"gguf"}}, {"parameters", 6e8},
+        {"context_length", 40960}, {"total_bytes", 2e9}, {"layers", 28}, {"attention_heads", 16}, {"kv_heads", 8}, {"head_dim", 128},
+        {"files", QJsonArray{QJsonObject{{"path", "Chat-BF16.gguf"}, {"size_bytes", 1.2e9}}, QJsonObject{{"path", "Chat-IQ4_NL.gguf"}, {"size_bytes", 3.5e8}},
+                             QJsonObject{{"path", "Chat-UD-Q4_K_XL.gguf"}, {"size_bytes", 4e8}}, QJsonObject{{"path", "Chat-Q4_K_M.gguf"}, {"size_bytes", 4.2e8}}}}});
+    BackendClient client;
+    client.setBaseUrl(QString("http://127.0.0.1:%1").arg(fixture.serverPort()));
+    ModelHubPanel hub;
+    hub.resize(1180, 850);
+    hub.setBackendClient(&client);
+    hub.show();
+    check(waitFor([&hub] { return cardTexts(hub, "org/Chat").contains(formatBytes(1200000000)); }), "hub cards load");
+    const auto ggufCard = cardTexts(hub, "org/Chat-GGUF");
+    check(!ggufCard.contains("FP16 weights") && ggufCard.contains("Smallest GGUF"), "a GGUF card does not claim FP16 weights: " + ggufCard.join(" | "));
+    check(cardTexts(hub, "org/Chat").contains("FP16 weights"), "a safetensors card keeps its FP16 estimate");
+    const int contextAt = ggufCard.indexOf("Max. context");
+    check(contextAt >= 0 && ggufCard.value(contextAt + 1) == "Open to see", "an unknown context says how to find it: " + ggufCard.join(" | "));
+    hub.revealRepository("org/Chat-GGUF");
+    auto *weight = hub.findChild<QComboBox *>("hubEstimateWeight");
+    check(waitFor([&hub] { auto *w = hub.findChild<QComboBox *>("hubEstimateWeight"); return w && w->count() > 3; }), "details list the weight variants");
+    weight = hub.findChild<QComboBox *>("hubEstimateWeight");
+    QStringList variants;
+    for (int i = 0; weight && i < weight->count(); ++i) variants << weight->itemText(i).section(" · ", 0, 0);
+    check(variants.contains("IQ4_NL") && variants.contains("UD-Q4_K_XL") && variants.contains("Q4_K_M") && variants.contains("BF16"),
+          "variants keep their full quant names: " + variants.join(", "));
+    if (auto *back = hub.findChild<QAbstractButton *>("hubBack")) back->click();
+    check(waitFor([&hub] { return cardTexts(hub, "org/Chat-GGUF").contains("40K"); }),
+          "after opening, the card shows the same context as the details: " + cardTexts(hub, "org/Chat-GGUF").join(" | "));
+    check(cardTexts(hub, "org/Chat-GGUF").contains(formatBytes(350000000)), "and its smallest GGUF size");
+}
 }  // namespace
 
 int runBehaviourChecks() {
@@ -259,6 +330,8 @@ int runBehaviourChecks() {
     trainingFormatChecks();
     trainingRunNumbersChecks();
     memoryUnitChecks();
+    modelFactChecks();
+    hubCardChecks();
     fprintf(stderr, "[behaviour] %s (%d failures)\n", failures ? "FAIL" : "PASS", failures);
     return failures;
 }
