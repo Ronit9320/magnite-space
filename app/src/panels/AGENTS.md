@@ -7,7 +7,8 @@ panels, hands them the shared `BackendClient`, and wires the signals between the
 
 | Piece | Files |
 | --- | --- |
-| Workspace shell: library, canvas, run history, chat hand-off | `blueprintpanel.*` |
+| Workspace shell: library, create page, editor and canvas actions | `blueprintpanel.*` |
+| Run page: options and inputs, starting runs, approvals, run detail and history (same class) | `blueprintruns.cpp` |
 | Shared Blueprint state (saved graphs, runs, node library, fixtures) | `blueprintpreview.h/.cpp` |
 | The same class's HTTP half: runs, approvals, events, checkpoints | `blueprintbackend.cpp` (implements `BlueprintPreview`) |
 | Inspector and node settings | `blueprintinspector.*`, `blueprintnodefields.*`, `blueprintbindingfields.*`, `blueprintnodedialog.*` |
