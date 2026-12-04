@@ -19,6 +19,7 @@ public:
 
     struct Item {
         QString repo;
+        QString file;             // one GGUF variant, or empty for the whole repository
         QString job;
         State state = State::Queued;
         double progress = 0;      // 0..100
@@ -40,7 +41,7 @@ public:
     void setBackendClient(BackendClient *client);
 
     // Starts at once when nothing else is downloading; otherwise waits in the queue.
-    void enqueue(const QString &repo);
+    void enqueue(const QString &repo, const QString &file = {});
     // Cancels the running download or takes a queued one out of the queue.
     void cancel(const QString &repo);
     void removeFromHistory(const QString &repo);

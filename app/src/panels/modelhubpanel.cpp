@@ -987,6 +987,7 @@ void ModelHubPanel::renderDetails() {
     m_renderedRepo = m_detailRepo;
     clearLayout(m_detailLayout);
     m_detailAction = nullptr;
+    m_variantDownload = nullptr;
     m_detailDelete = nullptr;
     m_detailStatus = nullptr;
     m_detailProgress = nullptr;
@@ -1264,6 +1265,12 @@ void ModelHubPanel::renderDetails() {
     if (weightIndex >= 0 && (hadWeightChoices || m_weight->count() == 1)) m_weight->setCurrentIndex(weightIndex);
     else if (m_weight->count() > 1) m_weight->setCurrentIndex(1 + ModelFacts::preferredVariant(variants));
     Surface::field(setup, "Weight variant for estimate", m_weight);
+    m_variantDownload = new Button("Download this variant", setup->parentWidget());
+    m_variantDownload->setObjectName("hubDownloadVariant");
+    m_variantDownload->setToolTip("Download only the selected GGUF file instead of the whole repository");
+    setup->addWidget(m_variantDownload, 0, Qt::AlignLeft);
+    connect(m_variantDownload, &QPushButton::clicked, this, &ModelHubPanel::startVariantDownload);
+    connect(m_weight, &QComboBox::currentIndexChanged, this, &ModelHubPanel::updateVariantAction);
     m_context = new ComboBox(setup->parentWidget());
     m_context->setObjectName("hubEstimateContext");
     const int maximum = m_detailData.value("context_length").toInt();
@@ -1287,7 +1294,7 @@ void ModelHubPanel::renderDetails() {
     m_estimateDetail = label({}, "hubSmallMeta", setup->parentWidget());
     setup->addWidget(m_memoryStatus);
     setup->addWidget(m_estimateDetail);
-    setup->addWidget(label("Estimates are advisory. Download includes all repository files; configure loading in Conversation.", "hubSmallMeta", setup->parentWidget()));
+    setup->addWidget(label("Estimates are advisory. “Download this variant” fetches only the selected GGUF file; the repository download fetches every file.", "hubSmallMeta", setup->parentWidget()));
     connect(m_detailAction, &QPushButton::clicked, this, [this] {
         if (m_detailData.value("downloaded").toBool()) emit loadRequested(localId(m_detailRepo));
         else startDownload();
@@ -1325,6 +1332,7 @@ void ModelHubPanel::backToDiscovery() {
     m_pages->setCurrentIndex(0);
     m_detailRepo.clear();
     m_detailAction = nullptr;
+    m_variantDownload = nullptr;
     m_detailDelete = nullptr;
     m_detailStatus = nullptr;
     m_weight = nullptr;
@@ -1529,6 +1537,27 @@ void ModelHubPanel::startDownload() {
     status(active ? QString("Queued %1. Follow it in Downloads.").arg(m_detailRepo) : QString());
 }
 
+// The selected weight variant's file, when it is a single GGUF file ("" for the FP16 estimate).
+void ModelHubPanel::updateVariantAction() {
+    if (!m_variantDownload || !m_weight) return;
+    const QString file = m_weight->currentIndex() > 0 ? m_weight->currentData(Qt::ToolTipRole).toString() : QString();
+    m_variantDownload->setVisible(!file.isEmpty() && !downloading(m_detailRepo));
+    m_variantDownload->setEnabled(!m_deleting && !m_detailLoading && m_detailError.isEmpty());
+}
+
+void ModelHubPanel::startVariantDownload() {
+    if (!m_weight || m_detailRepo.isEmpty() || !m_client || !m_client->isReady() || downloading(m_detailRepo)) return;
+    const QString file = m_weight->currentIndex() > 0 ? m_weight->currentData(Qt::ToolTipRole).toString() : QString();
+    if (file.isEmpty()) return;
+    const auto *active = m_downloads->activeItem();
+    QString message = QString("Download only %1 from %2?\n\nSize: %3\nIt replaces any other variant of this model already downloaded; the repository's other files are not fetched.\nReview the publisher’s license and access terms before downloading.")
+        .arg(file, m_detailRepo, m_weight->currentText().section(" · ", 1));
+    if (active) message += QString("\n\n%1 is downloading now. This one starts when it finishes.").arg(active->repo);
+    if (!Ui::confirmAction(this, "Download variant", message, "Download variant")) return;
+    m_downloads->enqueue(m_detailRepo, file);
+    status(active ? QString("Queued %1. Follow it in Downloads.").arg(m_detailRepo) : QString());
+}
+
 void ModelHubPanel::cancelDownload() {
     if (const auto *active = m_downloads->activeItem()) m_downloads->cancel(active->repo);
 }
@@ -1608,6 +1637,7 @@ void ModelHubPanel::updateDownloadUi() {
         m_detailAction->setEnabled(!m_deleting && (local || (!item && !m_detailLoading && m_detailError.isEmpty())));
         m_detailAction->setVisible(local || !item);   // while it downloads, the progress panel replaces it
     }
+    updateVariantAction();
     if (m_detailDelete) {
         const bool local = m_detailData.value("downloaded").toBool();
         m_detailDelete->setVisible(local);

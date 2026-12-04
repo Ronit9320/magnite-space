@@ -30,11 +30,39 @@ OLLAMA_HOST = os.environ.get("MAGNITE_OLLAMA_URL", "http://127.0.0.1:11434")
 logger = logging.getLogger(__name__)
 
 
-def _default_pull_command(repo_id: str, cache_dir: str) -> list[str]:
+def _default_pull_command(repo_id: str, cache_dir: str, *file: str) -> list[str]:
     flags = ["-B"]
     if sys.flags.isolated:
         flags.append("-I")
-    return [sys.executable, *flags, "-m", "backend.models.pull_worker", repo_id, cache_dir]
+    return [sys.executable, *flags, "-m", "backend.models.pull_worker", repo_id, cache_dir, *file]
+
+
+def _drop_other_variants(snapshot: str, keep: str) -> None:
+    """Remove every GGUF variant in a snapshot except `keep` (projector files stay).
+
+    Snapshot entries are usually symlinks into the repo's blobs: a blob goes too unless
+    another snapshot entry of the repo still points at it.
+    """
+    snap = Path(snapshot)
+    keep_path = (snap / keep).absolute()
+    repo_root = snap.parent.parent
+    doomed = [p for p in snap.rglob("*.gguf")
+              if p.absolute() != keep_path and "mmproj" not in p.name.lower()]
+    if not doomed:
+        return
+    blobs = {p.resolve() for p in doomed if p.is_symlink()}
+    for entry in doomed:
+        try:
+            entry.unlink()
+        except OSError as exc:
+            logger.warning("Could not remove the previous variant %s: %s", entry, exc)
+    still_used = {p.resolve() for p in repo_root.glob("snapshots/*/**/*") if p.is_symlink()}
+    for blob in blobs - still_used:
+        try:
+            if blob.is_file() and repo_root in blob.parents:
+                blob.unlink()
+        except OSError as exc:
+            logger.warning("Could not remove the previous variant's data %s: %s", blob, exc)
 
 
 # Waits before each further attempt after a transient failure (dropped connection,
@@ -341,7 +369,7 @@ class ModelRegistry:
             logger.warning("Cannot determine downloaded models for search results: %s", exc)
             return set()
 
-    def _hf_snapshot_path(self, repo_id: str, job_id: str) -> str:
+    def _hf_snapshot_path(self, repo_id: str, job_id: str, file: Optional[str] = None) -> str:
         """Download in a child process and return the snapshot folder.
 
         Transient failures are retried after a pause, resuming from the partial
@@ -354,7 +382,7 @@ class ModelRegistry:
             env = dict(os.environ)
             env.update(_FIRST_ATTEMPT_ENV if attempt == 1 else _RETRY_ENV)
             try:
-                return self._run_pull_worker(repo_id, job, control, env)
+                return self._run_pull_worker(repo_id, job, control, env, file)
             except _WorkerFailed as exc:
                 if not exc.retryable or attempt == attempts or control.cancel.is_set():
                     raise RuntimeError(str(exc)) from None
@@ -369,8 +397,8 @@ class ModelRegistry:
         return ""
 
     def _run_pull_worker(self, repo_id: str, job: PullJob, control: "_PullControl",
-                         env: dict[str, str]) -> str:
-        command = self._pull_command(repo_id, self._hf_cache)
+                         env: dict[str, str], file: Optional[str] = None) -> str:
+        command = self._pull_command(repo_id, self._hf_cache, *([file] if file else []))
         with control.lock:
             if control.cancel.is_set():
                 return ""
@@ -500,10 +528,13 @@ class ModelRegistry:
                 # A concurrent external download/deletion must not break the list.
                 logger.warning("Cannot inspect cached model %s: %s", repo.repo_id, exc)
 
-    def pull_hf(self, repo_id: str) -> str:
-        return self._start_pull("huggingface", repo_id, self._run_hf_pull)
+    def pull_hf(self, repo_id: str, file: Optional[str] = None) -> str:
+        """Download a repository, or only one GGUF variant of it (`file`), which then
+        replaces any other variant of that repository already downloaded."""
+        return self._start_pull("huggingface", repo_id,
+                                lambda ref, job_id: self._run_hf_pull(ref, job_id, file))
 
-    def _run_hf_pull(self, repo_id: str, job_id: str) -> None:
+    def _run_hf_pull(self, repo_id: str, job_id: str, file: Optional[str] = None) -> None:
         job, control = self._jobs[job_id], self._controls[job_id]
         identifier = model_id("huggingface", repo_id)
         transaction = CacheTransaction(self._hf_cache, repo_id)
@@ -511,9 +542,12 @@ class ModelRegistry:
         try:
             job.status = "running"
             job.message = "Downloading from HuggingFace Hub"
-            path = self._hf_snapshot_path(repo_id, job_id)
+            path = self._hf_snapshot_path(repo_id, job_id, file)
             if control.cancel.is_set() or not path:
                 raise _Cancelled()
+            if file:
+                if not (Path(path) / file).is_file():
+                    raise RuntimeError(f"The repository has no file named {file}")
 
             job.message = "Inspecting model"
             architecture, size_mb = self._inspect_hf(path)
@@ -535,13 +569,17 @@ class ModelRegistry:
                 meta={"downloads": getattr(info, "downloads", 0) or 0,
                       "likes": getattr(info, "likes", 0) or 0,
                       "gated": bool(getattr(info, "gated", False)),
-                      "tags": list(getattr(info, "tags", []) or [])},
+                      "tags": list(getattr(info, "tags", []) or []),
+                      **({"gguf_file": file} if file else {})},
                 downloaded_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                 status="ready",
             )
             with control.lock:
                 if control.cancel.is_set():
                     raise _Cancelled()
+                if file:
+                    _drop_other_variants(path, file)
+                    rec.size_mb = self._inspect_hf(path)[1]
                 self._store.upsert(rec)
                 job.status = "done"
                 job.progress = 100.0

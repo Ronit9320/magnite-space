@@ -12,7 +12,9 @@ Protocol, one JSON object per stdout line (anything else is ignored):
     {"result": "ok", "path": P}   finished; P is the snapshot directory
     {"error": "...", "retryable": B}  failed; B says whether trying again may help
 
-Usage: python -m backend.models.pull_worker <repo_id> <cache_dir>
+Usage: python -m backend.models.pull_worker <repo_id> <cache_dir> [file]
+
+With a file (one GGUF variant), only that file and small metadata files are fetched.
 """
 from __future__ import annotations
 
@@ -118,10 +120,18 @@ def _progress_bar_class(reporter: Reporter):
     return ProgressBar
 
 
-def _expected_bytes(repo_id: str) -> int:
-    """Total repo size from metadata; 0 if unavailable (progress then uses the bar's total)."""
+# Besides the chosen variant: the small files a GGUF repo describes itself with.
+_VARIANT_EXTRAS = ["*.json", "README.md", "LICENSE*"]
+
+
+def _expected_bytes(repo_id: str, file: str | None = None) -> int:
+    """Expected size from metadata (the repo, or just the variant file); 0 if unavailable
+    (progress then uses the bar's total)."""
     try:
-        return repo_size_bytes(HfApi(), repo_id)
+        if file is None:
+            return repo_size_bytes(HfApi(), repo_id)
+        info = HfApi().model_info(repo_id, files_metadata=True)
+        return sum(int(s.size or 0) for s in (info.siblings or []) if getattr(s, "rfilename", None) == file)
     except Exception:  # noqa: BLE001 -- metadata is a nicety, never a reason to fail
         return 0
 
@@ -186,18 +196,20 @@ def _start_parent_watch(interval: float = _PARENT_POLL_SECONDS) -> None:
 def main(argv: list[str] | None = None, out=None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     reporter = Reporter(out if out is not None else sys.stdout)
-    if len(argv) != 2:
-        reporter.message({"error": "usage: pull_worker <repo_id> <cache_dir>"})
+    if len(argv) not in (2, 3):
+        reporter.message({"error": "usage: pull_worker <repo_id> <cache_dir> [file]"})
         return 2
-    repo_id, cache_dir = argv
+    repo_id, cache_dir = argv[0], argv[1]
+    file = argv[2] if len(argv) == 3 else None
     _start_parent_watch()
     try:
-        total = _expected_bytes(repo_id)
+        total = _expected_bytes(repo_id, file)
         if total:
             reporter.expect(total)
+        options = {"allow_patterns": [file, *_VARIANT_EXTRAS]} if file else {}
         path = snapshot_download(
             repo_id=repo_id, cache_dir=cache_dir,
-            tqdm_class=_progress_bar_class(reporter), local_files_only=False)
+            tqdm_class=_progress_bar_class(reporter), local_files_only=False, **options)
         reporter.flush()
         reporter.message({"result": "ok", "path": str(path)})
         return 0

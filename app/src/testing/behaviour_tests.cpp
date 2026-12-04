@@ -76,6 +76,8 @@ public:
     QHash<QString, int> delays;   // milliseconds before answering a path, to fix response order
     QStringList requests;
     QStringList targets;   // path and query of each request
+    QHash<QString, QByteArray> bodies;   // the last request body sent to each path
+    QHash<QString, int> codes;           // status per path when not 200
 
     RouteFixture() {
         connect(this, &QTcpServer::newConnection, this, [this] {
@@ -87,15 +89,20 @@ public:
                     socket->setProperty("buffer", buffer);
                     const int headerEnd = buffer.indexOf("\r\n\r\n");
                     if (headerEnd < 0 || socket->property("responded").toBool()) return;
+                    static const QRegularExpression lengthHeader("\r\ncontent-length:\\s*(\\d+)", QRegularExpression::CaseInsensitiveOption);
+                    const int length = lengthHeader.match(QString::fromLatin1(buffer.left(headerEnd))).captured(1).toInt();
+                    if (buffer.size() < headerEnd + 4 + length) return;   // wait for the whole body
                     const auto firstLine = buffer.left(buffer.indexOf("\r\n"));
                     const QString path = QUrl("http://fixture" + QString::fromUtf8(firstLine.split(' ').value(1))).path();
+                    bodies[path] = buffer.mid(headerEnd + 4, length);
                     requests << QString::fromUtf8(firstLine.split(' ').value(0)) + ' ' + path;
                     targets << QString::fromUtf8(firstLine.split(' ').value(1));
                     socket->setProperty("responded", true);
                     const bool known = routes.contains(path);
                     const QByteArray body = known ? routes.value(path) : QByteArray("{}");
-                    auto respond = [socket, known, body] {
-                        socket->write("HTTP/1.1 " + QByteArray(known ? "200" : "404") +
+                    const QByteArray code = known ? QByteArray::number(codes.value(path, 200)) : QByteArray("404");
+                    auto respond = [socket, code, body] {
+                        socket->write("HTTP/1.1 " + code +
                                       " Fixture\r\nContent-Type: application/json\r\nContent-Length: " +
                                       QByteArray::number(body.size()) + "\r\nConnection: close\r\n\r\n" + body);
                         socket->disconnectFromHost();
@@ -1043,6 +1050,54 @@ void downloadEtaChecks() {
     DownloadManager::noteEstimate(item, 20000);
     check(DownloadManager::formatEta(item).isEmpty(), "a stalled download drops its estimate");
 }
+// Per-file download: the details page offers the chosen GGUF variant on its own.
+void variantDownloadChecks() {
+    RouteFixture fixture;
+    if (!fixture.listen(QHostAddress::LocalHost)) { check(false, "fixture listens"); return; }
+    fixture.routes["/models/discover"] = json(QJsonArray{QJsonObject{{"repo_id", "org/Chat-GGUF"}, {"pipeline_tag", "text-generation"}, {"formats", QJsonArray{"gguf"}}}});
+    fixture.routes["/models/sizes"] = "{}";
+    fixture.routes["/training/telemetry"] = json(QJsonObject{{"accelerator", "SYSTEM"}, {"kind", "unified memory"}, {"total_bytes", 8e9}, {"used_bytes", 5e9}});
+    fixture.routes["/models/hub-detail"] = json(QJsonObject{
+        {"repo_id", "org/Chat-GGUF"}, {"pipeline_tag", "text-generation"}, {"formats", QJsonArray{"gguf"}}, {"parameters", 6e8}, {"total_bytes", 1.6e9},
+        {"files", QJsonArray{QJsonObject{{"path", "Chat-BF16.gguf"}, {"size_bytes", 1.2e9}}, QJsonObject{{"path", "Chat-Q4_K_M.gguf"}, {"size_bytes", 4.2e8}}}}});
+    fixture.routes["/models/pull"] = json(QJsonObject{{"id", "job1"}});
+    fixture.codes["/models/pull"] = 202;
+    fixture.routes["/models/pull/job1"] = json(QJsonObject{{"status", "running"}, {"progress", 10}, {"bytes_done", 4.2e7}, {"bytes_total", 4.2e8}});
+    BackendClient client;
+    client.setBaseUrl(QString("http://127.0.0.1:%1").arg(fixture.serverPort()));
+    ModelHubPanel hub;
+    hub.resize(1180, 850);
+    hub.setBackendClient(&client);
+    hub.show();
+    hub.revealRepository("org/Chat-GGUF");
+    check(waitFor([&hub] { auto *w = hub.findChild<QComboBox *>("hubEstimateWeight"); return w && w->count() == 3; }), "details list the weight variants");
+    auto *weight = hub.findChild<QComboBox *>("hubEstimateWeight");
+    auto *variant = hub.findChild<QPushButton *>("hubDownloadVariant");
+    check(variant && variant->isVisibleTo(&hub), "a GGUF variant can be downloaded on its own");
+    if (!weight || !variant) return;
+    weight->setCurrentIndex(0);
+    check(!variant->isVisibleTo(&hub), "the FP16 estimate is not a file to download");
+    weight->setCurrentIndex(weight->findText("Q4_K_M", Qt::MatchStartsWith));
+    check(variant->isVisibleTo(&hub) && variant->isEnabled(), "choosing a variant offers it again");
+    QString confirmText;
+    QTimer::singleShot(80, [&confirmText] {
+        auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        if (!dialog) return;
+        for (auto *label : dialog->findChildren<QLabel *>()) confirmText += label->text() + "\n";
+        for (auto *button : dialog->findChildren<QPushButton *>()) if (button->text() == "Download variant") button->click();
+    });
+    variant->click();
+    check(confirmText.contains("Chat-Q4_K_M.gguf") && confirmText.contains("replaces"), "the confirmation names the file and says it replaces another variant: " + confirmText);
+    check(waitFor([&fixture] { return fixture.requests.contains("POST /models/pull"); }), "the download starts");
+    const auto body = QJsonDocument::fromJson(fixture.bodies.value("/models/pull")).object();
+    check(body.value("ref").toString() == "org/Chat-GGUF" && body.value("file").toString() == "Chat-Q4_K_M.gguf",
+          "only the chosen file is requested: " + QString::fromUtf8(fixture.bodies.value("/models/pull")));
+    check(waitFor([&hub] {   // the details page may have been rebuilt: look at every live copy
+              for (auto *button : hub.findChildren<QPushButton *>("hubDownloadVariant")) if (button->isVisibleTo(&hub) && button->isEnabled()) return false;
+              return true; }), "a downloading model offers no second download");
+    if (auto *cancel = hub.findChild<QPushButton *>("hubDetailCancelDownload")) cancel->click();
+    pump(100);
+}
 }  // namespace
 
 int runBehaviourChecks() {
@@ -1071,6 +1126,7 @@ int runBehaviourChecks() {
     comboOpenChecks();
     hubTaskChecks();
     downloadEtaChecks();
+    variantDownloadChecks();
     fprintf(stderr, "[behaviour] %s (%d failures)\n", failures ? "FAIL" : "PASS", failures);
     return failures;
 }

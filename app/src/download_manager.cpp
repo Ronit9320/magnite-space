@@ -118,11 +118,12 @@ QList<DownloadManager::Item> DownloadManager::pending() const { return m_pending
 
 int DownloadManager::pendingCount() const { return m_pending.size(); }
 
-void DownloadManager::enqueue(const QString &repo) {
+void DownloadManager::enqueue(const QString &repo, const QString &file) {
     const QString name = repo.trimmed();
     if (name.isEmpty() || isPending(name)) return;
     Item item;
     item.repo = name;
+    item.file = file;
     item.state = State::Queued;
     m_pending.append(item);
     emit changed();
@@ -145,10 +146,12 @@ void DownloadManager::startNext() {
     m_rateBytes = 0;
     m_rateAtMs = nowMs();
     const QString repo = item.repo;
+    QJsonObject body{{"ref", repo}, {"source", "huggingface"}};
+    if (!item.file.isEmpty()) body["file"] = item.file;
     emit started(repo);
     emit changed();
     QPointer<DownloadManager> guard(this);
-    m_client->post("/models/pull", QJsonObject{{"ref", repo}, {"source", "huggingface"}},
+    m_client->post("/models/pull", body,
                    [guard, repo](int code, const QJsonDocument &document) {
         if (!guard) return;
         Item *active = guard->activeMutable();
