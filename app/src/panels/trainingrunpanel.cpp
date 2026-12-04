@@ -1,5 +1,6 @@
 #include "trainingrunpanel.h"
 #include "textformat.h"
+#include "trainingformat.h"
 #include "backend_client.h"
 #include "widgets/surface.h"
 #include "widgets/trainingchart.h"
@@ -80,11 +81,14 @@ void TrainingRunPanel::display(const QJsonObject &job) {
     const auto history=job["history"].toArray();
     const int total=job["total_steps"].toInt();
     m_loss->setHistory(history,total); m_rate->setHistory(history,total); m_gradient->setHistory(history,total);
-    QString loss=job["loss"].isDouble() ? QString::number(job["loss"].toDouble(),'f',4) : "—";
+    const auto lastLoss=TrainingFormat::latestLoss(history);
+    QString loss=lastLoss ? QString::number(*lastLoss,'f',4) : "—";
+    // When a run completes the backend reports the trainer's average over all steps; name it as such.
+    if (state=="done" && job["loss"].isDouble()) loss+=QString(" (run average %1)").arg(job["loss"].toDouble(),0,'f',4);
     QString validation="—";
     for (const auto &sample : history) if (sample.toObject()["eval_loss"].isDouble())
         validation=QString::number(sample.toObject()["eval_loss"].toDouble(),'f',4);
-    m_result->setText(QString("%1\nStep %2 / %3 · Training loss %4 · Validation loss %5")
+    m_result->setText(QString("%1\nStep %2 / %3 · "+TrainingFormat::lossLabel(state)+" %4 · Validation loss %5")
         .arg(job["message"].toString()).arg(job["current_step"].toInt()).arg(total).arg(loss,validation));
     applyStatusTone(m_result,state=="done" ? "ok" : state=="error" ? "error" : "");
     const auto c=job["config"].toObject();

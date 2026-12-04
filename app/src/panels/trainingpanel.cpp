@@ -36,6 +36,7 @@
 #include <QTabWidget>
 #include "panels/trainingpanel.h"
 #include "modellabels.h"
+#include "trainingformat.h"
 
 #include "backend_client.h"
 #include "widgets/surface.h"
@@ -262,13 +263,15 @@ void TrainingPanel::setupUi() {
     auto reading=[this,label,stats](int column,const QString &title,QLabel *&value,const QString &note) {
         auto *metric=new QFrame(this); metric->setObjectName(column==0?"trainingFirstStat":"trainingStat");
         auto *body=new QVBoxLayout(metric); body->setContentsMargins(column==0?0:18,0,12,0); body->setSpacing(6);
-        auto *statLabel=label(title,"trainingStatLabel"); body->addWidget(statLabel); if (column==3) m_timeLabel=statLabel; value=label("—",column==0?"trainingStatAccent":"trainingStatValue");
+        auto *statLabel=label(title,"trainingStatLabel"); body->addWidget(statLabel); if (column==3) m_timeLabel=statLabel;
+        if (column==0) { m_lossTitle=statLabel; statLabel->setProperty("trainingRole","lossTitle"); } value=label("—",column==0?"trainingStatAccent":"trainingStatValue");
         value->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred); body->addWidget(value);
         auto *detail=label(note,"trainingStatNote"); detail->setWordWrap(true); m_statNotes.append(detail); body->addWidget(detail);
         body->addStretch(1);   // a shorter column keeps label, value and note at the top, level with its neighbours
         stats->addWidget(metric,1);
     };
-    reading(0,"Training loss",m_lossReading,"Waiting for first sample");
+    reading(0,"Latest loss",m_lossReading,"Waiting for first sample");
+    m_lossReading->setProperty("trainingRole","lossReading");
     reading(1,"Validation loss",m_validationReading,"Held-out samples");
     reading(2,"Throughput",m_throughputReading,"steps / second");
     reading(3,"Time remaining",m_remainingReading,"Waiting for timing samples");
@@ -298,9 +301,9 @@ void TrainingPanel::setupUi() {
     charts->addWidget(m_chartStack); charts->addWidget(label("TRAINING STEPS","trainingAxis")); run->addWidget(m_chartTabs);
     m_rawData=new QPlainTextEdit(this); m_rawData->setObjectName("trainingRawData"); m_rawData->setReadOnly(true);
     m_rawData->setFixedHeight(260); run->addWidget(m_rawData); m_rawData->hide(); run->addSpacing(17);
-    auto *progressRow=new QHBoxLayout(); m_stepLabel=label("Step — / —","trainingMono"); m_epochLabel=label("0%","trainingMicro");
+    auto *progressRow=new QHBoxLayout(); m_stepLabel=label("Step — / —","trainingMono"); m_epochLabel=label("0%","trainingMicro"); m_epochLabel->setProperty("trainingRole","epoch");
     progressRow->addWidget(m_stepLabel); progressRow->addStretch(); progressRow->addWidget(m_epochLabel); run->addLayout(progressRow); run->addSpacing(9);
-    m_progress=new ProgressBar(this); m_progress->setRange(0,100); m_progress->setValue(0); m_progress->setFixedHeight(4);
+    m_progress=new ProgressBar(this); m_progress->setProperty("trainingRole","progress"); m_progress->setRange(0,100); m_progress->setValue(0); m_progress->setFixedHeight(4);
     m_progress->setTextVisible(false); run->addWidget(m_progress); run->addSpacing(16);
     auto *footer=new QFrame(this); footer->setObjectName("trainingMonitorFooter"); auto *footerRow=new QHBoxLayout(footer);
     footerRow->setContentsMargins(0,12,0,0); m_checkpointLabel=label("Training stays on this device","trainingMicro");
@@ -1212,8 +1215,7 @@ void TrainingPanel::renderJob(const QJsonObject &job) {
     m_gradChart->setHistory(history,total);
     m_observatoryRate->setHistory(history,total); m_observatoryGradient->setHistory(history,total);
     m_runName->setText(job["name"].toString("Training run"));
-    const double progress=job["progress"].toDouble();
-    m_progress->setValue(std::isfinite(progress) ? qBound(0,qRound(progress),100) : 0);
+    m_progress->setValue(TrainingFormat::progressPercent(step,total,job["progress"].toDouble(),status));
     m_progressLabel->setText(QString("%1% · %2").arg(m_progress->value()).arg(status));
     m_stepLabel->setText(QString("Step %1 / %2").arg(step).arg(total>0?QString::number(total):"—"));
     auto number=[](QJsonValue value) {
@@ -1229,9 +1231,10 @@ void TrainingPanel::renderJob(const QJsonObject &job) {
         if (row.contains("epoch")) epoch=row["epoch"];
         elapsed=row["elapsed_seconds"].toDouble(elapsed);
     }
-    QJsonValue latestLoss;
-    for (const auto &value : history) if (value.toObject()["loss"].isDouble()) latestLoss=value.toObject()["loss"];
-    m_lossReading->setText(number(latestLoss));
+    const auto lastLoss=TrainingFormat::latestLoss(history);
+    const QJsonValue latestLoss=lastLoss ? QJsonValue(*lastLoss) : QJsonValue();
+    m_lossTitle->setText(TrainingFormat::lossLabel(status));
+    m_lossReading->setText(lastLoss ? QString::number(*lastLoss,'f',3) : QString("—"));
     m_rateReading->setText(number(rate));
     m_gradientReading->setText(number(gradient));
     m_validationReading->setText(number(validation));
@@ -1267,8 +1270,9 @@ void TrainingPanel::renderJob(const QJsonObject &job) {
         previous=row;
     }
     m_throughputChart->setHistory(throughput,total);
-    m_epochLabel->setText(QString("%1 / %2 epochs  ·  %3%")
-        .arg(number(epoch),saved(config["epochs"])).arg(m_progress->value()));
+    m_epochLabel->setText(QString("%1  ·  %2%")
+        .arg(TrainingFormat::epochText(epoch.isDouble()?epoch.toDouble():std::nan(""),config["epochs"].toInt()))
+        .arg(m_progress->value()));
     if (!first.isEmpty() && first["loss"].toDouble()>0 && latestLoss.isDouble())
         m_statNotes[0]->setText(QString("%1 %2% from first sample").arg(latestLoss.toDouble()<=first["loss"].toDouble()?"↓":"↑")
             .arg(std::abs((latestLoss.toDouble()/first["loss"].toDouble()-1)*100),0,'f',1));
@@ -1400,8 +1404,13 @@ void TrainingPanel::updateComparison() {
     };
     for (const auto &field : {qMakePair(QString("name"),QString("Run")),qMakePair(QString("status"),QString("Status")),
          qMakePair(QString("base_model"),QString("Base model")),qMakePair(QString("dataset_id"),QString("Dataset")),
-         qMakePair(QString("loss"),QString("Reported training loss")),qMakePair(QString("current_step"),QString("Completed steps"))})
-        row(field.second,a[field.first],b[field.first]);
+         qMakePair(QString("final_loss"),QString("Final loss")),qMakePair(QString("current_step"),QString("Completed steps"))}) {
+        if (field.first=="final_loss") {
+            // The same loss the run list and headline show: the last logged step.
+            const auto al=TrainingFormat::latestLoss(ah), bl=TrainingFormat::latestLoss(bh);
+            row(field.second,al?QJsonValue(*al):QJsonValue(),bl?QJsonValue(*bl):QJsonValue());
+        } else row(field.second,a[field.first],b[field.first]);
+    }
     auto latest=[](const QJsonArray &history,const QString &key) {
         QJsonValue result;
         for (const auto &value : history) {
@@ -1687,10 +1696,12 @@ void TrainingPanel::refreshExperimentViews() {
         auto *body=new QVBoxLayout(row); body->setContentsMargins(11,12,11,12); body->setSpacing(5);
         auto *name=new ElidingLabel(job["name"].toString(),Qt::ElideRight,row); name->setObjectName("trainingIndexName"); body->addWidget(name);
         auto *model=new ElidingLabel(job["base_model"].toString(),Qt::ElideMiddle,row); model->setObjectName("trainingMicro"); body->addWidget(model);
-        auto *resultRow=new QHBoxLayout(); auto *loss=new QLabel(number(job["loss"]),row); loss->setObjectName("trainingIndexLoss");
+        const auto lastLoss=TrainingFormat::latestLoss(job["history"].toArray());
+        const QJsonValue finalLoss=lastLoss ? QJsonValue(*lastLoss) : QJsonValue();
+        auto *resultRow=new QHBoxLayout(); auto *loss=new QLabel(number(finalLoss),row); loss->setObjectName("trainingIndexLoss");
         resultRow->addWidget(loss); resultRow->addStretch(); auto *state=new QLabel(result,row); state->setObjectName("trainingIndexState"); resultRow->addWidget(state); body->addLayout(resultRow);
         row->setAttribute(Qt::WA_TransparentForMouseEvents); item->setSizeHint(QSize(0,qMax(93,row->sizeHint().height()+kRunItemChrome))); m_runs->setItemWidget(item,row);
-        const QStringList cells{job["name"].toString()+"\n"+displayDate(job["created_at"].toString(),true),job["base_model"].toString(),number(job["loss"]),number(validation),result,"↗"};
+        const QStringList cells{job["name"].toString()+"\n"+displayDate(job["created_at"].toString(),true),job["base_model"].toString(),number(finalLoss),number(validation),result,"↗"};
         for (int col=0;col<cells.size();++col) {
             auto *cell=new QTableWidgetItem(col==0?QString():cells[col]); cell->setData(Qt::UserRole,id);
             cell->setToolTip(col==5?"Use this experiment as the next recipe":col==0?job["name"].toString()+"\n"+job["base_model"].toString()+" · "+displayDate(job["created_at"].toString(),true):cells[col]);

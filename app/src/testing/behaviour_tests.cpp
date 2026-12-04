@@ -2,10 +2,15 @@
 
 #include "backend_client.h"
 #include "modellabels.h"
+#include "trainingformat.h"
 #include "panels/trainingpanel.h"
 #include "panels/chatpanel.h"
 
 #include <QComboBox>
+#include <QLabel>
+#include <QListWidget>
+#include <QProgressBar>
+#include <QTableWidget>
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QHash>
@@ -17,6 +22,7 @@
 #include <QTcpSocket>
 #include <QTimer>
 #include <QUrl>
+#include <cmath>
 #include <cstdio>
 #include <functional>
 
@@ -175,6 +181,64 @@ void chatPickerChecks() {
           "a newly downloaded model shows its name after loading: " + picker->currentText());
     check(toast.count() == 2 && toast.last() == "Fresh", "the toast names the new model");
 }
+void trainingFormatChecks() {
+    using namespace TrainingFormat;
+    const QJsonArray history{QJsonObject{{"step", 1}, {"loss", 2.0}}, QJsonObject{{"step", 2}, {"eval_loss", 1.0}},
+                             QJsonObject{{"step", 3}, {"loss", 1.5}}};
+    check(latestLoss(history) == 1.5, "latest loss is the last logged training loss, not validation loss");
+    check(!latestLoss(QJsonArray{QJsonObject{{"step", 1}, {"eval_loss", 1.0}}}).has_value(), "no training loss yet is unknown");
+    check(lossLabel("running") == "Latest loss" && lossLabel("queued") == "Latest loss", "a live run shows its latest loss");
+    check(lossLabel("done") == "Final loss" && lossLabel("cancelled") == "Final loss", "a finished run shows its final loss");
+    check(progressPercent(1, 300, 5, "cancelled") == 0, "step 1 of 300 is 0%, whatever the backend's progress field says");
+    check(progressPercent(150, 300, 0, "running") == 50, "progress follows steps");
+    check(progressPercent(0, 0, 0, "queued") == 0, "a run with no planned steps shows 0%");
+    check(progressPercent(300, 300, 99, "done") == 100, "a completed run is 100%");
+    check(progressPercent(10, 0, 42.4, "running") == 42, "without a step plan the backend's progress is used");
+    check(epochText(0.016667, 5) == "Epoch 0.0 of 5", "epochs are rounded: " + epochText(0.016667, 5));
+    check(epochText(2.5, 3) == "Epoch 2.5 of 3", "a fractional epoch keeps one decimal: " + epochText(2.5, 3));
+    check(epochText(1, 1) == "Epoch 1.0 of 1", "a single-epoch run: " + epochText(1, 1));
+    check(epochText(std::nan(""), 1) == "1 epoch planned", "unknown epoch shows the plan in the singular: " + epochText(std::nan(""), 1));
+    check(epochText(std::nan(""), 5) == "5 epochs planned", "unknown epoch shows the plan: " + epochText(std::nan(""), 5));
+}
+
+// A stopped run: one logged step out of 300, the backend's progress field says 5%,
+// and its "loss" field holds a different number than the last logged step.
+void trainingRunNumbersChecks() {
+    RouteFixture fixture;
+    if (!fixture.listen(QHostAddress::LocalHost)) { check(false, "fixture listens"); return; }
+    const QJsonObject job{{"id", "run1"}, {"name", "test2"}, {"status", "cancelled"}, {"base_model", "huggingface:org--tiny"},
+                          {"dataset_id", "d1"}, {"progress", 5}, {"current_step", 1}, {"total_steps", 300}, {"loss", 2.1},
+                          {"config", QJsonObject{{"epochs", 5}}}, {"created_at", "2026-12-04T10:00:00Z"},
+                          {"history", QJsonArray{QJsonObject{{"step", 1}, {"loss", 2.5}, {"epoch", 0.016667}, {"elapsed_seconds", 3.0}}}}};
+    fixture.routes["/models"] = "[]";
+    fixture.routes["/datasets"] = "[]";
+    fixture.routes["/training/jobs"] = json(QJsonArray{job});
+    BackendClient client;
+    client.setBaseUrl(QString("http://127.0.0.1:%1").arg(fixture.serverPort()));
+    TrainingPanel training;
+    training.setBackendClient(&client);
+    auto role = [&training](const char *name) -> QWidget * {
+        for (auto *widget : training.findChildren<QWidget *>())
+            if (widget->property("trainingRole").toString() == QLatin1String(name)) return widget;
+        return nullptr;
+    };
+    auto *reading = qobject_cast<QLabel *>(role("lossReading"));
+    auto *title = qobject_cast<QLabel *>(role("lossTitle"));
+    auto *epoch = qobject_cast<QLabel *>(role("epoch"));
+    auto *progress = qobject_cast<QProgressBar *>(role("progress"));
+    auto *table = training.findChild<QTableWidget *>("trainingExperimentTable");
+    check(reading && title && epoch && progress && table, "run readings are findable");
+    if (!reading || !title || !epoch || !progress || !table) return;
+    check(waitFor([table] { return table->rowCount() == 1 && table->item(0, 2); }), "the run is listed");
+    QStringList listLosses;
+    for (auto *label : training.findChildren<QLabel *>("trainingIndexLoss")) listLosses << label->text();
+    check(reading->text() == "2.500", "headline shows the last logged loss: " + reading->text());
+    check(title->text() == "Final loss", "a stopped run labels it Final loss: " + title->text());
+    check(table->item(0, 2)->text() == "2.500", "the table shows the same loss: " + table->item(0, 2)->text());
+    check(listLosses == QStringList{"2.500"}, "the run list shows the same loss: " + listLosses.join(","));
+    check(progress->value() == 0, QString("step 1 of 300 shows 0%, not the backend's 5% (%1)").arg(progress->value()));
+    check(epoch->text().contains("Epoch 0.0 of 5") && !epoch->text().contains("0.016667"), "epoch is rounded: " + epoch->text());
+}
 }  // namespace
 
 int runBehaviourChecks() {
@@ -182,6 +246,8 @@ int runBehaviourChecks() {
     modelLabelChecks();
     trainingModelListChecks();
     chatPickerChecks();
+    trainingFormatChecks();
+    trainingRunNumbersChecks();
     fprintf(stderr, "[behaviour] %s (%d failures)\n", failures ? "FAIL" : "PASS", failures);
     return failures;
 }

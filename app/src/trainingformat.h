@@ -1,0 +1,45 @@
+#pragma once
+
+#include "textformat.h"
+
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QString>
+#include <QtGlobal>
+#include <cmath>
+#include <optional>
+
+// One definition of the numbers a training run shows, shared by every view of it.
+namespace TrainingFormat {
+
+// The last logged training-step loss. The backend's job "loss" field is replaced by
+// the trainer's run average when a run completes, so it is not used for the headline.
+inline std::optional<double> latestLoss(const QJsonArray &history) {
+    std::optional<double> loss;
+    for (const auto &value : history) {
+        const QJsonValue entry = value.toObject().value(QStringLiteral("loss"));
+        if (entry.isDouble() && std::isfinite(entry.toDouble())) loss = entry.toDouble();
+    }
+    return loss;
+}
+
+inline QString lossLabel(const QString &status) {
+    return status == QLatin1String("running") || status == QLatin1String("queued") ? QStringLiteral("Latest loss")
+                                                                                   : QStringLiteral("Final loss");
+}
+
+// Completed steps out of planned steps; a finished run is 100%. Only a run with no
+// step plan yet falls back to the backend's progress field.
+inline int progressPercent(int step, int total, double backendProgress, const QString &status) {
+    if (status == QLatin1String("done")) return 100;
+    if (total > 0) return qBound(0, int(std::floor(100.0 * qMax(0, step) / total)), 100);
+    return std::isfinite(backendProgress) ? qBound(0, qRound(backendProgress), 100) : 0;
+}
+
+// "Epoch 0.4 of 3"; before any epoch is measured, "3 epochs planned".
+inline QString epochText(double epoch, int epochs) {
+    if (!std::isfinite(epoch) || epoch < 0) return countOf(epochs, QStringLiteral("epoch")) + QStringLiteral(" planned");
+    return QStringLiteral("Epoch %1 of %2").arg(epoch, 0, 'f', 1).arg(epochs);
+}
+
+}  // namespace TrainingFormat

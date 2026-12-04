@@ -249,6 +249,7 @@ private:
     QPushButton *m_archiveToggle = nullptr;
     QPushButton *m_settingsToggle = nullptr;
     QLabel *m_lossReading = nullptr;
+    QLabel *m_lossTitle = nullptr;
     QLabel *m_rateReading = nullptr;
     QLabel *m_gradientReading = nullptr;
     QComboBox *m_compareA = nullptr;

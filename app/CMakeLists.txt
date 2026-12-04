@@ -154,6 +154,7 @@ set(MAGNITE_SOURCES
     src/mainwindow.cpp
     src/trainingduration.h
     src/modellabels.h
+    src/trainingformat.h
     src/theme.cpp
     src/backend_manager.cpp
     src/backend_client.cpp
