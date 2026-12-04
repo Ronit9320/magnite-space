@@ -3,10 +3,10 @@ name: Verify local app
 on:
   push:
     branches: [dev, master, 'release/**']
-    paths: ['app/**', 'backend/**', 'packaging/**', '.github/workflows/**', 'LICENSE', 'THIRD_PARTY_NOTICES.md']
+    paths: ['app/**', 'backend/**', 'packaging/**', 'tools/**', 'docs/development/CODEMAP.md', '.github/workflows/**', 'LICENSE', 'THIRD_PARTY_NOTICES.md']
   pull_request:
     branches: [dev, master, 'release/**']
-    paths: ['app/**', 'backend/**', 'packaging/**', '.github/workflows/**', 'LICENSE', 'THIRD_PARTY_NOTICES.md']
+    paths: ['app/**', 'backend/**', 'packaging/**', 'tools/**', 'docs/development/CODEMAP.md', '.github/workflows/**', 'LICENSE', 'THIRD_PARTY_NOTICES.md']
   workflow_dispatch:
 
 permissions:
