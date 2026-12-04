@@ -17,6 +17,8 @@
 #include <QMenu>
 #include <QTabBar>
 #include <QDateTime>
+#include <QDialog>
+#include <QLineEdit>
 #include <QPushButton>
 #include <QProgressBar>
 #include <QTableWidget>
@@ -451,6 +453,43 @@ void baselineChooserChecks() {
     check(runB->currentData().toString() == "bbbbbb22", "a run's baseline is remembered: " + runB->currentText());
 }
 
+// Item 11: a new run gets a name no other run has, and a typed duplicate is flagged.
+void runNameChecks() {
+    using TrainingFormat::uniqueRunName;
+    check(uniqueRunName("test2", {"test2"}) == "test2 2", "a taken name gets a number: " + uniqueRunName("test2", {"test2"}));
+    check(uniqueRunName("test2", {"test2", "test2 2"}) == "test2 3", "the number skips taken ones: " + uniqueRunName("test2", {"test2", "test2 2"}));
+    check(uniqueRunName("my run 2", {"my run 2"}) == "my run 3", "a numbered name counts on: " + uniqueRunName("my run 2", {"my run 2"}));
+    check(uniqueRunName("fresh", {"test2"}) == "fresh", "a free name is kept");
+    check(uniqueRunName("", {"test2"}).isEmpty(), "an empty name stays empty (the backend names it)");
+
+    RouteFixture fixture;
+    if (!fixture.listen(QHostAddress::LocalHost)) { check(false, "fixture listens"); return; }
+    fixture.routes["/models"] = "[]";
+    fixture.routes["/datasets"] = "[]";
+    fixture.routes["/training/jobs"] = json(QJsonArray{trainingJob("aaaaaa11", "test2", "done", "2026-12-04T10:00:00Z")});
+    BackendClient client;
+    client.setBaseUrl(QString("http://127.0.0.1:%1").arg(fixture.serverPort()));
+    TrainingPanel training;
+    training.resize(1300, 900);
+    training.setBackendClient(&client);
+    training.show();
+    check(waitFor([&training] { return training.findChild<QTableWidget *>("trainingExperimentTable")->rowCount() == 1; }), "the earlier run is listed");
+    training.applySettingsJson(R"({"adapterName":"test2"})");
+    for (auto *button : training.findChildren<QPushButton *>()) if (button->text() == "+ New run") { button->click(); break; }
+    pump(150);
+    auto *dialog = training.findChild<QDialog *>("trainingRunDialog");
+    auto *name = dialog ? dialog->findChild<QLineEdit *>("trainingDraft_adapterName") : nullptr;
+    auto *note = dialog ? dialog->findChild<QLabel *>("trainingDraftNameNote") : nullptr;
+    check(name && note, "the dialog's name field and its note are findable");
+    if (!name || !note) return;
+    check(name->text() == "test2 2", "the dialog proposes an unused name: " + name->text());
+    check(!note->isVisibleTo(dialog), "an unused name shows no warning");
+    name->setText("test2");
+    check(note->isVisibleTo(dialog) && note->text().contains("test2"), "a duplicate name is flagged: " + note->text());
+    name->setText("test2 final");
+    check(!note->isVisibleTo(dialog), "the warning clears for a new name");
+    dialog->reject();
+}
 }  // namespace
 
 int runBehaviourChecks() {
@@ -466,6 +505,7 @@ int runBehaviourChecks() {
     hubCardChecks();
     trainingStopChecks();
     baselineChooserChecks();
+    runNameChecks();
     fprintf(stderr, "[behaviour] %s (%d failures)\n", failures ? "FAIL" : "PASS", failures);
     return failures;
 }

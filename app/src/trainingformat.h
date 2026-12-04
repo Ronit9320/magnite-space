@@ -5,6 +5,8 @@
 #include <QDateTime>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QRegularExpression>
+#include <QStringList>
 #include <QString>
 #include <QtGlobal>
 #include <cmath>
@@ -52,6 +54,22 @@ inline QString runLabel(const QJsonObject &job) {
     if (created.isValid()) parts << created.toLocalTime().toString(QStringLiteral("d MMM HH:mm"));
     parts << QStringLiteral("#") + job.value(QStringLiteral("id")).toString().left(6);
     return parts.join(QStringLiteral(" · "));
+}
+
+// A name no listed run has: "test2" -> "test2 2" -> "test2 3"; "my run 2" counts on to "my run 3".
+// An empty name stays empty: the backend names those runs itself.
+inline QString uniqueRunName(const QString &name, const QStringList &existing) {
+    const QString trimmed = name.trimmed();
+    if (trimmed.isEmpty() || !existing.contains(trimmed)) return trimmed;
+    static const QRegularExpression numbered(QStringLiteral("^(.*\\S) (\\d+)$"));
+    QString base = trimmed;
+    int next = 2;
+    if (const auto match = numbered.match(trimmed); match.hasMatch()) {
+        base = match.captured(1);
+        next = match.captured(2).toInt() + 1;
+    }
+    while (existing.contains(base + QLatin1Char(' ') + QString::number(next))) ++next;
+    return base + QLatin1Char(' ') + QString::number(next);
 }
 
 }  // namespace TrainingFormat

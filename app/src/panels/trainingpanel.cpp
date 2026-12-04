@@ -1842,10 +1842,20 @@ void TrainingPanel::openRunDialog() {
     dialogHeading->addWidget(Ui::dialogCloseButton(m_runDialog, container), 0, Qt::AlignTop);
     shell->addLayout(dialogHeading);
     if (!shortScreen) shell->addWidget(text("Choose your inputs and training settings in one place.","trainingMicro"));
-    auto *name=new QLineEdit(m_adapterNameEdit->text(),body); name->setObjectName("trainingDraft_adapterName"); name->setAccessibleName("Adapter name");
+    // A new run starts with a name no earlier run has; typing an existing one is flagged, not blocked.
+    QStringList runNames;
+    for (const auto &value : m_jobs) runNames << value.toObject()["name"].toString().trimmed();
+    auto *name=new QLineEdit(TrainingFormat::uniqueRunName(m_adapterNameEdit->text(),runNames),body); name->setObjectName("trainingDraft_adapterName"); name->setAccessibleName("Adapter name");
     name->setPlaceholderText("Auto-named when empty"); name->setMaxLength(160); m_dialogEditors["adapterName"]=name;
     auto *nameField=new QVBoxLayout(); nameField->setSpacing(7); auto *nameLabel=text("Adapter name","trainingMicro"); nameLabel->setBuddy(name);
-    nameField->addWidget(nameLabel); nameField->addWidget(name); form->addLayout(nameField);
+    auto *nameNote=text({},"trainingDraftNameNote"); nameNote->hide();
+    auto checkName=[name,nameNote,runNames] {
+        const auto typed=name->text().trimmed();
+        nameNote->setText(QString("A run named “%1” already exists. Both keep their own results, but they will be hard to tell apart.").arg(typed));
+        nameNote->setVisible(!typed.isEmpty() && runNames.contains(typed));
+    };
+    connect(name,&QLineEdit::textChanged,nameNote,checkName); checkName();
+    nameField->addWidget(nameLabel); nameField->addWidget(name); nameField->addWidget(nameNote); form->addLayout(nameField);
     auto *inputs=new QHBoxLayout(); inputs->setSpacing(12);
     if (available.width()<640) inputs->setDirection(QBoxLayout::TopToBottom);
     auto combo=[this,body,text](const QString &key,const QString &title,QComboBox *source) {
