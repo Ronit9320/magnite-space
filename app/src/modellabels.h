@@ -39,6 +39,19 @@ inline QString nameFromRef(const QString &ref) {
     return ref.section(':', -1).section(QStringLiteral("--"), -1);
 }
 
+// The picker name for a model reference a run or setting stores: a registry id, a cache path
+// or a Hub repo id. A model no longer in the list still gets a readable name from the reference.
+inline QString nameFor(const QJsonArray &models, const QString &ref) {
+    if (ref.isEmpty()) return ref;
+    for (const auto &value : models) {
+        const auto model = value.toObject();
+        if (model.value("id").toString() == ref || model.value("path").toString() == ref
+            || (model.value("source").toString() == "huggingface" && model.value("ref").toString() == ref))
+            return displayName(model);
+    }
+    return nameFromRef(ref);
+}
+
 // Who the entry comes from: the Hub publisher, or where a non-Hub model lives.
 inline QString origin(const QJsonObject &model) {
     const QString source = model.value("source").toString();

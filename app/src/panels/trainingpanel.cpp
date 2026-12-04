@@ -442,7 +442,7 @@ void TrainingPanel::setupUi() {
     connect(m_runMenu,&QMenu::aboutToShow,this,[this,review] {
         m_runMenu->clear();
         if (canStopActiveRun()) {
-            const bool onScreen=m_displayedJob["id"].toString()==m_jobId;
+            const bool onScreen=m_displayedJob.value("id").toString()==m_jobId;
             connect(m_runMenu->addAction(onScreen?"Stop run":"Stop active run"),&QAction::triggered,this,&TrainingPanel::onStop);
             m_runMenu->addSeparator();
         }
@@ -926,7 +926,19 @@ void TrainingPanel::refreshModels() {
         applyPreservedText(m_modelCombo, prev);
         if (draft) draft->setCurrentText(draftText);
         updateInputSummary();
+        // Runs listed before the model list arrived show their names now.
+        refreshExperimentViews(); updateComparison();
+        if (!m_displayedJob.value("id").toString().isEmpty()) renderJob(m_displayedJob);
     });
+}
+
+QString TrainingPanel::modelName(const QString &ref) const {
+    return ref.isEmpty() ? QString("—") : ModelLabels::nameFor(m_models,ref);
+}
+
+QString TrainingPanel::datasetName(const QString &id) const {
+    for (const auto &value : m_datasets) if (value.toObject()["id"].toString()==id) return value.toObject()["name"].toString(id);
+    return id.isEmpty() ? QString("—") : id;
 }
 
 void TrainingPanel::refreshDatasets(const QString &selectId) {
@@ -952,6 +964,9 @@ void TrainingPanel::refreshDatasets(const QString &selectId) {
         }
         if (draft) { draft->setCurrentText(selectId.isEmpty()?draftText:m_datasetCombo->currentText()); if (m_staleDatasetCheckPending) clearStaleDraftDataset(); }
         updateInputSummary();
+        // A run shown before the dataset list arrived names its dataset now.
+        updateComparison();
+        if (!m_displayedJob.value("id").toString().isEmpty()) renderJob(m_displayedJob);
     });
 }
 
@@ -1138,7 +1153,7 @@ bool TrainingPanel::canStopActiveRun() const {
 
 void TrainingPanel::onStop() {
     if (!canStopActiveRun()) return;
-    const bool onScreen=m_displayedJob["id"].toString()==m_jobId;
+    const bool onScreen=m_displayedJob.value("id").toString()==m_jobId;
     m_cancelPending=true; m_stopButton->setEnabled(false);
     if (onScreen) { m_stopButton->setText("Stopping…"); m_badge->setText("Stopping…"); }
     addRunEvent("Stop requested. Waiting for the current step to finish.","warn",m_jobId);
@@ -1202,12 +1217,13 @@ void TrainingPanel::displayJob(const QJsonObject &job) {
 }
 
 void TrainingPanel::renderJob(const QJsonObject &job) {
-    const bool sameJob=!m_displayedJob.isEmpty() && m_displayedJob["id"]==job["id"];
+    const bool sameJob=!m_displayedJob.isEmpty() && m_displayedJob.value("id")==job["id"];
     m_displayedJob=job; recordJobEvents(job); setRunCardEmpty(false);
     findChild<QPushButton *>("trainingExportRun")->setEnabled(true);
     findChild<QPushButton *>("trainingReuseRun")->setEnabled(true);
     const auto precision=job["config"].toObject()["quantization"].toString("none");
-    m_runMeta->setText(job["base_model"].toString()+"  ·  "+(precision=="none"?"LoRA":"QLoRA")+"  ·  "+displayDate(job["created_at"].toString(),true));
+    m_runMeta->setText(modelName(job["base_model"].toString())+"  ·  "+(precision=="none"?"LoRA":"QLoRA")+"  ·  "+displayDate(job["created_at"].toString(),true));
+    m_runMeta->setToolTip(job["base_model"].toString());
     const auto status=job["status"].toString();
     m_runEyebrow->setText(status=="running" || status=="queued" ? "LIVE EXPERIMENT" : "EXPERIMENT RESULTS");
     m_followActive->setVisible(!m_jobId.isEmpty() && job["id"].toString()!=m_jobId);
@@ -1223,17 +1239,15 @@ void TrainingPanel::renderJob(const QJsonObject &job) {
     auto saved=[](const QJsonValue &value) {
         return value.isNull() || value.isUndefined() ? QString("—") : value.toVariant().toString();
     };
-    QStringList configuration{job["base_model"].toString("—"),"Dataset: "+job["dataset_id"].toString("—"),QString()};
+    QStringList configuration{modelName(job["base_model"].toString()),"Dataset: "+datasetName(job["dataset_id"].toString()),QString()};
     for (const auto &field : {qMakePair(QString("quantization"),QString("Precision")),
             qMakePair(QString("rank"),QString("LoRA rank")),qMakePair(QString("alpha"),QString("LoRA alpha")),
             qMakePair(QString("learning_rate"),QString("Learning rate")),qMakePair(QString("batch_size"),QString("Batch size")),
             qMakePair(QString("epochs"),QString("Epochs")),qMakePair(QString("max_length"),QString("Max sequence length"))})
         configuration << field.second+": "+saved(config[field.first]);
     m_runConfiguration->setText(configuration.join('\n'));
-    m_configValues["model"]->setText(job["base_model"].toString("—"));
-    QString datasetName=job["dataset_id"].toString("—");
-    for (const auto &value : m_datasets) if (value.toObject()["id"]==job["dataset_id"]) datasetName=value.toObject()["name"].toString(datasetName);
-    m_configValues["dataset"]->setText(datasetName);
+    m_configValues["model"]->setText(modelName(job["base_model"].toString())); m_configValues["model"]->setToolTip(job["base_model"].toString());
+    m_configValues["dataset"]->setText(datasetName(job["dataset_id"].toString())); m_configValues["dataset"]->setToolTip(job["dataset_id"].toString());
     m_configValues["method"]->setText(precision=="none" ? "LoRA" : "QLoRA");
     m_configValues["rank"]->setText(saved(config["rank"])+" / "+saved(config["alpha"]));
     m_configValues["lr"]->setText(saved(config["learning_rate"])); m_configValues["batch"]->setText(saved(config["batch_size"]));
@@ -1402,7 +1416,7 @@ void TrainingPanel::refreshJobs() {
 }
 
 void TrainingPanel::followDisplayedRunInComparison() {
-    const int index=m_compareA->findData(m_displayedJob["id"].toString());
+    const int index=m_compareA->findData(m_displayedJob.value("id").toString());
     if (index>0) m_compareA->setCurrentIndex(index);   // restores that run's baseline
 }
 
@@ -1443,7 +1457,7 @@ void TrainingPanel::updateComparison() {
         m_comparisonHint->setText(!first.isEmpty() && first==second ? "Choose two different runs to compare." :
             "Choose two runs above. Their measured curves and settings will appear here.");
         m_compareSummary->setText(m_comparisonHint->text());
-        if (!m_displayedJob.isEmpty()) m_lossChart->setHistory(m_displayedJob["history"].toArray(),m_displayedJob["total_steps"].toInt());
+        if (!m_displayedJob.isEmpty()) m_lossChart->setHistory(m_displayedJob.value("history").toArray(),m_displayedJob.value("total_steps").toInt());
         return;
     }
     QString hint="A: orange · B: blue · Solid: training · Dashed: validation. Shared axes use actual optimiser steps.";
@@ -1469,7 +1483,9 @@ void TrainingPanel::updateComparison() {
             // The same loss the run list and headline show: the last logged step.
             const auto al=TrainingFormat::latestLoss(ah), bl=TrainingFormat::latestLoss(bh);
             row(field.second,al?QJsonValue(*al):QJsonValue(),bl?QJsonValue(*bl):QJsonValue());
-        } else row(field.second,a[field.first],b[field.first]);
+        } else if (field.first=="base_model") row(field.second,modelName(a[field.first].toString()),modelName(b[field.first].toString()));
+        else if (field.first=="dataset_id") row(field.second,datasetName(a[field.first].toString()),datasetName(b[field.first].toString()));
+        else row(field.second,a[field.first],b[field.first]);
     }
     auto latest=[](const QJsonArray &history,const QString &key) {
         QJsonValue result;
@@ -1495,9 +1511,9 @@ void TrainingPanel::updateComparison() {
     m_comparisonTable->resizeRowsToContents();
     m_comparisonTable->verticalScrollBar()->setValue(previousScroll);
     if (m_workspaceTabs->currentIndex()==1 && m_archiveToggle->isChecked() && !m_displayedJob.isEmpty()) {
-        const auto baseline=m_displayedJob["id"]==b["id"]?a:b;
+        const auto baseline=m_displayedJob.value("id")==b["id"]?a:b;
         m_compareSummary->setText("Baseline  "+TrainingFormat::runLabel(baseline)+"    ·    Orange: selected run    /    Blue: baseline");
-        m_lossChart->setComparison(m_displayedJob["history"].toArray(),baseline["history"].toArray(),total);
+        m_lossChart->setComparison(m_displayedJob.value("history").toArray(),baseline["history"].toArray(),total);
     }
 }
 
@@ -1719,7 +1735,7 @@ void TrainingPanel::filterRuns() {
 
 void TrainingPanel::reuseRun() {
     if (m_displayedJob.isEmpty()) return;
-    const auto c=m_displayedJob["config"].toObject();
+    const auto c=m_displayedJob.value("config").toObject();
     auto preset=QJsonDocument::fromJson(settingsJson().toUtf8()).object();
     // Only replace settings actually recorded in this run; older jobs may lack fields.
     const QList<QPair<QString,QString>> fields{{"rank","rank"},{"alpha","alpha"},{"dropout","dropout"},
@@ -1727,11 +1743,11 @@ void TrainingPanel::reuseRun() {
         {"max_length","maxLength"},{"target_modules","targetModules"},{"warmup_ratio","warmup"}};
     for (const auto &field : fields) if (c.contains(field.first)) preset[field.second]=c[field.first];
     if (c["validation_split"].isDouble()) preset["validationSplit"]=c["validation_split"].toDouble()*100;
-    preset["baseModel"]=m_displayedJob["base_model"];
-    const auto dataset=m_displayedJob["dataset_id"].toString();
+    preset["baseModel"]=m_displayedJob.value("base_model");
+    const auto dataset=m_displayedJob.value("dataset_id").toString();
     const int index=m_datasetCombo->findData(dataset);
     preset["dataset"]=index>=0 ? m_datasetCombo->itemText(index) : dataset;
-    preset["adapterName"]=m_displayedJob["name"].toString()+"-next";
+    preset["adapterName"]=m_displayedJob.value("name").toString()+"-next";
     if (c.contains("quantization")) {
         const auto precision=c["quantization"].toString();
         preset["qlora"]=precision!="none";
@@ -1754,21 +1770,23 @@ void TrainingPanel::refreshExperimentViews() {
         QJsonValue validation;
         for (const auto &value : job["history"].toArray()) if (value.toObject()["eval_loss"].isDouble()) validation=value.toObject()["eval_loss"];
         auto *item=new QListWidgetItem(m_runs); item->setData(Qt::UserRole,id);
-        item->setData(Qt::AccessibleTextRole,job["name"].toString()+", "+job["base_model"].toString()+", "+result);
-        item->setToolTip(job["name"].toString()+"\n"+job["base_model"].toString()+" · "+result);
+        const auto model=modelName(job["base_model"].toString());
+        item->setData(Qt::AccessibleTextRole,job["name"].toString()+", "+model+", "+result);
+        item->setToolTip(job["name"].toString()+"\n"+model+" · "+result+"\n"+job["base_model"].toString());
         auto *row=new QWidget(m_runs); row->setObjectName("trainingIndexItem");
         auto *body=new QVBoxLayout(row); body->setContentsMargins(11,12,11,12); body->setSpacing(5);
         auto *name=new ElidingLabel(job["name"].toString(),Qt::ElideRight,row); name->setObjectName("trainingIndexName"); body->addWidget(name);
-        auto *model=new ElidingLabel(job["base_model"].toString(),Qt::ElideMiddle,row); model->setObjectName("trainingMicro"); body->addWidget(model);
+        auto *modelLabel=new ElidingLabel(model,Qt::ElideMiddle,row); modelLabel->setObjectName("trainingMicro"); body->addWidget(modelLabel);
         const auto lastLoss=TrainingFormat::latestLoss(job["history"].toArray());
         const QJsonValue finalLoss=lastLoss ? QJsonValue(*lastLoss) : QJsonValue();
         auto *resultRow=new QHBoxLayout(); auto *loss=new QLabel(number(finalLoss),row); loss->setObjectName("trainingIndexLoss");
         resultRow->addWidget(loss); resultRow->addStretch(); auto *state=new QLabel(result,row); state->setObjectName("trainingIndexState"); resultRow->addWidget(state); body->addLayout(resultRow);
         row->setAttribute(Qt::WA_TransparentForMouseEvents); item->setSizeHint(QSize(0,qMax(93,row->sizeHint().height()+kRunItemChrome))); m_runs->setItemWidget(item,row);
-        const QStringList cells{job["name"].toString()+"\n"+displayDate(job["created_at"].toString(),true),job["base_model"].toString(),number(finalLoss),number(validation),result,"↗"};
+        const QStringList cells{job["name"].toString()+"\n"+displayDate(job["created_at"].toString(),true),model,number(finalLoss),number(validation),result,"↗"};
         for (int col=0;col<cells.size();++col) {
             auto *cell=new QTableWidgetItem(col==0?QString():cells[col]); cell->setData(Qt::UserRole,id);
-            cell->setToolTip(col==5?"Use this experiment as the next recipe":col==0?job["name"].toString()+"\n"+job["base_model"].toString()+" · "+displayDate(job["created_at"].toString(),true):cells[col]);
+            cell->setToolTip(col==5?"Use this experiment as the next recipe":col==0?job["name"].toString()+"\n"+model+" · "+displayDate(job["created_at"].toString(),true)
+                             :col==1?model+"\n"+job["base_model"].toString():cells[col]);
             m_experiments->setItem(i,col,cell);
             if (col==0) {
                 cell->setData(Qt::AccessibleTextRole,cells[col]);
@@ -2179,7 +2197,7 @@ void TrainingPanel::wireScrolling(QWidget *root) {
 
 bool TrainingPanel::eventFilter(QObject *watched,QEvent *event) {
     if (watched==m_stopButton && event->type()==QEvent::EnabledChange) {
-        m_stopButton->setVisible(m_stopButton->isEnabled() || (m_cancelPending && m_displayedJob["id"].toString()==m_jobId));
+        m_stopButton->setVisible(m_stopButton->isEnabled() || (m_cancelPending && m_displayedJob.value("id").toString()==m_jobId));
         return BasePanel::eventFilter(watched,event);
     }
     if ((watched==m_configCard && event->type()==QEvent::Resize) || (watched==m_configHeading && event->type()==QEvent::FontChange)) {
@@ -2250,14 +2268,14 @@ void TrainingPanel::addRunEvent(const QString &message,const QString &level,cons
     keys.insert(identity); auto &entries=m_jobEvents[id];
     entries.append(QJsonObject{{"key",identity},{"time",time},{"level",level},{"message",message}});
     while (entries.size()>2000) { keys.remove(entries.first().toObject()["key"].toString()); entries.removeAt(0); }
-    if (!m_batchEvents && id==m_displayedJob["id"].toString()) renderEventLog();
+    if (!m_batchEvents && id==m_displayedJob.value("id").toString()) renderEventLog();
 }
 
 void TrainingPanel::recordJobEvents(const QJsonObject &job) {
     const auto id=job["id"].toString(); if (id.isEmpty()) { renderEventLog(); return; }
     m_batchEvents=true;
     const auto started=QDateTime::fromString(job["started_at"].toString(),Qt::ISODate);
-    if (started.isValid()) addRunEvent("Training started · "+job["base_model"].toString(),"info",id,"started",job["started_at"].toString());
+    if (started.isValid()) addRunEvent("Training started · "+modelName(job["base_model"].toString()),"info",id,"started",job["started_at"].toString());
     for (const auto &value : job["history"].toArray()) {
         const auto row=value.toObject(); const auto step=row["step"];
         if (!step.isDouble() || !std::isfinite(step.toDouble()) || step.toDouble()<0) continue;
@@ -2284,8 +2302,8 @@ void TrainingPanel::recordJobEvents(const QJsonObject &job) {
 
 void TrainingPanel::renderEventLog() {
     if (!m_log) return;
-    const auto id=m_displayedJob["id"].toString(); const auto entries=m_jobEvents.value(id);
-    m_log->setAccessibleDescription("Events for "+m_displayedJob["name"].toString());
+    const auto id=m_displayedJob.value("id").toString(); const auto entries=m_jobEvents.value(id);
+    m_log->setAccessibleDescription("Events for "+m_displayedJob.value("name").toString());
     const auto filter=m_logSearch->text().trimmed(); QStringList lines;
     for (const auto &value : entries) {
         const auto row=value.toObject(); const auto message=row["message"].toString(),level=row["level"].toString();

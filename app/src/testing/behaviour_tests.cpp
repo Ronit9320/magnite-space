@@ -8,6 +8,7 @@
 #include "panels/modelhubpanel.h"
 #include "panels/trainingpanel.h"
 #include "panels/chatpanel.h"
+#include "panels/trainingrunpanel.h"
 
 #include <QComboBox>
 #include <QAbstractButton>
@@ -65,6 +66,7 @@ bool waitFor(const std::function<bool()> &predicate) {
 class RouteFixture : public QTcpServer {
 public:
     QHash<QString, QByteArray> routes;
+    QHash<QString, int> delays;   // milliseconds before answering a path, to fix response order
     QStringList requests;
 
     RouteFixture() {
@@ -83,10 +85,14 @@ public:
                     socket->setProperty("responded", true);
                     const bool known = routes.contains(path);
                     const QByteArray body = known ? routes.value(path) : QByteArray("{}");
-                    socket->write("HTTP/1.1 " + QByteArray(known ? "200" : "404") +
-                                  " Fixture\r\nContent-Type: application/json\r\nContent-Length: " +
-                                  QByteArray::number(body.size()) + "\r\nConnection: close\r\n\r\n" + body);
-                    socket->disconnectFromHost();
+                    auto respond = [socket, known, body] {
+                        socket->write("HTTP/1.1 " + QByteArray(known ? "200" : "404") +
+                                      " Fixture\r\nContent-Type: application/json\r\nContent-Length: " +
+                                      QByteArray::number(body.size()) + "\r\nConnection: close\r\n\r\n" + body);
+                        socket->disconnectFromHost();
+                    };
+                    if (delays.contains(path)) QTimer::singleShot(delays.value(path), socket, respond);
+                    else respond();
                 });
             }
         });
@@ -242,6 +248,7 @@ void trainingRunNumbersChecks() {
     check(reading && title && epoch && progress && table, "run readings are findable");
     if (!reading || !title || !epoch || !progress || !table) return;
     check(waitFor([table] { return table->rowCount() == 1 && table->item(0, 2); }), "the run is listed");
+    pump(80);   // a list rebuilt by a later refresh deletes its old row widgets on the next loop pass
     QStringList listLosses;
     for (auto *label : training.findChildren<QLabel *>("trainingIndexLoss")) listLosses << label->text();
     check(reading->text() == "2.500", "headline shows the last logged loss: " + reading->text());
@@ -652,6 +659,15 @@ void emptyStudioChecks() {
     check(visibleTexts().filter("Waiting for").isEmpty(), "no placeholder readings: " + visibleTexts().filter("Waiting for").join(" | "));
     check(visibleTexts().filter(QRegularExpression("^(Temperature|Power)")).isEmpty(), "unreported temperature and power are hidden");
     check(summary->text().contains("Choose a base model") && !summary->text().startsWith(" "), "an empty recipe reads as a prompt: " + summary->text());
+    // Reading the (empty) run on screen must not turn it into a nameless run: the event log reads it,
+    // and a model list that arrives later re-renders whatever run is on screen.
+    fixture.delays["/models"] = 250;   // the model list arrives after the (empty) run list
+    const int modelRequests = fixture.requests.count("GET /models");
+    training.refreshOptions();
+    check(waitFor([&fixture, modelRequests] { return fixture.requests.count("GET /models") > modelRequests; }), "models are requested again");
+    pump(450);   // past the delayed answer
+    fixture.delays.clear();
+    check(!badge->isVisibleTo(&training) && note->isVisibleTo(&training), "an empty page stays empty after a refresh: " + badge->text());
 
     training.applySettingsJson(R"({"baseModel":"tiny","dataset":"notes"})");
     pump(60);
@@ -750,6 +766,63 @@ void runResultChecks() {
     check(waitFor([&fixture] { return fixture.requests.contains("POST /inference/adapter"); }), "Conversation activates the adapter");
     check(waitFor([&loaded] { return !loaded.isEmpty(); }) && loaded.first().contains("first"), "and confirms it by name: " + loaded.join(","));
 }
+
+// Item 18: runs name their model and dataset; the internal id stays in tooltips.
+void runModelNameChecks() {
+    const QJsonArray models{model("huggingface:HuggingFaceTB--SmolLM2-135M-Instruct", "SmolLM2 135M Instruct", "huggingface",
+                                  "HuggingFaceTB/SmolLM2-135M-Instruct", "/m/smol")};
+    check(ModelLabels::nameFor(models, "huggingface:HuggingFaceTB--SmolLM2-135M-Instruct") == "SmolLM2 135M Instruct", "a known id gets its registry name");
+    check(ModelLabels::nameFor(models, "HuggingFaceTB/SmolLM2-135M-Instruct") == "SmolLM2 135M Instruct", "a Hub repo id gets the same name");
+    check(ModelLabels::nameFor(models, "huggingface:org--gone") == "gone", "an unknown id still reads as a name: " + ModelLabels::nameFor(models, "huggingface:org--gone"));
+
+    RouteFixture fixture;
+    if (!fixture.listen(QHostAddress::LocalHost)) { check(false, "fixture listens"); return; }
+    auto known = trainingJob("aaaaaa11", "first", "done", "2026-12-04T10:00:00Z");
+    known["base_model"] = "huggingface:HuggingFaceTB--SmolLM2-135M-Instruct";
+    auto gone = trainingJob("bbbbbb22", "second", "done", "2026-12-03T10:00:00Z");
+    gone["base_model"] = "huggingface:org--gone";
+    fixture.routes["/models"] = json(models);
+    fixture.routes["/datasets"] = json(QJsonArray{QJsonObject{{"id", "d1"}, {"name", "notes"}, {"rows", 60}}});
+    fixture.routes["/training/jobs"] = json(QJsonArray{known, gone});
+    BackendClient client;
+    client.setBaseUrl(QString("http://127.0.0.1:%1").arg(fixture.serverPort()));
+    TrainingPanel training;
+    training.resize(1300, 900);
+    training.setBackendClient(&client);
+    training.show();
+    auto *table = training.findChild<QTableWidget *>("trainingExperimentTable");
+    check(waitFor([table] { return table->rowCount() == 2 && table->item(0, 1) && table->item(0, 1)->text() == "SmolLM2 135M Instruct"; }),
+          "the experiment table names the model: " + (table->item(0, 1) ? table->item(0, 1)->text() : QString()));
+    check(table->item(0, 1) && table->item(0, 1)->toolTip().contains("huggingface:HuggingFaceTB--SmolLM2-135M-Instruct"), "the id stays in the tooltip");
+    check(table->item(1, 1) && table->item(1, 1)->text() == "gone", "a removed model still reads as a name");
+    auto *runA = training.findChild<QComboBox *>("compareRunA");
+    auto *runB = training.findChild<QComboBox *>("compareRunB");
+    runA->setCurrentIndex(1);
+    runB->setCurrentIndex(2);
+    pump(60);
+    QStringList texts;
+    for (auto *label : training.findChildren<QLabel *>()) texts << label->text();
+    auto *comparison = training.findChild<QTableWidget *>("trainingComparison");
+    for (int row = 0; comparison && row < comparison->rowCount(); ++row)
+        for (int col = 0; col < 3; ++col) if (comparison->item(row, col)) texts << comparison->item(row, col)->text();
+    check(texts.filter("huggingface:").isEmpty(), "no internal model id is shown: " + texts.filter("huggingface:").join(" | "));
+    check(!texts.filter("SmolLM2 135M Instruct").isEmpty() && !texts.filter("notes").isEmpty(), "the run card names the model and dataset");
+    check(texts.filter(QRegularExpression("^d1$")).isEmpty() && texts.filter("Dataset: d1").isEmpty(), "no dataset id is shown");
+
+    fixture.routes["/training/status/aaaaaa11"] = json(known);
+    TrainingRunPanel details;
+    details.setBackendClient(&client);
+    details.show();
+    details.openRun("aaaaaa11");
+    auto detailTexts = [&details] {
+        QStringList all;
+        for (auto *label : details.findChildren<QLabel *>()) all << label->text();
+        return all.join("\n");
+    };
+    check(waitFor([&] { return detailTexts().contains("Base model: SmolLM2 135M Instruct") && detailTexts().contains("Dataset: notes"); }),
+          "run details name the model and dataset: " + detailTexts().section("Base model", 1).left(80));
+    check(!detailTexts().contains("huggingface:"), "run details show no internal model id");
+}
 }  // namespace
 
 int runBehaviourChecks() {
@@ -772,6 +845,7 @@ int runBehaviourChecks() {
     emptyStudioChecks();
     qloraAvailabilityChecks();
     runResultChecks();
+    runModelNameChecks();
     fprintf(stderr, "[behaviour] %s (%d failures)\n", failures ? "FAIL" : "PASS", failures);
     return failures;
 }
