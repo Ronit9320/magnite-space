@@ -4,6 +4,8 @@
 
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QList>
+#include <QPair>
 #include <QRegularExpression>
 #include <QString>
 
@@ -29,6 +31,19 @@ inline bool isVariantFile(const QString &path) {
     static const QRegularExpression shard(QStringLiteral("-\\d{5}-of-\\d{5}"));
     return path.endsWith(QStringLiteral(".gguf"), Qt::CaseInsensitive) && !path.contains(QStringLiteral("mmproj"), Qt::CaseInsensitive)
            && !shard.match(path).hasMatch();
+}
+
+// The variant a memory estimate starts from: Q4_K_M (a common quality/size balance) when offered,
+// otherwise the smallest. Variants are (path, size in bytes; negative when unknown). -1 when empty.
+inline int preferredVariant(const QList<QPair<QString, double>> &variants) {
+    int smallest = -1;
+    for (int i = 0; i < variants.size(); ++i) {
+        const auto quant = quantLabel(variants[i].first);
+        if (quant == QStringLiteral("Q4_K_M") || quant == QStringLiteral("UD-Q4_K_M")) return i;
+        const double size = variants[i].second;
+        if (smallest < 0 || (size > 0 && (variants[smallest].second <= 0 || size < variants[smallest].second))) smallest = i;
+    }
+    return smallest;
 }
 
 inline bool ggufOnly(const QJsonObject &model) {

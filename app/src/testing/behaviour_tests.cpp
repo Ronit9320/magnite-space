@@ -350,6 +350,12 @@ void hubCardChecks() {
     for (int i = 0; weight && i < weight->count(); ++i) variants << weight->itemText(i).section(" · ", 0, 0);
     check(variants.contains("IQ4_NL") && variants.contains("UD-Q4_K_XL") && variants.contains("Q4_K_M") && variants.contains("BF16"),
           "variants keep their full quant names: " + variants.join(", "));
+    check(weight && weight->currentText().startsWith("Q4_K_M · "), "the estimate starts from Q4_K_M, not the largest file: " + (weight ? weight->currentText() : QString()));
+    using ModelFacts::preferredVariant;
+    check(preferredVariant({{"m-BF16.gguf", 1.2e9}, {"m-Q8_0.gguf", 6e8}, {"m-Q4_K_M.gguf", 4e8}}) == 2, "Q4_K_M is preferred when offered");
+    check(preferredVariant({{"m-BF16.gguf", 1.2e9}, {"m-Q3_K_S.gguf", 3e8}, {"m-Q8_0.gguf", 6e8}}) == 1, "otherwise the smallest variant");
+    check(preferredVariant({{"m-BF16.gguf", 1.2e9}, {"m-UD-Q4_K_M.gguf", 4.1e8}}) == 1, "a UD build of Q4_K_M counts as Q4_K_M");
+    check(preferredVariant({}) == -1 && preferredVariant({{"m.gguf", -1}}) == 0, "no variants, or no sizes, still give an answer");
     // Apple Silicon / CPU (no CUDA): 3 GB of 8 GB free. BF16 1.2 GB + ~0.47 GB KV cache at 8K fits.
     auto *verdict = hub.findChild<QLabel *>("hubEstimateStatus");
     check(verdict && verdict->text() == "Fits in available memory", "unified/system memory gets a fit verdict: " + (verdict ? verdict->text() : QString()));

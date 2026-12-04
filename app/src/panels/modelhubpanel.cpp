@@ -1248,6 +1248,7 @@ void ModelHubPanel::renderDetails() {
     m_weight = new ComboBox(setup->parentWidget());
     m_weight->setObjectName("hubEstimateWeight");
     m_weight->addItem("FP16 parameter estimate", -1.0);
+    QList<QPair<QString, double>> variants;
     for (const auto &entry : inventory) {
         const auto file = entry.toObject();
         const auto path = file.value("path").toString();
@@ -1256,11 +1257,12 @@ void ModelHubPanel::renderDetails() {
             const QString title = (quant.isEmpty() ? path.section('/', -1) : quant) + " · " + bytes(file.value("size_bytes"));
             m_weight->addItem(title, file.value("size_bytes").toDouble(-1));
             m_weight->setItemData(m_weight->count() - 1, path, Qt::ToolTipRole);
+            variants.append({path, file.value("size_bytes").toDouble(-1)});
         }
     }
     const int weightIndex = m_weight->findText(previousWeight);
     if (weightIndex >= 0 && (hadWeightChoices || m_weight->count() == 1)) m_weight->setCurrentIndex(weightIndex);
-    else if (m_weight->count() > 1) m_weight->setCurrentIndex(1);
+    else if (m_weight->count() > 1) m_weight->setCurrentIndex(1 + ModelFacts::preferredVariant(variants));
     Surface::field(setup, "Weight variant for estimate", m_weight);
     m_context = new ComboBox(setup->parentWidget());
     m_context->setObjectName("hubEstimateContext");
