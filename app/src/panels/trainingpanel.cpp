@@ -308,11 +308,10 @@ void TrainingPanel::setupUi() {
     auto *footer=new QFrame(this); footer->setObjectName("trainingMonitorFooter"); auto *footerRow=new QHBoxLayout(footer);
     footerRow->setContentsMargins(0,12,0,0); m_checkpointLabel=label("Training stays on this device","trainingMicro");
     m_checkpointLabel->setWordWrap(true); footerRow->addWidget(m_checkpointLabel,1);
+    // Beside the status badge, shown only while the run on screen can be stopped (or is stopping).
     m_stopButton=new Button("Stop run",this); m_stopButton->setObjectName("trainingStopRun"); m_stopButton->setFlat(true); m_stopButton->setMinimumWidth(74); m_stopButton->setEnabled(false);
-    // Shown only while there is a run to stop (or one stopping); its space is kept so the footer never jumps.
-    auto stopPolicy=m_stopButton->sizePolicy(); stopPolicy.setRetainSizeWhenHidden(true); m_stopButton->setSizePolicy(stopPolicy);
     m_stopButton->hide(); m_stopButton->installEventFilter(this);
-    footerRow->addWidget(m_stopButton); run->addWidget(footer);
+    statusActions->addWidget(m_stopButton,0,Qt::AlignVCenter); run->addWidget(footer);
     m_progressLabel=label("Ready to train","metricValue"); m_progressLabel->hide();
     m_metrics=label("Waiting for a training job.","cardMeta"); m_metrics->hide();
     m_activity=new StudioCanvas(this); m_activity->setObjectName("trainingActivity"); m_activity->setProperty("brandMark",true);
@@ -431,12 +430,22 @@ void TrainingPanel::setupUi() {
         emit run->parentWidget()->customContextMenuRequested(run->parentWidget()->mapFromGlobal(actionsButton->mapToGlobal(QPoint(0,actionsButton->height()))));
     });
     run->parentWidget()->setContextMenuPolicy(Qt::CustomContextMenu);
-    connect(run->parentWidget(),&QWidget::customContextMenuRequested,this,[this,run,review](const QPoint &point) {
-        QMenu menu(this); auto *raw=menu.addAction("Raw job data"); raw->setCheckable(true); raw->setChecked(!m_visualise->isChecked());
-        auto *detail=menu.addAction("Review full run"); detail->setEnabled(review->isEnabled());
-        const auto chosen=menu.exec(run->parentWidget()->mapToGlobal(point));
-        if (chosen==raw) m_visualise->setChecked(!m_visualise->isChecked());
-        if (chosen==detail) review->click();
+    // Rebuilt each time it opens: Stop follows the active run, which may not be the run on screen (Observatory).
+    m_runMenu=new QMenu(this); m_runMenu->setObjectName("trainingRunMenu");
+    connect(m_runMenu,&QMenu::aboutToShow,this,[this,review] {
+        m_runMenu->clear();
+        if (canStopActiveRun()) {
+            const bool onScreen=m_displayedJob["id"].toString()==m_jobId;
+            connect(m_runMenu->addAction(onScreen?"Stop run":"Stop active run"),&QAction::triggered,this,&TrainingPanel::onStop);
+            m_runMenu->addSeparator();
+        }
+        auto *raw=m_runMenu->addAction("Raw job data"); raw->setCheckable(true); raw->setChecked(!m_visualise->isChecked());
+        connect(raw,&QAction::triggered,this,[this] { m_visualise->setChecked(!m_visualise->isChecked()); });
+        auto *detail=m_runMenu->addAction("Review full run"); detail->setEnabled(review->isEnabled());
+        connect(detail,&QAction::triggered,review,&QPushButton::click);
+    });
+    connect(run->parentWidget(),&QWidget::customContextMenuRequested,this,[this,run](const QPoint &point) {
+        m_runMenu->exec(run->parentWidget()->mapToGlobal(point));
     });
     m_runConfiguration=label({},"trainingConfiguration"); m_runConfiguration->hide();
     auto *activity=Surface::card(this,"Run activity"); m_activityCard=activity->parentWidget(); m_activityCard->setObjectName("trainingActivityCard");
@@ -1089,11 +1098,21 @@ void TrainingPanel::onStart() {
         });
 }
 
+bool TrainingPanel::canStopActiveRun() const {
+    if (m_jobId.isEmpty() || m_cancelPending || !m_client || !m_client->isReady()) return false;
+    for (const auto &value : m_jobs) {
+        const auto job=value.toObject();
+        if (job["id"].toString()==m_jobId) return job["status"]=="running" || job["status"]=="queued";
+    }
+    return true;   // just started: the run list has not caught up yet
+}
+
 void TrainingPanel::onStop() {
-    if (m_jobId.isEmpty() || m_selectedRunId!=m_jobId || !m_client || !m_client->isReady()) return;
-    if (!m_stopButton->isEnabled() || m_cancelPending) return;
-    m_cancelPending=true; m_stopButton->setEnabled(false); m_stopButton->setText("Stopping…");
-    m_badge->setText("Stopping…"); addRunEvent("Stop requested. Waiting for the current step to finish.","warn",m_jobId);
+    if (!canStopActiveRun()) return;
+    const bool onScreen=m_displayedJob["id"].toString()==m_jobId;
+    m_cancelPending=true; m_stopButton->setEnabled(false);
+    if (onScreen) { m_stopButton->setText("Stopping…"); m_badge->setText("Stopping…"); }
+    addRunEvent("Stop requested. Waiting for the current step to finish.","warn",m_jobId);
     const auto id=m_jobId;
     m_client->post("/training/cancel/" + id, QJsonObject(),
         [this,id](int status, const QJsonDocument &) {
@@ -2061,7 +2080,7 @@ void TrainingPanel::wireScrolling(QWidget *root) {
 
 bool TrainingPanel::eventFilter(QObject *watched,QEvent *event) {
     if (watched==m_stopButton && event->type()==QEvent::EnabledChange) {
-        m_stopButton->setVisible(m_stopButton->isEnabled() || m_cancelPending);
+        m_stopButton->setVisible(m_stopButton->isEnabled() || (m_cancelPending && m_displayedJob["id"].toString()==m_jobId));
         return BasePanel::eventFilter(watched,event);
     }
     if ((watched==m_configCard && event->type()==QEvent::Resize) || (watched==m_configHeading && event->type()==QEvent::FontChange)) {

@@ -14,6 +14,9 @@
 #include <QUrlQuery>
 #include <QLabel>
 #include <QListWidget>
+#include <QMenu>
+#include <QTabBar>
+#include <QPushButton>
 #include <QProgressBar>
 #include <QTableWidget>
 #include <QElapsedTimer>
@@ -339,6 +342,63 @@ void hubCardChecks() {
           "after opening, the card shows the same context as the details: " + cardTexts(hub, "org/Chat-GGUF").join(" | "));
     check(cardTexts(hub, "org/Chat-GGUF").contains(formatBytes(350000000)), "and its smallest GGUF size");
 }
+
+// Item 9: a running run can be stopped from beside its badge and from the run menu,
+// and from the Observatory while another run is on screen.
+QJsonObject trainingJob(const QString &id, const QString &name, const QString &status, const QString &created) {
+    return {{"id", id}, {"name", name}, {"status", status}, {"base_model", "huggingface:org--tiny"}, {"dataset_id", "d1"},
+            {"current_step", 2}, {"total_steps", 10}, {"config", QJsonObject{{"epochs", 1}}}, {"created_at", created},
+            {"history", QJsonArray{QJsonObject{{"step", 2}, {"loss", 1.5}, {"epoch", 0.2}, {"elapsed_seconds", 4.0}}}}};
+}
+
+QStringList menuTexts(QMenu *menu) {
+    QStringList texts;
+    for (auto *action : menu->actions()) if (!action->isSeparator()) texts << action->text() + (action->isEnabled() ? "" : " (off)");
+    return texts;
+}
+
+void trainingStopChecks() {
+    RouteFixture fixture;
+    if (!fixture.listen(QHostAddress::LocalHost)) { check(false, "fixture listens"); return; }
+    const auto live = trainingJob("run2", "live", "running", "2026-12-04T11:00:00Z");
+    fixture.routes["/models"] = "[]";
+    fixture.routes["/datasets"] = "[]";
+    fixture.routes["/training/jobs"] = json(QJsonArray{live, trainingJob("run1", "old", "done", "2026-12-04T10:00:00Z")});
+    fixture.routes["/training/status/run2"] = json(live);
+    fixture.routes["/training/cancel/run2"] = "{}";
+    BackendClient client;
+    client.setBaseUrl(QString("http://127.0.0.1:%1").arg(fixture.serverPort()));
+    TrainingPanel training;
+    training.resize(1300, 900);
+    training.setBackendClient(&client);
+    training.show();
+    auto *stop = training.findChild<QPushButton *>("trainingStopRun");
+    auto *badge = training.findChild<QLabel *>("trainingBadge");
+    auto *menu = training.findChild<QMenu *>("trainingRunMenu");
+    check(stop && badge && menu, "stop button, badge and run menu are findable");
+    if (!stop || !badge || !menu) return;
+    check(waitFor([stop] { return stop->isVisible() && stop->isEnabled(); }), "a running run shows Stop");
+    pump(100);
+    const int stopY = stop->mapTo(&training, stop->rect().center()).y(), badgeY = badge->mapTo(&training, badge->rect().center()).y();
+    check(qAbs(stopY - badgeY) < 12, QString("Stop sits on the badge's row (%1 vs %2)").arg(stopY).arg(badgeY));
+    emit menu->aboutToShow();
+    check(menuTexts(menu).contains("Stop run"), "the run menu offers Stop run: " + menuTexts(menu).join(", "));
+
+    // Observatory, looking at the finished run while run2 trains.
+    training.findChild<QTabBar *>("trainingWorkspaceTabs")->setCurrentIndex(1);
+    auto *runs = training.findChild<QListWidget *>("trainingRuns");
+    for (int i = 0; runs && i < runs->count(); ++i)
+        if (runs->item(i)->data(Qt::UserRole).toString() == "run1") runs->setCurrentRow(i);
+    check(waitFor([badge] { return badge->text().contains("Completed"); }), "the finished run is on screen: " + badge->text());
+    emit menu->aboutToShow();
+    QAction *stopActive = nullptr;
+    for (auto *action : menu->actions()) if (action->text() == "Stop active run") stopActive = action;
+    check(stopActive && stopActive->isEnabled(), "Observatory's run menu offers Stop active run: " + menuTexts(menu).join(", "));
+    if (!stopActive) return;
+    stopActive->trigger();
+    check(waitFor([&fixture] { return fixture.requests.contains("POST /training/cancel/run2"); }), "Stop active run cancels run2");
+    check(badge->text().contains("Completed"), "the finished run on screen keeps its own badge: " + badge->text());
+}
 }  // namespace
 
 int runBehaviourChecks() {
@@ -352,6 +412,7 @@ int runBehaviourChecks() {
     modelFactChecks();
     memoryFitChecks();
     hubCardChecks();
+    trainingStopChecks();
     fprintf(stderr, "[behaviour] %s (%d failures)\n", failures ? "FAIL" : "PASS", failures);
     return failures;
 }

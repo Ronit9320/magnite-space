@@ -13,6 +13,7 @@ class QBoxLayout;
 class TrainingChart;
 class QListWidget;
 class QComboBox;
+class QMenu;
 class QLineEdit;
 class QSpinBox;
 class QDoubleSpinBox;
@@ -207,6 +208,9 @@ private:
     QCheckBox *m_qloraCheck;
     QPushButton *m_startButton;
     QPushButton *m_stopButton;
+    QMenu *m_runMenu = nullptr;
+    // The training job this device is running (or queued), when it can still be stopped.
+    bool canStopActiveRun() const;
     QPushButton *m_loadPreset = nullptr;
     QPlainTextEdit *m_log;
     QWidget *m_logBody = nullptr;
