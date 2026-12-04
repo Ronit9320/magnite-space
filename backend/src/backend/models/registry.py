@@ -748,7 +748,12 @@ class ModelRegistry:
                 self._record_ollama_models()
             except Exception:  # noqa: BLE001 -- ollama may just be offline
                 pass
-        return self._store.list(source=source, q=q)
+        from backend.models.trainability import record_trainability
+        records = []
+        for record in self._store.list(source=source, q=q):
+            trainable, reason = record_trainability(record)
+            records.append(record.model_copy(update={"trainable": trainable, "trainable_reason": reason}))
+        return records
 
     # ---- Partial downloads ---------------------------------------------
 

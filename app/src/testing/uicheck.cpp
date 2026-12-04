@@ -5,6 +5,7 @@
 #include "testing/attachment_tests.h"
 #include "testing/blueprint_editor_tests.h"
 #include "testing/modelhub_tests.h"
+#include "testing/behaviour_tests.h"
 #include "widgets/smoothwheel.h"
 #include "systemappearance.h"
 #include "testing/docs_tests.h"
@@ -600,6 +601,7 @@ int runUiCheck(const QString &captures) {
         return runToolModeChecks(group == "1" ? QString() : group) ? 1 : 0;
     }
     if (qEnvironmentVariableIsSet("MAGNITE_BLUEPRINTS_DESIGN_CHECK")) return (runBlueprintChecks(captures) + runBlueprintEditorChecks(captures)) ? 1 : 0;
+    if (qEnvironmentVariableIsSet("MAGNITE_BEHAVIOUR_CHECK")) return runBehaviourChecks() ? 1 : 0;
     if (qEnvironmentVariableIsSet("MAGNITE_MODELHUB_DESIGN_CHECK")) {
         int hubFailures = 0;
         const bool original = Theme::isDark();
@@ -939,6 +941,7 @@ int runUiCheck(const QString &captures) {
     if (qEnvironmentVariableIsSet("MAGNITE_SETTINGS_DESIGN_CHECK")) return runSettingsChecks(&client,captures)?1:0;
     failures+=runDocsChecks();
     failures+=runWindowChromeChecks();
+    failures+=runBehaviourChecks();
     failures+=runSettingsChecks(&client,QString());
     if (qEnvironmentVariableIsSet("MAGNITE_TRAINING_DESIGN_CHECK")) {
         fixture.designPreview=true; fixture.serveActiveTraining=true;

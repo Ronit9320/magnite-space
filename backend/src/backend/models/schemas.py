@@ -19,6 +19,8 @@ class ModelRecord(BaseModel):
     meta: dict = Field(default_factory=dict)
     downloaded_at: str = ""
     status: str = "ready"
+    trainable: bool = Field(default=True, description="Can be LoRA fine-tuned (computed, not stored)")
+    trainable_reason: str = Field(default="", description="Why not, when trainable is false")
 
 
 class HubSearchResult(BaseModel):

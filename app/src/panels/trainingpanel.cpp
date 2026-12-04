@@ -35,6 +35,7 @@
 #include <cmath>
 #include <QTabWidget>
 #include "panels/trainingpanel.h"
+#include "modellabels.h"
 
 #include "backend_client.h"
 #include "widgets/surface.h"
@@ -128,6 +129,13 @@ void applyPreservedText(QComboBox *combo, const QString &prev) {
     } else if (combo->count() > 0) {
         combo->setCurrentIndex(0);
     }
+}
+// The reason a listed model cannot be trained ("" when it can, or is not in the list).
+QString untrainableReason(const QComboBox *combo, const QString &text) {
+    const int row = combo->findText(text);
+    const auto *items = qobject_cast<const QStandardItemModel *>(combo->model());
+    if (row < 0 || !items || items->item(row)->isEnabled()) return {};
+    return combo->itemData(row, Qt::ToolTipRole).toString();
 }
 }  // namespace
 
@@ -469,6 +477,7 @@ void TrainingPanel::setupUi() {
     m_modelCombo->setInsertPolicy(QComboBox::NoInsert);
     m_modelCombo->lineEdit()->setPlaceholderText("Choose a model or enter its ID");
     m_modelCombo->setAccessibleName("Base model");
+    m_modelCombo->setObjectName("trainingBaseModel");
     m_modelCombo->setProperty("fitPopupToRows",true);
     model->addWidget(m_modelCombo);
     auto *modelRow = new QHBoxLayout();
@@ -860,9 +869,18 @@ void TrainingPanel::refreshModels() {
         m_models = doc.array();
         m_modelCombo->blockSignals(true);
         m_modelCombo->clear();
-        for (const auto &v : doc.array()) {
-            const QJsonObject m = v.toObject();
-            m_modelCombo->addItem(m.value("name").toString(), m.value("id").toString());
+        // Trainable models first; embedding and GGUF models stay visible but cannot be picked,
+        // with the backend's reason, so nobody starts a run that cannot work.
+        const auto entries=ModelLabels::entries(doc.array());
+        for (const bool trainable : {true,false}) {
+            for (const auto &entry : entries) {
+                if (entry.model.value("trainable").toBool(true)!=trainable) continue;
+                m_modelCombo->addItem(trainable?entry.label:entry.label+" — not trainable", entry.model.value("id").toString());
+                const int row=m_modelCombo->count()-1;
+                m_modelCombo->setItemData(row,trainable?entry.model.value("ref").toString():entry.model.value("trainable_reason").toString(),Qt::ToolTipRole);
+                if (!trainable)
+                    if (auto *items=qobject_cast<QStandardItemModel *>(m_modelCombo->model())) items->item(row)->setEnabled(false);
+            }
         }
         m_modelCombo->blockSignals(false);
         applyPreservedText(m_modelCombo, prev);
@@ -960,6 +978,12 @@ void TrainingPanel::onStart() {
         m_settingsToggle->setChecked(true);
         m_modelCombo->setFocus();
         setStatus("Select or type a base model.", "error");
+        return;
+    }
+    if (const auto reason=untrainableReason(m_modelCombo,baseText); !reason.isEmpty()) {
+        m_settingsToggle->setChecked(true);
+        m_modelCombo->setFocus();
+        setStatus(reason, "error");
         return;
     }
     const QString dsText = m_datasetCombo->currentText().trimmed();
@@ -1914,6 +1938,7 @@ bool TrainingPanel::validateDialog() {
     };
     const auto recipe=dialogRecipe();
     if (recipe["baseModel"].toString().isEmpty()) return invalid("baseModel","Choose a base model or enter its model ID.");
+    if (const auto reason=untrainableReason(m_modelCombo,recipe["baseModel"].toString()); !reason.isEmpty()) return invalid("baseModel",reason);
     if (m_datasetCombo->findText(recipe["dataset"].toString())<0) return invalid("dataset","Choose an imported dataset, or use Import dataset to add one.");
     if (!m_quantizationAvailable && recipe["quantization"].toString()!="None") return invalid("quantization",m_quantizationDetail);
     return true;
