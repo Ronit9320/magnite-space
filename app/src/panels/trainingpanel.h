@@ -218,6 +218,7 @@ private:
     // Clears a dialog dataset that is no longer imported (once the list is known) and says why.
     void clearStaleDraftDataset();
     bool m_datasetsKnown = false;
+    QString m_wantedDataset;   // a saved dataset not (yet) in the list
     // Before any run the run card shows one note instead of empty readings, charts and a badge.
     void setRunCardEmpty(bool empty);
     void updateEmptyRunNote();

@@ -13,6 +13,9 @@
 #include "panels/trainingrunpanel.h"
 
 #include <QComboBox>
+#include <QAbstractItemView>
+#include <QApplication>
+#include <QMouseEvent>
 #include <QAbstractButton>
 #include <QUrlQuery>
 #include <QLabel>
@@ -672,6 +675,10 @@ void emptyStudioChecks() {
     fixture.delays.clear();
     check(!badge->isVisibleTo(&training) && note->isVisibleTo(&training), "an empty page stays empty after a refresh: " + badge->text());
 
+    fixture.routes["/models"] = json(QJsonArray{model("huggingface:org--tiny", "tiny", "huggingface", "org/tiny", "/m/tiny")});
+    fixture.routes["/datasets"] = json(QJsonArray{QJsonObject{{"id", "d1"}, {"name", "notes"}, {"rows", 60}}});
+    training.refreshOptions();
+    check(waitFor([&training] { return training.findChild<QComboBox *>("trainingDataset")->count() == 1; }), "a model and a dataset are listed");
     training.applySettingsJson(R"({"baseModel":"tiny","dataset":"notes"})");
     pump(60);
     check(note->text().contains("Configure and start") && !note->text().contains("Choose a base model"),
@@ -862,7 +869,7 @@ void datasetPreviewChecks() {
     check(preview && waitFor([preview, dialog] { return preview->isVisibleTo(dialog) && preview->text().contains("Paris"); }),
           "the dialog previews the chosen dataset: " + (preview ? preview->text() : QString()));
     auto *dataset = dialog ? dialog->findChild<QComboBox *>("trainingDraft_dataset") : nullptr;
-    if (dataset) dataset->setCurrentText("");
+    if (dataset) dataset->setCurrentIndex(-1);
     check(preview && waitFor([preview, dialog] { return !preview->isVisibleTo(dialog); }), "no preview without a dataset");
     if (dialog) dialog->reject();
 }
@@ -882,6 +889,62 @@ void largeTextLabelChecks() {
     }
     QSettings().setValue("appearance/interfaceSize", storedSize);
     Theme::applyPreferences();
+}
+// Item 20: a click anywhere on the model or dataset box opens its list; a model folder still works.
+bool clickOpensPopup(QComboBox *combo) {
+    const QPoint at(combo->width() / 4, combo->height() / 2);   // the text area, away from the arrow
+    QWidget *target = combo->childAt(at) ? combo->childAt(at) : combo;
+    const QPoint local = target->mapFrom(combo, at), global = target->mapToGlobal(local);
+    QMouseEvent press(QEvent::MouseButtonPress, local, global, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+    QMouseEvent release(QEvent::MouseButtonRelease, local, global, Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+    QApplication::sendEvent(target, &press);
+    QApplication::sendEvent(target, &release);
+    pump(80);
+    const bool open = combo->view()->isVisible();
+    combo->hidePopup();
+    pump(40);
+    return open;
+}
+
+void comboOpenChecks() {
+    RouteFixture fixture;
+    if (!fixture.listen(QHostAddress::LocalHost)) { check(false, "fixture listens"); return; }
+    fixture.routes["/models"] = json(QJsonArray{model("huggingface:org--tiny", "tiny", "huggingface", "org/tiny", "/m/tiny")});
+    fixture.routes["/datasets"] = json(QJsonArray{QJsonObject{{"id", "d1"}, {"name", "notes"}, {"rows", 60}}});
+    fixture.routes["/training/jobs"] = "[]";
+    BackendClient client;
+    client.setBaseUrl(QString("http://127.0.0.1:%1").arg(fixture.serverPort()));
+    TrainingPanel training;
+    training.resize(1300, 900);
+    training.setBackendClient(&client);
+    training.show();
+    auto *modelBox = training.findChild<QComboBox *>("trainingBaseModel");
+    auto *datasetBox = training.findChild<QComboBox *>("trainingDataset");
+    check(modelBox && datasetBox, "the model and dataset boxes are findable");
+    if (!modelBox || !datasetBox) return;
+    check(waitFor([datasetBox, modelBox] { return datasetBox->count() == 1 && modelBox->count() == 1; }), "models and datasets are listed");
+    check(clickOpensPopup(modelBox), "a click on the model box's text opens its list");
+    check(clickOpensPopup(datasetBox), "a click on the dataset box's text opens its list");
+
+    training.applySettingsJson(R"({"baseModel":"/Users/me/models/my-llama","dataset":"gone"})");
+    pump(50);
+    check(modelBox->currentText() == "/Users/me/models/my-llama" && modelBox->currentData().toString() == "/Users/me/models/my-llama",
+          "a model folder stays selectable as its own entry: " + modelBox->currentText());
+    check(datasetBox->currentText().isEmpty(), "a saved dataset that is not imported is not shown as chosen: " + datasetBox->currentText());
+    training.applySettingsJson(R"({"baseModel":"tiny","dataset":"notes"})");
+    pump(50);
+    check(modelBox->currentData().toString() == "huggingface:org--tiny" && datasetBox->currentText() == "notes", "listed values are selected: " + modelBox->currentText());
+
+    for (auto *button : training.findChildren<QPushButton *>()) if (button->text() == "+ New run") { button->click(); break; }
+    pump(150);
+    auto *dialog = training.findChild<QDialog *>("trainingRunDialog");
+    auto *draftModel = dialog ? dialog->findChild<QComboBox *>("trainingDraft_baseModel") : nullptr;
+    auto *draftDataset = dialog ? dialog->findChild<QComboBox *>("trainingDraft_dataset") : nullptr;
+    check(draftModel && draftDataset, "the dialog's model and dataset boxes are findable");
+    if (!draftModel || !draftDataset) return;
+    check(clickOpensPopup(draftModel) && clickOpensPopup(draftDataset), "the dialog's boxes open from a click anywhere too");
+    check(draftDataset->currentText() == "notes", "the dialog starts from the chosen dataset: " + draftDataset->currentText());
+    dialog->reject();
 }
 }  // namespace
 
@@ -908,6 +971,7 @@ int runBehaviourChecks() {
     runModelNameChecks();
     datasetPreviewChecks();
     largeTextLabelChecks();
+    comboOpenChecks();
     fprintf(stderr, "[behaviour] %s (%d failures)\n", failures ? "FAIL" : "PASS", failures);
     return failures;
 }

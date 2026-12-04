@@ -1091,7 +1091,7 @@ int runUiCheck(const QString &captures) {
         auto *precision=dialog->findChild<QComboBox *>("trainingDraft_quantization"); precision->setCurrentIndex(2); pump(450);
         check(fixture.trainingEstimateRequest["rank"].toInt()==32 && fixture.trainingEstimateRequest["quantization"]=="8bit", "dialog estimates follow the current draft, including precision");
         check(training.settingsJson()==savedRecipe,"live draft estimates do not mutate the saved recipe");
-        auto *dataset=dialog->findChild<QComboBox *>("trainingDraft_dataset"); dataset->setCurrentText("missing-dataset");
+        auto *dataset=dialog->findChild<QComboBox *>("trainingDraft_dataset"); dataset->setCurrentIndex(-1);
         dialog->findChild<QPushButton *>("trainingDraftSave")->click(); pump(100);
         auto *dialogStatus=dialog->findChild<QLabel *>("trainingDialogStatus");
         check(dialog->isVisible() && dialogStatus->property("state")=="error" && dataset->property("invalid").toBool(),"invalid dataset is explained and highlighted in the modal");

@@ -122,11 +122,25 @@ protected:
 };
 
 
-// After repopulating an editable combo, restore the user's previous text
-// (a typed path / repo id) or fall back to the first entry when empty.
-void applyPreservedText(QComboBox *combo, const QString &prev) {
+// Selects a value (an entry's text or data) in a list-only box. With allowCustom, a value
+// the list lacks (a model folder, a saved model ID) becomes an entry of its own; otherwise
+// the box is left empty. Returns whether the value is now selected.
+bool selectValue(QComboBox *combo, const QString &value, bool allowCustom) {
+    const auto wanted=value.trimmed();
+    int index=wanted.isEmpty()?-1:combo->findText(wanted);
+    if (index<0 && !wanted.isEmpty()) index=combo->findData(wanted);
+    if (index<0 && allowCustom && !wanted.isEmpty()) {
+        combo->addItem(wanted,wanted); index=combo->count()-1;
+        combo->setItemData(index,wanted,Qt::ToolTipRole);
+    }
+    combo->setCurrentIndex(index);
+    return index>=0;
+}
+
+// After repopulating a box, restore the user's previous choice or fall back to the first entry.
+void applyPreservedText(QComboBox *combo, const QString &prev, bool allowCustom) {
     if (!prev.isEmpty()) {
-        combo->setCurrentText(prev);
+        selectValue(combo, prev, allowCustom);
     } else if (combo->count() > 0) {
         combo->setCurrentIndex(0);
     }
@@ -492,11 +506,9 @@ void TrainingPanel::setupUi() {
     model->parentWidget()->setObjectName("recipeNode");
     inputs->addWidget(model->parentWidget(),2);
     m_modelCombo = new ComboBox(this);
-    m_modelCombo->setEditable(true);
     m_modelCombo->setMinimumContentsLength(10);
     m_modelCombo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-    m_modelCombo->setInsertPolicy(QComboBox::NoInsert);
-    m_modelCombo->lineEdit()->setPlaceholderText("Choose a model or enter its ID");
+    m_modelCombo->setPlaceholderText("Choose a model");
     m_modelCombo->setAccessibleName("Base model");
     m_modelCombo->setObjectName("trainingBaseModel");
     m_modelCombo->setProperty("fitPopupToRows",true);
@@ -522,12 +534,11 @@ void TrainingPanel::setupUi() {
     dataset->parentWidget()->setObjectName("recipeNode");
     inputs->addWidget(dataset->parentWidget(),2);
     m_datasetCombo = new ComboBox(this);
-    m_datasetCombo->setEditable(true);
     m_datasetCombo->setMinimumContentsLength(10);
     m_datasetCombo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-    m_datasetCombo->setInsertPolicy(QComboBox::NoInsert);
-    m_datasetCombo->lineEdit()->setPlaceholderText("Choose an imported dataset");
+    m_datasetCombo->setPlaceholderText("Choose an imported dataset");
     m_datasetCombo->setAccessibleName("Dataset");
+    m_datasetCombo->setObjectName("trainingDataset");
     m_datasetCombo->setProperty("fitPopupToRows",true);
     auto *dataRow=new QHBoxLayout(); dataRow->addWidget(m_datasetCombo,1);
     dataset->addLayout(dataRow);
@@ -772,6 +783,7 @@ void TrainingPanel::setupUi() {
     });
     connect(m_modelCombo,&QComboBox::currentTextChanged,this,&TrainingPanel::updateInputSummary);
     connect(m_datasetCombo,&QComboBox::currentTextChanged,this,&TrainingPanel::updateInputSummary);
+    connect(m_datasetCombo,&QComboBox::activated,this,[this] { m_wantedDataset.clear(); });
     for (auto *spin : {m_rankSpin,m_alphaSpin,m_maxLengthSpin,m_batchSpin,m_epochsSpin}) connect(spin,&QSpinBox::valueChanged,this,&TrainingPanel::updateInputSummary);
     connect(m_validationSpin,&QDoubleSpinBox::valueChanged,this,&TrainingPanel::updateInputSummary);
     connect(m_quantCombo,&QComboBox::currentIndexChanged,this,&TrainingPanel::updateInputSummary);
@@ -925,8 +937,8 @@ void TrainingPanel::refreshModels() {
             }
         }
         m_modelCombo->blockSignals(false);
-        applyPreservedText(m_modelCombo, prev);
-        if (draft) draft->setCurrentText(draftText);
+        applyPreservedText(m_modelCombo, prev, true);
+        if (draft) selectValue(draft, draftText, true);
         updateInputSummary();
         // Runs listed before the model list arrived show their names now.
         refreshExperimentViews(); updateComparison();
@@ -961,10 +973,13 @@ void TrainingPanel::refreshDatasets(const QString &selectId) {
         if (!selectId.isEmpty()) {
             const int ix = m_datasetCombo->findData(selectId);
             if (ix >= 0) m_datasetCombo->setCurrentIndex(ix);
+        } else if (prev.isEmpty() && !m_wantedDataset.isEmpty()) {
+            // A saved dataset waits for the list; it is selected once it is known to be imported.
+            if (selectValue(m_datasetCombo, m_wantedDataset, false) && !m_configuring) m_wantedDataset.clear();
         } else {
-            applyPreservedText(m_datasetCombo, prev);
+            applyPreservedText(m_datasetCombo, prev, false);
         }
-        if (draft) { draft->setCurrentText(selectId.isEmpty()?draftText:m_datasetCombo->currentText()); if (m_staleDatasetCheckPending) clearStaleDraftDataset(); }
+        if (draft) { selectValue(draft, selectId.isEmpty()?draftText:m_datasetCombo->currentText(), false); if (m_staleDatasetCheckPending) clearStaleDraftDataset(); }
         updateInputSummary();
         // A run shown before the dataset list arrived names its dataset now.
         updateComparison();
@@ -986,8 +1001,7 @@ void TrainingPanel::onBrowseBaseModel() {
     const QString path = QFileDialog::getExistingDirectory(
         m_configuring?static_cast<QWidget *>(m_runDialog):this, "Select base model directory");
     if (!path.isEmpty()) {
-        if (m_configuring) qobject_cast<QComboBox *>(m_dialogEditors["baseModel"])->setCurrentText(path);
-        else m_modelCombo->setCurrentText(path);
+        selectValue(m_configuring?qobject_cast<QComboBox *>(m_dialogEditors["baseModel"]):m_modelCombo, path, true);
     }
 }
 
@@ -1617,7 +1631,7 @@ void TrainingPanel::setStatus(const QString &text, const QString &tone, bool dia
 QString TrainingPanel::settingsJson() const {
     QJsonObject obj;
     obj["baseModel"] = m_modelCombo->currentText();
-    obj["dataset"] = m_datasetCombo->currentText();
+    obj["dataset"] = m_datasetCombo->currentText().isEmpty() ? m_wantedDataset : m_datasetCombo->currentText();
     obj["adapterName"] = m_adapterNameEdit->text();
     obj["targetModules"] = m_targetModules->currentText();
     obj["rank"] = m_rankSpin->value();
@@ -1640,8 +1654,12 @@ void TrainingPanel::applySettingsJson(const QString &json) {
     if (err.error != QJsonParseError::NoError || !doc.isObject())
         return;
     auto o = doc.object();
-    if (o.contains("baseModel")) m_modelCombo->setCurrentText(o["baseModel"].toString());
-    if (o.contains("dataset")) m_datasetCombo->setCurrentText(o["dataset"].toString());
+    if (o.contains("baseModel")) selectValue(m_modelCombo, o["baseModel"].toString(), true);
+    if (o.contains("dataset")) {
+        // An unknown dataset is remembered, not shown: the run dialog says when it is gone.
+        const auto dataset=o["dataset"].toString();
+        m_wantedDataset=selectValue(m_datasetCombo, dataset, false) ? QString() : dataset.trimmed();
+    }
     if (o.contains("adapterName")) m_adapterNameEdit->setText(o["adapterName"].toString());
     if (o.contains("targetModules")) m_targetModules->setCurrentText(o["targetModules"].toString());
     if (o.contains("rank")) m_rankSpin->setValue(o["rank"].toInt());
@@ -1909,10 +1927,9 @@ void TrainingPanel::openRunDialog() {
     auto *inputs=new QHBoxLayout(); inputs->setSpacing(12);
     if (available.width()<640) inputs->setDirection(QBoxLayout::TopToBottom);
     auto combo=[this,body,text](const QString &key,const QString &title,QComboBox *source) {
-        auto *editor=new ComboBox(body); editor->setModel(source->model()); editor->setEditable(source->isEditable());
+        auto *editor=new ComboBox(body); editor->setModel(source->model()); editor->setPlaceholderText(source->placeholderText());
         editor->setMinimumContentsLength(5); editor->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-        editor->setInsertPolicy(QComboBox::NoInsert); editor->setCurrentIndex(source->currentIndex()); editor->setCurrentText(source->currentText());
-        if (editor->lineEdit()) editor->lineEdit()->setCursorPosition(0);
+        editor->setCurrentIndex(source->currentIndex());
         editor->setObjectName("trainingDraft_"+key); editor->setAccessibleName(title); m_dialogEditors[key]=editor;
         editor->setProperty("fitPopupToRows",true);   // long model names stay whole in the list
         auto *caption=text(title,"trainingMicro"); caption->setBuddy(editor);
@@ -2013,9 +2030,9 @@ void TrainingPanel::clearStaleDraftDataset() {
     auto *dataset=m_configuring?qobject_cast<QComboBox *>(m_dialogEditors.value("dataset")):nullptr;
     m_staleDatasetCheckPending=dataset && !m_datasetsKnown;
     if (!dataset || !m_datasetsKnown || !m_dialogStatus) return;
-    const auto stale=dataset->currentText().trimmed();
-    if (stale.isEmpty() || m_datasetCombo->findText(stale)>=0) return;
-    dataset->setCurrentIndex(-1); dataset->setCurrentText(QString());
+    const auto stale=m_wantedDataset;
+    m_wantedDataset.clear();
+    if (stale.isEmpty() || selectValue(dataset, stale, false)) return;
     m_dialogStatus->setText(QString("“%1” is no longer an imported dataset, so it was cleared. Choose one, or use Import dataset to add it again.").arg(stale));
     applyStatusTone(m_dialogStatus,"warn");
 }
@@ -2059,7 +2076,10 @@ void TrainingPanel::populateDialogRecipe(const QJsonObject &recipe) {
         if (!recipe.contains(it.key())) continue;
         const QSignalBlocker blocker(it.value()); const auto value=recipe[it.key()];
         if (auto *edit=qobject_cast<QLineEdit *>(it.value())) edit->setText(value.toString());
-        else if (auto *combo=qobject_cast<QComboBox *>(it.value())) { combo->setCurrentText(value.toString()); if (combo->lineEdit()) combo->lineEdit()->setCursorPosition(0); }
+        else if (auto *combo=qobject_cast<QComboBox *>(it.value())) {
+            if (it.key()=="baseModel" || it.key()=="dataset") selectValue(combo, value.toString(), it.key()=="baseModel");
+            else { combo->setCurrentText(value.toString()); if (combo->lineEdit()) combo->lineEdit()->setCursorPosition(0); }
+        }
         else if (auto *spin=qobject_cast<QSpinBox *>(it.value())) spin->setValue(value.toInt());
         else if (auto *spin=qobject_cast<QDoubleSpinBox *>(it.value())) spin->setValue(value.toDouble());
     }
