@@ -563,13 +563,18 @@ void DocsPanel::render(bool keepOffset, const QString &focusObject) {
     auto *column = new QWidget;
     column->setObjectName("docsColumn");
     column->setMinimumWidth(0);
-    column->setMaximumWidth(m_route.kind == "article" ? 880 : 1120);
+    // Articles keep a readable line length; lists span the page like Library.
+    const bool reading = m_route.kind == "article";
+    column->setMaximumWidth(reading ? 880 : QWIDGETSIZE_MAX);
     column->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-    outer->addStretch(1);
+    if (reading)
+        outer->addStretch(1);
     outer->addWidget(column, 100);
-    outer->addStretch(1);
+    if (reading)
+        outer->addStretch(1);
     auto *body = new QVBoxLayout(column);
-    body->setContentsMargins(m_compact ? 22 : 38, 30, m_compact ? 22 : 38, 36);
+    const int side = m_compact ? 22 : reading ? 38 : 32;   // 32 matches Library's page margins
+    body->setContentsMargins(side, reading ? 30 : 24, side, 36);
     body->setSpacing(20);
     updateResponsive();
     if (const auto *open = m_library.article(currentArticleId()))

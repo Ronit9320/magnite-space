@@ -21,7 +21,7 @@ Keep explanations grounded in the backend contract and current app behavior. Whe
 
 ## Reading
 
-- The reading column is capped (880 px for articles, 1,120 px for lists) and centred on wide windows. Each article opens with its position in the subject, title, description and chips for format, reading time, section count and how many articles link to it. App guides add an **Open …** button that switches to the matching workspace (`DocsPanel::workspaceRequested`).
+- Article text is capped at 880 px and centred on wide windows; All articles, Saved articles and search span the page with Library's 32 px margins. Each article opens with its position in the subject, title, description and chips for format, reading time, section count and how many articles link to it. App guides add an **Open …** button that switches to the matching workspace (`DocsPanel::workspaceRequested`).
 - Sections are separated by rules. Tables have a header row, inline code a tinted background, and callouts an accent bar. Article text has no field padding or focus tint, so it lines up with headings.
 - Articles link to each other in their text (more than 100 links). **Linked from** lists every article that links to the current one and opens it at the linking section (`DocsLibrary::backlinks`). **Related reading** and the sources follow.
 - `<figure class="screenshot" data-image="name">` with a `<figcaption>` becomes a `DocsFigure`: the `name-light.png` or `name-dark.png` capture for the current theme (or `name.png`), drawn at the column width with rounded corners. Selecting it, or Enter/Space, opens it full size.
