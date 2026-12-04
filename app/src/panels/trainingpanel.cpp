@@ -259,6 +259,7 @@ void TrainingPanel::setupUi() {
     auto *statusActions=new QHBoxLayout(); statusActions->setContentsMargins(0,0,0,0); statusActions->setSpacing(6);
     m_badge=label("Ready","trainingBadge"); statusActions->addWidget(m_badge,0,Qt::AlignVCenter); session->addLayout(statusActions);
     run->addLayout(session); run->addSpacing(22);
+    m_runEmpty=label({},"trainingRunEmpty"); m_runEmpty->setWordWrap(true); m_runEmpty->hide(); run->addWidget(m_runEmpty);
     auto *stats=new QHBoxLayout(); stats->setSpacing(0);
     auto reading=[this,label,stats](int column,const QString &title,QLabel *&value,const QString &note) {
         auto *metric=new QFrame(this); metric->setObjectName(column==0?"trainingFirstStat":"trainingStat");
@@ -277,7 +278,7 @@ void TrainingPanel::setupUi() {
     reading(3,"Time remaining",m_remainingReading,"Waiting for timing samples");
     markEmptyReadings({m_lossReading,m_validationReading,m_throughputReading,m_remainingReading});
     auto *statFrame=new QFrame(this); statFrame->setObjectName("trainingStatsFrame"); auto *statBody=new QVBoxLayout(statFrame);
-    statBody->setContentsMargins(0,17,0,8); statBody->addLayout(stats); run->addWidget(statFrame); run->addSpacing(18);
+    statBody->setContentsMargins(0,17,0,8); statBody->addLayout(stats); run->addWidget(statFrame); run->addSpacing(18); m_statsFrame=statFrame;
     m_chartTabs=new QWidget(this); m_chartTabs->setObjectName("trainingCharts");
     auto *charts=new QVBoxLayout(m_chartTabs); charts->setContentsMargins(0,0,0,0); charts->setSpacing(0);
     m_metricTabs=new SegmentedTabBar(this); m_metricTabs->setObjectName("trainingMetricTabs"); m_metricTabs->setProperty("underline",true);
@@ -305,7 +306,7 @@ void TrainingPanel::setupUi() {
     progressRow->addWidget(m_stepLabel); progressRow->addStretch(); progressRow->addWidget(m_epochLabel); run->addLayout(progressRow); run->addSpacing(9);
     m_progress=new ProgressBar(this); m_progress->setProperty("trainingRole","progress"); m_progress->setRange(0,100); m_progress->setValue(0); m_progress->setFixedHeight(4);
     m_progress->setTextVisible(false); run->addWidget(m_progress); run->addSpacing(16);
-    auto *footer=new QFrame(this); footer->setObjectName("trainingMonitorFooter"); auto *footerRow=new QHBoxLayout(footer);
+    auto *footer=new QFrame(this); footer->setObjectName("trainingMonitorFooter"); auto *footerRow=new QHBoxLayout(footer); m_monitorFooter=footer;
     footerRow->setContentsMargins(0,12,0,0); m_checkpointLabel=label("Training stays on this device","trainingMicro");
     m_checkpointLabel->setWordWrap(true); footerRow->addWidget(m_checkpointLabel,1);
     // Beside the status badge, shown only while the run on screen can be stopped (or is stopping).
@@ -753,11 +754,12 @@ void TrainingPanel::setupUi() {
     footnote->addWidget(label("MAGNITE / YOUR MODELS. YOUR MACHINE.", "trainingTiny")); footnote->addStretch(1);
     footnote->addWidget(label("LOCAL TRAINING", "trainingTiny"));
     contentLayout()->addLayout(footnote); contentLayout()->addStretch(1);
+    setRunCardEmpty(true);   // until a run is loaded or started
     m_pollTimer=new QTimer(this); m_pollTimer->setInterval(kPollMs); connect(m_pollTimer,&QTimer::timeout,this,&TrainingPanel::onPollStatus);
     connect(m_startButton,&QPushButton::clicked,this,&TrainingPanel::onStart); connect(m_stopButton,&QPushButton::clicked,this,&TrainingPanel::onStop);
     connect(m_workspaceTabs,&QTabBar::currentChanged,this,&TrainingPanel::setWorkspace);
     connect(m_visualise,&QCheckBox::toggled,this,[this](bool enabled) {
-        m_chartTabs->setVisible(enabled); m_rawData->setVisible(!enabled);
+        m_chartTabs->setVisible(enabled && !m_noRuns); m_rawData->setVisible(!enabled && !m_noRuns);
         m_observatorySignals->setVisible(enabled && m_workspaceTabs->currentIndex()==1);
     });
     connect(m_modelCombo,&QComboBox::currentTextChanged,this,&TrainingPanel::updateInputSummary);
@@ -1058,7 +1060,7 @@ void TrainingPanel::onStart() {
     findChild<QPushButton *>("trainingReuseRun")->setEnabled(false);
     m_lossChart->setHistory({}); m_lrChart->setHistory({}); m_gradChart->setHistory({});
     m_observatoryRate->setHistory({}); m_observatoryGradient->setHistory({}); m_throughputChart->setHistory({});
-    m_badge->setText("Preparing…"); m_runEyebrow->setText("PREPARING EXPERIMENT");
+    setRunCardEmpty(false); m_badge->setText("Preparing…"); m_runEyebrow->setText("PREPARING EXPERIMENT");
     m_stepLabel->setText("Step — / —"); m_epochLabel->setText("Waiting for the first step");
     m_checkpointLabel->setText("Waiting for the backend to accept this run.");
     for (auto *value : m_configValues) value->setText("—");
@@ -1187,7 +1189,7 @@ void TrainingPanel::displayJob(const QJsonObject &job) {
 
 void TrainingPanel::renderJob(const QJsonObject &job) {
     const bool sameJob=!m_displayedJob.isEmpty() && m_displayedJob["id"]==job["id"];
-    m_displayedJob=job; recordJobEvents(job);
+    m_displayedJob=job; recordJobEvents(job); setRunCardEmpty(false);
     findChild<QPushButton *>("trainingExportRun")->setEnabled(true);
     findChild<QPushButton *>("trainingReuseRun")->setEnabled(true);
     const auto precision=job["config"].toObject()["quantization"].toString("none");
@@ -1341,8 +1343,7 @@ void TrainingPanel::refreshJobs() {
         if (!selectedExists && m_selectedRunId!=m_jobId) m_selectedRunId.clear();
         if (m_jobs.isEmpty() && m_jobId.isEmpty() && m_startButton->isEnabled()) {
             m_selectedRunId.clear(); m_displayedJob={}; m_rawData->clear();
-            m_runName->setText("Your next experiment"); m_runEyebrow->setText("READY TO TRAIN");
-            m_runMeta->setText("Choose a model and dataset to begin."); m_badge->setText("Ready"); m_timeLabel->setText("Time remaining");
+            setRunCardEmpty(true); m_runMeta->clear(); m_badge->clear(); m_timeLabel->setText("Time remaining");
             for (auto *note : m_statNotes) note->setText("Waiting for measured samples");
             applyStatusTone(m_badge,{});
             m_stepLabel->setText("Step — / —"); m_epochLabel->setText("0%"); m_progress->setValue(0);
@@ -1818,8 +1819,11 @@ void TrainingPanel::applyTelemetry(const QJsonObject &data) {
     const bool deviceMemoryKnown=data["used_bytes"].isDouble()&&total>0;
     m_computeValues["memoryDetail"]->setText(deviceMemoryKnown?"Device-wide usage":"Device-wide memory unavailable");
     m_computeValues["memoryFree"]->setText(deviceMemoryKnown?"Free "+gb(qMax(0.0,total-used)):QString());
+    // Rows the device does not report are left out rather than shown as "—".
     m_computeValues["temperature"]->setText("Temperature   "+(data["temperature_c"].isDouble()?number(data["temperature_c"])+"°C":"—"));
     m_computeValues["power"]->setText("Power   "+(data["power_w"].isDouble()?number(data["power_w"])+" W":"—"));
+    m_computeValues["temperature"]->setVisible(data["temperature_c"].isDouble()); m_computeValues["power"]->setVisible(data["power_w"].isDouble());
+    m_computeValues["temperature"]->parentWidget()->setVisible(data["temperature_c"].isDouble() || data["power_w"].isDouble());
     m_computeCard->setToolTip(data["detail"].toString("This backend does not expose device telemetry."));
 }
 
@@ -2066,9 +2070,29 @@ void TrainingPanel::closeRunDialog() {
     m_runDialog->hide(); m_dialogStatus=nullptr; m_dialogEstimate=nullptr; updateRecipeSummary();
 }
 
+void TrainingPanel::setRunCardEmpty(bool empty) {
+    if (!m_runEmpty || m_noRuns==empty) return;
+    m_noRuns=empty;
+    m_runEmpty->setVisible(empty); m_badge->setVisible(!empty); m_runMeta->setVisible(!empty);
+    if (auto *actions=findChild<QPushButton *>("trainingRunActions")) actions->setVisible(!empty);   // nothing to act on yet
+    m_statsFrame->setVisible(!empty); m_monitorFooter->setVisible(!empty);
+    m_chartTabs->setVisible(!empty && m_visualise->isChecked()); m_rawData->setVisible(!empty && !m_visualise->isChecked());
+    for (QWidget *progress : {static_cast<QWidget *>(m_stepLabel),static_cast<QWidget *>(m_epochLabel),static_cast<QWidget *>(m_progress)}) progress->setVisible(!empty);
+    if (empty) { m_runEyebrow->setText("NO RUNS YET"); m_runName->setText("Your first run"); updateEmptyRunNote(); }
+}
+
+void TrainingPanel::updateEmptyRunNote() {
+    if (!m_noRuns) return;
+    const bool ready=!m_modelCombo->currentText().trimmed().isEmpty() && !m_datasetCombo->currentText().trimmed().isEmpty();
+    m_runEmpty->setText(ready ? "Your recipe is set. Use Configure and start above to begin; loss, throughput and time remaining appear here while it trains."
+                              : "Choose a base model and a dataset in Train above, then start a run. Loss, throughput and time remaining appear here while it trains.");
+}
+
 void TrainingPanel::updateRecipeSummary() {
     if (!m_recipeSummary) return;
-    m_recipeSummary->setText(m_modelCombo->currentText()+"   →   "+m_datasetCombo->currentText()+"   →   "+
+    updateEmptyRunNote();
+    const auto model=m_modelCombo->currentText().trimmed(), dataset=m_datasetCombo->currentText().trimmed();
+    m_recipeSummary->setText((model.isEmpty()?"Choose a base model":model)+"   →   "+(dataset.isEmpty()?"Choose a dataset":dataset)+"   →   "+
         (quantizationCode()=="none"?"LoRA":"QLoRA")+"  RANK "+QString::number(m_rankSpin->value()));
     m_recipeFacts->setText(QString("%1 epochs   ·   LR %2   ·   Batch %3   ·   %4% validation")
         .arg(m_epochsSpin->value()).arg(m_lrSpin->value(),0,'g',4).arg(m_batchSpin->value()).arg(m_validationSpin->value(),0,'f',0));

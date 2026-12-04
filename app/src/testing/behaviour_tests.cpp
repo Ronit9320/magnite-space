@@ -17,6 +17,7 @@
 #include <QMenu>
 #include <QTabBar>
 #include <QDateTime>
+#include <QRegularExpression>
 #include <QDialog>
 #include <QLineEdit>
 #include <QPushButton>
@@ -615,6 +616,57 @@ void trainingLabelChecks() {
     check(comparison.value("Validation holdout") == "10%", "comparison shows the holdout as a percentage: " + comparison.value("Validation holdout"));
     check(comparison.value("Max sequence length") == "512", "comparison names the sequence length the same way: " + comparison.value("Max sequence length"));
 }
+
+// Items 15 and 21: before any run the run card shows one note that agrees with the recipe,
+// with no badge, placeholder readings or unreported device rows.
+void emptyStudioChecks() {
+    RouteFixture fixture;
+    if (!fixture.listen(QHostAddress::LocalHost)) { check(false, "fixture listens"); return; }
+    fixture.routes["/models"] = "[]";
+    fixture.routes["/datasets"] = "[]";
+    fixture.routes["/training/jobs"] = "[]";
+    BackendClient client;
+    client.setBaseUrl(QString("http://127.0.0.1:%1").arg(fixture.serverPort()));
+    TrainingPanel training;
+    training.resize(1300, 900);
+    training.setBackendClient(&client);
+    training.show();
+    check(waitFor([&fixture] { return fixture.requests.contains("GET /training/jobs"); }), "runs are requested");
+    pump(150);
+    training.applySettingsJson(R"({"baseModel":"","dataset":""})");
+    training.applyTelemetry(QJsonDocument::fromJson(R"({"accelerator":"SYSTEM","kind":"unified memory","used_bytes":6000000000,"total_bytes":8000000000})").object());
+    pump(60);
+    auto visibleTexts = [&training] {
+        QStringList texts;
+        for (auto *label : training.findChildren<QLabel *>()) if (label->isVisibleTo(&training)) texts << label->text();
+        return texts;
+    };
+    auto *badge = training.findChild<QLabel *>("trainingBadge");
+    auto *note = training.findChild<QLabel *>("trainingRunEmpty");
+    auto *summary = training.findChild<QLabel *>("trainingRecipeSummary");
+    check(badge && note && summary, "badge, empty note and recipe summary are findable");
+    if (!badge || !note || !summary) return;
+    check(!badge->isVisibleTo(&training), "no Ready badge before any run: " + badge->text());
+    check(!training.findChild<QPushButton *>("trainingRunActions")->isVisibleTo(&training), "no run menu before there is a run");
+    check(note->isVisibleTo(&training) && note->text().contains("Choose a base model"), "one note says what to do first: " + note->text());
+    check(visibleTexts().filter("Waiting for").isEmpty(), "no placeholder readings: " + visibleTexts().filter("Waiting for").join(" | "));
+    check(visibleTexts().filter(QRegularExpression("^(Temperature|Power)")).isEmpty(), "unreported temperature and power are hidden");
+    check(summary->text().contains("Choose a base model") && !summary->text().startsWith(" "), "an empty recipe reads as a prompt: " + summary->text());
+
+    training.applySettingsJson(R"({"baseModel":"tiny","dataset":"notes"})");
+    pump(60);
+    check(note->text().contains("Configure and start") && !note->text().contains("Choose a base model"),
+          "with a recipe ready the note points to starting it: " + note->text());
+    check(visibleTexts().filter("Choose a model and dataset").isEmpty(), "nothing asks for inputs that are already chosen");
+
+    training.applyTelemetry(QJsonDocument::fromJson(R"({"accelerator":"CUDA","temperature_c":61,"power_w":90,"used_bytes":1,"total_bytes":2})").object());
+    check(!visibleTexts().filter(QRegularExpression("^Temperature")).isEmpty(), "a reported temperature is shown");
+
+    fixture.routes["/training/jobs"] = json(QJsonArray{trainingJob("aaaaaa11", "first", "done", "2026-12-04T10:00:00Z")});
+    training.refreshOptions();
+    check(waitFor([badge] { return badge->isVisibleTo(badge->window()) && badge->text().contains("Completed"); }), "a run brings its badge back");
+    check(!note->isVisibleTo(&training), "and replaces the empty note with its readings");
+}
 }  // namespace
 
 int runBehaviourChecks() {
@@ -634,6 +686,7 @@ int runBehaviourChecks() {
     staleDatasetChecks();
     memoryAdviceChecks();
     trainingLabelChecks();
+    emptyStudioChecks();
     fprintf(stderr, "[behaviour] %s (%d failures)\n", failures ? "FAIL" : "PASS", failures);
     return failures;
 }

@@ -1132,7 +1132,7 @@ int runUiCheck(const QString &captures) {
         dismissStatus->click();
         check(!feedback->isVisible(),"notifications can be dismissed without changing run state");
         fixture.emptyTrainingJobs=true; training.refreshOptions(); pump(450);
-        check(training.findChild<QLabel *>("trainingRunTitle")->text()=="Your next experiment" && loss->sampleCount()==0,"an empty archive clears stale run details");
+        check(training.findChild<QLabel *>("trainingRunTitle")->text()=="Your first run" && loss->sampleCount()==0,"an empty archive clears stale run details");
         check(!loss->findChild<QPushButton *>("trainingChartExpand")->isVisible(),"an empty chart offers nothing to expand");
         check(training.findChild<QLabel *>("trainingStatAccent")->property("empty").toBool(),"an unmeasured loss reading is shown muted");
         check(training.grab().save(captures+"/empty-studio.png"),"capture empty Studio");

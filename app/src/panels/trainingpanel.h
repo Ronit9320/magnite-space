@@ -216,6 +216,13 @@ private:
     // Clears a dialog dataset that is no longer imported (once the list is known) and says why.
     void clearStaleDraftDataset();
     bool m_datasetsKnown = false;
+    // Before any run the run card shows one note instead of empty readings, charts and a badge.
+    void setRunCardEmpty(bool empty);
+    void updateEmptyRunNote();
+    bool m_noRuns = false;
+    QLabel *m_runEmpty = nullptr;
+    QWidget *m_statsFrame = nullptr;
+    QWidget *m_monitorFooter = nullptr;
     bool m_staleDatasetCheckPending = false;   // the dialog opened before the dataset list arrived
     QPushButton *m_loadPreset = nullptr;
     QPlainTextEdit *m_log;
