@@ -1410,14 +1410,16 @@ void ModelHubPanel::updateEstimate() {
 
 void ModelHubPanel::updateDeviceUi() {
     const bool measured = !m_telemetry.isEmpty();
-    m_device->setText(measured ? known(m_telemetry.value("device").toString()) + " · " + known(m_telemetry.value("accelerator").toString()) : m_deviceLoading ? "Reading your hardware…" : "Hardware readings unavailable");
+    m_device->setText(measured ? known(m_telemetry.value("device").toString()) : m_deviceLoading ? "Reading your hardware…" : "Hardware readings unavailable");
     const double total = m_telemetry.value("total_bytes").toDouble();
     const bool hasMemory = total > 0 && m_telemetry.value("used_bytes").isDouble();
     m_deviceUsage->setVisible(hasMemory);
     if (hasMemory) {
         const double used = m_telemetry.value("used_bytes").toDouble();
         m_deviceUsage->setValue(qBound(0, qRound(used / total * 100), 100));
-        m_deviceMeta->setText(QString("%1 / %2 %3 in use").arg(bytes(m_telemetry.value("used_bytes")), bytes(m_telemetry.value("total_bytes")), m_telemetry.value("kind").toString().toUpper()));
+        const QString kind = m_telemetry.value("kind").toString();
+        m_deviceMeta->setText(QString("%1 of %2 %3 in use").arg(bytes(m_telemetry.value("used_bytes")), bytes(m_telemetry.value("total_bytes")),
+                                                               kind == "VRAM" ? QString("GPU memory") : kind.isEmpty() ? QString("memory") : kind.toLower()).simplified());
     } else m_deviceMeta->setText(m_deviceLoading ? "Updating memory readings…" : "Memory measurements unavailable");
     m_deviceButton->setEnabled(true);
     if (m_detailDevice) m_detailDevice->setText(measured ? known(m_telemetry.value("device").toString()) + "\n" + bytes(m_telemetry.value("total_bytes")) + " " + m_telemetry.value("kind").toString() : "Device measurements unavailable");
@@ -1455,7 +1457,7 @@ void ModelHubPanel::showDeviceDetails() {
     layout->setContentsMargins(24, 22, 24, 20);
     layout->setSpacing(16);
     dialogHeading(layout, "Your device", &dialog);
-    layout->addWidget(label("Current accelerator and memory readings from your machine.", "hubMeta", &dialog));
+    layout->addWidget(label("What this computer can run, measured now.", "hubMeta", &dialog));
     auto *statusText = label({}, "hubSmallMeta", &dialog);
     statusText->setObjectName("hubDeviceReadingsStatus");
     layout->addWidget(statusText);
@@ -1484,16 +1486,18 @@ void ModelHubPanel::showDeviceDetails() {
             const auto value = m_telemetry.value(key);
             return value.isDouble() ? QString::number(value.toDouble(), 'f', 0) + suffix : QString("Not reported");
         };
+        // Plain names; a reading the system does not report is left out rather than listed as missing.
+        const bool gpu = m_telemetry.value("accelerator").toString() == "CUDA";
+        const QString kind = m_telemetry.value("kind").toString();
         for (const auto &entry : QList<QPair<QString, QString>>{
-                 {"Accelerator", known(m_telemetry.value("device").toString())},
-                 {"Runtime", known(m_telemetry.value("accelerator").toString())},
-                 {"Memory type", known(m_telemetry.value("kind").toString())},
+                 {gpu ? "Graphics card" : "Chip", known(m_telemetry.value("device").toString())},
+                 {"Memory type", kind == "VRAM" ? QString("GPU memory (VRAM)") : known(kind)},
                  {"Total memory", bytes(m_telemetry.value("total_bytes"))},
                  {"Memory in use", bytes(m_telemetry.value("used_bytes"))},
                  {"Available memory", total > 0 && m_telemetry.value("used_bytes").isDouble() ? ModelCard::formatBytes(static_cast<qint64>(std::max(0.0, total - used))) : "Not reported"},
-                 {"Logical CPU threads", scalar("cpu_count", "")}, {"GPU utilization", scalar("utilization_percent", "%")},
+                 {"CPU threads", scalar("cpu_count", "")}, {"GPU utilization", scalar("utilization_percent", "%")},
                  {"CPU utilization", scalar("cpu_percent", "%")}, {"Temperature", scalar("temperature_c", " °C")}})
-            addSpec(fields, entry.first, entry.second);
+            if (entry.second != "Not reported") addSpec(fields, entry.first, entry.second);
         fields->addStretch();
     };
     connect(this, &ModelHubPanel::deviceUpdated, &dialog, render);

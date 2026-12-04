@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import csv
+import functools
 import math
 import platform
 import subprocess
+import sys
 import time
 
 
@@ -14,6 +16,32 @@ def _number(value: str) -> float | None:
         return result if math.isfinite(result) and result >= 0 else None
     except ValueError:
         return None
+
+
+def _read_text(path: str) -> str:
+    with open(path, encoding="utf-8", errors="replace") as handle:
+        return handle.read()
+
+
+@functools.lru_cache(maxsize=1)
+def chip_name() -> str:
+    """The processor's marketing name ("Apple M1", "Intel(R) Core(TM) i7-…"), or "This computer"."""
+    name = ""
+    try:
+        if sys.platform == "darwin":
+            name = subprocess.run(["sysctl", "-n", "machdep.cpu.brand_string"], capture_output=True,
+                                  text=True, timeout=2, check=True).stdout
+        elif sys.platform.startswith("linux"):
+            for line in _read_text("/proc/cpuinfo").splitlines():
+                key, _, value = line.partition(":")
+                if key.strip() in ("model name", "Model", "Hardware") and value.strip():
+                    name = value
+                    break
+        else:
+            name = platform.processor()
+    except (OSError, ValueError, subprocess.SubprocessError):
+        name = ""
+    return " ".join(name.split()) or "This computer"
 
 
 _CPU_MIN_WINDOW_SECONDS = 1.0
@@ -74,7 +102,7 @@ def _device_readings() -> dict:
         from backend.training.estimates import memory_budget
         memory = memory_budget()
         total, available = memory.get("total_bytes"), memory.get("available_bytes")
-        return {"device": "Local system · " + platform.machine(), "kind": memory["kind"],
+        return {"device": chip_name(), "kind": memory["kind"],
                 "accelerator": "SYSTEM", "total_bytes": total,
                 "used_bytes": max(0, total - available) if total is not None and available is not None else None,
                 "utilization_percent": None, "temperature_c": None, "power_w": None,

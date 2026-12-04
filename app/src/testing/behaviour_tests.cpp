@@ -1120,6 +1120,40 @@ void cardFillerChecks() {
     check(all.filter("View the model for weight variants").isEmpty(), "no card repeats the view-the-model line");
     check(cardTexts(hub, "org/Chat").contains("Text generation"), "a tagged model keeps its task");
 }
+// Item 28: the device reads in plain words: the chip's name, memory in a sentence, no unreported rows.
+void deviceWordingChecks() {
+    RouteFixture fixture;
+    if (!fixture.listen(QHostAddress::LocalHost)) { check(false, "fixture listens"); return; }
+    fixture.routes["/models/discover"] = "[]";
+    fixture.routes["/training/telemetry"] = json(QJsonObject{{"device", "Apple M1"}, {"accelerator", "SYSTEM"}, {"kind", "unified memory"},
+                                                            {"total_bytes", 8e9}, {"used_bytes", 5e9}, {"cpu_count", 8}, {"cpu_percent", 12},
+                                                            {"utilization_percent", QJsonValue()}, {"temperature_c", QJsonValue()}});
+    BackendClient client;
+    client.setBaseUrl(QString("http://127.0.0.1:%1").arg(fixture.serverPort()));
+    ModelHubPanel hub;
+    hub.resize(1180, 850);
+    hub.setBackendClient(&client);
+    hub.show();
+    auto visible = [&hub] {
+        QStringList texts;
+        for (auto *label : hub.findChildren<QLabel *>()) if (label->isVisibleTo(&hub)) texts << label->text();
+        return texts;
+    };
+    check(waitFor([&] { return visible().contains("Apple M1"); }), "the header names the chip: " + visible().filter("M1").join(" | "));
+    check(visible().filter("SYSTEM").isEmpty() && visible().filter("Local system").isEmpty(), "no runtime jargon: " + visible().filter("SYSTEM").join(" | "));
+    check(visible().contains("5.0 GB of 8.0 GB unified memory in use"), "memory reads as a sentence: " + visible().filter("in use").join(" | "));
+    QStringList dialogTexts;
+    QTimer::singleShot(150, [&dialogTexts] {
+        auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        if (!dialog) return;
+        for (auto *label : dialog->findChildren<QLabel *>()) if (label->isVisibleTo(dialog)) dialogTexts << label->text();
+        dialog->reject();
+    });
+    hub.findChild<QPushButton *>("hubDeviceDetails")->click();
+    check(dialogTexts.contains("Chip") && dialogTexts.contains("Apple M1"), "the details name the chip: " + dialogTexts.join(" | "));
+    check(dialogTexts.filter("Not reported").isEmpty(), "unreported readings are left out: " + dialogTexts.join(" | "));
+    check(!dialogTexts.contains("Runtime") && dialogTexts.filter("SYSTEM").isEmpty(), "no SYSTEM runtime row: " + dialogTexts.join(" | "));
+}
 }  // namespace
 
 int runBehaviourChecks() {
@@ -1150,6 +1184,7 @@ int runBehaviourChecks() {
     downloadEtaChecks();
     variantDownloadChecks();
     cardFillerChecks();
+    deviceWordingChecks();
     fprintf(stderr, "[behaviour] %s (%d failures)\n", failures ? "FAIL" : "PASS", failures);
     return failures;
 }
