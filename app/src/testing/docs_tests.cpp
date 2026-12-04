@@ -353,6 +353,21 @@ int runDocsChecks(const QString &captures) {
         pump();
         check(!docs.focusMode(), "Escape restores navigation from focus mode");
         check(!button(&docs, "docsTextSize"), "reader has no Aa text-size control");
+        {
+            // On a wide window the list spans the page like Library instead of sitting in a centred column.
+            docs.resize(1800, 900);
+            docs.showLibrary();
+            pump(220);
+            auto *reading = docs.findChild<QScrollArea *>("docsScroll");
+            QWidget *widest = nullptr;
+            for (auto *surface : docs.findChildren<QFrame *>("docsListSurface"))
+                if (surface->isVisible() && (!widest || surface->width() > widest->width()))
+                    widest = surface;
+            check(widest && widest->width() >= reading->viewport()->width() - 2 * 32 - 2,
+                  "All articles spans the page width on wide windows");
+            docs.resize(1240, 900);
+            pump(180);
+        }
         docs.showLibrary();
         pump();
         auto *subject = docs.findChild<QComboBox *>("docsTopicFilter");
@@ -464,6 +479,11 @@ int runDocsChecks(const QString &captures) {
                 docs.showLibrary();
                 pump(220);
                 docs.grab().save(captures + "/docs-library-" + suffix + ".png");
+                docs.resize(1800, 900);
+                pump(220);
+                docs.grab().save(captures + "/docs-library-wide-" + suffix + ".png");
+                docs.resize(1240, 900);
+                pump(180);
                 docs.resize(640, 760);
                 pump(180);
                 docs.grab().save(captures + "/docs-library-compact-" + suffix + ".png");
