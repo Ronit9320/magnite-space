@@ -213,6 +213,10 @@ private:
     bool canStopActiveRun() const;
     // Run A of the comparison follows the run on screen, with the baseline it was last compared with.
     void followDisplayedRunInComparison();
+    // Clears a dialog dataset that is no longer imported (once the list is known) and says why.
+    void clearStaleDraftDataset();
+    bool m_datasetsKnown = false;
+    bool m_staleDatasetCheckPending = false;   // the dialog opened before the dataset list arrived
     QPushButton *m_loadPreset = nullptr;
     QPlainTextEdit *m_log;
     QWidget *m_logBody = nullptr;

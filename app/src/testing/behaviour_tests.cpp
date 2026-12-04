@@ -490,6 +490,40 @@ void runNameChecks() {
     check(!note->isVisibleTo(dialog), "the warning clears for a new name");
     dialog->reject();
 }
+
+// Item 12: a dataset that is no longer imported is cleared with a note when the dialog opens.
+void staleDatasetChecks() {
+    for (const bool imported : {false, true}) {
+        RouteFixture fixture;
+        if (!fixture.listen(QHostAddress::LocalHost)) { check(false, "fixture listens"); return; }
+        fixture.routes["/models"] = "[]";
+        fixture.routes["/datasets"] = imported ? json(QJsonArray{QJsonObject{{"id", "d1"}, {"name", "training"}, {"rows", 60}}}) : QByteArray("[]");
+        fixture.routes["/training/jobs"] = "[]";
+        BackendClient client;
+        client.setBaseUrl(QString("http://127.0.0.1:%1").arg(fixture.serverPort()));
+        TrainingPanel training;
+        training.resize(1300, 900);
+        training.setBackendClient(&client);
+        training.show();
+        check(waitFor([&fixture] { return fixture.requests.contains("GET /datasets"); }), "datasets are requested");
+        pump(150);
+        training.applySettingsJson(R"({"dataset":"training"})");
+        for (auto *button : training.findChildren<QPushButton *>()) if (button->text() == "+ New run") { button->click(); break; }
+        pump(150);
+        auto *dialog = training.findChild<QDialog *>("trainingRunDialog");
+        auto *dataset = dialog ? dialog->findChild<QComboBox *>("trainingDraft_dataset") : nullptr;
+        auto *status = dialog ? dialog->findChild<QLabel *>("trainingDialogStatus") : nullptr;
+        check(dataset && status, "the dialog's dataset field is findable");
+        if (!dataset || !status) return;
+        if (imported) {
+            check(dataset->currentText() == "training" && !status->text().contains("no longer"), "an imported dataset is kept: " + dataset->currentText() + " / " + status->text());
+        } else {
+            check(dataset->currentText().isEmpty(), "a dataset that is gone is cleared when the dialog opens: " + dataset->currentText());
+            check(status->text().contains("“training”") && status->property("state") == "warn", "and the dialog says why: " + status->text());
+        }
+        dialog->reject();
+    }
+}
 }  // namespace
 
 int runBehaviourChecks() {
@@ -506,6 +540,7 @@ int runBehaviourChecks() {
     trainingStopChecks();
     baselineChooserChecks();
     runNameChecks();
+    staleDatasetChecks();
     fprintf(stderr, "[behaviour] %s (%d failures)\n", failures ? "FAIL" : "PASS", failures);
     return failures;
 }

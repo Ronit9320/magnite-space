@@ -921,7 +921,7 @@ void TrainingPanel::refreshDatasets(const QString &selectId) {
         const auto prev=m_datasetCombo->currentText();
         auto *draft=m_configuring?qobject_cast<QComboBox *>(m_dialogEditors.value("dataset")):nullptr;
         const auto draftText=draft?draft->currentText():QString();
-        m_datasets = doc.array();
+        m_datasets = doc.array(); m_datasetsKnown=true;
         m_datasetCombo->blockSignals(true);
         m_datasetCombo->clear();
         for (const auto &v : doc.array()) {
@@ -935,7 +935,7 @@ void TrainingPanel::refreshDatasets(const QString &selectId) {
         } else {
             applyPreservedText(m_datasetCombo, prev);
         }
-        if (draft) draft->setCurrentText(selectId.isEmpty()?draftText:m_datasetCombo->currentText());
+        if (draft) { draft->setCurrentText(selectId.isEmpty()?draftText:m_datasetCombo->currentText()); if (m_staleDatasetCheckPending) clearStaleDraftDataset(); }
         updateInputSummary();
     });
 }
@@ -1937,7 +1937,19 @@ void TrainingPanel::openRunDialog() {
     m_dialogLayout->addWidget(container);
     m_runDialog->setMaximumSize(qMax(360,available.width()-40),qMax(360,available.height()-60));
     m_runDialog->resize(qMin(700,available.width()-40),qMin(720,available.height()-60));
+    clearStaleDraftDataset();
     wireScrolling(container); fitRunDialog(); m_runDialog->show(); m_runDialog->raise(); m_runDialog->activateWindow(); name->setFocus(); queueDialogEstimate();
+}
+
+void TrainingPanel::clearStaleDraftDataset() {
+    auto *dataset=m_configuring?qobject_cast<QComboBox *>(m_dialogEditors.value("dataset")):nullptr;
+    m_staleDatasetCheckPending=dataset && !m_datasetsKnown;
+    if (!dataset || !m_datasetsKnown || !m_dialogStatus) return;
+    const auto stale=dataset->currentText().trimmed();
+    if (stale.isEmpty() || m_datasetCombo->findText(stale)>=0) return;
+    dataset->setCurrentIndex(-1); dataset->setCurrentText(QString());
+    m_dialogStatus->setText(QString("“%1” is no longer an imported dataset, so it was cleared. Choose one, or use Import dataset to add it again.").arg(stale));
+    applyStatusTone(m_dialogStatus,"warn");
 }
 
 void TrainingPanel::fitRunDialog() {
