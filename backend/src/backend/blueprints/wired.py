@@ -85,7 +85,7 @@ def apply_wired(node, inputs: dict, contract: Callable) -> tuple[object, dict]:
         for key, value in values.items():
             try:
                 declared = type(node).model_fields[key]
-                values[key] = TypeAdapter(Annotated[declared.annotation, *declared.metadata]).validate_python(value)
+                values[key] = TypeAdapter(Annotated[(declared.annotation, *declared.metadata)]).validate_python(value)
             except ValidationError as exc:
                 raise Problems([Issue(code="invalid_value", node_id=node.id, path=f"inputs.{key}",
                                       message=exc.errors()[0]["msg"])]) from exc

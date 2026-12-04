@@ -73,7 +73,7 @@ class CpuAndMacMemoryTests(unittest.TestCase):
         from backend.training import estimates
         memory = type("M", (), {"available": 2 * 1024**3})()
         with patch.object(estimates.sys, "platform", "darwin"), \
-             patch("backend.training.estimates.subprocess.check_output", return_value=b"8589934592") as check, \
+             patch("backend.training.estimates.subprocess.check_output", return_value=b"8589934592"), \
              patch("psutil.virtual_memory", return_value=memory):
             # nvidia-smi is absent for memory_budget too (check_output is only the sysctl call).
             with patch("backend.training.estimates.subprocess.run", side_effect=FileNotFoundError):

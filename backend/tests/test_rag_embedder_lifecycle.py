@@ -4,7 +4,6 @@ Break report 2026-11-20, F1 (idle timer fired inside one long embed call) and F2
 reindex swapped the single resident model back and forth).
 """
 import gc
-import os
 import shutil
 import tempfile
 import time

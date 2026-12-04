@@ -1,6 +1,7 @@
 #include "testing/attachment_tests.h"
 
 #include "attachments.h"
+#include "testing/dragevent.h"
 #include "backend_client.h"
 #include "panels/chatbubble.h"
 #include "panels/chatpanel.h"
@@ -70,7 +71,7 @@ struct AttachService : QTcpServer {
                 {"message", name + " is about 41,000 tokens; the loaded model holds 2,048 (with 256 kept for the reply)."}}}});
         }
         QFile file(path);
-        file.open(QIODevice::ReadOnly);
+        (void)file.open(QIODevice::ReadOnly);   // a missing file reads as empty and fails the check
         const QString text = QString::fromUtf8(file.readAll());
         const int tokens = name.startsWith("big") ? 1200 : int(text.size()) / 4 + 10;
         return json({{"name", name}, {"path", info.absoluteFilePath()}, {"kind", name.endsWith(".md") ? "md" : "text"},
@@ -127,7 +128,7 @@ struct AttachService : QTcpServer {
 QString writeFile(const QTemporaryDir &dir, const QString &name, const QByteArray &data) {
     const QString path = dir.filePath(name);
     QFile file(path);
-    file.open(QIODevice::WriteOnly);
+    (void)file.open(QIODevice::WriteOnly);   // the checks that read it back fail if this did not open
     file.write(data);
     return path;
 }
@@ -150,8 +151,8 @@ void drop(QWidget *target, const QStringList &paths) {
     for (const auto &path : paths) urls << QUrl::fromLocalFile(path);
     mime->setUrls(urls);
     const QPointF at(target->width() / 2.0, target->height() / 2.0);
-    QDragEnterEvent enter(at.toPoint(), Qt::CopyAction, mime, Qt::LeftButton, Qt::NoModifier);
-    QApplication::sendEvent(target, &enter);
+    const auto enter = dragEnterEvent(at, Qt::CopyAction, mime);
+    QApplication::sendEvent(target, enter.get());
     QDropEvent dropEvent(at, Qt::CopyAction, mime, Qt::LeftButton, Qt::NoModifier);
     QApplication::sendEvent(target, &dropEvent);
     delete mime;

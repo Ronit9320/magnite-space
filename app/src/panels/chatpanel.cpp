@@ -858,7 +858,7 @@ bool ChatPanel::commitReply() {
 void ChatPanel::onRetry(ChatTree::NodeId reply) {
     if (m_streaming || m_preparing || m_modelOperation != ModelOperation::Idle || anyEditing()) return;
     if (reply == ChatTree::kRoot || reply != m_tree.lastOnPath() || m_tree.role(reply) != "assistant") return;
-    beginSend(PendingSend{PendingSend::Retry, reply, m_tree.content(m_tree.parentOf(reply))});
+    beginSend(PendingSend{PendingSend::Retry, reply, m_tree.content(m_tree.parentOf(reply)), {}});   // the tree already holds its attachments
 }
 
 void ChatPanel::measureThenSend(const PendingSend &send) {

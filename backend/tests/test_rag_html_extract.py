@@ -151,5 +151,33 @@ class MatchesTheOldExtractorOnWellFormedHtml(unittest.TestCase):
                 self.assertEqual(words(html), oracle.text().split())
 
 
+
+class LinearTimeHtml(unittest.TestCase):
+    def timed(self, text):
+        started = time.time()
+        extract_content(text, "html")
+        return time.time() - started
+
+    def test_stray_lt_is_linear(self):
+        self.assertLess(self.timed("a < b " * 40000), 1.0)
+
+    def test_unclosed_scripts_are_linear(self):
+        self.assertLess(self.timed("<script>x" * 10000), 1.0)
+
+    def test_ordinary_page_text_is_unchanged(self):
+        page = ("<p>Hello&nbsp;<b>world</b></p><script>var a=1;</script><style>p{}</style>"
+                "<!-- note --><p>x &amp; y &#x1F600;</p>")
+        self.assertEqual(extract_content(page, "html").split(), ["Hello", "world", "x", "&", "y", "\U0001F600"])
+
+    def test_tags_separate_words(self):
+        self.assertEqual(extract_content("a<b>c</b>d", "html").split(), ["a", "c", "d"])
+
+    def test_unclosed_script_keeps_the_text_after_it(self):
+        words = extract_content("<p>before</p><script>var a=1; after text", "html").split()
+        self.assertIn("before", words)
+        self.assertIn("after", words)
+        self.assertIn("text", words)
+
+
 if __name__ == "__main__":
     unittest.main()

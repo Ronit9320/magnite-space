@@ -1,8 +1,8 @@
 # Magnite LLM architecture
 
-This document describes the implementation in this checkout, originally reviewed on 2026-10-02 and refreshed for integrated packaging, authentication, and lifecycle changes on 2026-11-02. It is a code-oriented guide to responsibilities, process boundaries, data flows, persistence, and extension points. Planned features and historical design phases are not treated as implemented functionality.
+This document describes the implementation in this checkout, originally reviewed on 2026-10-02 and refreshed for integrated packaging, authentication, and lifecycle changes on 2026-11-02, and for Blueprints, Tool mode, attachments, downloads and the Docs workspace on 2026-12-04. For a module-by-module tour with every HTTP route and its security behaviour see [BACKEND_WALKTHROUGH.md](BACKEND_WALKTHROUGH.md); for the generated route → desktop caller index see [CODEMAP.md](CODEMAP.md). It is a code-oriented guide to responsibilities, process boundaries, data flows, persistence, and extension points. Planned features and historical design phases are not treated as implemented functionality.
 
-Magnite is a native C++20/Qt 6 desktop application backed by a Python FastAPI service. The desktop owns presentation and interaction; Python owns model management, inference, adapter training, and document retrieval. The supported product scope is local inference, LoRA/QLoRA training, adapters, and RAG. Hosted inference and cloud training are outside that scope.
+Magnite is a native C++20/Qt 6 desktop application backed by a Python FastAPI service. The desktop owns presentation and interaction; Python owns model management, inference, adapter training, document retrieval, and Blueprint/Tool-mode execution. The supported product scope is local inference, LoRA/QLoRA training, adapters, RAG, and (on `dev`, behind `BLUEPRINTS_AND_TOOLS`) local workflow automation. Hosted inference and cloud training are outside that scope.
 
 ## Contents
 
@@ -16,6 +16,7 @@ Magnite is a native C++20/Qt 6 desktop application backed by a Python FastAPI se
 - [Datasets and training](#datasets-and-training)
 - [Adapter lifecycle](#adapter-lifecycle)
 - [Retrieval and document processing](#retrieval-and-document-processing)
+- [Blueprints and Tool mode](#blueprints-and-tool-mode)
 - [Persistence and configuration](#persistence-and-configuration)
 - [Concurrency and failure behavior](#concurrency-and-failure-behavior)
 - [Trust and network boundaries](#trust-and-network-boundaries)
@@ -56,10 +57,11 @@ The implementation assumes a single desktop-oriented backend process. Module-lev
 | --- | --- |
 | [`app/CMakeLists.txt`](../../app/CMakeLists.txt) | C++20 executable, explicit source list, Qt dependencies, automatic Qt resource/meta-object processing |
 | [`app/src/main.cpp`](../../app/src/main.cpp) | QApplication identity, theme setup, command-line verification modes, window creation |
-| [`app/src/mainwindow.cpp`](../../app/src/mainwindow.cpp) | Navigation, service wiring, panel settings, backend status, desktop selftests and screenshots |
+| [`app/src/mainwindow.cpp`](../../app/src/mainwindow.cpp) | Navigation, service wiring, panel settings, backend status and screenshots; the `--selftest` flows are in [`mainwindow_selftest.cpp`](../../app/src/mainwindow_selftest.cpp) |
 | [`app/src/backend_manager.cpp`](../../app/src/backend_manager.cpp) | Python process launch, port discovery, readiness, termination |
 | [`app/src/backend_client.cpp`](../../app/src/backend_client.cpp) | Asynchronous JSON requests, SSE parsing, request aborts, atomic downloads |
-| [`app/src/panels/`](../../app/src/panels/) | Models, Training, Knowledge/RAG, Adapters, Chat, Settings and their card/bubble widgets |
+| [`app/src/panels/`](../../app/src/panels/) | Workspaces (Library, Model Hub, Training, Chat with its Knowledge drawer, Docs, Blueprints, Downloads, Settings) and their parts; see [`panels/AGENTS.md`](../../app/src/panels/AGENTS.md) |
+| [`app/src/download_manager.cpp`](../../app/src/download_manager.cpp) | Model download queue shared by Model Hub and Downloads |
 | [`app/src/widgets/`](../../app/src/widgets/) | Shared presentation primitives, layouts, motion, branding, confirmations |
 | [`app/src/theme.h`](../../app/src/theme.h), [`app/src/theme.cpp`](../../app/src/theme.cpp) | Theme tokens, resource loading, icon tinting, theme audit |
 | [`app/resources.qrc`](../../app/resources.qrc), [`app/resources/`](../../app/resources/) | Embedded stylesheet, fonts, icons and other assets |
@@ -70,13 +72,16 @@ The implementation assumes a single desktop-oriented backend process. Module-lev
 | [`backend/src/backend/training/`](../../backend/src/backend/training/) | Dataset normalization, training queue, Trainer integration and job schemas |
 | [`backend/src/backend/adapters/`](../../backend/src/backend/adapters/) | Adapter records and SQLite persistence; archive operations live in the adapter router |
 | [`backend/src/backend/rag/`](../../backend/src/backend/rag/) | Text extraction, sentence-aware chunking, the `Embedder` and memory guard, batched ingest/reindex, the cached vector index and prompt context |
+| [`backend/src/backend/blueprints/`](../../backend/src/backend/blueprints/) | Blueprint graphs, revisions, single-worker runner, triggers, evaluations |
+| [`backend/src/backend/tooling/`](../../backend/src/backend/tooling/) | Tool mode: Pi agent bridge (Node), one-use approvals, local actions |
+| [`backend/src/backend/attachments.py`](../../backend/src/backend/attachments.py) | Text extraction and fit checks for files attached to a message |
 | [`backend/src/backend/request_work.py`](../../backend/src/backend/request_work.py) | Disconnect-aware ownership of long-running worker-thread operations |
 | [`backend/tests/`](../../backend/tests/) | Offline regressions and live workflow verification |
-| [`app/src/testing/`](../../app/src/testing/) | UI interaction and layout checks |
+| [`app/src/testing/`](../../app/src/testing/) | UI interaction and layout checks, compiled into the app and run by CLI flags |
+| [`tools/codemap.py`](../../tools/codemap.py) | Generates [CODEMAP.md](CODEMAP.md) and checks desktop paths against backend routes |
 | [`docs/`](../), [`CONTRIBUTING.md`](../../CONTRIBUTING.md) | Public usage/release documentation and current theme rules |
-| `shared/` | Placeholder; no generated cross-language API schema is implemented here |
 
-The HTTP contract is expressed in Python routes/Pydantic models and manually consumed by C++ JSON code. There is no generated typed C++ client. Changes to payload names therefore require coordinated edits on both sides.
+The HTTP contract is expressed in Python routes/Pydantic models and manually consumed by C++ JSON code. There is no generated typed C++ client. Changes to payload names therefore require coordinated edits on both sides. Paths are checked: `backend/tests/test_codemap.py` fails when a path the desktop builds matches no backend route.
 
 ## Startup and shutdown
 
@@ -122,16 +127,21 @@ An unexpected backend exit causes the desktop to abort outstanding requests, cle
 
 ## Desktop architecture
 
-`MainWindow` is the composition root for six panels in a `QStackedWidget`. Navigation uses the tool rail and Ctrl+1–6 shortcuts. Panels derive from `BasePanel`, which supplies the common header, content layout, status styling, and optional JSON settings serialization.
+`MainWindow` is the composition root. Workspaces live in a `QStackedWidget` whose indices are stable (`PanelChat`, `PanelHub`, `PanelBlueprints`, …; retired workspaces keep placeholder pages); the sidebar and Ctrl+number shortcuts switch between them. Settings and Downloads open as large windows above the workspace. Panels derive from `BasePanel`, which supplies the common header, content layout, status styling, and optional JSON settings serialization.
 
-| Panel | Main responsibilities | Main API families |
+| Workspace | Main responsibilities | Main API families |
 | --- | --- | --- |
-| `ModelsPanel` | Registry cards, Hub search, pulls, deletion, workspace overview, sending a selected model to Chat | `/models`, overview reads from other services |
-| `TrainingPanel` | Base-model and dataset selection, dataset import, training configuration, progress/loss display, cancellation | `/models`, `/datasets`, `/training` |
-| `RagPanel` | Knowledge drawer inside the Conversation workspace: document ingestion/deletion, embedding-model picker (reindex when documents exist), the embedder and effective chunking from `GET /rag/status`, ingest/reindex progress with cancel, RAM and indexing-time hints, retrieval configuration, query experiments | `/rag` |
-| `AdaptersPanel` | Adapter listing, activation/clearing, deletion, ZIP import/export | `/adapters`, `/inference/adapter`, `/inference/status` |
-| `ChatPanel` | Model loading, sampling settings, in-memory conversation, streaming response rendering, stop/new chat, optional retrieval | `/models`, `/inference` |
-| `SettingsPanel` | Engine preference, data-directory preference, ambient motion and reduced motion | QSettings; MainWindow forwards runtime engine changes |
+| `LibraryPanel` (hosts `ModelsPanel`, `AdaptersPanel`) | Installed models and adapters, storage, import/export, activation, sending a model to Chat | `/models`, `/adapters`, `/inference/adapter`, `/system/storage` |
+| `ModelHubPanel` | Hugging Face discovery, model detail, sizes, starting downloads | `/models/discover`, `/models/hub-detail`, `/models/sizes`, `/models/pull` |
+| `DownloadsPanel` (window) | Download queue, progress, cancel, partial downloads (`DownloadManager`) | `/models/pull`, `/models/partials` |
+| `TrainingPanel`, `TrainingRunPanel` | Base model and dataset, configuration and estimates, one job's live progress and telemetry | `/models`, `/datasets`, `/training` |
+| `ChatPanel` | Model loading, conversation tree and history, streaming, context meter and compaction, attachments; Tool and Blueprint conversation modes when enabled | `/inference`, `/attachments`, `/inference/tool-runs`, `/blueprints/{id}/runs` |
+| `RagPanel` | Knowledge drawer inside Chat: document ingestion/deletion, embedding-model picker and reindex, retrieval configuration, query experiments | `/rag` |
+| `DocsPanel` | Offline article library bundled as Qt resources | none |
+| `BlueprintPanel` | Blueprint editor, runs and approvals, triggers, evaluations (only when `BLUEPRINTS_AND_TOOLS`) | `/blueprints`, `/training/jobs`, `/adapters` |
+| `SettingsPanel` (window) | Engine and data-directory preferences, runtime packages, storage, logs, motion | `/system`, QSettings |
+
+`docs/development/CODEMAP.md` lists every route each file calls.
 
 Panels use asynchronous callbacks rather than blocking on HTTP. Model pulls and training jobs are polled with Qt timers; inference tokens arrive over SSE. MainWindow also wires domain changes through Qt signals: model changes refresh Chat/Training choices, training completion refreshes Adapters, and adapter activation refreshes Chat's engine status.
 
@@ -151,11 +161,13 @@ FastAPI synchronous handlers run through its thread-pool mechanism. Async infere
 
 ### Endpoint inventory
 
-Paths below are relative to the dynamically discovered loopback base URL. `{id}` placeholders stand for the corresponding model, job, dataset, adapter, or document identifier.
+This table groups the routes by family; [CODEMAP.md](CODEMAP.md) is the complete generated list. Paths below are relative to the dynamically discovered loopback base URL. `{id}` placeholders stand for the corresponding model, job, dataset, adapter, or document identifier.
 
 | Area | Endpoints | Behavior |
 | --- | --- | --- |
 | Health | `GET /health` | Service status/version |
+| System | `GET /system/info`, `/system/storage`, `/system/stats`, `/system/logs`, `/system/packages` and package install | Read-only settings information; optional runtime packages |
+| Updates | `POST /updates/quiesce`, `POST /updates/resume` | Drain HTTP work before an update (middleware, not a router) |
 | Models | `GET /models`, `GET /models/search`, `GET /models/{id}`, `DELETE /models/{id}` | List/filter, Hub search, details, managed deletion |
 | Pulls | `POST /models/pull`, `GET /models/pull/{id}` | Start with HTTP 202 and poll an in-memory job |
 | Inference lifecycle | `GET /inference/status`, `POST /inference/load`, `POST /inference/unload` | Inspect or replace the active engine/model |
@@ -170,6 +182,9 @@ Paths below are relative to the dynamically discovered loopback base URL. `{id}`
 | RAG configuration | `GET /rag/status`, `GET /rag/config`, `POST /rag/config`, `GET /rag/embedders` | Capability/counts, effective embedder, chunking and search mode, persisted configuration (including `search_mode`), supported embedding models |
 | RAG documents | `GET /rag/documents`, `POST /rag/documents`, `DELETE /rag/documents/{id}`, `POST /rag/clear` | Manage the indexed collection |
 | RAG reindex and progress | `POST /rag/reindex`, `GET /rag/activity` | Switch the whole library to another embedding model; poll the running ingest/reindex |
+| Attachments | `POST /attachments/extract` | Text of a file attached to a message and whether it fits the model |
+| Blueprints | `/blueprints/...` (CRUD, revisions, runs, events, approvals, triggers, evaluations, connections, checkpoints) | Only with `BLUEPRINTS_AND_TOOLS`; see [BACKEND_WALKTHROUGH.md](BACKEND_WALKTHROUGH.md) |
+| Tool mode | `POST /inference/tool-runs`, `GET /inference/tool-runs/capabilities` | Pi agent chat with approvals; only with `BLUEPRINTS_AND_TOOLS` |
 | Retrieval | `POST /rag/query` | Return ranked chunks with their cosine similarity, which search found them (`match`) and the fused rank value (`fused_score`) |
 
 Dataset and document ingestion accept local filesystem paths or inline content. Adapter import accepts a local archive path. These are local-service operations, not multipart upload endpoints. FastAPI also provides its standard generated OpenAPI/docs endpoints.
@@ -178,7 +193,7 @@ See [LOCAL_API.md](../LOCAL_API.md) for request examples. Source routes remain a
 
 ### Desktop transport
 
-`BackendClient` wraps one `QNetworkAccessManager` and exposes `get`, `post`, `remove`, `streamPost`, `download`, `abortStream`, and `abortAll`. Ordinary JSON and streaming requests use a 600-second transfer timeout; exports use a 60-second transfer timeout. Empty 204 responses yield an empty JSON document. Transport failures and non-JSON bodies are translated into error/detail objects for panel callbacks.
+`BackendClient` wraps one `QNetworkAccessManager` and exposes `get`, `post`, `put`, `remove`, `streamGet` (Blueprint run events), `streamPost`, `download`, `abortStream`, and `abortAll`. Ordinary JSON and streaming requests use a 600-second transfer timeout; exports use a 60-second transfer timeout. Empty 204 responses yield an empty JSON document. Transport failures and non-JSON bodies are translated into error/detail objects for panel callbacks.
 
 Downloads stream into `QSaveFile` and commit only after success, preserving an existing destination file on failure. The client tracks one current streaming reply, matching the single Chat workspace.
 
@@ -413,6 +428,14 @@ Panel rules: read `status` (not constants) on open and after every config change
 `POST /rag/reindex` re-embeds the stored chunk text with another model (and optional `truncate_dim`), so original files are not needed. New vectors are staged in a temporary memory-mapped file, then one SQLite transaction rewrites every vector, every document's model and the saved configuration. Search keeps using the old vectors until that commit; a failure, cancellation or memory-guard stop leaves everything untouched, and adding, deleting and clearing are refused while it runs. Changing the model or `truncate_dim` through `POST /rag/config` is still blocked while documents exist.
 
 Configuration is merged and validated on update. Ingestion checks for model changes and embedding-dimension mismatches before commit. Deleting indexed documents removes chunks and metadata but preserves original files.
+
+## Blueprints and Tool mode
+
+Both exist only when `backend/src/backend/_features.py` sets `BLUEPRINTS_AND_TOOLS = True` (on `dev`; release branches switch it off, which removes the routers, the desktop workspace and conversation modes, and the bundled Node.js/Pi). The code still builds and its tests still run.
+
+A Blueprint is a typed node graph saved as revisions in `blueprints.db` (`blueprints/store.py`). `graph.py` validates wiring and orders nodes; `runner.py` queues runs for one worker thread, which runs each step through `execute.py` (model steps through `runtime.py`, with constrained JSON in `constrain.py`). Steps that ask for an action on the machine (for example Run command) wait for a one-use approval from `tooling/approvals.py`; the desktop follows a run over `GET /blueprints/runs/{id}/events` (SSE) and decides approvals over HTTP. `triggers.py` starts runs on schedules or watched folders; `evaluate.py` scores a revision against labeled cases.
+
+Tool mode is a chat mode that runs Pi's agent core in a Node child process (`tooling/pi_bridge.py`, sources in `tooling/pi/`) with Magnite's local model as its provider; its local actions go through the same approval broker. Module map: [`blueprints/AGENTS.md`](../../backend/src/backend/blueprints/AGENTS.md); node design: [`blueprints/NODE_ARCHITECTURE.md`](blueprints/NODE_ARCHITECTURE.md).
 
 ## Persistence and configuration
 

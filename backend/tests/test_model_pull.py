@@ -24,10 +24,11 @@ import httpx
 
 from backend.models import pull_worker
 from backend.models.registry import ModelRegistry
-from backend.models.schemas import PullJob, model_id
+from backend.models.schemas import model_id
 from backend.models.store import ModelStore
 from backend.routes import models
 from backend.server import app
+import types
 
 FAKE_WORKER = textwrap.dedent(r'''
     import json, os, sys, time
@@ -745,6 +746,51 @@ class PullRouteTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_unknown_job_status_is_404(self):
         self.assertEqual((await self.client.get("/models/pull/missing")).status_code, 404)
+
+
+
+class PullJobTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.registry = ModelRegistry(ModelStore(str(self.root / 'models.db')), str(self.root / 'hub'))
+
+    def test_hf_pull_success_registers_model_and_completes_job(self):
+        path = self.root / 'snapshot'
+        path.mkdir()
+        (path / 'config.json').write_text('{"architectures":["TestModel"]}')
+        job_id = self.registry._create_job('org/test', 'huggingface')
+        info = types.SimpleNamespace(cardData={'license': 'mit'}, downloads=2, likes=1, tags=['test'])
+        with patch.object(self.registry, '_hf_snapshot_path', return_value=str(path)), \
+             patch.object(self.registry._api, 'model_info', return_value=info):
+            self.registry._run_hf_pull('org/test', job_id)
+        self.assertEqual(self.registry.job_status(job_id).status, 'done')
+        self.assertEqual(self.registry.job_status(job_id).progress, 100)
+        self.assertEqual(self.registry.get_model('huggingface:org--test').license, 'mit')
+
+    def test_failed_pull_is_reported_without_registering_model(self):
+        job_id = self.registry._create_job('org/test', 'huggingface')
+        with patch.object(self.registry, '_hf_snapshot_path', side_effect=OSError('disk full')):
+            self.registry._run_hf_pull('org/test', job_id)
+        self.assertEqual(self.registry.job_status(job_id).status, 'error')
+        self.assertIn('disk full', self.registry.job_status(job_id).error)
+        self.assertIsNone(self.registry.get_model('huggingface:org--test'))
+        self.assertIsNone(self.registry.job_status('missing'))
+
+    def test_hf_metadata_failure_leaves_download_discoverable(self):
+        # A completed download must become visible on refresh even if Hub
+        # metadata fails after the bytes have arrived.
+        path = self.root / 'hub/models--org--test/snapshots/abc'
+        path.mkdir(parents=True)
+        (path / 'config.json').write_text('{}')
+        (path / 'model.safetensors').write_text('weights')
+        job_id = self.registry._create_job('org/test', 'huggingface')
+        with patch.object(self.registry, '_hf_snapshot_path', return_value=str(path)), \
+             patch.object(self.registry._api, 'model_info', side_effect=OSError('offline')):
+            self.registry._run_hf_pull('org/test', job_id)
+        self.assertEqual(self.registry.job_status(job_id).status, 'error')
+        self.assertEqual([r.ref for r in self.registry.list_synced(source='huggingface')], ['org/test'])
 
 
 if __name__ == "__main__":

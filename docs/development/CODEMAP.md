@@ -27,7 +27,7 @@ Source: `backend/src/backend/routes/adapters.py`
 
 | Method | Path | Handler | Desktop callers |
 | --- | --- | --- | --- |
-| GET | `/adapters` | `list_adapters` | `mainwindow.cpp`, `panels/adapterspanel.cpp`, `panels/blueprintbackend.cpp`, `panels/modelhubpanel.cpp`, `panels/modelspanel.cpp`, `testing/uicheck.cpp` |
+| GET | `/adapters` | `list_adapters` | `mainwindow_selftest.cpp`, `panels/adapterspanel.cpp`, `panels/blueprintbackend.cpp`, `panels/modelhubpanel.cpp`, `panels/modelspanel.cpp`, `testing/uicheck.cpp` |
 | POST | `/adapters/export/{adapter_id}` | `export_adapter` | `panels/adapterspanel.cpp` |
 | GET | `/adapters/export/{filename}` | `export_download` | — |
 | POST | `/adapters/import` | `import_adapter` | `panels/adapterspanel.cpp` |
@@ -94,15 +94,15 @@ Source: `backend/src/backend/routes/inference.py`
 
 | Method | Path | Handler | Desktop callers |
 | --- | --- | --- | --- |
-| POST | `/inference/adapter` | `set_adapter` | `mainwindow.cpp`, `panels/adapterspanel.cpp` |
-| POST | `/inference/chat` | `chat` | `mainwindow.cpp`, `panels/chatpanel.cpp`, `testing/attachment_tests.cpp`, `testing/uicheck.cpp` |
+| POST | `/inference/adapter` | `set_adapter` | `mainwindow_selftest.cpp`, `panels/adapterspanel.cpp` |
+| POST | `/inference/chat` | `chat` | `mainwindow_selftest.cpp`, `panels/chatpanel.cpp`, `testing/attachment_tests.cpp`, `testing/uicheck.cpp` |
 | POST | `/inference/compact` | `compact` | `panels/chatpanel.cpp`, `testing/uicheck.cpp` |
 | POST | `/inference/completion` | `completion` | — |
 | POST | `/inference/context-usage` | `context_usage` | `panels/chatpanel.cpp`, `testing/attachment_tests.cpp`, `testing/uicheck.cpp` |
-| POST | `/inference/load` | `load_model` | `mainwindow.cpp`, `panels/chatpanel.cpp`, `testing/blueprint_tests.cpp`, `testing/uicheck.cpp` |
+| POST | `/inference/load` | `load_model` | `mainwindow_selftest.cpp`, `panels/chatpanel.cpp`, `testing/blueprint_tests.cpp`, `testing/uicheck.cpp` |
 | POST | `/inference/settings` | `runtime_settings` | `mainwindow.cpp` |
-| GET | `/inference/status` | `status` | `mainwindow.cpp`, `panels/adapterspanel.cpp`, `panels/chatpanel.cpp`, `panels/modelspanel.cpp`, `testing/attachment_tests.cpp`, `testing/uicheck.cpp` |
-| POST | `/inference/unload` | `unload_model` | `mainwindow.cpp`, `panels/chatpanel.cpp`, `testing/attachment_tests.cpp`, `testing/uicheck.cpp` |
+| GET | `/inference/status` | `status` | `mainwindow_selftest.cpp`, `panels/adapterspanel.cpp`, `panels/chatpanel.cpp`, `panels/modelspanel.cpp`, `testing/attachment_tests.cpp`, `testing/uicheck.cpp` |
+| POST | `/inference/unload` | `unload_model` | `mainwindow_selftest.cpp`, `panels/chatpanel.cpp`, `testing/attachment_tests.cpp`, `testing/uicheck.cpp` |
 
 ### `backend.routes.models`
 
@@ -110,14 +110,14 @@ Source: `backend/src/backend/routes/models.py`
 
 | Method | Path | Handler | Desktop callers |
 | --- | --- | --- | --- |
-| GET | `/models` | `list_models` | `mainwindow.cpp`, `panels/chatpanel.cpp`, `panels/modelhubpanel.cpp`, `panels/modelspanel.cpp`, `panels/trainingpanel.cpp`, `testing/attachment_tests.cpp`, `testing/uicheck.cpp` |
+| GET | `/models` | `list_models` | `mainwindow_selftest.cpp`, `panels/chatpanel.cpp`, `panels/modelhubpanel.cpp`, `panels/modelspanel.cpp`, `panels/trainingpanel.cpp`, `testing/attachment_tests.cpp`, `testing/uicheck.cpp` |
 | GET | `/models/discover` | `discover_hub` | `panels/modelhubpanel.cpp`, `testing/modelhub_tests.cpp` |
 | GET | `/models/hub-detail` | `hub_detail` | `panels/modelhubpanel.cpp`, `testing/modelhub_tests.cpp` |
 | POST | `/models/import` | `import_local_model` | `panels/modelspanel.cpp` |
 | DELETE | `/models/partials` | `delete_partial_download` | `download_manager.cpp`, `panels/settingspanel.cpp`, `testing/modelhub_tests.cpp` |
 | GET | `/models/partials` | `list_partial_downloads` | `download_manager.cpp`, `panels/settingspanel.cpp`, `testing/modelhub_tests.cpp` |
-| POST | `/models/pull` | `pull_model` | `download_manager.cpp`, `mainwindow.cpp`, `panels/modelspanel.cpp`, `testing/modelhub_tests.cpp`, `testing/uicheck.cpp` |
-| GET | `/models/pull/{job_id}` | `pull_status` | `download_manager.cpp`, `mainwindow.cpp`, `panels/modelspanel.cpp`, `testing/modelhub_tests.cpp`, `testing/uicheck.cpp` |
+| POST | `/models/pull` | `pull_model` | `download_manager.cpp`, `mainwindow_selftest.cpp`, `panels/modelspanel.cpp`, `testing/modelhub_tests.cpp`, `testing/uicheck.cpp` |
+| GET | `/models/pull/{job_id}` | `pull_status` | `download_manager.cpp`, `mainwindow_selftest.cpp`, `panels/modelspanel.cpp`, `testing/modelhub_tests.cpp`, `testing/uicheck.cpp` |
 | POST | `/models/pull/{job_id}/cancel` | `cancel_pull` | `download_manager.cpp`, `panels/modelspanel.cpp`, `testing/modelhub_tests.cpp`, `testing/uicheck.cpp` |
 | GET | `/models/search` | `search_hub` | `panels/modelspanel.cpp`, `testing/uicheck.cpp` |
 | GET | `/models/sizes` | `hub_sizes` | `panels/modelhubpanel.cpp`, `panels/modelspanel.cpp`, `testing/modelhub_tests.cpp`, `testing/uicheck.cpp` |
@@ -134,11 +134,11 @@ Source: `backend/src/backend/routes/rag.py`
 | POST | `/rag/clear` | `clear_documents` | `panels/ragpanel.cpp`, `testing/uicheck.cpp` |
 | GET | `/rag/config` | `get_config` | `testing/uicheck.cpp` |
 | POST | `/rag/config` | `set_config` | `panels/ragpanel.cpp`, `testing/blueprint_tests.cpp`, `testing/uicheck.cpp` |
-| GET | `/rag/documents` | `list_documents` | `mainwindow.cpp`, `panels/modelspanel.cpp`, `panels/ragpanel.cpp`, `testing/uicheck.cpp` |
-| POST | `/rag/documents` | `ingest_document` | `mainwindow.cpp`, `panels/modelspanel.cpp`, `panels/ragpanel.cpp`, `testing/blueprint_tests.cpp`, `testing/uicheck.cpp` |
-| DELETE | `/rag/documents/{doc_id}` | `delete_document` | `mainwindow.cpp`, `panels/ragpanel.cpp` |
+| GET | `/rag/documents` | `list_documents` | `mainwindow_selftest.cpp`, `panels/modelspanel.cpp`, `panels/ragpanel.cpp`, `testing/uicheck.cpp` |
+| POST | `/rag/documents` | `ingest_document` | `mainwindow_selftest.cpp`, `panels/modelspanel.cpp`, `panels/ragpanel.cpp`, `testing/blueprint_tests.cpp`, `testing/uicheck.cpp` |
+| DELETE | `/rag/documents/{doc_id}` | `delete_document` | `mainwindow_selftest.cpp`, `panels/ragpanel.cpp` |
 | GET | `/rag/embedders` | `list_embedders` | `panels/ragpanel.cpp`, `testing/uicheck.cpp` |
-| POST | `/rag/query` | `query_documents` | `mainwindow.cpp`, `panels/ragpanel.cpp`, `testing/uicheck.cpp` |
+| POST | `/rag/query` | `query_documents` | `mainwindow_selftest.cpp`, `panels/ragpanel.cpp`, `testing/uicheck.cpp` |
 | POST | `/rag/reindex` | `reindex` | `panels/ragpanel.cpp`, `testing/uicheck.cpp` |
 | GET | `/rag/status` | `rag_status` | `panels/ragpanel.cpp`, `testing/uicheck.cpp` |
 
@@ -175,15 +175,15 @@ Source: `backend/src/backend/routes/training.py`
 | Method | Path | Handler | Desktop callers |
 | --- | --- | --- | --- |
 | GET | `/datasets` | `list_datasets` | `panels/blueprintbackend.cpp`, `panels/trainingpanel.cpp`, `testing/uicheck.cpp` |
-| POST | `/datasets/ingest` | `ingest_dataset` | `mainwindow.cpp`, `panels/trainingpanel.cpp` |
+| POST | `/datasets/ingest` | `ingest_dataset` | `mainwindow_selftest.cpp`, `panels/trainingpanel.cpp` |
 | DELETE | `/datasets/{dataset_id}` | `delete_dataset` | — |
 | GET | `/datasets/{dataset_id}` | `get_dataset` | — |
 | POST | `/training/cancel/{job_id}` | `cancel_training` | `panels/trainingpanel.cpp`, `testing/uicheck.cpp` |
-| GET | `/training/capabilities` | `training_capabilities` | `mainwindow.cpp`, `panels/trainingpanel.cpp` |
+| GET | `/training/capabilities` | `training_capabilities` | `mainwindow_selftest.cpp`, `panels/trainingpanel.cpp` |
 | POST | `/training/estimate` | `training_estimate` | `panels/trainingpanel.cpp`, `testing/uicheck.cpp` |
 | GET | `/training/jobs` | `training_jobs` | `panels/blueprintbackend.cpp`, `panels/modelspanel.cpp`, `panels/trainingpanel.cpp`, `testing/uicheck.cpp` |
-| POST | `/training/start` | `start_training` | `mainwindow.cpp`, `panels/trainingpanel.cpp`, `testing/uicheck.cpp` |
-| GET | `/training/status/{job_id}` | `training_status` | `mainwindow.cpp`, `panels/trainingpanel.cpp`, `panels/trainingrunpanel.cpp`, `testing/uicheck.cpp` |
+| POST | `/training/start` | `start_training` | `mainwindow_selftest.cpp`, `panels/trainingpanel.cpp`, `testing/uicheck.cpp` |
+| GET | `/training/status/{job_id}` | `training_status` | `mainwindow_selftest.cpp`, `panels/trainingpanel.cpp`, `panels/trainingrunpanel.cpp`, `testing/uicheck.cpp` |
 | GET | `/training/telemetry` | `training_telemetry` | `panels/chatpanel.cpp`, `panels/modelhubpanel.cpp`, `panels/trainingpanel.cpp`, `testing/modelhub_tests.cpp`, `testing/uicheck.cpp` |
 
 ## Desktop files and the routes they call
@@ -191,7 +191,8 @@ Source: `backend/src/backend/routes/training.py`
 | C++ file | Routes |
 | --- | --- |
 | `download_manager.cpp` | `DELETE /models/partials`<br>`GET /models/partials`<br>`POST /models/pull`<br>`GET /models/pull/{job_id}`<br>`POST /models/pull/{job_id}/cancel`<br>`DELETE /models/{model_id}`<br>`GET /models/{model_id}` |
-| `mainwindow.cpp` | `GET /adapters`<br>`POST /datasets/ingest`<br>`GET /health`<br>`POST /inference/adapter`<br>`POST /inference/chat`<br>`POST /inference/load`<br>`POST /inference/settings`<br>`GET /inference/status`<br>`POST /inference/unload`<br>`GET /models`<br>`POST /models/pull`<br>`GET /models/pull/{job_id}`<br>`GET /rag/documents`<br>`POST /rag/documents`<br>`DELETE /rag/documents/{doc_id}`<br>`POST /rag/query`<br>`GET /training/capabilities`<br>`POST /training/start`<br>`GET /training/status/{job_id}`<br>`POST /updates/quiesce`<br>`POST /updates/resume` |
+| `mainwindow.cpp` | `GET /health`<br>`POST /inference/settings`<br>`POST /updates/quiesce`<br>`POST /updates/resume` |
+| `mainwindow_selftest.cpp` | `GET /adapters`<br>`POST /datasets/ingest`<br>`POST /inference/adapter`<br>`POST /inference/chat`<br>`POST /inference/load`<br>`GET /inference/status`<br>`POST /inference/unload`<br>`GET /models`<br>`POST /models/pull`<br>`GET /models/pull/{job_id}`<br>`GET /rag/documents`<br>`POST /rag/documents`<br>`DELETE /rag/documents/{doc_id}`<br>`POST /rag/query`<br>`GET /training/capabilities`<br>`POST /training/start`<br>`GET /training/status/{job_id}` |
 | `panels/adapterspanel.cpp` | `GET /adapters`<br>`POST /adapters/export/{adapter_id}`<br>`POST /adapters/import`<br>`DELETE /adapters/{adapter_id}`<br>`POST /inference/adapter`<br>`GET /inference/status` |
 | `panels/blueprintautomation.cpp` | `GET /blueprints/evaluations/{evaluation_id}`<br>`GET /blueprints/{blueprint_id}/evaluation-cases`<br>`PUT /blueprints/{blueprint_id}/evaluation-cases`<br>`GET /blueprints/{blueprint_id}/evaluations`<br>`POST /blueprints/{blueprint_id}/evaluations`<br>`DELETE /blueprints/{blueprint_id}/trigger`<br>`GET /blueprints/{blueprint_id}/trigger`<br>`PUT /blueprints/{blueprint_id}/trigger` |
 | `panels/blueprintbackend.cpp` | `GET /adapters`<br>`POST /attachments/extract`<br>`GET /blueprints`<br>`POST /blueprints/capabilities`<br>`GET /blueprints/checkpoints`<br>`GET /blueprints/checkpoints/{model_id}`<br>`GET /blueprints/runs`<br>`GET /blueprints/runs/{run_id}`<br>`GET /blueprints/runs/{run_id}/approvals`<br>`POST /blueprints/runs/{run_id}/approvals/{approval_id}/decision`<br>`POST /blueprints/runs/{run_id}/cancel`<br>`GET /blueprints/runs/{run_id}/events`<br>`DELETE /blueprints/{blueprint_id}`<br>`GET /blueprints/{blueprint_id}`<br>`PUT /blueprints/{blueprint_id}`<br>`POST /blueprints/{blueprint_id}/node-tests`<br>`PUT /blueprints/{blueprint_id}/nodes/{node_id}/adapter`<br>`POST /blueprints/{blueprint_id}/nodes/{node_id}/training`<br>`POST /blueprints/{blueprint_id}/runs`<br>`GET /datasets`<br>`POST /inference/tool-runs`<br>`GET /inference/tool-runs/capabilities`<br>`GET /training/jobs` |
@@ -219,12 +220,12 @@ and ui-check suites in `app/src/testing/`.
 
 | Module | Tests |
 | --- | --- |
-| `backend` | `test_attachments.py`, `test_break_fixes_2026_11.py`, `test_feature_profile.py`, `test_local_access.py`, `test_parent_watch.py`, `test_runtime_packages.py` |
+| `backend` | `test_attachments.py`, `test_feature_profile.py`, `test_local_access.py`, `test_parent_watch.py`, `test_runtime_packages.py`, `test_startup_and_shutdown.py` |
 | `backend._features` | `test_blueprints.py`, `test_feature_profile.py`, `test_tool_approvals.py`, `test_usage_stats.py` |
 | `backend._version` | `test_updates.py` |
 | `backend.adapters` | — |
-| `backend.adapters.schemas` | `test_blueprints.py`, `test_break_fixes_2026_11.py`, `test_october_fixes.py` |
-| `backend.adapters.store` | `live_training_visualisation.py`, `test_backend_audit.py`, `test_break_fixes_2026_11.py`, `test_october_fixes.py`, `test_regressions.py` |
+| `backend.adapters.schemas` | `test_blueprints.py`, `test_inference_requests.py`, `test_regressions.py` |
+| `backend.adapters.store` | `live_training_visualisation.py`, `test_datasets.py`, `test_inference_requests.py`, `test_regressions.py`, `test_startup_and_shutdown.py`, `test_training_worker.py` |
 | `backend.adapters.validation` | — |
 | `backend.attachments` | `test_attachments.py` |
 | `backend.blueprints` | `test_blueprint_actions.py`, `test_blueprint_data.py`, `test_blueprint_evaluate.py`, `test_blueprint_gguf.py`, `test_blueprint_workflows.py`, `test_rag_retrieval_quality.py` |
@@ -248,15 +249,15 @@ and ui-check suites in `app/src/testing/`.
 | `backend.blueprints.training` | `test_blueprints.py` |
 | `backend.blueprints.triggers` | `test_blueprint_triggers.py` |
 | `backend.blueprints.wired` | — |
-| `backend.database` | `test_blueprints.py`, `test_break_fixes_2026_11.py`, `test_database.py`, `test_tool_approvals.py`, `test_training_persistence.py`, `test_usage_stats.py` |
+| `backend.database` | `test_blueprints.py`, `test_database.py`, `test_startup_and_shutdown.py`, `test_tool_approvals.py`, `test_training_persistence.py`, `test_training_worker.py`, `test_usage_stats.py` |
 | `backend.inference` | `test_runtime_packages.py` |
 | `backend.inference.context` | `test_context_window.py` |
-| `backend.inference.engines` | `test_break_fixes_2026_11.py`, `test_runtime_packages.py` |
-| `backend.inference.engines.base` | `test_break_fixes_2026_11.py`, `test_regressions.py` |
-| `backend.inference.engines.llamacpp` | `test_break_fixes_2026_11.py`, `test_regressions.py`, `test_tool_context.py` |
+| `backend.inference.engines` | `test_runtime_packages.py`, `test_startup_and_shutdown.py` |
+| `backend.inference.engines.base` | `test_inference_requests.py`, `test_regressions.py` |
+| `backend.inference.engines.llamacpp` | `test_inference_requests.py`, `test_regressions.py`, `test_tool_context.py` |
 | `backend.inference.engines.ollama` | — |
-| `backend.inference.engines.streaming` | `test_break_fixes_2026_11.py` |
-| `backend.inference.engines.torch` | `live_blueprint_benchmark.py`, `test_break_fixes_2026_11.py`, `test_regressions.py` |
+| `backend.inference.engines.streaming` | `test_startup_and_shutdown.py` |
+| `backend.inference.engines.torch` | `live_blueprint_benchmark.py`, `test_inference_requests.py`, `test_regressions.py` |
 | `backend.inference.engines.vllm` | `test_regressions.py` |
 | `backend.inference.schemas` | `test_context_window.py`, `test_rag_context_packing.py`, `test_regressions.py` |
 | `backend.inference.supervisor` | `test_model_delete.py`, `test_regressions.py` |
@@ -267,47 +268,47 @@ and ui-check suites in `app/src/testing/`.
 | `backend.models.hubmetadata` | `test_hub_metadata.py` |
 | `backend.models.hubsize` | `test_model_sizes.py` |
 | `backend.models.pull_worker` | `test_model_pull.py` |
-| `backend.models.registry` | `test_backend_audit.py`, `test_cache_discovery.py`, `test_hub_metadata.py`, `test_model_delete.py`, `test_model_pull.py`, `test_model_search.py`, `test_model_sizes.py`, `test_partial_downloads.py`, `test_regressions.py` |
+| `backend.models.registry` | `test_cache_discovery.py`, `test_hub_metadata.py`, `test_model_delete.py`, `test_model_pull.py`, `test_model_search.py`, `test_model_sizes.py`, `test_partial_downloads.py`, `test_regressions.py` |
 | `backend.models.resolution` | `test_blueprint_gguf.py` |
-| `backend.models.schemas` | `live_blueprint_support.py`, `live_workflow.py`, `test_blueprint_learning.py`, `test_blueprints.py`, `test_cache_discovery.py`, `test_model_delete.py`, `test_model_pull.py`, `test_model_search.py`, `test_october_fixes.py`, `test_partial_downloads.py`, `test_regressions.py` |
-| `backend.models.store` | `test_backend_audit.py`, `test_break_fixes_2026_11.py`, `test_cache_discovery.py`, `test_hub_metadata.py`, `test_model_delete.py`, `test_model_pull.py`, `test_model_search.py`, `test_model_sizes.py`, `test_partial_downloads.py`, `test_regressions.py` |
+| `backend.models.schemas` | `live_blueprint_support.py`, `live_workflow.py`, `test_blueprint_learning.py`, `test_blueprints.py`, `test_cache_discovery.py`, `test_model_delete.py`, `test_model_pull.py`, `test_model_search.py`, `test_partial_downloads.py`, `test_regressions.py` |
+| `backend.models.store` | `test_cache_discovery.py`, `test_hub_metadata.py`, `test_model_delete.py`, `test_model_pull.py`, `test_model_search.py`, `test_model_sizes.py`, `test_partial_downloads.py`, `test_regressions.py`, `test_startup_and_shutdown.py` |
 | `backend.paths` | — |
 | `backend.rag` | `test_rag_context_packing.py`, `test_rag_embedder.py`, `test_rag_embedder_lifecycle.py`, `test_rag_hybrid_search.py`, `test_rag_ingest_input.py`, `test_rag_keyword.py`, `test_rag_keyword_sync.py`, `test_rag_large_ingest.py`, `test_rag_low_fixes.py`, `test_rag_memguard.py`, `test_rag_reindex.py`, `test_rag_retrieval_quality.py`, `test_rag_search_index.py`, `test_rag_speed_hint.py`, `test_rag_ui_contract.py`, `test_regressions.py` |
 | `backend.rag.activity` | `test_rag_large_ingest.py` |
 | `backend.rag.batching` | `test_rag_cancel_save.py`, `test_rag_large_ingest.py`, `test_rag_low_fixes.py`, `test_rag_reindex.py` |
-| `backend.rag.chunking` | `test_break_fixes_2026_11.py`, `test_october_fixes.py`, `test_rag_chunking.py`, `test_rag_html_extract.py`, `test_rag_ingest_input.py`, `test_rag_low_fixes.py`, `test_rag_speed_hint.py`, `test_regressions.py` |
+| `backend.rag.chunking` | `test_rag_chunking.py`, `test_rag_html_extract.py`, `test_rag_ingest_input.py`, `test_rag_low_fixes.py`, `test_rag_speed_hint.py`, `test_regressions.py` |
 | `backend.rag.context` | `test_rag_context_packing.py`, `test_rag_large_ingest.py`, `test_rag_low_fixes.py`, `test_rag_retrieval_quality.py` |
 | `backend.rag.embeddings` | `test_rag_embedder.py`, `test_rag_embedder_lifecycle.py`, `test_rag_hybrid_search.py`, `test_rag_ingest_input.py`, `test_rag_large_ingest.py`, `test_rag_low_fixes.py`, `test_rag_reindex.py`, `test_rag_speed_hint.py`, `test_rag_ui_contract.py` |
 | `backend.rag.keyword` | `test_rag_hybrid_search.py`, `test_rag_keyword.py`, `test_rag_keyword_sync.py`, `test_rag_retrieval_quality.py` |
 | `backend.rag.memguard` | `test_rag_embedder.py`, `test_rag_embedder_lifecycle.py`, `test_rag_hybrid_search.py`, `test_rag_large_ingest.py`, `test_rag_memguard.py`, `test_rag_reindex.py`, `test_rag_speed_hint.py`, `test_rag_ui_contract.py` |
 | `backend.rag.schemas` | `test_rag_chunking.py`, `test_rag_context_packing.py`, `test_rag_embedder.py`, `test_rag_embedder_lifecycle.py`, `test_rag_hybrid_search.py`, `test_rag_large_ingest.py`, `test_rag_retrieval_quality.py`, `test_regressions.py` |
-| `backend.rag.store` | `test_break_fixes_2026_11.py`, `test_rag_cancel_save.py`, `test_rag_context_packing.py`, `test_rag_embedder.py`, `test_rag_embedder_lifecycle.py`, `test_rag_hybrid_scale.py`, `test_rag_hybrid_search.py`, `test_rag_index_incremental.py`, `test_rag_ingest_input.py`, `test_rag_keyword_sync.py`, `test_rag_low_fixes.py`, `test_rag_reindex.py`, `test_rag_retrieval_quality.py`, `test_rag_search_index.py`, `test_rag_store_resilience.py` |
-| `backend.request_limits` | `test_break_fixes_2026_11.py` |
+| `backend.rag.store` | `test_rag_cancel_save.py`, `test_rag_context_packing.py`, `test_rag_embedder.py`, `test_rag_embedder_lifecycle.py`, `test_rag_hybrid_scale.py`, `test_rag_hybrid_search.py`, `test_rag_index_incremental.py`, `test_rag_ingest_input.py`, `test_rag_keyword_sync.py`, `test_rag_low_fixes.py`, `test_rag_reindex.py`, `test_rag_retrieval_quality.py`, `test_rag_search_index.py`, `test_rag_store_resilience.py`, `test_startup_and_shutdown.py` |
+| `backend.request_limits` | `test_request_limits.py` |
 | `backend.request_work` | `test_regressions.py` |
-| `backend.routes` | `test_attachments.py`, `test_blueprint_gguf.py`, `test_break_fixes_2026_11.py`, `test_cache_discovery.py`, `test_hub_metadata.py`, `test_model_delete.py`, `test_model_pull.py`, `test_model_search.py`, `test_model_sizes.py`, `test_october_fixes.py`, `test_partial_downloads.py`, `test_quantization_support.py`, `test_rag_cancel_save.py`, `test_rag_context_packing.py`, `test_rag_embedder.py`, `test_rag_embedder_lifecycle.py`, `test_rag_hybrid_search.py`, `test_rag_ingest_input.py`, `test_rag_large_ingest.py`, `test_rag_low_fixes.py`, `test_rag_reindex.py`, `test_rag_speed_hint.py`, `test_rag_store_resilience.py`, `test_rag_ui_contract.py`, `test_regressions.py`, `test_runtime_packages.py`, `test_system_settings.py`, `test_training_estimates.py`, `test_usage_stats.py` |
-| `backend.routes.adapters` | `test_blueprints.py`, `test_october_fixes.py`, `test_regressions.py` |
+| `backend.routes` | `test_adapter_archives.py`, `test_attachments.py`, `test_blueprint_gguf.py`, `test_cache_discovery.py`, `test_hub_metadata.py`, `test_inference_requests.py`, `test_model_delete.py`, `test_model_pull.py`, `test_model_search.py`, `test_model_sizes.py`, `test_partial_downloads.py`, `test_quantization_support.py`, `test_rag_cancel_save.py`, `test_rag_context_packing.py`, `test_rag_embedder.py`, `test_rag_embedder_lifecycle.py`, `test_rag_hybrid_search.py`, `test_rag_ingest_input.py`, `test_rag_large_ingest.py`, `test_rag_low_fixes.py`, `test_rag_reindex.py`, `test_rag_speed_hint.py`, `test_rag_store_resilience.py`, `test_rag_ui_contract.py`, `test_regressions.py`, `test_request_limits.py`, `test_runtime_packages.py`, `test_system_settings.py`, `test_training_estimates.py`, `test_training_worker.py`, `test_usage_stats.py` |
+| `backend.routes.adapters` | `test_blueprints.py`, `test_regressions.py` |
 | `backend.routes.attachments` | — |
-| `backend.routes.blueprints` | `test_blueprint_examples.py`, `test_blueprint_triggers.py`, `test_blueprints.py`, `test_tool_approvals.py` |
+| `backend.routes.blueprints` | `test_blueprint_triggers.py`, `test_blueprints.py`, `test_tool_approvals.py` |
 | `backend.routes.health` | — |
-| `backend.routes.inference` | `test_october_fixes.py`, `test_rag_context_packing.py`, `test_regressions.py` |
-| `backend.routes.models` | `live_blueprint_support.py`, `live_workflow.py`, `test_blueprint_learning.py`, `test_blueprints.py`, `test_cache_discovery.py`, `test_hub_metadata.py`, `test_model_delete.py`, `test_model_pull.py`, `test_model_search.py`, `test_model_sizes.py`, `test_october_fixes.py`, `test_partial_downloads.py`, `test_regressions.py` |
-| `backend.routes.rag` | `test_october_fixes.py`, `test_rag_cancel_save.py`, `test_rag_embedder.py`, `test_rag_embedder_lifecycle.py`, `test_rag_hybrid_search.py`, `test_rag_ingest_input.py`, `test_rag_large_ingest.py`, `test_rag_low_fixes.py`, `test_rag_reindex.py`, `test_rag_speed_hint.py`, `test_rag_store_resilience.py`, `test_rag_ui_contract.py`, `test_regressions.py` |
+| `backend.routes.inference` | `test_inference_requests.py`, `test_rag_context_packing.py`, `test_regressions.py` |
+| `backend.routes.models` | `live_blueprint_support.py`, `live_workflow.py`, `test_blueprint_learning.py`, `test_blueprints.py`, `test_cache_discovery.py`, `test_hub_metadata.py`, `test_model_delete.py`, `test_model_pull.py`, `test_model_search.py`, `test_model_sizes.py`, `test_partial_downloads.py`, `test_regressions.py` |
+| `backend.routes.rag` | `test_rag_cancel_save.py`, `test_rag_embedder.py`, `test_rag_embedder_lifecycle.py`, `test_rag_hybrid_search.py`, `test_rag_ingest_input.py`, `test_rag_large_ingest.py`, `test_rag_low_fixes.py`, `test_rag_reindex.py`, `test_rag_speed_hint.py`, `test_rag_store_resilience.py`, `test_rag_ui_contract.py`, `test_regressions.py` |
 | `backend.routes.system` | `test_runtime_packages.py`, `test_system_settings.py`, `test_usage_stats.py` |
 | `backend.routes.tooling` | — |
-| `backend.routes.training` | `test_blueprint_learning.py`, `test_blueprints.py`, `test_model_delete.py`, `test_october_fixes.py`, `test_training_estimates.py` |
+| `backend.routes.training` | `test_blueprint_learning.py`, `test_blueprints.py`, `test_model_delete.py`, `test_training_estimates.py` |
 | `backend.runtime_packages` | — |
-| `backend.server` | `live_blueprint_support.py`, `live_workflow.py`, `test_backend_audit.py`, `test_blueprint_files.py`, `test_blueprint_workflows.py`, `test_blueprints.py`, `test_cache_discovery.py`, `test_feature_profile.py`, `test_hub_metadata.py`, `test_model_delete.py`, `test_model_pull.py`, `test_model_search.py`, `test_model_sizes.py`, `test_partial_downloads.py`, `test_rag_embedder.py`, `test_rag_hybrid_search.py`, `test_rag_large_ingest.py`, `test_rag_reindex.py`, `test_rag_speed_hint.py`, `test_rag_ui_contract.py`, `test_regressions.py`, `test_runtime_packages.py`, `test_tool_approvals.py`, `test_usage_stats.py` |
+| `backend.server` | `live_blueprint_support.py`, `live_workflow.py`, `test_blueprint_files.py`, `test_blueprint_workflows.py`, `test_blueprints.py`, `test_cache_discovery.py`, `test_feature_profile.py`, `test_hub_metadata.py`, `test_model_delete.py`, `test_model_pull.py`, `test_model_search.py`, `test_model_sizes.py`, `test_partial_downloads.py`, `test_rag_embedder.py`, `test_rag_hybrid_search.py`, `test_rag_large_ingest.py`, `test_rag_reindex.py`, `test_rag_speed_hint.py`, `test_rag_ui_contract.py`, `test_regressions.py`, `test_runtime_packages.py`, `test_startup_and_shutdown.py`, `test_tool_approvals.py`, `test_usage_stats.py` |
 | `backend.textcheck` | — |
 | `backend.tooling` | `test_blueprint_files.py`, `test_tool_approvals.py`, `test_tool_context.py` |
 | `backend.tooling.actions` | `test_blueprint_files.py`, `test_blueprint_learning.py`, `test_tool_approvals.py`, `test_tool_write.py` |
 | `backend.tooling.approvals` | `test_blueprint_files.py`, `test_tool_approvals.py` |
 | `backend.tooling.pi_bridge` | `test_tool_approvals.py`, `test_tool_context.py`, `test_tool_write.py` |
-| `backend.training` | `test_break_fixes_2026_11.py`, `test_quantization_support.py`, `test_runtime_packages.py`, `test_training_device_telemetry.py` |
-| `backend.training.datasets` | `test_break_fixes_2026_11.py`, `test_dataset_prompt_response.py`, `test_october_fixes.py`, `test_regressions.py` |
+| `backend.training` | `test_quantization_support.py`, `test_runtime_packages.py`, `test_training_device_telemetry.py`, `test_training_worker.py` |
+| `backend.training.datasets` | `test_dataset_prompt_response.py`, `test_datasets.py`, `test_inference_requests.py`, `test_regressions.py`, `test_startup_and_shutdown.py`, `test_training_worker.py` |
 | `backend.training.estimates` | `test_training_device_telemetry.py`, `test_training_estimates.py` |
-| `backend.training.jobs` | `test_break_fixes_2026_11.py`, `test_october_fixes.py`, `test_quantization_support.py`, `test_regressions.py`, `test_training_persistence.py`, `test_training_telemetry.py` |
-| `backend.training.runner` | `test_break_fixes_2026_11.py` |
-| `backend.training.schemas` | `live_training_visualisation.py`, `test_backend_audit.py`, `test_blueprints.py`, `test_break_fixes_2026_11.py`, `test_october_fixes.py`, `test_quantization_support.py`, `test_regressions.py`, `test_training_estimates.py`, `test_training_persistence.py`, `test_training_telemetry.py` |
+| `backend.training.jobs` | `test_datasets.py`, `test_quantization_support.py`, `test_regressions.py`, `test_startup_and_shutdown.py`, `test_training_persistence.py`, `test_training_telemetry.py`, `test_training_worker.py` |
+| `backend.training.runner` | `test_training_worker.py` |
+| `backend.training.schemas` | `live_training_visualisation.py`, `test_blueprints.py`, `test_datasets.py`, `test_quantization_support.py`, `test_regressions.py`, `test_startup_and_shutdown.py`, `test_training_estimates.py`, `test_training_persistence.py`, `test_training_telemetry.py`, `test_training_worker.py` |
 | `backend.training.telemetry` | `test_training_device_telemetry.py` |
-| `backend.training.train_worker` | `test_break_fixes_2026_11.py`, `test_runtime_packages.py` |
-| `backend.training.trainer` | `live_training_visualisation.py`, `test_backend_audit.py`, `test_break_fixes_2026_11.py`, `test_october_fixes.py`, `test_quantization_support.py`, `test_training_telemetry.py` |
+| `backend.training.train_worker` | `test_runtime_packages.py`, `test_training_worker.py` |
+| `backend.training.trainer` | `live_training_visualisation.py`, `test_quantization_support.py`, `test_regressions.py`, `test_training_telemetry.py`, `test_training_worker.py` |

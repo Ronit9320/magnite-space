@@ -1,6 +1,9 @@
 # app/src/testing/ — desktop verification
 
-These suites are compiled into `magnite-app` and started by CLI flags in `main.cpp`. The only
+These suites are compiled into `magnite-app` and started by CLI flags in `main.cpp`. This is deliberate:
+the package smoke tests (`packaging/smoke_appimage.py`, `packaging/windows/smoke_package.py`,
+`packaging/macos/verify_installed.sh`) run `--ui-check` and `--selftest` against the installed app,
+so don't move them into a separate test-only binary. The only
 separate test binary is `magnite-update-tests` (`update_tests.cpp`, CTest).
 
 | Flag / env | What runs | Where |
@@ -9,7 +12,7 @@ separate test binary is `magnite-update-tests` (`update_tests.cpp`, CTest).
 | `--ui-check` | synthetic-backend UI checks for every workspace | `uicheck.cpp` dispatching to `*_tests.cpp` |
 | `--ui-check` + `MAGNITE_<AREA>_CHECK` | only one area (e.g. `MAGNITE_BLUEPRINTS_DESIGN_CHECK`, `MAGNITE_ATTACH_CHECK`, `MAGNITE_TOOLMODE_CHECK=attach`) | `uicheck.cpp` |
 | `--window-check`, `--restart-policy-check`, `--reasoning-check` | focused unit-style checks | `windowchrome_tests`, `restart_tests`, `reasoning_tests` |
-| `--selftest` + `MAGNITE_SELFTEST_<FLOW>=1` | real backend, real tiny models, end to end | `MainWindow::runSelfTest()` in `mainwindow.cpp` |
+| `--selftest` + `MAGNITE_SELFTEST_<FLOW>=1` | real backend, real tiny models, end to end | `MainWindow::runSelfTest()` in `../mainwindow_selftest.cpp` |
 
 - `uicheck.cpp` runs a fixture HTTP server. Its `path == "/..."` and `startsWith("/...")`
   branches are checked against the backend routes too (`tools/codemap.py`).
