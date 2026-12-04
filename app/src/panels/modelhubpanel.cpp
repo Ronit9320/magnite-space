@@ -214,9 +214,9 @@ QString taskLabel(const QString &tag) {
     return name;
 }
 
+// Empty when the publisher reports no task: nothing is shown rather than a made-up category.
 QString taskName(const QJsonObject &model) {
-    const QString name = taskLabel(model.value("pipeline_tag").toString());
-    return name.isEmpty() ? QString("General model") : name;
+    return taskLabel(model.value("pipeline_tag").toString());
 }
 
 constexpr auto defaultHubTask = "text-generation";   // the hub opens on models the app can chat with
@@ -228,7 +228,7 @@ QString description(const QJsonObject &model) {
     if (task == "image-text-to-text") return "Visual and text inputs for multimodal language workflows.";
     if (task == "text-to-image") return "Image generation from text prompts with a compatible engine.";
     if (task == "automatic-speech-recognition") return "Speech transcription with the publisher’s supported audio workflow.";
-    return "Explore the model’s capabilities, weight formats and local requirements.";
+    return {};   // no task, no description: the card keeps the space but says nothing
 }
 
 QString countLabel(double count) {
@@ -762,7 +762,8 @@ void ModelHubPanel::renderCards() {
         auto *summary = label(description(model), "hubCardDescription", frame);
         summary->setMinimumHeight(34);
         body->addWidget(summary);
-        QStringList tags{taskName(model)};
+        QStringList tags;
+        if (!taskName(model).isEmpty()) tags << taskName(model);
         if (model.value("parameters").toDouble() > 0) tags << number(model.value("parameters").toDouble());
         if (!model.value("license").toString().isEmpty()) tags << model.value("license").toString();
         addPills(body, tags);
@@ -790,9 +791,6 @@ void ModelHubPanel::renderCards() {
             metrics->addLayout(column, 1);
         }
         body->addLayout(metrics);
-        auto *memoryNote = label("View the model for weight variants and a device memory estimate.", "hubSmallMeta", frame);
-        memoryNote->setToolTip("FP16 weight size assumes two bytes per parameter. Cache and runtime overhead need additional memory.");
-        body->addWidget(memoryNote);
         body->addStretch();
         body->addWidget(rule(frame));
         auto *popularity = new QHBoxLayout;
@@ -920,7 +918,7 @@ void ModelHubPanel::showComparison() {
         const auto weights = ModelFacts::weightFact(model);
         const QStringList values = {number(parameters), tokens(model.value("context_length")), bytes(model.value("total_bytes")),
             weights.value.isEmpty() ? QStringLiteral("Not reported") : weights.value + " (" + weights.label.toLower() + ")",
-            known(model.value("license").toString()), taskName(model), strings(model.value("formats")), strings(model.value("languages"))};
+            known(model.value("license").toString()), known(taskName(model)), strings(model.value("formats")), strings(model.value("languages"))};
         for (int row = 0; row < values.size(); ++row) {
             auto *cell = new QFrame(body);
             cell->setObjectName("hubComparisonCell");
@@ -1013,7 +1011,8 @@ void ModelHubPanel::renderDetails() {
     identity->addWidget(publisherRow(m_detailRepo.section('/', 0, 0), m_details));
     identity->addWidget(label(m_detailRepo.section('/', 1), "hubDetailTitle", m_details));
     identity->addWidget(label(description(m_detailData), "hubMeta", m_details));
-    QStringList tags{taskName(m_detailData)};
+    QStringList tags;
+    if (!taskName(m_detailData).isEmpty()) tags << taskName(m_detailData);
     const auto languages = m_detailData.value("languages").toArray();
     if (!languages.isEmpty()) tags << (languages.size() > 3 ? QString("%1 languages").arg(languages.size()) : strings(languages));
     if (!m_detailData.value("architecture").toString().isEmpty()) tags << m_detailData.value("architecture").toString();
@@ -1110,7 +1109,7 @@ void ModelHubPanel::renderDetails() {
     overviewLayout->setContentsMargins(0, 18, 0, 0);
     overviewLayout->setSpacing(18);
     auto *story = surface(overview, "What you can do with it");
-    story->addWidget(label(description(m_detailData) + " Review the publisher’s model card, then evaluate it with prompts and data from your own workflow.", "hubBody", story->parentWidget()));
+    story->addWidget(label((description(m_detailData) + " Review the publisher’s model card, then evaluate it with prompts and data from your own workflow.").trimmed(), "hubBody", story->parentWidget()));
     auto *uses = new QHBoxLayout;
     uses->setSpacing(12);
     const bool languageModel = m_detailData.value("pipeline_tag").toString() == "text-generation";
@@ -1147,7 +1146,7 @@ void ModelHubPanel::renderDetails() {
     auto *snapshot = surface(overview, "Technical snapshot");
     for (const auto &entry : QList<QPair<QString, QString>>{
              {"Architecture", known(m_detailData.value("architecture").toString())}, {"Parameters", number(m_detailData.value("parameters").toDouble())},
-             {"Task", taskName(m_detailData)}, {"Max. context", tokens(m_detailData.value("context_length"))},
+             {"Task", known(taskName(m_detailData))}, {"Max. context", tokens(m_detailData.value("context_length"))},
              {"Languages", strings(m_detailData.value("languages"))}, {"Weight formats", strings(m_detailData.value("formats"))}})
         addSpec(snapshot, entry.first, entry.second);
     overviewLayout->addWidget(snapshot->parentWidget());
@@ -1161,7 +1160,7 @@ void ModelHubPanel::renderDetails() {
     for (const auto &entry : QList<QPair<QString, QString>>{
              {"Source repository", m_detailRepo}, {"Revision", known(m_detailData.value("revision").toString())},
              {"Architecture", known(m_detailData.value("architecture").toString())},
-             {"Task", taskName(m_detailData)}, {"Library", known(m_detailData.value("library_name").toString())},
+             {"Task", known(taskName(m_detailData))}, {"Library", known(m_detailData.value("library_name").toString())},
              {"Languages", strings(m_detailData.value("languages"))}, {"Layers", number(m_detailData.value("layers").toDouble())},
              {"Hidden size", number(m_detailData.value("hidden_size").toDouble())},
              {"Attention heads", number(m_detailData.value("attention_heads").toDouble())}, {"KV heads", number(m_detailData.value("kv_heads").toDouble())}})

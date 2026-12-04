@@ -1098,6 +1098,28 @@ void variantDownloadChecks() {
     if (auto *cancel = hub.findChild<QPushButton *>("hubDetailCancelDownload")) cancel->click();
     pump(100);
 }
+// Item 27: cards show real facts or nothing, not filler.
+void cardFillerChecks() {
+    RouteFixture fixture;
+    if (!fixture.listen(QHostAddress::LocalHost)) { check(false, "fixture listens"); return; }
+    fixture.routes["/models/discover"] = json(QJsonArray{
+        QJsonObject{{"repo_id", "org/Untagged"}, {"formats", QJsonArray{"safetensors"}}, {"parameters", 6e8}},
+        QJsonObject{{"repo_id", "org/Chat"}, {"pipeline_tag", "text-generation"}, {"formats", QJsonArray{"safetensors"}}, {"parameters", 6e8}}});
+    fixture.routes["/models/sizes"] = "{}";
+    fixture.routes["/training/telemetry"] = "{}";
+    BackendClient client;
+    client.setBaseUrl(QString("http://127.0.0.1:%1").arg(fixture.serverPort()));
+    ModelHubPanel hub;
+    hub.resize(1180, 850);
+    hub.setBackendClient(&client);
+    hub.show();
+    check(waitFor([&hub] { return !cardTexts(hub, "org/Untagged").isEmpty(); }), "cards load");
+    const auto untagged = cardTexts(hub, "org/Untagged").join(" | ");
+    check(!untagged.contains("General model") && !untagged.contains("Explore the model"), "an untagged model gets no filler: " + untagged);
+    const auto all = cardTexts(hub, "org/Untagged") + cardTexts(hub, "org/Chat");
+    check(all.filter("View the model for weight variants").isEmpty(), "no card repeats the view-the-model line");
+    check(cardTexts(hub, "org/Chat").contains("Text generation"), "a tagged model keeps its task");
+}
 }  // namespace
 
 int runBehaviourChecks() {
@@ -1127,6 +1149,7 @@ int runBehaviourChecks() {
     hubTaskChecks();
     downloadEtaChecks();
     variantDownloadChecks();
+    cardFillerChecks();
     fprintf(stderr, "[behaviour] %s (%d failures)\n", failures ? "FAIL" : "PASS", failures);
     return failures;
 }
