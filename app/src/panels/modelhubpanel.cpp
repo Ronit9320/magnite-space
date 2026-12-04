@@ -1342,14 +1342,19 @@ void ModelHubPanel::updateEstimate() {
     m_estimate->setText((cacheKnown ? "" : "≥ ") + ModelCard::formatBytes(total));
     QString explanation = fp16 ? "FP16 weight assumption. " : "Selected weight file. ";
     explanation += cacheKnown ? "Includes an estimated FP16 KV cache for one sequence. Allow additional runtime memory." : "KV cache is unknown. Allow additional cache and runtime memory.";
-    const double available = capacity - m_telemetry.value("used_bytes").toDouble();
-    QString state = "MEMORY ESTIMATE";
-    if (cacheKnown && available > 0 && m_telemetry.value("accelerator").toString() == "CUDA") {
-        state = total > available ? "Exceeds available GPU memory" : "Within GPU budget before overhead";
-    }
-    m_memoryStatus->setText(state);
-    m_memoryStatus->setProperty("warning", state.startsWith("Exceeds"));
-    m_memoryStatus->setProperty("state", state.startsWith("Within") ? "ok" : "");
+    // Every device gets a verdict: NVIDIA VRAM, Apple unified memory and plain system RAM all
+    // report total and used bytes. Without a known KV cache only "too large" can be said for sure.
+    const bool gpu = m_telemetry.value("accelerator").toString() == "CUDA";
+    const double available = m_telemetry.value("used_bytes").isDouble() ? capacity - m_telemetry.value("used_bytes").toDouble() : 0;
+    auto fit = ModelFacts::memoryFit(static_cast<double>(total), available);
+    if (!cacheKnown && fit != ModelFacts::Fit::TooLarge) fit = ModelFacts::Fit::Unknown;
+    m_memoryStatus->setText(ModelFacts::fitText(fit, gpu));
+    m_memoryStatus->setProperty("warning", fit == ModelFacts::Fit::Tight);
+    m_memoryStatus->setProperty("state", fit == ModelFacts::Fit::Fits ? "ok" : fit == ModelFacts::Fit::TooLarge ? "error" : "");
+    if (available > 0)
+        explanation += QString(" Compared with %1 free of %2 %3.").arg(ModelCard::formatBytes(static_cast<qint64>(available)), bytes(m_telemetry.value("total_bytes")),
+                                                                       gpu ? QStringLiteral("GPU memory") : m_telemetry.value("kind").toString());
+    explanation += " This is an estimate, not a guarantee.";
     m_memoryStatus->style()->unpolish(m_memoryStatus);
     m_memoryStatus->style()->polish(m_memoryStatus);
     m_estimateDetail->setText(explanation);

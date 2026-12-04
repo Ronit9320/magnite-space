@@ -614,6 +614,7 @@ QLabel#hubMemoryEstimate { font-family: @headingFont; font-size: 24px; color: @t
 QLabel#hubEstimateStatus { font-size: 11px; font-weight: 500; color: @textMuted; }
 QLabel#hubEstimateStatus[state="ok"] { color: @statusSuccess; }
 QLabel#hubEstimateStatus[warning="true"] { color: @statusWarning; }
+QLabel#hubEstimateStatus[state="error"] { color: @statusError; }
 QLabel#hubWeightKey { font-size: 11px; color: @accentLabel; }
 QLabel#hubCacheKey { font-size: 11px; color: @comparisonSeries; }
 QPushButton#hubDownloadModel { background: @accentPrimary; color: @accentText; border-color: @accentPrimary; padding: 9px 10px; }

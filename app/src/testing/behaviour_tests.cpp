@@ -274,6 +274,19 @@ void modelFactChecks() {
     check(fact.label == "FP16 weights" && fact.value == formatBytes(1200000000), "original weights keep the FP16 estimate: " + fact.value);
 }
 
+void memoryFitChecks() {
+    using ModelFacts::Fit;
+    using ModelFacts::memoryFit;
+    check(memoryFit(2e9, 4e9) == Fit::Fits, "half of free memory fits");
+    check(memoryFit(3e9, 4e9) == Fit::Fits, "75% of free memory still fits");
+    check(memoryFit(3.5e9, 4e9) == Fit::Tight, "between 75% and 100% is tight");
+    check(memoryFit(4e9, 4e9) == Fit::Tight, "exactly all free memory is tight");
+    check(memoryFit(4.1e9, 4e9) == Fit::TooLarge, "more than free memory is too large");
+    check(memoryFit(1e9, 0) == Fit::Unknown && memoryFit(0, 4e9) == Fit::Unknown, "missing numbers give no verdict");
+    check(ModelFacts::fitText(Fit::Fits, false) == "Fits in available memory", "fit wording: " + ModelFacts::fitText(Fit::Fits, false));
+    check(ModelFacts::fitText(Fit::TooLarge, true) == "Too large for available GPU memory", "GPU wording: " + ModelFacts::fitText(Fit::TooLarge, true));
+}
+
 QStringList cardTexts(ModelHubPanel &hub, const QString &repo) {
     QStringList texts;
     for (auto *frame : hub.findChildren<QWidget *>("hubModelCard"))
@@ -315,6 +328,12 @@ void hubCardChecks() {
     for (int i = 0; weight && i < weight->count(); ++i) variants << weight->itemText(i).section(" · ", 0, 0);
     check(variants.contains("IQ4_NL") && variants.contains("UD-Q4_K_XL") && variants.contains("Q4_K_M") && variants.contains("BF16"),
           "variants keep their full quant names: " + variants.join(", "));
+    // Apple Silicon / CPU (no CUDA): 3 GB of 8 GB free. BF16 1.2 GB + ~0.47 GB KV cache at 8K fits.
+    auto *verdict = hub.findChild<QLabel *>("hubEstimateStatus");
+    check(verdict && verdict->text() == "Fits in available memory", "unified/system memory gets a fit verdict: " + (verdict ? verdict->text() : QString()));
+    bool advisory = false;
+    for (auto *label : hub.findChildren<QLabel *>()) advisory |= label->text().contains("not a guarantee");
+    check(advisory, "the verdict says it is an estimate, not a guarantee");
     if (auto *back = hub.findChild<QAbstractButton *>("hubBack")) back->click();
     check(waitFor([&hub] { return cardTexts(hub, "org/Chat-GGUF").contains("40K"); }),
           "after opening, the card shows the same context as the details: " + cardTexts(hub, "org/Chat-GGUF").join(" | "));
@@ -331,6 +350,7 @@ int runBehaviourChecks() {
     trainingRunNumbersChecks();
     memoryUnitChecks();
     modelFactChecks();
+    memoryFitChecks();
     hubCardChecks();
     fprintf(stderr, "[behaviour] %s (%d failures)\n", failures ? "FAIL" : "PASS", failures);
     return failures;

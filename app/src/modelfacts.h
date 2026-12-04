@@ -61,4 +61,24 @@ inline WeightFact weightFact(const QJsonObject &model) {
             QStringLiteral("FP16 weight size assumes two bytes per parameter. Cache and runtime overhead need additional memory.")};
 }
 
+enum class Fit { Unknown, Fits, Tight, TooLarge };
+// Weights + KV cache against memory free right now: up to 75% fits, up to 100% is tight
+// (other apps and runtime overhead may push it over), beyond that it does not fit.
+inline Fit memoryFit(double needed, double available) {
+    if (!(needed > 0) || !(available > 0)) return Fit::Unknown;
+    if (needed <= 0.75 * available) return Fit::Fits;
+    return needed <= available ? Fit::Tight : Fit::TooLarge;
+}
+
+inline QString fitText(Fit fit, bool gpu) {
+    const QString memory = gpu ? QStringLiteral("available GPU memory") : QStringLiteral("available memory");
+    switch (fit) {
+        case Fit::Fits: return QStringLiteral("Fits in ") + memory;
+        case Fit::Tight: return QStringLiteral("Tight fit · close other apps first");
+        case Fit::TooLarge: return QStringLiteral("Too large for ") + memory;
+        case Fit::Unknown: break;
+    }
+    return QStringLiteral("MEMORY ESTIMATE");
+}
+
 }  // namespace ModelFacts
