@@ -566,6 +566,55 @@ void memoryAdviceChecks() {
     check(estimate->text().contains("~7.8 GB estimated") && !estimate->text().contains("7.8 GB–7.8 GB"), "a range that rounds to one value shows once: " + estimate->text());
     dialog->reject();
 }
+
+// Item 14: one name per setting on every setup and comparison screen, and no external-link arrow.
+void trainingLabelChecks() {
+    RouteFixture fixture;
+    if (!fixture.listen(QHostAddress::LocalHost)) { check(false, "fixture listens"); return; }
+    auto withConfig = [](QJsonObject job) {
+        job["config"] = QJsonObject{{"epochs", 1}, {"max_length", 512}, {"validation_split", 0.1}};
+        return job;
+    };
+    fixture.routes["/models"] = "[]";
+    fixture.routes["/datasets"] = "[]";
+    fixture.routes["/training/jobs"] = json(QJsonArray{withConfig(trainingJob("aaaaaa11", "a", "done", "2026-12-04T10:00:00Z")),
+                                                       withConfig(trainingJob("bbbbbb22", "b", "done", "2026-12-03T10:00:00Z"))});
+    BackendClient client;
+    client.setBaseUrl(QString("http://127.0.0.1:%1").arg(fixture.serverPort()));
+    TrainingPanel training;
+    training.resize(1300, 900);
+    training.setBackendClient(&client);
+    training.show();
+    auto *runA = training.findChild<QComboBox *>("compareRunA");
+    auto *runB = training.findChild<QComboBox *>("compareRunB");
+    check(waitFor([runB] { return runB->count() == 3; }), "both runs can be compared");
+    runA->setCurrentIndex(1);
+    runB->setCurrentIndex(2);
+    pump(60);
+    for (auto *button : training.findChildren<QPushButton *>()) if (button->text() == "+ New run") { button->click(); break; }
+    pump(150);
+    QStringList texts;
+    for (auto *label : training.findChildren<QLabel *>()) texts << label->text();
+    for (auto *button : training.findChildren<QAbstractButton *>()) texts << button->text();
+    if (auto *dialog = training.findChild<QDialog *>("trainingRunDialog")) {
+        for (auto *label : dialog->findChildren<QLabel *>()) texts << label->text();
+        for (auto *button : dialog->findChildren<QAbstractButton *>()) texts << button->text();
+        dialog->reject();
+    }
+    QHash<QString, QString> comparison;
+    auto *table = training.findChild<QTableWidget *>("trainingComparison");
+    for (int row = 0; table && row < table->rowCount(); ++row) {
+        texts << table->item(row, 0)->text();
+        comparison[table->item(row, 0)->text()] = table->item(row, 1)->text();
+    }
+    const QStringList retired{"Held-out validation", "Max length", "Maximum sequence", "Maximum length", "Max sequence", "Sequence",
+                              "Import file...", "Import file…", "Validation fraction", "Validation", "Configure & start ↗", "Start local training ↗"};
+    for (const auto &old : retired) check(!texts.contains(old), "retired label is gone: " + old);
+    for (const auto &wanted : {"Max sequence length", "Validation holdout (%)", "Validation holdout", "Import dataset…", "Configure and start"})
+        check(texts.contains(wanted), QString("unified label is used: ") + wanted);
+    check(comparison.value("Validation holdout") == "10%", "comparison shows the holdout as a percentage: " + comparison.value("Validation holdout"));
+    check(comparison.value("Max sequence length") == "512", "comparison names the sequence length the same way: " + comparison.value("Max sequence length"));
+}
 }  // namespace
 
 int runBehaviourChecks() {
@@ -584,6 +633,7 @@ int runBehaviourChecks() {
     runNameChecks();
     staleDatasetChecks();
     memoryAdviceChecks();
+    trainingLabelChecks();
     fprintf(stderr, "[behaviour] %s (%d failures)\n", failures ? "FAIL" : "PASS", failures);
     return failures;
 }

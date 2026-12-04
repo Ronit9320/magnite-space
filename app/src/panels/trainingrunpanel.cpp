@@ -94,10 +94,11 @@ void TrainingRunPanel::display(const QJsonObject &job) {
     const auto c=job["config"].toObject();
     QStringList facts{"Base model: "+job["base_model"].toString(),"Dataset: "+job["dataset_id"].toString()};
     const QList<QPair<QString,QString>> fields{{"rank","Rank"},{"alpha","Alpha"},{"dropout","Dropout"},{"epochs","Epochs"},
-        {"learning_rate","Learning rate"},{"batch_size","Batch size"},{"max_length","Maximum length"},
-        {"target_modules","Target modules"},{"quantization","Quantization"},{"validation_split","Validation fraction"},{"seed","Seed"}};
+        {"learning_rate","Learning rate"},{"batch_size","Batch size"},{"max_length","Max sequence length"},
+        {"target_modules","Target modules"},{"quantization","Quantization"},{"validation_split","Validation holdout"},{"seed","Seed"}};
     for (const auto &field : fields) if (c.contains(field.first))
-        facts << field.second+": "+c[field.first].toVariant().toString();
+        facts << field.second+": "+(field.first=="validation_split" && c[field.first].isDouble()
+                                     ? QString::number(c[field.first].toDouble()*100,'g',4)+"%" : c[field.first].toVariant().toString());
     facts << "Started: "+displayDate(job["started_at"].toString("—"),true) << "Finished: "+displayDate(job["finished_at"].toString("—"),true);
     facts << QString("%1 retained metric entries · latest 1,000 available").arg(history.size());
     m_configuration->setText(facts.join('\n'));

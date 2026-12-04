@@ -412,7 +412,7 @@ void TrainingPanel::setupUi() {
     datasetIcon->setProperty("trainingIcon","database"); datasetIcon->setPixmap(Theme::iconPixmap("database",QColor(Theme::textMuted()),14,devicePixelRatioF())); datasetIdentity->addWidget(datasetIcon);
     datasetIdentity->addWidget(m_configValues["dataset"],1); configuration->addLayout(datasetIdentity);
     auto *configGrid=new QGridLayout(); configGrid->setHorizontalSpacing(12); configGrid->setVerticalSpacing(5);
-    const QList<QPair<QString,QString>> configFields{{"method","Method"},{"rank","Rank / alpha"},{"lr","Learning rate"},{"batch","Batch size"},{"sequence","Sequence"},{"validation","Validation"}};
+    const QList<QPair<QString,QString>> configFields{{"method","Method"},{"rank","Rank / alpha"},{"lr","Learning rate"},{"batch","Batch size"},{"sequence","Max sequence length"},{"validation","Validation holdout"}};
     for (int i=0;i<configFields.size();++i) {
         const int row=(i/2)*3,col=i%2; configGrid->addWidget(label(configFields[i].second,"trainingMicro"),row,col);
         m_configValues[configFields[i].first]=label("—","trainingMono"); configGrid->addWidget(m_configValues[configFields[i].first],row+1,col); configGrid->setRowMinimumHeight(row+2,9);
@@ -522,7 +522,7 @@ void TrainingPanel::setupUi() {
     m_datasetCombo->setProperty("fitPopupToRows",true);
     auto *dataRow=new QHBoxLayout(); dataRow->addWidget(m_datasetCombo,1);
     dataset->addLayout(dataRow);
-    auto *ingestBtn = new Button("Import file...", this);
+    auto *ingestBtn = new Button("Import dataset…", this);
     ingestBtn->setObjectName("secondaryBtn");
 
     dataRow->addWidget(ingestBtn);
@@ -550,9 +550,9 @@ void TrainingPanel::setupUi() {
     auto *precisionLabel=hyperGrid->itemAtPosition(6,1)->widget();
     hyperGrid->removeWidget(precisionLabel); hyperGrid->removeWidget(m_quantCombo);
     hyperGrid->addWidget(precisionLabel,6,0); hyperGrid->addWidget(m_quantCombo,7,0);
-    auto *validationLabel=new QLabel("Held-out validation",m_hyperBox);
+    auto *validationLabel=new QLabel("Validation holdout (%)",m_hyperBox);
     validationLabel->setObjectName("cardMeta"); validationLabel->setBuddy(m_validationSpin);
-    m_validationSpin->setAccessibleName("Held-out validation");
+    m_validationSpin->setAccessibleName("Validation holdout (%)");
     hyperGrid->addWidget(validationLabel,6,1); hyperGrid->addWidget(m_validationSpin,7,1);
     auto *methodHint=new QLabel("Local adapter training",this); methodHint->setObjectName("cardMeta");
     methodNode->addWidget(methodHint); methodNode->addStretch();
@@ -630,7 +630,7 @@ void TrainingPanel::setupUi() {
     m_budgetSummary->setWordWrap(false); m_budgetSummary->setAlignment(Qt::AlignRight|Qt::AlignVCenter);
     m_budgetSummary->setSizePolicy(QSizePolicy::Minimum,QSizePolicy::Preferred);
     recipeFooter->addWidget(m_budgetSummary); recipe->addLayout(recipeFooter);
-    auto *recipeActions=new QHBoxLayout(); auto *configure=new Button("Configure && start ↗",this);
+    auto *recipeActions=new QHBoxLayout(); auto *configure=new Button("Configure and start",this);
     configure->setObjectName("trainingConfigureRun"); connect(configure,&QPushButton::clicked,this,&TrainingPanel::openRunDialog);
     configure->setMinimumWidth(146);
     auto *summaryRow=new QHBoxLayout(); summaryRow->addWidget(m_recipeSummary,1); summaryRow->addWidget(configure); recipe->insertLayout(2,summaryRow);
@@ -805,7 +805,7 @@ void TrainingPanel::setupHyperparameters(QWidget *parent) {
     m_maxLengthSpin=new SpinBox(m_hyperBox); m_maxLengthSpin->setRange(8,8192); m_maxLengthSpin->setValue(512);
     m_warmupSpin=new DoubleSpinBox(m_hyperBox); m_warmupSpin->setRange(0,1);
     m_warmupSpin->setDecimals(2); m_warmupSpin->setSingleStep(0.01); m_warmupSpin->setValue(0.03);
-    field(2,0,"Target modules",m_targetModules); field(2,1,"Max length",m_maxLengthSpin); field(2,2,"Warmup ratio",m_warmupSpin);
+    field(2,0,"Target modules",m_targetModules); field(2,1,"Max sequence length",m_maxLengthSpin); field(2,2,"Warmup ratio",m_warmupSpin);
     m_quantCombo=new ComboBox(m_hyperBox);
     m_quantCombo->addItems({"None","4-bit (NF4)","8-bit (bitsandbytes)"});
     m_quantCombo->setAccessibleName("Quantization");
@@ -1211,7 +1211,7 @@ void TrainingPanel::renderJob(const QJsonObject &job) {
     for (const auto &field : {qMakePair(QString("quantization"),QString("Precision")),
             qMakePair(QString("rank"),QString("LoRA rank")),qMakePair(QString("alpha"),QString("LoRA alpha")),
             qMakePair(QString("learning_rate"),QString("Learning rate")),qMakePair(QString("batch_size"),QString("Batch size")),
-            qMakePair(QString("epochs"),QString("Epochs")),qMakePair(QString("max_length"),QString("Max sequence"))})
+            qMakePair(QString("epochs"),QString("Epochs")),qMakePair(QString("max_length"),QString("Max sequence length"))})
         configuration << field.second+": "+saved(config[field.first]);
     m_runConfiguration->setText(configuration.join('\n'));
     m_configValues["model"]->setText(job["base_model"].toString("—"));
@@ -1462,9 +1462,13 @@ void TrainingPanel::updateComparison() {
     const auto ac=a["config"].toObject(),bc=b["config"].toObject();
     const QList<QPair<QString,QString>> fields{{"quantization","Weight precision"},{"rank","Rank"},{"alpha","Alpha"},
         {"dropout","Dropout"},{"epochs","Epochs"},{"learning_rate","Learning rate"},{"batch_size","Batch size"},
-        {"max_length","Maximum length"},{"target_modules","Target modules"},{"warmup_ratio","Warmup ratio"},
-        {"validation_split","Validation fraction"},{"seed","Seed"}};
-    for (const auto &field : fields) row(field.second,ac[field.first],bc[field.first]);
+        {"max_length","Max sequence length"},{"target_modules","Target modules"},{"warmup_ratio","Warmup ratio"},
+        {"validation_split","Validation holdout"},{"seed","Seed"}};
+    auto percent=[](const QJsonValue &value) { return value.isDouble() ? QJsonValue(QString::number(value.toDouble()*100,'g',4)+"%") : value; };
+    for (const auto &field : fields) {
+        if (field.first=="validation_split") row(field.second,percent(ac[field.first]),percent(bc[field.first]));
+        else row(field.second,ac[field.first],bc[field.first]);
+    }
     m_comparisonTable->resizeRowsToContents();
     m_comparisonTable->verticalScrollBar()->setValue(previousScroll);
     if (m_workspaceTabs->currentIndex()==1 && m_archiveToggle->isChecked() && !m_displayedJob.isEmpty()) {
@@ -1899,7 +1903,7 @@ void TrainingPanel::openRunDialog() {
     form->addWidget(advancedToggle,0,Qt::AlignLeft);
     auto *advanced=new QWidget(body); auto *advancedGrid=new QGridLayout(advanced); advancedGrid->setContentsMargins(0,0,0,0); advancedGrid->setHorizontalSpacing(16); advancedGrid->setVerticalSpacing(7);
     integer(advancedGrid,0,0,"alpha","LoRA alpha",m_alphaSpin); decimal(advancedGrid,0,1,"dropout","Dropout",m_dropoutSpin);
-    integer(advancedGrid,1,0,"maxLength","Maximum sequence",m_maxLengthSpin); decimal(advancedGrid,1,1,"warmup","Warmup ratio",m_warmupSpin);
+    integer(advancedGrid,1,0,"maxLength","Max sequence length",m_maxLengthSpin); decimal(advancedGrid,1,1,"warmup","Warmup ratio",m_warmupSpin);
     const auto modules=combo("targetModules","Target modules",m_targetModules),precision=combo("quantization","Weight precision",m_quantCombo);
     advancedGrid->addWidget(modules.first,6,0); advancedGrid->addWidget(modules.second,7,0);
     advancedGrid->addWidget(precision.first,6,1); advancedGrid->addWidget(precision.second,7,1);
@@ -1922,7 +1926,7 @@ void TrainingPanel::openRunDialog() {
     m_dialogStatus->setObjectName("trainingDialogStatus"); shell->addWidget(m_dialogStatus);
     auto *buttons=new QHBoxLayout(); auto *save=new Button("Save recipe",container); save->setObjectName("trainingDraftSave");
     buttons->addWidget(save); buttons->addStretch();
-    auto *start=new Button("Start local training ↗",container); start->setObjectName("primaryBtn"); start->setProperty("dialogStart",true);
+    auto *start=new Button("Start local training",container); start->setObjectName("primaryBtn"); start->setProperty("dialogStart",true);
     start->setToolTip("Start local training · Ctrl+Enter"); start->setEnabled(m_startButton->isEnabled()); buttons->addWidget(start); shell->addLayout(buttons);
     connect(save,&QPushButton::clicked,this,[this] { if (!validateDialog()) return; applyDialogRecipe(); m_runDialog->accept(); setStatus("Train settings saved.","ok"); });
     connect(start,&QPushButton::clicked,this,[this,start] { if (!validateDialog()) return; applyDialogRecipe(); onStart(); start->setEnabled(m_startButton->isEnabled()); });
