@@ -6,6 +6,7 @@
 #include <QIcon>
 #include <QListView>
 #include <QPainter>
+#include <QScreen>
 #include <QStyleOptionComboBox>
 #include <QStylePainter>
 #include <QTimer>
@@ -19,10 +20,20 @@ public:
         const QString detail=index.data(ComboBox::DetailRole).toString();
         return detail.isEmpty()?text:text+QStringLiteral(" · ")+detail;
     }
+    // The row that carries the checkmark. An editable box may hold a value typed or restored as the item's
+    // id (its UserRole data) rather than its name, so fall back to the first row whose name or id matches.
+    static int checkedRow(const QComboBox *combo) {
+        const int index=combo->currentIndex(); const QString current=combo->currentText();
+        if (index>=0 && combo->itemText(index)==current) return index;
+        if (!combo->isEditable() || current.isEmpty()) return -1;
+        for (int row=0;row<combo->count();++row)
+            if (combo->itemText(row)==current || combo->itemData(row).toString()==current) return row;
+        return -1;
+    }
     QSize sizeHint(const QStyleOptionViewItem &option,const QModelIndex &index) const override {
         auto size=QStyledItemDelegate::sizeHint(option,index); size.setHeight(qMax(36,size.height()));
-        if (!index.data(ComboBox::DetailRole).toString().isEmpty())
-            size.setWidth(qMax(size.width(),option.fontMetrics.horizontalAdvance(rowText(index,index.data().toString()))+44));
+        // Room for the row as painted: 12px before the text, 32px after it for the checkmark.
+        size.setWidth(qMax(size.width(),option.fontMetrics.horizontalAdvance(rowText(index,index.data().toString()))+44));
         return size;
     }
     void paint(QPainter *p,const QStyleOptionViewItem &option,const QModelIndex &index) const override {
@@ -38,7 +49,7 @@ public:
         const bool enabled=index.flags().testFlag(Qt::ItemIsEnabled);
         p->setPen(QColor(enabled?Theme::textPrimary():Theme::textMuted())); p->setFont(option.font);
         p->drawText(text,Qt::AlignVCenter|(rtl?Qt::AlignRight:Qt::AlignLeft),option.fontMetrics.elidedText(rowText(index,item.text),Qt::ElideMiddle,text.width()));
-        if (index.row()==m_combo->currentIndex() && m_combo->currentText()==item.text)
+        if (index.row()==checkedRow(m_combo))
             Theme::coloredIcon("check",QColor(enabled?Theme::accentLabel():Theme::textMuted()),14)
                 .paint(p,QRect(rtl?option.rect.left()+10:option.rect.right()-24,option.rect.center().y()-7,14,14));
         p->restore();
@@ -93,10 +104,26 @@ void ComboBox::fitPopupToRows() {
     int widest=0;
     for (int row=0; row<count(); ++row)
         widest=qMax(widest,view()->itemDelegate()->sizeHint(option,model()->index(row,modelColumn())).width());
+    // Never wider than the screen it opens on; rows that still do not fit elide in the middle.
+    if (const QScreen *display=screen()) widest=qMin(widest,display->availableGeometry().width()-48);
     view()->setMinimumWidth(widest);
 }
 
-void ComboBox::showPopup() { QComboBox::showPopup(); m_arrow->to(view()->isVisible()?1:0,isVisible()); }
+void ComboBox::showPopup() {
+    // Opted-in boxes (Training's model and dataset pickers) open a list wide enough for their longest row.
+    const bool fit=property("fitPopupToRows").toBool();
+    if (fit) fitPopupToRows();
+    QComboBox::showPopup(); m_arrow->to(view()->isVisible()?1:0,isVisible());
+    // The list's frame, padding and scrollbar take width from its rows: add that back, kept on screen.
+    QWidget *popup=view()->window();
+    const int missing=fit && popup!=window() ? view()->minimumWidth()-view()->viewport()->width() : 0;
+    if (missing>0 && screen()) {
+        const QRect area=screen()->availableGeometry();
+        QRect frame=popup->geometry(); frame.setWidth(qMin(frame.width()+missing,area.width()-16));
+        if (frame.right()>area.right()-8) frame.moveRight(area.right()-8);
+        popup->setGeometry(frame);
+    }
+}
 void ComboBox::hidePopup() {
     QComboBox::hidePopup();
     m_arrow->to(0,isVisible());

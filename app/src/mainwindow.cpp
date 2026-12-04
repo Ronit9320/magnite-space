@@ -16,6 +16,8 @@
 #include "download_manager.h"
 #include "widgets/floatingpanel.h"
 #include "widgets/button.h"
+#include <QFontMetrics>
+#include <QRegularExpression>
 #include <QResizeEvent>
 #include "panels/trainingpanel.h"
 #include "panels/trainingrunpanel.h"
@@ -1930,6 +1932,11 @@ void MainWindow::updateDownloadIndicator() {
                           : QString("%1 queued").arg(count);
     if (active && count > 1) text += QString(" · %1 queued").arg(count - 1);
     m_downloadIndicator->setText(text);
+    // As wide as the label at 100%, so the header does not shift while the percentage counts up.
+    QString widest = text;
+    widest.replace(QRegularExpression("\\d+%"), "100%");
+    const QFontMetrics metrics(m_downloadIndicator->font());
+    m_downloadIndicator->setMinimumWidth(m_downloadIndicator->sizeHint().width() - metrics.horizontalAdvance(text) + metrics.horizontalAdvance(widest));
     const QString detail = active ? active->repo : QString();
     m_downloadIndicator->setToolTip(detail.isEmpty() ? "Open Downloads" : detail + " — open Downloads");
     m_downloadIndicator->setAccessibleName(text + (detail.isEmpty() ? QString() : ", " + detail));

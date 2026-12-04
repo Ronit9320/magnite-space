@@ -8,6 +8,9 @@
 #include <QPainter>
 #include <QPropertyAnimation>
 #include <QScreen>
+#include <QScrollArea>
+#include <QLayout>
+#include <algorithm>
 #include <QVBoxLayout>
 
 namespace {
@@ -55,6 +58,28 @@ SettingsDetailDialog::SettingsDetailDialog(QWidget* parent)
 }
 void SettingsDetailDialog::paintEvent(QPaintEvent*) {
     paintSurface(this);
+}
+void SettingsDetailDialog::fitToContent(QScrollArea* scroll, int width, int maxHeight) {
+    QWidget* body = scroll ? scroll->widget() : nullptr;
+    if (!body || !layout() || !body->layout()) return;
+    ensurePolished();
+    for (auto* child : findChildren<QWidget*>()) child->ensurePolished();
+    scroll->setMinimumHeight(0);
+    layout()->activate();
+    body->layout()->activate();
+    // The body's width: the dialog minus every layout margin between the dialog and the scroll area.
+    int inner = width;
+    for (QWidget* w = scroll; w && w != this; w = w->parentWidget())
+        if (w->parentWidget() && w->parentWidget()->layout()) {
+            const QMargins m = w->parentWidget()->layout()->contentsMargins();
+            inner -= m.left() + m.right();
+        }
+    const int content = body->hasHeightForWidth() ? body->heightForWidth(inner) : body->sizeHint().height();
+    const int total = layout()->hasHeightForWidth() ? layout()->totalHeightForWidth(width) : layout()->totalSizeHint().height();
+    const int chrome = total - scroll->sizeHint().height();
+    const int shown = std::clamp(content, std::min(120, content), std::max(120, maxHeight - chrome));
+    scroll->setMinimumHeight(shown);
+    resize(width, std::min(maxHeight, chrome + shown));
 }
 void SettingsWindow::paintEvent(QPaintEvent*) {
     paintSurface(this);

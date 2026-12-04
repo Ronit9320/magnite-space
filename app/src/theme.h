@@ -34,8 +34,11 @@ inline QString accentHover()   { return QStringLiteral("#FF784E"); }
 inline QString accentActive()  { return QStringLiteral("#E1491B"); }
 inline QString accentLabel()   { return isDark() ? QStringLiteral("#FF784E") : QStringLiteral("#B83D16"); }
 inline QString accentText()    { return QStringLiteral("#201D18"); }
-// Destructive-button hover + text-on-danger fills (status-error family).
-inline QString dangerHover()   { return isDark() ? QStringLiteral("#512D25") : QStringLiteral("#FFD0BD"); }
+// Destructive actions (delete, cancel download): a red, not the orange accent, so they never read as the primary action.
+// Text, resting fill and hover fill; selfCheck() keeps the hue well away from the accent and the text readable on both fills.
+inline QString dangerText()    { return isDark() ? QStringLiteral("#FF6B81") : QStringLiteral("#A01E33"); }
+inline QString dangerFill()    { return isDark() ? QStringLiteral("#26161A") : QStringLiteral("#F3E1DF"); }
+inline QString dangerHover()   { return isDark() ? QStringLiteral("#3D1E24") : QStringLiteral("#EDCACA"); }
 
 inline QString surfaceFill()         { return isDark() ? QStringLiteral("#111113") : QStringLiteral("#FFFEF8"); }
 inline QString surfaceFillHover()    { return isDark() ? QStringLiteral("#1A1A1D") : QStringLiteral("#E5E8D5"); }
@@ -94,6 +97,14 @@ inline QString accentSurface() {
     return QColor::fromRgbF(base.redF() * 0.92 + accent.redF() * 0.08,
                            base.greenF() * 0.92 + accent.greenF() * 0.08,
                            base.blueF() * 0.92 + accent.blueF() * 0.08).name();
+}
+
+// A checked toggle that filters or selects (Hub "Filters"): an accent tint strong enough to read as "on".
+inline QString accentSelectedFill() {
+    const QColor base(surfaceFill()), accent(accentPrimary());
+    return QColor::fromRgbF(base.redF() * 0.82 + accent.redF() * 0.18,
+                           base.greenF() * 0.82 + accent.greenF() * 0.18,
+                           base.blueF() * 0.82 + accent.blueF() * 0.18).name();
 }
 
 // Status tints for run pills and step marks: the status colour washed over the surface.

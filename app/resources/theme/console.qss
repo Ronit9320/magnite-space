@@ -52,8 +52,8 @@ QPushButton#primaryBtn:pressed { background: @accentActive; }
 QPushButton#cardPrimary:pressed { background: @accentActive; }
 QPushButton#primaryBtn:disabled { background: @insetBackground; color: @textMuted; border-color: transparent; }
 QPushButton#cardPrimary:disabled { background: @insetBackground; color: @textMuted; border-color: transparent; }
-QPushButton#destructiveBtn, QPushButton#cancelDownload { color: @statusError; }
-QPushButton#cardDanger { color: @statusError; }
+QPushButton#destructiveBtn, QPushButton#cancelDownload { color: @dangerText; background: @dangerFill; }
+QPushButton#cardDanger { color: @dangerText; background: @dangerFill; }
 QPushButton#destructiveBtn:hover, QPushButton#cancelDownload:hover { background: @dangerHover; }
 QPushButton#cardDanger:hover { background: @dangerHover; }
 QPushButton#libraryRowDelete { padding: 0; min-height: 0; background: transparent; border-color: transparent; }
@@ -305,7 +305,7 @@ QLabel#signalSecondaryReading { color: @textPrimary; font-family: @headingFont; 
 /* Approved web preview: training workspace hierarchy and density. */
 QWidget#trainingPage QLabel { font-size: 11px; }
 QWidget#trainingPage QLabel#trainingPageTitle { font-family: @headingFont; font-weight: 600; font-size: 32px; }
-QWidget#trainingPage QLabel#trainingTitleMarker { font-family: @monoFont; font-size: 11px; color: @textMuted; padding-left: 17px; border-left: 1px solid @divider; }
+QWidget#trainingPage QLabel#trainingTitleMarker { font-size: 11px; color: @textMuted; padding-left: 17px; border-left: 1px solid @divider; }
 QWidget#trainingPage QLabel#trainingBreadcrumb { font-size: 11px; color: @textMuted; }
 QWidget#trainingPage QLabel#trainingSubtitle { font-size: 12px; color: @textSecondary; }
 QWidget#trainingPage QLabel#trainingCardHeading, QWidget#trainingPage QLabel#trainingRecipeTitle { font-family: @headingFont; font-size: 13px; font-weight: 500; }
@@ -313,9 +313,9 @@ QWidget#trainingPage QLabel#trainingSectionTitle { font-family: @headingFont; fo
 QWidget#trainingPage QLabel#trainingEyebrow { font-size: 11px; color: @textMuted; letter-spacing: 2px; }
 QWidget#trainingPage QLabel#trainingRunTitle { font-family: @headingFont; font-size: 20px; }
 QWidget#trainingPage QLabel#trainingMicro { font-size: 11px; color: @textMuted; }
-QWidget#trainingPage QLabel#trainingTiny { font-size: 11px; color: @textMuted; font-family: @monoFont; }
-QWidget#trainingPage QLabel#trainingMono { font-size: 11px; font-family: @monoFont; }
-QWidget#trainingPage QLabel#trainingAccentMicro { font-size: 11px; font-family: @monoFont; color: @accentLabel; }
+QWidget#trainingPage QLabel#trainingTiny { font-size: 11px; color: @textMuted; }
+QWidget#trainingPage QLabel#trainingMono { font-size: 11px; }
+QWidget#trainingPage QLabel#trainingAccentMicro { font-size: 11px; color: @accentLabel; }
 QWidget#trainingPage QLabel#trainingBadge { background: @insetBackground; border: 1px solid transparent; border-radius: 10px; padding: 2px 8px; font-size: 11px; font-weight: 500; color: @textSecondary; }
 QWidget#trainingPage QLabel#trainingBadge[state="ok"] { color: @statusSuccess; }
 QWidget#trainingPage QLabel#trainingBadge[state="error"] { color: @statusError; }
@@ -325,6 +325,8 @@ QWidget#trainingPage QLabel#trainingStatLabel { font-size: 11px; color: @textMut
 QWidget#trainingPage QLabel#trainingStatAccent { font-family: @headingFont; font-size: 28px; color: @accentLabel; }
 QWidget#trainingPage QLabel#trainingStatValue { font-family: @headingFont; font-size: 28px; }
 QWidget#trainingPage QLabel#trainingStatNote { font-size: 11px; color: @textMuted; }
+/* No measurement yet: the placeholder dash stays quiet instead of a large accent mark. */
+QWidget#trainingPage QLabel#trainingStatValue[empty="true"], QWidget#trainingPage QLabel#trainingStatAccent[empty="true"] { color: @textMuted; }
 QWidget#trainingPage QLabel#trainingLegend { font-size: 11px; color: @textMuted; }
 QWidget#trainingPage QLabel#trainingAxis { font-family: @monoFont; font-size: 11px; color: @textMuted; letter-spacing: 1px; qproperty-alignment: AlignCenter; }
 QWidget#trainingPage QTabBar#trainingMetricTabs { font-size: 11px; }
@@ -343,7 +345,7 @@ QWidget#trainingPage QListWidget#trainingRuns::item { border: 1px solid transpar
 QWidget#trainingPage QListWidget#trainingRuns::item:selected { background: @surfaceFill; border: 1px solid transparent; }
 QWidget#trainingPage QWidget#trainingIndexItem { border: none; background: transparent; }
 QWidget#trainingPage QLabel#trainingIndexName { font-size: 13px; font-weight: 500; }
-QWidget#trainingPage QLabel#trainingIndexState { font-size: 11px; color: @textMuted; font-family: @monoFont; }
+QWidget#trainingPage QLabel#trainingIndexState { font-size: 11px; color: @textMuted; }
 QWidget#trainingPage QLabel#trainingTableName { font-size: 14px; font-weight: 500; color: @textPrimary; }
 QWidget#trainingPage QLabel#trainingTableMeta { font-size: 11px; color: @textMuted; }
 QWidget#trainingPage QLabel#trainingIndexLoss { font-family: @headingFont; font-size: 16px; }
@@ -354,7 +356,9 @@ QWidget#trainingPage QTableWidget#trainingExperimentTable QHeaderView::section {
 QWidget#trainingPage QLabel#trainingRecipeSummary { font-size: 12px; padding: 8px 0; }
 QWidget#trainingPage QPushButton { font-size: 11px; }
 QWidget#trainingPage QPushButton#trainingReuseRun { background: @insetBackground; font-size: 11px; }
-QWidget#trainingPage QPushButton#trainingStopRun, QWidget#trainingPage QPushButton#trainingConfigureRun { font-size: 11px; padding: 3px 0; min-height: 18px; }
+QWidget#trainingPage QPushButton#trainingStopRun { font-size: 11px; padding: 3px 0; min-height: 18px; }
+/* A fixed value in a Training form keeps its field box, so the grid of fields stays even (muted text, no chevron). */
+QWidget#trainingPage QComboBox:disabled, QDialog#trainingRunDialog QComboBox:disabled { background: @insetBackground; }
 QWidget#trainingPage QPushButton#trainingLogToggle { padding: 10px 14px; font-size: 11px; text-align: left; }
 QWidget#trainingPage QLineEdit#trainingRunSearch { font-size: 11px; padding: 8px 10px; }
 QWidget#trainingPage QFrame#recipeNode { border: none; }
@@ -397,7 +401,7 @@ QDialog#trainingRunDialog QLabel#trainingDialogStatus[state="error"] { color: @s
 QDialog#trainingRunDialog QLabel#trainingDialogStatus[state="warn"] { color: @statusWarning; }
 QWidget#trainingPage QFrame#trainingFeedback { background: @insetBackground; border: 1px solid transparent; border-radius: 6px; }
 QWidget#trainingPage QFrame#trainingFeedback QLabel#statusLabel { background: transparent; border: none; padding: 0; }
-QWidget#trainingPage QPushButton#trainingDismissStatus { padding: 3px; min-height: 22px; }
+QWidget#trainingPage QPushButton#trainingDismissStatus { padding: 0; border: none; min-width: 30px; max-width: 30px; min-height: 30px; max-height: 30px; }   /* the 30 px target of dialog close buttons */
 
 /* Instant chart readouts are local overlays, not delayed platform tooltips. */
 QLabel#trainingChartHover, QWidget#trainingPage QLabel#trainingChartHover {
@@ -426,6 +430,8 @@ QScrollBar[innerScroll="true"]:vertical { width: 12px; margin: 0; }
 QScrollBar[innerScroll="true"]:horizontal { height: 12px; margin: 0; }
 QScrollBar[innerScroll="true"][scrollActive="false"]::handle:vertical,
 QScrollBar[innerScroll="true"][scrollActive="false"]::handle:horizontal { background: transparent; }
+/* An inner area with content below the fold (the new-run dialog) keeps a quiet handle while idle. */
+QScrollBar[innerScroll="true"][scrollActive="false"][scrollHint="true"]::handle:vertical { background: @controlBorder; }
 QScrollBar[innerScroll="true"][scrollActive="true"]::handle:vertical,
 QScrollBar[innerScroll="true"][scrollActive="true"]::handle:horizontal { background: @accentPrimary; }
 
@@ -451,7 +457,7 @@ QFrame#settingsRule { background: @divider; border: none; }
 QFrame#settingsNote { background: @canvasBackground; border: 1px solid transparent; border-radius: 8px; }
 QPushButton#settingsClose { padding: 0; min-height: 0; font-size: 20px; }
 QScrollArea#settingsScroll, QScrollArea#settingsScroll > QWidget, QScrollArea#settingsScroll > QWidget > QWidget { background: transparent; border: none; }
-QPushButton#deleteAllChats { color: @statusError; }
+QPushButton#deleteAllChats { color: @dangerText; background: @dangerFill; }
 
 QPushButton[themeChoice="true"] { min-height: 143px; max-height: 143px; min-width: 110px; padding: 0; }
 
@@ -540,13 +546,13 @@ QLabel#hubLocalState { font-size: 11px; color: @statusSuccess; }
 QLabel#hubTag { background: @insetBackground; color: @textSecondary; padding: 3px 8px; border-radius: 6px; font-size: 11px; }
 QLabel#hubCallout { background: @insetBackground; border-left: 2px solid transparent; padding: 12px; color: @textSecondary; }
 QFrame#hubModelCard, QFrame#hubFilters, QFrame#hubDownloadStrip, QFrame#hubCompareTray { background: @surfaceFill; border: 1px solid transparent; border-radius: 10px; }
-QPushButton#hubFiltersToggle:checked { background: @surfaceFillActive; color: @accentLabel; }
+QPushButton#hubFiltersToggle:checked { background: @accentSelectedFill; color: @accentLabel; border: 1px solid @accentLabel; }
 QPushButton#hubViewDetails { background: transparent; border: none; color: @textPrimary; padding: 6px 8px; }
 QPushButton#hubViewDetails:hover { background: @surfaceFillHover; }
 
 QWidget#modelHubPanel QCheckBox::indicator {
     width: 13px; height: 13px;
-    border: 1px solid transparent;
+    border: 1px solid @controlBorder;
     border-radius: 3px;
     background: @canvasBackground;
 }
@@ -586,7 +592,10 @@ QPushButton#downloadIndicator:hover { background: @surfaceFillHover; }
 QWidget#downloadsPanel QFrame#hubSurface { background: @canvasBackground; }
 QFrame#downloadRow { background: transparent; border: none; border-top: 1px solid @divider; border-radius: 0; }
 QFrame#downloadRow[first="true"] { border-top: none; }
-QFrame#hubDetailDownload { background: @insetBackground; border: 1px solid transparent; border-radius: 8px; }
+/* Surface fill (not inset) so the inset progress track stays visible at 0%. */
+QFrame#hubDetailDownload { background: @surfaceFill; border: 1px solid transparent; border-radius: 8px; }
+/* The Hub status line sits under the scrolling cards; a divider keeps the last row from running into it. */
+QWidget#modelHubPanel QLabel#statusLabel[hubFooter="true"] { border-top: 1px solid @divider; padding-top: 8px; }
 QLabel#appToastText { font-size: 13px; color: @textPrimary; }
 QLabel#appToastText[tone="error"] { color: @statusError; }
 QLabel#appToastText[tone="ok"] { color: @statusSuccess; }

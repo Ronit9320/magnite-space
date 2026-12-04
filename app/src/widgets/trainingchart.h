@@ -35,6 +35,7 @@ private:
     void syncExpanded();
     static QPair<double, double> stepRange(const QList<Sample> &values);
     Button *m_expandButton = nullptr;
+    bool m_canExpand = true;   // false for the chart inside the expanded window
     QPointer<QDialog> m_expandedDialog;
     QPointer<TrainingChart> m_expandedChart;
     QString m_metric;

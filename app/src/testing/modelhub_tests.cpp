@@ -5,6 +5,7 @@
 #include "download_manager.h"
 #include "backend_client.h"
 #include "theme.h"
+#include "widgets/button.h"
 
 #include <QApplication>
 #include <QAbstractButton>
@@ -32,6 +33,7 @@
 #include <QSettings>
 #include <QUrl>
 #include <QUrlQuery>
+#include <climits>
 #include <cstdio>
 
 namespace {
@@ -172,9 +174,35 @@ int runModelHubChecks(const QString &directory) {
         Theme::applyPreferences();
         hub.resize(before);
     }
+    {   // A card's model name starts in line with its publisher row and description (no button inset).
+        bool aligned = false;
+        for (auto *card : hub.findChildren<QWidget *>("hubModelCard")) {
+            auto *name = card->findChild<Button *>("hubModelName");
+            auto *text = card->findChild<QLabel *>("hubCardDescription");
+            if (card->isHidden() || !name || !text) continue;
+            aligned = name->mapTo(&hub, name->labelRect().topLeft()).x() == text->mapTo(&hub, QPoint()).x();
+            break;
+        }
+        check(aligned, "card model names line up with the description under them");
+    }
+    // Accent ink in a grab: the checked Filters toggle is tinted and outlined, the resting one is not.
+    const auto accentPixels = [](QWidget *widget) {
+        const QImage image = widget->grab().toImage();
+        const QColor accent(Theme::accentLabel());
+        int count = 0;
+        for (int y = 0; y < image.height(); ++y)
+            for (int x = 0; x < image.width(); ++x) {
+                const QColor c = image.pixelColor(x, y);
+                count += qAbs(c.red() - accent.red()) < 30 && qAbs(c.green() - accent.green()) < 30 && qAbs(c.blue() - accent.blue()) < 30;
+            }
+        return count;
+    };
+    const int restingAccent = accentPixels(filter);
     check(options->isHidden(), "desktop filters start collapsed");
     filter->click();
     check(!options->isHidden(), "desktop filter button expands options");
+    pump(200);
+    check(restingAccent == 0 && accentPixels(filter) > 40, "the open Filters toggle is clearly marked in the accent");
     local->setChecked(true);
     check(cards() == 1 && filter->text().contains("1"), "availability filter updates cards and count");
     filter->click();
@@ -208,6 +236,11 @@ int runModelHubChecks(const QString &directory) {
         auto *refresh = dialog->findChild<QPushButton *>("hubRefreshDevice");
         check(waitFor([&] { return refresh->isEnabled(); }), "device readings finish refreshing");
         if (!directory.isEmpty()) dialog->grab().save(QDir(directory).filePath(QString("modelhub-device-") + (Theme::isDark() ? "dark" : "light") + ".png"));
+        if (auto *scroll = dialog->findChild<QScrollArea *>()) {
+            // Sized to its rows: every row shows without scrolling, and no empty band sits above the buttons.
+            const int spare = scroll->viewport()->height() - scroll->widget()->sizeHint().height();
+            check(scroll->verticalScrollBar()->maximum() == 0 && spare <= 8, "device details fits its rows without a gap or a scrollbar");
+        }
         fixture.telemetryStatus = 503;
         refresh->click();
         check(waitFor([&] { return refresh->isEnabled(); }), "failed device refresh allows retry");
@@ -232,6 +265,19 @@ int runModelHubChecks(const QString &directory) {
         auto *scroll = dialog->findChild<QScrollArea *>("hubComparisonScroll");
         check(scroll && scroll->horizontalScrollBar()->maximum() == 0, "comparison columns fit the dialog width");
         check(dialog->findChildren<QPushButton *>("hubComparisonModelName").size() == 2, "comparison has clickable model headers");
+        {   // The header row is as tall as its contents, and its divider starts where the table rows start.
+            const auto heads = dialog->findChildren<QFrame *>("hubComparisonHeader");
+            const auto cells = dialog->findChildren<QFrame *>("hubComparisonCell");
+            bool compact = !heads.isEmpty() && !cells.isEmpty();
+            int left = INT_MAX;
+            int needed = 0;
+            for (auto *head : heads) {
+                needed = qMax(needed, head->hasHeightForWidth() ? head->heightForWidth(head->width()) : head->sizeHint().height());
+                left = qMin(left, head->mapTo(dialog, QPoint()).x());
+            }
+            for (auto *head : heads) compact &= head->height() <= needed + 4;
+            check(compact && !cells.isEmpty() && left == cells.first()->mapTo(dialog, QPoint()).x(), "comparison header row is compact and its divider spans the table");
+        }
         if (!directory.isEmpty()) dialog->grab().save(QDir(directory).filePath(QString("modelhub-compare-") + (Theme::isDark() ? "dark" : "light") + ".png"));
         dialog->reject();
     });

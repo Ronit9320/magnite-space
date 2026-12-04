@@ -223,6 +223,7 @@ Button *modelLink(const QString &repo, QWidget *parent) {
     button->setObjectName("hubModelName");
     button->setProperty("wordWrap", true);
     button->setProperty("leftAligned", true);
+    button->setProperty("flushLabel", true);
     button->setProperty("hubRepo", repo);
     button->setFlat(true);
     button->setMinimumWidth(0);
@@ -307,6 +308,12 @@ QWidget *scrollPage(QWidget *body, QWidget *parent) {
     return scroll;
 }
 
+// Room for a utility dialog: the window it opens over (or the screen, if smaller), less a margin.
+int dialogRoom(const QWidget *panel) {
+    const QWidget *host = panel->window();
+    return std::min(host->height(), host->screen()->availableGeometry().height()) - 60;
+}
+
 QTableWidget *table(const QStringList &headers, QWidget *parent) {
     auto *widget = new QTableWidget(0, headers.size(), parent);
     widget->setHorizontalHeaderLabels(headers);
@@ -330,7 +337,7 @@ ModelHubPanel::ModelHubPanel(QWidget *parent)
     setupDiscovery();
     m_details = new QWidget(m_pages);
     m_detailLayout = new QVBoxLayout(m_details);
-    m_detailLayout->setContentsMargins(0, 0, 0, 0);
+    m_detailLayout->setContentsMargins(0, 0, 0, 16);
     m_detailLayout->setSpacing(18);
     m_pages->addWidget(scrollPage(m_details, m_pages));
     m_downloadStrip = new QFrame(this);
@@ -354,6 +361,7 @@ ModelHubPanel::ModelHubPanel(QWidget *parent)
     contentLayout()->addWidget(m_downloadStrip);
     m_downloadStrip->hide();
     m_status = label("Connect to the backend to discover models.", "statusLabel", this);
+    m_status->setProperty("hubFooter", true);   // a divider separates it from the scrolling cards
     contentLayout()->addWidget(m_status);
     connect(m_cancelButton, &QPushButton::clicked, this, &ModelHubPanel::cancelDownload);
     setDownloadManager(new DownloadManager(this));
@@ -368,7 +376,7 @@ ModelHubPanel::ModelHubPanel(QWidget *parent)
 void ModelHubPanel::setupDiscovery() {
     m_discovery = new QWidget(m_pages);
     auto *layout = new QVBoxLayout(m_discovery);
-    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setContentsMargins(0, 0, 0, 16);
     layout->setSpacing(18);
     layout->addWidget(label("Model hub", "hubPageTitle", m_discovery));
     layout->addWidget(label("Find, understand and run the right model for your work.", "panelSubtitle", m_discovery));
@@ -379,6 +387,7 @@ void ModelHubPanel::setupDiscovery() {
     device->setSpacing(14);
     auto *deviceIcon = label({}, "hubDeviceIcon", deviceCard);
     deviceIcon->setProperty("themeIcon", "cpu");
+    deviceIcon->setProperty("themeIconSize", 22);
     deviceIcon->setPixmap(Theme::coloredIcon("cpu", QColor(Theme::textSecondary()), 22).pixmap(22, 22));
     deviceIcon->setFixedSize(28, 28);
     deviceIcon->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
@@ -392,6 +401,9 @@ void ModelHubPanel::setupDiscovery() {
     auto *memory = new QVBoxLayout;
     memory->setSpacing(7);
     m_deviceMeta = label("Memory unavailable", "hubSmallMeta", deviceCard);
+    // One line ("6.3 GB / 8.6 GB UNIFIED/SYSTEM RAM in use"); the device name column gives way instead.
+    m_deviceMeta->setWordWrap(false);
+    m_deviceMeta->setSizePolicy(QSizePolicy::Minimum, QSizePolicy::Preferred);
     memory->addWidget(m_deviceMeta);
     m_deviceUsage = new ProgressBar(deviceCard);
     m_deviceUsage->setObjectName("hubDeviceUsage");
@@ -422,6 +434,7 @@ void ModelHubPanel::setupDiscovery() {
     m_filterButton->setObjectName("hubFiltersToggle");
     m_filterButton->setAccessibleName("Show model filters");
     m_filterButton->setCheckable(true);
+    m_filterButton->setProperty("selectionToggle", true);
     m_filterButton->setProperty("expanded", false);
     m_sort = new ComboBox(m_discovery);
     m_sort->setObjectName("hubSort");
@@ -818,7 +831,19 @@ void ModelHubPanel::showComparison() {
     grid->setContentsMargins(0, 0, 0, 0);
     grid->setSpacing(0);
     grid->setColumnMinimumWidth(0, 120);
-    grid->addWidget(label("Model", "hubSmallMeta", body), 0, 0);
+    {
+        // The caption cell carries the header divider too, so the line runs under the whole header row.
+        auto *caption = new QFrame(body);
+        caption->setObjectName("hubComparisonHeader");
+        auto *captionLayout = new QVBoxLayout(caption);
+        captionLayout->setContentsMargins(0, 10, 12, 18);
+        auto *text = label("Model", "hubSmallMeta", caption);
+        text->setMinimumHeight(25);   // centred on the publisher avatar beside it
+        text->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+        captionLayout->addWidget(text);
+        captionLayout->addStretch();
+        grid->addWidget(caption, 0, 0);
+    }
     const QStringList fields = {"Parameters", "Max. context", "Repository size", "FP16 weights", "License", "Task", "Weight formats", "Languages"};
     for (int row = 0; row < fields.size(); ++row) {
         auto *cell = new QFrame(body);
@@ -866,7 +891,8 @@ void ModelHubPanel::showComparison() {
             grid->addWidget(cell, row + 1, column + 1);
         }
     }
-    auto *scroll = scrollPage(body, &dialog);
+    grid->setRowStretch(fields.size() + 1, 1);   // spare height goes below the table, never into the header row
+    auto *scroll = qobject_cast<QScrollArea *>(scrollPage(body, &dialog));
     scroll->setObjectName("hubComparisonScroll");
     layout->addWidget(scroll, 1);
     layout->addWidget(label("FP16 weights exclude KV cache and runtime overhead. Check each model’s local setup for a context-specific estimate.", "hubSmallMeta", &dialog));
@@ -877,6 +903,7 @@ void ModelHubPanel::showComparison() {
     connect(close, &QPushButton::clicked, &dialog, &QDialog::reject);
     buttons->addWidget(close);
     layout->addLayout(buttons);
+    dialog.fitToContent(scroll, dialog.width(), dialogRoom(this));
     dialog.exec();
 }
 
@@ -1058,6 +1085,8 @@ void ModelHubPanel::renderDetails() {
         auto *mark = label({}, "hubAccentIcon", card);
         mark->setFixedSize(20, 20);
         mark->setProperty("themeIcon", use[0]);
+        mark->setProperty("themeIconSize", 18);
+        mark->setProperty("themeIconTone", "accent");
         mark->setPixmap(Theme::coloredIcon(use[0], QColor(Theme::accentLabel()), 18).pixmap(18, 18));
         body->addWidget(mark);
         body->addWidget(label(use[1], "hubSmallTitle", card));
@@ -1143,7 +1172,10 @@ void ModelHubPanel::renderDetails() {
     columns->addWidget(m_tabs, 1);
 
     auto *rail = new QWidget(m_details);
-    rail->setFixedWidth(292);
+    // At least 292px; wider when larger text needs it, so the estimate pickers never cut their choice short.
+    rail->setMinimumWidth(292);
+    rail->setMaximumWidth(380);
+    rail->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Preferred);
     auto *railLayout = new QVBoxLayout(rail);
     railLayout->setContentsMargins(0, 0, 0, 0);
     railLayout->setSpacing(18);
@@ -1151,14 +1183,17 @@ void ModelHubPanel::renderDetails() {
     m_memoryStatus = label("MEMORY ESTIMATE", "hubEstimateStatus", setup->parentWidget());
     setup->addWidget(label("Your local setup", "hubSectionTitle", setup->parentWidget()));
     m_detailDevice = label(known(m_telemetry.value("device").toString()), "hubSmallMeta", setup->parentWidget());
-    auto *deviceRow = new QHBoxLayout;
-    deviceRow->addWidget(m_detailDevice, 1);
+    // The device text has the rail's full width (two clean lines); the link sits under it, in line with the text.
+    auto *deviceRow = new QVBoxLayout;
+    deviceRow->setSpacing(4);
+    deviceRow->addWidget(m_detailDevice);
     auto *device = new Button("Device details →", setup->parentWidget());
     device->setFlat(true);
     device->setObjectName("hubTextLink");
-    device->setMinimumWidth(120);
+    device->setProperty("flushLabel", true);
+    device->setProperty("leftAligned", true);
     connect(device, &QPushButton::clicked, this, &ModelHubPanel::showDeviceDetails);
-    deviceRow->addWidget(device);
+    deviceRow->addWidget(device, 0, Qt::AlignLeft);
     setup->addLayout(deviceRow);
     m_detailStatus = label(m_detailLoading ? "Loading publisher metadata…" : m_detailError, "hubMeta", setup->parentWidget());
     m_detailStatus->setVisible(m_detailLoading || !m_detailError.isEmpty());
@@ -1358,7 +1393,7 @@ void ModelHubPanel::showDeviceDetails() {
     SettingsDetailDialog dialog(this);
     dialog.setObjectName("hubDeviceDialog");
     dialog.setWindowTitle("Your device");
-    dialog.resize(580, 620);
+    dialog.resize(580, 480);
     dialog.setMinimumWidth(480);
     auto *layout = new QVBoxLayout(&dialog);
     layout->setContentsMargins(24, 22, 24, 20);
@@ -1372,7 +1407,8 @@ void ModelHubPanel::showDeviceDetails() {
     auto *fields = new QVBoxLayout(body);
     fields->setContentsMargins(0, 0, 0, 0);
     fields->setSpacing(0);
-    layout->addWidget(scrollPage(body, &dialog), 1);
+    auto *deviceScroll = qobject_cast<QScrollArea *>(scrollPage(body, &dialog));
+    layout->addWidget(deviceScroll, 1);
     auto *actions = new QHBoxLayout;
     auto *refresh = new Button("Refresh readings", &dialog);
     refresh->setObjectName("hubRefreshDevice");
@@ -1408,6 +1444,7 @@ void ModelHubPanel::showDeviceDetails() {
     connect(refresh, &QPushButton::clicked, this, &ModelHubPanel::refreshDevice);
     connect(close, &QPushButton::clicked, &dialog, &QDialog::reject);
     render();
+    dialog.fitToContent(deviceScroll, dialog.width(), dialogRoom(this));
     refreshDevice();
     dialog.exec();
 }
