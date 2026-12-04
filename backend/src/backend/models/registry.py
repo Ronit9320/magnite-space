@@ -242,7 +242,7 @@ class ModelRegistry:
     # ---- HuggingFace Hub ----------------------------------------------
 
     def search_hub(self, query: str, limit: int = 20, offset: int = 0, *,
-                   discover: bool = False) -> list[HubSearchResult]:
+                   discover: bool = False, task: str = "") -> list[HubSearchResult]:
         """One page of Hub results, each marked if it is already downloaded.
 
         The Hub client has no offset, only a lazy iterator, so a page is a slice
@@ -250,6 +250,8 @@ class ModelRegistry:
         is what keeps consecutive pages from overlapping.
         """
         options = {"search": query, "limit": offset + limit}
+        if task:
+            options["pipeline_tag"] = task   # filtered by the Hub, so paging and counts follow it
         if discover:
             options.update(sort="downloads", expand=[
                 "downloads", "likes", "gated", "cardData", "tags", "config",

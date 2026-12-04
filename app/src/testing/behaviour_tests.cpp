@@ -74,6 +74,7 @@ public:
     QHash<QString, QByteArray> routes;
     QHash<QString, int> delays;   // milliseconds before answering a path, to fix response order
     QStringList requests;
+    QStringList targets;   // path and query of each request
 
     RouteFixture() {
         connect(this, &QTcpServer::newConnection, this, [this] {
@@ -88,6 +89,7 @@ public:
                     const auto firstLine = buffer.left(buffer.indexOf("\r\n"));
                     const QString path = QUrl("http://fixture" + QString::fromUtf8(firstLine.split(' ').value(1))).path();
                     requests << QString::fromUtf8(firstLine.split(' ').value(0)) + ' ' + path;
+                    targets << QString::fromUtf8(firstLine.split(' ').value(1));
                     socket->setProperty("responded", true);
                     const bool known = routes.contains(path);
                     const QByteArray body = known ? routes.value(path) : QByteArray("{}");
@@ -946,6 +948,72 @@ void comboOpenChecks() {
     check(draftDataset->currentText() == "notes", "the dialog starts from the chosen dataset: " + draftDataset->currentText());
     dialog->reject();
 }
+// Items 22-24: the hub opens on chat models, filtered by the Hub; the choice is remembered and the count
+// says what is shown, in plain words.
+QLabel *hubResultCount(ModelHubPanel &hub) {
+    for (auto *label : hub.findChildren<QLabel *>()) if (label->accessibleName() == "Result count") return label;
+    return nullptr;
+}
+
+void hubTaskChecks() {
+    QSettings().remove("hub/task");
+    RouteFixture fixture;
+    if (!fixture.listen(QHostAddress::LocalHost)) { check(false, "fixture listens"); return; }
+    const QJsonArray two{QJsonObject{{"repo_id", "org/Chat-A"}, {"pipeline_tag", "text-generation"}, {"formats", QJsonArray{"gguf"}}},
+                         QJsonObject{{"repo_id", "other/Chat-B"}, {"pipeline_tag", "text-generation"}, {"formats", QJsonArray{"gguf"}}}};
+    fixture.routes["/models/discover"] = json(two);
+    fixture.routes["/models/sizes"] = "{}";
+    fixture.routes["/training/telemetry"] = "{}";
+    auto lastDiscover = [&fixture] {
+        for (int i = fixture.targets.size() - 1; i >= 0; --i) if (fixture.targets[i].startsWith("/models/discover")) return fixture.targets[i];
+        return QString();
+    };
+    auto discoverCount = [&fixture] { return fixture.targets.filter(QRegularExpression("^/models/discover")).size(); };
+    BackendClient client;
+    client.setBaseUrl(QString("http://127.0.0.1:%1").arg(fixture.serverPort()));
+    {
+        ModelHubPanel hub;
+        hub.resize(1180, 850);
+        hub.setBackendClient(&client);
+        hub.show();
+        auto *task = hub.findChild<QComboBox *>("hubTaskFilter");
+        auto *count = hubResultCount(hub);
+        check(task && count, "the task filter and result count are findable");
+        if (!task || !count) return;
+        check(waitFor([&] { return count->text().startsWith("2 "); }), "results arrive: " + count->text());
+        check(lastDiscover().contains("task=text-generation"), "the hub asks the Hub for chat models by default: " + lastDiscover());
+        check(task->currentData().toString() == "text-generation" && task->currentText() == "Text generation", "the task filter starts on Text generation: " + task->currentText());
+        check(count->text() == "2 models · Text generation", "the count says what is shown: " + count->text());
+        QStringList visible;
+        for (auto *label : hub.findChildren<QLabel *>()) if (label->isVisibleTo(&hub) && !label->text().isEmpty()) visible << label->text();
+        check(visible.filter("loaded", Qt::CaseInsensitive).isEmpty(), "no text calls search results “loaded”: " + visible.filter("loaded", Qt::CaseInsensitive).join(" | "));
+        check(visible.filter(QRegularExpression("^2 models")).size() == 1, "the count is not repeated in the footer: " + visible.filter("2 models").join(" | "));
+        QStringList labels;
+        for (int i = 0; i < task->count(); ++i) labels << task->itemText(i);
+        check(labels.filter("-").isEmpty() && labels.contains("All tasks"), "task choices read as words: " + labels.join(", "));
+        auto *publisher = hub.findChild<QComboBox *>("hubPublisherFilter");
+        if (publisher) {
+            publisher->setCurrentIndex(publisher->findData("org"));
+            pump(50);
+            check(count->text() == "1 of 2 shown · Text generation", "a local filter says how many are shown: " + count->text());
+            publisher->setCurrentIndex(0);
+        } else check(false, "the publisher filter is findable");
+        fixture.routes["/models/discover"] = json(QJsonArray{two[0]});
+        const int before = discoverCount();
+        task->setCurrentIndex(task->findData(""));
+        check(waitFor([&] { return discoverCount() > before && count->text().startsWith("1 "); }), "changing the task searches again: " + count->text());
+        check(!lastDiscover().contains("task="), "All tasks asks without a task: " + lastDiscover());
+        check(count->text() == "1 model", "one result is singular: " + count->text());
+    }
+    {
+        ModelHubPanel again;
+        again.setBackendClient(&client);
+        again.show();
+        auto *task = again.findChild<QComboBox *>("hubTaskFilter");
+        check(task && task->currentData().toString().isEmpty(), "the task choice is remembered: " + (task ? task->currentText() : QString()));
+    }
+    QSettings().remove("hub/task");
+}
 }  // namespace
 
 int runBehaviourChecks() {
@@ -972,6 +1040,7 @@ int runBehaviourChecks() {
     datasetPreviewChecks();
     largeTextLabelChecks();
     comboOpenChecks();
+    hubTaskChecks();
     fprintf(stderr, "[behaviour] %s (%d failures)\n", failures ? "FAIL" : "PASS", failures);
     return failures;
 }

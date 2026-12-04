@@ -12,6 +12,9 @@
 #include "widgets/progressbar.h"
 #include "widgets/surface.h"
 #include "widgets/settingswindow.h"
+#include "textformat.h"
+
+#include <QSettings>
 #include "widgets/tabwidget.h"
 
 #include <QApplication>
@@ -197,13 +200,26 @@ void addPills(QVBoxLayout *body, const QStringList &values) {
     body->addLayout(row);
 }
 
-QString taskName(const QJsonObject &model) {
-    QString name = model.value("pipeline_tag").toString();
-    if (name.isEmpty()) return "General model";
+// One human name per Hub task, shared by the cards, the details page and the Task filter.
+QString taskLabel(const QString &tag) {
+    static const QHash<QString, QString> names{
+        {"text-generation", "Text generation"}, {"image-text-to-text", "Image and text to text"},
+        {"feature-extraction", "Embeddings"}, {"sentence-similarity", "Sentence similarity"},
+        {"automatic-speech-recognition", "Speech recognition"}, {"text-to-speech", "Text to speech"},
+        {"text-to-image", "Text to image"}, {"image-to-text", "Image to text"}, {"text-ranking", "Reranking"}};
+    if (tag.isEmpty() || names.contains(tag)) return names.value(tag);
+    QString name = tag;
     name.replace('-', ' ');
     name[0] = name[0].toUpper();
     return name;
 }
+
+QString taskName(const QJsonObject &model) {
+    const QString name = taskLabel(model.value("pipeline_tag").toString());
+    return name.isEmpty() ? QString("General model") : name;
+}
+
+constexpr auto defaultHubTask = "text-generation";   // the hub opens on models the app can chat with
 
 QString description(const QJsonObject &model) {
     const QString task = model.value("pipeline_tag").toString();
@@ -439,7 +455,7 @@ void ModelHubPanel::setupDiscovery() {
     m_filterButton->setProperty("expanded", false);
     m_sort = new ComboBox(m_discovery);
     m_sort->setObjectName("hubSort");
-    m_sort->setAccessibleName("Sort loaded models");
+    m_sort->setAccessibleName("Sort models");
     m_sort->addItems({"Most downloaded", "Most liked", "Smallest repository", "Name A–Z"});
     search->addWidget(m_search, 1);
     search->addWidget(m_filterButton);
@@ -468,7 +484,23 @@ void ModelHubPanel::setupDiscovery() {
     addFilter("Task", m_task);
     addFilter("Publisher", m_publisher);
     addFilter("Weight format", m_format);
+    m_task->setObjectName("hubTaskFilter");
+    // The task is filtered by the Hub itself, so the count and paging follow it; the choice is remembered.
+    disconnect(m_task, nullptr, this, nullptr);
+    m_publisher->setObjectName("hubPublisherFilter");
+    m_format->setObjectName("hubFormatFilter");
     m_task->addItem("All tasks", "");
+    for (const auto *tag : {"text-generation", "image-text-to-text", "feature-extraction", "automatic-speech-recognition", "text-to-image"})
+        m_task->addItem(taskLabel(tag), QString(tag));
+    {
+        const QString remembered = QSettings().value("hub/task", defaultHubTask).toString();
+        if (m_task->findData(remembered) < 0) m_task->addItem(taskLabel(remembered), remembered);
+        m_task->setCurrentIndex(m_task->findData(remembered));
+    }
+    connect(m_task, &QComboBox::currentIndexChanged, this, [this] {
+        QSettings().setValue("hub/task", m_task->currentData().toString());
+        this->search();
+    });
     m_publisher->addItem("All publishers", "");
     m_format->addItem("All formats", "");
     m_format->addItem("GGUF", "gguf");
@@ -487,6 +519,7 @@ void ModelHubPanel::setupDiscovery() {
     layout->addWidget(m_filters);
     m_filters->hide();
     m_resultCount = label("Discover models from Hugging Face", "hubMeta", m_discovery);
+    m_resultCount->setAccessibleName("Result count");
     layout->addWidget(m_resultCount);
     m_cardHost = new QWidget(m_discovery);
     m_flow = new FlowLayout(m_cardHost, 14, 14);
@@ -592,6 +625,7 @@ void ModelHubPanel::search(bool append) {
     query.addQueryItem("q", m_query);
     query.addQueryItem("limit", QString::number(pageSize));
     query.addQueryItem("offset", QString::number(offset));
+    if (const auto task = m_task->currentData().toString(); !task.isEmpty()) query.addQueryItem("task", task);
     m_searchButton->setText("Searching…");
     m_loadMore->setEnabled(false);
     if (m_models.isEmpty()) m_empty->hide();
@@ -619,7 +653,7 @@ void ModelHubPanel::search(bool append) {
         m_hasMore = document.array().size() == pageSize && m_offset <= 1000;
         updateFilterChoices();
         renderCards();
-        status(QString("%1 models loaded from Hugging Face. Filters apply to loaded results.").arg(m_models.size()));
+        status(QString());   // the result count above the cards says what was found
         emit searchFinished();
         QUrlQuery sizes;
         for (const auto &value : document.array()) sizes.addQueryItem("repo", repoId(value.toObject()));
@@ -636,12 +670,12 @@ void ModelHubPanel::search(bool append) {
 }
 
 void ModelHubPanel::updateFilterChoices() {
-    auto fill = [this](ComboBox *combo, const QString &all, bool publisher) {
+    auto fill = [this](ComboBox *combo, const QString &all) {
         const auto selected = combo->currentData().toString();
         QSignalBlocker block(combo);
         QSet<QString> values;
         for (const auto &model : m_models) {
-            const auto value = publisher ? repoId(model).section('/', 0, 0) : model.value("pipeline_tag").toString();
+            const auto value = repoId(model).section('/', 0, 0);
             if (!value.isEmpty()) values.insert(value);
         }
         QStringList sorted = values.values();
@@ -652,13 +686,12 @@ void ModelHubPanel::updateFilterChoices() {
         const int index = combo->findData(selected);
         combo->setCurrentIndex(index < 0 ? 0 : index);
     };
-    fill(m_task, "All tasks", false);
-    fill(m_publisher, "All publishers", true);
+    fill(m_publisher, "All publishers");
 }
 
 void ModelHubPanel::resetFilters() {
-    const QSignalBlocker task(m_task), publisher(m_publisher), format(m_format), local(m_localOnly);
-    m_task->setCurrentIndex(0);
+    const QSignalBlocker publisher(m_publisher), format(m_format), local(m_localOnly);
+    m_task->setCurrentIndex(m_task->findData(defaultHubTask));   // searches again when it changes
     m_publisher->setCurrentIndex(0);
     m_format->setCurrentIndex(0);
     m_localOnly->setChecked(false);
@@ -686,7 +719,6 @@ void ModelHubPanel::renderCards() {
     int shown = 0;
     for (const auto &model : sorted) {
         const auto repo = repoId(model);
-        if (!m_task->currentData().toString().isEmpty() && model.value("pipeline_tag").toString() != m_task->currentData().toString()) continue;
         if (!m_publisher->currentData().toString().isEmpty() && repo.section('/', 0, 0) != m_publisher->currentData().toString()) continue;
         if (!m_format->currentData().toString().isEmpty() && !model.value("formats").toArray().contains(m_format->currentData().toString())) continue;
         if (m_localOnly->isChecked() && !model.value("downloaded").toBool()) continue;
@@ -789,11 +821,15 @@ void ModelHubPanel::renderCards() {
             target->setFocus(Qt::OtherFocusReason);
         }
     }
-    const int active = int(m_task->currentIndex() > 0) + int(m_publisher->currentIndex() > 0) + int(m_format->currentIndex() > 0) + int(m_localOnly->isChecked());
+    const int narrowed = int(m_publisher->currentIndex() > 0) + int(m_format->currentIndex() > 0) + int(m_localOnly->isChecked());
+    const int active = narrowed + int(m_task->currentData().toString() != defaultHubTask);
     m_filterButton->setText(active ? QString("Filters · %1").arg(active) : "Filters");
-    m_resultCount->setText(QString("%1 of %2 loaded models").arg(shown).arg(m_models.size()));
+    QString count = narrowed ? QString("%1 of %2 shown").arg(shown).arg(m_models.size()) : countOf(shown, "model");
+    if (!m_query.isEmpty()) count += QString(" for “%1”").arg(m_query);
+    if (!m_task->currentData().toString().isEmpty()) count += " · " + m_task->currentText();
+    m_resultCount->setText(count);
     m_empty->setVisible(shown == 0 && !m_searching);
-    if (m_models.isEmpty()) m_empty->setContent("No models loaded", "Search or refresh to try again.");
+    if (m_models.isEmpty()) m_empty->setContent("No models found", "Try another search or task, or refresh to try again.");
     else m_empty->setContent("No matching models", "Reset the filters or load more results.");
     m_loadMore->setVisible(m_hasMore);
     m_compareTray->setVisible(!m_compared.isEmpty());

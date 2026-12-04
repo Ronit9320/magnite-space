@@ -72,9 +72,11 @@ def discover_hub(
     q: str = Query(default="", max_length=200),
     limit: int = Query(default=30, ge=1, le=100),
     offset: int = Query(default=0, ge=0, le=1000),
+    task: str = Query(default="", max_length=64, pattern=r"^[a-z0-9-]*$",
+                      description="A Hub pipeline tag such as text-generation; empty for all tasks"),
 ):
     try:
-        return _get_registry().search_hub(q.strip(), limit=limit, offset=offset, discover=True)
+        return _get_registry().search_hub(q.strip(), limit=limit, offset=offset, discover=True, task=task)
     except (httpx.HTTPError, OSError) as exc:
         raise HTTPException(status_code=502, detail=f"Could not reach the Hugging Face Hub: {exc}") from exc
 
