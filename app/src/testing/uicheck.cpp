@@ -959,6 +959,13 @@ int runUiCheck(const QString &captures) {
                 auto *actions=training.findChild<Button *>("trainingRunActions");
                 check(qAbs(badge->mapTo(&training,badge->rect().center()).y()-actions->mapTo(&training,actions->rect().center()).y())<=1,"status and run actions share a vertical center");
                 check(actions->labelRect().width()>=actions->fontMetrics().horizontalAdvance(actions->text()),"run action glyph fits without elision");
+                {
+                    // The four stat labels sit level and equally tall, so every value lines up (a short column used to stretch its label).
+                    const auto statLabels=training.findChildren<QLabel *>("trainingStatLabel");
+                    bool level=statLabels.size()==4;
+                    for (auto *statLabel : statLabels) level=level && statLabel->mapTo(&training,QPoint()).y()==statLabels.first()->mapTo(&training,QPoint()).y() && statLabel->height()==statLabels.first()->height();
+                    check(level,"stat labels and values line up across all four readings");
+                }
                 const QPointF hoverPoint(loss->width()-26,50);
                 QMouseEvent move(QEvent::MouseMove,hoverPoint,loss->mapToGlobal(hoverPoint.toPoint()),Qt::NoButton,Qt::NoButton,Qt::NoModifier);
                 QApplication::sendEvent(loss,&move);
@@ -1107,6 +1114,7 @@ int runUiCheck(const QString &captures) {
         check(fixture.trainingCancels==1 && !training.findChild<QPushButton *>("trainingStopRun")->isEnabled(),"pending cancellation stays disabled across status polls and duplicate stops");
         fixture.trainingState="cancelled"; pollTraining(training);
         check(training.findChild<QLabel *>("trainingBadge")->text()=="Stopped","terminal cancellation replaces the stopping state");
+        check(!training.findChild<QPushButton *>("trainingStopRun")->isVisible(),"a stopped run shows no Stop control");
         fixture.serveActiveTraining=false; workspace->setCurrentIndex(0);
         configure->click(); pump(350); fixture.failTraining=true;
         for (auto *button : dialog->findChildren<QPushButton *>()) if (button->property("dialogStart").toBool()) button->click();
@@ -1116,10 +1124,14 @@ int runUiCheck(const QString &captures) {
         check(dialog->grab().save(captures+"/new-run-error.png"),"capture submission error"); dialog->reject();
         auto *feedback=training.findChild<QFrame *>("trainingFeedback");
         check(feedback->isVisible() && feedback->mapTo(&training,QPoint()).y()<training.findChild<QWidget *>("trainingStudio")->mapTo(&training,QPoint()).y(),"submission feedback remains visible above the monitor");
-        training.findChild<QPushButton *>("trainingDismissStatus")->click();
+        auto *dismissStatus=training.findChild<QPushButton *>("trainingDismissStatus");
+        check(dismissStatus->width()>=30 && dismissStatus->height()>=30,"notification close has a full-size click target");
+        dismissStatus->click();
         check(!feedback->isVisible(),"notifications can be dismissed without changing run state");
         fixture.emptyTrainingJobs=true; training.refreshOptions(); pump(450);
         check(training.findChild<QLabel *>("trainingRunTitle")->text()=="Your next experiment" && loss->sampleCount()==0,"an empty archive clears stale run details");
+        check(!loss->findChild<QPushButton *>("trainingChartExpand")->isVisible(),"an empty chart offers nothing to expand");
+        check(training.findChild<QLabel *>("trainingStatAccent")->property("empty").toBool(),"an unmeasured loss reading is shown muted");
         check(training.grab().save(captures+"/empty-studio.png"),"capture empty Studio");
         auto *recipe=training.findChild<QWidget *>("trainingRecipe"); auto *studio=training.findChild<QWidget *>("trainingStudio");
         check(studio->mapTo(&training,QPoint()).y()<recipe->mapTo(&training,QPoint()).y(),"monitor remains before next recipe");

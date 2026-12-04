@@ -124,6 +124,9 @@ std::vector<Token> tokens() {
         {"@accentActive",       Theme::accentActive()},
         {"@accentText",         Theme::accentText()},
         {"@dangerHover",        Theme::dangerHover()},
+        {"@dangerText",         Theme::dangerText()},
+        {"@dangerFill",         Theme::dangerFill()},
+        {"@accentSelectedFill", Theme::accentSelectedFill()},
         {"@surfaceFill",          Theme::surfaceFill()},
         {"@surfaceFillHover",     Theme::surfaceFillHover()},
         {"@surfaceFillActive",    Theme::surfaceFillActive()},
@@ -344,14 +347,16 @@ void Theme::setDark(bool dark, bool animate) {
             label && label->property("themeIcon").isValid())
         {
             const int size = label->property("themeIconSize").toInt() > 0 ? label->property("themeIconSize").toInt() : 14;
-            const QColor tone(label->property("themeIconTone") == "muted" ? textMuted() : textSecondary());
+            const QString toneName = label->property("themeIconTone").toString();
+            const QColor tone(toneName == "muted" ? textMuted() : toneName == "accent" ? accentLabel() : textSecondary());
             label->setPixmap(iconPixmap(label->property("themeIcon").toString(), tone, size, label->devicePixelRatioF()));
         }
         if (auto *button = qobject_cast<QAbstractButton *>(widget);
             button && button->property("themeIcon").isValid())
             button->setIcon(coloredIcon(button->property("themeIcon").toString(),
                 QColor(button->property("themeIconTone")=="error" ? statusError()
-                       : button->property("themeIconTone")=="accent" ? accentPrimary() : textSecondary())));
+                       : button->property("themeIconTone")=="accent" ? accentPrimary() : textSecondary()),
+                button->property("themeIconSize").toInt() > 0 ? button->property("themeIconSize").toInt() : 18));
     }
     for (auto *window : updatingWindows) { window->setUpdatesEnabled(true); window->update(); }
     for (auto *fade : fades) fade->start();
@@ -427,7 +432,9 @@ int Theme::selfCheck() {
     check("accentHover", Theme::accentHover() == "#FF784E");
     check("accentActive", Theme::accentActive() == "#E1491B");
     check("accentText", Theme::accentText() == "#201D18");
-    check("dangerHover", Theme::dangerHover() == "#FFD0BD");
+    check("dangerHover", Theme::dangerHover() == "#EDCACA");
+    check("dangerText", Theme::dangerText() == "#A01E33");
+    check("dangerFill", Theme::dangerFill() == "#F3E1DF");
     check("textPrimary", Theme::textPrimary() == "#20221F");
     check("textSecondary", Theme::textSecondary() == "#555D54");
     check("textMuted", Theme::textMuted() == "#62685F");
@@ -630,6 +637,17 @@ int Theme::selfCheck() {
             for(const auto &surface:{canvasBackground(),surfaceFill()}) readable &= contrast(ink,surface)>=4.5;
         check(dark ? "dark text contrast >= 4.5" : "light text contrast >= 4.5",readable);
         check("primary button text contrast >= 4.5",contrast(accentText(),accentPrimary())>=4.5);
+        // Destructive actions are red, not the orange accent, and readable at rest, on hover and pressed.
+        const auto hueGap=[](const QString &a,const QString &b) { const int d=qAbs(QColor(a).hslHue()-QColor(b).hslHue()); return qMin(d,360-d); };
+        check(dark ? "dark danger text reads on its fills" : "light danger text reads on its fills",
+              contrast(dangerText(),dangerFill())>=4.5 && contrast(dangerText(),dangerHover())>=4.5 && contrast(dangerText(),surfaceFill())>=4.5);
+        check(dark ? "dark danger hue stays apart from the accent" : "light danger hue stays apart from the accent",
+              hueGap(dangerText(),accentLabel())>=20 && hueGap(dangerText(),accentPrimary())>=20);
+        check(dark ? "dark danger fill differs from a plain button" : "light danger fill differs from a plain button",
+              QColor(dangerFill())!=QColor(fieldFill()) && QColor(dangerHover())!=QColor(dangerFill()));
+        // A checked selection toggle (tint, accent outline and accent text) must stand out and stay readable.
+        check(dark ? "dark selected toggle is visible and readable" : "light selected toggle is visible and readable",
+              contrast(accentLabel(),accentSelectedFill())>=4.5 && contrast(accentLabel(),surfaceFill())>=3.0 && QColor(accentSelectedFill())!=QColor(fieldFill()));
         check("chart hover colours valid",QColor(chartHoverFill()).isValid() && QColor(chartHoverText()).isValid());
         check("chart hover text contrast >= 4.5",contrast(chartHoverText(),chartHoverFill())>=4.5);
         // Blueprints editor tokens.

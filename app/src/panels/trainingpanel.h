@@ -87,6 +87,12 @@ private:
     void populateDialogRecipe(const QJsonObject &recipe);
     bool validateDialog();
     void requestDialogEstimate();
+    // Sizes the run dialog to its content (capped by the screen) and marks it as scrollable when it still overflows.
+    void fitRunDialog();
+    void fitModelColumn();
+    QBoxLayout *m_configHead=nullptr;
+    QLabel *m_configHeading=nullptr;
+    QLabel *m_configTag=nullptr;
     void queueDialogEstimate();
     void refreshRunAppearance();
     void wireScrolling(QWidget *root);
