@@ -1,0 +1,35 @@
+# app/src/panels/ — workspaces
+
+Each sidebar workspace is a `BasePanel` subclass (`basepanel.*`). `mainwindow.cpp` creates the
+panels, hands them the shared `BackendClient`, and wires the signals between them.
+
+## Blueprints editor (the largest workspace)
+
+| Piece | Files |
+| --- | --- |
+| Workspace shell: library, canvas, run history, chat hand-off | `blueprintpanel.*` |
+| Shared Blueprint state (saved graphs, runs, node library, fixtures) | `blueprintpreview.h/.cpp` |
+| The same class's HTTP half: runs, approvals, events, checkpoints | `blueprintbackend.cpp` (implements `BlueprintPreview`) |
+| Inspector and node settings | `blueprintinspector.*`, `blueprintnodefields.*`, `blueprintbindingfields.*`, `blueprintnodedialog.*` |
+| Top bar, quick-add, library dock, details | `blueprinttopbar.*`, `blueprintquickadd.*`, `blueprintlibrarydock.*`, `blueprintdetails.*` |
+| Triggers and evaluations | `blueprintautomation.*` |
+| Workflow-to-workflow connections | `blueprintconnections.*` |
+| Canvas drawing (scene, items, minimap, style) | `../widgets/blueprint*.*` |
+
+`BlueprintPreview` is declared in one header and implemented in two `.cpp` files. Look in both
+before you add a method.
+
+Backend counterpart: `backend/src/backend/blueprints/` (see its `AGENTS.md`) and
+`routes/blueprints.py`. Node kinds and their settings are listed in
+`docs/development/blueprints/NODE_CATALOG.md`.
+
+Tests: `../testing/blueprint_tests.cpp` (behaviour) and `../testing/blueprint_editor_tests.cpp`
+(editor UI), run by `--ui-check`. Live checks use `MAGNITE_BLUEPRINTS_LIVE_CHECK`.
+
+## Other workspaces
+
+- Chat: `chatpanel` sends; `chatstore` persists conversations as files; `chattree` holds the
+  branching history; `messagerow`/`chatbubble` render. Tool mode and Blueprint conversation
+  modes are behind the feature flag.
+- Training: `trainingpanel` builds the request and estimates; `trainingrunpanel` follows one job.
+- Knowledge: `ragpanel`; `ragparams` holds the query parameters that are shared and tested.

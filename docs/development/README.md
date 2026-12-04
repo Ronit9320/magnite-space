@@ -7,6 +7,7 @@ repository root unless stated otherwise.
 | Document | Contents |
 | --- | --- |
 | [Architecture](architecture.md) | System boundaries, components, storage, and service interactions |
+| [Code map](CODEMAP.md) | Generated: backend routes → handlers → desktop callers, and backend modules → tests |
 | [CMake build process](CMAKE_BUILD_PROCESS.md) | Desktop configuration, compilation, and build lifecycle |
 | [Frontend analysis](FRONTEND_ANALYSIS.md) | Qt client structure and implementation review |
 | [UI components](UI_COMPONENTS.md) | Shared native controls, variants, motion and verification |

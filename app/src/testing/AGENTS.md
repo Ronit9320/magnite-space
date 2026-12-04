@@ -1,0 +1,20 @@
+# app/src/testing/ — desktop verification
+
+These suites are compiled into `magnite-app` and started by CLI flags in `main.cpp`. The only
+separate test binary is `magnite-update-tests` (`update_tests.cpp`, CTest).
+
+| Flag / env | What runs | Where |
+| --- | --- | --- |
+| `--theme-check` | token, QSS, font and icon audit | `Theme::selfCheck()` in `theme.cpp` |
+| `--ui-check` | synthetic-backend UI checks for every workspace | `uicheck.cpp` dispatching to `*_tests.cpp` |
+| `--ui-check` + `MAGNITE_<AREA>_CHECK` | only one area (e.g. `MAGNITE_BLUEPRINTS_DESIGN_CHECK`, `MAGNITE_ATTACH_CHECK`, `MAGNITE_TOOLMODE_CHECK=attach`) | `uicheck.cpp` |
+| `--window-check`, `--restart-policy-check`, `--reasoning-check` | focused unit-style checks | `windowchrome_tests`, `restart_tests`, `reasoning_tests` |
+| `--selftest` + `MAGNITE_SELFTEST_<FLOW>=1` | real backend, real tiny models, end to end | `MainWindow::runSelfTest()` in `mainwindow.cpp` |
+
+- `uicheck.cpp` runs a fixture HTTP server. Its `path == "/..."` and `startsWith("/...")`
+  branches are checked against the backend routes too (`tools/codemap.py`).
+- Run headless with `QT_QPA_PLATFORM=offscreen`, and also at `QT_SCALE_FACTOR=2` for layout and
+  pixel checks.
+- Shared helpers: `blueprint_test_support.h`, `frameaudit.h` (platform-style frames),
+  `textfit.h` (clipped text).
+- A pass prints `0 failure(s)` (ui/theme checks) or `[selftest] PASS (0 failures)`.
