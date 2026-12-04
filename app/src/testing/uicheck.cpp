@@ -1174,7 +1174,7 @@ int runUiCheck(const QString &captures) {
         check(training.computeText("utilizationTitle")=="GPU utilization" && training.computeText("utilization")=="94%" && training.litUtilizationSegments()==30,"compute card prefers the GPU reading when the device reports one");
         training.applyTelemetry(telemetry(R"({"accelerator":"SYSTEM","device":"Local system","cpu_percent":40,"used_bytes":6000000000,"total_bytes":8000000000})"));
         check(training.computeText("utilizationTitle")=="CPU utilization" && training.computeText("utilization")=="40%" && training.litUtilizationSegments()==13,"compute card shows system CPU when there is no GPU reading");
-        check(training.computeText("memory")=="5.6 GB / 7.5 GB","compute card shows measured system memory");
+        check(training.computeText("memory")=="6.0 GB / 8.0 GB","compute card shows measured system memory in the app's decimal units");
         training.applyTelemetry(telemetry(R"({"accelerator":"SYSTEM","cpu_percent":1.2})"));
         check(training.litUtilizationSegments()==1,"any measured utilization above zero lights at least one segment");
         training.applyTelemetry(telemetry(R"({"accelerator":"SYSTEM","cpu_percent":0})"));

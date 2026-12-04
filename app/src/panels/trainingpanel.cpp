@@ -1478,14 +1478,14 @@ void TrainingPanel::requestEstimate() {
         m_memoryBar->hide();
         if (status!=200 || !doc.isObject()) { m_estimateLabel->setText("Resource estimate unavailable. Change a setting or refresh to retry."); m_budgetSummary->setText("Estimate unavailable"); return; }
         const auto e=doc.object();
-        auto gb=[](double bytes) { return QString::number(bytes/(1024.0*1024*1024),'f',1)+" GB"; };
+        auto gb=[](double bytes) { return formatBytes(static_cast<qint64>(bytes)); };
         const auto memory=e["memory"].toObject();
         const double available=memory["available_bytes"].toDouble();
         const double low=e["memory_low_bytes"].toDouble(), high=e["memory_high_bytes"].toDouble();
         QStringList lines;
         lines << (high>0 ? "Memory needed: ~"+gb(low)+"–"+gb(high) : "Memory needed: unavailable for this model");
         lines << (available>0 ? memory["kind"].toString()+" available: "+gb(available) : memory["kind"].toString()+": available memory unknown");
-        if (e["adapter_bytes"].toDouble()>0) lines << QString("Adapter: ~%1 MB").arg(e["adapter_bytes"].toDouble()/(1024*1024),0,'f',1);
+        if (e["adapter_bytes"].toDouble()>0) lines << "Adapter: ~"+formatBytes(static_cast<qint64>(e["adapter_bytes"].toDouble()));
         if (e["duration_high_seconds"].toDouble()>0)
             lines << QString("Estimated time: ~%1–%2").arg(TrainingTime::duration(e["duration_low_seconds"].toDouble()),
                                                          TrainingTime::duration(e["duration_high_seconds"].toDouble()));
@@ -1762,7 +1762,7 @@ void TrainingPanel::applyTelemetry(const QJsonObject &data) {
     auto number=[](QJsonValue value,int places=0) {
         return value.isDouble() && std::isfinite(value.toDouble()) ? QString::number(value.toDouble(),'f',places) : QString("—");
     };
-    auto gb=[&number](QJsonValue bytes) { return bytes.isDouble()?number(bytes.toDouble()/(1024.0*1024*1024),1)+" GB":QString("—"); };
+    auto gb=[](QJsonValue bytes) { return bytes.isDouble()?formatBytes(static_cast<qint64>(bytes.toDouble())):QString("—"); };
     m_computeValues["accelerator"]->setText(data["accelerator"].toString("LOCAL"));
     m_computeValues["device"]->setText(data["device"].toString("Device telemetry unavailable"));
     m_computeValues["capacity"]->setText(gb(data["total_bytes"])+" "+data["kind"].toString("memory"));
@@ -1984,7 +1984,7 @@ void TrainingPanel::requestDialogEstimate() {
         if (status!=200 || !doc.isObject()) { m_dialogEstimate->setText("Resource estimate unavailable. Change a setting to retry. Training can still be started."); return; }
         const auto estimate=doc.object(); const auto memory=estimate["memory"].toObject();
         const double low=estimate["memory_low_bytes"].toDouble(),high=estimate["memory_high_bytes"].toDouble(),available=memory["available_bytes"].toDouble();
-        auto gb=[](double bytes) { return QString::number(bytes/(1024.0*1024*1024),'f',1)+" GB"; };
+        auto gb=[](double bytes) { return formatBytes(static_cast<qint64>(bytes)); };
         QString summary=high>0 ? (qFuzzyCompare(low,high)?"~"+gb(high):"~"+gb(low)+"–"+gb(high))+" estimated" : "Memory estimate unavailable for this model";
         if (available>0) summary+=" · "+gb(available)+" "+memory["kind"].toString()+" available";
         if (available>0 && high>available) summary+="\nMay exceed available memory. Try a smaller batch or shorter sequence.";

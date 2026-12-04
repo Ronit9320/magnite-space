@@ -261,7 +261,7 @@ void ModelCard::setDeleteEnabled(bool enabled) {
 }
 
 QString ModelCard::formatBytes(qint64 bytes) {
-    return QLocale().formattedDataSize(bytes < 0 ? 0 : bytes, 1, QLocale::DataSizeSIFormat);
+    return ::formatBytes(bytes);
 }
 
 void ModelCard::setProgress(double percent, qint64 bytesDone, qint64 bytesTotal) {

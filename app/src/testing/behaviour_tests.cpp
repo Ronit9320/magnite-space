@@ -3,6 +3,7 @@
 #include "backend_client.h"
 #include "modellabels.h"
 #include "trainingformat.h"
+#include "textformat.h"
 #include "panels/trainingpanel.h"
 #include "panels/chatpanel.h"
 
@@ -239,6 +240,15 @@ void trainingRunNumbersChecks() {
     check(progress->value() == 0, QString("step 1 of 300 shows 0%, not the backend's 5% (%1)").arg(progress->value()));
     check(epoch->text().contains("Epoch 0.0 of 5") && !epoch->text().contains("0.016667"), "epoch is rounded: " + epoch->text());
 }
+// Item 5: Training and the hub read the same bytes the same way (decimal GB, as the Hub does).
+void memoryUnitChecks() {
+    TrainingPanel training;
+    training.applyTelemetry(QJsonDocument::fromJson(
+        R"({"accelerator":"SYSTEM","kind":"unified memory","used_bytes":6000000000,"total_bytes":8589934592})").object());
+    check(training.computeText("memory") == "6.0 GB / 8.6 GB", "training memory uses decimal GB: " + training.computeText("memory"));
+    check(training.computeText("capacity").startsWith(formatBytes(8589934592LL)), "training capacity matches the shared formatter: " + training.computeText("capacity"));
+    check(formatBytes(8589934592LL) == "8.6 GB" && formatBytes(412000000) == "412.0 MB", "the shared formatter is decimal");
+}
 }  // namespace
 
 int runBehaviourChecks() {
@@ -248,6 +258,7 @@ int runBehaviourChecks() {
     chatPickerChecks();
     trainingFormatChecks();
     trainingRunNumbersChecks();
+    memoryUnitChecks();
     fprintf(stderr, "[behaviour] %s (%d failures)\n", failures ? "FAIL" : "PASS", failures);
     return failures;
 }
