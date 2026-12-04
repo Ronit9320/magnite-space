@@ -1060,7 +1060,7 @@ void ModelHubPanel::renderDetails() {
     auto *allDownloads = new Button("All downloads", m_detailProgress);
     connect(allDownloads, &QPushButton::clicked, this, &ModelHubPanel::downloadsRequested);
     progressTop->addWidget(allDownloads);
-    m_detailCancel = new Button("Cancel", m_detailProgress);
+    m_detailCancel = new Button("Cancel download", m_detailProgress);
     m_detailCancel->setObjectName("hubDetailCancelDownload");
     connect(m_detailCancel, &QPushButton::clicked, this, [this] { if (m_downloads) m_downloads->cancel(m_detailRepo); });
     progressTop->addWidget(m_detailCancel);
@@ -1335,6 +1335,7 @@ void ModelHubPanel::backToDiscovery() {
     m_memoryStatus = nullptr;
     m_detailDevice = nullptr;
     renderCards();
+    updateDownloadUi();   // the strip returns for a download whose page was open
     // The cards were rebuilt while hidden; lay them out now so the old position exists again.
     auto *list = qobject_cast<QScrollArea *>(m_pages->widget(0));
     const int position = std::exchange(m_discoveryScroll, -1);
@@ -1554,7 +1555,9 @@ void ModelHubPanel::updateDownloadUi() {
     using State = DownloadManager::State;
     const auto *active = m_downloads ? m_downloads->activeItem() : nullptr;
     const int queued = m_downloads ? m_downloads->pendingCount() - (active ? 1 : 0) : 0;
-    m_downloadStrip->setVisible(active != nullptr);
+    // The downloading model's own page shows its progress once, in the page; the strip covers the rest.
+    const bool ownPage = active && m_pages->currentIndex() == 1 && active->repo.compare(m_detailRepo, Qt::CaseInsensitive) == 0;
+    m_downloadStrip->setVisible(active != nullptr && !ownPage);
     if (active) {
         const int progress = qBound(0, static_cast<int>(active->progress), 100);
         QString text = active->state == State::Cancelling ? "Cancelling " + active->repo + "…"
@@ -1594,7 +1597,7 @@ void ModelHubPanel::updateDownloadUi() {
             m_detailProgressBar->setVisible(item->state != State::Queued);
             m_detailProgressBar->setValue(progress);
             m_detailCancel->setEnabled(item->state != State::Cancelling);
-            m_detailCancel->setText(item->state == State::Queued ? "Remove from queue" : "Cancel");
+            m_detailCancel->setText(item->state == State::Queued ? "Remove from queue" : item->state == State::Cancelling ? "Cancelling…" : "Cancel download");
         }
     }
     if (m_detailAction) {
@@ -1603,6 +1606,7 @@ void ModelHubPanel::updateDownloadUi() {
                                 : item ? (item->state == State::Queued ? "Queued" : QString("Downloading %1%").arg(qBound(0, int(item->progress), 100)))
                                 : m_downloads && m_downloads->activeItem() ? "Queue download" : "Download repository");
         m_detailAction->setEnabled(!m_deleting && (local || (!item && !m_detailLoading && m_detailError.isEmpty())));
+        m_detailAction->setVisible(local || !item);   // while it downloads, the progress panel replaces it
     }
     if (m_detailDelete) {
         const bool local = m_detailData.value("downloaded").toBool();

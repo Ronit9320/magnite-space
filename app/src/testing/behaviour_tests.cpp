@@ -3,6 +3,7 @@
 #include "theme.h"
 
 #include "backend_client.h"
+#include "download_manager.h"
 #include "modellabels.h"
 #include "trainingformat.h"
 #include "textformat.h"
@@ -1020,6 +1021,28 @@ void hubTaskChecks() {
     }
     QSettings().remove("hub/task");
 }
+// Item 26: no time estimate until it is steady: 10 s of rate samples and two estimates within 25%.
+void downloadEtaChecks() {
+    DownloadManager::Item item;
+    item.state = DownloadManager::State::Running;
+    item.bytesTotal = 105'000'000;
+    item.bytesDone = 1'000'000;
+    item.bytesPerSecond = 710;   // the first, misleading sample: about 40 h
+    DownloadManager::noteEstimate(item, 1000);
+    check(DownloadManager::formatEta(item).isEmpty(), "the first sample shows no estimate: " + DownloadManager::formatEta(item));
+    item.bytesPerSecond = 2'000'000; item.bytesDone = 20'000'000;
+    DownloadManager::noteEstimate(item, 4000);
+    check(DownloadManager::formatEta(item).isEmpty(), "a few seconds in, still none: " + DownloadManager::formatEta(item));
+    item.bytesDone = 40'000'000; item.bytesPerSecond = 4'000'000;
+    DownloadManager::noteEstimate(item, 11000);
+    check(DownloadManager::formatEta(item).isEmpty(), "after 10 s, but with a jumpy estimate, none: " + DownloadManager::formatEta(item));
+    item.bytesDone = 42'000'000;
+    DownloadManager::noteEstimate(item, 12000);
+    check(DownloadManager::formatEta(item) == "15 s left", "two close estimates after 10 s show one: " + DownloadManager::formatEta(item));
+    item.bytesPerSecond = 0;
+    DownloadManager::noteEstimate(item, 20000);
+    check(DownloadManager::formatEta(item).isEmpty(), "a stalled download drops its estimate");
+}
 }  // namespace
 
 int runBehaviourChecks() {
@@ -1047,6 +1070,7 @@ int runBehaviourChecks() {
     largeTextLabelChecks();
     comboOpenChecks();
     hubTaskChecks();
+    downloadEtaChecks();
     fprintf(stderr, "[behaviour] %s (%d failures)\n", failures ? "FAIL" : "PASS", failures);
     return failures;
 }

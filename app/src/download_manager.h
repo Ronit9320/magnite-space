@@ -25,6 +25,9 @@ public:
         qint64 bytesDone = 0;
         qint64 bytesTotal = 0;
         double bytesPerSecond = 0;
+        qint64 rateSinceMs = -1;      // when the current run of rate samples began
+        double lastEtaSeconds = -1;
+        bool etaSteady = false;       // set by noteEstimate()
         QString message;          // backend's live status ("Retrying in 8s…")
         QString error;
         QDateTime started;
@@ -58,6 +61,9 @@ public:
     static QString stateLabel(State state);
     static QString formatRate(double bytesPerSecond);
     static QString formatEta(const Item &item);
+    // After each rate sample: the estimate is steady once the rate has been measured for 10 s
+    // and two consecutive estimates agree within 25% (or 5 s), so a first sample never shows "40 h".
+    static void noteEstimate(Item &item, qint64 nowMs);
 
 signals:
     void changed();                                // any item, queue or history changed
