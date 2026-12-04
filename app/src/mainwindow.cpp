@@ -2072,13 +2072,13 @@ void MainWindow::toolModeSelfTest(std::shared_ptr<int> failCount, std::function<
         pollUntil(this, 60000, [panel] {
             auto *send = visibleButton(panel, "Send ↑");
             return send && send->isEnabled();
-        }, [=](bool ready) {
+        }, [=, this](bool ready) {
             if (!report(ready, "Send enabled for a loaded model")) { next(); return; }
             visibleButton(panel, "Send ↑")->click();
             pollUntil(this, 180000, [panel, decision] {
                 auto *button = visibleButton(panel, decision);
                 return button && button->isEnabled();
-            }, [=](bool shown) {
+            }, [=, this](bool shown) {
                 if (!report(shown, QString("approval card shows '%1'").arg(decision))) { next(); return; }
                 visibleButton(panel, decision)->click();
                 pollUntil(this, 180000, [panel] { return !panel->hasActiveTask(); }, [=](bool settled) {
@@ -2136,7 +2136,7 @@ void MainWindow::toolModeSelfTest(std::shared_ptr<int> failCount, std::function<
     body["model"] = model;
     body["engine"] = engine;
     m_backendClient->post("/inference/load", body,
-        [=](int status, const QJsonDocument &doc) {
+        [=, this](int status, const QJsonDocument &doc) {
             if (!report(status == 200, QString("load %1 (status=%2, %3)").arg(model).arg(status)
                                            .arg(doc.object()["detail"].toString()))) {
                 finish();
@@ -2150,7 +2150,7 @@ void MainWindow::toolModeSelfTest(std::shared_ptr<int> failCount, std::function<
                 [=](const QString &text) {
                     report(text.contains("purple-walrus-42"), "approved read reached the model and its answer");
                 },
-                [=] {
+                [=, this] {
                     auto *panel = visibleRunPanel(m_chatPanel);
                     auto *fresh = panel ? visibleButton(panel, "New task") : nullptr;
                     if (!report(fresh && fresh->isEnabled(), "New task available")) { finish(); return; }
@@ -2159,7 +2159,7 @@ void MainWindow::toolModeSelfTest(std::shared_ptr<int> failCount, std::function<
                         [=](const QString &text) {
                             report(!text.contains("Python 3.1"), "a denied command shows no command output");
                         },
-                        [=] {
+                        [=, this] {
                             auto *panel = visibleRunPanel(m_chatPanel);
                             auto *again = panel ? visibleButton(panel, "New task") : nullptr;
                             if (!report(again && again->isEnabled(), "New task available")) { finish(); return; }

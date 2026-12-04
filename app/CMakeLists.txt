@@ -223,6 +223,7 @@ set(MAGNITE_SOURCES
     src/testing/blueprint_tests.h
     src/testing/docs_tests.cpp
     src/testing/docs_tests.h
+    src/testing/dragevent.h
     src/testing/frameaudit.h
     src/testing/modelhub_tests.cpp
     src/testing/modelhub_tests.h

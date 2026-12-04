@@ -60,7 +60,7 @@ struct ToolService : QTcpServer {
             return reply(422, json(QJsonObject{{"detail", QJsonObject{{"code", "image"},
                 {"message", "Images aren't supported yet: the models here can only read text."}}}}));
         QFile file(path);
-        file.open(QIODevice::ReadOnly);
+        (void)file.open(QIODevice::ReadOnly);   // a missing file reads as empty and fails the check
         const QString text = info.fileName().startsWith("long") ? QString(130000, 'x') : QString::fromUtf8(file.readAll());
         return reply(200, json(QJsonObject{{"name", info.fileName()}, {"path", info.absoluteFilePath()}, {"kind", "text"},
             {"bytes", double(info.size())}, {"chars", int(text.size())}, {"tokens", 50}, {"exact", true},
@@ -422,7 +422,7 @@ void filesCanBeAttachedToATask(const Check &check) {
     QTemporaryDir dir;
     auto write = [&dir](const QString &name, const QByteArray &data) {
         QFile file(dir.filePath(name));
-        file.open(QIODevice::WriteOnly);
+        (void)file.open(QIODevice::WriteOnly);   // the checks that read it back fail if this did not open
         file.write(data);
         return dir.filePath(name);
     };
@@ -525,7 +525,7 @@ void filesFillAWorkflowInput(const Check &check) {
     preview.saveBlueprint(both);
     QTemporaryDir dir;
     QFile report(dir.filePath("report.txt"));
-    report.open(QIODevice::WriteOnly);
+    (void)report.open(QIODevice::WriteOnly);   // best-effort report; the checks themselves decide pass/fail
     report.write("q3");
     report.close();
     QDir(dir.path()).mkdir("inbox");

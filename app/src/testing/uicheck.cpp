@@ -3148,11 +3148,13 @@ int runUiCheck(const QString &captures) {
                 check(bubble->text().contains("<think>") && thought && !thought->isVisibleTo(bubble) && !bubble->thinkingExpanded(),"the thinking starts collapsed and the stored reply keeps it");
                 const int closedHeight=bubble->height();
                 if (!captures.isEmpty()) { QDir().mkpath(captures); chat.grab().save(QDir(captures).filePath("chat-thinking-collapsed.png")); }
-                if (toggle) toggle->click(); pump(50);
+                if (toggle) toggle->click();
+                pump(50);
                 if (!captures.isEmpty()) chat.grab().save(QDir(captures).filePath("chat-thinking-expanded.png"));
                 check(bubble->thinkingExpanded() && thought && thought->isVisibleTo(bubble) && thought->text()=="The user greets me." && bubble->height()>closedHeight,
                       "clicking the header expands the thinking and grows the bubble");
-                if (toggle) toggle->click(); pump(50);
+                if (toggle) toggle->click();
+                pump(50);
                 check(!bubble->thinkingExpanded() && thought && !thought->isVisibleTo(bubble) && bubble->height()==closedHeight,"clicking again collapses it back to the same size");
                 check(!rows().first()->bubble()->hasThinking(),"a message without thinking has no header");
             }
@@ -3168,12 +3170,14 @@ int runUiCheck(const QString &captures) {
             {
                 auto *bubble=rows().last()->bubble(); auto *thought=bubble->findChild<QLabel *>("chatThinkingText");
                 check(bubble->hasThinking() && !bubble->thinkingExpanded() && thought && !thought->isVisibleTo(bubble),"after the user hid it, the next reply keeps its thinking hidden");
-                if (auto *toggle=bubble->findChild<QPushButton *>("thinkToggle")) toggle->click(); pump(50);
+                if (auto *toggle=bubble->findChild<QPushButton *>("thinkToggle")) toggle->click();
+                pump(50);
                 fixture.chatReply="<think>\nthird thought\n</think>\n\nThird answer";
                 check(sendAndWait("once more"),"a third reply with thinking is received");
                 auto *next=rows().last()->bubble(); auto *nextThought=next->findChild<QLabel *>("chatThinkingText");
                 check(next->thinkingExpanded() && nextThought && nextThought->isVisibleTo(next) && nextThought->text()=="third thought","after the user showed it, the next reply shows its thinking");
-                if (auto *toggle=next->findChild<QPushButton *>("thinkToggle")) toggle->click(); pump(50);   // back to the default
+                if (auto *toggle=next->findChild<QPushButton *>("thinkToggle")) toggle->click();
+                pump(50);   // back to the default
                 fixture.chatReply="<think>\nfourth\n</think>\n\nFourth answer";
                 check(sendAndWait("last"),"a fourth reply with thinking is received");
                 check(!rows().last()->bubble()->thinkingExpanded(),"hiding it again hides it for the replies after");
@@ -3660,8 +3664,8 @@ int runUiCheck(const QString &captures) {
     {
         // ChatStore: damaged chats are reported and never touched; a sibling index keeps launch cheap and heals itself.
         QTemporaryDir tmp; const QString dir=tmp.path()+"/chats"; QDir().mkpath(dir);
-        auto raw=[&dir](const QString &id) { QFile f(dir+"/"+id+".json"); f.open(QIODevice::ReadOnly); return f.readAll(); };
-        auto writeRaw=[&dir](const QString &id,const QByteArray &bytes) { QFile f(dir+"/"+id+".json"); f.open(QIODevice::WriteOnly|QIODevice::Truncate); f.write(bytes); };
+        auto raw=[&dir](const QString &id) { QFile f(dir+"/"+id+".json"); (void)f.open(QIODevice::ReadOnly); return f.readAll(); };
+        auto writeRaw=[&dir](const QString &id,const QByteArray &bytes) { QFile f(dir+"/"+id+".json"); (void)f.open(QIODevice::WriteOnly|QIODevice::Truncate); f.write(bytes); };
         QStringList good;
         {
             ChatStore seed(dir);
@@ -3669,7 +3673,7 @@ int runUiCheck(const QString &captures) {
         }
         const QString truncated=QUuid::createUuid().toString(QUuid::WithoutBraces), garbage=QUuid::createUuid().toString(QUuid::WithoutBraces), newer=QUuid::createUuid().toString(QUuid::WithoutBraces);
         writeRaw(truncated,"{\"version\":1,\"id\":"); writeRaw(garbage,"this is not json"); writeRaw(newer,"{\"version\":999}");
-        { QFile notes(dir+"/notes.json"); notes.open(QIODevice::WriteOnly); notes.write("not a chat"); }
+        { QFile notes(dir+"/notes.json"); (void)notes.open(QIODevice::WriteOnly); notes.write("not a chat"); }
         const QByteArray before1=raw(truncated), before2=raw(garbage), before3=raw(newer);
         QStringList damaged={truncated,garbage,newer}; damaged.sort();
         {
@@ -3683,7 +3687,7 @@ int runUiCheck(const QString &captures) {
             const QString victim=good.first(); const QByteArray original=raw(victim);
             const QFileInfo info(dir+"/"+victim+".json"); const QDateTime stampBefore=info.lastModified();
             writeRaw(victim,QByteArray(original.size(),'x'));
-            { QFile f(dir+"/"+victim+".json"); f.open(QIODevice::ReadWrite); f.setFileTime(stampBefore,QFileDevice::FileModificationTime); }
+            { QFile f(dir+"/"+victim+".json"); (void)f.open(QIODevice::ReadWrite); f.setFileTime(stampBefore,QFileDevice::FileModificationTime); }
             ChatStore cached(dir);
             check(cached.list().size()==5 && cached.unreadableIds()==damaged,"chat store: an unchanged file (same size and time) is taken from the index, not re-read");
             // A changed file is re-read: the damage shows up.
@@ -3718,7 +3722,7 @@ int runUiCheck(const QString &captures) {
             check(after.list().size()==6 && after.unreadableIds()==damaged,"chat store: once the file can be opened again the chat is back (a failed read is not cached as damage)");
         }
         {
-            { QFile f(dir+".index"); f.open(QIODevice::WriteOnly|QIODevice::Truncate); f.write("garbage, not json"); }
+            { QFile f(dir+".index"); (void)f.open(QIODevice::WriteOnly|QIODevice::Truncate); f.write("garbage, not json"); }
             ChatStore rebuilt(dir);
             check(rebuilt.list().size()==6 && rebuilt.unreadableIds()==damaged,"chat store: a damaged index is ignored and rebuilt");
             QFile::remove(dir+"/"+good.at(1)+".json");
@@ -4395,7 +4399,7 @@ int runUiCheck(const QString &captures) {
             host.activateWindow(); pump(40);
             // A test run in the background is not the frontmost macOS app, so the OS never activates the window;
             // marking it active inside Qt lets real focus (hasFocus) behave as it does for a user at the keyboard.
-            if (!host.isActiveWindow()) QApplication::setActiveWindow(&host);
+            if (!host.isActiveWindow()) host.activateWindow();
             pump(20);
             // Move Qt's real focus, rather than sending synthetic focus events
             // that leave QApplication::focusWidget() pointing at the old row.
