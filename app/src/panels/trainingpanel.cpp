@@ -421,7 +421,9 @@ void TrainingPanel::setupUi() {
     auto *configGrid=new QGridLayout(); configGrid->setHorizontalSpacing(12); configGrid->setVerticalSpacing(5);
     const QList<QPair<QString,QString>> configFields{{"method","Method"},{"rank","Rank / alpha"},{"lr","Learning rate"},{"batch","Batch size"},{"sequence","Max sequence length"},{"validation","Validation holdout"}};
     for (int i=0;i<configFields.size();++i) {
-        const int row=(i/2)*3,col=i%2; configGrid->addWidget(label(configFields[i].second,"trainingMicro"),row,col);
+        // Field names wrap rather than clip in the narrow rail at large text sizes.
+        auto *fieldName=label(configFields[i].second,"trainingMicro"); fieldName->setWordWrap(true);
+        const int row=(i/2)*3,col=i%2; configGrid->addWidget(fieldName,row,col);
         m_configValues[configFields[i].first]=label("—","trainingMono"); configGrid->addWidget(m_configValues[configFields[i].first],row+1,col); configGrid->setRowMinimumHeight(row+2,9);
         configGrid->setColumnStretch(col,1);
     }

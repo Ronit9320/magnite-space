@@ -1,4 +1,6 @@
 #include "testing/behaviour_tests.h"
+#include "testing/textfit.h"
+#include "theme.h"
 
 #include "backend_client.h"
 #include "modellabels.h"
@@ -20,6 +22,7 @@
 #include <QDateTime>
 #include <QRegularExpression>
 #include <QDialog>
+#include <QSettings>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QProgressBar>
@@ -823,6 +826,22 @@ void runModelNameChecks() {
           "run details name the model and dataset: " + detailTexts().section("Base model", 1).left(80));
     check(!detailTexts().contains("huggingface:"), "run details show no internal model id");
 }
+// Item 14 follow-up: the unified "Max sequence length" fits the run configuration card at Large text.
+void largeTextLabelChecks() {
+    const int storedSize = QSettings().value("appearance/interfaceSize", 1).toInt();
+    QSettings().setValue("appearance/interfaceSize", 2);
+    Theme::applyPreferences();
+    {
+        TrainingPanel training;
+        training.resize(1104, 760);
+        training.show();
+        pump(150);
+        const auto clipped = TextFit::clippedText(&training).filter("Max sequence length");
+        check(clipped.isEmpty(), "Max sequence length fits at Large size: " + clipped.join(" | "));
+    }
+    QSettings().setValue("appearance/interfaceSize", storedSize);
+    Theme::applyPreferences();
+}
 }  // namespace
 
 int runBehaviourChecks() {
@@ -846,6 +865,7 @@ int runBehaviourChecks() {
     qloraAvailabilityChecks();
     runResultChecks();
     runModelNameChecks();
+    largeTextLabelChecks();
     fprintf(stderr, "[behaviour] %s (%d failures)\n", failures ? "FAIL" : "PASS", failures);
     return failures;
 }
