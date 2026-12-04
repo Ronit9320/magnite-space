@@ -57,181 +57,192 @@ configure_file(src/update_config.h.in generated/update_config.h @ONLY)
 configure_file(src/build_features.h.in generated/build_features.h @ONLY)
 
 set(MAGNITE_SOURCES
-    src/download_manager.cpp
-    src/download_manager.h
-    src/panels/downloadspanel.cpp
-    src/panels/downloadspanel.h
-    src/widgets/wheelguard.cpp
+    # Application core: startup, window, backend process and client, theme, updates
     src/attachments.cpp
     src/attachments.h
-    src/widgets/attachmenttray.cpp
-    src/widgets/attachmenttray.h
-    src/testing/attachment_tests.cpp
-    src/testing/attachment_tests.h
-    src/widgets/wheelguard.h
-    src/testing/blueprint_tests.cpp
-    src/testing/toolmode_tests.cpp
-    src/testing/toolmode_tests.h
-    src/testing/blueprint_tests.h
-    src/testing/blueprint_test_support.h
-    src/testing/frameaudit.h
-    src/testing/blueprint_editor_tests.cpp
-    src/testing/blueprint_editor_tests.h
-    src/panels/blueprintpanel.cpp
-    src/panels/blueprintnodedialog.cpp
+    src/backend_client.cpp
+    src/backend_manager.cpp
+    src/download_manager.cpp
+    src/download_manager.h
+    src/main.cpp
+    src/mainwindow.cpp
+    src/reasoning.h
+    src/systemappearance.cpp
+    src/theme.cpp
+    src/trainingduration.h
+    src/update_manager.cpp
+    src/update_manager.h
+
+    # Blueprints workspace
     src/panels/blueprintautomation.cpp
-    src/panels/blueprintconnections.cpp
-    src/panels/blueprintnodedialog.h
-    src/panels/blueprintnodefields.cpp
-    src/panels/blueprintnodefields.h
+    src/panels/blueprintbackend.cpp
     src/panels/blueprintbindingfields.cpp
     src/panels/blueprintbindingfields.h
+    src/panels/blueprintconnections.cpp
+    src/panels/blueprintdetails.cpp
+    src/panels/blueprintdetails.h
     src/panels/blueprintinspector.cpp
     src/panels/blueprintinspector.h
     src/panels/blueprintlibrarydock.cpp
     src/panels/blueprintlibrarydock.h
+    src/panels/blueprintnodedialog.cpp
+    src/panels/blueprintnodedialog.h
+    src/panels/blueprintnodefields.cpp
+    src/panels/blueprintnodefields.h
+    src/panels/blueprintpanel.cpp
+    src/panels/blueprintpanel.h
+    src/panels/blueprintpreview.cpp
+    src/panels/blueprintpreview.h
     src/panels/blueprintquickadd.cpp
     src/panels/blueprintquickadd.h
-    src/panels/blueprintdetails.cpp
-    src/panels/blueprintdetails.h
-    src/panels/blueprintpanel.h
     src/panels/blueprinttopbar.cpp
     src/panels/blueprinttopbar.h
-    src/panels/blueprintpreview.cpp
-    src/panels/blueprintbackend.cpp
-    src/panels/blueprintpreview.h
     src/widgets/blueprintitems.cpp
+    src/widgets/blueprintitems.h
     src/widgets/blueprintminimap.cpp
     src/widgets/blueprintminimap.h
-    src/widgets/floatingpanel.cpp
-    src/widgets/floatingpanel.h
-    src/widgets/blueprintitems.h
     src/widgets/blueprintscene.cpp
     src/widgets/blueprintscene.h
     src/widgets/blueprintstyle.cpp
     src/widgets/blueprintstyle.h
-    src/widgets/holdpaint.h
     src/widgets/blueprintview.cpp
     src/widgets/blueprintview.h
-    src/panels/modelhubpanel.cpp
-    src/panels/modelhubpanel.h
-    src/testing/modelhub_tests.cpp
-    src/testing/modelhub_tests.h
-    src/testing/docs_tests.cpp
-    src/testing/docs_tests.h
+
+    # Workspaces and their parts
+    src/panels/adaptercard.cpp
+    src/panels/adapterspanel.cpp
+    src/panels/basepanel.cpp
+    src/panels/chatbubble.cpp
+    src/panels/chathistorycontroller.cpp
+    src/panels/chathistorycontroller.h
+    src/panels/chatpanel.cpp
+    src/panels/chatstore.cpp
+    src/panels/chatstore.h
+    src/panels/chattree.cpp
+    src/panels/chattree.h
     src/panels/docslibrary.cpp
     src/panels/docslibrary.h
     src/panels/docspanel.cpp
     src/panels/docspanel.h
-    src/widgets/docscontentview.cpp
-    src/widgets/edgescrollbar.cpp
-    src/widgets/smoothwheel.cpp
-    src/systemappearance.cpp
-    src/widgets/edgescrollbar.h
-    src/widgets/smoothscrollbar.cpp
-    src/widgets/smoothscrollbar.h
-    src/widgets/docscontentview.h
-    src/update_manager.cpp
-    src/update_manager.h
-    src/testing/windowchrome_tests.cpp
-    src/testing/windowchrome_tests.h
-    src/testing/settings_tests.cpp
-    src/testing/settings_tests.h
+    src/panels/downloadspanel.cpp
+    src/panels/downloadspanel.h
+    src/panels/greeting.cpp
+    src/panels/greeting.h
+    src/panels/librarypanel.cpp
+    src/panels/messagerow.cpp
+    src/panels/messagerow.h
+    src/panels/modelcard.cpp
+    src/panels/modelhubpanel.cpp
+    src/panels/modelhubpanel.h
+    src/panels/modelspanel.cpp
+    src/panels/ragdoccard.cpp
+    src/panels/ragpanel.cpp
     src/panels/ragparams.cpp
     src/panels/ragparams.h
-    src/testing/ragparams_tests.cpp
-    src/testing/ragparams_tests.h
-    src/testing/uicheck.cpp
-    src/testing/uicheck.h
-    src/testing/textfit.h
-    src/testing/restart_tests.cpp
-    src/testing/restart_tests.h
-    src/testing/reasoning_tests.cpp
-    src/testing/reasoning_tests.h
-    src/reasoning.h
-    src/main.cpp
-    src/mainwindow.cpp
-    src/trainingduration.h
-    src/theme.cpp
-    src/backend_manager.cpp
-    src/backend_client.cpp
-    src/panels/basepanel.cpp
-    src/panels/librarypanel.cpp
-    src/widgets/librarydialog.h
-    src/panels/modelspanel.cpp
-    src/panels/modelcard.cpp
-    src/panels/adaptercard.cpp
-    src/widgets/flowlayout.cpp
-    src/widgets/componentfocus.cpp
-    src/widgets/componentfocus.h
-    src/widgets/progressbar.cpp
-    src/widgets/progressbar.h
-    src/widgets/utilizationmeter.cpp
-    src/widgets/utilizationmeter.h
-    src/widgets/spinbox.h
-    src/widgets/motion.h
-    src/widgets/button.cpp
-    src/widgets/button.h
-    src/widgets/tabwidget.cpp
-    src/widgets/tabwidget.h
-    src/widgets/combobox.cpp
-    src/widgets/combobox.h
-    src/widgets/toggleswitch.cpp
-    src/widgets/toggleswitch.h
-    src/widgets/clickfeedback.cpp
-    src/widgets/clickfeedback.h
+    src/panels/settingspanel.cpp
+    src/panels/trainingpanel.cpp
+    src/panels/trainingrunpanel.cpp
+    src/panels/trainingrunpanel.h
+
+    # Shared widgets
+    src/widgets/attachmenttray.cpp
+    src/widgets/attachmenttray.h
     src/widgets/brandmark.cpp
     src/widgets/brandmark.h
-    src/widgets/studiocanvas.cpp
-    src/widgets/studiocanvas.h
-    src/widgets/logoanimation.cpp
-    src/widgets/logoanimation.h
-    src/widgets/overviewtile.cpp
-    src/widgets/overviewtile.h
+    src/widgets/button.cpp
+    src/widgets/button.h
+    src/widgets/chathistorylist.cpp
+    src/widgets/chathistorylist.h
+    src/widgets/clickfeedback.cpp
+    src/widgets/clickfeedback.h
+    src/widgets/combobox.cpp
+    src/widgets/combobox.h
+    src/widgets/componentfocus.cpp
+    src/widgets/componentfocus.h
+    src/widgets/confirmation.h
     src/widgets/contextmeter.cpp
     src/widgets/contextmeter.h
-    src/widgets/versionswitcher.cpp
-    src/widgets/versionswitcher.h
-    src/widgets/themechoice.cpp
-    src/widgets/themechoice.h
+    src/widgets/docscontentview.cpp
+    src/widgets/docscontentview.h
+    src/widgets/edgescrollbar.cpp
+    src/widgets/edgescrollbar.h
+    src/widgets/floatingpanel.cpp
+    src/widgets/floatingpanel.h
+    src/widgets/flowlayout.cpp
+    src/widgets/holdpaint.h
+    src/widgets/librarydialog.h
+    src/widgets/logoanimation.cpp
+    src/widgets/logoanimation.h
+    src/widgets/motion.h
+    src/widgets/namedialog.cpp
+    src/widgets/namedialog.h
+    src/widgets/overviewtile.cpp
+    src/widgets/overviewtile.h
+    src/widgets/progressbar.cpp
+    src/widgets/progressbar.h
     src/widgets/settingssummary.cpp
     src/widgets/settingssummary.h
-    src/widgets/windowchrome.cpp
-    src/widgets/windowchrome.h
     src/widgets/settingswindow.cpp
     src/widgets/settingswindow.h
     src/widgets/shortcuts.h
-    src/widgets/namedialog.cpp
-    src/widgets/namedialog.h
-    src/widgets/chathistorylist.cpp
-    src/widgets/chathistorylist.h
     src/widgets/sidebar.cpp
     src/widgets/sidebar.h
     src/widgets/sidebarstate.cpp
     src/widgets/sidebarstate.h
-    src/widgets/confirmation.h
+    src/widgets/smoothscrollbar.cpp
+    src/widgets/smoothscrollbar.h
+    src/widgets/smoothwheel.cpp
+    src/widgets/spinbox.h
+    src/widgets/studiocanvas.cpp
+    src/widgets/studiocanvas.h
+    src/widgets/surface.h
+    src/widgets/tabwidget.cpp
+    src/widgets/tabwidget.h
+    src/widgets/themechoice.cpp
+    src/widgets/themechoice.h
+    src/widgets/toggleswitch.cpp
+    src/widgets/toggleswitch.h
     src/widgets/trainingchart.cpp
     src/widgets/trainingchart.h
-    src/widgets/surface.h
-    src/panels/trainingrunpanel.cpp
-    src/panels/trainingrunpanel.h
-    src/panels/trainingpanel.cpp
-    src/panels/ragpanel.cpp
-    src/panels/ragdoccard.cpp
-    src/panels/adapterspanel.cpp
-    src/panels/chatpanel.cpp
-    src/panels/chatbubble.cpp
-    src/panels/chattree.cpp
-    src/panels/chattree.h
-    src/panels/chatstore.cpp
-    src/panels/chatstore.h
-    src/panels/greeting.cpp
-    src/panels/greeting.h
-    src/panels/chathistorycontroller.cpp
-    src/panels/chathistorycontroller.h
-    src/panels/messagerow.cpp
-    src/panels/messagerow.h
-    src/panels/settingspanel.cpp
+    src/widgets/utilizationmeter.cpp
+    src/widgets/utilizationmeter.h
+    src/widgets/versionswitcher.cpp
+    src/widgets/versionswitcher.h
+    src/widgets/wheelguard.cpp
+    src/widgets/wheelguard.h
+    src/widgets/windowchrome.cpp
+    src/widgets/windowchrome.h
+
+    # Built-in verification (--ui-check, --selftest, ...; see src/testing/AGENTS.md)
+    src/testing/attachment_tests.cpp
+    src/testing/attachment_tests.h
+    src/testing/blueprint_editor_tests.cpp
+    src/testing/blueprint_editor_tests.h
+    src/testing/blueprint_test_support.h
+    src/testing/blueprint_tests.cpp
+    src/testing/blueprint_tests.h
+    src/testing/docs_tests.cpp
+    src/testing/docs_tests.h
+    src/testing/frameaudit.h
+    src/testing/modelhub_tests.cpp
+    src/testing/modelhub_tests.h
+    src/testing/ragparams_tests.cpp
+    src/testing/ragparams_tests.h
+    src/testing/reasoning_tests.cpp
+    src/testing/reasoning_tests.h
+    src/testing/restart_tests.cpp
+    src/testing/restart_tests.h
+    src/testing/settings_tests.cpp
+    src/testing/settings_tests.h
+    src/testing/textfit.h
+    src/testing/toolmode_tests.cpp
+    src/testing/toolmode_tests.h
+    src/testing/uicheck.cpp
+    src/testing/uicheck.h
+    src/testing/windowchrome_tests.cpp
+    src/testing/windowchrome_tests.h
+
+    # Embedded resources
     resources.qrc
 )
 
