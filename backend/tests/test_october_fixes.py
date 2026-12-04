@@ -1,4 +1,4 @@
-"""Assertions for BUG-001 through BUG-013 in BUG_REPORT.md."""
+"""Assertions for BUG-001 through BUG-013 in docs/development/archive/BUG_REPORT_2026-10.md."""
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 import json
