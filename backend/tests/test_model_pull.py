@@ -632,6 +632,17 @@ class VariantPullTests(PullFixture):
         self.assertEqual(job.status, "done")
         self.assertNotIn("gguf_file", self.store.get(model_id("huggingface", "org/ok")).meta)
 
+    def test_old_blobs_go_even_when_the_cache_path_is_a_symlink(self):
+        from backend.models.registry import _drop_other_variants
+        self.pull("m-Q8_0.gguf")
+        old_blob = (self.snapshot() / "m-Q8_0.gguf").resolve()
+        (self.snapshot() / "m-Q4_K_M.gguf").write_text("new")
+        alias = self.root / "alias"
+        alias.symlink_to(self.cache, target_is_directory=True)
+        _drop_other_variants(str(alias / "models--org--variants" / "snapshots" / "rev1"), "m-Q4_K_M.gguf")
+        self.assertFalse((self.snapshot() / "m-Q8_0.gguf").exists())
+        self.assertFalse(old_blob.exists(), "the blob is found through the symlinked path")
+
 
 class VariantRouteTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):

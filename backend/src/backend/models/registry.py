@@ -45,7 +45,7 @@ def _drop_other_variants(snapshot: str, keep: str) -> None:
     """
     snap = Path(snapshot)
     keep_path = (snap / keep).absolute()
-    repo_root = snap.parent.parent
+    repo_root = snap.parent.parent.resolve()   # blobs are compared by real path
     doomed = [p for p in snap.rglob("*.gguf")
               if p.absolute() != keep_path and "mmproj" not in p.name.lower()]
     if not doomed:
