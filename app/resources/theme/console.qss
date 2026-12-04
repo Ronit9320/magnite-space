@@ -325,6 +325,8 @@ QWidget#trainingPage QLabel#trainingStatLabel { font-size: 11px; color: @textMut
 QWidget#trainingPage QLabel#trainingStatAccent { font-family: @headingFont; font-size: 28px; color: @accentLabel; }
 QWidget#trainingPage QLabel#trainingStatValue { font-family: @headingFont; font-size: 28px; }
 QWidget#trainingPage QLabel#trainingStatNote { font-size: 11px; color: @textMuted; }
+QWidget#trainingPage QLabel#trainingStatNote[trend="good"] { color: @statusSuccess; }
+QWidget#trainingPage QLabel#trainingStatNote[trend="bad"] { color: @statusWarning; }
 /* No measurement yet: the placeholder dash stays quiet instead of a large accent mark. */
 QWidget#trainingPage QLabel#trainingStatValue[empty="true"], QWidget#trainingPage QLabel#trainingStatAccent[empty="true"] { color: @textMuted; }
 QWidget#trainingPage QLabel#trainingLegend { font-size: 11px; color: @textMuted; }

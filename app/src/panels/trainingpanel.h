@@ -55,6 +55,8 @@ signals:
     void trainingCompleted();
     void runFinished(bool success);
     void runDetailsRequested(const QString &jobId);
+    // "Try in Conversation" on a finished run with a saved adapter.
+    void adapterTryRequested(const QString &adapterId, const QString &name);
 
 public slots:
     // Re-syncs the base-model and dataset lists from the backend.
@@ -223,6 +225,9 @@ private:
     QLabel *m_runEmpty = nullptr;
     QWidget *m_statsFrame = nullptr;
     QWidget *m_monitorFooter = nullptr;
+    QPushButton *m_tryAdapter = nullptr;
+    // Marks the loss-change note as an improvement ("good"), a regression ("bad") or neither ("").
+    void setLossTrend(const QString &trend);
     bool m_staleDatasetCheckPending = false;   // the dialog opened before the dataset list arrived
     QPushButton *m_loadPreset = nullptr;
     QPlainTextEdit *m_log;

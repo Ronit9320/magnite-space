@@ -704,6 +704,35 @@ void ChatPanel::loadModelRef(const QString &modelRef) {
     });
 }
 
+void ChatPanel::tryAdapter(const QString &adapterId, const QString &name) {
+    if (isBusy() || (m_toolMode && m_toolMode->hasActiveTask()) || adapterId.isEmpty()) return;
+    if (!m_client || !m_client->isReady()) {
+        setStatus("Backend not connected.", "error");
+        return;
+    }
+    ++m_engineStatusRequest;
+    m_modelOperation = ModelOperation::Loading;
+    if (m_toolMode) m_toolMode->modelChanged(true);
+    updateActions();
+    setStatus("Loading the base model with the " + name + " adapter…");
+    m_client->post("/inference/adapter", QJsonObject{{"adapter_id", adapterId}},
+                   [panel = QPointer<ChatPanel>(this), name](int status, const QJsonDocument &doc) {
+        if (!panel) return;
+        panel->m_modelOperation = ModelOperation::Idle;
+        if (status == 200) {
+            panel->applyEngineStatus(doc.object());
+            panel->setStatus({});
+            emit panel->modelLoaded(name + " adapter");
+            if (panel->m_chatContents->currentIndex() == 0) panel->m_input->setFocus();
+        } else {
+            panel->updateActions();
+            const auto error = "Adapter failed to load: " + doc.object()["detail"].toString(QString("HTTP %1").arg(status));
+            panel->setStatus(error, "error");
+            panel->requestEngineStatus(error);
+        }
+    });
+}
+
 void ChatPanel::onUnloadModel() {
     if ((m_toolMode && m_toolMode->hasActiveTask()) || isBusy() || !m_modelLoaded || !m_client || !m_client->isReady()) return;
 

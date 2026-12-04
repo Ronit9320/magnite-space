@@ -309,6 +309,12 @@ void TrainingPanel::setupUi() {
     auto *footer=new QFrame(this); footer->setObjectName("trainingMonitorFooter"); auto *footerRow=new QHBoxLayout(footer); m_monitorFooter=footer;
     footerRow->setContentsMargins(0,12,0,0); m_checkpointLabel=label("Training stays on this device","trainingMicro");
     m_checkpointLabel->setWordWrap(true); footerRow->addWidget(m_checkpointLabel,1);
+    m_tryAdapter=new Button("Try in Conversation",this); m_tryAdapter->setObjectName("trainingTryAdapter"); m_tryAdapter->hide();
+    m_tryAdapter->setToolTip("Load this run's adapter on its base model and open Conversation.");
+    connect(m_tryAdapter,&QPushButton::clicked,this,[this] {
+        emit adapterTryRequested(m_tryAdapter->property("adapterId").toString(),m_tryAdapter->property("runName").toString());
+    });
+    footerRow->addWidget(m_tryAdapter);
     // Beside the status badge, shown only while the run on screen can be stopped (or is stopping).
     m_stopButton=new Button("Stop run",this); m_stopButton->setObjectName("trainingStopRun"); m_stopButton->setFlat(true); m_stopButton->setMinimumWidth(74); m_stopButton->setEnabled(false);
     m_stopButton->hide(); m_stopButton->installEventFilter(this);
@@ -1072,6 +1078,7 @@ void TrainingPanel::onStart() {
     m_checkpointLabel->setText("Waiting for the backend to accept this run.");
     for (auto *value : m_configValues) value->setText("—");
     for (auto *note : m_statNotes) note->setText("Waiting for measured samples");
+    setLossTrend({});
     for (auto *reading : {m_validationReading,m_throughputReading,m_remainingReading}) reading->setText("—");
     for (auto *reading : {m_lossReading,m_rateReading,m_gradientReading}) reading->setText("—");
     markEmptyReadings({m_lossReading,m_validationReading,m_throughputReading,m_remainingReading});
@@ -1300,7 +1307,10 @@ void TrainingPanel::renderJob(const QJsonObject &job) {
                 .arg(TrainingTime::duration(remaining)).arg(steps/seconds,0,'f',2);
         }
     }
+    const bool finished=status=="done" || status=="cancelled" || status=="error";
     if (steps>0 && seconds>0) m_throughputReading->setText(QString::number(steps/seconds,'f',2));
+    m_statNotes[2]->setText(steps>0 && seconds>0 ? (finished?"steps / second · run average":"steps / second")
+                                                 : finished?"Not measured in this run":"steps / second · after two samples");
     QJsonArray throughput; QJsonObject previous;
     for (const auto &value : history) {
         const auto row=value.toObject();
@@ -1314,10 +1324,14 @@ void TrainingPanel::renderJob(const QJsonObject &job) {
     m_epochLabel->setText(QString("%1  ·  %2%")
         .arg(TrainingFormat::epochText(epoch.isDouble()?epoch.toDouble():std::nan(""),config["epochs"].toInt()))
         .arg(m_progress->value()));
-    if (!first.isEmpty() && first["loss"].toDouble()>0 && latestLoss.isDouble())
-        m_statNotes[0]->setText(QString("%1 %2% from first sample").arg(latestLoss.toDouble()<=first["loss"].toDouble()?"↓":"↑")
-            .arg(std::abs((latestLoss.toDouble()/first["loss"].toDouble()-1)*100),0,'f',1));
-    else m_statNotes[0]->setText("Waiting for first sample");
+    if (!first.isEmpty() && first["loss"].toDouble()>0 && latestLoss.isDouble()) {
+        const double change=latestLoss.toDouble()/first["loss"].toDouble()-1;
+        m_statNotes[0]->setText(QString("%1 %2% from first sample").arg(change<=0?"↓":"↑").arg(std::abs(change*100),0,'f',1));
+        setLossTrend(change<0?"good":change>0?"bad":QString());   // lower loss is better
+    } else { m_statNotes[0]->setText("Waiting for first sample"); setLossTrend({}); }
+    const auto adapter=job["adapter_id"].toString();
+    m_tryAdapter->setProperty("adapterId",adapter); m_tryAdapter->setProperty("runName",job["name"].toString(adapter));
+    m_tryAdapter->setVisible(status=="done" && !adapter.isEmpty());
 
     m_checkpointLabel->setText(status=="done" && !job["adapter_id"].toString().isEmpty() ? "✓ Adapter saved · ready for Conversation" :
         status=="cancelled" ? "Run stopped · recorded signals preserved" : history.isEmpty()?"Waiting for measured training steps":"✓ Measured signals saved locally");
@@ -1352,6 +1366,7 @@ void TrainingPanel::refreshJobs() {
             m_selectedRunId.clear(); m_displayedJob={}; m_rawData->clear();
             setRunCardEmpty(true); m_runMeta->clear(); m_badge->clear(); m_timeLabel->setText("Time remaining");
             for (auto *note : m_statNotes) note->setText("Waiting for measured samples");
+            setLossTrend({});
             applyStatusTone(m_badge,{});
             m_stepLabel->setText("Step — / —"); m_epochLabel->setText("0%"); m_progress->setValue(0);
             for (auto *chart : {m_lossChart,m_lrChart,m_gradChart,m_throughputChart,m_observatoryRate,m_observatoryGradient}) chart->setHistory({});
@@ -2075,6 +2090,12 @@ void TrainingPanel::closeRunDialog() {
     if (!m_configuring) return;
     m_configuring=false; ++m_dialogEstimateGeneration; m_dialogEstimateTimer->stop();
     m_runDialog->hide(); m_dialogStatus=nullptr; m_dialogEstimate=nullptr; updateRecipeSummary();
+}
+
+void TrainingPanel::setLossTrend(const QString &trend) {
+    auto *note=m_statNotes.value(0);
+    if (!note || note->property("trend").toString()==trend) return;
+    note->setProperty("trend",trend); note->style()->unpolish(note); note->style()->polish(note);
 }
 
 void TrainingPanel::setRunCardEmpty(bool empty) {

@@ -92,6 +92,8 @@ protected:
 public slots:
     void refreshEngineStatus();
     void loadModel(const QString &id);
+    // Load a trained adapter on its base model (from Training's "Try in Conversation").
+    void tryAdapter(const QString &adapterId, const QString &name);
     // Re-read the chat/meterStyle and chat/autoCompactPercent settings and apply them.
     void reloadContextSettings();
     // Ask the backend how full the context is (history + typed draft + reserved reply).

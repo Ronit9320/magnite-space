@@ -692,6 +692,64 @@ void qloraAvailabilityChecks() {
     training.applySettingsJson(R"j({"qlora":true,"quantization":"4-bit (NF4)"})j");
     check(method->currentIndex() == 0, "a saved 4-bit recipe falls back to LoRA: " + method->currentText());
 }
+
+// Item 17: a finished run states its throughput with a unit, styles a loss change as better or worse,
+// and offers its adapter in Conversation.
+void runResultChecks() {
+    RouteFixture fixture;
+    if (!fixture.listen(QHostAddress::LocalHost)) { check(false, "fixture listens"); return; }
+    auto job = trainingJob("aaaaaa11", "first", "done", "2026-12-04T10:00:00Z");
+    job["adapter_id"] = "ad1";
+    job["history"] = QJsonArray{QJsonObject{{"step", 1}, {"loss", 2.0}, {"elapsed_seconds", 2.0}},
+                                QJsonObject{{"step", 11}, {"loss", 1.0}, {"elapsed_seconds", 22.0}}};
+    auto worse = trainingJob("bbbbbb22", "second", "cancelled", "2026-12-03T10:00:00Z");
+    worse["history"] = QJsonArray{QJsonObject{{"step", 1}, {"loss", 1.0}, {"elapsed_seconds", 2.0}},
+                                  QJsonObject{{"step", 2}, {"loss", 1.5}, {"elapsed_seconds", 4.0}}};
+    fixture.routes["/models"] = "[]";
+    fixture.routes["/datasets"] = "[]";
+    fixture.routes["/training/jobs"] = "[]";   // a first-ever run: the page starts empty
+    BackendClient client;
+    client.setBaseUrl(QString("http://127.0.0.1:%1").arg(fixture.serverPort()));
+    TrainingPanel training;
+    training.resize(1300, 900);
+    training.setBackendClient(&client);
+    training.show();
+    check(waitFor([&fixture] { return fixture.requests.contains("GET /training/jobs"); }), "runs are requested");
+    pump(100);
+    fixture.routes["/training/jobs"] = json(QJsonArray{job, worse});
+    training.refreshOptions();
+    QStringList tried;
+    QObject::connect(&training, &TrainingPanel::adapterTryRequested, &training,
+                     [&tried](const QString &id, const QString &name) { tried << id + "|" + name; });
+    auto *badge = training.findChild<QLabel *>("trainingBadge");
+    check(waitFor([badge] { return badge->text().contains("Completed"); }), "the finished run is on screen");
+    const auto notes = training.findChildren<QLabel *>("trainingStatNote");
+    check(notes.size() == 4, "four stat notes");
+    if (notes.size() != 4) return;
+    check(notes[2]->text().contains("steps / second"), "a finished run's throughput has its unit: " + notes[2]->text());
+    check(notes[0]->property("trend").toString() == "good", "a falling loss is styled as an improvement: " + notes[0]->text());
+    auto *tryButton = training.findChild<QPushButton *>("trainingTryAdapter");
+    check(tryButton && tryButton->isVisibleTo(&training), "a run with a saved adapter offers Try in Conversation");
+    if (tryButton) tryButton->click();
+    check(tried == QStringList{"ad1|first"}, "Try in Conversation asks for that adapter: " + tried.join(","));
+
+    auto *runs = training.findChild<QListWidget *>("trainingRuns");
+    for (int i = 0; runs && i < runs->count(); ++i)
+        if (runs->item(i)->data(Qt::UserRole).toString() == "bbbbbb22") runs->setCurrentRow(i);
+    check(waitFor([badge] { return badge->text() == "Stopped"; }), "the stopped run is on screen");
+    check(notes[0]->property("trend").toString() == "bad", "a rising loss is styled as a regression: " + notes[0]->text());
+    check(tryButton && !tryButton->isVisibleTo(&training), "a run without an adapter offers no Try button");
+    check(!notes[2]->text().contains("Waiting"), "a finished run never waits for samples: " + notes[2]->text());
+
+    fixture.routes["/inference/adapter"] = json(QJsonObject{{"loaded", true}, {"active_adapter_id", "ad1"}, {"active_adapter", "first"}});
+    ChatPanel chat;
+    chat.setBackendClient(&client);
+    QStringList loaded;
+    QObject::connect(&chat, &ChatPanel::modelLoaded, &chat, [&loaded](const QString &name) { loaded << name; });
+    chat.tryAdapter("ad1", "first");
+    check(waitFor([&fixture] { return fixture.requests.contains("POST /inference/adapter"); }), "Conversation activates the adapter");
+    check(waitFor([&loaded] { return !loaded.isEmpty(); }) && loaded.first().contains("first"), "and confirms it by name: " + loaded.join(","));
+}
 }  // namespace
 
 int runBehaviourChecks() {
@@ -713,6 +771,7 @@ int runBehaviourChecks() {
     trainingLabelChecks();
     emptyStudioChecks();
     qloraAvailabilityChecks();
+    runResultChecks();
     fprintf(stderr, "[behaviour] %s (%d failures)\n", failures ? "FAIL" : "PASS", failures);
     return failures;
 }
