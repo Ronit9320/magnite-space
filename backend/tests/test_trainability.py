@@ -1,5 +1,4 @@
 """Which local models can be LoRA fine-tuned: embedding and GGUF models cannot."""
-import json
 import os
 from pathlib import Path
 import tempfile
