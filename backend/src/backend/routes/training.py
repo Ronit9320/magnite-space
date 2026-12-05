@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query
 
@@ -160,6 +161,14 @@ def get_dataset(dataset_id: str):
     if rec is None:
         raise HTTPException(status_code=404, detail=f"No dataset '{dataset_id}'")
     return rec
+
+
+@datasets_router.get("/{dataset_id}/preview")
+def dataset_preview(dataset_id: str, limit: Annotated[int, Query(ge=1, le=10)] = 3):
+    preview = _get_datasets().preview(dataset_id, limit)
+    if preview is None:
+        raise HTTPException(status_code=404, detail=f"No dataset '{dataset_id}'")
+    return preview
 
 
 @datasets_router.delete("/{dataset_id}", status_code=204)

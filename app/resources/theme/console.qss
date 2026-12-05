@@ -325,6 +325,8 @@ QWidget#trainingPage QLabel#trainingStatLabel { font-size: 11px; color: @textMut
 QWidget#trainingPage QLabel#trainingStatAccent { font-family: @headingFont; font-size: 28px; color: @accentLabel; }
 QWidget#trainingPage QLabel#trainingStatValue { font-family: @headingFont; font-size: 28px; }
 QWidget#trainingPage QLabel#trainingStatNote { font-size: 11px; color: @textMuted; }
+QWidget#trainingPage QLabel#trainingStatNote[trend="good"] { color: @statusSuccess; }
+QWidget#trainingPage QLabel#trainingStatNote[trend="bad"] { color: @statusWarning; }
 /* No measurement yet: the placeholder dash stays quiet instead of a large accent mark. */
 QWidget#trainingPage QLabel#trainingStatValue[empty="true"], QWidget#trainingPage QLabel#trainingStatAccent[empty="true"] { color: @textMuted; }
 QWidget#trainingPage QLabel#trainingLegend { font-size: 11px; color: @textMuted; }
@@ -399,6 +401,8 @@ QDialog#trainingRunDialog QComboBox[invalid="true"], QDialog#trainingRunDialog Q
 QDialog#trainingRunDialog QLabel#trainingDialogStatus { font-size: 11px; color: @textSecondary; }
 QDialog#trainingRunDialog QLabel#trainingDialogStatus[state="error"] { color: @statusError; }
 QDialog#trainingRunDialog QLabel#trainingDialogStatus[state="warn"] { color: @statusWarning; }
+QDialog#trainingRunDialog QLabel#trainingDraftNameNote { color: @statusWarning; font-size: 11px; }
+QDialog#trainingRunDialog QLabel#trainingDatasetPreview { color: @textSecondary; font-size: 11px; }
 QWidget#trainingPage QFrame#trainingFeedback { background: @insetBackground; border: 1px solid transparent; border-radius: 6px; }
 QWidget#trainingPage QFrame#trainingFeedback QLabel#statusLabel { background: transparent; border: none; padding: 0; }
 QWidget#trainingPage QPushButton#trainingDismissStatus { padding: 0; border: none; min-width: 30px; max-width: 30px; min-height: 30px; max-height: 30px; }   /* the 30 px target of dialog close buttons */
@@ -614,6 +618,7 @@ QLabel#hubMemoryEstimate { font-family: @headingFont; font-size: 24px; color: @t
 QLabel#hubEstimateStatus { font-size: 11px; font-weight: 500; color: @textMuted; }
 QLabel#hubEstimateStatus[state="ok"] { color: @statusSuccess; }
 QLabel#hubEstimateStatus[warning="true"] { color: @statusWarning; }
+QLabel#hubEstimateStatus[state="error"] { color: @statusError; }
 QLabel#hubWeightKey { font-size: 11px; color: @accentLabel; }
 QLabel#hubCacheKey { font-size: 11px; color: @comparisonSeries; }
 QPushButton#hubDownloadModel { background: @accentPrimary; color: @accentText; border-color: @accentPrimary; padding: 9px 10px; }

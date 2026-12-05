@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import os
+import re
+from pathlib import PurePosixPath
 from typing import Annotated, Optional
 
 import httpx
@@ -72,9 +74,11 @@ def discover_hub(
     q: str = Query(default="", max_length=200),
     limit: int = Query(default=30, ge=1, le=100),
     offset: int = Query(default=0, ge=0, le=1000),
+    task: str = Query(default="", max_length=64, pattern=r"^[a-z0-9-]*$",
+                      description="A Hub pipeline tag such as text-generation; empty for all tasks"),
 ):
     try:
-        return _get_registry().search_hub(q.strip(), limit=limit, offset=offset, discover=True)
+        return _get_registry().search_hub(q.strip(), limit=limit, offset=offset, discover=True, task=task)
     except (httpx.HTTPError, OSError) as exc:
         raise HTTPException(status_code=502, detail=f"Could not reach the Hugging Face Hub: {exc}") from exc
 
@@ -136,13 +140,39 @@ def get_model(model_id: str):
     raise HTTPException(status_code=404, detail=f"Model '{model_id}' not found")
 
 
+_SHARD = re.compile(r"-\d{5}-of-\d{5}")
+
+
+def _variant_file_error(file: str) -> str:
+    """Why `file` cannot be downloaded as a single GGUF variant ("" when it can)."""
+    parts = PurePosixPath(file).parts
+    if not file or "\\" in file or ":" in file or file.startswith("/") or ".." in parts:
+        return "The variant must be a file path inside the repository."
+    if not file.lower().endswith(".gguf"):
+        return "Only a single .gguf file can be downloaded on its own."
+    name = parts[-1].lower()
+    if "mmproj" in name or _SHARD.search(name):
+        return "That file is not a complete model variant."
+    return ""
+
+
 @router.post("/pull", response_model=PullJob, status_code=202)
 def pull_model(body: PullRequest):
     reg = _get_registry()
     if body.source not in ("huggingface", "ollama"):
         raise HTTPException(status_code=400, detail=f"Unknown source '{body.source}'")
+    if body.file is not None:
+        if body.source != "huggingface":
+            raise HTTPException(status_code=400, detail="Only Hugging Face downloads can choose a file.")
+        if error := _variant_file_error(body.file):
+            raise HTTPException(status_code=400, detail=error)
     try:
-        job_id = reg.pull_ollama(body.ref) if body.source == "ollama" else reg.pull_hf(body.ref)
+        if body.source == "ollama":
+            job_id = reg.pull_ollama(body.ref)
+        elif body.file is not None:
+            job_id = reg.pull_hf(body.ref, file=body.file)
+        else:
+            job_id = reg.pull_hf(body.ref)
     except RuntimeError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     job = reg.job_status(job_id)

@@ -1,5 +1,6 @@
 #pragma once
 #include "panels/basepanel.h"
+#include <QJsonArray>
 #include <QJsonObject>
 class BackendClient;
 class TrainingChart;
@@ -35,6 +36,10 @@ private:
     TrainingChart *m_loss;
     TrainingChart *m_rate;
     TrainingChart *m_gradient;
+    // Model and dataset lists, so the review names them instead of showing stored ids.
+    void refreshNames();
+    QJsonArray m_models, m_datasets;
+    QJsonObject m_job;
     bool m_pending=false;
     int m_generation=0;
 };

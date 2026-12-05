@@ -74,6 +74,9 @@ private:
     void updateDeviceUi();
     void showDeviceDetails();
     void startDownload();
+    void startVariantDownload();
+    void updateCompareAvailability();
+    void updateVariantAction();
     void cancelDownload();
     void deleteLocalModel();
     void confirmAndDelete(const QString &id, double sizeMb, int dependentAdapters);
@@ -119,6 +122,7 @@ private:
     QPushButton *m_cancelButton = nullptr;
     QProgressBar *m_progress = nullptr;
     QPushButton *m_detailAction = nullptr;
+    QPushButton *m_variantDownload = nullptr;   // downloads the selected GGUF variant alone
     QPushButton *m_detailDelete = nullptr;
     QLabel *m_detailStatus = nullptr;
     ComboBox *m_weight = nullptr;

@@ -1,5 +1,6 @@
 #include "widgets/confirmation.h"
 #include "panels/modelhubpanel.h"
+#include "modelfacts.h"
 
 #include "backend_client.h"
 #include "download_manager.h"
@@ -11,6 +12,9 @@
 #include "widgets/progressbar.h"
 #include "widgets/surface.h"
 #include "widgets/settingswindow.h"
+#include "textformat.h"
+
+#include <QSettings>
 #include "widgets/tabwidget.h"
 
 #include <QApplication>
@@ -196,13 +200,26 @@ void addPills(QVBoxLayout *body, const QStringList &values) {
     body->addLayout(row);
 }
 
-QString taskName(const QJsonObject &model) {
-    QString name = model.value("pipeline_tag").toString();
-    if (name.isEmpty()) return "General model";
+// One human name per Hub task, shared by the cards, the details page and the Task filter.
+QString taskLabel(const QString &tag) {
+    static const QHash<QString, QString> names{
+        {"text-generation", "Text generation"}, {"image-text-to-text", "Image and text to text"},
+        {"feature-extraction", "Embeddings"}, {"sentence-similarity", "Sentence similarity"},
+        {"automatic-speech-recognition", "Speech recognition"}, {"text-to-speech", "Text to speech"},
+        {"text-to-image", "Text to image"}, {"image-to-text", "Image to text"}, {"text-ranking", "Reranking"}};
+    if (tag.isEmpty() || names.contains(tag)) return names.value(tag);
+    QString name = tag;
     name.replace('-', ' ');
     name[0] = name[0].toUpper();
     return name;
 }
+
+// Empty when the publisher reports no task: nothing is shown rather than a made-up category.
+QString taskName(const QJsonObject &model) {
+    return taskLabel(model.value("pipeline_tag").toString());
+}
+
+constexpr auto defaultHubTask = "text-generation";   // the hub opens on models the app can chat with
 
 QString description(const QJsonObject &model) {
     const QString task = model.value("pipeline_tag").toString();
@@ -211,7 +228,7 @@ QString description(const QJsonObject &model) {
     if (task == "image-text-to-text") return "Visual and text inputs for multimodal language workflows.";
     if (task == "text-to-image") return "Image generation from text prompts with a compatible engine.";
     if (task == "automatic-speech-recognition") return "Speech transcription with the publisher’s supported audio workflow.";
-    return "Explore the model’s capabilities, weight formats and local requirements.";
+    return {};   // no task, no description: the card keeps the space but says nothing
 }
 
 QString countLabel(double count) {
@@ -438,7 +455,7 @@ void ModelHubPanel::setupDiscovery() {
     m_filterButton->setProperty("expanded", false);
     m_sort = new ComboBox(m_discovery);
     m_sort->setObjectName("hubSort");
-    m_sort->setAccessibleName("Sort loaded models");
+    m_sort->setAccessibleName("Sort models");
     m_sort->addItems({"Most downloaded", "Most liked", "Smallest repository", "Name A–Z"});
     search->addWidget(m_search, 1);
     search->addWidget(m_filterButton);
@@ -467,7 +484,23 @@ void ModelHubPanel::setupDiscovery() {
     addFilter("Task", m_task);
     addFilter("Publisher", m_publisher);
     addFilter("Weight format", m_format);
+    m_task->setObjectName("hubTaskFilter");
+    // The task is filtered by the Hub itself, so the count and paging follow it; the choice is remembered.
+    disconnect(m_task, nullptr, this, nullptr);
+    m_publisher->setObjectName("hubPublisherFilter");
+    m_format->setObjectName("hubFormatFilter");
     m_task->addItem("All tasks", "");
+    for (const auto *tag : {"text-generation", "image-text-to-text", "feature-extraction", "automatic-speech-recognition", "text-to-image"})
+        m_task->addItem(taskLabel(tag), QString(tag));
+    {
+        const QString remembered = QSettings().value("hub/task", defaultHubTask).toString();
+        if (m_task->findData(remembered) < 0) m_task->addItem(taskLabel(remembered), remembered);
+        m_task->setCurrentIndex(m_task->findData(remembered));
+    }
+    connect(m_task, &QComboBox::currentIndexChanged, this, [this] {
+        QSettings().setValue("hub/task", m_task->currentData().toString());
+        this->search();
+    });
     m_publisher->addItem("All publishers", "");
     m_format->addItem("All formats", "");
     m_format->addItem("GGUF", "gguf");
@@ -486,6 +519,7 @@ void ModelHubPanel::setupDiscovery() {
     layout->addWidget(m_filters);
     m_filters->hide();
     m_resultCount = label("Discover models from Hugging Face", "hubMeta", m_discovery);
+    m_resultCount->setAccessibleName("Result count");
     layout->addWidget(m_resultCount);
     m_cardHost = new QWidget(m_discovery);
     m_flow = new FlowLayout(m_cardHost, 14, 14);
@@ -527,7 +561,7 @@ void ModelHubPanel::setupDiscovery() {
         m_filterButton->setAccessibleName(expanded ? "Hide model filters" : "Show model filters");
     });
     connect(m_compareButton, &QPushButton::clicked, this, &ModelHubPanel::showComparison);
-    connect(clear, &QPushButton::clicked, this, [this] { m_compared.clear(); m_comparisonData.clear(); renderCards();
+    connect(clear, &QPushButton::clicked, this, [this] { m_compared.clear(); m_comparisonData.clear(); status({}); renderCards();
         if (m_pages->currentIndex() == 1) renderDetails(); });
 }
 
@@ -591,6 +625,7 @@ void ModelHubPanel::search(bool append) {
     query.addQueryItem("q", m_query);
     query.addQueryItem("limit", QString::number(pageSize));
     query.addQueryItem("offset", QString::number(offset));
+    if (const auto task = m_task->currentData().toString(); !task.isEmpty()) query.addQueryItem("task", task);
     m_searchButton->setText("Searching…");
     m_loadMore->setEnabled(false);
     if (m_models.isEmpty()) m_empty->hide();
@@ -618,7 +653,7 @@ void ModelHubPanel::search(bool append) {
         m_hasMore = document.array().size() == pageSize && m_offset <= 1000;
         updateFilterChoices();
         renderCards();
-        status(QString("%1 models loaded from Hugging Face. Filters apply to loaded results.").arg(m_models.size()));
+        status(QString());   // the result count above the cards says what was found
         emit searchFinished();
         QUrlQuery sizes;
         for (const auto &value : document.array()) sizes.addQueryItem("repo", repoId(value.toObject()));
@@ -635,12 +670,12 @@ void ModelHubPanel::search(bool append) {
 }
 
 void ModelHubPanel::updateFilterChoices() {
-    auto fill = [this](ComboBox *combo, const QString &all, bool publisher) {
+    auto fill = [this](ComboBox *combo, const QString &all) {
         const auto selected = combo->currentData().toString();
         QSignalBlocker block(combo);
         QSet<QString> values;
         for (const auto &model : m_models) {
-            const auto value = publisher ? repoId(model).section('/', 0, 0) : model.value("pipeline_tag").toString();
+            const auto value = repoId(model).section('/', 0, 0);
             if (!value.isEmpty()) values.insert(value);
         }
         QStringList sorted = values.values();
@@ -651,13 +686,12 @@ void ModelHubPanel::updateFilterChoices() {
         const int index = combo->findData(selected);
         combo->setCurrentIndex(index < 0 ? 0 : index);
     };
-    fill(m_task, "All tasks", false);
-    fill(m_publisher, "All publishers", true);
+    fill(m_publisher, "All publishers");
 }
 
 void ModelHubPanel::resetFilters() {
-    const QSignalBlocker task(m_task), publisher(m_publisher), format(m_format), local(m_localOnly);
-    m_task->setCurrentIndex(0);
+    const QSignalBlocker publisher(m_publisher), format(m_format), local(m_localOnly);
+    m_task->setCurrentIndex(m_task->findData(defaultHubTask));   // searches again when it changes
     m_publisher->setCurrentIndex(0);
     m_format->setCurrentIndex(0);
     m_localOnly->setChecked(false);
@@ -685,7 +719,6 @@ void ModelHubPanel::renderCards() {
     int shown = 0;
     for (const auto &model : sorted) {
         const auto repo = repoId(model);
-        if (!m_task->currentData().toString().isEmpty() && model.value("pipeline_tag").toString() != m_task->currentData().toString()) continue;
         if (!m_publisher->currentData().toString().isEmpty() && repo.section('/', 0, 0) != m_publisher->currentData().toString()) continue;
         if (!m_format->currentData().toString().isEmpty() && !model.value("formats").toArray().contains(m_format->currentData().toString())) continue;
         if (m_localOnly->isChecked() && !model.value("downloaded").toBool()) continue;
@@ -729,34 +762,35 @@ void ModelHubPanel::renderCards() {
         auto *summary = label(description(model), "hubCardDescription", frame);
         summary->setMinimumHeight(34);
         body->addWidget(summary);
-        QStringList tags{taskName(model)};
+        QStringList tags;
+        if (!taskName(model).isEmpty()) tags << taskName(model);
         if (model.value("parameters").toDouble() > 0) tags << number(model.value("parameters").toDouble());
         if (!model.value("license").toString().isEmpty()) tags << model.value("license").toString();
         addPills(body, tags);
         auto *metrics = new QHBoxLayout;
-        const double parameters = model.value("parameters").toDouble();
-        for (const auto &pair : QList<QPair<QString, QString>>{
-                 {"Max. context", tokens(model.value("context_length"))},
-                 {"Repository size", bytes(model.value("total_bytes"))},
-                 {"FP16 weights", parameters > 0 ? ModelCard::formatBytes(static_cast<qint64>(parameters * 2)) : "Not reported"}}) {
+        const auto weights = ModelFacts::weightFact(model);
+        // Search results carry no context length for most repositories; the details page
+        // reads it from the configuration, and the card shows that value once it is known.
+        struct Metric { QString title, value, unknownText, unknownTip; };
+        for (const auto &metric : QList<Metric>{
+                 {"Max. context", tokens(model.value("context_length")), "Open to see", "Open the model to read its context length from its configuration"},
+                 {"Repository size", bytes(model.value("total_bytes")), "—", "Repository size not reported by the Hub"},
+                 {weights.label, weights.value.isEmpty() ? QStringLiteral("Not reported") : weights.value,
+                  ModelFacts::ggufOnly(model) ? "Open to see" : "—", weights.tooltip}}) {
             auto *column = new QVBoxLayout;
             column->setSpacing(6);
-            column->addWidget(label(pair.first, "hubSmallMeta", frame));
-            // A quiet dash keeps the grid scannable when the publisher left a value out.
-            const bool unknown = pair.second == "Not reported";
-            auto *value = label(unknown ? QStringLiteral("—") : pair.second, "hubCardValue", frame);
+            column->addWidget(label(metric.title, "hubSmallMeta", frame));
+            const bool unknown = metric.value == "Not reported";
+            auto *value = label(unknown ? metric.unknownText : metric.value, "hubCardValue", frame);
+            value->setToolTip(unknown ? metric.unknownTip : (metric.title == weights.label ? weights.tooltip : QString()));
             if (unknown) {
                 value->setProperty("unknown", true);
-                value->setToolTip(pair.first + " not reported by the publisher");
-                value->setAccessibleName(pair.first + ": not reported");
+                value->setAccessibleName(metric.title + ": " + metric.unknownTip);
             }
             column->addWidget(value);
             metrics->addLayout(column, 1);
         }
         body->addLayout(metrics);
-        auto *memoryNote = label("View the model for weight variants and a device memory estimate.", "hubSmallMeta", frame);
-        memoryNote->setToolTip("FP16 weight size assumes two bytes per parameter. Cache and runtime overhead need additional memory.");
-        body->addWidget(memoryNote);
         body->addStretch();
         body->addWidget(rule(frame));
         auto *popularity = new QHBoxLayout;
@@ -785,16 +819,21 @@ void ModelHubPanel::renderCards() {
             target->setFocus(Qt::OtherFocusReason);
         }
     }
-    const int active = int(m_task->currentIndex() > 0) + int(m_publisher->currentIndex() > 0) + int(m_format->currentIndex() > 0) + int(m_localOnly->isChecked());
+    const int narrowed = int(m_publisher->currentIndex() > 0) + int(m_format->currentIndex() > 0) + int(m_localOnly->isChecked());
+    const int active = narrowed + int(m_task->currentData().toString() != defaultHubTask);
     m_filterButton->setText(active ? QString("Filters · %1").arg(active) : "Filters");
-    m_resultCount->setText(QString("%1 of %2 loaded models").arg(shown).arg(m_models.size()));
+    QString count = narrowed ? QString("%1 of %2 shown").arg(shown).arg(m_models.size()) : countOf(shown, "model");
+    if (!m_query.isEmpty()) count += QString(" for “%1”").arg(m_query);
+    if (!m_task->currentData().toString().isEmpty()) count += " · " + m_task->currentText();
+    m_resultCount->setText(count);
     m_empty->setVisible(shown == 0 && !m_searching);
-    if (m_models.isEmpty()) m_empty->setContent("No models loaded", "Search or refresh to try again.");
+    if (m_models.isEmpty()) m_empty->setContent("No models found", "Try another search or task, or refresh to try again.");
     else m_empty->setContent("No matching models", "Reset the filters or load more results.");
     m_loadMore->setVisible(m_hasMore);
     m_compareTray->setVisible(!m_compared.isEmpty());
     m_compareCount->setText(m_compared.size() == 1 ? QString("1 of 3 selected · Select one more to compare") : QString("%1 of 3 models selected").arg(m_compared.size()));
     m_compareButton->setEnabled(m_compared.size() >= 2);
+    updateCompareAvailability();
     m_cardHost->updateGeometry();
 }
 
@@ -810,6 +849,18 @@ void ModelHubPanel::toggleComparison(const QString &repo, bool checked) {
     m_compareTray->setVisible(!m_compared.isEmpty());
     m_compareCount->setText(m_compared.size() == 1 ? QString("1 of 3 selected · Select one more to compare") : QString("%1 of 3 models selected").arg(m_compared.size()));
     m_compareButton->setEnabled(m_compared.size() >= 2);
+    updateCompareAvailability();
+}
+
+// A full comparison (three models) disables every other Compare button and says why, before any click.
+void ModelHubPanel::updateCompareAvailability() {
+    auto apply = [this](QPushButton *button, const QString &repo) {
+        const bool full = m_compared.size() >= 3 && !m_compared.contains(repo);
+        button->setEnabled(!full);
+        button->setToolTip(full ? QString("Compare holds three models. Remove one to add another.") : QString("Select up to three models to compare"));
+    };
+    for (auto *button : findChildren<QPushButton *>("hubCardCompare")) apply(button, button->property("hubRepo").toString());
+    for (auto *button : findChildren<QPushButton *>("hubDetailCompare")) apply(button, m_detailRepo);
 }
 
 void ModelHubPanel::showComparison() {
@@ -844,7 +895,7 @@ void ModelHubPanel::showComparison() {
         captionLayout->addStretch();
         grid->addWidget(caption, 0, 0);
     }
-    const QStringList fields = {"Parameters", "Max. context", "Repository size", "FP16 weights", "License", "Task", "Weight formats", "Languages"};
+    const QStringList fields = {"Parameters", "Max. context", "Repository size", "Weights", "License", "Task", "Weight formats", "Languages"};
     for (int row = 0; row < fields.size(); ++row) {
         auto *cell = new QFrame(body);
         cell->setObjectName("hubComparisonCell");
@@ -869,7 +920,28 @@ void ModelHubPanel::showComparison() {
         auto *name = modelLink(repo, header);
         name->setObjectName("hubComparisonModelName");
         heading->addWidget(name);
+        // Act on a model straight from the comparison: open its page, or download it from there.
+        auto *actionCell = new QWidget(header);
+        auto *actionRow = new QHBoxLayout(actionCell);
+        actionRow->setContentsMargins(0, 2, 0, 0);
+        actionRow->setSpacing(8);
+        auto *view = new Button("View", actionCell);
+        view->setObjectName("hubCompareView");
+        view->setProperty("hubRepo", repo);
+        view->setAccessibleName("View " + repo);
+        connect(view, &QPushButton::clicked, &dialog, [this, &dialog, repo] { dialog.accept(); openDetails(repo); });
+        const bool local = model.value("downloaded").toBool(), busy = downloading(repo);
+        auto *download = new Button(local ? "Downloaded" : busy ? "Downloading…" : "Download", actionCell);
+        download->setObjectName("hubCompareDownload");
+        download->setProperty("hubRepo", repo);
+        download->setAccessibleName("Download " + repo);
+        download->setEnabled(!local && !busy);
+        connect(download, &QPushButton::clicked, &dialog, [this, &dialog, repo] { dialog.accept(); openDetails(repo); startDownload(); });
+        actionRow->addWidget(view);
+        actionRow->addWidget(download);
+        actionRow->addStretch();
         heading->addStretch();
+        heading->addWidget(actionCell);   // on the header's bottom edge, level across columns
         connect(name, &QPushButton::clicked, &dialog, [this, &dialog, repo] {
             dialog.accept();
             openDetails(repo);
@@ -877,9 +949,10 @@ void ModelHubPanel::showComparison() {
         grid->addWidget(header, 0, column + 1);
         grid->setColumnStretch(column + 1, 1);
         const double parameters = model.value("parameters").toDouble();
+        const auto weights = ModelFacts::weightFact(model);
         const QStringList values = {number(parameters), tokens(model.value("context_length")), bytes(model.value("total_bytes")),
-            parameters > 0 ? ModelCard::formatBytes(static_cast<qint64>(parameters * 2)) : "Not reported",
-            known(model.value("license").toString()), taskName(model), strings(model.value("formats")), strings(model.value("languages"))};
+            weights.value.isEmpty() ? QStringLiteral("Not reported") : weights.value + " (" + weights.label.toLower() + ")",
+            known(model.value("license").toString()), known(taskName(model)), strings(model.value("formats")), strings(model.value("languages"))};
         for (int row = 0; row < values.size(); ++row) {
             auto *cell = new QFrame(body);
             cell->setObjectName("hubComparisonCell");
@@ -895,7 +968,7 @@ void ModelHubPanel::showComparison() {
     auto *scroll = qobject_cast<QScrollArea *>(scrollPage(body, &dialog));
     scroll->setObjectName("hubComparisonScroll");
     layout->addWidget(scroll, 1);
-    layout->addWidget(label("FP16 weights exclude KV cache and runtime overhead. Check each model’s local setup for a context-specific estimate.", "hubSmallMeta", &dialog));
+    layout->addWidget(label("Weight sizes exclude KV cache and runtime overhead. Check each model’s local setup for a context-specific estimate.", "hubSmallMeta", &dialog));
     auto *buttons = new QHBoxLayout;
     buttons->addStretch();
     auto *close = new Button("Close", &dialog);
@@ -946,6 +1019,7 @@ void ModelHubPanel::renderDetails() {
     m_renderedRepo = m_detailRepo;
     clearLayout(m_detailLayout);
     m_detailAction = nullptr;
+    m_variantDownload = nullptr;
     m_detailDelete = nullptr;
     m_detailStatus = nullptr;
     m_detailProgress = nullptr;
@@ -971,7 +1045,8 @@ void ModelHubPanel::renderDetails() {
     identity->addWidget(publisherRow(m_detailRepo.section('/', 0, 0), m_details));
     identity->addWidget(label(m_detailRepo.section('/', 1), "hubDetailTitle", m_details));
     identity->addWidget(label(description(m_detailData), "hubMeta", m_details));
-    QStringList tags{taskName(m_detailData)};
+    QStringList tags;
+    if (!taskName(m_detailData).isEmpty()) tags << taskName(m_detailData);
     const auto languages = m_detailData.value("languages").toArray();
     if (!languages.isEmpty()) tags << (languages.size() > 3 ? QString("%1 languages").arg(languages.size()) : strings(languages));
     if (!m_detailData.value("architecture").toString().isEmpty()) tags << m_detailData.value("architecture").toString();
@@ -990,6 +1065,7 @@ void ModelHubPanel::renderDetails() {
         compare->setChecked(m_compared.contains(m_detailRepo));
         compare->setText(compare->isChecked() ? "Added to comparison" : "Compare");
     });
+    QTimer::singleShot(0, this, &ModelHubPanel::updateCompareAvailability);
     auto *actions = new QVBoxLayout;
     actions->setSpacing(8);
     m_detailAction = new Button({}, m_details);
@@ -1019,7 +1095,7 @@ void ModelHubPanel::renderDetails() {
     auto *allDownloads = new Button("All downloads", m_detailProgress);
     connect(allDownloads, &QPushButton::clicked, this, &ModelHubPanel::downloadsRequested);
     progressTop->addWidget(allDownloads);
-    m_detailCancel = new Button("Cancel", m_detailProgress);
+    m_detailCancel = new Button("Cancel download", m_detailProgress);
     m_detailCancel->setObjectName("hubDetailCancelDownload");
     connect(m_detailCancel, &QPushButton::clicked, this, [this] { if (m_downloads) m_downloads->cancel(m_detailRepo); });
     progressTop->addWidget(m_detailCancel);
@@ -1068,7 +1144,7 @@ void ModelHubPanel::renderDetails() {
     overviewLayout->setContentsMargins(0, 18, 0, 0);
     overviewLayout->setSpacing(18);
     auto *story = surface(overview, "What you can do with it");
-    story->addWidget(label(description(m_detailData) + " Review the publisher’s model card, then evaluate it with prompts and data from your own workflow.", "hubBody", story->parentWidget()));
+    story->addWidget(label((description(m_detailData) + " Review the publisher’s model card, then evaluate it with prompts and data from your own workflow.").trimmed(), "hubBody", story->parentWidget()));
     auto *uses = new QHBoxLayout;
     uses->setSpacing(12);
     const bool languageModel = m_detailData.value("pipeline_tag").toString() == "text-generation";
@@ -1105,7 +1181,7 @@ void ModelHubPanel::renderDetails() {
     auto *snapshot = surface(overview, "Technical snapshot");
     for (const auto &entry : QList<QPair<QString, QString>>{
              {"Architecture", known(m_detailData.value("architecture").toString())}, {"Parameters", number(m_detailData.value("parameters").toDouble())},
-             {"Task", taskName(m_detailData)}, {"Max. context", tokens(m_detailData.value("context_length"))},
+             {"Task", known(taskName(m_detailData))}, {"Max. context", tokens(m_detailData.value("context_length"))},
              {"Languages", strings(m_detailData.value("languages"))}, {"Weight formats", strings(m_detailData.value("formats"))}})
         addSpec(snapshot, entry.first, entry.second);
     overviewLayout->addWidget(snapshot->parentWidget());
@@ -1119,7 +1195,7 @@ void ModelHubPanel::renderDetails() {
     for (const auto &entry : QList<QPair<QString, QString>>{
              {"Source repository", m_detailRepo}, {"Revision", known(m_detailData.value("revision").toString())},
              {"Architecture", known(m_detailData.value("architecture").toString())},
-             {"Task", taskName(m_detailData)}, {"Library", known(m_detailData.value("library_name").toString())},
+             {"Task", known(taskName(m_detailData))}, {"Library", known(m_detailData.value("library_name").toString())},
              {"Languages", strings(m_detailData.value("languages"))}, {"Layers", number(m_detailData.value("layers").toDouble())},
              {"Hidden size", number(m_detailData.value("hidden_size").toDouble())},
              {"Attention heads", number(m_detailData.value("attention_heads").toDouble())}, {"KV heads", number(m_detailData.value("kv_heads").toDouble())}})
@@ -1207,20 +1283,28 @@ void ModelHubPanel::renderDetails() {
     m_weight = new ComboBox(setup->parentWidget());
     m_weight->setObjectName("hubEstimateWeight");
     m_weight->addItem("FP16 parameter estimate", -1.0);
+    QList<QPair<QString, double>> variants;
     for (const auto &entry : inventory) {
         const auto file = entry.toObject();
         const auto path = file.value("path").toString();
-        if (path.endsWith(".gguf", Qt::CaseInsensitive) && !path.contains(QRegularExpression("-\\d{5}-of-\\d{5}"))) {
-            const auto quant = QRegularExpression("(Q[2-8]_[A-Za-z0-9_]+)").match(path);
-            const QString title = quant.hasMatch() ? quant.captured(1) + " · " + bytes(file.value("size_bytes")) : path;
+        if (ModelFacts::isVariantFile(path)) {
+            const auto quant = ModelFacts::quantLabel(path);
+            const QString title = (quant.isEmpty() ? path.section('/', -1) : quant) + " · " + bytes(file.value("size_bytes"));
             m_weight->addItem(title, file.value("size_bytes").toDouble(-1));
             m_weight->setItemData(m_weight->count() - 1, path, Qt::ToolTipRole);
+            variants.append({path, file.value("size_bytes").toDouble(-1)});
         }
     }
     const int weightIndex = m_weight->findText(previousWeight);
     if (weightIndex >= 0 && (hadWeightChoices || m_weight->count() == 1)) m_weight->setCurrentIndex(weightIndex);
-    else if (m_weight->count() > 1) m_weight->setCurrentIndex(1);
+    else if (m_weight->count() > 1) m_weight->setCurrentIndex(1 + ModelFacts::preferredVariant(variants));
     Surface::field(setup, "Weight variant for estimate", m_weight);
+    m_variantDownload = new Button("Download this variant", setup->parentWidget());
+    m_variantDownload->setObjectName("hubDownloadVariant");
+    m_variantDownload->setToolTip("Download only the selected GGUF file instead of the whole repository");
+    setup->addWidget(m_variantDownload, 0, Qt::AlignLeft);
+    connect(m_variantDownload, &QPushButton::clicked, this, &ModelHubPanel::startVariantDownload);
+    connect(m_weight, &QComboBox::currentIndexChanged, this, &ModelHubPanel::updateVariantAction);
     m_context = new ComboBox(setup->parentWidget());
     m_context->setObjectName("hubEstimateContext");
     const int maximum = m_detailData.value("context_length").toInt();
@@ -1244,7 +1328,7 @@ void ModelHubPanel::renderDetails() {
     m_estimateDetail = label({}, "hubSmallMeta", setup->parentWidget());
     setup->addWidget(m_memoryStatus);
     setup->addWidget(m_estimateDetail);
-    setup->addWidget(label("Estimates are advisory. Download includes all repository files; configure loading in Conversation.", "hubSmallMeta", setup->parentWidget()));
+    setup->addWidget(label("Estimates are advisory. “Download this variant” fetches only the selected GGUF file; the repository download fetches every file.", "hubSmallMeta", setup->parentWidget()));
     connect(m_detailAction, &QPushButton::clicked, this, [this] {
         if (m_detailData.value("downloaded").toBool()) emit loadRequested(localId(m_detailRepo));
         else startDownload();
@@ -1282,6 +1366,7 @@ void ModelHubPanel::backToDiscovery() {
     m_pages->setCurrentIndex(0);
     m_detailRepo.clear();
     m_detailAction = nullptr;
+    m_variantDownload = nullptr;
     m_detailDelete = nullptr;
     m_detailStatus = nullptr;
     m_weight = nullptr;
@@ -1292,6 +1377,7 @@ void ModelHubPanel::backToDiscovery() {
     m_memoryStatus = nullptr;
     m_detailDevice = nullptr;
     renderCards();
+    updateDownloadUi();   // the strip returns for a download whose page was open
     // The cards were rebuilt while hidden; lay them out now so the old position exists again.
     auto *list = qobject_cast<QScrollArea *>(m_pages->widget(0));
     const int position = std::exchange(m_discoveryScroll, -1);
@@ -1337,14 +1423,19 @@ void ModelHubPanel::updateEstimate() {
     m_estimate->setText((cacheKnown ? "" : "≥ ") + ModelCard::formatBytes(total));
     QString explanation = fp16 ? "FP16 weight assumption. " : "Selected weight file. ";
     explanation += cacheKnown ? "Includes an estimated FP16 KV cache for one sequence. Allow additional runtime memory." : "KV cache is unknown. Allow additional cache and runtime memory.";
-    const double available = capacity - m_telemetry.value("used_bytes").toDouble();
-    QString state = "MEMORY ESTIMATE";
-    if (cacheKnown && available > 0 && m_telemetry.value("accelerator").toString() == "CUDA") {
-        state = total > available ? "Exceeds available GPU memory" : "Within GPU budget before overhead";
-    }
-    m_memoryStatus->setText(state);
-    m_memoryStatus->setProperty("warning", state.startsWith("Exceeds"));
-    m_memoryStatus->setProperty("state", state.startsWith("Within") ? "ok" : "");
+    // Every device gets a verdict: NVIDIA VRAM, Apple unified memory and plain system RAM all
+    // report total and used bytes. Without a known KV cache only "too large" can be said for sure.
+    const bool gpu = m_telemetry.value("accelerator").toString() == "CUDA";
+    const double available = m_telemetry.value("used_bytes").isDouble() ? capacity - m_telemetry.value("used_bytes").toDouble() : 0;
+    auto fit = ModelFacts::memoryFit(static_cast<double>(total), available);
+    if (!cacheKnown && fit != ModelFacts::Fit::TooLarge) fit = ModelFacts::Fit::Unknown;
+    m_memoryStatus->setText(ModelFacts::fitText(fit, gpu));
+    m_memoryStatus->setProperty("warning", fit == ModelFacts::Fit::Tight);
+    m_memoryStatus->setProperty("state", fit == ModelFacts::Fit::Fits ? "ok" : fit == ModelFacts::Fit::TooLarge ? "error" : "");
+    if (available > 0)
+        explanation += QString(" Compared with %1 free of %2 %3.").arg(ModelCard::formatBytes(static_cast<qint64>(available)), bytes(m_telemetry.value("total_bytes")),
+                                                                       gpu ? QStringLiteral("GPU memory") : m_telemetry.value("kind").toString());
+    explanation += " This is an estimate, not a guarantee.";
     m_memoryStatus->style()->unpolish(m_memoryStatus);
     m_memoryStatus->style()->polish(m_memoryStatus);
     m_estimateDetail->setText(explanation);
@@ -1354,14 +1445,16 @@ void ModelHubPanel::updateEstimate() {
 
 void ModelHubPanel::updateDeviceUi() {
     const bool measured = !m_telemetry.isEmpty();
-    m_device->setText(measured ? known(m_telemetry.value("device").toString()) + " · " + known(m_telemetry.value("accelerator").toString()) : m_deviceLoading ? "Reading your hardware…" : "Hardware readings unavailable");
+    m_device->setText(measured ? known(m_telemetry.value("device").toString()) : m_deviceLoading ? "Reading your hardware…" : "Hardware readings unavailable");
     const double total = m_telemetry.value("total_bytes").toDouble();
     const bool hasMemory = total > 0 && m_telemetry.value("used_bytes").isDouble();
     m_deviceUsage->setVisible(hasMemory);
     if (hasMemory) {
         const double used = m_telemetry.value("used_bytes").toDouble();
         m_deviceUsage->setValue(qBound(0, qRound(used / total * 100), 100));
-        m_deviceMeta->setText(QString("%1 / %2 %3 in use").arg(bytes(m_telemetry.value("used_bytes")), bytes(m_telemetry.value("total_bytes")), m_telemetry.value("kind").toString().toUpper()));
+        const QString kind = m_telemetry.value("kind").toString();
+        m_deviceMeta->setText(QString("%1 of %2 %3 in use").arg(bytes(m_telemetry.value("used_bytes")), bytes(m_telemetry.value("total_bytes")),
+                                                               kind == "VRAM" ? QString("GPU memory") : kind.isEmpty() ? QString("memory") : kind.toLower()).simplified());
     } else m_deviceMeta->setText(m_deviceLoading ? "Updating memory readings…" : "Memory measurements unavailable");
     m_deviceButton->setEnabled(true);
     if (m_detailDevice) m_detailDevice->setText(measured ? known(m_telemetry.value("device").toString()) + "\n" + bytes(m_telemetry.value("total_bytes")) + " " + m_telemetry.value("kind").toString() : "Device measurements unavailable");
@@ -1399,7 +1492,7 @@ void ModelHubPanel::showDeviceDetails() {
     layout->setContentsMargins(24, 22, 24, 20);
     layout->setSpacing(16);
     dialogHeading(layout, "Your device", &dialog);
-    layout->addWidget(label("Current accelerator and memory readings from your machine.", "hubMeta", &dialog));
+    layout->addWidget(label("What this computer can run, measured now.", "hubMeta", &dialog));
     auto *statusText = label({}, "hubSmallMeta", &dialog);
     statusText->setObjectName("hubDeviceReadingsStatus");
     layout->addWidget(statusText);
@@ -1428,16 +1521,18 @@ void ModelHubPanel::showDeviceDetails() {
             const auto value = m_telemetry.value(key);
             return value.isDouble() ? QString::number(value.toDouble(), 'f', 0) + suffix : QString("Not reported");
         };
+        // Plain names; a reading the system does not report is left out rather than listed as missing.
+        const bool gpu = m_telemetry.value("accelerator").toString() == "CUDA";
+        const QString kind = m_telemetry.value("kind").toString();
         for (const auto &entry : QList<QPair<QString, QString>>{
-                 {"Accelerator", known(m_telemetry.value("device").toString())},
-                 {"Runtime", known(m_telemetry.value("accelerator").toString())},
-                 {"Memory type", known(m_telemetry.value("kind").toString())},
+                 {gpu ? "Graphics card" : "Chip", known(m_telemetry.value("device").toString())},
+                 {"Memory type", kind == "VRAM" ? QString("GPU memory (VRAM)") : known(kind)},
                  {"Total memory", bytes(m_telemetry.value("total_bytes"))},
                  {"Memory in use", bytes(m_telemetry.value("used_bytes"))},
                  {"Available memory", total > 0 && m_telemetry.value("used_bytes").isDouble() ? ModelCard::formatBytes(static_cast<qint64>(std::max(0.0, total - used))) : "Not reported"},
-                 {"Logical CPU threads", scalar("cpu_count", "")}, {"GPU utilization", scalar("utilization_percent", "%")},
+                 {"CPU threads", scalar("cpu_count", "")}, {"GPU utilization", scalar("utilization_percent", "%")},
                  {"CPU utilization", scalar("cpu_percent", "%")}, {"Temperature", scalar("temperature_c", " °C")}})
-            addSpec(fields, entry.first, entry.second);
+            if (entry.second != "Not reported") addSpec(fields, entry.first, entry.second);
         fields->addStretch();
     };
     connect(this, &ModelHubPanel::deviceUpdated, &dialog, render);
@@ -1480,6 +1575,27 @@ void ModelHubPanel::startDownload() {
     status(active ? QString("Queued %1. Follow it in Downloads.").arg(m_detailRepo) : QString());
 }
 
+// The selected weight variant's file, when it is a single GGUF file ("" for the FP16 estimate).
+void ModelHubPanel::updateVariantAction() {
+    if (!m_variantDownload || !m_weight) return;
+    const QString file = m_weight->currentIndex() > 0 ? m_weight->currentData(Qt::ToolTipRole).toString() : QString();
+    m_variantDownload->setVisible(!file.isEmpty() && !downloading(m_detailRepo));
+    m_variantDownload->setEnabled(!m_deleting && !m_detailLoading && m_detailError.isEmpty());
+}
+
+void ModelHubPanel::startVariantDownload() {
+    if (!m_weight || m_detailRepo.isEmpty() || !m_client || !m_client->isReady() || downloading(m_detailRepo)) return;
+    const QString file = m_weight->currentIndex() > 0 ? m_weight->currentData(Qt::ToolTipRole).toString() : QString();
+    if (file.isEmpty()) return;
+    const auto *active = m_downloads->activeItem();
+    QString message = QString("Download only %1 from %2?\n\nSize: %3\nIt replaces any other variant of this model already downloaded; the repository's other files are not fetched.\nReview the publisher’s license and access terms before downloading.")
+        .arg(file, m_detailRepo, m_weight->currentText().section(" · ", 1));
+    if (active) message += QString("\n\n%1 is downloading now. This one starts when it finishes.").arg(active->repo);
+    if (!Ui::confirmAction(this, "Download variant", message, "Download variant")) return;
+    m_downloads->enqueue(m_detailRepo, file);
+    status(active ? QString("Queued %1. Follow it in Downloads.").arg(m_detailRepo) : QString());
+}
+
 void ModelHubPanel::cancelDownload() {
     if (const auto *active = m_downloads->activeItem()) m_downloads->cancel(active->repo);
 }
@@ -1506,7 +1622,9 @@ void ModelHubPanel::updateDownloadUi() {
     using State = DownloadManager::State;
     const auto *active = m_downloads ? m_downloads->activeItem() : nullptr;
     const int queued = m_downloads ? m_downloads->pendingCount() - (active ? 1 : 0) : 0;
-    m_downloadStrip->setVisible(active != nullptr);
+    // The downloading model's own page shows its progress once, in the page; the strip covers the rest.
+    const bool ownPage = active && m_pages->currentIndex() == 1 && active->repo.compare(m_detailRepo, Qt::CaseInsensitive) == 0;
+    m_downloadStrip->setVisible(active != nullptr && !ownPage);
     if (active) {
         const int progress = qBound(0, static_cast<int>(active->progress), 100);
         QString text = active->state == State::Cancelling ? "Cancelling " + active->repo + "…"
@@ -1546,7 +1664,7 @@ void ModelHubPanel::updateDownloadUi() {
             m_detailProgressBar->setVisible(item->state != State::Queued);
             m_detailProgressBar->setValue(progress);
             m_detailCancel->setEnabled(item->state != State::Cancelling);
-            m_detailCancel->setText(item->state == State::Queued ? "Remove from queue" : "Cancel");
+            m_detailCancel->setText(item->state == State::Queued ? "Remove from queue" : item->state == State::Cancelling ? "Cancelling…" : "Cancel download");
         }
     }
     if (m_detailAction) {
@@ -1555,7 +1673,9 @@ void ModelHubPanel::updateDownloadUi() {
                                 : item ? (item->state == State::Queued ? "Queued" : QString("Downloading %1%").arg(qBound(0, int(item->progress), 100)))
                                 : m_downloads && m_downloads->activeItem() ? "Queue download" : "Download repository");
         m_detailAction->setEnabled(!m_deleting && (local || (!item && !m_detailLoading && m_detailError.isEmpty())));
+        m_detailAction->setVisible(local || !item);   // while it downloads, the progress panel replaces it
     }
+    updateVariantAction();
     if (m_detailDelete) {
         const bool local = m_detailData.value("downloaded").toBool();
         m_detailDelete->setVisible(local);

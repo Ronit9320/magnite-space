@@ -1,5 +1,7 @@
 #include "trainingrunpanel.h"
 #include "textformat.h"
+#include "trainingformat.h"
+#include "modellabels.h"
 #include "backend_client.h"
 #include "widgets/surface.h"
 #include "widgets/trainingchart.h"
@@ -53,7 +55,17 @@ void TrainingRunPanel::openRun(const QString &id) {
     ++m_generation; m_pending=false; m_timer->stop(); m_id=id;
     m_summary->setText("Loading run…"); m_result->clear(); m_configuration->clear(); m_raw->clear();
     m_loss->setHistory({}); m_rate->setHistory({}); m_gradient->setHistory({});
-    refresh();
+    m_job={}; refreshNames(); refresh();
+}
+void TrainingRunPanel::refreshNames() {
+    if (!m_client || !m_client->isReady()) return;
+    for (const QString path : {"/models","/datasets"}) {
+        m_client->get(path,[this,path,generation=m_generation](int status,const QJsonDocument &doc) {
+            if (generation!=m_generation || status!=200 || !doc.isArray()) return;
+            (path=="/models"?m_models:m_datasets)=doc.array();
+            if (!m_job.isEmpty()) display(m_job);
+        });
+    }
 }
 void TrainingRunPanel::showEvent(QShowEvent *event) { BasePanel::showEvent(event); refresh(); }
 void TrainingRunPanel::hideEvent(QHideEvent *event) { m_timer->stop(); BasePanel::hideEvent(event); }
@@ -75,25 +87,33 @@ void TrainingRunPanel::refresh() {
     });
 }
 void TrainingRunPanel::display(const QJsonObject &job) {
+    m_job=job;
     const auto state=job["status"].toString();
     m_summary->setText(job["name"].toString("Training run")+" · "+state);
     const auto history=job["history"].toArray();
     const int total=job["total_steps"].toInt();
     m_loss->setHistory(history,total); m_rate->setHistory(history,total); m_gradient->setHistory(history,total);
-    QString loss=job["loss"].isDouble() ? QString::number(job["loss"].toDouble(),'f',4) : "—";
+    const auto lastLoss=TrainingFormat::latestLoss(history);
+    QString loss=lastLoss ? QString::number(*lastLoss,'f',4) : "—";
+    // When a run completes the backend reports the trainer's average over all steps; name it as such.
+    if (state=="done" && job["loss"].isDouble()) loss+=QString(" (run average %1)").arg(job["loss"].toDouble(),0,'f',4);
     QString validation="—";
     for (const auto &sample : history) if (sample.toObject()["eval_loss"].isDouble())
         validation=QString::number(sample.toObject()["eval_loss"].toDouble(),'f',4);
-    m_result->setText(QString("%1\nStep %2 / %3 · Training loss %4 · Validation loss %5")
+    m_result->setText(QString("%1\nStep %2 / %3 · "+TrainingFormat::lossLabel(state)+" %4 · Validation loss %5")
         .arg(job["message"].toString()).arg(job["current_step"].toInt()).arg(total).arg(loss,validation));
     applyStatusTone(m_result,state=="done" ? "ok" : state=="error" ? "error" : "");
     const auto c=job["config"].toObject();
-    QStringList facts{"Base model: "+job["base_model"].toString(),"Dataset: "+job["dataset_id"].toString()};
+    QString dataset=job["dataset_id"].toString();
+    for (const auto &value : m_datasets) if (value.toObject()["id"].toString()==dataset) { dataset=value.toObject()["name"].toString(dataset); break; }
+    QStringList facts{"Base model: "+ModelLabels::nameFor(m_models,job["base_model"].toString()),"Dataset: "+dataset};
+    m_configuration->setToolTip("Base model id: "+job["base_model"].toString()+"\nDataset id: "+job["dataset_id"].toString());
     const QList<QPair<QString,QString>> fields{{"rank","Rank"},{"alpha","Alpha"},{"dropout","Dropout"},{"epochs","Epochs"},
-        {"learning_rate","Learning rate"},{"batch_size","Batch size"},{"max_length","Maximum length"},
-        {"target_modules","Target modules"},{"quantization","Quantization"},{"validation_split","Validation fraction"},{"seed","Seed"}};
+        {"learning_rate","Learning rate"},{"batch_size","Batch size"},{"max_length","Max sequence length"},
+        {"target_modules","Target modules"},{"quantization","Quantization"},{"validation_split","Validation holdout"},{"seed","Seed"}};
     for (const auto &field : fields) if (c.contains(field.first))
-        facts << field.second+": "+c[field.first].toVariant().toString();
+        facts << field.second+": "+(field.first=="validation_split" && c[field.first].isDouble()
+                                     ? QString::number(c[field.first].toDouble()*100,'g',4)+"%" : c[field.first].toVariant().toString());
     facts << "Started: "+displayDate(job["started_at"].toString("—"),true) << "Finished: "+displayDate(job["finished_at"].toString("—"),true);
     facts << QString("%1 retained metric entries · latest 1,000 available").arg(history.size());
     m_configuration->setText(facts.join('\n'));

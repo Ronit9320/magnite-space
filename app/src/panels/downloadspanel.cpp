@@ -1,6 +1,7 @@
 #include "panels/downloadspanel.h"
 
 #include "download_manager.h"
+#include "modelfacts.h"
 #include "panels/modelcard.h"
 #include "widgets/button.h"
 #include "widgets/confirmation.h"
@@ -225,7 +226,8 @@ void DownloadsPanel::renderPending() {
         layout->setSpacing(8);
         auto *top = new QHBoxLayout;
         top->setSpacing(10);
-        auto *name = label(item.repo, "hubValue", frame);
+        const QString variant = item.file.isEmpty() ? QString() : ModelFacts::quantLabel(item.file).isEmpty() ? item.file.section('/', -1) : ModelFacts::quantLabel(item.file);
+        auto *name = label(variant.isEmpty() ? item.repo : item.repo + " · " + variant, "hubValue", frame);
         top->addWidget(name, 1);
         auto *pill = new QLabel(DownloadManager::stateLabel(item.state), frame);
         pill->setObjectName(pillName(item.state));

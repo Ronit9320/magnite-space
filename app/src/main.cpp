@@ -41,7 +41,6 @@ public:
 }  // namespace
 
 int main(int argc, char *argv[]) {
-    QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
 #ifdef Q_OS_WIN
     // Qt's DirectWrite engine drops full GDI-Classic grid-fitting for ClearType
     // "natural" hinting whenever the display scale is fractional (the common
@@ -58,6 +57,7 @@ int main(int argc, char *argv[]) {
     }
 #endif
     QApplication app(argc, argv);
+    QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs, !WindowChrome::usesNativeFileDialogs(QGuiApplication::platformName()));
     // One widget style on every platform; the stylesheet and tokens sit on top of it.
     QApplication::setStyle(new AppStyle);
     WindowChrome::install(app);

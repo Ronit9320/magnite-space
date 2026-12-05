@@ -5,6 +5,7 @@
 #include <QKeyEvent>
 #include <QTextCursor>
 #include "panels/chatpanel.h"
+#include "modellabels.h"
 
 #include "attachments.h"
 #include "widgets/attachmenttray.h"
@@ -474,11 +475,25 @@ void ChatPanel::setupUi() {
 }
 
 QString ChatPanel::displayModelName(const QJsonObject &model) {
-    const QString name = model["name"].toString().trimmed();
-    if (!name.isEmpty()) return name;
-    // "huggingface:Qwen--Qwen3-0.6B" -> "Qwen3-0.6B"
-    const QString id = model["id"].toString();
-    return id.section(':', -1).section(QStringLiteral("--"), -1).section('/', -1);
+    return ModelLabels::displayName(model);
+}
+
+int ChatPanel::modelRow(const QString &ref) const {
+    if (ref.isEmpty()) return -1;
+    if (const int row = m_modelCombo->findData(ref); row >= 0) return row;
+    for (const auto &value : m_models) {
+        const auto model = value.toObject();
+        const QString path = model["path"].toString();
+        const bool samePath = !path.isEmpty() && (ref == path || ref.startsWith(path + '/'));
+        if (samePath || (!model["ref"].toString().isEmpty() && model["ref"].toString() == ref))
+            if (const int row = m_modelCombo->findData(model["id"].toString()); row >= 0) return row;
+    }
+    return -1;
+}
+
+QString ChatPanel::modelLabel(const QString &ref) const {
+    const int row = modelRow(ref);
+    return row >= 0 ? m_modelCombo->itemText(row) : ModelLabels::nameFromRef(ref);
 }
 
 QString ChatPanel::selectedModelId() const {
@@ -492,9 +507,17 @@ QString ChatPanel::selectedModelId() const {
 }
 
 void ChatPanel::selectModelId(const QString &id) {
-    const int idx = m_modelCombo->findData(id);
-    if (idx >= 0) m_modelCombo->setCurrentIndex(idx);
-    else m_modelCombo->setEditText(id);
+    const int idx = modelRow(id);
+    if (idx >= 0) { m_pendingModel.clear(); m_modelCombo->setCurrentIndex(idx); return; }
+    if (id.isEmpty()) return;
+    // Not listed yet (downloaded since the list was read, or reported as a path):
+    // refresh once and select it then; only an unknown model shows its raw reference.
+    if (m_client && m_client->isReady() && m_pendingModel != id) {
+        m_pendingModel = id;
+        refreshModels();
+        return;
+    }
+    m_modelCombo->setEditText(id);
 }
 
 bool ChatPanel::eventFilter(QObject *watched, QEvent *event) {
@@ -538,22 +561,20 @@ void ChatPanel::refreshModels() {
         auto *picker = panel->m_modelCombo;
         const QJsonArray models = doc.array();
         const QSignalBlocker blockModelSignals(picker);
-        const QString prev = panel->selectedModelId();
+        const QString pending = std::exchange(panel->m_pendingModel, QString());
+        const QString prev = pending.isEmpty() ? panel->selectedModelId() : pending;
         picker->clear();
-        // Show readable names ("Qwen3-0.6B") and keep the full ID as item data;
-        // a repeated name gets its source so every entry stays distinguishable.
-        QHash<QString, int> nameCounts;
-        for (const QJsonValue &v : models) ++nameCounts[displayModelName(v.toObject())];
-        for (const QJsonValue &v : models) {
-            const QJsonObject m = v.toObject();
-            const QString id = m["id"].toString();
-            if (id.isEmpty()) continue;
-            QString label = displayModelName(m);
-            if (nameCounts.value(label) > 1) label += QStringLiteral(" · ") + id.section(':', 0, 0);
-            picker->addItem(label, id);
+        panel->m_models = models;
+        // Show readable names ("Qwen3-0.6B") and keep the full ID as item data; a repeated
+        // name gets its publisher ("Smol-GGUF · bartowski"), the full ID stays in the tooltip.
+        for (const auto &entry : ModelLabels::entries(models)) {
+            const QString id = entry.model["id"].toString();
+            picker->addItem(entry.label, id);
             picker->setItemData(picker->count() - 1, id, Qt::ToolTipRole);
         }
-        panel->selectModelId(prev);
+        const int row = panel->modelRow(prev);
+        if (row >= 0) picker->setCurrentIndex(row);
+        else picker->setEditText(prev);
     });
 }
 
@@ -614,11 +635,12 @@ void ChatPanel::applyEngineStatus(const QJsonObject &status) {
     const auto engine = status["engine"].toObject();
     m_modelLoaded = !engine.isEmpty();
     m_enginePill->setText("engine: " + (m_modelLoaded ? engine["description"].toString() : QStringLiteral("none")));
-    const auto loadedModel = status["loaded_model"].toString();
-    const auto modelSummary = "model: " + (m_modelLoaded ? loadedModel : QStringLiteral("—"));
-    if (m_modelLoaded && !loadedModel.isEmpty() && modelSummary != m_modelPill->text())
-        selectModelId(loadedModel);
-    m_modelPill->setText(modelSummary);
+    const auto loadedModel = m_modelLoaded ? status["loaded_model"].toString() : QString();
+    if (!loadedModel.isEmpty() && loadedModel != m_loadedRef) selectModelId(loadedModel);
+    m_loadedRef = loadedModel;
+    // The engine reports a resolved cache path; the pill names the model and keeps the path as a tooltip.
+    m_modelPill->setText("model: " + (loadedModel.isEmpty() ? QStringLiteral("—") : modelLabel(loadedModel)));
+    m_modelPill->setToolTip(loadedModel);
     const QString adapter = status["active_adapter"].toString();
     m_adapterPill->setText("adapter: " + adapter);
     m_adapterPill->setVisible(m_modelLoaded && !adapter.isEmpty());
@@ -640,12 +662,15 @@ QString ChatPanel::currentEngineName() const {
 }
 
 void ChatPanel::onLoadModel() {
+    loadModelRef(selectedModelId());
+}
+
+void ChatPanel::loadModelRef(const QString &modelRef) {
     if (isBusy() || (m_toolMode && m_toolMode->hasActiveTask())) return;
     if (!m_client || !m_client->isReady()) {
         setStatus("Backend not connected.", "error");
         return;
     }
-    const QString modelRef = selectedModelId();
     if (modelRef.isEmpty() || modelRef.startsWith("(")) {
         setStatus("Enter or select a model id.", "error");
         return;
@@ -660,7 +685,7 @@ void ChatPanel::onLoadModel() {
     updateActions();
     setStatus("Loading model… First use may download model files.");
 
-    m_client->post("/inference/load", body, [panel = QPointer<ChatPanel>(this)](int status, const QJsonDocument &doc) {
+    m_client->post("/inference/load", body, [panel = QPointer<ChatPanel>(this), requested = body["model"].toString()](int status, const QJsonDocument &doc) {
         if (!panel) return;
         panel->m_modelOperation = ModelOperation::Idle;
         if (status == 200) {
@@ -668,13 +693,40 @@ void ChatPanel::onLoadModel() {
             panel->applyEngineStatus(model);
             // The toast confirms the load; the line under the composer stays clear instead of showing a cache path.
             panel->setStatus({});
-            QString name = panel->m_modelCombo->currentText().trimmed();
-            if (name.isEmpty()) name = model["loaded_model"].toString();
-            emit panel->modelLoaded(name.section(':', -1).section(QStringLiteral("--"), -1).section('/', -1));
+            emit panel->modelLoaded(panel->modelLabel(requested.isEmpty() ? model["loaded_model"].toString() : requested));
             if (panel->m_chatContents->currentIndex() == 0) panel->m_input->setFocus();
         } else {
             panel->updateActions();
             const auto error = "Load failed: " + doc.object()["detail"].toString(QString("HTTP %1").arg(status));
+            panel->setStatus(error, "error");
+            panel->requestEngineStatus(error);
+        }
+    });
+}
+
+void ChatPanel::tryAdapter(const QString &adapterId, const QString &name) {
+    if (isBusy() || (m_toolMode && m_toolMode->hasActiveTask()) || adapterId.isEmpty()) return;
+    if (!m_client || !m_client->isReady()) {
+        setStatus("Backend not connected.", "error");
+        return;
+    }
+    ++m_engineStatusRequest;
+    m_modelOperation = ModelOperation::Loading;
+    if (m_toolMode) m_toolMode->modelChanged(true);
+    updateActions();
+    setStatus("Loading the base model with the " + name + " adapter…");
+    m_client->post("/inference/adapter", QJsonObject{{"adapter_id", adapterId}},
+                   [panel = QPointer<ChatPanel>(this), name](int status, const QJsonDocument &doc) {
+        if (!panel) return;
+        panel->m_modelOperation = ModelOperation::Idle;
+        if (status == 200) {
+            panel->applyEngineStatus(doc.object());
+            panel->setStatus({});
+            emit panel->modelLoaded(name + " adapter");
+            if (panel->m_chatContents->currentIndex() == 0) panel->m_input->setFocus();
+        } else {
+            panel->updateActions();
+            const auto error = "Adapter failed to load: " + doc.object()["detail"].toString(QString("HTTP %1").arg(status));
             panel->setStatus(error, "error");
             panel->requestEngineStatus(error);
         }
@@ -1668,5 +1720,5 @@ void ChatPanel::loadModel(const QString &id) {
     if (isBusy() || (m_toolMode && m_toolMode->hasActiveTask())) return;
     if (m_chatContents->currentIndex() == 2) showOrdinaryChat();
     selectModelId(id);
-    onLoadModel();
+    loadModelRef(id);   // the picker may still be refreshing; load what was asked for
 }

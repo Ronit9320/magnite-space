@@ -13,6 +13,7 @@ class QBoxLayout;
 class TrainingChart;
 class QListWidget;
 class QComboBox;
+class QMenu;
 class QLineEdit;
 class QSpinBox;
 class QDoubleSpinBox;
@@ -54,6 +55,8 @@ signals:
     void trainingCompleted();
     void runFinished(bool success);
     void runDetailsRequested(const QString &jobId);
+    // "Try in Conversation" on a finished run with a saved adapter.
+    void adapterTryRequested(const QString &adapterId, const QString &name);
 
 public slots:
     // Re-syncs the base-model and dataset lists from the backend.
@@ -207,6 +210,32 @@ private:
     QCheckBox *m_qloraCheck;
     QPushButton *m_startButton;
     QPushButton *m_stopButton;
+    QMenu *m_runMenu = nullptr;
+    // The training job this device is running (or queued), when it can still be stopped.
+    bool canStopActiveRun() const;
+    // Run A of the comparison follows the run on screen, with the baseline it was last compared with.
+    void followDisplayedRunInComparison();
+    // Clears a dialog dataset that is no longer imported (once the list is known) and says why.
+    void clearStaleDraftDataset();
+    bool m_datasetsKnown = false;
+    QString m_wantedDataset;   // a saved dataset not (yet) in the list
+    // Before any run the run card shows one note instead of empty readings, charts and a badge.
+    void setRunCardEmpty(bool empty);
+    void updateEmptyRunNote();
+    bool m_noRuns = false;
+    QLabel *m_runEmpty = nullptr;
+    QWidget *m_statsFrame = nullptr;
+    QWidget *m_monitorFooter = nullptr;
+    QPushButton *m_tryAdapter = nullptr;
+    // Readable names for a run's stored model reference and dataset id (the ids go in tooltips).
+    QString modelName(const QString &ref) const;
+    QString datasetName(const QString &id) const;
+    // Shows the dialog's chosen dataset kind and first samples under the dataset field.
+    void requestDatasetPreview();
+    int m_previewGeneration = 0;
+    // Marks the loss-change note as an improvement ("good"), a regression ("bad") or neither ("").
+    void setLossTrend(const QString &trend);
+    bool m_staleDatasetCheckPending = false;   // the dialog opened before the dataset list arrived
     QPushButton *m_loadPreset = nullptr;
     QPlainTextEdit *m_log;
     QWidget *m_logBody = nullptr;
@@ -249,6 +278,7 @@ private:
     QPushButton *m_archiveToggle = nullptr;
     QPushButton *m_settingsToggle = nullptr;
     QLabel *m_lossReading = nullptr;
+    QLabel *m_lossTitle = nullptr;
     QLabel *m_rateReading = nullptr;
     QLabel *m_gradientReading = nullptr;
     QComboBox *m_compareA = nullptr;
