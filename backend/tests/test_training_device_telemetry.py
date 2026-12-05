@@ -107,3 +107,46 @@ class CpuAndMacMemoryTests(unittest.TestCase):
             readings = [device_telemetry()["cpu_percent"] for _ in range(5)]
         self.assertEqual(readings, [None, None, None, 55.0, 55.0])
         self.assertEqual(sample.call_count, 2)
+
+
+class ChipNameTests(unittest.TestCase):
+    """Item 28: the system device is named by its chip, not "Local system · arm64"."""
+
+    def setUp(self):
+        from backend.training import telemetry
+        telemetry.chip_name.cache_clear()
+        self.addCleanup(telemetry.chip_name.cache_clear)
+
+    @patch("backend.training.estimates.memory_budget", return_value={"kind": "unified memory", "total_bytes": 8e9, "available_bytes": 3e9})
+    def test_macos_names_the_chip(self, memory):
+        def run(command, **kw):
+            if command[0] == "nvidia-smi":
+                raise FileNotFoundError
+            self.assertEqual(command, ["sysctl", "-n", "machdep.cpu.brand_string"])
+            return subprocess.CompletedProcess(command, 0, stdout="Apple M1\n")
+        with patch("backend.training.telemetry.subprocess.run", side_effect=run), \
+                patch("backend.training.telemetry.sys.platform", "darwin"):
+            self.assertEqual(device_telemetry()["device"], "Apple M1")
+
+    def test_linux_reads_the_model_name(self):
+        from backend.training.telemetry import chip_name
+        cpuinfo = "processor\t: 0\nvendor_id\t: GenuineIntel\nmodel name\t: Intel(R) Core(TM) i7-8650U CPU @ 1.90GHz\n"
+        with patch("backend.training.telemetry.sys.platform", "linux"), \
+                patch("backend.training.telemetry._read_text", return_value=cpuinfo):
+            self.assertEqual(chip_name(), "Intel(R) Core(TM) i7-8650U CPU @ 1.90GHz")
+
+    def test_windows_uses_the_processor_name(self):
+        from backend.training.telemetry import chip_name
+        with patch("backend.training.telemetry.sys.platform", "win32"), \
+                patch("backend.training.telemetry.platform.processor", return_value="AMD64 Family 25 Model 33, AuthenticAMD"):
+            self.assertEqual(chip_name(), "AMD64 Family 25 Model 33, AuthenticAMD")
+
+    def test_an_unknown_chip_says_this_computer(self):
+        from backend.training.telemetry import chip_name
+        with patch("backend.training.telemetry.sys.platform", "darwin"), \
+                patch("backend.training.telemetry.subprocess.run", side_effect=OSError):
+            self.assertEqual(chip_name(), "This computer")
+
+
+if __name__ == "__main__":
+    unittest.main()

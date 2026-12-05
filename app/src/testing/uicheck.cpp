@@ -5,6 +5,7 @@
 #include "testing/attachment_tests.h"
 #include "testing/blueprint_editor_tests.h"
 #include "testing/modelhub_tests.h"
+#include "testing/behaviour_tests.h"
 #include "widgets/smoothwheel.h"
 #include "systemappearance.h"
 #include "testing/docs_tests.h"
@@ -600,6 +601,7 @@ int runUiCheck(const QString &captures) {
         return runToolModeChecks(group == "1" ? QString() : group) ? 1 : 0;
     }
     if (qEnvironmentVariableIsSet("MAGNITE_BLUEPRINTS_DESIGN_CHECK")) return (runBlueprintChecks(captures) + runBlueprintEditorChecks(captures)) ? 1 : 0;
+    if (qEnvironmentVariableIsSet("MAGNITE_BEHAVIOUR_CHECK")) return runBehaviourChecks() ? 1 : 0;
     if (qEnvironmentVariableIsSet("MAGNITE_MODELHUB_DESIGN_CHECK")) {
         int hubFailures = 0;
         const bool original = Theme::isDark();
@@ -939,6 +941,7 @@ int runUiCheck(const QString &captures) {
     if (qEnvironmentVariableIsSet("MAGNITE_SETTINGS_DESIGN_CHECK")) return runSettingsChecks(&client,captures)?1:0;
     failures+=runDocsChecks();
     failures+=runWindowChromeChecks();
+    failures+=runBehaviourChecks();
     failures+=runSettingsChecks(&client,QString());
     if (qEnvironmentVariableIsSet("MAGNITE_TRAINING_DESIGN_CHECK")) {
         fixture.designPreview=true; fixture.serveActiveTraining=true;
@@ -1088,7 +1091,7 @@ int runUiCheck(const QString &captures) {
         auto *precision=dialog->findChild<QComboBox *>("trainingDraft_quantization"); precision->setCurrentIndex(2); pump(450);
         check(fixture.trainingEstimateRequest["rank"].toInt()==32 && fixture.trainingEstimateRequest["quantization"]=="8bit", "dialog estimates follow the current draft, including precision");
         check(training.settingsJson()==savedRecipe,"live draft estimates do not mutate the saved recipe");
-        auto *dataset=dialog->findChild<QComboBox *>("trainingDraft_dataset"); dataset->setCurrentText("missing-dataset");
+        auto *dataset=dialog->findChild<QComboBox *>("trainingDraft_dataset"); dataset->setCurrentIndex(-1);
         dialog->findChild<QPushButton *>("trainingDraftSave")->click(); pump(100);
         auto *dialogStatus=dialog->findChild<QLabel *>("trainingDialogStatus");
         check(dialog->isVisible() && dialogStatus->property("state")=="error" && dataset->property("invalid").toBool(),"invalid dataset is explained and highlighted in the modal");
@@ -1129,7 +1132,7 @@ int runUiCheck(const QString &captures) {
         dismissStatus->click();
         check(!feedback->isVisible(),"notifications can be dismissed without changing run state");
         fixture.emptyTrainingJobs=true; training.refreshOptions(); pump(450);
-        check(training.findChild<QLabel *>("trainingRunTitle")->text()=="Your next experiment" && loss->sampleCount()==0,"an empty archive clears stale run details");
+        check(training.findChild<QLabel *>("trainingRunTitle")->text()=="Your first run" && loss->sampleCount()==0,"an empty archive clears stale run details");
         check(!loss->findChild<QPushButton *>("trainingChartExpand")->isVisible(),"an empty chart offers nothing to expand");
         check(training.findChild<QLabel *>("trainingStatAccent")->property("empty").toBool(),"an unmeasured loss reading is shown muted");
         check(training.grab().save(captures+"/empty-studio.png"),"capture empty Studio");
@@ -1171,7 +1174,7 @@ int runUiCheck(const QString &captures) {
         check(training.computeText("utilizationTitle")=="GPU utilization" && training.computeText("utilization")=="94%" && training.litUtilizationSegments()==30,"compute card prefers the GPU reading when the device reports one");
         training.applyTelemetry(telemetry(R"({"accelerator":"SYSTEM","device":"Local system","cpu_percent":40,"used_bytes":6000000000,"total_bytes":8000000000})"));
         check(training.computeText("utilizationTitle")=="CPU utilization" && training.computeText("utilization")=="40%" && training.litUtilizationSegments()==13,"compute card shows system CPU when there is no GPU reading");
-        check(training.computeText("memory")=="5.6 GB / 7.5 GB","compute card shows measured system memory");
+        check(training.computeText("memory")=="6.0 GB / 8.0 GB","compute card shows measured system memory in the app's decimal units");
         training.applyTelemetry(telemetry(R"({"accelerator":"SYSTEM","cpu_percent":1.2})"));
         check(training.litUtilizationSegments()==1,"any measured utilization above zero lights at least one segment");
         training.applyTelemetry(telemetry(R"({"accelerator":"SYSTEM","cpu_percent":0})"));

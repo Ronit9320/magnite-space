@@ -339,15 +339,20 @@ int runModelHubChecks(const QString &directory) {
     });
     hub.findChild<QPushButton *>("hubDownloadModel")->click();
     auto *cancel = hub.findChild<QPushButton *>("hubCancelDownload");
-    check(waitFor([&] { return cancel->isVisibleTo(&hub); }), "download has an always reachable cancel action");
-    {   // The model's own page shows that it is downloading, with progress and a cancel action.
+    {   // The model's own page shows its download once: one progress display, one cancel action.
         auto *progress = hub.findChild<QWidget *>("hubDetailDownload");
-        check(waitFor([&] { return progress && progress->isVisibleTo(&hub) && hub.findChild<QPushButton *>("hubDownloadModel")->text().startsWith("Downloading"); }),
-              "the downloading model's page shows its progress");
+        check(waitFor([&] { return progress && progress->isVisibleTo(&hub); }), "the downloading model's page shows its progress");
         check(waitFor([&] {
                   if (progress) for (auto *text : progress->findChildren<QLabel *>()) if (text->text().contains("30%")) return true;
                   return false; }), "the model page reports the download percentage");
-        check(!hub.findChild<QPushButton *>("hubDownloadModel")->isEnabled(), "a downloading model cannot be downloaded twice");
+        check(!hub.findChild<QPushButton *>("hubDownloadModel")->isVisibleTo(&hub), "a downloading model cannot be downloaded twice");
+        check(!hub.findChild<QWidget *>("hubDownloadStrip")->isVisibleTo(&hub), "the page does not repeat its progress in the bottom strip");
+        QStringList percents, cancels;
+        for (auto *text : hub.findChildren<QLabel *>()) if (text->isVisibleTo(&hub) && text->text().contains("30%")) percents << text->text();
+        for (auto *button : hub.findChildren<QPushButton *>())
+            if (button->isVisibleTo(&hub) && (button->text().startsWith("Cancel") || button->text().startsWith("Downloading"))) cancels << button->text();
+        check(percents.size() == 1, qPrintable("the percentage appears once: " + percents.join(" | ")));
+        check(cancels == QStringList{"Cancel download"}, qPrintable("one cancel action, named the same everywhere: " + cancels.join(" | ")));
         capture("modelhub-downloading");
     }
     DownloadsPanel downloads(hub.downloads());
@@ -362,6 +367,8 @@ int runModelHubChecks(const QString &directory) {
               "Downloads lists unfinished downloads from the model cache");
         if (!directory.isEmpty()) downloads.grab().save(QDir(directory).filePath(QString("downloads-active-") + (Theme::isDark() ? "dark" : "light") + ".png"));
     }
+    hub.findChild<QPushButton *>("hubBack")->click();
+    check(waitFor([&] { return cancel->isVisibleTo(&hub); }), "elsewhere in the hub the strip keeps cancel reachable");
     cancel->click();
     check(waitFor([&] { return !cancel->isVisibleTo(&hub); }), "cancel completes through backend polling");
     check(fixture.requests.contains("/models/pull/hub-job/cancel"), "native cancel reaches backend");

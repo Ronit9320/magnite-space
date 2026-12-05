@@ -133,6 +133,10 @@ class TrainingJobManager:
             raise ValueError("Validation requires at least two dataset rows")
         if not cfg.base_model.strip():
             raise ValueError("base_model is required")
+        from backend.models.trainability import base_model_problem
+        problem = base_model_problem(cfg.base_model)
+        if problem:
+            raise ValueError(problem)
         if cfg.quantization not in ("none", "4bit", "8bit"):
             raise ValueError(f"Unsupported quantization '{cfg.quantization}'")
         if cfg.quantization != "none":

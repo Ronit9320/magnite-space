@@ -34,6 +34,7 @@ FAKE_WORKER = textwrap.dedent(r'''
     import json, os, sys, time
     from pathlib import Path
     repo, cache = sys.argv[1], sys.argv[2]
+    file = sys.argv[3] if len(sys.argv) > 3 else None
     mode = repo.rsplit("/", 1)[-1]
     root = Path(cache).parent
     def emit(**kw):
@@ -82,6 +83,17 @@ FAKE_WORKER = textwrap.dedent(r'''
         else:
             layout(False); emit(total=3000); emit(done=1000 * n, total=3000)
             emit(error="error decoding response body", retryable=True); sys.exit(1)
+    elif mode == "variants":
+        # one GGUF variant (argv[3]) added to the repo's snapshot, as allow_patterns would
+        blobs = folder / "blobs"; snap = folder / "snapshots" / "rev1"; refs = folder / "refs"
+        blobs.mkdir(parents=True, exist_ok=True); snap.mkdir(parents=True, exist_ok=True)
+        refs.mkdir(exist_ok=True); (refs / "main").write_text("rev1")
+        blob = blobs / ("v-" + file.replace("/", "_")); blob.write_text("g" * 2048)
+        (snap / file).parent.mkdir(parents=True, exist_ok=True)
+        if (snap / file).is_symlink(): (snap / file).unlink()
+        (snap / file).symlink_to(os.path.relpath(blob, (snap / file).parent))
+        (root / "argv").write_text(json.dumps(sys.argv[1:]))
+        emit(total=2048); emit(done=2048, total=2048); emit(result="ok", path=str(snap))
     elif mode == "gate":
         # reports progress, then waits for the test to release it
         emit(total=2000); emit(done=500, total=2000); (root / "started").write_text("1")
@@ -117,7 +129,7 @@ class PullFixture(unittest.TestCase):
         self.store = ModelStore(str(self.root / "models.db"))
         self.registry = ModelRegistry(
             self.store, str(self.cache),
-            pull_command=lambda repo, cache: [sys.executable, str(self.script), repo, cache])
+            pull_command=lambda repo, cache, *file: [sys.executable, str(self.script), repo, cache, *file])
         self.addCleanup(self.registry.shutdown)
         info = SimpleNamespace(cardData={"license": "mit"}, downloads=5, likes=2, gated=False, tags=["t"])
         patcher = patch.object(self.registry._api, "model_info", return_value=info)
@@ -544,6 +556,7 @@ class PullCommandTests(unittest.TestCase):
             self.assertIn("-B", command)
             self.assertEqual("-I" in command, bool(isolated))
             self.assertEqual(command[-4:], ["-m", "backend.models.pull_worker", "org/m", "/cache"])
+        self.assertEqual(_default_pull_command("org/m", "/cache", "m-Q4_K_M.gguf")[-3:], ["org/m", "/cache", "m-Q4_K_M.gguf"])
 
 
 class ParentWatchTests(unittest.TestCase):
@@ -577,6 +590,90 @@ class ParentWatchTests(unittest.TestCase):
             parent.communicate(timeout=5)
 
 
+class VariantPullTests(PullFixture):
+    """One GGUF variant per repo: only that file is fetched and it replaces the previous one."""
+
+    def snapshot(self):
+        return self.cache / "models--org--variants" / "snapshots" / "rev1"
+
+    def pull(self, file):
+        job = self.finished(self.registry.pull_hf("org/variants", file=file))
+        self.assertEqual(job.status, "done", job.error)
+        return job
+
+    def test_the_chosen_file_is_passed_to_the_worker_and_recorded(self):
+        self.pull("m-Q4_K_M.gguf")
+        self.assertEqual(json.loads((self.root / "argv").read_text())[-1], "m-Q4_K_M.gguf")
+        record = self.store.get(model_id("huggingface", "org/variants"))
+        self.assertEqual(record.meta.get("gguf_file"), "m-Q4_K_M.gguf")
+
+    def test_a_second_variant_replaces_the_first(self):
+        from backend.models.resolution import gguf_file
+        self.pull("m-Q8_0.gguf")
+        old_blob = (self.snapshot() / "m-Q8_0.gguf").resolve()
+        (self.snapshot() / "m-mmproj-F16.gguf").write_text("projector")
+        self.pull("m-Q4_K_M.gguf")
+        names = sorted(p.name for p in self.snapshot().iterdir())
+        self.assertIn("m-Q4_K_M.gguf", names)
+        self.assertNotIn("m-Q8_0.gguf", names)
+        self.assertIn("m-mmproj-F16.gguf", names, "a projector file is not a variant and stays")
+        self.assertFalse(old_blob.exists(), "the replaced variant's blob is removed")
+        self.assertEqual(gguf_file(self.snapshot()).name, "m-Q4_K_M.gguf")
+        self.assertEqual(self.store.get(model_id("huggingface", "org/variants")).meta["gguf_file"], "m-Q4_K_M.gguf")
+
+    def test_a_blob_another_file_still_uses_is_kept(self):
+        self.pull("m-Q8_0.gguf")
+        shared = (self.snapshot() / "m-Q8_0.gguf").resolve()
+        (self.snapshot() / "copy.bin").symlink_to(os.path.relpath(shared, self.snapshot()))
+        self.pull("m-Q4_K_M.gguf")
+        self.assertTrue(shared.exists())
+
+    def test_whole_repository_downloads_are_unchanged(self):
+        job = self.finished(self.registry.pull_hf("org/ok"))
+        self.assertEqual(job.status, "done")
+        self.assertNotIn("gguf_file", self.store.get(model_id("huggingface", "org/ok")).meta)
+
+    def test_old_blobs_go_even_when_the_cache_path_is_a_symlink(self):
+        from backend.models.registry import _drop_other_variants
+        self.pull("m-Q8_0.gguf")
+        old_blob = (self.snapshot() / "m-Q8_0.gguf").resolve()
+        (self.snapshot() / "m-Q4_K_M.gguf").write_text("new")
+        alias = self.root / "alias"
+        alias.symlink_to(self.cache, target_is_directory=True)
+        _drop_other_variants(str(alias / "models--org--variants" / "snapshots" / "rev1"), "m-Q4_K_M.gguf")
+        self.assertFalse((self.snapshot() / "m-Q8_0.gguf").exists())
+        self.assertFalse(old_blob.exists(), "the blob is found through the symlinked path")
+
+
+class VariantRouteTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.calls = []
+        registry = SimpleNamespace(
+            pull_hf=lambda ref, file=None: self.calls.append((ref, file)) or "job1",
+            job_status=lambda job_id: PullJob(id=job_id, ref="org/m", source="huggingface", status="queued"))
+        patcher = patch.object(models, "_registry", registry)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.client = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
+        self.addAsyncCleanup(self.client.aclose)
+
+    async def test_a_variant_file_is_passed_on(self):
+        r = await self.client.post("/models/pull", json={"ref": "org/m", "file": "sub/m-Q4_K_M.gguf"})
+        self.assertEqual(r.status_code, 202)
+        self.assertEqual(self.calls, [("org/m", "sub/m-Q4_K_M.gguf")])
+
+    async def test_unsafe_or_non_variant_files_are_refused(self):
+        for bad in ("/etc/m.gguf", "../m.gguf", "a/../../m.gguf", "m.safetensors", "m-mmproj-F16.gguf",
+                    "C:\\m.gguf", "sub\\m.gguf", "", "m-00001-of-00002.gguf"):
+            r = await self.client.post("/models/pull", json={"ref": "org/m", "file": bad})
+            self.assertEqual(r.status_code, 400, bad)
+        self.assertEqual(self.calls, [])
+
+    async def test_ollama_pulls_take_no_file(self):
+        r = await self.client.post("/models/pull", json={"ref": "llama3", "source": "ollama", "file": "m.gguf"})
+        self.assertEqual(r.status_code, 400)
+
+
 class PullWorkerTests(unittest.TestCase):
     """The child process that talks to the Hub. snapshot_download is faked."""
 
@@ -590,6 +687,20 @@ class PullWorkerTests(unittest.TestCase):
             code = pull_worker.main(list(argv), out=out)
         lines = [json.loads(line) for line in out.getvalue().splitlines() if line.strip()]
         return code, lines
+
+    def test_a_variant_download_fetches_only_that_file_and_expects_its_size(self):
+        calls = []
+        def download(repo_id, cache_dir, tqdm_class, **kw):
+            calls.append(kw)
+            return "/cache/snap"
+        info = lambda *a, **k: SimpleNamespace(siblings=[
+            SimpleNamespace(rfilename="m-Q4_K_M.gguf", size=400), SimpleNamespace(rfilename="m-BF16.gguf", size=1200),
+            SimpleNamespace(rfilename="config.json", size=2)])
+        code, lines = self.run_worker(download, info=info, argv=("org/m", "/cache", "m-Q4_K_M.gguf"))
+        self.assertEqual(code, 0)
+        self.assertIn("m-Q4_K_M.gguf", calls[0]["allow_patterns"])
+        self.assertNotIn("*.gguf", calls[0]["allow_patterns"])
+        self.assertEqual(lines[0], {"total": 400})
 
     def test_reports_total_from_metadata_then_progress_then_result(self):
         def download(repo_id, cache_dir, tqdm_class, **kw):

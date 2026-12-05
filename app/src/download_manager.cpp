@@ -69,8 +69,22 @@ QString DownloadManager::formatRate(double bytesPerSecond) {
     return ModelCard::formatBytes(static_cast<qint64>(bytesPerSecond)) + "/s";
 }
 
+void DownloadManager::noteEstimate(Item &item, qint64 now) {
+    if (item.bytesPerSecond < 1 || item.bytesTotal <= item.bytesDone) {
+        item.etaSteady = false;
+        item.lastEtaSeconds = -1;
+        if (item.bytesPerSecond < 1) item.rateSinceMs = -1;
+        return;
+    }
+    if (item.rateSinceMs < 0) item.rateSinceMs = now;
+    const double eta = (item.bytesTotal - item.bytesDone) / item.bytesPerSecond;
+    item.etaSteady = now - item.rateSinceMs >= 10000 && item.lastEtaSeconds > 0
+                     && qAbs(eta - item.lastEtaSeconds) <= qMax(0.25 * item.lastEtaSeconds, 5.0);
+    item.lastEtaSeconds = eta;
+}
+
 QString DownloadManager::formatEta(const Item &item) {
-    if (item.bytesPerSecond < 1 || item.bytesTotal <= item.bytesDone) return {};
+    if (!item.etaSteady || item.bytesPerSecond < 1 || item.bytesTotal <= item.bytesDone) return {};
     const qint64 seconds = static_cast<qint64>((item.bytesTotal - item.bytesDone) / item.bytesPerSecond);
     if (seconds >= 48 * 3600) return {};
     if (seconds >= 3600) return QString("%1 h %2 min left").arg(seconds / 3600).arg((seconds % 3600) / 60);
@@ -104,11 +118,12 @@ QList<DownloadManager::Item> DownloadManager::pending() const { return m_pending
 
 int DownloadManager::pendingCount() const { return m_pending.size(); }
 
-void DownloadManager::enqueue(const QString &repo) {
+void DownloadManager::enqueue(const QString &repo, const QString &file) {
     const QString name = repo.trimmed();
     if (name.isEmpty() || isPending(name)) return;
     Item item;
     item.repo = name;
+    item.file = file;
     item.state = State::Queued;
     m_pending.append(item);
     emit changed();
@@ -123,15 +138,20 @@ void DownloadManager::startNext() {
     item.progress = 0;
     item.bytesDone = item.bytesTotal = 0;
     item.bytesPerSecond = 0;
+    item.rateSinceMs = -1;
+    item.lastEtaSeconds = -1;
+    item.etaSteady = false;
     item.message.clear();
     item.error.clear();
     m_rateBytes = 0;
     m_rateAtMs = nowMs();
     const QString repo = item.repo;
+    QJsonObject body{{"ref", repo}, {"source", "huggingface"}};
+    if (!item.file.isEmpty()) body["file"] = item.file;
     emit started(repo);
     emit changed();
     QPointer<DownloadManager> guard(this);
-    m_client->post("/models/pull", QJsonObject{{"ref", repo}, {"source", "huggingface"}},
+    m_client->post("/models/pull", body,
                    [guard, repo](int code, const QJsonDocument &document) {
         if (!guard) return;
         Item *active = guard->activeMutable();
@@ -223,6 +243,7 @@ void DownloadManager::poll() {
         }
         item->bytesDone = done;
         item->bytesTotal = static_cast<qint64>(status.value("bytes_total").toDouble());
+        noteEstimate(*item, now);
         item->progress = status.value("progress").toDouble();
         item->message = status.value("message").toString();
         const QString value = status.value("status").toString();

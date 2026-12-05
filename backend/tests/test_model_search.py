@@ -247,5 +247,36 @@ class SearchRouteTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.search(limit=1)).json()[0]["repo_id"], "org/model-000")
 
 
+
+class DiscoverTaskTests(unittest.IsolatedAsyncioTestCase):
+    """The hub's task filter is applied by the Hub, so counts and paging follow it (items 22, 24)."""
+
+    async def asyncSetUp(self):
+        self.fixture = SearchFixture()
+        self.fixture.setUp()
+        self.addCleanup(self.fixture.doCleanups)
+        patcher = patch.object(models, "_registry", self.fixture.registry)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.client = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
+        self.addAsyncCleanup(self.client.aclose)
+
+    async def test_task_is_passed_to_the_hub_as_pipeline_tag(self):
+        r = await self.client.get("/models/discover", params={"task": "text-generation", "limit": 5})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(self.fixture.hub.calls[-1]["pipeline_tag"], "text-generation")
+
+    async def test_no_task_means_all_tasks(self):
+        await self.client.get("/models/discover", params={"limit": 5})
+        self.assertNotIn("pipeline_tag", self.fixture.hub.calls[-1])
+        await self.client.get("/models/discover", params={"limit": 5, "task": ""})
+        self.assertNotIn("pipeline_tag", self.fixture.hub.calls[-1])
+
+    async def test_malformed_task_is_rejected(self):
+        r = await self.client.get("/models/discover", params={"task": "text generation&x=1"})
+        self.assertEqual(r.status_code, 422)
+        self.assertEqual(self.fixture.hub.calls, [])
+
+
 if __name__ == "__main__":
     unittest.main()

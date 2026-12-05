@@ -71,6 +71,9 @@ set(MAGNITE_SOURCES
     src/systemappearance.cpp
     src/theme.cpp
     src/trainingduration.h
+    src/modelfacts.h
+    src/modellabels.h
+    src/trainingformat.h
     src/update_manager.cpp
     src/update_manager.h
 
@@ -232,6 +235,8 @@ set(MAGNITE_SOURCES
     src/testing/frameaudit.h
     src/testing/modelhub_tests.cpp
     src/testing/modelhub_tests.h
+    src/testing/behaviour_tests.cpp
+    src/testing/behaviour_tests.h
     src/testing/ragparams_tests.cpp
     src/testing/ragparams_tests.h
     src/testing/reasoning_tests.cpp
