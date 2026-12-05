@@ -10,7 +10,6 @@ from unittest.mock import patch
 
 from backend.blueprints.graph import graph_for
 from backend.blueprints.schemas import Blueprint, ModelSnapshot
-from backend.routes.blueprints import blueprint_runner
 from test_blueprint_workflows import WorkflowTestCase
 
 

@@ -2,8 +2,10 @@
 #include "build_features.h"
 #include "testing/blueprint_tests.h"
 #include "testing/toolmode_tests.h"
+#include "testing/attachment_tests.h"
 #include "testing/blueprint_editor_tests.h"
 #include "testing/modelhub_tests.h"
+#include "testing/behaviour_tests.h"
 #include "widgets/smoothwheel.h"
 #include "systemappearance.h"
 #include "testing/docs_tests.h"
@@ -593,11 +595,13 @@ int runUiCheck(const QString &captures) {
         }
         return runLiveBlueprintChecks(captures) ? 1 : 0;
     }
+    if (qEnvironmentVariableIsSet("MAGNITE_ATTACH_CHECK")) return runAttachmentChecks() ? 1 : 0;
     if (qEnvironmentVariableIsSet("MAGNITE_TOOLMODE_CHECK")) {
         const auto group = qEnvironmentVariable("MAGNITE_TOOLMODE_CHECK");
         return runToolModeChecks(group == "1" ? QString() : group) ? 1 : 0;
     }
     if (qEnvironmentVariableIsSet("MAGNITE_BLUEPRINTS_DESIGN_CHECK")) return (runBlueprintChecks(captures) + runBlueprintEditorChecks(captures)) ? 1 : 0;
+    if (qEnvironmentVariableIsSet("MAGNITE_BEHAVIOUR_CHECK")) return runBehaviourChecks() ? 1 : 0;
     if (qEnvironmentVariableIsSet("MAGNITE_MODELHUB_DESIGN_CHECK")) {
         int hubFailures = 0;
         const bool original = Theme::isDark();
@@ -655,6 +659,38 @@ int runUiCheck(const QString &captures) {
         focus(second,QEvent::FocusOut,Qt::MouseFocusReason); focus(first,QEvent::FocusIn,Qt::MouseFocusReason); pump(20);
         check(shown && !KeyboardFocusRing::target() && !ring->isVisible(),
               "keyboard focus draws a ring around the button; mouse focus never does");
+    }
+    {
+        // Icons never get an orange outline. Keyboard focus on an icon-only button draws a neutral ring.
+        QWidget host; auto *row=new QHBoxLayout(&host);
+        auto *icon=new QPushButton(&host); icon->setIcon(Theme::coloredIcon("search",QColor(Theme::textSecondary()),18));
+        auto *text=new QPushButton("Text",&host);
+        row->addWidget(icon); row->addWidget(text);
+        host.show(); pump(40);
+        QFocusEvent in(QEvent::FocusIn,Qt::TabFocusReason); QApplication::sendEvent(icon,&in); pump(20);
+        bool accent=false, neutral=false;
+        if (auto *ring=host.findChild<QWidget *>("keyboardFocusRing"); ring && ring->isVisible()) {
+            const QImage image=ring->grab().toImage();
+            const QColor orange(Theme::accentLabel()), grey(Theme::controlBorder());
+            for (int y=0;y<image.height();++y) for (int x=0;x<image.width();++x) {
+                const QColor c=image.pixelColor(x,y);
+                // Not "near": windows.h defines that as an empty macro.
+                const auto closeTo=[&c](const QColor &t) { return qAbs(c.red()-t.red())<24 && qAbs(c.green()-t.green())<24 && qAbs(c.blue()-t.blue())<24; };
+                accent|=closeTo(orange); neutral|=closeTo(grey);
+            }
+        }
+        QFocusEvent out(QEvent::FocusOut,Qt::MouseFocusReason); QApplication::sendEvent(icon,&out); pump(20);
+        check(neutral && !accent && KeyboardFocusRing::ringColor(text)==QColor(Theme::accentLabel()),
+              "keyboard focus on an icon-only button draws a neutral ring; text buttons keep the accent ring");
+        // A click focuses a sidebar control; no rule may outline it in the accent.
+        const QString orange=Theme::accentLabel().toLower();
+        bool outlined=false;
+        for (const auto &rule : Theme::qss().toLower().split('}')) {
+            const QString selector=rule.section('{',0,0), body=rule.section('{',1);
+            const bool icons=selector.contains("navbtn")||selector.contains("sidebartoggle")||selector.contains("sidebarnewchat")||selector.contains("themetoggle")||selector.contains("conversationicon");
+            outlined|=icons && selector.contains(":focus") && body.contains("border") && body.contains(orange);
+        }
+        check(!outlined,"no sidebar or toolbar icon is outlined in orange when focused");
     }
     if (qEnvironmentVariableIsSet("MAGNITE_DOCS_DESIGN_CHECK")) return runDocsChecks(captures)?1:0;
     Fixture fixture;
@@ -905,6 +941,7 @@ int runUiCheck(const QString &captures) {
     if (qEnvironmentVariableIsSet("MAGNITE_SETTINGS_DESIGN_CHECK")) return runSettingsChecks(&client,captures)?1:0;
     failures+=runDocsChecks();
     failures+=runWindowChromeChecks();
+    failures+=runBehaviourChecks();
     failures+=runSettingsChecks(&client,QString());
     if (qEnvironmentVariableIsSet("MAGNITE_TRAINING_DESIGN_CHECK")) {
         fixture.designPreview=true; fixture.serveActiveTraining=true;
@@ -925,6 +962,13 @@ int runUiCheck(const QString &captures) {
                 auto *actions=training.findChild<Button *>("trainingRunActions");
                 check(qAbs(badge->mapTo(&training,badge->rect().center()).y()-actions->mapTo(&training,actions->rect().center()).y())<=1,"status and run actions share a vertical center");
                 check(actions->labelRect().width()>=actions->fontMetrics().horizontalAdvance(actions->text()),"run action glyph fits without elision");
+                {
+                    // The four stat labels sit level and equally tall, so every value lines up (a short column used to stretch its label).
+                    const auto statLabels=training.findChildren<QLabel *>("trainingStatLabel");
+                    bool level=statLabels.size()==4;
+                    for (auto *statLabel : statLabels) level=level && statLabel->mapTo(&training,QPoint()).y()==statLabels.first()->mapTo(&training,QPoint()).y() && statLabel->height()==statLabels.first()->height();
+                    check(level,"stat labels and values line up across all four readings");
+                }
                 const QPointF hoverPoint(loss->width()-26,50);
                 QMouseEvent move(QEvent::MouseMove,hoverPoint,loss->mapToGlobal(hoverPoint.toPoint()),Qt::NoButton,Qt::NoButton,Qt::NoModifier);
                 QApplication::sendEvent(loss,&move);
@@ -1047,7 +1091,7 @@ int runUiCheck(const QString &captures) {
         auto *precision=dialog->findChild<QComboBox *>("trainingDraft_quantization"); precision->setCurrentIndex(2); pump(450);
         check(fixture.trainingEstimateRequest["rank"].toInt()==32 && fixture.trainingEstimateRequest["quantization"]=="8bit", "dialog estimates follow the current draft, including precision");
         check(training.settingsJson()==savedRecipe,"live draft estimates do not mutate the saved recipe");
-        auto *dataset=dialog->findChild<QComboBox *>("trainingDraft_dataset"); dataset->setCurrentText("missing-dataset");
+        auto *dataset=dialog->findChild<QComboBox *>("trainingDraft_dataset"); dataset->setCurrentIndex(-1);
         dialog->findChild<QPushButton *>("trainingDraftSave")->click(); pump(100);
         auto *dialogStatus=dialog->findChild<QLabel *>("trainingDialogStatus");
         check(dialog->isVisible() && dialogStatus->property("state")=="error" && dataset->property("invalid").toBool(),"invalid dataset is explained and highlighted in the modal");
@@ -1073,6 +1117,7 @@ int runUiCheck(const QString &captures) {
         check(fixture.trainingCancels==1 && !training.findChild<QPushButton *>("trainingStopRun")->isEnabled(),"pending cancellation stays disabled across status polls and duplicate stops");
         fixture.trainingState="cancelled"; pollTraining(training);
         check(training.findChild<QLabel *>("trainingBadge")->text()=="Stopped","terminal cancellation replaces the stopping state");
+        check(!training.findChild<QPushButton *>("trainingStopRun")->isVisible(),"a stopped run shows no Stop control");
         fixture.serveActiveTraining=false; workspace->setCurrentIndex(0);
         configure->click(); pump(350); fixture.failTraining=true;
         for (auto *button : dialog->findChildren<QPushButton *>()) if (button->property("dialogStart").toBool()) button->click();
@@ -1082,10 +1127,14 @@ int runUiCheck(const QString &captures) {
         check(dialog->grab().save(captures+"/new-run-error.png"),"capture submission error"); dialog->reject();
         auto *feedback=training.findChild<QFrame *>("trainingFeedback");
         check(feedback->isVisible() && feedback->mapTo(&training,QPoint()).y()<training.findChild<QWidget *>("trainingStudio")->mapTo(&training,QPoint()).y(),"submission feedback remains visible above the monitor");
-        training.findChild<QPushButton *>("trainingDismissStatus")->click();
+        auto *dismissStatus=training.findChild<QPushButton *>("trainingDismissStatus");
+        check(dismissStatus->width()>=30 && dismissStatus->height()>=30,"notification close has a full-size click target");
+        dismissStatus->click();
         check(!feedback->isVisible(),"notifications can be dismissed without changing run state");
         fixture.emptyTrainingJobs=true; training.refreshOptions(); pump(450);
-        check(training.findChild<QLabel *>("trainingRunTitle")->text()=="Your next experiment" && loss->sampleCount()==0,"an empty archive clears stale run details");
+        check(training.findChild<QLabel *>("trainingRunTitle")->text()=="Your first run" && loss->sampleCount()==0,"an empty archive clears stale run details");
+        check(!loss->findChild<QPushButton *>("trainingChartExpand")->isVisible(),"an empty chart offers nothing to expand");
+        check(training.findChild<QLabel *>("trainingStatAccent")->property("empty").toBool(),"an unmeasured loss reading is shown muted");
         check(training.grab().save(captures+"/empty-studio.png"),"capture empty Studio");
         auto *recipe=training.findChild<QWidget *>("trainingRecipe"); auto *studio=training.findChild<QWidget *>("trainingStudio");
         check(studio->mapTo(&training,QPoint()).y()<recipe->mapTo(&training,QPoint()).y(),"monitor remains before next recipe");
@@ -1125,7 +1174,7 @@ int runUiCheck(const QString &captures) {
         check(training.computeText("utilizationTitle")=="GPU utilization" && training.computeText("utilization")=="94%" && training.litUtilizationSegments()==30,"compute card prefers the GPU reading when the device reports one");
         training.applyTelemetry(telemetry(R"({"accelerator":"SYSTEM","device":"Local system","cpu_percent":40,"used_bytes":6000000000,"total_bytes":8000000000})"));
         check(training.computeText("utilizationTitle")=="CPU utilization" && training.computeText("utilization")=="40%" && training.litUtilizationSegments()==13,"compute card shows system CPU when there is no GPU reading");
-        check(training.computeText("memory")=="5.6 GB / 7.5 GB","compute card shows measured system memory");
+        check(training.computeText("memory")=="6.0 GB / 8.0 GB","compute card shows measured system memory in the app's decimal units");
         training.applyTelemetry(telemetry(R"({"accelerator":"SYSTEM","cpu_percent":1.2})"));
         check(training.litUtilizationSegments()==1,"any measured utilization above zero lights at least one segment");
         training.applyTelemetry(telemetry(R"({"accelerator":"SYSTEM","cpu_percent":0})"));
@@ -2322,11 +2371,51 @@ int runUiCheck(const QString &captures) {
         check(waitUntil([&] { return !chat.isBusy() && modelAction->isEnabled() && modelAction->text() == "Load model"; })
               && !fixture.inferenceLoaded && !send->isEnabled() && input->toPlainText() == "Draft to keep",
               "unload clears the loaded model and preserves the draft");
+        QString loadedName;
+        const auto announce = QObject::connect(&chat, &ChatPanel::modelLoaded, &chat, [&](const QString &name) { loadedName = name; });
         picker->setEditText("studio/sample-model");
         modelAction->click();
         check(waitUntil([&] { return modelAction->isEnabled() && modelAction->text() == "Unload model"; })
               && fixture.inferenceLoaded, "the same button offers Unload model after loading");
+        // The toast uses the picker's readable name ("Sample local model"), never an ID or a cache path.
+        check(!loadedName.isEmpty() && loadedName == picker->currentText() && !loadedName.contains('/')
+              && !status->text().startsWith("Loaded"),
+              "a finished load is announced for a toast by its short name, not as a status line");
+        QObject::disconnect(announce);
         input->clear();
+    }
+    {
+        // Picking a model from the list is a finished choice: no text cursor stays blinking after its name.
+        auto *picker = chat.findChild<QComboBox *>("conversationModelPicker");
+        while (picker->count() < 2) picker->addItem(QString("Sample model %1").arg(picker->count()), "studio/sample-model");
+        picker->setCurrentIndex(0);
+        // An editable combo keeps focus itself and shows the cursor in its line edit.
+        const auto editing = [&] { auto *focus = chat.window()->focusWidget(); return focus == picker || focus == picker->lineEdit(); };
+        chat.activateWindow();
+        picker->lineEdit()->setFocus();
+        pump();
+        const bool editingBefore = editing();
+        picker->showPopup();
+        auto *view = picker->view();
+        waitUntil([&] { return view->isVisible(); }, 1500);
+        pump(QApplication::doubleClickInterval() + 100);   // a release right after opening is ignored
+        const QModelIndex row = view->model()->index(1, 0);
+        view->setCurrentIndex(row);
+        const QPointF at = view->visualRect(row).center();
+        QMouseEvent release(QEvent::MouseButtonRelease, at, view->viewport()->mapToGlobal(at), Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(view->viewport(), &release);
+        waitUntil([&] { return !view->isVisible(); }, 1500);
+        pump(200);
+        check(editingBefore && picker->currentIndex() == 1 && !editing(),
+              "choosing a model from the list leaves no text cursor in the picker");
+        // The arrow keys in the closed picker still step through models while it keeps the cursor.
+        picker->lineEdit()->setFocus();
+        pump();
+        key(picker, Qt::Key_Up);
+        pump(100);
+        check(picker->currentIndex() == 0 && editing(),
+              "the arrow keys step through models without leaving the picker");
+        picker->setEditText("studio/sample-model");
     }
     auto *utilization = chat.findChild<QLabel *>("conversationUtilization");
     check(utilization && waitUntil([&] { return utilization->text() == "GPU 94%"; }),
@@ -2335,6 +2424,86 @@ int runUiCheck(const QString &captures) {
     ChatBubble token(ChatBubble::Assistant,QString(600,'x'),&host); host.show(); pump();
     check(token.width()<=350 && token.height()>150,"long unbroken responses wrap without clipping height");
     host.hide(); chat.hide();
+
+    {
+        // Under the composer, Knowledge is one database icon: a click flips it for this conversation
+        // (orange on, grey off), mirrors the drawer's switch, never opens the drawer, and follows each chat.
+        QTemporaryDir knowledgeChats; ChatStore store(knowledgeChats.path() + "/chats");
+        const auto savedChat = [&](bool enabled) {
+            ChatTree tree; tree.addChild(ChatTree::kRoot, "user", enabled ? "with knowledge" : "without knowledge");
+            tree.setKnowledge(QJsonObject{{"enabled", enabled}});
+            const QString id = store.create(); store.save(id, tree); return id;
+        };
+        const QString withKnowledge = savedChat(true), withoutKnowledge = savedChat(false);
+        ChatPanel panel; panel.setKnowledgePanel(new RagPanel); panel.setChatStore(&store);
+        panel.resize(900, 640); panel.show(); pump();
+        auto *icon = panel.findChild<QPushButton *>("composerKnowledgeToggle");
+        auto *use = panel.findChild<QFrame *>("knowledgeUseCard");
+        auto *drawerSwitch = use ? use->findChild<QCheckBox *>() : nullptr;
+        auto *drawer = panel.findChild<QWidget *>("conversationKnowledge");
+        auto *drawerToggle = panel.findChild<QPushButton *>("conversationKnowledgeToggle");
+        auto *composer = panel.findChild<QWidget *>("chatComposer");
+        const auto tinted = [&](const QString &token) {   // the icon's strokes are drawn in this colour
+            const QImage image = icon->icon().pixmap(18, 18).toImage();
+            const QColor want(token); int hits = 0;
+            for (int y = 0; y < image.height(); ++y) for (int x = 0; x < image.width(); ++x) {
+                const QColor c = image.pixelColor(x, y);
+                if (c.alpha() > 200 && qAbs(c.red() - want.red()) < 12 && qAbs(c.green() - want.green()) < 12 && qAbs(c.blue() - want.blue()) < 12) ++hits;
+            }
+            return hits > 4;
+        };
+        const auto drawerClosed = [&] { return drawer && !drawer->isVisibleTo(&panel) && drawerToggle && !drawerToggle->isChecked(); };
+        bool onlyIcon = icon && composer && icon->text().isEmpty() && composer->isAncestorOf(icon) && icon->isVisibleTo(&panel);
+        if (composer) for (auto *button : composer->findChildren<QAbstractButton *>())
+            onlyIcon &= !button->isVisibleTo(&panel) || !button->text().contains("nowledge");
+        check(onlyIcon && drawerSwitch && !composer->isAncestorOf(drawerSwitch),
+              "the composer shows Knowledge only as a database icon; the switch lives in the drawer");
+
+        panel.openChat(withoutKnowledge); pump();
+        check(!drawerSwitch->isChecked() && tinted(Theme::textSecondary()) && !tinted(Theme::accentPrimary())
+              && icon->accessibleName() == "Knowledge off" && icon->toolTip().startsWith("Knowledge off"),
+              "Knowledge off: the composer icon is grey and says it is off");
+        icon->click(); pump();
+        check(drawerSwitch->isChecked() && tinted(Theme::accentPrimary()) && drawerClosed()
+              && icon->accessibleName() == "Knowledge on · select sources",
+              "clicking the composer icon turns Knowledge on (orange, names the sources) without opening the drawer");
+        const bool wasDark = Theme::isDark();
+        Theme::setDark(!wasDark); pump();
+        const bool keptOnFlip = tinted(Theme::accentPrimary());
+        Theme::setDark(wasDark); pump();
+        check(keptOnFlip && tinted(Theme::accentPrimary()), "a theme change keeps the on icon orange");
+        if (!captures.isEmpty()) {
+            Theme::setDark(true); pump(120);
+            capture(composer, "composer-knowledge-on-dark");
+        }
+        icon->click(); pump();
+        check(!drawerSwitch->isChecked() && tinted(Theme::textSecondary()) && drawerClosed(),
+              "clicking it again turns Knowledge off without opening the drawer");
+        if (!captures.isEmpty()) {
+            capture(composer, "composer-knowledge-off-dark");
+            Theme::setDark(wasDark); pump();
+        }
+        drawerSwitch->click(); pump();
+        const bool followsOn = tinted(Theme::accentPrimary()) && icon->accessibleName().startsWith("Knowledge on");
+        drawerSwitch->click(); pump();
+        check(followsOn && tinted(Theme::textSecondary()) && icon->accessibleName() == "Knowledge off",
+              "the composer icon follows the drawer's Use in this conversation switch");
+
+        panel.openChat(withKnowledge); pump();
+        check(drawerSwitch->isChecked() && tinted(Theme::accentPrimary()), "opening a chat saved with Knowledge on shows the icon on");
+        panel.openChat(withoutKnowledge); pump();
+        check(!drawerSwitch->isChecked() && tinted(Theme::textSecondary()), "opening a chat saved with Knowledge off shows the icon off");
+        icon->click(); pump();
+        panel.openChat(withKnowledge); pump();
+        icon->click(); pump();   // and off here
+        panel.openChat(withoutKnowledge); pump();
+        const bool keptOn = drawerSwitch->isChecked() && tinted(Theme::accentPrimary());
+        panel.openChat(withKnowledge); pump();
+        check(keptOn && !drawerSwitch->isChecked() && tinted(Theme::textSecondary())
+              && store.load(withoutKnowledge)->knowledge()["enabled"].toBool() && !store.load(withKnowledge)->knowledge()["enabled"].toBool(),
+              "a composer-icon change is saved with that chat and restored when switching back");
+        panel.flushSave(); panel.hide();
+    }
 
     if (!captures.isEmpty()) {
         ChatPanel header;
@@ -2994,11 +3163,13 @@ int runUiCheck(const QString &captures) {
                 check(bubble->text().contains("<think>") && thought && !thought->isVisibleTo(bubble) && !bubble->thinkingExpanded(),"the thinking starts collapsed and the stored reply keeps it");
                 const int closedHeight=bubble->height();
                 if (!captures.isEmpty()) { QDir().mkpath(captures); chat.grab().save(QDir(captures).filePath("chat-thinking-collapsed.png")); }
-                if (toggle) toggle->click(); pump(50);
+                if (toggle) toggle->click();
+                pump(50);
                 if (!captures.isEmpty()) chat.grab().save(QDir(captures).filePath("chat-thinking-expanded.png"));
                 check(bubble->thinkingExpanded() && thought && thought->isVisibleTo(bubble) && thought->text()=="The user greets me." && bubble->height()>closedHeight,
                       "clicking the header expands the thinking and grows the bubble");
-                if (toggle) toggle->click(); pump(50);
+                if (toggle) toggle->click();
+                pump(50);
                 check(!bubble->thinkingExpanded() && thought && !thought->isVisibleTo(bubble) && bubble->height()==closedHeight,"clicking again collapses it back to the same size");
                 check(!rows().first()->bubble()->hasThinking(),"a message without thinking has no header");
             }
@@ -3014,12 +3185,14 @@ int runUiCheck(const QString &captures) {
             {
                 auto *bubble=rows().last()->bubble(); auto *thought=bubble->findChild<QLabel *>("chatThinkingText");
                 check(bubble->hasThinking() && !bubble->thinkingExpanded() && thought && !thought->isVisibleTo(bubble),"after the user hid it, the next reply keeps its thinking hidden");
-                if (auto *toggle=bubble->findChild<QPushButton *>("thinkToggle")) toggle->click(); pump(50);
+                if (auto *toggle=bubble->findChild<QPushButton *>("thinkToggle")) toggle->click();
+                pump(50);
                 fixture.chatReply="<think>\nthird thought\n</think>\n\nThird answer";
                 check(sendAndWait("once more"),"a third reply with thinking is received");
                 auto *next=rows().last()->bubble(); auto *nextThought=next->findChild<QLabel *>("chatThinkingText");
                 check(next->thinkingExpanded() && nextThought && nextThought->isVisibleTo(next) && nextThought->text()=="third thought","after the user showed it, the next reply shows its thinking");
-                if (auto *toggle=next->findChild<QPushButton *>("thinkToggle")) toggle->click(); pump(50);   // back to the default
+                if (auto *toggle=next->findChild<QPushButton *>("thinkToggle")) toggle->click();
+                pump(50);   // back to the default
                 fixture.chatReply="<think>\nfourth\n</think>\n\nFourth answer";
                 check(sendAndWait("last"),"a fourth reply with thinking is received");
                 check(!rows().last()->bubble()->thinkingExpanded(),"hiding it again hides it for the replies after");
@@ -3506,8 +3679,8 @@ int runUiCheck(const QString &captures) {
     {
         // ChatStore: damaged chats are reported and never touched; a sibling index keeps launch cheap and heals itself.
         QTemporaryDir tmp; const QString dir=tmp.path()+"/chats"; QDir().mkpath(dir);
-        auto raw=[&dir](const QString &id) { QFile f(dir+"/"+id+".json"); f.open(QIODevice::ReadOnly); return f.readAll(); };
-        auto writeRaw=[&dir](const QString &id,const QByteArray &bytes) { QFile f(dir+"/"+id+".json"); f.open(QIODevice::WriteOnly|QIODevice::Truncate); f.write(bytes); };
+        auto raw=[&dir](const QString &id) { QFile f(dir+"/"+id+".json"); (void)f.open(QIODevice::ReadOnly); return f.readAll(); };
+        auto writeRaw=[&dir](const QString &id,const QByteArray &bytes) { QFile f(dir+"/"+id+".json"); (void)f.open(QIODevice::WriteOnly|QIODevice::Truncate); f.write(bytes); };
         QStringList good;
         {
             ChatStore seed(dir);
@@ -3515,7 +3688,7 @@ int runUiCheck(const QString &captures) {
         }
         const QString truncated=QUuid::createUuid().toString(QUuid::WithoutBraces), garbage=QUuid::createUuid().toString(QUuid::WithoutBraces), newer=QUuid::createUuid().toString(QUuid::WithoutBraces);
         writeRaw(truncated,"{\"version\":1,\"id\":"); writeRaw(garbage,"this is not json"); writeRaw(newer,"{\"version\":999}");
-        { QFile notes(dir+"/notes.json"); notes.open(QIODevice::WriteOnly); notes.write("not a chat"); }
+        { QFile notes(dir+"/notes.json"); (void)notes.open(QIODevice::WriteOnly); notes.write("not a chat"); }
         const QByteArray before1=raw(truncated), before2=raw(garbage), before3=raw(newer);
         QStringList damaged={truncated,garbage,newer}; damaged.sort();
         {
@@ -3529,7 +3702,7 @@ int runUiCheck(const QString &captures) {
             const QString victim=good.first(); const QByteArray original=raw(victim);
             const QFileInfo info(dir+"/"+victim+".json"); const QDateTime stampBefore=info.lastModified();
             writeRaw(victim,QByteArray(original.size(),'x'));
-            { QFile f(dir+"/"+victim+".json"); f.open(QIODevice::ReadWrite); f.setFileTime(stampBefore,QFileDevice::FileModificationTime); }
+            { QFile f(dir+"/"+victim+".json"); (void)f.open(QIODevice::ReadWrite); f.setFileTime(stampBefore,QFileDevice::FileModificationTime); }
             ChatStore cached(dir);
             check(cached.list().size()==5 && cached.unreadableIds()==damaged,"chat store: an unchanged file (same size and time) is taken from the index, not re-read");
             // A changed file is re-read: the damage shows up.
@@ -3564,7 +3737,7 @@ int runUiCheck(const QString &captures) {
             check(after.list().size()==6 && after.unreadableIds()==damaged,"chat store: once the file can be opened again the chat is back (a failed read is not cached as damage)");
         }
         {
-            { QFile f(dir+".index"); f.open(QIODevice::WriteOnly|QIODevice::Truncate); f.write("garbage, not json"); }
+            { QFile f(dir+".index"); (void)f.open(QIODevice::WriteOnly|QIODevice::Truncate); f.write("garbage, not json"); }
             ChatStore rebuilt(dir);
             check(rebuilt.list().size()==6 && rebuilt.unreadableIds()==damaged,"chat store: a damaged index is ignored and rebuilt");
             QFile::remove(dir+"/"+good.at(1)+".json");
@@ -4241,7 +4414,7 @@ int runUiCheck(const QString &captures) {
             host.activateWindow(); pump(40);
             // A test run in the background is not the frontmost macOS app, so the OS never activates the window;
             // marking it active inside Qt lets real focus (hasFocus) behave as it does for a user at the keyboard.
-            if (!host.isActiveWindow()) QApplication::setActiveWindow(&host);
+            if (!host.isActiveWindow()) host.activateWindow();
             pump(20);
             // Move Qt's real focus, rather than sending synthetic focus events
             // that leave QApplication::focusWidget() pointing at the old row.
@@ -4367,6 +4540,7 @@ int runUiCheck(const QString &captures) {
     // Deliver pending callbacks while their panels still exist.
     client.abortAll(); pump();
     failures += runModelHubChecks(captures);
+    failures += runAttachmentChecks();
     // Blueprints are not part of switched-off builds; dev builds keep covering them.
     if (Features::blueprintsAndTools) failures += runBlueprintChecks(captures) + runBlueprintEditorChecks(captures) + runToolModeChecks();
     else std::printf("[blueprints] SKIP: switched off in this build\n");

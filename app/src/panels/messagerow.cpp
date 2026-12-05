@@ -1,6 +1,8 @@
 #include "panels/messagerow.h"
 
 #include "theme.h"
+#include "widgets/shortcuts.h"
+#include "widgets/attachmenttray.h"
 #include "widgets/versionswitcher.h"
 
 #include <QApplication>
@@ -309,10 +311,18 @@ bool MessageRow::eventFilter(QObject *watched, QEvent *event) {
             userCancel();
             return true;
         }
-        if ((key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter) && (key->modifiers() & Qt::ControlModifier)) {
-            userSave();   // Ctrl on Windows/Linux, Cmd on macOS
+        if (Shortcuts::sends(key)) {   // the same key as the composer; Ctrl is Cmd on macOS
+            if (!key->isAutoRepeat()) userSave();
             return true;
         }
     }
     return QWidget::eventFilter(watched, event);
+}
+
+void MessageRow::setAttachments(const QList<Attachment> &items) {
+    if (m_role != ChatBubble::User || items.isEmpty()) return;
+    if (auto *old = findChild<QWidget *>(QStringLiteral("messageAttachments"), Qt::FindDirectChildrenOnly)) old->deleteLater();
+    QWidget *chips = attachmentChipRow(items, this);
+    static_cast<QVBoxLayout *>(layout())->insertWidget(0, chips);
+    m_lineHost->setVisible(!m_bubble->text().trimmed().isEmpty());
 }

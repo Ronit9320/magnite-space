@@ -1,5 +1,5 @@
 """Reproduce October audit findings; no downloads and only temporary writes.
-Run: PYTHONPATH=backend/src .venv/bin/python docs/testing/extreme_bug_probe.py
+Run: PYTHONPATH=backend/src .venv/bin/python docs/development/archive/extreme_bug_probe.py
 Observations are evidence, not assertions that buggy behavior is desirable.
 """
 import asyncio

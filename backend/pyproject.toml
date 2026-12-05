@@ -46,3 +46,13 @@ namespaces = false
 
 [tool.setuptools.dynamic]
 version = {attr = "backend._version.PACKAGE_VERSION"}
+
+[tool.ruff]
+# Lint only: syntax that the oldest supported Python rejects, undefined names, unused code.
+# Formatting is not enforced. Run from the repository root: ruff check backend tools packaging
+target-version = "py310"
+line-length = 120
+extend-exclude = ["src/backend/tooling/pi/node_modules"]
+
+[tool.ruff.lint]
+select = ["E9", "F"]

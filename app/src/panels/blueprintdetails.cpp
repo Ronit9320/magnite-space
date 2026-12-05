@@ -5,6 +5,7 @@
 #include "widgets/blueprintstyle.h"
 #include "widgets/blueprintview.h"
 #include "widgets/button.h"
+#include "widgets/holdpaint.h"
 
 #include <QButtonGroup>
 #include <QFile>
@@ -17,8 +18,8 @@
 #include <QPainter>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QShortcut>
-#include <QStackedWidget>
 #include <QVBoxLayout>
 
 namespace {
@@ -33,15 +34,13 @@ QLabel *text(const QString &value, const char *style = "cardMeta") {
     return label;
 }
 
-void clear(QVBoxLayout *layout) {
+// Hidden as well as deleted later, so old contents are never painted under the new ones.
+void clear(QLayout *layout) {
     while (auto *item = layout->takeAt(0)) {
-        if (auto *widget = item->widget()) widget->deleteLater();
-        else if (auto *inner = item->layout()) {
-            while (auto *child = inner->takeAt(0)) {
-                if (auto *widget = child->widget()) widget->deleteLater();
-                delete child;
-            }
-        }
+        if (auto *widget = item->widget()) {
+            widget->hide();
+            widget->deleteLater();
+        } else if (auto *inner = item->layout()) clear(inner);
         delete item;
     }
 }
@@ -157,31 +156,38 @@ BlueprintDetails::BlueprintDetails(const BlueprintPreview &preview, QWidget *par
     }
     tabs->addStretch();
     body->addLayout(tabs);
-    m_pages = new QStackedWidget;
+    // Not a QStackedWidget: that is always as tall as its tallest page.
+    m_pages = new QWidget;
+    auto *pages = new QVBoxLayout(m_pages);
+    pages->setContentsMargins(0, 0, 0, 0);
+    pages->setSpacing(0);
     for (auto **layout : {&m_overview, &m_ports, &m_lastRun}) {
         auto *page = new QWidget;
         *layout = new QVBoxLayout(page);
         (*layout)->setContentsMargins(10, 4, 10, 8);
         (*layout)->setSpacing(6);
-        m_pages->addWidget(page);
+        pages->addWidget(page);
     }
     // Long explanations scroll inside the window instead of squeezing.
-    auto *scroll = new QScrollArea;
-    scroll->setObjectName("blueprintDetailsScroll");
-    scroll->setWidgetResizable(true);
-    scroll->setFrameShape(QFrame::NoFrame);
-    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    scroll->setWidget(m_pages);
-    body->addWidget(scroll, 1);
+    m_scroll = new QScrollArea;
+    m_scroll->setObjectName("blueprintDetailsScroll");
+    m_scroll->setWidgetResizable(true);
+    m_scroll->setMinimumHeight(1);  // shorter than Qt's default minimum, for one-line explanations
+    m_scroll->setFrameShape(QFrame::NoFrame);
+    m_scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_scroll->setWidget(m_pages);
+    body->addWidget(m_scroll, 1);
 
-    auto *foot = new QFrame;
-    foot->setObjectName("blueprintQuickAddFoot");
-    m_footer = new QHBoxLayout(foot);
+    m_foot = new QFrame;
+    m_foot->setObjectName("blueprintQuickAddFoot");
+    m_footer = new QHBoxLayout(m_foot);
     m_footer->setContentsMargins(8, 8, 8, 8);
     m_footer->setSpacing(8);
-    body->addWidget(foot);
+    body->addWidget(m_foot);
 
-    connect(m_tabs, &QButtonGroup::idClicked, m_pages, &QStackedWidget::setCurrentIndex);
+    connect(m_tabs, &QButtonGroup::idClicked, this, &BlueprintDetails::showTab);
+    m_tabs->button(0)->setChecked(true);
+    showTab(0);
     auto *escape = new QShortcut(QKeySequence(Qt::Key_Escape), this, nullptr, nullptr, Qt::WidgetWithChildrenShortcut);
     connect(escape, &QShortcut::activated, this, &QWidget::hide);
     hide();
@@ -189,6 +195,32 @@ BlueprintDetails::BlueprintDetails(const BlueprintPreview &preview, QWidget *par
 
 void BlueprintDetails::showFor(const QString &operation, const QJsonObject &node, const QJsonObject &graph,
                                const QJsonObject &lastStep, const QRect &anchor) {
+    fill(operation, node, graph, lastStep);
+    m_tabs->button(0)->setChecked(true);
+    showTab(0);
+    show();  // before sizing: widgets only report their real sizes once shown
+    place(anchor);
+    raise();
+}
+
+void BlueprintDetails::refresh(const QJsonObject &node, const QJsonObject &graph, const QJsonObject &lastStep) {
+    if (node.isEmpty()) {  // deleted while the window was open
+        hide();
+        return;
+    }
+    if (graph["nodes"] == m_graph["nodes"] && graph["edges"] == m_graph["edges"] && lastStep == m_lastStep) return;
+    fill(BlueprintPreview::operationId(node), node, graph, lastStep);
+    fit();
+}
+
+void BlueprintDetails::fill(const QString &operation, const QJsonObject &node, const QJsonObject &graph,
+                            const QJsonObject &lastStep) {
+    m_graph = graph;
+    m_lastStep = lastStep;
+    // Widgets added to a visible page appear only on the next event loop turn; showing the page again at the end
+    // shows them at once, so fit() can measure them.
+    m_pages->hide();
+    m_foot->hide();
     const auto spec = m_preview.operation(operation);
     const auto doc = docs().value(operation).toObject();
     const auto kind = spec["kind"].toString(node["kind"].toString());
@@ -316,10 +348,7 @@ void BlueprintDetails::showFor(const QString &operation, const QJsonObject &node
     m_lastRun->addStretch();
     m_lastRunTab->setVisible(!node.isEmpty());
 
-    while (auto *item = m_footer->takeAt(0)) {
-        if (auto *widget = item->widget()) widget->deleteLater();
-        delete item;
-    }
+    clear(m_footer);
     if (node.isEmpty()) {
         auto *add = new Button("Add to canvas");
         add->setObjectName("primaryBtn");
@@ -335,25 +364,52 @@ void BlueprintDetails::showFor(const QString &operation, const QJsonObject &node
         connect(test, &Button::clicked, this, [this, id] { emit testRequested(id); });
     }
     m_footer->addStretch();
+    m_pages->show();
+    m_foot->show();
+}
 
-    m_tabs->button(0)->click();
-    place(anchor);
-    show();
-    raise();
+void BlueprintDetails::showTab(int tab) {
+    auto *pages = m_pages->layout();
+    for (int i = 0; i < pages->count(); ++i) pages->itemAt(i)->widget()->setVisible(i == tab);
+    m_scroll->verticalScrollBar()->setValue(0);
+    if (isVisible()) fit();
+}
+
+QRect BlueprintDetails::area() const {
+    auto *host = parentWidget();
+    if (!host) return {};
+    if (auto *view = qobject_cast<BlueprintView *>(host->parentWidget())) {
+        // Between the side panels, the top bar and the bottom dock; the window's shadow may reach under them.
+        const QRect free = view->freeArea();
+        const QRect open = free.intersected(view->openArea().adjusted(0, -shadowMargin(), 0, shadowMargin()));
+        return open.height() < 240 ? free : open;
+    }
+    return host->rect();
+}
+
+void BlueprintDetails::fit() {
+    const auto free = area();
+    if (free.isEmpty()) return;
+    Ui::holdPaint(this);
+    const int before = height();
+    // Laid out at full height first, so the header, tabs and footer have their natural sizes.
+    resize(kWidth + 2 * shadowMargin(), free.height());
+    layout()->activate();
+    const auto *pages = m_pages->layout();
+    const int content = pages->hasHeightForWidth() ? pages->totalHeightForWidth(m_scroll->width()) : pages->totalSizeHint().height();
+    resize(width(), qMin(height() - m_scroll->height() + content, free.height()));
+    if (height() > before && geometry().bottom() > free.bottom()) move(x(), qMax(free.top(), free.bottom() + 1 - height()));
 }
 
 void BlueprintDetails::place(const QRect &anchor) {
     auto *host = parentWidget();
     if (!host) return;
-    QRect area = host->rect();
-    if (auto *view = qobject_cast<BlueprintView *>(host->parentWidget())) area = view->freeArea();
-    const int width = kWidth + 2 * shadowMargin();
-    const int height = qMin(qMax(sizeHint().height(), 520), area.height());
-    resize(width, height);
+    const QRect free = area();
+    fit();
     int x = anchor.right() + 12;
-    if (x + width > area.right()) x = anchor.left() - 12 - width;
-    x = qBound(area.left(), x, qMax(area.left(), area.right() + 1 - width));
-    const int y = qBound(area.top(), anchor.top(), qMax(area.top(), area.bottom() + 1 - height));
+    if (x + width() > free.right()) x = anchor.left() - 12 - width();
+    x = qBound(free.left(), x, qMax(free.left(), free.right() + 1 - width()));
+    const int y = qBound(free.top(), anchor.top(), qMax(free.top(), free.bottom() + 1 - height()));
     move(x, y);
 }
 

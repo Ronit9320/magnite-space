@@ -52,8 +52,8 @@ QPushButton#primaryBtn:pressed { background: @accentActive; }
 QPushButton#cardPrimary:pressed { background: @accentActive; }
 QPushButton#primaryBtn:disabled { background: @insetBackground; color: @textMuted; border-color: transparent; }
 QPushButton#cardPrimary:disabled { background: @insetBackground; color: @textMuted; border-color: transparent; }
-QPushButton#destructiveBtn, QPushButton#cancelDownload { color: @statusError; }
-QPushButton#cardDanger { color: @statusError; }
+QPushButton#destructiveBtn, QPushButton#cancelDownload { color: @dangerText; background: @dangerFill; }
+QPushButton#cardDanger { color: @dangerText; background: @dangerFill; }
 QPushButton#destructiveBtn:hover, QPushButton#cancelDownload:hover { background: @dangerHover; }
 QPushButton#cardDanger:hover { background: @dangerHover; }
 QPushButton#libraryRowDelete { padding: 0; min-height: 0; background: transparent; border-color: transparent; }
@@ -205,6 +205,12 @@ QPushButton[conversationIcon="true"]:hover, QPushButton[conversationIcon="true"]
     background: @surfaceFillHover;
 }
 QPushButton[conversationIcon="true"]:checked { background: @surfaceFillActive; }
+/* Files attached in a composer (removable) and on a sent message (read-only). */
+QFrame#attachmentChip { background: @insetBackground; border: 1px solid @divider; border-radius: 8px; }
+QLabel#attachmentChipName { color: @textPrimary; font-size: 12px; font-weight: 500; background: transparent; }
+QLabel#attachmentChipMeta { color: @textMuted; font-size: 11px; background: transparent; }
+QLabel#attachmentChipIcon { background: transparent; }
+QPushButton#attachmentChipRemove { border-radius: 6px; }
 QPushButton#conversationModelAction { border: none; background: @surfaceFill; }
 QPushButton#conversationModelAction:hover, QPushButton#conversationModelAction:focus { background: @surfaceFillHover; }
 QPushButton#conversationModelAction:pressed { background: @surfaceFillActive; }
@@ -299,7 +305,7 @@ QLabel#signalSecondaryReading { color: @textPrimary; font-family: @headingFont; 
 /* Approved web preview: training workspace hierarchy and density. */
 QWidget#trainingPage QLabel { font-size: 11px; }
 QWidget#trainingPage QLabel#trainingPageTitle { font-family: @headingFont; font-weight: 600; font-size: 32px; }
-QWidget#trainingPage QLabel#trainingTitleMarker { font-family: @monoFont; font-size: 11px; color: @textMuted; padding-left: 17px; border-left: 1px solid @divider; }
+QWidget#trainingPage QLabel#trainingTitleMarker { font-size: 11px; color: @textMuted; padding-left: 17px; border-left: 1px solid @divider; }
 QWidget#trainingPage QLabel#trainingBreadcrumb { font-size: 11px; color: @textMuted; }
 QWidget#trainingPage QLabel#trainingSubtitle { font-size: 12px; color: @textSecondary; }
 QWidget#trainingPage QLabel#trainingCardHeading, QWidget#trainingPage QLabel#trainingRecipeTitle { font-family: @headingFont; font-size: 13px; font-weight: 500; }
@@ -307,9 +313,9 @@ QWidget#trainingPage QLabel#trainingSectionTitle { font-family: @headingFont; fo
 QWidget#trainingPage QLabel#trainingEyebrow { font-size: 11px; color: @textMuted; letter-spacing: 2px; }
 QWidget#trainingPage QLabel#trainingRunTitle { font-family: @headingFont; font-size: 20px; }
 QWidget#trainingPage QLabel#trainingMicro { font-size: 11px; color: @textMuted; }
-QWidget#trainingPage QLabel#trainingTiny { font-size: 11px; color: @textMuted; font-family: @monoFont; }
-QWidget#trainingPage QLabel#trainingMono { font-size: 11px; font-family: @monoFont; }
-QWidget#trainingPage QLabel#trainingAccentMicro { font-size: 11px; font-family: @monoFont; color: @accentLabel; }
+QWidget#trainingPage QLabel#trainingTiny { font-size: 11px; color: @textMuted; }
+QWidget#trainingPage QLabel#trainingMono { font-size: 11px; }
+QWidget#trainingPage QLabel#trainingAccentMicro { font-size: 11px; color: @accentLabel; }
 QWidget#trainingPage QLabel#trainingBadge { background: @insetBackground; border: 1px solid transparent; border-radius: 10px; padding: 2px 8px; font-size: 11px; font-weight: 500; color: @textSecondary; }
 QWidget#trainingPage QLabel#trainingBadge[state="ok"] { color: @statusSuccess; }
 QWidget#trainingPage QLabel#trainingBadge[state="error"] { color: @statusError; }
@@ -319,6 +325,10 @@ QWidget#trainingPage QLabel#trainingStatLabel { font-size: 11px; color: @textMut
 QWidget#trainingPage QLabel#trainingStatAccent { font-family: @headingFont; font-size: 28px; color: @accentLabel; }
 QWidget#trainingPage QLabel#trainingStatValue { font-family: @headingFont; font-size: 28px; }
 QWidget#trainingPage QLabel#trainingStatNote { font-size: 11px; color: @textMuted; }
+QWidget#trainingPage QLabel#trainingStatNote[trend="good"] { color: @statusSuccess; }
+QWidget#trainingPage QLabel#trainingStatNote[trend="bad"] { color: @statusWarning; }
+/* No measurement yet: the placeholder dash stays quiet instead of a large accent mark. */
+QWidget#trainingPage QLabel#trainingStatValue[empty="true"], QWidget#trainingPage QLabel#trainingStatAccent[empty="true"] { color: @textMuted; }
 QWidget#trainingPage QLabel#trainingLegend { font-size: 11px; color: @textMuted; }
 QWidget#trainingPage QLabel#trainingAxis { font-family: @monoFont; font-size: 11px; color: @textMuted; letter-spacing: 1px; qproperty-alignment: AlignCenter; }
 QWidget#trainingPage QTabBar#trainingMetricTabs { font-size: 11px; }
@@ -337,7 +347,7 @@ QWidget#trainingPage QListWidget#trainingRuns::item { border: 1px solid transpar
 QWidget#trainingPage QListWidget#trainingRuns::item:selected { background: @surfaceFill; border: 1px solid transparent; }
 QWidget#trainingPage QWidget#trainingIndexItem { border: none; background: transparent; }
 QWidget#trainingPage QLabel#trainingIndexName { font-size: 13px; font-weight: 500; }
-QWidget#trainingPage QLabel#trainingIndexState { font-size: 11px; color: @textMuted; font-family: @monoFont; }
+QWidget#trainingPage QLabel#trainingIndexState { font-size: 11px; color: @textMuted; }
 QWidget#trainingPage QLabel#trainingTableName { font-size: 14px; font-weight: 500; color: @textPrimary; }
 QWidget#trainingPage QLabel#trainingTableMeta { font-size: 11px; color: @textMuted; }
 QWidget#trainingPage QLabel#trainingIndexLoss { font-family: @headingFont; font-size: 16px; }
@@ -348,7 +358,9 @@ QWidget#trainingPage QTableWidget#trainingExperimentTable QHeaderView::section {
 QWidget#trainingPage QLabel#trainingRecipeSummary { font-size: 12px; padding: 8px 0; }
 QWidget#trainingPage QPushButton { font-size: 11px; }
 QWidget#trainingPage QPushButton#trainingReuseRun { background: @insetBackground; font-size: 11px; }
-QWidget#trainingPage QPushButton#trainingStopRun, QWidget#trainingPage QPushButton#trainingConfigureRun { font-size: 11px; padding: 3px 0; min-height: 18px; }
+QWidget#trainingPage QPushButton#trainingStopRun { font-size: 11px; padding: 3px 0; min-height: 18px; }
+/* A fixed value in a Training form keeps its field box, so the grid of fields stays even (muted text, no chevron). */
+QWidget#trainingPage QComboBox:disabled, QDialog#trainingRunDialog QComboBox:disabled { background: @insetBackground; }
 QWidget#trainingPage QPushButton#trainingLogToggle { padding: 10px 14px; font-size: 11px; text-align: left; }
 QWidget#trainingPage QLineEdit#trainingRunSearch { font-size: 11px; padding: 8px 10px; }
 QWidget#trainingPage QFrame#recipeNode { border: none; }
@@ -389,9 +401,11 @@ QDialog#trainingRunDialog QComboBox[invalid="true"], QDialog#trainingRunDialog Q
 QDialog#trainingRunDialog QLabel#trainingDialogStatus { font-size: 11px; color: @textSecondary; }
 QDialog#trainingRunDialog QLabel#trainingDialogStatus[state="error"] { color: @statusError; }
 QDialog#trainingRunDialog QLabel#trainingDialogStatus[state="warn"] { color: @statusWarning; }
+QDialog#trainingRunDialog QLabel#trainingDraftNameNote { color: @statusWarning; font-size: 11px; }
+QDialog#trainingRunDialog QLabel#trainingDatasetPreview { color: @textSecondary; font-size: 11px; }
 QWidget#trainingPage QFrame#trainingFeedback { background: @insetBackground; border: 1px solid transparent; border-radius: 6px; }
 QWidget#trainingPage QFrame#trainingFeedback QLabel#statusLabel { background: transparent; border: none; padding: 0; }
-QWidget#trainingPage QPushButton#trainingDismissStatus { padding: 3px; min-height: 22px; }
+QWidget#trainingPage QPushButton#trainingDismissStatus { padding: 0; border: none; min-width: 30px; max-width: 30px; min-height: 30px; max-height: 30px; }   /* the 30 px target of dialog close buttons */
 
 /* Instant chart readouts are local overlays, not delayed platform tooltips. */
 QLabel#trainingChartHover, QWidget#trainingPage QLabel#trainingChartHover {
@@ -420,14 +434,16 @@ QScrollBar[innerScroll="true"]:vertical { width: 12px; margin: 0; }
 QScrollBar[innerScroll="true"]:horizontal { height: 12px; margin: 0; }
 QScrollBar[innerScroll="true"][scrollActive="false"]::handle:vertical,
 QScrollBar[innerScroll="true"][scrollActive="false"]::handle:horizontal { background: transparent; }
+/* An inner area with content below the fold (the new-run dialog) keeps a quiet handle while idle. */
+QScrollBar[innerScroll="true"][scrollActive="false"][scrollHint="true"]::handle:vertical { background: @controlBorder; }
 QScrollBar[innerScroll="true"][scrollActive="true"]::handle:vertical,
 QScrollBar[innerScroll="true"][scrollActive="true"]::handle:horizontal { background: @accentPrimary; }
 
 QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus,
 QTextEdit:focus, QPlainTextEdit:focus { background: @insetBackground; }
 QWidget:focus { outline: 0; }
-QPushButton#themeToggle:focus, QPushButton#navBtn:focus, QPushButton#navBtn:checked:focus,
-QPushButton#sidebarToggle:focus, QPushButton#historyNew:focus { border-color: @accentLabel; }
+/* No accent outline when a sidebar control takes focus: a click leaves no orange ring.
+   Keyboard focus is drawn by KeyboardFocusRing (neutral on icon-only buttons). */
 
 /* Settings utility window; the workspace remains underneath. */
 QDialog#settingsWindow { background: @surfaceFill; border: 1px solid transparent; border-radius: 14px; }
@@ -445,7 +461,7 @@ QFrame#settingsRule { background: @divider; border: none; }
 QFrame#settingsNote { background: @canvasBackground; border: 1px solid transparent; border-radius: 8px; }
 QPushButton#settingsClose { padding: 0; min-height: 0; font-size: 20px; }
 QScrollArea#settingsScroll, QScrollArea#settingsScroll > QWidget, QScrollArea#settingsScroll > QWidget > QWidget { background: transparent; border: none; }
-QPushButton#deleteAllChats { color: @statusError; }
+QPushButton#deleteAllChats { color: @dangerText; background: @dangerFill; }
 
 QPushButton[themeChoice="true"] { min-height: 143px; max-height: 143px; min-width: 110px; padding: 0; }
 
@@ -480,13 +496,14 @@ QPushButton#windowClose, QPushButton#windowMinimize, QPushButton#windowMaximize 
 
 /* Offline Docs reference workspace. */
 QWidget#docsPanel, QWidget#docsPage, QScrollArea#docsScroll, QTextBrowser#docsRichText { background: transparent; border: none; }
+/* Article text lines up with its headings and stays plain when clicked to select. */
+QTextBrowser#docsRichText, QTextBrowser#docsRichText:focus { background: transparent; border: none; padding: 0; }
 QFrame#docsToolbar, QFrame#docsReaderTools { background: @surfaceFill; border: none; border-bottom: 1px solid @divider; }
 QWidget#docsNavigation { background: @surfaceFill; border-right: 1px solid @divider; }
 QWidget#docsContents { border-left: 1px solid @divider; }
 QLabel#docsToolbarTitle { font-family: @headingFont; font-weight: 600; font-size: 16px; }
 QLineEdit#docsSearch { background: @canvasBackground; border: 1px solid transparent; border-radius: 8px; padding: 9px 12px; font-size: 12px; }
 QLineEdit#docsSearch:focus { border-color: @accentLabel; }
-QLabel#docsHero { font-family: @headingFont; font-size: 36px; font-weight: 500; color: @textPrimary; }
 QLabel#docsHeading { font-family: @headingFont; font-size: 36px; font-weight: 500; color: @textPrimary; }
 QLabel#docsIntro { font-size: 14px; color: @textSecondary; line-height: 160%; }
 QLabel#docsSectionTitle { font-family: @headingFont; font-size: 20px; font-weight: 500; color: @textPrimary; }
@@ -498,28 +515,45 @@ QLabel#docsHint { font-size: 11px; color: @textMuted; }
 QLabel#docsEyebrow { font-size: 11px; font-weight: 500; color: @textMuted; letter-spacing: 1px; }
 QLabel#docsOffline { font-size: 11px; color: @accentLabel; }
 QLabel#docsQuestion { font-size: 13px; color: @textPrimary; }
-QLabel#docsPathNumber { font-family: @headingFont; font-size: 16px; font-weight: 500; color: @accentLabel; }
-QFrame#docsFeature, QFrame#docsInlineContents, QFrame#docsExample { background: @surfaceFill; border: 1px solid transparent; border-radius: 10px; }
-QFrame#docsCallout { background: @surfaceFill; border: none; border-left: 3px solid transparent; border-radius: 6px; }
+QFrame#docsInlineContents, QFrame#docsExample { background: @surfaceFill; border: 1px solid transparent; border-radius: 10px; }
+QFrame#docsCallout { background: @accentSurface; border: none; border-left: 3px solid @accentPrimary; border-radius: 6px; }
+QLabel#docsFigureCaption { font-size: 12px; color: @textMuted; }
+QWidget#docsColumn, QWidget#docsFigureHost { background: transparent; }
+QPushButton#docsOpenWorkspace { padding: 6px 12px; }
+QPushButton#docsRecent { padding: 6px 10px; font-size: 12px; }
 QFrame#docsRule { background: @divider; border: none; }
 QLabel#docsStatus { background: @surfaceFill; padding: 10px 22px; border-top: 1px solid @divider; color: @textSecondary; font-size: 12px; }
 QPushButton#docsNav, QPushButton#docsArticleNav, QPushButton#docsSubject, QPushButton#docsSectionLink { padding: 7px 10px; min-height: 16px; font-size: 12px; }
-QPushButton#docsArticleNav { padding-left: 20px; font-size: 11px; }
-QPushButton#docsSubject { font-weight: 500; font-size: 11px; }
+QPushButton#docsArticleNav { padding: 6px 10px; font-size: 11px; }
+QPushButton#docsSubject { font-weight: 500; font-size: 12px; padding-left: 6px; }
+QWidget#docsTopicBranch { background: transparent; }
+QFrame#docsTreeGuide { background: @divider; border: none; }
 QPushButton#docsNav:checked, QPushButton#docsArticleNav:checked, QPushButton#docsSectionLink:checked { color: @accentLabel; }
 QPushButton#docsSources { padding: 8px 0; font-size: 11px; }
-QPushButton#docsTextButton, QPushButton#docsRecent { padding: 5px 10px; min-height: 18px; font-size: 12px; }
+QPushButton#docsTextButton { padding: 5px 10px; min-height: 18px; font-size: 12px; }
 QPushButton#docsSectionLink { padding: 8px 6px; font-size: 11px; }
 QPushButton#docsPermalink { min-width: 16px; padding: 4px 6px; color: @textMuted; }
-QPushButton#docsBookmark { padding: 5px 10px; font-size: 11px; }
+QPushButton#docsBookmark { padding: 0; min-height: 0; min-width: 0; }
+QPushButton#docsBackToTop { padding: 0; min-height: 0; min-width: 0; }
+QLabel#docsPageTitle { font-family: @headingFont; font-size: 24px; font-weight: 600; color: @textPrimary; }
+QLabel#docsPageSubtitle { font-size: 12px; color: @textSecondary; }
+QFrame#docsFacts { background: @surfaceFill; border: none; border-radius: 10px; }
+QLabel#docsListHeading { font-family: @headingFont; font-size: 14px; font-weight: 600; color: @textPrimary; }
+QLabel#docsGroupTitle { font-family: @headingFont; font-size: 16px; font-weight: 600; color: @textPrimary; }
+QLabel#docsCountChip { background: @insetBackground; color: @textMuted; border-radius: 8px; padding: 1px 7px; font-size: 11px; }
+QFrame#docsListSurface, QFrame#docsEmpty { background: @surfaceFill; border: 1px solid transparent; border-radius: 10px; }
+QFrame#docsListRow { background: transparent; border: none; }
+QFrame#docsListDivider { background: @divider; border: none; margin: 0 12px; }
+QFrame#docsRowIcon { background: @accentSurface; border: none; border-radius: 8px; }
+QLabel#docsRowTitle { font-size: 13px; font-weight: 500; color: @textPrimary; }
+QLabel#docsRowMeta { font-size: 12px; color: @textSecondary; }
+QLabel#docsTypeChip { background: @insetBackground; color: @textSecondary; border-radius: 6px; padding: 3px 8px; font-size: 11px; }
 QPushButton#docsExampleTab { padding: 6px 9px; font-size: 11px; }
 QPushButton#docsCopyExample, QPushButton#docsWrapExample, QPushButton#docsDownloadExample { padding: 6px 9px; font-size: 11px; }
 QPlainTextEdit#docsExampleCode { background: @canvasBackground; color: @textPrimary; border: none; border-radius: 6px; padding: 12px; font-family: @monoFont; font-size: 12px; }
 
 QWidget#docsPanel { background: @canvasBackground; }
-QLabel#docsFeatureTitle { font-family: @headingFont; font-size: 28px; font-weight: 500; color: @textPrimary; }
 QPushButton#docsHistoryBack, QPushButton#docsHistoryForward, QPushButton#docsMenu { padding: 0; min-width: 0; min-height: 28px; }
-QFrame#docsQuestions { border: none; border-left: 1px solid @divider; }
 
 
 /* Native desktop model discovery. */
@@ -534,13 +568,13 @@ QLabel#hubLocalState { font-size: 11px; color: @statusSuccess; }
 QLabel#hubTag { background: @insetBackground; color: @textSecondary; padding: 3px 8px; border-radius: 6px; font-size: 11px; }
 QLabel#hubCallout { background: @insetBackground; border-left: 2px solid transparent; padding: 12px; color: @textSecondary; }
 QFrame#hubModelCard, QFrame#hubFilters, QFrame#hubDownloadStrip, QFrame#hubCompareTray { background: @surfaceFill; border: 1px solid transparent; border-radius: 10px; }
-QPushButton#hubFiltersToggle:checked { background: @surfaceFillActive; color: @accentLabel; }
+QPushButton#hubFiltersToggle:checked { background: @accentSelectedFill; color: @accentLabel; border: 1px solid @accentLabel; }
 QPushButton#hubViewDetails { background: transparent; border: none; color: @textPrimary; padding: 6px 8px; }
 QPushButton#hubViewDetails:hover { background: @surfaceFillHover; }
 
 QWidget#modelHubPanel QCheckBox::indicator {
     width: 13px; height: 13px;
-    border: 1px solid transparent;
+    border: 1px solid @controlBorder;
     border-radius: 3px;
     background: @canvasBackground;
 }
@@ -580,7 +614,10 @@ QPushButton#downloadIndicator:hover { background: @surfaceFillHover; }
 QWidget#downloadsPanel QFrame#hubSurface { background: @canvasBackground; }
 QFrame#downloadRow { background: transparent; border: none; border-top: 1px solid @divider; border-radius: 0; }
 QFrame#downloadRow[first="true"] { border-top: none; }
-QFrame#hubDetailDownload { background: @insetBackground; border: 1px solid transparent; border-radius: 8px; }
+/* Surface fill (not inset) so the inset progress track stays visible at 0%. */
+QFrame#hubDetailDownload { background: @surfaceFill; border: 1px solid transparent; border-radius: 8px; }
+/* The Hub status line sits under the scrolling cards; a divider keeps the last row from running into it. */
+QWidget#modelHubPanel QLabel#statusLabel[hubFooter="true"] { border-top: 1px solid @divider; padding-top: 8px; }
 QLabel#appToastText { font-size: 13px; color: @textPrimary; }
 QLabel#appToastText[tone="error"] { color: @statusError; }
 QLabel#appToastText[tone="ok"] { color: @statusSuccess; }
@@ -599,6 +636,7 @@ QLabel#hubMemoryEstimate { font-family: @headingFont; font-size: 24px; color: @t
 QLabel#hubEstimateStatus { font-size: 11px; font-weight: 500; color: @textMuted; }
 QLabel#hubEstimateStatus[state="ok"] { color: @statusSuccess; }
 QLabel#hubEstimateStatus[warning="true"] { color: @statusWarning; }
+QLabel#hubEstimateStatus[state="error"] { color: @statusError; }
 QLabel#hubWeightKey { font-size: 11px; color: @accentLabel; }
 QLabel#hubCacheKey { font-size: 11px; color: @comparisonSeries; }
 QPushButton#hubDownloadModel { background: @accentPrimary; color: @accentText; border-color: @accentPrimary; padding: 9px 10px; }
@@ -710,11 +748,6 @@ QPushButton#blueprintPortContract {
 QPushButton#blueprintPortContract:hover { background: @fieldFillHover; }
 QPushButton#blueprintPortContract:focus { border: 1px solid @accentLabel; }
 QPushButton#blueprintPortContract:disabled { background: transparent; }
-QPushButton#blueprintStartCard {
-    background: @surfaceFill; border: 1px solid transparent; border-radius: 10px; text-align: left; padding: 0;
-}
-QPushButton#blueprintStartCard:hover { background: @surfaceFillHover; }
-QPushButton#blueprintStartCard:focus { border: 1px solid @accentLabel; }
 QLabel#blueprintToastText { font-size: 13px; color: @textPrimary; }
 /* Node library dock: family chips, grouped rows, and the In this workflow list. */
 QPushButton#blueprintLibraryChip { font-size: 11px; padding: 2px 4px; min-height: 16px; min-width: 0; border-radius: 9px; }

@@ -41,8 +41,23 @@ public:
 }  // namespace
 
 int main(int argc, char *argv[]) {
-    QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
+#ifdef Q_OS_WIN
+    // Qt's DirectWrite engine drops full GDI-Classic grid-fitting for ClearType
+    // "natural" hinting whenever the display scale is fractional (the common
+    // 125%/150% laptop settings), which leaves colour fringes and uneven stems
+    // on small UI text. The FreeType engine gives even grayscale antialiasing
+    // at the same layout size. Keep DirectWrite at 100% and integer scales,
+    // where its hinting is sharper; an explicit QT_QPA_PLATFORM still wins.
+    if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")) {
+        QSettings metrics(QStringLiteral("HKEY_CURRENT_USER\\Control Panel\\Desktop\\WindowMetrics"),
+                          QSettings::NativeFormat);
+        const int appliedDpi = metrics.value(QStringLiteral("AppliedDPI"), 96).toInt();
+        if (appliedDpi % 96 != 0)
+            qputenv("QT_QPA_PLATFORM", "windows:fontengine=freetype");
+    }
+#endif
     QApplication app(argc, argv);
+    QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs, !WindowChrome::usesNativeFileDialogs(QGuiApplication::platformName()));
     // One widget style on every platform; the stylesheet and tokens sit on top of it.
     QApplication::setStyle(new AppStyle);
     WindowChrome::install(app);

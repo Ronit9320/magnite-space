@@ -1,5 +1,4 @@
 """Exercise real atomic replacement, lock contention, and startup rollback."""
-import os
 import fcntl
 from pathlib import Path
 import shutil

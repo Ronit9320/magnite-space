@@ -1,3 +1,4 @@
+#include "testing/dragevent.h"
 #include "testing/blueprint_editor_tests.h"
 
 #include "backend_client.h"
@@ -24,6 +25,7 @@
 #include <QListWidget>
 #include <QMimeData>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QShortcut>
 #include <QCursor>
 #include <QDir>
@@ -798,11 +800,14 @@ void checkOverlays(BlueprintPreview &preview) {
 
     // No border: the body's edge pixels are the panel fill, like the pixels just inside them.
     if (dock) {
+        // grab() is in device pixels, so sample at the scaled margin (QT_SCALE_FACTOR=2 doubles it).
         const QImage image = dock->grab().toImage();
-        const int m = FloatingPanel::shadowMargin();
+        const qreal ratio = image.devicePixelRatio();
+        const int m = qRound(FloatingPanel::shadowMargin() * ratio);
+        const int inside = qRound(3 * ratio);
         const QColor fill(Theme::blueprintPanelFill());
         const int cx = image.width() / 2, cy = image.height() / 2;
-        const QPoint topEdge(cx, m), topInside(cx, m + 3), leftEdge(m, cy), leftInside(m + 3, cy);
+        const QPoint topEdge(cx, m), topInside(cx, m + inside), leftEdge(m, cy), leftInside(m + inside, cy);
         const QPoint topOut(cx, m - 1), leftOut(m - 1, cy);
         const QColor border(Theme::surfaceBorder());
         check(image.pixelColor(topEdge) == fill && image.pixelColor(topInside) == fill
@@ -985,6 +990,242 @@ void checkShell(BlueprintPreview &preview, const QString &captures) {
     check(fullscreen && view->window() == &panel && view->isVisible() && bar && view->isAncestorOf(bar),
           "the view, its panels and the top bar move into fullscreen and back");
     preview.deleteBlueprint(example["id"].toString());
+}
+
+// The library page, recent runs, and editor behaviour people rely on while building a graph.
+void checkWorkspaceFixes(BlueprintPreview &preview, const QString &captures) {
+    Theme::setDark(true);
+    BlueprintPanel panel(&preview);
+    panel.resize(1120, 720);
+    panel.show();
+    const auto cnt = preview.makeNode("count", "cnt", 0, 0);
+    const auto out = preview.makeNode("output", "out", 320, 0);
+    preview.saveBlueprint(QJsonObject{{"id", "fix-check"}, {"name", "Fix check"}, {"revision", 1},
+                                      {"description", "Counts the items of a list."},
+                                      {"nodes", QJsonArray{cnt, out}}, {"edges", QJsonArray{}}});
+    preview.saveBlueprint(QJsonObject{{"id", "fix-other"}, {"name", "Second workflow"}, {"revision", 1},
+                                      {"nodes", QJsonArray{cnt}}, {"edges", QJsonArray{}}});
+    pump(50);
+    const auto save = [&](QWidget &widget, const char *name) {
+        if (captures.isEmpty()) return;
+        QDir().mkpath(captures);
+        widget.grab().save(QDir(captures).filePath(name));
+    };
+    for (const bool dark : {false, true}) {
+        Theme::setDark(dark);
+        pump(80);
+        save(panel, dark ? "blueprints-library-list-dark.png" : "blueprints-library-list-light.png");
+    }
+    check(!visibleText(panel, "triage") && !visibleButton(panel, "Request triage example"), "the library has no request triage example");
+    if (auto *search = visibleNamed<QLineEdit>(panel, "Search blueprints")) search->setText("second");
+    pump(50);
+    check(visibleText(panel, "Second workflow") && !visibleText(panel, "Fix check"), "searching the library narrows the list");
+    if (auto *search = visibleNamed<QLineEdit>(panel, "Search blueprints")) search->clear();
+    pump(50);
+    for (auto *button : panel.findChildren<QPushButton *>())
+        if (button->isVisible() && button->text() == "Open" && visibleText(*button->parentWidget(), "Fix check")) {
+            button->click();
+            break;
+        }
+    pump(100);
+    auto *view = panel.findChild<BlueprintView *>();
+    auto *details = panel.findChild<BlueprintDetails *>();
+    const bool opened = view && details && view->graphScene()->node("out");
+    check(opened, "the fix check graph opens");
+    if (!opened) return;
+
+    // An open details window follows wires made and removed after it opened.
+    click(view->viewport(), viewPoint(*view, view->graphScene()->node("out")->sceneBoundingRect().center()));
+    key(view->viewport(), Qt::Key_I, {}, "i");
+    pump(50);
+    if (auto *tab = visibleNamed<QPushButton>(*details, "Inputs & outputs")) tab->click();
+    pump();
+    const bool unwired = visibleText(*details, "Not connected yet");
+    const auto place = details->pos();
+    emit view->connectRequested(edge("cnt", "value", "out", "value"));
+    pump(50);
+    check(unwired && details->isVisible() && details->pos() == place && visibleText(*details, "Wired from")
+              && !visibleText(*details, "Not connected yet"),
+          "node details show a connection made while they are open, on the same tab and spot");
+    emit view->disconnectRequested(edge("cnt", "value", "out", "value"));
+    pump(50);
+    check(visibleText(*details, "Not connected yet"), "node details show a removed connection");
+    details->hide();
+
+    // Dropping a node near the right edge, where the inspector then opens, must not move the camera.
+    emit view->nodeSelected({});
+    pump(300);
+    const auto centre = view->centerInGraph();
+    const int zoom = view->zoomPercent();
+    QMimeData mime;
+    mime.setData(BlueprintStyle::entryMimeType, BlueprintLibraryDock::Entry{"parse-json", {}, {}, {}}.toJson());
+    const QPointF at(view->viewport()->width() - 120, view->viewport()->height() - 200);
+    const auto enter = dragEnterEvent(at, Qt::CopyAction, &mime);
+    QCoreApplication::sendEvent(view->viewport(), enter.get());
+    QDropEvent drop(at, Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(view->viewport(), &drop);
+    pump(300);
+    check(preview.blueprint("fix-check")["nodes"].toArray().size() == 3 && view->centerInGraph() == centre
+              && view->zoomPercent() == zoom,
+          "dropping a node from the library leaves the camera where it was");
+
+    auto *details2 = panel.findChild<BlueprintInspector *>();
+    bool hasOperationPicker = false;
+    if (details2)
+        for (auto *label : details2->findChildren<QLabel *>()) hasOperationPicker |= label->text() == "What it does";
+    check(details2 && !hasOperationPicker, "the inspector has no What it does field");
+
+    preview.deleteBlueprint("fix-check");
+    preview.deleteBlueprint("fix-other");
+
+    // Enter runs from the Run input; Shift+Enter is a new line.
+    auto example = preview.example();
+    example["id"] = "fix-run";
+    example["name"] = "Fix run";
+    preview.saveBlueprint(example);
+    if (auto *library = visibleNamed<QPushButton>(panel, "Back to library")) library->click();
+    pump(50);
+    for (auto *button : panel.findChildren<QPushButton *>())
+        if (button->isVisible() && button->text() == "Open" && visibleText(*button->parentWidget(), "Fix run")) {
+            button->click();
+            break;
+        }
+    pump(100);
+    if (auto *bar = panel.findChild<BlueprintTopBar *>())
+        if (auto *tests = visibleButton(*bar, "Test cases")) tests->click();
+    pump(50);
+    auto *input = visibleNamed<QPlainTextEdit>(panel, "Run input");
+    check(input, "Test cases shows the run input");
+    if (input) {
+        const auto before = input->toPlainText();
+        input->moveCursor(QTextCursor::End);
+        key(input, Qt::Key_Return, Qt::ShiftModifier, "\n");
+        const bool newline = input->toPlainText().size() == before.size() + 1 && preview.runs("fix-run").isEmpty();
+        input->setPlainText(before.isEmpty() ? QString("Order") : before);
+        key(input, Qt::Key_Return, {}, "\n");
+        pump(50);
+        check(newline && preview.runs("fix-run").size() == 1, "Enter in the run input starts the run and Shift+Enter adds a line");
+    }
+    if (auto *library = visibleNamed<QPushButton>(panel, "Back to library")) library->click();
+    pump(50);
+    bool listed = false, updated = false;
+    QTimer::singleShot(100, &panel, [&] {
+        auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        if (!dialog) return;
+        listed = visibleText(*dialog, "Fix run") && visibleText(*dialog, "Running");
+        const auto runs = preview.runs("fix-run");
+        if (!runs.isEmpty()) waitForState(preview, runs.first().toObject()["id"].toString(), "passed");
+        pump(50);
+        updated = visibleText(*dialog, "Completed") && !visibleText(*dialog, "Running");
+        save(*dialog, "blueprints-recent-runs-dark.png");
+        dialog->reject();
+    });
+    if (auto *recent = visibleButton(panel, "Recent runs")) recent->click();
+    check(listed && updated, "Recent runs updates while it is open");
+    pump(250);
+    check(visibleText(panel, "Last run completed"), "the library row shows the newest run result");
+
+    // Opening or closing a step of an inspected run never paints the steps at a size they do not keep.
+    for (auto *button : panel.findChildren<QPushButton *>())
+        if (button->isVisible() && button->text() == "Open" && visibleText(*button->parentWidget(), "Fix run")) {
+            button->click();
+            break;
+        }
+    pump(100);
+    if (auto *bar = panel.findChild<BlueprintTopBar *>())
+        if (auto *history = visibleButton(*bar, "Run history")) history->click();
+    pump(100);
+    if (auto *inspect = visibleButton(panel, "Inspect")) inspect->click();
+    pump(200);
+    QList<QPushButton *> steps;
+    for (auto *step : panel.findChildren<QPushButton *>("blueprintStep"))
+        if (step->isVisible()) steps << step;
+    struct Frames : QObject {
+        QHash<QObject *, QList<QRect>> cards;  // every geometry each card was painted with
+        bool headersMoved = false;
+        bool eventFilter(QObject *object, QEvent *event) override {
+            auto *card = qobject_cast<QWidget *>(object);
+            if (event->type() == QEvent::Paint && card && card->objectName() == "blueprintStepCard") {
+                cards[card] << card->geometry();
+                headersMoved |= card->findChild<QPushButton *>("blueprintStep")->y() != 0;
+            }
+            return false;
+        }
+    };
+    bool steady = steps.size() > 3;
+    const auto toggle = [&](QPushButton *step) {
+        QHash<QObject *, QRect> before;
+        for (auto *each : steps) before[each->parentWidget()] = each->parentWidget()->geometry();
+        Frames frames;
+        qApp->installEventFilter(&frames);
+        click(step, step->rect().center());
+        pump(50);
+        qApp->removeEventFilter(&frames);
+        steady &= !frames.headersMoved;
+        for (auto it = frames.cards.cbegin(); it != frames.cards.cend(); ++it)
+            for (const auto &painted : it.value())
+                steady &= painted == before[it.key()] || painted == qobject_cast<QWidget *>(it.key())->geometry();
+    };
+    for (auto *step : steps) toggle(step);
+    if (auto *trace = panel.findChild<QScrollArea *>("blueprintRunDetails")) {
+        steady &= trace->verticalScrollBar()->maximum() > 0;  // otherwise nothing could be squeezed
+        trace->verticalScrollBar()->setValue(trace->verticalScrollBar()->maximum() / 2);
+        pump(50);
+    }
+    save(panel, "blueprints-inspected-run-dark.png");
+    for (auto *step : steps) toggle(step);
+    check(steady, "opening and closing the steps of an inspected run paints no squeezed or shifted frame");
+    if (auto *library = visibleNamed<QPushButton>(panel, "Back to library")) library->click();
+    pump(50);
+    preview.deleteBlueprint("fix-run");
+
+    // The dashes of a running wire travel from the output to the input.
+    BlueprintView wires(preview);
+    wires.setGraph(QJsonObject{{"id", "dash"}, {"nodes", QJsonArray{cnt, out}},
+                               {"edges", QJsonArray{edge("cnt", "value", "out", "value")}}});
+    if (!wires.graphScene()->wires().isEmpty()) {
+        auto *wire = wires.graphScene()->wires().first();
+        wire->setActive(true);
+        const QRectF line = wire->path().boundingRect();
+        const int width = int(line.width()) - 20;
+        const auto shot = [&] {
+            QImage image(width, 1, QImage::Format_ARGB32_Premultiplied);
+            image.fill(Qt::black);
+            QPainter painter(&image);
+            painter.translate(-line.left() - 10, 0.5 - line.center().y());
+            wire->paint(&painter, nullptr, nullptr);
+            return image;
+        };
+        const auto a = shot();
+        pump(130);
+        const auto b = shot();
+        int best = 0;
+        qint64 least = -1;
+        for (int shift = -5; shift <= 5; ++shift) {
+            qint64 error = 0;
+            for (int x = 6; x < width - 6; ++x) error += qAbs(qGray(b.pixel(x, 0)) - qGray(a.pixel(x - shift, 0)));
+            if (least < 0 || error < least) { least = error; best = shift; }
+        }
+        check(best > 0, "the dashes of a running wire move from the output to the input");
+    }
+
+    // The system prompt follows the response format and keeps what the person wrote.
+    BackendClient offline;
+    BlueprintPreview live(offline, nullptr);
+    const auto node = live.makeNode("generate", "m", 0, 0);
+    BlueprintBindingFields fields(live, QJsonObject{{"nodes", QJsonArray{node}}}, node);
+    auto *response = fields.findChild<QComboBox *>();
+    for (auto *combo : fields.findChildren<QComboBox *>()) if (combo->accessibleName() == "Response format") response = combo;
+    QPlainTextEdit *prompt = fields.findChild<QPlainTextEdit *>();
+    const auto set = [&](const char *format) { response->setCurrentIndex(response->findData(format)); };
+    set("json");
+    prompt->setPlainText("You are terse. Return only the requested JSON value.");
+    set("text");
+    const auto asText = fields.node()["prompt"].toString();
+    set("json");
+    check(asText.startsWith("You are terse.") && asText.contains("plain text") && !asText.contains("Return only")
+              && fields.node()["prompt"] == "You are terse. Return only the requested JSON value.",
+          "changing the response format changes the system prompt's format instruction only");
 }
 }  // namespace
 
@@ -1252,9 +1493,8 @@ void checkLibrary(BlueprintPreview &preview) {
     // A free corner of the canvas, clear of the nodes already there.
     const QPointF at = QPointF(view->freeArea().topLeft()) + QPointF(24, 24);
     const auto target = view->mapToScene(at.toPoint());
-    // Qt 6.8 takes a QPoint here; newer Qt converts it to a QPointF.
-    QDragEnterEvent enter(at.toPoint(), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
-    QCoreApplication::sendEvent(view->viewport(), &enter);
+    const auto enter = dragEnterEvent(at, Qt::CopyAction, &mime);
+    QCoreApplication::sendEvent(view->viewport(), enter.get());
     QDropEvent drop(at, Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
     QCoreApplication::sendEvent(view->viewport(), &drop);
     pump(50);
@@ -1566,6 +1806,34 @@ void checkDetails(BlueprintPreview &preview) {
     select(first);
     key(view->viewport(), Qt::Key_I, {}, "i");
     pump(50);
+    // Every node and tab gets the height its own text needs, up to the free canvas.
+    {
+        QSet<int> heights;
+        bool fits = true;
+        auto *scroll = details->findChild<QScrollArea *>("blueprintDetailsScroll");
+        for (const auto &value : nodes) {
+            const auto id = value.toObject()["id"].toString();
+            details->hide();
+            select(id);
+            key(view->viewport(), Qt::Key_I, {}, "i");
+            pump(50);
+            for (const char *name : {"Inputs & outputs", "Last run", "Overview"}) {
+                tab(name);
+                heights.insert(details->height());
+                const auto *page = scroll->widget()->layout();
+                const auto open = view->openArea().adjusted(0, -FloatingPanel::shadowMargin(), 0, FloatingPanel::shadowMargin());
+                const bool full = details->height() == open.height();
+                fits &= (full || (scroll->verticalScrollBar()->maximum() == 0
+                                          && scroll->viewport()->height() == page->totalHeightForWidth(scroll->viewport()->width())))
+                    && open.top() <= details->y() && details->geometry().bottom() <= open.bottom();
+            }
+        }
+        check(fits && heights.size() > 4, "the details window is as tall as the open tab of its node needs");
+        details->hide();
+        select(first);
+        key(view->viewport(), Qt::Key_I, {}, "i");
+        pump(50);
+    }
     const auto about = docs[BlueprintPreview::operationId(nodes.at(0).toObject())].toObject()["about"].toString();
     check(details->isVisible() && !about.isEmpty() && visibleText(*details, about.left(30)),
           "i opens the details window for the selected node");
@@ -2200,6 +2468,7 @@ int runBlueprintEditorChecks(const QString &captures) {
     checkDetails(preview);
     checkPolish(preview, captures);
     checkReviewFixes(preview);
+    checkWorkspaceFixes(preview, captures);
     checkModelInspectorFit(preview, captures);
     Theme::setDark(original);
     fprintf(stderr, "[blueprint-editor] %s (%d failures)\n", g_failures ? "FAIL" : "PASS", g_failures);

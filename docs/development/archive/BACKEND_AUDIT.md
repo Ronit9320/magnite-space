@@ -1,6 +1,6 @@
 # Backend audit and verification — 2026-10-05
 
-> Historical 2026-10-05 audit snapshot. Later fixes, authentication and native-package verification supersede its then-current gaps. See [current architecture](architecture.md), [documentation review](DOCUMENTATION_REVIEW.md), and [native evidence](NATIVE_PACKAGES.md).
+> Historical 2026-10-05 audit snapshot. Later fixes, authentication and native-package verification supersede its then-current gaps. See [current architecture](../architecture.md), [documentation review](DOCUMENTATION_REVIEW.md), and [native evidence](../NATIVE_PACKAGES.md).
 
 Scope: all Python modules under `backend/src/backend`, the backend test runners,
 backend packaging/CI configuration, and the Qt startup/IPC callers. This is a
@@ -10,7 +10,7 @@ The working tree already contained desktop/design changes; this audit did not
 edit those changes or rebuild the desktop.
 
 The detailed startup, function calls, execution threads, storage paths, and
-shutdown flow are in [BACKEND_PROCESS.md](BACKEND_PROCESS.md).
+shutdown flow are in [BACKEND_PROCESS.md](../BACKEND_PROCESS.md).
 
 ## Findings fixed in this change
 

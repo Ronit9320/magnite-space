@@ -4,7 +4,6 @@ Break report 2026-11-20, F1 (idle timer fired inside one long embed call) and F2
 reindex swapped the single resident model back and forth).
 """
 import gc
-import os
 import shutil
 import tempfile
 import time
@@ -132,6 +131,9 @@ class PinnedModelTests(EmbedderTestCase):
 class ReindexPinsItsModel(EmbedderTestCase):
     def setUp(self):
         super().setUp()
+        available = patch.object(embeddings, "is_available", return_value=True)   # the fake encoder stands in
+        available.start()
+        self.addCleanup(available.stop)
         self.dir = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
         previous = get_rag_store()

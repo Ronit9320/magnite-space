@@ -1,6 +1,8 @@
 # Magnite extensive bug-testing report
 
-> Historical 2026-10-09 findings. BUG-001–013 were repaired; see the repair-verification section below. For current platform, API-security and packaging status, see [current limitations](docs/LIMITATIONS.md) and [native evidence](docs/development/NATIVE_PACKAGES.md).
+> Historical 2026-10-09 findings. BUG-001–013 were repaired; see the repair-verification section below. For current platform, API-security and packaging status, see [current limitations](../../LIMITATIONS.md) and [native evidence](../NATIVE_PACKAGES.md).
+
+> The `docs/testing/evidence/` logs linked below were kept locally and were never committed.
 
 Tested **2026-10-09**, source commit **6c20082f319569b3e9c5388d05d5388bd59fb799**.
 
@@ -36,10 +38,10 @@ Tested **2026-10-09**, source commit **6c20082f319569b3e9c5388d05d5388bd59fb799*
 Run the deterministic probes from the repository root:
 
 ```bash
-PYTHONPATH=backend/src .venv/bin/python docs/testing/extreme_bug_probe.py
+PYTHONPATH=backend/src .venv/bin/python docs/development/archive/extreme_bug_probe.py
 ```
 
-[Probe source](docs/testing/extreme_bug_probe.py) uses the actual API handlers and temporary SQLite/filesystem stores. It substitutes small engines/embeddings and controls worker timing where needed; each finding states this. The script prints observations, **not assertions that the buggy behavior should be preserved**. It needs the current backend environment; the PDF finding additionally requires pypdf. No model downloads are needed by the probe itself.
+[Probe source](extreme_bug_probe.py) uses the actual API handlers and temporary SQLite/filesystem stores. It substitutes small engines/embeddings and controls worker timing where needed; each finding states this. The script prints observations, **not assertions that the buggy behavior should be preserved**. It needs the current backend environment; the PDF finding additionally requires pypdf. No model downloads are needed by the probe itself.
 
 ## Findings
 

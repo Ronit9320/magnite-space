@@ -17,6 +17,19 @@
 #include <cmath>
 #include <limits>
 
+namespace {
+// The smallest round interval (1, 2, 2.5 or 5 times a power of ten) at least `raw` wide; 2.5 only where fractions are fine.
+double niceTick(double raw, bool allowQuarter) {
+    if (!(raw>0) || !std::isfinite(raw)) return 1;
+    const double magnitude=std::pow(10,std::floor(std::log10(raw)));
+    for (double factor : {1.0, 2.0, 2.5, 5.0, 10.0}) {
+        if (factor==2.5 && (!allowQuarter || magnitude<1e-12)) continue;
+        if (factor*magnitude>=raw*(1-1e-9)) return factor*magnitude;
+    }
+    return 10*magnitude;
+}
+}
+
 TrainingChart::TrainingChart(const QString &metric, QWidget *parent)
     : QWidget(parent), m_metric(metric), m_animation(new QVariantAnimation(this)) {
     m_animation->setDuration(550);
@@ -35,6 +48,7 @@ TrainingChart::TrainingChart(const QString &metric, QWidget *parent)
     m_expandButton->setFixedSize(72, 28);
     m_expandButton->setToolTip("Open this graph in a larger, resizable window");
     connect(m_expandButton, &QPushButton::clicked, this, &TrainingChart::expand);
+    m_expandButton->hide();   // shown once the chart has samples
     setMouseTracking(true);
     setMinimumHeight(150);
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
@@ -62,6 +76,8 @@ void TrainingChart::setHistory(const QJsonArray &history, int totalSteps) {
     m_reveal=1.0;
     if (!values.isEmpty() && isVisible() && !QSettings().value("appearance/studio3ReducedMotion",false).toBool())
         { m_reveal=0.0; m_animation->start(); }
+    // Nothing to enlarge until a sample arrives.
+    m_expandButton->setVisible(m_canExpand && !values.isEmpty());
     syncExpanded();
     updateHover(); update();
 }
@@ -119,7 +135,7 @@ void TrainingChart::expand() {
     layout->addLayout(heading);
     m_expandedDialog = dialog;
     m_expandedChart = new TrainingChart(m_metric, dialog);
-    m_expandedChart->m_expandButton->hide();
+    m_expandedChart->m_canExpand=false; m_expandedChart->m_expandButton->hide();
     layout->addWidget(m_expandedChart);
     auto *close = new Button("Close", dialog);
     layout->addWidget(close, 0, Qt::AlignRight);
@@ -186,13 +202,14 @@ void TrainingChart::paintEvent(QPaintEvent *) {
     const auto area = plotRect();
     const auto values = samples();
     QFont font(Theme::monoFont()); font.setPixelSize(11); p.setFont(font);
-    QColor grid(Theme::textMuted()); grid.setAlphaF(0.13); p.setPen(grid);
-    for (int i=0; i<5; ++i) {
-        const double y = area.top()+area.height()*i/4;
-        p.drawLine(QPointF(area.left(), y), QPointF(area.right(), y));
-    }
-    p.setPen(QColor(Theme::textMuted()));
+    QColor grid(Theme::textMuted()); grid.setAlphaF(0.13);
     if (values.isEmpty()) {
+        p.setPen(grid);
+        for (int i=0; i<5; ++i) {
+            const double y = area.top()+area.height()*i/4;
+            p.drawLine(QPointF(area.left(), y), QPointF(area.right(), y));
+        }
+        p.setPen(QColor(Theme::textMuted()));
         p.drawText(area, Qt::AlignCenter, "Waiting for measured samples");
         return;
     }
@@ -201,25 +218,31 @@ void TrainingChart::paintEvent(QPaintEvent *) {
     const double minStep = stepBounds.first, maxStep = stepBounds.second;
     const double stepSpan = maxStep - minStep;
     for (const auto &s : values) { low=qMin(low,s.value); high=qMax(high,s.value); }
+    // Value axis: round tick values from a round low end. Loss, rates and norms are never negative, so the axis starts at 0.
     const double padding = high == low ? qMax(std::abs(high)*0.1, 0.000001) : (high-low)*0.1;
-    low=qMin(0.0,low-padding); high+=padding;
-    if (high>0) {
-        const double unit=std::pow(10,std::floor(std::log10(high)))/2;
-        const double maxValue=high-padding;
-        high=std::ceil(maxValue/unit)*unit;
-        if (high<=low) high=low+padding;
-    }
+    const double valueTick = niceTick((high+padding-qMin(0.0,low-padding))/4, true);
+    low = low>=0 ? 0.0 : std::floor((low-padding)/valueTick)*valueTick;
+    high = std::ceil((high+padding*0.5)/valueTick-1e-9)*valueTick;   // headroom: a flat line never sits on the top rule
+    if (high<=low) high=low+valueTick;
     auto point = [&](const Sample &s) { return QPointF(area.left()+(s.step-minStep)/stepSpan*area.width(), area.bottom()-(s.value-low)/(high-low)*area.height()); };
-    for (int i=0; i<5; ++i) {
-        const double y = area.top()+area.height()*i/4;
-        const double value=high-(high-low)*i/4;
-        const bool scientific=value!=0 && (std::abs(value)<0.001 || std::abs(value)>=10000);
+    int decimals=0;
+    while (decimals<6 && std::abs(valueTick*std::pow(10,decimals)-std::round(valueTick*std::pow(10,decimals)))>1e-6) ++decimals;
+    const int ticks=qRound((high-low)/valueTick);
+    for (int i=0; i<=ticks; ++i) {
+        const double value=low+valueTick*i;
+        const double y = area.bottom()-area.height()*i/ticks;
+        p.setPen(grid); p.drawLine(QPointF(area.left(), y), QPointF(area.right(), y));
+        const bool scientific=std::abs(value)>1e-12 && (std::abs(value)<0.001 || std::abs(value)>=10000);
+        p.setPen(QColor(Theme::textMuted()));
         p.drawText(QRectF(0,y-9,area.left()-8,18), Qt::AlignRight|Qt::AlignVCenter,
-                   QString::number(value,scientific?'e':'f',scientific?1:1));
+                   std::abs(value)<1e-12 ? (valueTick<0.001 ? QStringLiteral("0") : QString::number(0.0,'f',decimals))
+                                         : QString::number(value,scientific?'e':'f',scientific?1:decimals));
     }
-    for (int i=0;i<7;++i) {
-        const double x=area.left()+area.width()*i/6;
-        p.drawText(QRectF(x-24,area.bottom()+7,48,18),Qt::AlignHCenter,QString::number(minStep+stepSpan*i/6,'f',0));
+    // Step axis: whole steps at a round interval, so every label is distinct and sits on its own step.
+    const double stepTick = niceTick(qMax(1.0, stepSpan/7), false);
+    for (double s=std::ceil(minStep/stepTick-1e-9)*stepTick; s<=maxStep+1e-9; s+=stepTick) {
+        const double x=area.left()+(s-minStep)/stepSpan*area.width();
+        p.drawText(QRectF(x-24,area.bottom()+7,48,18),Qt::AlignHCenter,QString::number(s,'f',0));
     }
     double latest=values.last().step;
     const double revealStart=qBound(minStep,m_fromStep,latest);

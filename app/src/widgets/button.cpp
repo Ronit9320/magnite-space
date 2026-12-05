@@ -69,6 +69,8 @@ void Button::changeEvent(QEvent *event) {
 QRect Button::labelRect() const {
     QStyleOptionButton option; initStyleOption(&option);
     const auto contents=style()->subElementRect(QStyle::SE_PushButtonContents,&option,this);
+    // A flush label (a model name set as a link) starts exactly at the button's left edge, in line with the text around it.
+    if (property("flushLabel").toBool()) return QRect(0,contents.top(),width(),contents.height()).intersected(rect().adjusted(0,2,0,-2));
     const int inset=isFlat() && text().isEmpty()?2:6;
     return contents.intersected(rect().adjusted(inset,2,-inset,-2));
 }
@@ -76,7 +78,7 @@ int Button::heightForWidth(int width) const {
     ensurePolished();   // labelRect() depends on the theme sheet, which a window receives when it is polished
     if (!text().contains('\n') && !property("wordWrap").toBool()) return sizeHint().height();
     const auto content=labelRect();
-    const int chrome=qMax(12,this->width()-content.width());
+    const int chrome=qMax(property("flushLabel").toBool()?0:12,this->width()-content.width());
     const int textWidth=qMax(1,width-chrome-(icon().isNull()?0:iconSize().width()+6));
     const int height=property("wordWrap").toBool() ? wrappedTextHeight(withoutMnemonics(text()), font(), textWidth+kWrapSlack) : fontMetrics().boundingRect(QRect(0,0,textWidth,16777215),Qt::TextWordWrap|Qt::TextWrapAnywhere|Qt::TextShowMnemonic,text()).height();
     return qMax(sizeHint().height(),height+qMax(8,this->height()-content.height()));
@@ -87,7 +89,7 @@ QSize Button::sizeHint() const {
     const int iconWidth=icon().isNull()?0:iconSize().width();
     const int gap=icon().isNull()?0:6;
     // What the style and the label inset leave around the content box.
-    const int chrome=qMax(12,width()-labelRect().width());
+    const int chrome=qMax(property("flushLabel").toBool()?0:12,width()-labelRect().width());
     const int needed=chrome+iconWidth+gap+fontMetrics().size(Qt::TextShowMnemonic,text()).width();
     return {qMax(base.width(),needed),base.height()};
 }
@@ -119,18 +121,22 @@ void Button::paintEvent(QPaintEvent *) {
     const bool danger=property("danger").toBool() || name=="destructiveBtn" || name=="cardDanger" || name=="cancelDownload" || name=="deleteAllChats";
     const bool ghost=isFlat() || name=="historyNew";
     const bool card = name == "docsCard" || name == "overviewTile" || name == "promptSuggestion";
-    QColor base(primary?Theme::accentPrimary():Theme::fieldFill());
+    QColor base(primary?Theme::accentPrimary():danger?Theme::dangerFill():Theme::fieldFill());
     QColor hover(primary?Theme::accentHover():danger?Theme::dangerHover():Theme::fieldFillHover());
     QColor border(Qt::transparent);  // no outline: the fill sets the button apart
-    QColor ink(primary?Theme::accentText():danger?Theme::statusError():Theme::textPrimary());
+    QColor ink(primary?Theme::accentText():danger?Theme::dangerText():Theme::textPrimary());
     if (ghost) { base.setAlpha(0); border.setAlpha(0); }
     QColor fill=mix(base,hover,m_hover->value());
     if (isDown()) fill=QColor(primary?Theme::accentActive():danger?Theme::dangerHover():Theme::surfaceFillActive());
     if (isCheckable() && isChecked()) { fill=QColor(primary?Theme::accentActive():Theme::surfaceFillActive()); }
+    // A selection toggle (Hub "Filters") that is on: accent tint, outline and text, so "on" is obvious at a glance.
+    const bool selection=isCheckable() && isChecked() && property("selectionToggle").toBool() && !primary;
+    if (selection) { fill=mix(QColor(Theme::accentSelectedFill()),hover,m_hover->value()*0.4); border=QColor(Theme::accentLabel()); ink=QColor(Theme::accentLabel()); }
     if (!isEnabled()) { fill=QColor(Theme::insetBackground()); ink=QColor(Theme::textMuted()); border=QColor(Qt::transparent); if (ghost) { fill.setAlpha(0); border.setAlpha(0); } }
     if (hasFocus() && isEnabled()) {
         if (!isDown() && !isChecked()) fill=hover;
-        if (m_keyboardFocus) border=QColor(primary?Theme::accentText():Theme::accentLabel());
+        // Icon-only buttons get the neutral keyboard ring from KeyboardFocusRing, never an accent outline.
+        if (m_keyboardFocus && !(text().isEmpty() && !icon().isNull())) border=QColor(primary?Theme::accentText():Theme::accentLabel());
     }
     const QRectF bounds=QRectF(rect()).adjusted(1,1,-1,-1);
     painter.setBrush(fill);

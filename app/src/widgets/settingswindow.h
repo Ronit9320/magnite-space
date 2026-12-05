@@ -11,9 +11,13 @@ class QPropertyAnimation;
 // A modal utility window keeps the workspace and its current selection underneath.
 // Paint the opaque surface explicitly: translucent native windows do not reliably
 // receive the default QDialog stylesheet background on every compositor.
+class QScrollArea;
 class SettingsDetailDialog : public QDialog {
   public:
     explicit SettingsDetailDialog(QWidget* parent = nullptr);
+    // Sizes the dialog to its content at this width: the scroll area shows everything when maxHeight allows,
+    // and scrolls only when it does not (no empty band at Default, no hidden rows at Large).
+    void fitToContent(QScrollArea* scroll, int width, int maxHeight);
 
   protected:
     void paintEvent(QPaintEvent* event) override;

@@ -10,7 +10,7 @@ from Settings → Updates. Source builds are described below.
 
 | Platform | Package | First launch |
 | --- | --- | --- |
-| Linux x86-64, glibc 2.35+ | `Magnite-v0.2-preview-linux-x86_64.AppImage` | `chmod +x` it, keep it in a folder you can write to, and run it. Without FUSE, run it with `--appimage-extract-and-run`. [Tester notes](../packaging/TESTING.md) |
+| Linux x86-64, glibc 2.35+ | `Magnite-v0.2-preview-linux-x86_64.AppImage` | `chmod +x` it, keep it in a folder you can write to, and run it. Without FUSE, run it with `--appimage-extract-and-run`. Tester notes (repository: `packaging/TESTING.md`) |
 | macOS 14+, Apple silicon | `Magnite-v0.2-preview-arm64.dmg` | Drag it to Applications, then approve it once. [First launch on macOS](MACOS_FIRST_LAUNCH.md) |
 | Windows 10 (1809+) / 11, x64 | `Magnite-v0.2-preview-windows-x86_64-setup.exe` | Per-user installer; approve it once. [First launch on Windows](WINDOWS_FIRST_LAUNCH.md) |
 
@@ -29,8 +29,8 @@ Apple GPU (Metal/MPS). Blueprints and Tool mode are not included in v0.2-preview
 
 A clean exported source tree and fresh base-only Python 3.12.12 venv passed the
 build, regressions, theme audit, and desktop selftest on the existing Arch Linux
-host. See [verification](release/VERIFICATION.md) and the
-[observed base package versions](release/base-environment.txt).
+host. See verification (repository: `docs/release/VERIFICATION.md`) and the
+observed base package versions (repository: `docs/release/base-environment.txt`).
 There is no universal minimum VRAM guarantee. CPU GGUF inference does not require
 training extras; quantized training is platform/hardware dependent.
 
@@ -67,13 +67,13 @@ Blueprints and Tool mode are switched off on release branches such as
 Tool mode in a source checkout needs Node 22.19 or later and
 `npm ci --ignore-scripts --prefix backend/src/backend/tooling/pi`; packages
 built with the features on include their own Node and Pi.
-[Blueprints and Tool mode](BLUEPRINTS.md)
+Blueprints and Tool mode
 
 Run from this layout: `<repo>/build/magnite-app` and `<repo>/.venv/bin/python`.
 The app looks for `backend/src` relative to the executable. On POSIX it prefers
 `.venv/bin/python`, with `python3` as fallback. Windows probes `.venv312` and
 `.venv` interpreters before the `python`/`py` launchers; see
-[Windows source builds](../BUILD_WINDOWS.md). An arbitrary copied executable is
+Windows source builds (repository: `BUILD_WINDOWS.md`). An arbitrary copied executable is
 not a complete installation.
 
 ## Engines and first downloads

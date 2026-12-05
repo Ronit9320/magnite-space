@@ -5,6 +5,8 @@
 #include <QHash>
 #include <QJsonObject>
 #include <QWidget>
+
+#include "attachments.h"
 #include "panels/blueprintlibrarydock.h"
 #include <optional>
 
@@ -16,6 +18,7 @@ class BlueprintQuickAdd;
 class FloatingPanel;
 class QTimer;
 class BlueprintPreview;
+class AttachmentTray;
 class Button;
 class ComboBox;
 class QDialog;
@@ -40,10 +43,12 @@ signals:
 
 protected:
     void changeEvent(QEvent *event) override;
+    void showEvent(QShowEvent *event) override;
     bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
     void showRecentRuns();
+    void setupLibrary(QVBoxLayout *page);
     void refreshLibrary();
     void openBlueprint(const QString &id);
     void showBlueprint(const QJsonObject &graph);
@@ -51,7 +56,6 @@ private:
     void setupCreatePage();
     void showCreatePage();
     void createBlueprint();
-    void createTriageExample();
     void editDetails();
     void deleteBlueprint(const QString &id);
     void duplicate(const QJsonObject &graph);
@@ -76,7 +80,8 @@ private:
                            const QString &fromNode, const QString &outPort);
     void configureNode(const QString &id);
     void saveNodeTemplate(const QString &id);
-    void addNode(const QJsonObject &node);
+    // reveal moves the camera to the node; a node dropped at a chosen spot stays where the person put it.
+    void addNode(const QJsonObject &node, bool reveal = true);
     void removeNode(const QString &id);
     void showNodeMenu(const QString &id, const QPoint &screenPosition, const QPointF &graphPosition);
     void renameNode(const QString &id);
@@ -102,6 +107,8 @@ private:
     void startRun();
     void runFromCanvas();
     void showNodeDetails(const QString &id);
+    QJsonObject lastStep(const QString &node) const;
+    void refreshDetails();
     void showEntryDetails(const BlueprintLibraryDock::Entry &entry, const QRect &anchor);
     void showCanvasRun(const QJsonObject &run);
     void showRunToast(const QJsonObject &run);
@@ -125,6 +132,12 @@ private:
 
     QStackedWidget *m_pages;
     QWidget *m_library;
+    QWidget *m_libraryTools = nullptr;
+    QLineEdit *m_librarySearch = nullptr;
+    ComboBox *m_libraryFilter = nullptr;
+    QLabel *m_libraryCount = nullptr;
+    QTimer *m_libraryRefresh = nullptr;
+    QHash<QString, QString> m_runStatuses;
     QWidget *m_workspace;
     QWidget *m_createPage;
     QLineEdit *m_newName;
@@ -188,6 +201,12 @@ public:
     void activate(const QString &blueprint = {});
     void modelChanged(bool changing);
     bool hasActiveTask() const;
+    // Empty row right under the composer; the chat panel puts its mode buttons there.
+    QWidget *composerFooter() const { return m_composerFooter; }
+    // A workflow run's inputs: each attached path fills its Input; the typed text fills the others
+    // (plain text for a single text Input, otherwise a JSON object keyed by Input).
+    static QJsonObject workflowInput(const QJsonObject &contracts, const QList<Attachment> &files,
+                                     const QString &text, QString *error);
 
 signals:
     void runRequested(const QString &id);
@@ -205,10 +224,19 @@ private:
     void rebuildTranscript();
     void refreshComposer();
     void openTaskHistory();
+    // Blueprint mode: the chosen workflow's file and folder Inputs, the Inputs still typed, and turning a
+    // picked or dropped path into a chip for one of them.
+    QList<QJsonObject> pathInputs() const;
+    QJsonObject typedContracts() const;
+    void applyWorkflowInputs();
+    QStringList pickWorkflowPath();
+    std::optional<Attachment> workflowPath(const QString &path, QString *error);
     BlueprintPreview *m_preview;
     const Mode m_mode;
     ComboBox *m_blueprint = nullptr;
     QPlainTextEdit *m_input;
+    AttachmentTray *m_attachments = nullptr;   // the "+" and chips: files for a task, or paths for workflow Inputs
+    QString m_pickInput;                       // Blueprint: the Input the "+" menu chose for the next path
     QScrollArea *m_scroll;
     QVBoxLayout *m_messages;
     QLabel *m_error;
@@ -216,6 +244,7 @@ private:
     Button *m_send;
     Button *m_stop = nullptr;
     Button *m_newTask = nullptr;
+    QWidget *m_composerFooter = nullptr;
     QJsonObject m_chatGraph;
     QString m_preferredBlueprint;
     QStringList m_taskRuns;

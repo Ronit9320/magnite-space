@@ -1,6 +1,6 @@
 {
   "format_version": 1,
-  "reviewed": "2026-11-19",
+  "reviewed": "2026-12-04",
   "groups": [
     {
       "name": "Getting started",
@@ -112,6 +112,16 @@
       "url": "reference/BLUEPRINTS.md",
       "kind": "Bundled reference",
       "requires": "blueprints_and_tools"
+    },
+    "macos": {
+      "label": "Magnite Space · First launch on macOS",
+      "url": "reference/MACOS_FIRST_LAUNCH.md",
+      "kind": "Bundled reference"
+    },
+    "windows": {
+      "label": "Magnite Space · First launch on Windows",
+      "url": "reference/WINDOWS_FIRST_LAUNCH.md",
+      "kind": "Bundled reference"
     }
   },
   "articles": [
@@ -131,12 +141,12 @@
         [
           "local",
           "Everything runs on this computer",
-          "<p>Magnite Space is a desktop workspace for running, adapting and combining open language models. Inference, training, document search and workflows run locally. The app talks to the internet only for Hub search, model downloads and update checks.</p><p>The desktop window starts and supervises a local service on your machine. When the status in the title bar reads <strong>Connected</strong>, that service is ready.</p>"
+          "<p>Magnite Space is a desktop workspace for running, adapting and combining open language models. Inference, training, document search and workflows run locally. The app talks to the internet only for Hub search, model downloads and update checks.</p><p>The desktop window starts and supervises a local service on your machine. When the status in the title bar reads <strong>Connected</strong>, that service is ready.</p><p>What does reach the network, and when:</p><ul><li><strong><a href=\"magnite-docs://article/hub-library\">Model hub</a></strong> searches and downloads talk to Hugging Face and its download servers.</li><li><strong>Knowledge</strong> downloads its embedding model the first time you add documents.</li><li><strong>Updates</strong> asks GitHub for preview releases. It sends ordinary request details such as your IP address and the app version, never prompts, documents or model files. Turn off start-up checks in <a href=\"magnite-docs://article/install-updates?section=updates\">Settings → Updates</a>.</li></ul><p>The app has no telemetry. Your prompts, files and datasets are used only by the local service.</p>"
         ],
         [
           "map",
           "A map of the sidebar",
-          "<table><thead><tr><th>Area</th><th>What you do there</th></tr></thead><tbody><tr><td><strong>Model hub</strong></td><td>Search Hugging Face, compare models, estimate memory and download.</td></tr><tr><td><strong>Library</strong></td><td>Manage downloaded and imported models, trained adapters and projects.</td></tr><tr><td><strong>Training</strong></td><td>Fine-tune a model on your own examples with LoRA, then review runs.</td></tr><tr><td><strong>Blueprints</strong></td><td>Build saved workflows from typed steps: models, data, search and tools.</td></tr><tr><td><strong>Docs</strong></td><td>This reference: app guides and the ideas behind them.</td></tr><tr><td><strong>Conversations</strong></td><td>Chat with a model, give tasks in Tool mode, run a Blueprint, and use your documents through Knowledge.</td></tr><tr><td><strong>Settings</strong></td><td>Appearance, chat behavior, runtime engine, storage, notifications and updates.</td></tr></tbody></table>",
+          "<table><thead><tr><th>Area</th><th>What you do there</th></tr></thead><tbody><tr><td><strong>Model hub</strong></td><td>Search Hugging Face, compare models, estimate memory and download.</td></tr><tr><td><strong>Library</strong></td><td>Manage downloaded and imported models, trained adapters and projects.</td></tr><tr><td><strong>Training</strong></td><td>Fine-tune a model on your own examples with <a href=\"magnite-docs://article/lora\">LoRA</a>, then review runs.</td></tr><tr><td><strong>Blueprints</strong></td><td>Build saved workflows from typed steps: models, data, search and tools.</td></tr><tr><td><strong>Docs</strong></td><td>This reference: app guides and the ideas behind them.</td></tr><tr><td><strong>Conversations</strong></td><td>Chat with a model, give tasks in Tool mode, run a Blueprint, and use your documents through Knowledge.</td></tr><tr><td><strong>Settings</strong></td><td>Appearance, chat behavior, runtime engine, storage, notifications and updates.</td></tr></tbody></table>",
           {
             "requires": "blueprints_and_tools"
           }
@@ -168,7 +178,7 @@
         [
           "help",
           "Finding your way",
-          "<p>Search Docs from the box at the top of this page; results jump straight to the matching section. Save articles you return to, and use the back and forward arrows like a browser. Each article ends with links to the next article and related reading.</p><div class=\"article-callout\"><strong>Shortcuts</strong>Open Settings → General → Keyboard shortcuts for the full list.</div>"
+          "<p>Search Docs from the box at the top of this page; results jump straight to the matching section. Save articles you return to, and use the back and forward arrows like a browser. Each article ends with links to the next article and related reading.</p><div class=\"article-callout\"><strong>Shortcuts</strong>Open Settings → General → <a href=\"magnite-docs://article/shortcuts\">Keyboard shortcuts</a> for the full list.</div><table><thead><tr><th>In Docs</th><th>Keys</th></tr></thead><tbody><tr><td>Open Docs</td><td>Ctrl+6 (Command+6 on macOS)</td></tr><tr><td>Search Docs</td><td>/ or Ctrl+K (Command+K)</td></tr><tr><td>Back and forward</td><td>Alt+Left and Alt+Right</td></tr><tr><td>Leave focus mode or close the topic drawer</td><td>Escape</td></tr></tbody></table><p>Select text in an article to copy it. The arrow in the lower corner of a long page takes you back to the top, and <strong>#</strong> beside a section heading copies a link to that section.</p>"
         ]
       ]
     },
@@ -188,7 +198,7 @@
         [
           "choose",
           "Choose a model that fits",
-          "<p>Open <strong>Model hub</strong> and search for a model family, or browse the most downloaded models. Small instruction-tuned models (under about 2 billion parameters) load quickly and are a good first test.</p><p>Open a model to see its details. The memory estimate adds the weights and the context cache for the context length you choose and compares them with your device. Treat it as advice: other applications share the same memory.</p><div class=\"article-callout\"><strong>GGUF or Transformers?</strong>GGUF files run with llama.cpp and are ideal for chat. Training and Blueprint Model nodes need a Transformers checkpoint (Safetensors weights with a tokenizer).</div>",
+          "<p>Open <strong><a href=\"magnite-docs://article/hub-library\">Model hub</a></strong> and search for a model family, or browse the most downloaded models. Small instruction-tuned models (under about 2 billion parameters) load quickly and are a good first test.</p><p>Open a model to see its details. The memory estimate adds the weights and the context cache for the context length you choose and compares them with your device. Treat it as advice: other applications share the same memory.</p><div class=\"article-callout\"><strong><a href=\"magnite-docs://article/model-types?section=three-artifacts\">GGUF</a> or Transformers?</strong>GGUF files run with llama.cpp and are ideal for chat. Training needs a Transformers checkpoint (Safetensors weights with a tokenizer); Blueprint Model nodes accept a Transformers or a GGUF checkpoint.</div><p>A quick way to judge size: the weights need roughly <em>parameters × bytes per weight</em>. At 16-bit precision that is about 2 bytes per parameter, so a 1-billion-parameter model needs about 2 GB; a 4-bit GGUF file needs a little over half a byte per parameter, about 0.6 GB for the same model. The context cache comes on top and grows with the context length you choose.</p><table><thead><tr><th>Model size</th><th>What to expect</th></tr></thead><tbody><tr><td>Under 1B parameters</td><td>Loads in seconds; good for testing the app, weak at following complex instructions.</td></tr><tr><td>1B–4B</td><td>A sensible first choice on most laptops; useful for short, focused tasks.</td></tr><tr><td>7B and up</td><td>Noticeably better answers, but needs several gigabytes of free memory and replies more slowly, especially on a CPU.</td></tr></tbody></table><p>Prefer an <em>instruction-tuned</em> (Instruct or Chat) model for conversations. A base model continues text rather than answering questions.</p>",
           {
             "requires": "blueprints_and_tools"
           }
@@ -196,7 +206,7 @@
         [
           "choose",
           "Choose a model that fits",
-          "<p>Open <strong>Model hub</strong> and search for a model family, or browse the most downloaded models. Small instruction-tuned models (under about 2 billion parameters) load quickly and are a good first test.</p><p>Open a model to see its details. The memory estimate adds the weights and the context cache for the context length you choose and compares them with your device. Treat it as advice: other applications share the same memory.</p><div class=\"article-callout\"><strong>GGUF or Transformers?</strong>GGUF files run with llama.cpp and are ideal for chat. Training needs a Transformers checkpoint (Safetensors weights with a tokenizer).</div>",
+          "<p>Open <strong>Model hub</strong> and search for a model family, or browse the most downloaded models. Small instruction-tuned models (under about 2 billion parameters) load quickly and are a good first test.</p><p>Open a model to see its details. The memory estimate adds the weights and the context cache for the context length you choose and compares them with your device. Treat it as advice: other applications share the same memory.</p><div class=\"article-callout\"><strong>GGUF or Transformers?</strong>GGUF files run with llama.cpp and are ideal for chat. Training needs a Transformers checkpoint (Safetensors weights with a tokenizer).</div><p>A quick way to judge size: the weights need roughly <em>parameters × bytes per weight</em>. At 16-bit precision that is about 2 bytes per parameter, so a 1-billion-parameter model needs about 2 GB; a 4-bit GGUF file needs a little over half a byte per parameter, about 0.6 GB for the same model. The context cache comes on top and grows with the context length you choose.</p><table><thead><tr><th>Model size</th><th>What to expect</th></tr></thead><tbody><tr><td>Under 1B parameters</td><td>Loads in seconds; good for testing the app, weak at following complex instructions.</td></tr><tr><td>1B–4B</td><td>A sensible first choice on most laptops; useful for short, focused tasks.</td></tr><tr><td>7B and up</td><td>Noticeably better answers, but needs several gigabytes of free memory and replies more slowly, especially on a CPU.</td></tr></tbody></table><p>Prefer an <em>instruction-tuned</em> (Instruct or Chat) model for conversations. A base model continues text rather than answering questions.</p>",
           {
             "requires": "!blueprints_and_tools"
           }
@@ -204,17 +214,17 @@
         [
           "download",
           "Download it",
-          "<p>Choose <strong>Download repository</strong>. The app downloads the whole repository into the shared Hugging Face cache and shows progress at the bottom of Model hub. One download runs at a time; <strong>Cancel download</strong> removes its unfinished files.</p><p>When it finishes, the model appears in <strong>Library</strong>. If a download fails part-way, its leftover files are listed in Settings → Storage &amp; privacy → Partial downloads.</p>"
+          "<p>Choose <strong>Download repository</strong>. The app downloads the whole repository into the shared Hugging Face cache and shows its progress in the downloads indicator in the top bar. One download runs at a time and the rest wait in a queue. Open <strong>Library → Downloads</strong> to see what is in progress, queued, unfinished and finished; <strong>Cancel</strong> removes a download's unfinished files.</p><p>When it finishes, the model appears in <strong>Library</strong>. If a download stops part-way, <strong>Library → Downloads → Unfinished downloads</strong> offers <strong>Resume</strong> or <strong>Delete files</strong>; the same leftovers are listed in Settings → Storage &amp; privacy → Partial downloads.</p><p>Some repositories are <strong>gated</strong>: the publisher asks you to accept a license on Hugging Face before files can be downloaded. A refused download usually means the repository name is wrong, you are offline, or access has not been approved yet.</p><p>Hub models are stored in the shared Hugging Face cache rather than in Magnite's data folder, so a model you already downloaded with other tools can appear in Library without downloading it again.</p>"
         ],
         [
           "chat",
           "Load it and send a message",
-          "<p>Choose <strong>Load in Conversation</strong>, or open a conversation and pick the model in the toolbar, then choose <strong>Load model</strong>. The engine is chosen automatically from the model format; you can override it under <strong>Model settings</strong>.</p><p>Type a prompt and press Enter to send (Shift+Enter adds a line). <strong>Stop</strong> ends a reply early. The meter in the toolbar shows how much of the model's context the conversation uses.</p><div class=\"concept-flow\"><span>Model hub</span><i>→</i><span>Download</span><i>→</i><span>Load model</span><i>→</i><span>Send</span></div>"
+          "<p>Choose <strong>Load in Conversation</strong>, or open a conversation and pick the model in the toolbar, then choose <strong>Load model</strong>. The engine is chosen automatically from the model format; you can override it under <strong>Model settings</strong>.</p><p>Type a prompt and press Enter to send (Shift+Enter adds a line). <strong>Stop</strong> ends a reply early. The meter in the toolbar shows how much of the model's context the conversation uses.</p><div class=\"concept-flow\"><span>Model hub</span><i>→</i><span>Download</span><i>→</i><span>Load model</span><i>→</i><span>Send</span></div><table><thead><tr><th>Model format</th><th>Engine Auto chooses</th></tr></thead><tbody><tr><td>GGUF file</td><td>llama.cpp</td></tr><tr><td>Transformers checkpoint (Safetensors)</td><td>torch, or vLLM where it is installed and selected</td></tr></tbody></table><p>Model settings can also pick an Ollama model served on this computer. Stop a reply before you switch models, and unload a model you no longer need to free its memory.</p>"
         ],
         [
           "next",
           "Where to go next",
-          "<p>Adjust <strong>Temperature</strong> and <strong>Response tokens</strong> in Model settings to change how varied and how long replies are. When you finish, unload the model to free memory for training or another model.</p><p>Read <a href=\"magnite-docs://article/tokens-context\">Tokens, context and what the model actually sees</a> to understand the context meter, or <a href=\"magnite-docs://article/conversations\">Conversations</a> for everything the conversation view can do.</p>"
+          "<p>Adjust <strong><a href=\"magnite-docs://article/model-learning?section=generation\">Temperature</a></strong> and <strong>Response tokens</strong> in Model settings to change how varied and how long replies are. When you finish, unload the model to free memory for training or another model.</p><p>Read <a href=\"magnite-docs://article/tokens-context\">Tokens, context and what the model actually sees</a> to understand the context meter, or <a href=\"magnite-docs://article/conversations\">Conversations</a> for everything the conversation view can do.</p><p>The defaults are a temperature of <strong>0.7</strong> (range 0–2) and <strong>256</strong> response tokens (up to 8,192). Lower temperatures such as 0–0.3 give steadier, more repeatable answers for extraction and factual questions; values above 1 give more varied text and more mistakes.</p>"
         ]
       ]
     },
@@ -235,7 +245,7 @@
         [
           "search",
           "Search and filter the Hub",
-          "<p>Model hub searches Hugging Face. Use <strong>Filters</strong> to narrow results by task, publisher and format, or show only models already on this computer. Sort by downloads, likes, size or name, and use <strong>Load more</strong> to see further results.</p><p>Tick <strong>Compare</strong> on up to three models to see their parameters, context length, license and size side by side.</p>"
+          "<p>Model hub searches Hugging Face. Use <strong>Filters</strong> to narrow results by task, publisher and format, or show only models already on this computer. Sort by downloads, likes, size or name, and use <strong>Load more</strong> to see further results.</p><p>Tick <strong>Compare</strong> on up to three models to see their parameters, context length, license and size side by side.</p><p>Search by family or publisher name (for example <em>Qwen</em>, <em>Llama</em> or <em>Gemma</em>) rather than a full repository name. A <a href=\"magnite-docs://article/model-types?section=three-artifacts\">GGUF</a> repository usually holds several files of the same model at different quantization levels; choose the variant on the model page before downloading.</p>"
         ],
         [
           "details",
@@ -245,12 +255,17 @@
         [
           "library",
           "Organize your Library",
-          "<p><strong>Library</strong> has three tabs:</p><ul><li><strong>Models</strong>: everything downloaded or imported. Filter by source, load a model, or delete it. Use <em>Import model…</em> to add a GGUF file from disk without copying it.</li><li><strong>Adapters</strong>: LoRA weights from Training or imported archives. Activate, export or delete them.</li><li><strong>Projects</strong>: folders that group conversations and files. Pin the ones you use most.</li></ul>"
+          "<p><strong>Library</strong> has three tabs:</p><ul><li><strong>Models</strong>: everything downloaded or imported. Filter by source, load a model, or delete it. Use <em>Import model…</em> to add a GGUF file from disk without copying it.</li><li><strong>Adapters</strong>: <a href=\"magnite-docs://article/lora\">LoRA</a> weights from Training or imported archives. Activate, export or delete them.</li><li><strong>Projects</strong>: folders that group conversations and files. Pin the ones you use most.</li></ul><p><strong>Downloads</strong> at the top of Library, or the indicator in the top bar, lists what is downloading, queued, unfinished and finished. One download runs at a time.</p>"
+        ],
+        [
+          "cache",
+          "Where downloaded models live",
+          "<p>Hub models live in the Hugging Face cache, which other tools share. Magnite looks for it in this order:</p><ol><li><code>HF_HUB_CACHE</code></li><li><code>HUGGINGFACE_HUB_CACHE</code> (older name)</li><li><code>HF_HOME/hub</code></li><li><code>XDG_CACHE_HOME/huggingface/hub</code>, or <code>~/.cache/huggingface/hub</code></li></ol><p>Set these environment variables before starting the app. Refreshing Library finds complete model snapshots that are already there without downloading anything. A folder holding only an adapter, only a <a href=\"magnite-docs://article/tokens-context?section=representation\">tokenizer</a> or an unfinished download is not listed as a base model.</p>"
         ],
         [
           "delete",
           "Free up space",
-          "<p>Deleting a Hub model removes its files from the shared Hugging Face cache, which other tools may also use. A model that is loaded or used by a running training job cannot be deleted. Adapters trained on a model stop working until the model is downloaded again; the confirmation tells you how many.</p><p>Settings → Storage &amp; privacy shows how much space the cache and workspace use, and lists unfinished downloads you can delete.</p>"
+          "<p>Deleting a Hub model removes its files from the shared Hugging Face cache, which other tools may also use. A model that is loaded or used by a running training job cannot be deleted. Adapters trained on a model stop working until the model is downloaded again; the confirmation tells you how many.</p><p>Settings → Storage &amp; privacy shows how much space the cache and workspace use, and lists unfinished downloads you can delete.</p><p>Deletion removes the selected revision from the shared cache, including models another app downloaded, not only Magnite's listing. Files that another revision still uses can remain. Deleting is not a secure erase of the disk.</p>"
         ]
       ]
     },
@@ -275,7 +290,12 @@
         [
           "settings",
           "Model settings and adapters",
-          "<p>The gear icon opens <strong>Model settings</strong>: the engine (Auto follows Settings → Runtime), <strong>Temperature</strong> for how varied replies are, and <strong>Response tokens</strong> for the longest reply. The active adapter is shown here; <strong>Manage adapters</strong> opens Library → Adapters.</p><p>Activating an adapter reloads inference with its base model. Compare its replies with the base model on the same prompts to see what training changed.</p>"
+          "<p>The gear icon opens <strong>Model settings</strong>: the engine (Auto follows Settings → Runtime), <strong><a href=\"magnite-docs://article/model-learning?section=generation\">Temperature</a></strong> for how varied replies are, and <strong>Response tokens</strong> for the longest reply. The active adapter is shown here; <strong>Manage adapters</strong> opens <a href=\"magnite-docs://article/adapters\">Library → Adapters</a>.</p><p>Activating an adapter reloads inference with its base model. Compare its replies with the base model on the same prompts to see what training changed.</p><table><thead><tr><th>Setting</th><th>Default</th><th>What it changes</th></tr></thead><tbody><tr><td>Engine</td><td>Auto (global setting)</td><td>vLLM, llama.cpp, torch or Ollama for this model; Auto follows Settings → Runtime.</td></tr><tr><td>Response tokens</td><td>256</td><td>The longest reply, from 1 to 8,192 tokens. It is also reserved in the <a href=\"magnite-docs://article/tokens-context?section=budget\">context window</a> while you write.</td></tr><tr><td>Temperature</td><td>0.7</td><td>From 0 to 2. Lower is steadier, higher is more varied.</td></tr></tbody></table>"
+        ],
+        [
+          "attach",
+          "Attach files",
+          "<p>Select <strong>+</strong> at the left of the composer, or drop files onto it, to give the model a file to work with. Each file appears as a chip above the text box; select × to remove it. The file's text is sent ahead of your message, and the sent message shows the chips rather than the file's contents.</p><ul><li><strong>Supported:</strong> plain text, Markdown, code and other text formats, PDF (text layer) and HTML. Images and Word, Excel or PowerPoint files are not supported yet: save them as PDF or plain text first. Scanned PDFs without a text layer have no readable text.</li><li><strong>Limits:</strong> 2 MB for text files, 25 MB for PDFs and up to 10 files per message. A file that does not fit in the loaded model's context, together with the other attached files and the Response tokens reserve, is refused with a message giving its size. Files count toward the context meter while you write.</li><li><strong>Saved chats</strong> keep each file's text, so reopening, editing or retrying a message sends the same content even if the original file has moved or changed.</li></ul><p>Tool mode attaches files the same way, and the task includes each file's path so the model can propose changes to it. In Blueprint mode, <strong>+</strong> fills the chosen workflow's file or folder Input with a path instead.</p>"
         ],
         [
           "knowledge",
@@ -285,7 +305,7 @@
         [
           "history",
           "History, projects and context",
-          "<p>Conversations are saved on this computer and listed in the sidebar under <strong>Conversations</strong>, where you can search them. <strong>New conversation</strong> starts a fresh one. Move conversations into Library projects to keep related work together.</p><p>The context meter shows how full the model's context window is. When a long conversation approaches the limit, start a new one or let Settings → Chat compact older messages automatically.</p><div class=\"article-callout\"><strong>Your data</strong>Conversations stay in your data directory. Export or delete them all from Settings → Storage &amp; privacy.</div>"
+          "<p>Conversations are saved on this computer and listed in the sidebar under <strong>Conversations</strong>, where you can search them. <strong>New conversation</strong> starts a fresh one. Move conversations into Library projects to keep related work together.</p><p>The context meter shows how full the model's context window is. When a long conversation approaches the limit, start a new one or let Settings → Chat compact older messages automatically.</p><div class=\"article-callout\"><strong>Your data</strong>Conversations stay in your data directory. Export or delete them all from Settings → Storage &amp; privacy.</div><ul><li><strong>Context meter</strong> (Settings → Chat) shows as a ring, a bar, a ring with a banner, or not at all. Warnings begin at 70% of the window.</li><li><strong>Auto-compact</strong> is off by default. Set it between 70% and 90% and, when you send at that level, older messages are summarized for the model. Your original messages stay visible in the chat.</li><li><strong>Send message with</strong> chooses Enter or a modified Enter; the other combination always adds a new line.</li></ul>"
         ]
       ],
       "requires": "blueprints_and_tools"
@@ -311,7 +331,12 @@
         [
           "settings",
           "Model settings and adapters",
-          "<p>The gear icon opens <strong>Model settings</strong>: the engine (Auto follows Settings → Runtime), <strong>Temperature</strong> for how varied replies are, and <strong>Response tokens</strong> for the longest reply. The active adapter is shown here; <strong>Manage adapters</strong> opens Library → Adapters.</p><p>Activating an adapter reloads inference with its base model. Compare its replies with the base model on the same prompts to see what training changed.</p>"
+          "<p>The gear icon opens <strong>Model settings</strong>: the engine (Auto follows Settings → Runtime), <strong><a href=\"magnite-docs://article/model-learning?section=generation\">Temperature</a></strong> for how varied replies are, and <strong>Response tokens</strong> for the longest reply. The active adapter is shown here; <strong>Manage adapters</strong> opens <a href=\"magnite-docs://article/adapters\">Library → Adapters</a>.</p><p>Activating an adapter reloads inference with its base model. Compare its replies with the base model on the same prompts to see what training changed.</p><table><thead><tr><th>Setting</th><th>Default</th><th>What it changes</th></tr></thead><tbody><tr><td>Engine</td><td>Auto (global setting)</td><td>vLLM, llama.cpp, torch or Ollama for this model; Auto follows Settings → Runtime.</td></tr><tr><td>Response tokens</td><td>256</td><td>The longest reply, from 1 to 8,192 tokens. It is also reserved in the <a href=\"magnite-docs://article/tokens-context?section=budget\">context window</a> while you write.</td></tr><tr><td>Temperature</td><td>0.7</td><td>From 0 to 2. Lower is steadier, higher is more varied.</td></tr></tbody></table>"
+        ],
+        [
+          "attach",
+          "Attach files",
+          "<p>Select <strong>+</strong> at the left of the composer, or drop files onto it, to give the model a file to work with. Each file appears as a chip above the text box; select × to remove it. The file's text is sent ahead of your message, and the sent message shows the chips rather than the file's contents.</p><ul><li><strong>Supported:</strong> plain text, Markdown, code and other text formats, PDF (text layer) and HTML. Images and Word, Excel or PowerPoint files are not supported yet: save them as PDF or plain text first. Scanned PDFs without a text layer have no readable text.</li><li><strong>Limits:</strong> 2 MB for text files, 25 MB for PDFs and up to 10 files per message. A file that does not fit in the loaded model's context, together with the other attached files and the Response tokens reserve, is refused with a message giving its size. Files count toward the context meter while you write.</li><li><strong>Saved chats</strong> keep each file's text, so reopening, editing or retrying a message sends the same content even if the original file has moved or changed.</li></ul>"
         ],
         [
           "knowledge",
@@ -321,7 +346,7 @@
         [
           "history",
           "History, projects and context",
-          "<p>Conversations are saved on this computer and listed in the sidebar under <strong>Conversations</strong>, where you can search them. <strong>New conversation</strong> starts a fresh one. Move conversations into Library projects to keep related work together.</p><p>The context meter shows how full the model's context window is. When a long conversation approaches the limit, start a new one or let Settings → Chat compact older messages automatically.</p><div class=\"article-callout\"><strong>Your data</strong>Conversations stay in your data directory. Export or delete them all from Settings → Storage &amp; privacy.</div>"
+          "<p>Conversations are saved on this computer and listed in the sidebar under <strong>Conversations</strong>, where you can search them. <strong>New conversation</strong> starts a fresh one. Move conversations into Library projects to keep related work together.</p><p>The context meter shows how full the model's context window is. When a long conversation approaches the limit, start a new one or let Settings → Chat compact older messages automatically.</p><div class=\"article-callout\"><strong>Your data</strong>Conversations stay in your data directory. Export or delete them all from Settings → Storage &amp; privacy.</div><ul><li><strong>Context meter</strong> (Settings → Chat) shows as a ring, a bar, a ring with a banner, or not at all. Warnings begin at 70% of the window.</li><li><strong>Auto-compact</strong> is off by default. Set it between 70% and 90% and, when you send at that level, older messages are summarized for the model. Your original messages stay visible in the chat.</li><li><strong>Send message with</strong> chooses Enter or a modified Enter; the other combination always adds a new line.</li></ul>"
         ]
       ],
       "requires": "!blueprints_and_tools"
@@ -348,17 +373,30 @@
         [
           "start",
           "Give it a task",
-          "<p>Open a conversation, choose <strong>Tool mode</strong> and load a supported local model. Describe the task and send it. Follow up in the same conversation to build on earlier turns, or choose <strong>New task</strong> for a clean context. <strong>Task history</strong> reopens a recent turn.</p><p>Small models can misunderstand tool formats. If replies are malformed, try a larger instruction-tuned model.</p>"
+          "<p>Open a conversation, choose Tool mode and load a supported local model. Describe the task and send it. Select <strong>+</strong> (or drop files) to attach files; the task includes each file's path, so the model can also propose changes to it. Follow up in the same conversation to build on earlier turns, or choose New task for a clean context. Task history reopens a recent turn.</p><p>Small models can misunderstand tool formats and often miss steps. If replies are malformed, try a larger instruction-tuned model; Qwen3 1.7B or larger is recommended.</p>"
         ],
         [
           "approvals",
           "Approving actions",
-          "<p>Each proposed action appears inline with exactly what will happen: the file or address to open, the file or folder to read, or the program, its arguments and working directory for a command.</p><ul><li><strong>Approve once</strong> allows that one action for this run.</li><li><strong>Deny</strong> rejects it and tells the model.</li></ul><p>An approval request expires after 90 seconds. Repeating the same request needs a new decision.</p><div class=\"article-callout\"><strong>Commands run as you</strong>An approved command runs with your account's permissions and can change files or start programs. Read every argument and deny anything you did not intend.</div>"
+          "<figure class=\"screenshot\" data-image=\"tool-approval\"><figcaption>A command waiting for approval in Tool mode.</figcaption></figure><p>Each proposed action appears inline with exactly what will happen: the file or address to open, the file or folder to read, or the program, its arguments and working directory for a command.</p><ul><li><strong>Approve once</strong> allows that one action for this run.</li><li><strong>Deny</strong> rejects it and tells the model.</li></ul><p>An approval request expires after 90 seconds. Repeating the same request needs a new decision. If one reply asks for several actions, each gets its own card, one after another; denying one still asks about the rest, so cancel the run to stop it.</p><div class=\"article-callout\"><strong>Commands run as you</strong>An approved command runs with your account's permissions and can change files or start programs. Read every argument and deny anything you did not intend.</div>"
+        ],
+        [
+          "results",
+          "What happened and what did not",
+          "<p>A finished command or read card shows what ran and an <strong>Output</strong> box with what it produced, plus the exit code when a command failed. Compare the answer with it: a model can misreport what a command printed. Cards keep this in memory only, so it is gone after the app closes. Output can hold sensitive details, so check screenshots before sharing them.</p><p>A tool can also create or replace a text file. The card says <strong>Create file</strong> or <strong>Replace file</strong>, shows the resolved path and the exact content, and warns before replacing. The folder must already exist, content is limited to 16,000 bytes (in practice roughly 2–3 KB per model reply), Magnite's own data folder is protected apart from <code>tool-workspace/</code>, and there is no partial edit.</p><p>Attempts that did not run appear as <strong>Not run</strong> cards with the reason, such as a missing file or a command that needs a shell (<code>|</code>, <code>&gt;</code>, <code>&lt;</code>, <code>&amp;</code>, <code>;</code>). An answer from a task where nothing ran is marked <strong>No actions ran</strong>: small models sometimes describe results they never produced, so check that line and the cards.</p>"
         ],
         [
           "limits",
           "Limits and workspace",
           "<p>A task can take at most six model turns and four actions. Commands get a direct argument list (no shell) and a 30-second time limit, and their output is returned to the model. The default working directory is <code>tool-workspace</code> inside the app's data folder.</p><p>The run record keeps inputs, outputs and a redacted log of decisions. Treat it as private data when you back up or share your profile.</p>"
+        ],
+        [
+          "good-tasks",
+          "Writing tasks that work",
+          "<ul><li><strong>Name the files and folders</strong>, or attach them, instead of asking the model to search your disk.</li><li><strong>Ask for one outcome per task</strong>: “list the Markdown files in notes/ and summarize each in one line” works better than a broad goal.</li><li><strong>Say what the answer should look like</strong>, such as a table, a file to write or a short list.</li><li><strong>Check the cards, not just the answer.</strong> With six turns and four actions per task, a long job is better split into several tasks.</li></ul><p>Deny an action you do not understand; the model is told and can try another way.</p>",
+          {
+            "requires": "blueprints_and_tools"
+          }
         ]
       ],
       "requires": "blueprints_and_tools"
@@ -379,22 +417,27 @@
         [
           "add",
           "Add documents",
-          "<p>Open a conversation and choose the database icon to open <strong>Knowledge</strong>. Under <strong>Documents</strong>, choose <strong>Add files…</strong> to index PDF, text, Markdown or HTML files. Each document has a switch to include or leave it out. The first time, the embedding model is downloaded. Your original files are never changed or moved.</p><p>Scanned PDFs without a text layer cannot be read; extract the text first.</p>"
+          "<p>Open a conversation and choose the database icon to open <strong>Knowledge</strong>. Under <strong>Documents</strong>, choose <strong>Add files…</strong> to index PDF, text, Markdown or HTML files. Each document has a switch to include or leave it out. The first time, the embedding model is downloaded. Your original files are never changed or moved.</p><p>Scanned PDFs without a text layer cannot be read; extract the text first.</p><p>To delete documents from Knowledge, select them and choose <strong>Remove</strong>, or choose <strong>Clear all</strong>. This deletes only their index; your files stay where they are.</p><p>Indexing shows its progress in the panel with a <strong>Cancel</strong> button; cancelling stops within one embedding batch. The first time you index, the panel's time estimate is based on speeds measured on a small laptop, so it can be far off on your hardware until a real run has been measured.</p>"
         ],
         [
           "index",
           "How documents are indexed",
-          "<p>Each document is split into chunks of a set number of words, with some overlap so ideas that cross a boundary are kept together. Each chunk is turned into an embedding: a vector that places similar meanings close together.</p><div class=\"concept-flow\"><span>Document</span><i>→</i><span>Chunks</span><i>→</i><span>Embeddings</span><i>→</i><span>Search index</span></div><p>Change chunk size, overlap and the embedding model under <strong>Retrieval settings</strong> at the bottom of the panel. Changing the embedding model offers to <strong>Re-index</strong> existing documents.</p>"
+          "<p>Each document is split into chunks of a set number of words, with some overlap so ideas that cross a boundary are kept together. Each chunk is turned into an embedding: a vector that places similar meanings close together.</p><div class=\"concept-flow\"><span>Document</span><i>→</i><span>Chunks</span><i>→</i><span>Embeddings</span><i>→</i><span>Search index</span></div><p>Change chunk size, overlap and the embedding model under <strong>Retrieval settings</strong> at the bottom of the panel. Changing the embedding model offers to <strong>Re-index</strong> existing documents.</p><table><thead><tr><th>Setting</th><th>Default</th><th>Notes</th></tr></thead><tbody><tr><td>Chunk size</td><td>320 words</td><td>64–4,096. Clamped to what the embedding model can read: with the compact MiniLM model (256 tokens) chunks are about 150 words.</td></tr><tr><td>Overlap</td><td>40 words</td><td>Must be smaller than the chunk size.</td></tr><tr><td>Passages per question (top-k)</td><td>4</td><td>1–20. More passages give more context but use more of the model's window.</td></tr><tr><td>Minimum score</td><td>0 (off)</td><td>A similarity floor; see below.</td></tr><tr><td>Embedding model</td><td>BGE-M3 with 16 GB of memory or a CUDA GPU; otherwise the compact all-MiniLM-L6-v2</td><td>The long-context presets (BGE-M3, Qwen3-Embedding) read longer chunks but need about 3 GB of memory and index far more slowly on a small laptop.</td></tr></tbody></table><p>Chunks start and end on sentence boundaries where possible; a single very long sentence is cut into fixed windows. Re-indexing with another embedding model uses the stored text, so the original files are not needed.</p>"
         ],
         [
           "search",
           "Search and use it in a conversation",
-          "<p>Use <strong>Try a question</strong> to preview which passages match before you ask the model. Hybrid search combines keyword and vector matching. Choose which documents are included with <strong>Select sources</strong>.</p><p>Turn on <strong>Use in this conversation</strong> at the top of the panel. Matching passages are added to each prompt and shown with the reply, so you can check where an answer came from.</p><div class=\"article-callout\"><strong>Retrieval is not memory</strong>The model reads the passages for this prompt only. A good match does not guarantee a faithful answer; compare the reply with the source passage.</div>"
+          "<p>Use <strong>Try a question</strong> to preview which passages match before you ask the model. Hybrid search combines keyword and vector matching. Use each document's switch to choose which documents are searched.</p><p>Turn on <strong>Use in this conversation</strong> at the top of the panel. Matching passages are added to each prompt and shown with the reply, so you can check where an answer came from.</p><div class=\"article-callout\"><strong>Retrieval is not memory</strong>The model reads the passages for this prompt only. A good match does not guarantee a faithful answer; compare the reply with the source passage.</div><p><strong>Hybrid</strong> search (the default) runs a keyword search over the chunk text and a vector search over the embeddings, then fuses the two rankings. It finds exact names and codes as well as paraphrases. <strong>Vector</strong> mode uses similarity alone. Keyword matching is weak for Chinese, Japanese and Korean text, where the vector search still helps.</p><p>The minimum score is a similarity floor, so with a threshold set an exact keyword match can still be dropped when its meaning scores low. Leave it at 0 unless irrelevant passages keep appearing.</p>"
+        ],
+        [
+          "limits",
+          "What Knowledge cannot read",
+          "<ul><li><strong>Scanned PDFs</strong> have no text layer and there is no OCR; extract the text first.</li><li><strong>Tables and multi-column pages</strong> in PDFs can come out jumbled, which hurts both search and answers. A Markdown or plain-text copy works better.</li><li><strong>Very large libraries</strong>: the index is searched exactly, in memory, up to about 250,000 chunks; beyond that it is read from disk and slows down.</li><li><strong>Images</strong> inside documents are ignored.</li></ul>"
         ],
         [
           "blueprints",
           "Use Knowledge in workflows",
-          "<p>The <strong>Knowledge</strong> node in Blueprints searches the same documents and returns numbered passages ready for a Model prompt. See <a href=\"magnite-docs://article/blueprint-nodes\">the node reference</a> and <a href=\"magnite-docs://article/rag\">Retrieval, context and model knowledge</a> for the ideas behind it.</p><p>Select documents and choose <strong>Remove</strong>, or <strong>Clear all</strong>, to delete their index only; your files stay where they are.</p>",
+          "<p>The <strong>Knowledge</strong> node in <a href=\"magnite-docs://article/blueprints\">Blueprints</a> searches the same documents and returns numbered passages ready for a Model prompt. See <a href=\"magnite-docs://article/blueprint-nodes\">the node reference</a> and <a href=\"magnite-docs://article/rag\">Retrieval, context and model knowledge</a> for the ideas behind it.</p>",
           {
             "requires": "blueprints_and_tools"
           }
@@ -411,7 +454,7 @@
       "group": "Using Magnite Space",
       "type": "GUIDE",
       "icon": "layers",
-      "description": "Turn a repeated task into a saved, typed workflow of model, data, search and tool steps.",
+      "description": "Turn a repeated task into a saved, typed workflow of model, data, search, file and tool steps.",
       "sources": [
         "blueprints",
         "workflow"
@@ -420,27 +463,47 @@
         [
           "idea",
           "What a Blueprint is",
-          "<p>A Blueprint is a graph of steps (nodes) connected by typed ports. Data flows from inputs, through transforms, models and searches, to outputs. Because every port has a type, the editor can check a workflow before it runs and the trace shows exactly what each step received and produced.</p><div class=\"concept-flow\"><span>Input</span><i>→</i><span>Transform</span><i>→</i><span>Model</span><i>→</i><span>Output</span></div>"
+          "<p>A Blueprint is a graph of steps (nodes) connected by typed ports. Data flows from inputs, through transforms, models and searches, to outputs. Because every port has a type, the editor can check a workflow before it runs and the trace shows exactly what each step received and produced.</p><div class=\"concept-flow\"><span>Input</span><i>→</i><span>Transform</span><i>→</i><span>Model</span><i>→</i><span>Output</span></div><p>Small local models are the design target: constrain their answers to a shape, retry when they miss, and fall back to a larger step only when needed. Steps that touch your files or run programs always ask first.</p>"
+        ],
+        [
+          "start",
+          "Start from an example",
+          "<p>Open <strong>Blueprints</strong> in the sidebar. <strong>Create new</strong> starts an empty canvas.</p><figure class=\"screenshot\" data-image=\"blueprints-library\"><figcaption>The Blueprints library: every workflow with its revision and last run.</figcaption></figure><p>The first time the app connects, Blueprints also receives nine example blueprints, with sample files in <code>tool-workspace/examples/</code>. Model steps use the smallest local checkpoint you have, or ask you to choose one. Each example is saved once; one you delete does not come back.</p><table><thead><tr><th>Example</th><th>What it does</th></tr></thead><tbody><tr><td><strong>A · Summarize one file</strong></td><td>Try folder <code>examples/documents</code> and file <code>report.md</code>. Saves <code>summary.md</code>.</td></tr><tr><td><strong>B · Literature table</strong> (with <strong>Read one paper</strong>)</td><td>Try <code>examples/papers</code>. Writes <code>literature.csv</code>, newest first, and a <code>synthesis.md</code>.</td></tr><tr><td><strong>C · Support inbox</strong></td><td>Triage one email, Answer one email (from your <a href=\"magnite-docs://article/knowledge\">Knowledge</a> documents), Apply rules, Process one email, Morning inbox (try <code>examples/inbox</code> and <code>[]</code>) and Learn from corrections, which saves corrected rows and trains an adapter. Triage one email has three labeled cases for Evaluate.</td></tr></tbody></table><p><a href=\"magnite-docs://article/blueprint-examples\">Blueprint examples, step by step</a> walks through each one.</p>"
         ],
         [
           "create",
           "Create and connect nodes",
-          "<p>Open <strong>Blueprints</strong> in the sidebar. <strong>Create new</strong> starts an empty workflow, and the <strong>Request triage example</strong> creates an editable draft to learn from.</p><ol><li>Choose <strong>Add node</strong> and pick a card, or reuse one from <strong>Saved nodes</strong>.</li><li>Click an output dot, then a matching input dot, to connect them. An output can feed several inputs; each input has one source.</li><li>Select a node and use <strong>Configure</strong> to set its operation, ports and settings. For Model and Reasoning nodes, choose a downloaded Transformers checkpoint.</li></ol><p><strong>Workflow nodes</strong> lists every node and its links; selecting a link reveals the node at the other end.</p>"
+          "<figure class=\"screenshot\" data-image=\"blueprints-editor\"><figcaption>The editor: typed nodes on the canvas, wires between ports, and the selected node's settings in the inspector.</figcaption></figure><p>Open <strong>Blueprints</strong> in the sidebar. <strong>Create new</strong> starts an empty workflow, and the library lists your blueprints with their last run.</p><ol><li>Choose <strong>Add node</strong>, or pick a card from the node library on the left. Search it (press <code>/</code>) or filter by family: Sources, Transform, Flow, Knowledge, Workflows, Models, Tools, Output and <strong>Saved</strong>, your reusable copies. Right-click a node and choose <strong>Save to node library…</strong> to keep a configured one.</li><li>Click an output dot, then a matching input dot, to connect them, or right-click a node and choose <strong>Connect ports…</strong>. An output can feed several inputs; each input has one source.</li><li>Right-click a node and choose <strong>Configure node…</strong> to set its operation, ports and settings. For Model and Reasoning nodes, choose a downloaded Transformers or <a href=\"magnite-docs://article/model-types?section=three-artifacts\">GGUF</a> checkpoint, then use <strong>Change binding…</strong> for the system prompt, response format, output token budget and, for Transformers checkpoints, a <a href=\"magnite-docs://article/lora\">LoRA</a> adapter.</li></ol><p><strong>Workflow nodes</strong> lists every node and its links; selecting a link reveals the node at the other end. The <a href=\"magnite-docs://article/blueprint-nodes\">node reference</a> describes every step.</p><figure class=\"screenshot\" data-image=\"blueprints-quick-add\"><figcaption>Add node opens a searchable list of steps grouped by family.</figcaption></figure>"
         ],
         [
           "save",
-          "Check, save and run",
-          "<p><strong>Check readiness</strong> reports missing bindings, incompatible adapters, token budgets and runtime needs. <strong>Save revision</strong> publishes the current graph; earlier revisions are kept.</p><p>Open <strong>Test &amp; run</strong> to test one node with sample inputs or run the whole workflow. Inputs are a JSON object keyed by Input node, or plain text when there is a single text input. The run trace shows each step's inputs, outputs and timing. <strong>Run history</strong> reopens earlier runs, even after the graph changes.</p>"
+          "Check, publish and run",
+          "<p>The check beside the tabs reads <strong>Ready to run</strong> or the number of issues. Select it to step through missing bindings, incompatible adapters, token budgets and runtime needs. <strong>Publish</strong> saves the current graph as a new revision; earlier revisions are kept, and a revision records the graph and its selected bindings.</p><p>Choose <strong>Run</strong> to run the whole workflow. A draft with unpublished changes asks to <strong>Save and run</strong>. The <strong>Test cases</strong> tab holds the run setup: pick the whole blueprint or a single node, a sample or your own input, then <strong>Start run</strong>. Inputs are a JSON object keyed by Input node (or by port name for a node test), or plain text when there is a single text input. An Input can also be a file or folder; <strong>Choose…</strong> fills in the path.</p><p>The run trace shows each step's inputs, outputs and timing. <strong>Run history</strong> reopens earlier runs, even after the graph changes.</p><p><a href=\"magnite-docs://article/blueprint-runs\">Run, debug and automate Blueprints</a> covers inputs, the trace, failures and limits in more detail.</p>"
         ],
         [
           "conversation",
           "Run it from a conversation",
-          "<p>Choose <strong>Open in Conversation</strong>, or pick <strong>Blueprint</strong> mode in a conversation and select a workflow. The picker shows each workflow's latest saved revision. Tool nodes ask for approval inline, just like <a href=\"magnite-docs://article/tool-mode\">Tool mode</a>.</p><p>Runs you start here form a session. <strong>New run</strong> starts an empty one, and <strong>Run history</strong> reopens any earlier run, with its workflow selected so you can run it again. Runs are saved on this computer, so history survives a restart.</p>"
+          "<p>Choose <strong>Open in Conversation</strong>, or pick <strong>Blueprint</strong> mode in a conversation and select a workflow. The picker shows each workflow's latest published revision. Steps that need approval ask inline, just like <a href=\"magnite-docs://article/tool-mode\">Tool mode</a>.</p><p>When the workflow has a file or folder Input, the <strong>+</strong> button at the left of the composer fills it with a path (a menu asks which Input when there are several), and dropping a file or folder on the composer fills the first matching Input. Typing the path still works.</p><p>Runs you start here form a session. <strong>New run</strong> starts an empty one, and <strong>Run history</strong> reopens any earlier run, with its workflow selected so you can run it again. <strong>Open full run</strong> shows the recorded steps in Blueprints. Runs are saved on this computer, so history survives a restart.</p><figure class=\"screenshot\" data-image=\"conversation-blueprint-run\"><figcaption>A Blueprint run in a conversation, with its progress and Open full run.</figcaption></figure>"
         ],
         [
           "adapters",
           "Train a step",
-          "<p>To specialize one Model step, open <strong>Training jobs…</strong> on a saved Model or Reasoning node and add examples with named inputs and outputs. When the job completes, select the new weights on an <strong>Adapter</strong> node connected to the model's LoRA adapter input.</p><div class=\"article-callout\"><strong>One run at a time</strong>Up to eight runs can wait in the queue; they execute one at a time and release the checkpoint when they finish.</div>"
+          "<p>To specialize one Model step, publish the workflow, right-click the Model or Reasoning node and choose <strong><a href=\"magnite-docs://article/blueprint-models?section=train\">Train adapter…</a></strong>. Add examples with named inputs and outputs and queue the job; follow it in Training. When it completes, <strong>Bind completed adapter</strong> publishes a new revision that uses the weights. GGUF checkpoints cannot use LoRA adapters.</p><p>Older workflows may contain an <strong>Adapter</strong> node wired to the model's LoRA adapter input. It keeps working, but new workflows choose the adapter in the binding.</p><div class=\"article-callout\"><strong>One run at a time</strong>Up to eight runs can wait in the queue; they execute one at a time and release the checkpoint when they finish.</div>"
+        ],
+        [
+          "paths",
+          "Branches, failures and reliable JSON",
+          "<ul><li><strong>Branch</strong> sends its value down a true or a false path. Steps on the other path are skipped, so a model there costs nothing; the trace marks them \"Skipped · not on the path taken\". <strong>Merge</strong> continues with whichever path ran.</li><li><strong>If this step fails</strong> (in the inspector) either stops the run or takes the failure path: the step gets a <strong>Failed</strong> pin carrying the error and its inputs, and the steps wired to it run instead. Model and Reasoning steps can also <strong>retry</strong> one to three times; each retry tells the model why its last answer was rejected.</li><li><strong>Constrained JSON</strong> keeps a Model answer to the output ports' shape while it is generated (types, required fields, no unknown fields). Value rules such as a minimum are checked afterwards and can be retried. Reasoning answers are constrained after the thinking on Torch and checked afterwards on GGUF.</li></ul><p>Together these give the small-model-first pattern: a small Model with one retry and a failure path into a Reasoning step, joined again with Merge.</p>"
+        ],
+        [
+          "batch",
+          "Files, folders and reusable blueprints",
+          "<p><strong>Read files</strong> and <strong>Write a file</strong> work on real files, so they run only in local mode and each asks for approval. One approval covers a folder read, and the card shows the pattern, the number of files and the first names. A write shows the exact path, size and a preview, and replaces an existing file only when <strong>Overwrite</strong> is Yes. PDF and HTML files become text; binary files come back with empty text and <code>skipped: \"binary\"</code>.</p><p><strong>Run a blueprint</strong> runs a published revision as one step, pinned to the revision you picked. <strong>For each item</strong> runs one once per list item and returns <code>results</code> and <code>errors</code>; its child cannot contain Files or Tool steps. Workflows nest at most three levels deep and a blueprint cannot call itself. The <strong>Connections</strong> view beside <strong>Recent runs</strong> draws every blueprint as a card with a line to each blueprint it runs, so you can re-pin a step to the latest revision or replace the child.</p><div class=\"article-callout\"><strong>Limits</strong>Read files returns at most 1,000 files (default 200) and 8 MiB of text; Write a file at most 16 MiB; For each at most 1,000 items. Runs with Tool, Files or Workflow steps start only from the desktop app.</div><p>Every action that leaves the app asks first; <a href=\"magnite-docs://article/blueprint-safety\">Approvals, permissions and run records</a> lists what each card shows and what a run keeps.</p>"
+        ],
+        [
+          "automation",
+          "Learn, run automatically and evaluate",
+          "<ul><li><strong>Save to dataset</strong> adds rows to a Training dataset, found by name or created the first time. It changes only the app's own data, so it asks for no approval, but runs only in local runs.</li><li><strong>Train adapter</strong> queues a LoRA adapter from a Training dataset after you approve it, and returns at once; follow the job in Training.</li><li><strong>Run automatically…</strong> (in Test cases) starts the latest revision on a schedule, or when new files arrive in a folder. Triggers run only while Magnite is open; a daily time missed while it was closed runs once at start-up. Standing approvals let these runs read the watched folder and write files in one chosen folder. Commands, opening files and training always wait for a person.</li><li><strong>Evaluate…</strong> runs the published revision once per labeled case and reports the pass rate overall and per field, the failing cases and the previous revision's result. Blueprints with Files or Tool steps cannot be evaluated, because they would ask for approval once per case.</li></ul>"
         ]
       ],
       "requires": "blueprints_and_tools"
@@ -460,25 +523,219 @@
         [
           "data",
           "Inputs, data and outputs",
-          "<table><thead><tr><th>Node</th><th>What it does</th></tr></thead><tbody><tr><td><strong>Input</strong></td><td>Takes a value supplied when the run starts and emits it.</td></tr><tr><td><strong>Dataset</strong></td><td>Provides typed JSON rows, inline or from a dataset imported in Training.</td></tr><tr><td><strong>Knowledge</strong></td><td>Searches Knowledge documents for a query and returns results plus numbered context passages.</td></tr><tr><td><strong>Output</strong></td><td>Exposes a typed value in the run result.</td></tr></tbody></table>"
+          "<figure class=\"screenshot\" data-image=\"blueprints-node-details\"><figcaption>Every node explains itself: Overview, Inputs & outputs and its last run.</figcaption></figure><table><thead><tr><th>Node</th><th>What it does</th></tr></thead><tbody><tr><td><strong>Input</strong></td><td>Takes a value supplied when the run starts and emits it. It can be text, a file or a folder path.</td></tr><tr><td><strong>Dataset</strong></td><td>Provides typed JSON rows, inline or from a dataset imported in Training.</td></tr><tr><td><strong>Save to dataset</strong></td><td>Adds rows to a Training dataset, created on first use. Local runs only; needs no approval.</td></tr><tr><td><strong><a href=\"magnite-docs://article/knowledge\">Knowledge</a></strong></td><td>Searches Knowledge documents for a query and returns results plus numbered context passages ready for a Model prompt.</td></tr><tr><td><strong>Output</strong></td><td>Exposes a typed value in the run result.</td></tr></tbody></table>"
         ],
         [
           "transform",
           "Transform operations",
-          "<table><thead><tr><th>Operation</th><th>Result</th></tr></thead><tbody><tr><td>Pass through</td><td>Forwards a value unchanged.</td></tr><tr><td>Parse JSON</td><td>Turns JSON text into a typed value.</td></tr><tr><td>Get object field / Get first item</td><td>Picks one field from an object, or the first item of an array.</td></tr><tr><td>Count items</td><td>Returns the length of an array.</td></tr><tr><td>Format as text</td><td>Turns any value into text; structured values become JSON.</td></tr><tr><td>Provide a constant</td><td>Emits a fixed value saved on the node.</td></tr><tr><td>Build an object</td><td>Combines named inputs into one object.</td></tr><tr><td>Fill a text template</td><td>Inserts inputs into text with <code>{key}</code> placeholders.</td></tr><tr><td>Compare two values</td><td>Returns true or false for equals, ordering or contains.</td></tr><tr><td>Choose a value</td><td>Returns one of two inputs based on a condition. Both inputs are computed.</td></tr><tr><td>Validate data</td><td>Checks a value against rules and fails the step at the first problem.</td></tr><tr><td>Filter rows / Sort rows</td><td>Keeps rows matching a rule such as <code>amount &gt;= 100</code>, or orders rows by a field.</td></tr></tbody></table>"
+          "<table><thead><tr><th>Operation</th><th>Result</th></tr></thead><tbody><tr><td>Parse JSON</td><td>Turns JSON text into a typed value.</td></tr><tr><td>Provide a constant</td><td>Emits a fixed value saved on the node.</td></tr><tr><td>Build an object / Merge objects</td><td>Combines named inputs into one object, or combines two to eight records; later inputs win.</td></tr><tr><td>Fill a text template</td><td>Inserts inputs into text with <code>{key}</code> placeholders.</td></tr><tr><td>Compare two values</td><td>Returns true or false for equals, ordering or contains.</td></tr><tr><td>Choose a value</td><td>Returns one of two inputs based on a condition. Both inputs are computed; use Branch to skip work.</td></tr><tr><td>Validate data</td><td>Checks a value against rules and fails the step at the first problem.</td></tr><tr><td>Get field</td><td>Reads a value by path, such as <code>customer.address.city</code> or <code>items[0].price</code>, with an optional default.</td></tr><tr><td>Pick item / Pluck field</td><td>Takes the first, last or n-th item of a list; or one field from every row, as a list.</td></tr><tr><td>Summarize rows</td><td>Counts rows and totals, averages, smallest or largest values, overall or per group.</td></tr><tr><td>Filter rows / Sort rows</td><td>Keeps rows matching rules such as <code>amount &gt;= 100</code> (all or any of several), or orders rows by a field.</td></tr><tr><td>Split text / Join</td><td>Cuts text into lines, paragraphs, sentences, chunks or by a separator (at most 10,000 pieces); or turns a list into one text, optionally through a template such as <code>- {title} ({year})</code>.</td></tr><tr><td>Extract with pattern</td><td>Finds the first match, every match or named groups of a regular expression; a pattern that runs longer than one second stops.</td></tr><tr><td>Calculate</td><td>Works out a number or true/false from named inputs: <code>+ - * / // % **</code>, comparisons, <code>and or not</code> and <code>min max abs round floor ceil</code>. Nothing else is accepted.</td></tr><tr><td>Current date</td><td>The time the run started, as <code>iso</code>, <code>date</code>, <code>time</code> or a pattern like <code>YYYY-MM-DD</code>.</td></tr></tbody></table><p>Many settings can come from an earlier step instead: turn on <strong>Take from a wire</strong> under the setting and the step gets an input pin of that name. Older graphs that use Pass through, Format as text, Get first item or Count items still run; Pick item and Summarize rows replace the last two.</p>"
+        ],
+        [
+          "flow",
+          "Flow and workflow",
+          "<table><thead><tr><th>Node</th><th>What it does</th></tr></thead><tbody><tr><td><strong>Branch</strong></td><td>Sends a value down the true or the false path. Steps on the other path are skipped.</td></tr><tr><td><strong>Merge</strong></td><td>Takes two to eight inputs and continues with the one from the path that ran.</td></tr><tr><td><strong>Run a blueprint</strong></td><td>Runs a published revision of a saved blueprint as one step. Its pins are the child's Input and Output nodes.</td></tr><tr><td><strong>For each item</strong></td><td>Runs a published revision once per list item and returns <code>results</code> and <code>errors</code>. The child cannot read or write files.</td></tr></tbody></table>"
         ],
         [
           "models",
-          "Models, adapters and tools",
-          "<table><thead><tr><th>Node</th><th>What it does</th></tr></thead><tbody><tr><td><strong>Model</strong></td><td>Generates text or typed JSON from named inputs with a local Transformers checkpoint.</td></tr><tr><td><strong>Reasoning</strong></td><td>Like Model, for checkpoints with explicit thinking support; returns a typed final answer.</td></tr><tr><td><strong>Adapter</strong></td><td>Attaches trained LoRA weights to a compatible Model or Reasoning node.</td></tr><tr><td><strong>Tool</strong></td><td>Requests an action, waits for your approval, then returns a receipt.</td></tr></tbody></table><p>For a Model node with several outputs, ask for a JSON object keyed by the output names. Plain-text response mode uses a single text output.</p>"
+          "Models and training",
+          "<table><thead><tr><th>Node</th><th>What it does</th></tr></thead><tbody><tr><td><strong>Model</strong></td><td>Generates text or typed JSON from named inputs with a local Transformers or <a href=\"magnite-docs://article/model-types?section=three-artifacts\">GGUF</a> checkpoint. Transformers checkpoints can use a <a href=\"magnite-docs://article/lora\">LoRA</a> adapter, chosen in the binding.</td></tr><tr><td><strong>Reasoning</strong></td><td>Like Model, for checkpoints with explicit thinking support; returns a typed final answer.</td></tr><tr><td><strong>Train adapter</strong></td><td>Queues a LoRA adapter on a base checkpoint from a Training dataset after you approve it.</td></tr></tbody></table><p>For a Model node with several outputs, ask for a JSON object keyed by the output names. Plain-text response mode uses a single text output.</p><p>See <a href=\"magnite-docs://article/blueprint-models\">Models in Blueprints</a> for supported checkpoints, constrained JSON and the small-model-first pattern.</p>"
+        ],
+        [
+          "tools",
+          "Files and tools",
+          "<table><thead><tr><th>Node</th><th>What it does</th></tr></thead><tbody><tr><td><strong>Read files</strong></td><td>Takes a folder and returns one row per matching file with its <code>path</code>, <code>name</code> and <code>text</code>, after one approval.</td></tr><tr><td><strong>Write a file</strong></td><td>Saves a value as text, JSON, CSV or Markdown to a path in an existing folder after an approval that shows the path and a preview.</td></tr><tr><td><strong>Run command</strong></td><td>Runs one program from a command template such as <code>scripts/notify.sh {path}</code>. Each <code>{field}</code> fills only its own word and no shell runs. The <a href=\"magnite-docs://article/blueprint-safety?section=cards\">approval card</a> shows the program, every argument, the working folder and the time limit (1 to 600 seconds).</td></tr><tr><td><strong>Open</strong></td><td>Opens a file from the working folder, or an http(s) address, in its usual app, after approval.</td></tr></tbody></table><div class=\"article-callout\"><strong>Commands run as you</strong>Shells and interpreters (such as <code>sh -c</code> or <code>python -c</code>) are refused when an argument takes a value; put the steps in a script and pass it the value. A value that starts with <code>-</code> reaches the program as an option, so check the arguments on the approval card.</div><p>The older Request approval, Adapter and Pi Agent nodes are no longer offered. Graphs that contain Request approval or Adapter still run; a Pi Agent node shows a validation error until you replace it with a Model node.</p>"
         ],
         [
           "types",
           "Ports and types",
-          "<p>Ports carry text, numbers, booleans, arrays or objects. An integer output can feed a number input. Refine array and object schemas in the inspector, including item types and required fields. The key is used in connections and JSON; the label is what the canvas shows.</p>"
+          "<p>Ports carry text, numbers, booleans, arrays or objects. An integer output can feed a number input. Refine array and object schemas in the inspector, including item types and required fields. The key is used in connections and JSON; the label is what the canvas shows. Model, Reasoning and Build an object nodes let you add named data ports.</p>"
         ]
       ],
       "requires": "blueprints_and_tools"
+    },
+    {
+      "id": "blueprint-examples",
+      "title": "Blueprint examples, step by step",
+      "short": "Blueprint examples",
+      "group": "Using Magnite Space",
+      "type": "GUIDE",
+      "icon": "play",
+      "description": "Walk through the bundled example workflows, then build a small one of your own from five steps.",
+      "sources": [
+        "blueprints",
+        "workflow"
+      ],
+      "requires": "blueprints_and_tools",
+      "sections": [
+        [
+          "tour",
+          "The nine bundled examples",
+          "<p>The first time the app connects, the <a href=\"magnite-docs://article/blueprints\">Blueprints</a> library receives nine examples, and their sample files are copied to <code>tool-workspace/examples/</code> inside the data folder. Model steps use the smallest local checkpoint you have downloaded, or ask you to choose one. Each example is added once; if you delete one it does not come back, so duplicate an example before changing it heavily.</p><table><thead><tr><th>Example</th><th>What it shows</th></tr></thead><tbody><tr><td><strong>A · Summarize one file</strong></td><td>Inputs → Read files → Pick item → text template → Model → Write a file: the smallest useful workflow with approvals.</td></tr><tr><td><strong>B · Literature table</strong> and <strong>Read one paper</strong></td><td>A reusable child blueprint run once per file with For each, a small model with a Reasoning fallback, and a CSV table plus a written synthesis.</td></tr><tr><td><strong>C · Support inbox</strong> (six blueprints)</td><td>Typed JSON answers, <a href=\"magnite-docs://article/knowledge\">Knowledge</a>, rules with Calculate and Branch, a command, labeled test cases and learning from corrections.</td></tr></tbody></table>"
+        ],
+        [
+          "summarize",
+          "Example A: summarize one file",
+          "<ol><li>Open <strong>Example A · Summarize one file</strong> and the <strong>Test cases</strong> tab.</li><li>Fill the folder Input with <code>examples/documents</code> and the file Input with <code>report.md</code>. <strong>Choose…</strong> fills in a path for you.</li><li>Choose <strong>Start run</strong>. The Read files step asks to read the folder: the card shows the pattern, how many files match and their first names. Approve it.</li><li>Pick item takes the file, a text template turns it into a prompt and the Model step writes the summary. The Write a file step then asks to save <code>summary.md</code>, showing the exact path, size and a preview.</li><li>Open the run trace to see what each step received and returned.</li></ol><p>Point the Inputs at your own folder to reuse it. Writing replaces an existing file only when the step's <strong>Overwrite</strong> setting is Yes.</p>"
+        ],
+        [
+          "literature",
+          "Example B: a table from many files",
+          "<p>Run <strong>Example B · Literature table</strong> with <code>examples/papers</code>. Read files returns one row per paper. <strong><a href=\"magnite-docs://article/blueprint-nodes?section=flow\">For each item</a></strong> runs the child blueprint <strong>Read one paper</strong> on every row. The child splits the paper into chunks, takes the first, and asks a small Model for typed fields (title, year, method, data, results and limits); if that fails, a Reasoning step tries more carefully and Merge keeps whichever answer exists. Back in the parent, Sort rows puts the papers newest first and Write a file saves them as <code>literature.csv</code>. Join lists the findings for a Reasoning step that writes <code>synthesis.md</code>, and papers that could not be read are listed separately.</p><p>While For each runs the canvas shows progress such as <code>12 / 200</code> on the node. Open <strong>Read one paper</strong> on its own to improve the extraction; publish it, then re-pin the parent step to the new revision from Connections.</p>"
+        ],
+        [
+          "inbox",
+          "Example C: a support inbox",
+          "<table><thead><tr><th>Blueprint</th><th>What it does</th></tr></thead><tbody><tr><td>Triage one email</td><td>A small Model returns typed JSON: queue, priority, customer, order ID, refund amount and a summary, with a Reasoning fallback and a Validate step. It comes with three labeled cases for <strong>Evaluate…</strong>.</td></tr><tr><td>Answer one email</td><td>Searches your Knowledge documents, drafts a reply and checks whether it cites a passage; with no documents it says a person will follow up.</td></tr><tr><td>Apply rules</td><td>Decides whether a person must review: a refund over 100 or priority 4 and up.</td></tr><tr><td>Process one email</td><td>Runs the three above for one email.</td></tr><tr><td>Morning inbox</td><td>Try <code>examples/inbox</code> and <code>[]</code>. Processes every email, writes a triage table and a report, then asks to run <code>examples/scripts/notify.sh</code>.</td></tr><tr><td>Learn from corrections</td><td>Saves corrected rows to a Training dataset and queues an adapter.</td></tr></tbody></table>"
+        ],
+        [
+          "first-own",
+          "Build your first one: a request record",
+          "<p>Choose <strong>Create new</strong> and add five steps:</p><table><thead><tr><th>Step</th><th>Node</th><th>Produces</th></tr></thead><tbody><tr><td>Incoming request</td><td>Input (text)</td><td>The text you type at run time</td></tr><tr><td>Summarize request</td><td>Model, response format Plain text</td><td>A one-line summary</td></tr><tr><td>Review status</td><td>Transform · Provide a constant: <code>\"Needs review\"</code></td><td>Fixed text</td></tr><tr><td>Build record</td><td>Transform · Build an object with ports <code>summary</code> and <code>status</code></td><td>One JSON object</td></tr><tr><td>Record</td><td>Output</td><td>The workflow result</td></tr></tbody></table><p>Wire them in order, choose a checkpoint in the Model step's <strong>Configure node…</strong>, and <strong>Publish</strong>. In Test cases enter “Please send replacement labels for order 245.” and start the run: the result is an object with a model-written <code>summary</code> and the status <code>Needs review</code>.</p>"
+        ],
+        [
+          "adapt",
+          "Make an example your own",
+          "<ul><li>Change one thing at a time and run the same test case after each change.</li><li>Give a Model step a short, specific system prompt and typed output ports; JSON with named fields is easier to check than free text.</li><li>Add labeled cases and use Evaluate before and after a prompt change, so you see the pass rate move rather than judging from one run.</li><li>Once it works, run it from a conversation in Blueprint mode or set it to <a href=\"magnite-docs://article/blueprint-runs?section=automatic\">run automatically</a>.</li></ul>"
+        ]
+      ]
+    },
+    {
+      "id": "blueprint-runs",
+      "title": "Run, debug and automate Blueprints",
+      "short": "Runs & automation",
+      "group": "Using Magnite Space",
+      "type": "GUIDE",
+      "icon": "refresh-cw",
+      "description": "Start runs with the right inputs, read the trace, handle failures, schedule runs and measure a workflow with labeled cases.",
+      "sources": [
+        "blueprints",
+        "workflow"
+      ],
+      "requires": "blueprints_and_tools",
+      "sections": [
+        [
+          "inputs",
+          "Give a run its inputs",
+          "<p>In <strong>Test cases</strong>, choose the whole blueprint or one node, then a saved sample or your own input.</p><ul><li>A full run takes a JSON object keyed by Input node, for example <code>{\"request\": \"Where is my order?\"}</code>.</li><li>A single-node test takes an object keyed by that node's input port names.</li><li>When there is only one text input, plain text works for both.</li><li>File and folder Inputs get a <strong>Choose…</strong> button that fills in the path.</li></ul><p>A draft with unpublished changes asks to <strong>Save and run</strong>, because runs always use a published revision.</p><figure class=\"screenshot\" data-image=\"blueprints-test-cases\"><figcaption>Test cases: the run setup on the right and each step's input and output on the left.</figcaption></figure>"
+        ],
+        [
+          "trace",
+          "Read the run trace",
+          "<p>The trace lists every step with its inputs, outputs and timing, in the order they ran. Use it to find the first step whose output is wrong; everything after it only inherits the problem.</p><figure class=\"screenshot\" data-image=\"blueprints-run-details\"><figcaption>Run details for a failed run: the failing step shows its input, its output and why it was rejected.</figcaption></figure><table><thead><tr><th>Trace label</th><th>Meaning</th></tr></thead><tbody><tr><td>Skipped · not on the path taken</td><td>A Branch sent the value down the other path; the step did not run.</td></tr><tr><td>Passed after 2 retries</td><td>A Model step's first answers were rejected and it was asked again with the reason.</td></tr><tr><td>Took the failure path</td><td>The step failed and its Failed pin ran the steps wired to it.</td></tr></tbody></table><p><strong>Run history</strong> reopens any earlier run with its trace, even after the graph has changed. For each lists its first 200 items in the trace, then a count of the rest.</p><figure class=\"screenshot\" data-image=\"blueprints-run-history\"><figcaption>Run history keeps every run with its status, source and timing.</figcaption></figure>"
+        ],
+        [
+          "failures",
+          "When a step fails",
+          "<ul><li><strong>Missing binding or checkpoint</strong>: the check beside the tabs lists it before the run starts; select it to jump to the step.</li><li><strong>Model answer rejected</strong>: give the step one or two retries, simplify its output ports, or use a larger checkpoint.</li><li><strong>Validate data or Calculate fails</strong>: the message names the rule or input; check the trace for the value it received.</li><li><strong>Approval denied or expired</strong>: the action does not happen; start the run again when you are ready to approve it.</li><li><strong>Command exits with an error</strong>: the step stops unless <em>If it exits with an error</em> is set to continue with the exit code. A timeout always stops it.</li></ul><p>Set <strong>If this step fails</strong> to take the failure path when you can handle the problem inside the workflow, for example by sending the input to a larger model.</p>"
+        ],
+        [
+          "automatic",
+          "Run automatically",
+          "<p><strong>Run automatically…</strong> in Test cases starts the latest published revision:</p><ul><li><strong>On a schedule</strong>: every day at a set time, or every few minutes.</li><li><strong>When files arrive</strong> in a folder and stay unchanged for a few seconds. The folder goes to one Input and the new file names to another.</li></ul><p>Triggers run only while Magnite is open. A daily time missed while the app was closed runs once at start-up. Standing approvals let these runs read the watched folder and write files in one chosen folder without asking; commands, opening files and training still wait for a person, for up to 12 hours. The Connections view marks blueprints that run automatically.</p>"
+        ],
+        [
+          "evaluate",
+          "Measure it with labeled cases",
+          "<p><strong>Evaluate…</strong> runs the published revision once per labeled case. A case has <code>inputs</code> and the <code>expected</code> value of each Output. The report gives the pass rate overall and per field, the failing cases, and how the previous revision did. Text is compared without case or surrounding spaces.</p><p>Write cases for the common situations and for the awkward ones you have seen fail. <a href=\"magnite-docs://article/blueprints\">Blueprints</a> with Files or Tool steps cannot be evaluated, because they would ask for approval once per case; test the core logic in a child blueprint and evaluate that.</p>"
+        ],
+        [
+          "connections",
+          "Connections between blueprints",
+          "<p><strong>Connections</strong>, beside Recent runs, draws every blueprint as a card, callers on the left, with a line for each Run a blueprint or For each step labeled with the revision it pins. A dashed amber line pins an older revision than the latest; a dashed red line runs a blueprint that was deleted.</p><p>Select a line to <strong>Use the latest revision</strong> or <strong>Replace</strong> the child with another blueprint. Either saves a new revision of the caller. If the caller would be left with unconnected pins, nothing changes and the message says what to connect.</p>"
+        ],
+        [
+          "limits",
+          "Limits",
+          "<table><thead><tr><th>What</th><th>Limit</th></tr></thead><tbody><tr><td>Runs waiting or running</td><td>8, executed one at a time</td></tr><tr><td>Nesting of blueprints</td><td>3 levels; a blueprint cannot call itself</td></tr><tr><td>For each</td><td>1,000 items (default 200); no Files or Tool steps in the child</td></tr><tr><td>Read files</td><td>1,000 files (default 200) and 8 MiB of text</td></tr><tr><td>Write a file</td><td>16 MiB</td></tr><tr><td>Split text</td><td>10,000 pieces</td></tr><tr><td>Dataset snapshots / step trace</td><td>16 MiB / 32 MiB per run</td></tr><tr><td>Command time limit</td><td>1–600 seconds, default 60</td></tr></tbody></table><p>Runs with Tool, Files or Workflow steps start only from the desktop app.</p>"
+        ]
+      ]
+    },
+    {
+      "id": "blueprint-safety",
+      "title": "Approvals, permissions and run records",
+      "short": "Approvals & safety",
+      "group": "Using Magnite Space",
+      "type": "CONCEPT",
+      "icon": "info",
+      "description": "Which steps ask before acting, what each approval card shows, and what a run keeps on this computer.",
+      "sources": [
+        "blueprints",
+        "privacy"
+      ],
+      "requires": "blueprints_and_tools",
+      "sections": [
+        [
+          "who-asks",
+          "What asks first",
+          "<table><thead><tr><th>Step</th><th>Approval</th></tr></thead><tbody><tr><td>Read files</td><td>One approval per folder read</td></tr><tr><td>Write a file</td><td>Every write</td></tr><tr><td>Run command, Open</td><td>Every action</td></tr><tr><td>Train adapter</td><td>Every job</td></tr><tr><td>Save to dataset</td><td>None: it changes only the app's own data, and runs only in local runs</td></tr><tr><td>Model, <a href=\"magnite-docs://article/knowledge\">Knowledge</a>, Transform, Flow</td><td>None: they compute inside the app</td></tr></tbody></table><p>Nothing runs on a model's say-so. A model step can only produce values; the steps you wired decide what is done with them, and every action outside the app waits for you.</p>"
+        ],
+        [
+          "cards",
+          "Read the approval card",
+          "<figure class=\"screenshot\" data-image=\"tool-approval\"><figcaption>An approval card for a command: the program, its arguments, the working folder and the time left to decide.</figcaption></figure><ul><li><strong>Read files</strong>: the folder, the pattern, the number of matching files and the first names.</li><li><strong>Write a file</strong>: the exact path, the size, a preview and whether it replaces a file.</li><li><strong>Run command</strong>: the program, every argument, the working folder and the time limit.</li><li><strong>Open</strong>: the file or http(s) address to open.</li><li><strong>Train adapter</strong>: the dataset and its rows, the base checkpoint and the settings.</li></ul><p>Approvals that a child blueprint asks for appear on the parent step, in Test cases and on the canvas.</p>"
+        ],
+        [
+          "commands",
+          "How commands stay contained",
+          "<p>A command template such as <code>scripts/notify.sh {path}</code> is split into words when you save it, and each <code>{field}</code> fills only its own word. No shell runs, so a value containing spaces, <code>;</code>, <code>|</code> or <code>$(...)</code> is passed as plain text and can never add a command. The first word is the program and cannot take a value.</p><p>Programs that run their arguments as code are refused when an argument takes a value: shells such as <code>sh -c</code> or <code>cmd /c</code>, interpreters such as <code>python -c</code>, and <code>env</code>, <code>xargs</code>, <code>ssh</code>, <code>git</code>, <code>find</code>, <code>awk</code> and <code>sed</code>. Put the steps in a script and pass it the value. A value that starts with <code>-</code> still reaches the program as an option, so read the arguments on the card. On Windows, write paths with forward slashes.</p><div class=\"article-callout\"><strong>Commands run as you</strong>An approved command has your account's permissions. It can change files or start other programs; deny anything you did not intend.</div>"
+        ],
+        [
+          "standing",
+          "Standing approvals for automatic runs",
+          "<p>A blueprint set to run automatically can hold two standing approvals: reading the watched folder, and writing files in one folder you choose. Nothing else is pre-approved. Commands, opening files and training always wait for a person, for up to 12 hours.</p>"
+        ],
+        [
+          "records",
+          "What a run keeps",
+          "<p>Run history is stored on this computer in the data folder. It keeps each step's typed inputs and outputs, dataset snapshots, and local model and adapter paths. Deleting a blueprint does not delete its recorded runs.</p><p>The approval audit keeps each decision and its outcome. The content of a file a step asks to write is shown while the approval is pending and kept in memory until the app closes; the audit stores neither that content nor its path. Command output may contain serial numbers, user names or file contents, so treat run history as private when you back up or share your profile, and check screenshots before sharing them.</p>"
+        ]
+      ]
+    },
+    {
+      "id": "blueprint-models",
+      "title": "Models in Blueprints: checkpoints, engines and adapters",
+      "short": "Models in Blueprints",
+      "group": "Using Magnite Space",
+      "type": "REFERENCE",
+      "icon": "cpu",
+      "description": "Which checkpoints Model and Reasoning steps accept, how they generate, and how to make small models reliable.",
+      "sources": [
+        "blueprints",
+        "limits"
+      ],
+      "requires": "blueprints_and_tools",
+      "sections": [
+        [
+          "checkpoints",
+          "Which checkpoints work",
+          "<p>Model and Reasoning steps load the checkpoint chosen in their binding and release it when the run ends.</p><ul><li><strong>Transformers</strong>: a complete, unquantized Safetensors checkpoint of a decoder-only model, with its tokenizer files. These can use a <a href=\"magnite-docs://article/lora\">LoRA</a> adapter.</li><li><strong><a href=\"magnite-docs://article/model-types?section=three-artifacts\">GGUF</a></strong>: a single file run through llama.cpp with greedy decoding and up to an 8,192-token context. No LoRA adapters. A GGUF without a <a href=\"magnite-docs://article/tokens-context?section=format\">chat template</a> runs with a plain prompt.</li></ul><p>When a registered model has both, the Transformers weights are used. A package without the optional ML components runs GGUF checkpoints only.</p><figure class=\"screenshot\" data-image=\"blueprints-model-binding\"><figcaption>A Model step's binding: the base checkpoint and engine, its LoRA adapter, and Train adapter.</figcaption></figure>"
+        ],
+        [
+          "reasoning",
+          "Model or Reasoning",
+          "<p>A <strong>Reasoning</strong> step is for checkpoints whose chat template supports explicit thinking; others are listed as “no thinking” and cannot be chosen. It thinks first and then returns a typed final answer. Use it where a task needs several steps of work, and a plain Model step where a direct answer is enough: thinking costs time and tokens.</p>"
+        ],
+        [
+          "json",
+          "Typed answers and constrained JSON",
+          "<p>For a step with several outputs, ask for a JSON object keyed by the output names. With <strong>constrained JSON</strong> the answer is kept to the ports' shape while it is generated: types, required fields and no unknown fields. Value rules such as a minimum are checked afterwards and can trigger a retry. Reasoning answers are constrained after the thinking on Torch and checked afterwards on GGUF.</p><p>Keep output schemas small. Several simple fields (a category from a short list, a number, a short text) are far more reliable with small models than one large nested object.</p>"
+        ],
+        [
+          "small-first",
+          "The small-model-first pattern",
+          "<div class=\"concept-flow\"><span>Small Model, 1 retry</span><i>→</i><span>Failed pin</span><i>→</i><span>Reasoning step</span><i>→</i><span>Merge</span></div><p>Most inputs are handled quickly by the small model. Only the ones it cannot answer in the required shape go to the larger step, and Merge continues with whichever answer exists. Put a Branch before an expensive step when a cheap rule can decide it is not needed: skipped steps cost nothing.</p>"
+        ],
+        [
+          "memory",
+          "Memory, budgets and the readiness check",
+          "<p>The check beside the tabs estimates the memory a step needs from the checkpoint's weights, the device and the output token budget. If it does not fit, choose a smaller checkpoint or lower the budget. Leave room in the context for the input and the output together; a long input with a large budget can exceed a small model's window.</p>"
+        ],
+        [
+          "train",
+          "Specialize a step with an adapter",
+          "<ol><li>Publish the workflow.</li><li>Right-click the Model or Reasoning step and choose <strong>Train adapter…</strong>.</li><li>Add examples as JSON with named <code>inputs</code> and <code>outputs</code> matching the step's ports, and queue the job.</li><li>Follow it in Training. When it completes, <strong>Bind completed adapter</strong> publishes a revision that uses it.</li></ol><p>Adapters need PEFT LoRA weights trained on the same base checkpoint with a compatible tokenizer. The <strong>Learn from corrections</strong> example shows the same loop built from Save to dataset and Train adapter steps.</p>"
+        ]
+      ]
     },
     {
       "id": "training-studio",
@@ -497,12 +754,12 @@
         [
           "studio",
           "Studio: set up a run in Train",
-          "<p>Open <strong>Training</strong>. <strong>Train</strong> sits at the top of Studio: it holds the settings for your next run. Below it you see the latest run's results and saved configuration, so you can set up the next iteration with the last one in view.</p><ol><li>Choose a base model (a Transformers checkpoint, not GGUF).</li><li>Choose an imported dataset, or <em>Import file…</em>: JSONL, CSV or plain text.</li><li>Choose <strong>Edit settings</strong> to adjust the method (LoRA or QLoRA), epochs, learning rate, batch size and sequence length. <em>Advanced settings</em> and <em>Output options</em> hold the rest.</li></ol><p><strong>+ New run</strong> opens the same settings in a larger dialog. Save a recipe as a preset to reuse it. The resource estimate shows whether the run should fit your device.</p>"
+          "<p>Open <strong>Training</strong>. <strong>Train</strong> sits at the top of Studio: it holds the settings for your next run. Below it you see the latest run's results and saved configuration, so you can set up the next iteration with the last one in view.</p><ol><li>Choose a base model (a Transformers checkpoint, not <a href=\"magnite-docs://article/model-types?section=three-artifacts\">GGUF</a>).</li><li>Choose an imported dataset, or <em>Import file…</em>: <a href=\"magnite-docs://article/dataset-format?section=formats\">JSONL</a>, CSV or plain text.</li><li>Choose <strong>Edit settings</strong> to adjust the method (LoRA or <a href=\"magnite-docs://article/lora?section=quantization\">QLoRA</a>), epochs, learning rate, batch size and sequence length. <em>Advanced settings</em> and <em>Output options</em> hold the rest.</li></ol><p><strong>+ New run</strong> opens the same settings in a larger dialog. Save a recipe as a preset to reuse it. The resource estimate shows whether the run should fit your device.</p><table><thead><tr><th>Setting</th><th>Default</th></tr></thead><tbody><tr><td>Method</td><td>LoRA (QLoRA uses 4-bit or 8-bit base weights)</td></tr><tr><td>Rank / alpha</td><td>8 / 16</td></tr><tr><td>Target modules</td><td><code>q_proj,v_proj</code></td></tr><tr><td>Epochs</td><td>3</td></tr><tr><td>Learning rate</td><td>0.0002</td></tr><tr><td>Batch size</td><td>1</td></tr><tr><td>Sequence length</td><td>512 tokens</td></tr><tr><td><a href=\"magnite-docs://article/generalization?section=magnite\">Validation split</a></td><td>0% (up to 50%)</td></tr><tr><td>Seed</td><td>42</td></tr></tbody></table><p>See <a href=\"magnite-docs://article/parameters\">How training parameters change the experiment</a> for what each one does.</p>"
         ],
         [
           "watch",
           "Watch it run",
-          "<p>Start the run and follow its steps, loss and device usage live. The <strong>Event log</strong> records what happened, including warnings and errors; use <strong>Follow latest</strong> to stay at the newest entry. <strong>Stop run</strong> asks the trainer to stop at the next safe point.</p><div class=\"concept-flow\"><span>Base model + dataset</span><i>→</i><span>Recipe</span><i>→</i><span>Run</span><i>→</i><span>Adapter</span></div>"
+          "<p>Start the run and follow its steps, loss and device usage live. The <strong>Event log</strong> records what happened, including warnings and errors; use <strong>Follow latest</strong> to stay at the newest entry. <strong>Stop run</strong> asks the trainer to stop at the next safe point.</p><div class=\"concept-flow\"><span>Base model + dataset</span><i>→</i><span>Recipe</span><i>→</i><span>Run</span><i>→</i><span>Adapter</span></div><p>The first messages are <em>Loading base model</em> and <em>Preparing dataset</em>; steps start after that. Only one training job runs at a time, and others wait in the queue. Stopping is cooperative: a step that is already running finishes first. A stopped or failed run cannot be resumed; start a new run with the same settings.</p>"
         ],
         [
           "observatory",
@@ -512,7 +769,7 @@
         [
           "use",
           "Use the result",
-          "<p>A finished run produces an adapter in Library → Adapters. Activate it and compare its replies with the base model on prompts it did not train on. See <a href=\"magnite-docs://article/first-run\">Anatomy of a training run</a> for the full workflow.</p>"
+          "<p>A finished run produces an adapter in <a href=\"magnite-docs://article/adapters\">Library → Adapters</a>. Activate it and compare its replies with the base model on prompts it did not train on. See <a href=\"magnite-docs://article/first-run\">Anatomy of a training run</a> for the full workflow.</p><p>Unload the chat model before a long run: inference and training compete for the same memory.</p>"
         ]
       ]
     },
@@ -533,22 +790,27 @@
         [
           "before-you-start",
           "The parts of an experiment",
-          "<p>A training run connects four decisions: which pretrained behavior you start with, which examples you supply, which parameters can change, and how you judge the result. The buttons in the app correspond to these decisions; a successful job only confirms that the computation completed.</p><p>The training base is a compatible Transformers model. A GGUF snapshot belongs to the inference workflow. The dataset supplies the examples, the recipe controls optimization, and the resulting adapter must be evaluated with its matching base.</p>"
+          "<p>A training run connects four decisions: which pretrained behavior you start with, which examples you supply, which parameters can change, and how you judge the result. The buttons in the app correspond to these decisions; a successful job only confirms that the computation completed.</p><p>The training base is a compatible Transformers model. A <a href=\"magnite-docs://article/model-types?section=three-artifacts\">GGUF</a> snapshot belongs to the inference workflow. The dataset supplies the examples, the recipe controls optimization, and the resulting adapter must be evaluated with its matching base.</p>"
         ],
         [
           "prepare",
           "Prepare the base and dataset",
-          "<p>In Library, download or locate compatible transformer weights. In Training, import a UTF-8 JSONL, CSV or text file. Review the imported row count and inspect the examples before starting.</p><p>A useful first dataset is consistent, easy to inspect, and specific to your task. Keep a separate set of evaluation prompts that the model will not train on.</p>"
+          "<p>In Library, download or locate compatible transformer weights. In Training, import a UTF-8 JSONL, CSV or text file. Review the imported row count and inspect the examples before starting.</p><p>A useful first dataset is consistent, easy to inspect, and specific to your task. Keep a separate set of evaluation prompts that the model will not train on.</p><p>Do not have data yet? <a href=\"magnite-docs://article/dataset-format\">Dataset structure and conversation formats</a> has two-row examples in each format you can download, import and train on to check the whole workflow in a few minutes before preparing real data.</p>"
         ],
         [
           "configure",
           "Make a small, named experiment",
-          "<p>Open the run configuration in Training. Select the base model and imported dataset. Give the adapter a descriptive name. Begin with LoRA and quantization None when your setup supports them.</p><p>Choose a batch size and sequence length that fit your machine. The resource estimate is advisory. A successful short run checks the workflow; it does not prove the recipe will generalize.</p><div class=\"article-callout\"><strong>Keep the comparison simple</strong>Record the dataset, base snapshot and configuration. Change one important setting at a time.</div>"
+          "<p>Open the run configuration in Training. Select the base model and imported dataset. Give the adapter a descriptive name. Begin with <a href=\"magnite-docs://article/lora\">LoRA</a> and quantization None when your setup supports them.</p><p>Choose a batch size and sequence length that fit your machine. The resource estimate is advisory. A successful short run checks the workflow; it does not prove the recipe will generalize.</p><div class=\"article-callout\"><strong>Keep the comparison simple</strong>Record the dataset, base snapshot and configuration. Change one important setting at a time.</div>"
+        ],
+        [
+          "worked-example",
+          "A first experiment, step by step",
+          "<ol><li>Write 20–50 examples of one behavior, such as answering support questions in a fixed three-part structure. Set aside 10 more requests that are <em>not</em> in the file.</li><li>Import the file and check the row count matches what you wrote.</li><li>Choose a small instruction-tuned Transformers model, LoRA, rank 8, three epochs and the default <a href=\"magnite-docs://article/parameters?section=recipe\">learning rate</a>. Name the adapter after the dataset and date.</li><li>Run it, then activate the adapter and send your 10 held-back requests. Send the same requests to the base model.</li><li>Note which replies improved, which got worse, and whether unrelated prompts still work. Change one thing, such as more examples or another epoch, and repeat.</li></ol>"
         ],
         [
           "observe",
           "Watch the run",
-          "<p>Follow status, steps and loss in Studio. Open Observatory to review history and compare runs. Enable a validation split when you have enough examples for a held-out set; a split of zero produces no held-out validation measurements.</p><p>Missing telemetry means unknown, not zero. Device-wide memory can include other applications. Use the event log to understand a failed or stopped run.</p>"
+          "<p>Follow status, steps and loss in Studio. Open <a href=\"magnite-docs://article/training-studio?section=observatory\">Observatory</a> to review history and compare runs. Enable a <a href=\"magnite-docs://article/generalization?section=magnite\">validation split</a> when you have enough examples for a held-out set; a split of zero produces no held-out validation measurements.</p><p>Missing telemetry means unknown, not zero. Device-wide memory can include other applications. Use the event log to understand a failed or stopped run.</p>"
         ],
         [
           "evaluate",
@@ -573,12 +835,12 @@
         [
           "pages",
           "What each page controls",
-          "<table><thead><tr><th>Page</th><th>Controls</th></tr></thead><tbody><tr><td>General</td><td>Your name for greetings, keyboard shortcuts, resetting preferences.</td></tr><tr><td>Appearance</td><td>Light, dark or System theme, interface size and Reduce motion.</td></tr><tr><td>Chat</td><td>Send key, context meter style and automatic compaction.</td></tr><tr><td>Runtime</td><td>The default inference engine.</td></tr><tr><td>Storage &amp; privacy</td><td>Data directory, model cache, partial downloads, exporting and deleting chats.</td></tr><tr><td>Notifications</td><td>Alerts when training or downloads finish.</td></tr><tr><td>Diagnostics</td><td>Backend status, installed engines, hardware and logs.</td></tr><tr><td>Updates</td><td>Checking for and installing preview updates.</td></tr></tbody></table>"
+          "<table><thead><tr><th>Page</th><th>Controls</th></tr></thead><tbody><tr><td>General</td><td>Your name for greetings, keyboard shortcuts, resetting preferences.</td></tr><tr><td>Appearance</td><td>Light, dark or System theme, interface size, Reduce motion, the background grid and whether the window opens maximized.</td></tr><tr><td>Chat</td><td>Send key, context meter style and automatic compaction.</td></tr><tr><td>Runtime</td><td>The default inference engine.</td></tr><tr><td>Storage &amp; privacy</td><td>Data directory, model cache, partial downloads, exporting and deleting chats.</td></tr><tr><td>Notifications</td><td>Alerts when training or downloads finish.</td></tr><tr><td><a href=\"magnite-docs://article/troubleshooting?section=report\">Diagnostics</a></td><td>Backend status, installed engines, hardware and logs.</td></tr><tr><td>Updates</td><td>Checking for and installing preview updates.</td></tr><tr><td>Profile</td><td>A summary of your workspace on this computer, and a shortcut to edit your name.</td></tr></tbody></table><p>Changes to the default engine apply to the next model you load; the current model keeps its engine. torch and Ollama are chosen per conversation in Model settings rather than globally.</p>"
         ],
         [
           "storage",
           "Where your data lives",
-          "<p>Conversations, datasets, adapters, Knowledge indexes and Blueprints live in the data directory (<code>~/.magnite</code> on Linux and macOS, <code>%APPDATA%/Magnite</code> on Windows). Downloaded Hub models live in the shared Hugging Face cache, which other tools can also use.</p><p>You can choose another data directory; the change applies after a restart and existing data is not moved.</p>",
+          "<p>Conversations, datasets, adapters, <a href=\"magnite-docs://article/knowledge\">Knowledge</a> indexes and <a href=\"magnite-docs://article/blueprints\">Blueprints</a> live in the data directory (<code>~/.magnite</code> on Linux and macOS, <code>%APPDATA%/Magnite</code> on Windows). Downloaded Hub models live in the shared Hugging Face cache, which other tools can also use.</p><p>You can choose another data directory; the change applies after a restart and existing data is not moved.</p><p>The <code>MAGNITE_HOME</code> environment variable overrides both the default and the saved choice. App preferences, such as theme, saved Docs articles and window size, are kept separately in your system's settings store (on Linux usually under <code>~/.config</code>).</p>",
           {
             "requires": "blueprints_and_tools"
           }
@@ -586,7 +848,7 @@
         [
           "storage",
           "Where your data lives",
-          "<p>Conversations, datasets, adapters and Knowledge indexes live in the data directory (<code>~/.magnite</code> on Linux and macOS, <code>%APPDATA%/Magnite</code> on Windows). Downloaded Hub models live in the shared Hugging Face cache, which other tools can also use.</p><p>You can choose another data directory; the change applies after a restart and existing data is not moved.</p>",
+          "<p>Conversations, datasets, adapters and Knowledge indexes live in the data directory (<code>~/.magnite</code> on Linux and macOS, <code>%APPDATA%/Magnite</code> on Windows). Downloaded Hub models live in the shared Hugging Face cache, which other tools can also use.</p><p>You can choose another data directory; the change applies after a restart and existing data is not moved.</p><p>The <code>MAGNITE_HOME</code> environment variable overrides both the default and the saved choice. App preferences, such as theme, saved Docs articles and window size, are kept separately in your system's settings store (on Linux usually under <code>~/.config</code>).</p>",
           {
             "requires": "!blueprints_and_tools"
           }
@@ -597,9 +859,14 @@
           "<ul><li><strong>Partial downloads</strong> lists unfinished Hub downloads and their size; delete them to reclaim space.</li><li>Delete models from Library or a model's Hub page.</li><li><strong>Export chats</strong> saves every conversation to one JSON file; <strong>Delete chats…</strong> removes them.</li></ul>"
         ],
         [
+          "backup",
+          "Back up and restore",
+          "<ol><li>Stop training jobs and unload the model.</li><li>Close the app so the local service exits.</li><li>Copy the whole data directory and the app's settings folder.</li><li>Back up your original datasets and documents, and any models you cannot download again, separately.</li></ol><p>Restore with the same app version and the same folder paths first: records can contain absolute paths, and there is no automatic migration between versions. Changing the data-directory setting alone does not move a store.</p>"
+        ],
+        [
           "privacy",
           "Privacy",
-          "<p>Inference, training and document search run locally. Hub search, downloads and update checks use the internet. Diagnostics and logs stay on your computer unless you choose to share them.</p>"
+          "<p>Inference, training and document search run locally. Hub search, downloads and update checks use the internet. Diagnostics and logs stay on your computer unless you choose to share them.</p><p>The local service listens only on this computer (loopback) and requires a secret that changes on every launch. It runs with your account's permissions; there is no encryption at rest, so use your operating system's account and disk protections. Logs and exported adapter metadata can contain file paths and model names: review them before sharing.</p>"
         ]
       ]
     },
@@ -625,12 +892,17 @@
         [
           "objective",
           "Loss turns an example into a learning signal",
-          "<p>During training, the example supplies target tokens. The loss penalizes predictions that assign insufficient probability to those targets. Many positions in a sequence can contribute to this signal.</p><p>Consequently, the examples you choose shape what the optimizer is rewarded for predicting. A repeated phrase, a particular response format, and a domain-specific answer can all become part of the learning signal.</p>"
+          "<p>During training, the example supplies target tokens. The loss penalizes predictions that assign insufficient probability to those targets. Many positions in a sequence can contribute to this signal.</p><p>Consequently, the examples you choose shape what the optimizer is rewarded for predicting. A repeated phrase, a particular response format, and a domain-specific answer can all become part of the learning signal.</p><p>A worked example. The usual loss for language models is <em>cross-entropy</em>: the negative logarithm of the probability the model gave the correct next token. If the model gives the target token a probability of 0.9, the loss at that position is −ln 0.9 ≈ 0.11. At 0.1 it is −ln 0.1 ≈ 2.30. The reported loss averages this over the positions in a batch, so a drop from 2.3 to 0.1 means the model went from giving the targets about 10% to about 90% probability on average.</p>"
         ],
         [
           "updates",
           "Gradients connect loss to trainable parameters",
-          "<p>A gradient describes how a small change to a parameter would change the loss locally. Gradient-based optimization uses this information to adjust trainable parameters over repeated batches. The learning rate influences the scale of the update; actual optimizers may also maintain state from previous updates.</p><div class=\"article-callout\"><strong>Pretraining and adaptation</strong>Fine-tuning begins with pretrained parameters. In Magnite Space’s LoRA flow, the base weights stay frozen and the adapter parameters are trained.</div>"
+          "<p>A gradient describes how a small change to a parameter would change the loss locally. Gradient-based optimization uses this information to adjust trainable parameters over repeated batches. The <a href=\"magnite-docs://article/parameters?section=recipe\">learning rate</a> influences the scale of the update; actual optimizers may also maintain state from previous updates.</p><div class=\"article-callout\"><strong>Pretraining and adaptation</strong>Fine-tuning begins with pretrained parameters. In Magnite Space’s <a href=\"magnite-docs://article/lora\">LoRA</a> flow, the base weights stay frozen and the adapter parameters are trained.</div>"
+        ],
+        [
+          "generation",
+          "From probabilities to a reply",
+          "<p>At generation time the model scores every token in its vocabulary, the scores become probabilities, and one token is picked. <strong>Temperature</strong> reshapes those probabilities before the pick: near 0 the most likely token almost always wins, which gives steady, repeatable text; higher values flatten the distribution so less likely tokens are chosen more often. The chosen token is appended to the context and the process repeats until the model emits an end token or reaches the response-token limit.</p><p>Because every token is chosen from probabilities, the same prompt can give different replies. Compare models with several samples or a low temperature rather than a single reply.</p>"
         ],
         [
           "behavior",
@@ -657,7 +929,7 @@
         [
           "representation",
           "Text is represented through a tokenizer",
-          "<p>A tokenizer maps text to entries in a model’s vocabulary. A token may represent a whole word, part of a word, punctuation or another unit. Subword methods make it possible to represent many words using a vocabulary of reusable pieces.</p><p>The representation depends on the tokenizer. Equal character counts or word counts do not imply equal token counts, and two models may represent the same string differently.</p><div class=\"concept-flow\"><span>Original text</span><i>→</i><span>Tokenizer + vocabulary</span><i>→</i><span>Token IDs</span></div>"
+          "<p>A tokenizer maps text to entries in a model’s vocabulary. A token may represent a whole word, part of a word, punctuation or another unit. Subword methods make it possible to represent many words using a vocabulary of reusable pieces.</p><p>The representation depends on the tokenizer. Equal character counts or word counts do not imply equal token counts, and two models may represent the same string differently.</p><div class=\"concept-flow\"><span>Original text</span><i>→</i><span>Tokenizer + vocabulary</span><i>→</i><span>Token IDs</span></div><p>A rough rule for English prose with common tokenizers is about three-quarters of a word, or four characters, per token. Code, numbers, rare words and many other languages need more tokens for the same text, so measure with the model you will use rather than relying on the rule.</p>"
         ],
         [
           "format",
@@ -668,6 +940,11 @@
           "limits",
           "Length limits change the examples you train on",
           "<p>Magnite Space’s training sequence-length setting limits the tokenized input. If an example is truncated, some of the original text is excluded. Inspect long examples with particular care when the useful answer is near the end.</p><p>A chat context window is a separate runtime limit. Magnite Space’s context calculation also reserves room for the requested output. Changing a training sequence-length setting does not increase that inference limit.</p>"
+        ],
+        [
+          "budget",
+          "What fills a chat context window",
+          "<table><thead><tr><th>Part</th><th>Notes</th></tr></thead><tbody><tr><td>System prompt and chat template</td><td>Role markers and instructions added around every message.</td></tr><tr><td>Conversation history</td><td>Earlier messages and replies, or their summary after compaction.</td></tr><tr><td>Attached files</td><td>The full text of each attachment.</td></tr><tr><td><a href=\"magnite-docs://article/knowledge\">Knowledge</a> passages</td><td>The retrieved chunks, when Knowledge is on.</td></tr><tr><td>Response reserve</td><td>Room kept free for the reply (Response tokens).</td></tr></tbody></table><p>The context meter adds these up. When they no longer fit, shorten the history, attach less, retrieve fewer passages or lower Response tokens.</p>"
         ],
         [
           "interpretation",
@@ -692,17 +969,17 @@
         [
           "three-artifacts",
           "Three artifacts, three jobs",
-          "<table><thead><tr><th>Artifact</th><th>What it is for</th></tr></thead><tbody><tr><td>Transformers base weights</td><td>The pretrained model used by Magnite Space’s LoRA training flow.</td></tr><tr><td>GGUF model</td><td>A model for local inference with a compatible llama.cpp engine.</td></tr><tr><td>LoRA adapter</td><td>A small learned addition that needs its matching base weights.</td></tr></tbody></table>"
+          "<table><thead><tr><th>Artifact</th><th>What it is for</th></tr></thead><tbody><tr><td>Transformers base weights</td><td>The pretrained model used by Magnite Space’s <a href=\"magnite-docs://article/lora\">LoRA</a> training flow.</td></tr><tr><td>GGUF model</td><td>A model for local inference with a compatible llama.cpp engine.</td></tr><tr><td>LoRA adapter</td><td>A small learned addition that needs its matching base weights.</td></tr></tbody></table><p>A Transformers checkpoint is a folder: <code>config.json</code> describes the architecture, <code>*.safetensors</code> files hold the weights, and tokenizer files define the vocabulary and <a href=\"magnite-docs://article/tokens-context?section=format\">chat template</a>. A GGUF file packs weights, tokenizer and settings into one file, usually quantized. Names such as <code>Q4_K_M</code> or <code>Q8_0</code> give the approximate bits per weight: lower numbers are smaller and faster but lose more quality.</p>"
         ],
         [
           "choose-a-base",
           "Choose a base for your task",
-          "<p>Check the model’s architecture, tokenizer, license and runtime support. Start with a model your machine can load reliably. A larger download is not automatically a better starting point for your data or device.</p><p>Use a stable base snapshot when comparing experiments. Keep the same model and evaluation prompts while you test a dataset or recipe change.</p>"
+          "<p>Check the model’s architecture, tokenizer, license and runtime support. Start with a model your machine can load reliably. A larger download is not automatically a better starting point for your data or device.</p><p>Use a stable base snapshot when comparing experiments. Keep the same model and evaluation prompts while you test a dataset or recipe change.</p><p>Instruction-tuned models (often named Instruct or Chat) have already been trained to follow requests and are the usual starting point for both chat and adapters. Base models continue text and suit training on plain documents. Check the license on the model card before using a model or an adapter built on it in your work.</p>"
         ],
         [
           "local-engine",
           "Match the local engine",
-          "<p>Magnite Space separates inference from training. Auto selects a compatible inference engine; individual overrides live in Playground model settings. Training uses the Python training runtime and supported transformer weights.</p><p>An installed package does not guarantee that every architecture or device will work. Read the capability message and resource estimate for the configuration you select.</p>"
+          "<p>Magnite Space separates inference from training. Auto selects a compatible inference engine; individual overrides live in the Model settings of a conversation. Training uses the Python training runtime and supported transformer weights.</p><p>An installed package does not guarantee that every architecture or device will work. Read the capability message and resource estimate for the configuration you select.</p><table><thead><tr><th>Engine</th><th>Runs</th><th>Notes</th></tr></thead><tbody><tr><td>llama.cpp</td><td>GGUF files</td><td>Efficient on CPUs and Apple silicon; adapters only as GGUF at load time.</td></tr><tr><td>torch</td><td>Transformers checkpoints</td><td>The engine used for trained LoRA adapters.</td></tr><tr><td>vLLM</td><td>Transformers checkpoints</td><td>Optional; for supported GPUs, writes its log to <code>vllm.log</code> in the data folder.</td></tr><tr><td>Ollama</td><td>Models served by Ollama</td><td>Uses a running Ollama service on this computer.</td></tr></tbody></table>"
         ]
       ]
     },
@@ -722,7 +999,7 @@
         [
           "define-success",
           "Define a visible result",
-          "<p>Choose a task you can recognize in the output. For example: answer support requests in a specific structure, extract a few fields, or follow a concise house style. Write representative examples of the desired response.</p><p>Training data should demonstrate the behavior you want. Repeated contradictions make the task harder to learn.</p>"
+          "<p>Choose a task you can recognize in the output. For example: answer support requests in a specific structure, extract a few fields, or follow a concise house style. Write representative examples of the desired response.</p><p>Training data should demonstrate the behavior you want. Repeated contradictions make the task harder to learn.</p><p>Adapters are best at <em>how</em> a model answers: format, tone, structure, a fixed set of labels. They are an unreliable way to add new facts; for reference material that changes, use <a href=\"magnite-docs://article/rag\">retrieval</a> instead. A few dozen consistent, carefully written examples often show whether a format is being learned; a broad behavior needs many more, covering the situations you care about.</p>"
         ],
         [
           "patterns",
@@ -735,14 +1012,19 @@
           "<ul><li>Remove empty rows, malformed records and accidental duplicates.</li><li>Keep instructions and answers consistent with the intended task.</li><li>Inspect unusually long examples; a sequence-length limit can truncate them.</li><li>Use data you are allowed to process, and remove content that should not become part of an adapter.</li></ul>"
         ],
         [
+          "checklist",
+          "A five-minute review",
+          "<ol><li>Read twenty random rows, not just the first ones.</li><li>Sort by length and read the longest and the shortest few.</li><li>Search for repeated openings, signatures or disclaimers that you do not want copied.</li><li>Look for two similar requests with different answers, and decide which one is right.</li><li>Check for names, addresses, keys or other private details that should not end up in an adapter.</li></ol>"
+        ],
+        [
           "holdout",
           "Keep evaluation data separate",
-          "<p>A held-out set should represent the same task without duplicating the training examples. Magnite Space can reserve a seeded validation split when enabled. It needs enough rows to keep both training and evaluation nonempty.</p><p>Also keep a fixed set of real prompts for manual comparisons. Similar losses do not guarantee equally useful responses.</p>"
+          "<p>A held-out set should represent the same task without duplicating the training examples. Magnite Space can reserve a seeded <a href=\"magnite-docs://article/generalization?section=magnite\">validation split</a> when enabled. It needs enough rows to keep both training and evaluation nonempty.</p><p>Also keep a fixed set of real prompts for manual comparisons. Similar losses do not guarantee equally useful responses.</p>"
         ],
         [
           "sequence-training",
           "Understand what is optimized",
-          "<div class=\"article-callout\"><strong>Current Magnite Space behavior</strong>Conversation records use the tokenizer’s chat template when available, with a readable fallback. The trainer learns from the full formatted sequence; importing messages does not enable assistant-only loss masking.</div>"
+          "<div class=\"article-callout\"><strong>Current Magnite Space behavior</strong>Conversation records use the tokenizer’s <a href=\"magnite-docs://article/tokens-context?section=format\">chat template</a> when available, with a readable fallback. The trainer learns from the full formatted sequence; importing messages does not enable assistant-only loss masking.</div>"
         ]
       ]
     },
@@ -768,17 +1050,22 @@
         [
           "duplicates",
           "Repeated records can cross a split",
-          "<p>A random row split can put copies or near-copies of an example on both sides. Evaluation then measures familiarity with related material as well as performance on unseen cases. Review duplicates and shared origins before treating a held-out set as independent.</p>"
+          "<p>A random row split can put copies or near-copies of an example on both sides. Evaluation then measures familiarity with related material as well as performance on unseen cases. Review duplicates and shared origins before treating a held-out set as independent.</p><p>Exact duplicates are easy to find by comparing rows after trimming whitespace and changing case. Near-duplicates, such as the same message with a different greeting or a template filled in with different names, need a closer look; they inflate a validation score just as much.</p>"
         ],
         [
           "split",
           "The boundary should match the question",
-          "<p>If you want to evaluate new users, documents or conversations, separate those groups across the split. If the intended use concerns future data, consider the time boundary. Row-level randomness alone does not enforce these distinctions.</p><div class=\"article-callout\"><strong>Magnite Space’s current split</strong>The validation split is a seeded row-level split. It does not automatically deduplicate, stratify, or isolate users, documents and time periods. Prepare those boundaries in your source datasets when needed.</div>"
+          "<p>If you want to evaluate new users, documents or conversations, separate those groups across the split. If the intended use concerns future data, consider the time boundary. Row-level randomness alone does not enforce these distinctions.</p><div class=\"article-callout\"><strong>Magnite Space’s current split</strong>The <a href=\"magnite-docs://article/generalization?section=magnite\">validation split</a> is a seeded row-level split. It does not automatically deduplicate, stratify, or isolate users, documents and time periods. Prepare those boundaries in your source datasets when needed.</div>"
         ],
         [
           "leakage",
           "Preprocessing can leak information too",
           "<p>Leakage occurs when evaluation information influences model development in a way that would not be available for a genuinely new request. Fit learned preprocessing on training data, and use the corresponding transformation on held-out data. Revising a recipe repeatedly against the same test set also changes what that score can tell you.</p>"
+        ],
+        [
+          "practice",
+          "Prepare the split yourself when it matters",
+          "<p>Because the built-in split is by row, create separate files when the boundary matters: for example, one file of conversations from January to October to train on and a second from November to evaluate against, or all examples from one customer in the same file. Train on the first file with a validation split of zero, then compare the adapter and the base model on requests from the second.</p>"
         ]
       ]
     },
@@ -798,17 +1085,17 @@
         [
           "formats",
           "Pick a supported format",
-          "<p>Magnite Space accepts UTF-8 JSONL, CSV and plain text. JSONL stores one complete JSON object per line. Message records preserve roles; a prompt/response pair is normalized into a user message and an assistant message.</p><div id=\"dataset-example\"></div><div class=\"article-callout\"><strong>These are format examples</strong>The sample contains only two rows. It is meant to test ingestion, not train a useful assistant.</div>"
+          "<p>Magnite Space accepts UTF-8 JSONL, CSV and plain text. JSONL stores one complete JSON object per line. Message records preserve roles; a prompt/response pair is normalized into a user message and an assistant message.</p><div id=\"dataset-example\"></div><div class=\"article-callout\"><strong>These are format examples</strong>The sample contains only two rows. It is meant to test ingestion, not train a useful assistant.</div><p>The file extension chooses the parser: <code>.jsonl</code>, <code>.ndjson</code> and <code>.json</code> are read as JSONL (one object per line, not a JSON array), <code>.csv</code> as CSV, and anything else as plain text. Files must be UTF-8; a byte-order mark is accepted.</p>"
         ],
         [
           "other-fields",
           "Other supported record shapes",
-          "<p>You can also use a text field, instruction/input/output records, or a messages array with valid role and content strings. Plain-text import creates normalized training examples.</p><p>Keep a consistent schema within a file. Check row-level errors rather than assuming an import skipped a malformed record.</p>"
+          "<p>You can also use a text field, instruction/input/output records, or a messages array with valid role and content strings. Plain-text import creates normalized training examples.</p><p>Keep a consistent schema within a file. Check row-level errors rather than assuming an import skipped a malformed record.</p><table><thead><tr><th>JSONL record</th><th>How it is used</th></tr></thead><tbody><tr><td><code>messages</code></td><td>A list of <code>role</code>/<code>content</code> objects; roles must be system, user or assistant.</td></tr><tr><td><code>instruction</code>, optional <code>input</code>, <code>output</code></td><td>Instruction and input become one user message; output becomes the assistant reply.</td></tr><tr><td><code>prompt</code> and <code>response</code></td><td>A user message and an assistant reply. Both must be non-empty.</td></tr><tr><td><code>prompt</code> and <code>completion</code></td><td>Joined with a newline into one text.</td></tr><tr><td><code>text</code></td><td>Trained as plain text.</td></tr><tr><td><code>input</code>, <code>instruction</code> or <code>content</code> alone</td><td>Trained as plain text.</td></tr></tbody></table><p>CSV files use the same rules when a column is named text, instruction, prompt, content or input; otherwise each row's first non-empty column becomes the text. In plain-text files, blank lines separate examples and a long paragraph is split at sentence boundaries into pieces of about 900 characters.</p>"
         ],
         [
           "import-checks",
           "Check the imported result",
-          "<p>Open Training, import the file, and verify the row count and dataset selection. Dataset files referenced by queued or running jobs cannot be deleted. Magnite Space’s current CSV field limit is 131,072 characters.</p><p>For conversational examples, inspect how the selected model’s tokenizer formats messages. The training sequence length is a separate setting from the number of dataset rows.</p>"
+          "<p>Open Training, import the file, and verify the row count and dataset selection. Dataset files referenced by queued or running jobs cannot be deleted. Magnite Space’s current CSV field limit is 131,072 characters.</p><p>For conversational examples, inspect how the selected model’s <a href=\"magnite-docs://article/tokens-context?section=representation\">tokenizer</a> formats messages. The training <a href=\"magnite-docs://article/parameters?section=recipe\">sequence length</a> is a separate setting from the number of dataset rows.</p><p>An import stops at the first bad row and names it, for example “Row 12: prompt and response must be nonempty strings” or “Row 3: invalid JSON”. Fix that row and import again; nothing is partly imported. The app keeps a normalized copy of the data, so editing the original file later does not change an imported dataset.</p>"
         ]
       ]
     },
@@ -829,17 +1116,17 @@
         [
           "recipe",
           "Read the recipe in groups",
-          "<table><thead><tr><th>Control</th><th>What to consider</th></tr></thead><tbody><tr><td>Learning rate</td><td>The starting optimizer step size. Record it and compare controlled runs.</td></tr><tr><td>Epochs / max steps</td><td>How long training runs. A positive max-step setting limits the run by optimizer steps.</td></tr><tr><td>Batch size</td><td>Examples processed together per device. It affects memory requirements.</td></tr><tr><td>Sequence length</td><td>The maximum training input length after tokenization; longer examples can be truncated.</td></tr><tr><td>Rank / alpha</td><td>Adapter size and scaling.</td></tr><tr><td>Validation split / seed</td><td>Held-out evaluation and reproducibility of the data split.</td></tr></tbody></table>"
+          "<table><thead><tr><th>Control</th><th>What to consider</th></tr></thead><tbody><tr><td>Learning rate</td><td>The starting optimizer step size. Record it and compare controlled runs.</td></tr><tr><td>Epochs / max steps</td><td>How long training runs. A positive max-step setting limits the run by optimizer steps.</td></tr><tr><td>Batch size</td><td>Examples processed together per device. It affects memory requirements.</td></tr><tr><td>Sequence length</td><td>The maximum training input length after tokenization; longer examples can be truncated.</td></tr><tr><td>Rank / alpha</td><td>Adapter size and scaling.</td></tr><tr><td><a href=\"magnite-docs://article/generalization?section=magnite\">Validation split</a> / seed</td><td>Held-out evaluation and reproducibility of the data split.</td></tr></tbody></table><p>Defaults and ranges in Magnite Space:</p><table><thead><tr><th>Control</th><th>Default</th><th>Range</th></tr></thead><tbody><tr><td>Learning rate</td><td>0.0002</td><td>above 0, up to 1</td></tr><tr><td>Epochs</td><td>3</td><td>1–100</td></tr><tr><td>Max steps</td><td>0 (use epochs)</td><td>up to 100,000</td></tr><tr><td>Batch size</td><td>1</td><td>1–128</td></tr><tr><td>Sequence length</td><td>512</td><td>8–8,192 tokens</td></tr><tr><td>Rank / alpha</td><td>8 / 16</td><td>1–512 / 1–1,024</td></tr><tr><td>Dropout</td><td>0.05</td><td>0 to below 1</td></tr><tr><td>Warm-up</td><td>3% of steps</td><td>0–100%</td></tr><tr><td>Validation split</td><td>0</td><td>0–50%</td></tr><tr><td>Seed</td><td>42</td><td>any whole number</td></tr></tbody></table><p>Steps per epoch are the training rows divided by the batch size, rounded up: 200 rows at batch size 4 give 50 steps per epoch and 150 steps over three epochs. Warm-up raises the learning rate gradually over the first steps.</p>"
         ],
         [
           "controlled-run",
           "Make the comparison interpretable",
-          "<p>Save a named configuration, use the same base snapshot and dataset, and change one major control at a time. A seed helps make a comparison more repeatable, but results can still differ across hardware and runtime versions.</p><p>Use a short run to check that the chosen inputs and runtime work. Evaluate quality with held-out examples before increasing the duration.</p>"
+          "<p>Save a named configuration, use the same base snapshot and dataset, and change one major control at a time. A seed helps make a comparison more repeatable, but results can still differ across hardware and runtime versions.</p><p>Use a short run to check that the chosen inputs and runtime work. Evaluate quality with held-out examples before increasing the duration.</p><p>Typical first adjustments: if loss barely moves, try more epochs or a somewhat higher learning rate; if loss falls fast while validation loss rises, try fewer epochs, a lower learning rate or more varied data. Raise the rank only when a lower one clearly underfits.</p>"
         ],
         [
           "capability",
           "Read capability messages",
-          "<p>Magnite Space probes supported quantization and estimates memory for the selected recipe. Treat the estimate as advisory. If a target-module name is not present on an architecture, the current fallback may use all-linear; inspect the saved run and log.</p>"
+          "<p>Magnite Space probes supported quantization and estimates memory for the selected recipe. Treat the estimate as advisory. If a target-module name is not present on an architecture, the current fallback may use all-linear; inspect the saved run and log.</p><p>On NVIDIA GPUs training uses 16-bit mixed precision automatically. Quantized (<a href=\"magnite-docs://article/lora?section=quantization\">QLoRA</a>) runs also use gradient checkpointing, which saves memory by recomputing some values and runs more slowly.</p>"
         ]
       ]
     },
@@ -872,7 +1159,7 @@
         [
           "score",
           "A metric is a view of behavior",
-          "<p>Training loss summarizes the fitted objective. Validation loss can help reveal a widening gap between training and held-out behavior. Rising validation loss alongside falling training loss is a reason to investigate overfitting, rather than assume more updates will help.</p><p>Compare loss with consistent preprocessing and evaluation data. Also inspect task-specific behavior: answer correctness, useful formatting, failure cases and performance on less common inputs. A single average can leave important differences hidden.</p>"
+          "<p>Training loss summarizes the fitted objective. Validation loss can help reveal a widening gap between training and held-out behavior. Rising validation loss alongside falling training loss is a reason to investigate overfitting, rather than assume more updates will help.</p><p>Compare loss with consistent preprocessing and evaluation data. Also inspect task-specific behavior: answer correctness, useful formatting, failure cases and performance on less common inputs. A single average can leave important differences hidden.</p><ul><li><strong>Underfitting</strong>: training and validation loss both stay high; answers ignore the pattern you trained.</li><li><strong>A good fit</strong>: both fall and level off close together; held-out prompts show the new behavior.</li><li><strong>Overfitting</strong>: training loss keeps falling while validation loss rises; replies copy training phrases or fail on slightly different requests.</li></ul>"
         ],
         [
           "magnite",
@@ -897,22 +1184,22 @@
         [
           "loss",
           "Training loss is one signal",
-          "<p>Training loss measures the objective on training examples. A lower value by itself does not establish that the adapter performs better on new requests. Check outputs against your task and compare with the base model.</p>"
+          "<p>Training loss measures the objective on training examples. A lower value by itself does not establish that the adapter performs better on new requests. Check outputs against your task and compare with the base model.</p><p>Magnite records loss at every step. With a small batch size each step sees only a few examples, so the curve is jagged; judge the trend, using the chart's smoothing, rather than single points. A sudden spike that does not recover, or a loss shown as not a number, usually points to a <a href=\"magnite-docs://article/parameters?section=recipe\">learning rate</a> that is too high.</p>"
         ],
         [
           "validation",
           "Look for held-out evidence",
-          "<p>Enable a validation split before starting if you want held-out validation loss. With the split enabled, Magnite Space records evaluation loss at epoch boundaries. Runs without that measurement should show it as unavailable.</p><p>Compare runs using the same data split and prompts. If training loss improves while validation worsens, inspect possible overfitting or a mismatch between training and evaluation data before extending the run.</p>"
+          "<p>Enable a <a href=\"magnite-docs://article/generalization?section=magnite\">validation split</a> before starting if you want held-out validation loss. With the split enabled, Magnite Space records evaluation loss at epoch boundaries. Runs without that measurement should show it as unavailable.</p><p>Compare runs using the same data split and prompts. If training loss improves while validation worsens, inspect possible overfitting or a mismatch between training and evaluation data before extending the run.</p>"
         ],
         [
           "telemetry",
           "Separate device and run readings",
-          "<table><thead><tr><th>Signal</th><th>How to read it</th></tr></thead><tbody><tr><td>Loss / validation</td><td>Recorded measurements for the selected run.</td></tr><tr><td>Steps per second</td><td>Training throughput, not generated chat tokens per second.</td></tr><tr><td>Device memory / utilization</td><td>Device-wide usage; other processes may contribute.</td></tr><tr><td>Missing value</td><td>Unknown or not measured, never an assumed zero.</td></tr></tbody></table>"
+          "<table><thead><tr><th>Signal</th><th>How to read it</th></tr></thead><tbody><tr><td>Loss / validation</td><td>Recorded measurements for the selected run.</td></tr><tr><td>Steps per second</td><td>Training throughput, not generated chat tokens per second.</td></tr><tr><td>Device memory / utilization</td><td>Device-wide usage; other processes may contribute.</td></tr><tr><td>Missing value</td><td>Unknown or not measured, never an assumed zero.</td></tr></tbody></table><p>Learning-rate charts show warm-up at the start: the rate climbs over the first 3% of steps, then falls. Gradient norm measures how large each update is; brief spikes are normal, but steadily growing values are another sign the learning rate is too high.</p>"
         ],
         [
           "next-step",
           "Choose the next experiment",
-          "<p>Inspect the event log for failures, preserve the run configuration, and test the adapter on fixed prompts. Use Observatory for comparisons. A cancelled job and a completed job are different outcomes; check the recorded status before using an output.</p>"
+          "<p>Inspect the event log for failures, preserve the run configuration, and test the adapter on fixed prompts. Use <a href=\"magnite-docs://article/training-studio?section=observatory\">Observatory</a> for comparisons. A cancelled job and a completed job are different outcomes; check the recorded status before using an output.</p>"
         ]
       ]
     },
@@ -934,7 +1221,7 @@
         [
           "budget",
           "Training has several memory costs",
-          "<p>Loading base weights is only part of the budget. Adapter training also needs intermediate activations and optimizer-related state. A model that fits for inference can still exceed memory during training.</p><p>Quantized base weights may reduce one part of the requirement. They do not remove all other allocations.</p>"
+          "<p>Loading base weights is only part of the budget. Adapter training also needs intermediate activations and optimizer-related state. A model that fits for inference can still exceed memory during training.</p><p>Quantized base weights may reduce one part of the requirement. They do not remove all other allocations.</p><table><thead><tr><th>Part</th><th>Rough size</th></tr></thead><tbody><tr><td>Base weights, 16-bit</td><td>2 bytes per parameter: about 3 GB for 1.5B, 14 GB for 7B</td></tr><tr><td>Base weights, 4-bit</td><td>A little over half a byte per parameter</td></tr><tr><td>LoRA adapter and its optimizer state</td><td>Small: usually well under 1% of the base parameters</td></tr><tr><td>Activations</td><td>Grow with batch size × <a href=\"magnite-docs://article/parameters?section=recipe\">sequence length</a>; often the part that runs out</td></tr></tbody></table><p>Halving the sequence length or the batch size roughly halves the activation memory.</p>"
         ],
         [
           "reduce",
@@ -944,7 +1231,7 @@
         [
           "platform",
           "Check the platform",
-          "<p>Supported devices and optional packages vary by build. Magnite Space’s Diagnostics view shows package availability and device measurements. Missing measurements remain unknown. The current app does not support QLoRA on macOS.</p>"
+          "<p>Supported devices and optional packages vary by build. Magnite Space’s <a href=\"magnite-docs://article/troubleshooting?section=report\">Diagnostics</a> view shows package availability and device measurements. Missing measurements remain unknown. The current app does not support <a href=\"magnite-docs://article/lora?section=quantization\">QLoRA</a> on macOS.</p><p>The published Linux and Windows packages train on the CPU, which works for small models but is slow; the macOS package uses the Apple GPU (Metal). Unload the chat model before training so the two do not compete for memory.</p>"
         ]
       ]
     },
@@ -966,17 +1253,17 @@
         [
           "lora-concept",
           "A small addition to a frozen base",
-          "<p>LoRA keeps the pretrained weights fixed and learns smaller update matrices. The trained adapter works together with the base model. You can keep separate adapters for different tasks without copying a full trained model for each one.</p><div class=\"flow-diagram\"><div class=\"flow-node\">Base weights<br><small>Frozen</small></div><span class=\"flow-arrow\">+</span><div class=\"flow-node adapter\">LoRA adapter<br><small>Trainable</small></div><span class=\"flow-arrow\">→</span><div class=\"flow-node\">Adapted model<br><small>Base + adapter</small></div></div>"
+          "<p>LoRA keeps the pretrained weights fixed and learns smaller update matrices. The trained adapter works together with the base model. You can keep separate adapters for different tasks without copying a full trained model for each one.</p><div class=\"flow-diagram\"><div class=\"flow-node\">Base weights<br><small>Frozen</small></div><span class=\"flow-arrow\">+</span><div class=\"flow-node adapter\">LoRA adapter<br><small>Trainable</small></div><span class=\"flow-arrow\">→</span><div class=\"flow-node\">Adapted model<br><small>Base + adapter</small></div></div><p>How small is it? For one 4,096 × 4,096 weight matrix, a rank-8 LoRA update adds two thin matrices with 8 × (4,096 + 4,096) = 65,536 trainable values, against 16.8 million in the original: about 0.4%. The adapter file holds only these additions, which is why it is megabytes rather than gigabytes.</p>"
         ],
         [
           "rank",
           "What rank changes",
-          "<p>Rank controls the size of the low-rank update. A larger rank adds trainable parameters and memory cost; it is not a guarantee of better output. Alpha affects update scaling, and target modules determine where the adapter is applied.</p>"
+          "<p>Rank controls the size of the low-rank update. A larger rank adds trainable parameters and memory cost; it is not a guarantee of better output. Alpha affects update scaling, and target modules determine where the adapter is applied.</p><p>The update is multiplied by alpha ÷ rank, so the defaults (alpha 16, rank 8) scale it by 2. If you raise the rank, raise alpha with it to keep the same scale. Magnite applies the adapter to the attention projections <code>q_proj</code> and <code>v_proj</code> by default; when a model names its layers differently the trainer maps them or falls back to all linear layers, and the event log says which. Dropout (0.05 by default) randomly ignores part of the update during training to reduce <a href=\"magnite-docs://article/generalization?section=score\">overfitting</a>.</p>"
         ],
         [
           "quantization",
           "Where QLoRA fits",
-          "<p>Quantization stores base weights at lower precision. Training adapters on a quantized base can reduce memory needs, but still requires memory for activations and training state. Supported quantization methods depend on the backend and hardware.</p><div class=\"article-callout\"><strong>In Magnite Space</strong>Use the capability probe for the selected environment. QLoRA is not supported on macOS in the current app. A GGUF inference model is not a substitute for the transformer base used by this training flow.</div>"
+          "<p>Quantization stores base weights at lower precision. Training adapters on a quantized base can reduce memory needs, but still requires memory for activations and training state. Supported quantization methods depend on the backend and hardware.</p><div class=\"article-callout\"><strong>In Magnite Space</strong>Use the capability probe for the selected environment. QLoRA is not supported on macOS in the current app. A <a href=\"magnite-docs://article/model-types?section=three-artifacts\">GGUF</a> inference model is not a substitute for the transformer base used by this training flow.</div>"
         ]
       ]
     },
@@ -997,17 +1284,17 @@
         [
           "retrieval",
           "How retrieval works in Magnite Space",
-          "<p>Knowledge imports documents, divides their text into chunks and stores searchable embeddings locally. A query retrieves relevant passages that can be added to the chat context. This does not update the chat model’s weights.</p>"
+          "<p><a href=\"magnite-docs://article/knowledge\">Knowledge</a> imports documents, divides their text into chunks and stores searchable embeddings locally. A query retrieves relevant passages that can be added to the chat context. This does not update the chat model’s weights.</p><div class=\"concept-flow\"><span>Your question</span><i>→</i><span>Search the index</span><i>→</i><span>Top passages</span><i>→</i><span>Prompt + passages</span><i>→</i><span>Reply</span></div><p>Each question is searched separately. The passages are added to that prompt only and shown with the reply, so you can see what the model was given.</p>"
         ],
         [
           "choose",
           "Choose the workflow for your goal",
-          "<p>For changing reference material, try retrieval and check the passages it finds. For a repeated output behavior, consider an adapter and evaluate it on held-out examples. You can use both workflows, but evaluate each contribution separately.</p>"
+          "<p>For changing reference material, try retrieval and check the passages it finds. For a repeated output behavior, consider an adapter and evaluate it on held-out examples. You can use both workflows, but evaluate each contribution separately.</p><table><thead><tr><th></th><th>Retrieval (Knowledge)</th><th>Adapter (Training)</th></tr></thead><tbody><tr><td>Best for</td><td>Facts and documents that change</td><td>A consistent format, tone or task</td></tr><tr><td>Update by</td><td>Adding or removing a document</td><td>Training a new run</td></tr><tr><td>Shows its source</td><td>Yes, the passages used</td><td>No</td></tr><tr><td>Costs</td><td><a href=\"magnite-docs://article/tokens-context?section=budget\">Context window</a> space on every question</td><td>Training time and memory, once</td></tr></tbody></table>"
         ],
         [
           "local",
           "What to check locally",
-          "<p>The first embedding-model use can require a download. Current chunk size and overlap controls are measured in words. Scanned PDFs need OCR that Magnite Space does not currently provide.</p><p>A retrieved passage does not guarantee a faithful response from the model. Read the source passage and verify important details. Removing a document from the index does not remove the original source file.</p>"
+          "<p>The first embedding-model use can require a download. Current chunk size and overlap controls are measured in words. Scanned PDFs need OCR that Magnite Space does not currently provide.</p><p>A retrieved passage does not guarantee a faithful response from the model. Read the source passage and verify important details. Removing a document from the index does not remove the original source file.</p><p>If answers ignore the passages, check the passages first with Try a question. Poor passages usually mean chunks that are too large or too small for your documents, a question worded differently from the text, or a PDF whose text came out jumbled. Good passages with a poor answer usually mean the model is too small or the context is too full.</p>"
         ]
       ]
     },
@@ -1027,7 +1314,7 @@
         [
           "activate",
           "Activate with the matching base",
-          "<p>Open Adapters after a successful run and activate the new adapter. Magnite Space uses its recorded base model with the PEFT/torch inference flow. Activation restarts the inference model; it is not a zero-restart multi-adapter switch.</p><p>Make sure the resolved base snapshot remains accessible. An adapter is not a standalone set of full model weights.</p>"
+          "<p>Open Adapters after a successful run and activate the new adapter. Magnite Space uses its recorded base model with the PEFT/torch inference flow. Activation restarts the inference model; it is not a zero-restart multi-adapter switch.</p><p>Make sure the resolved base snapshot remains accessible. An adapter is not a standalone set of full model weights.</p><p>Adapters run with the torch engine. llama.cpp loads only GGUF-format adapters, and only when the model is loaded, so a trained adapter is used through the Transformers base model, not a <a href=\"magnite-docs://article/model-types?section=three-artifacts\">GGUF</a> copy of it.</p>"
         ],
         [
           "compare",
@@ -1037,7 +1324,7 @@
         [
           "export",
           "Export a portable copy",
-          "<p>Magnite Space exports an adapter archive with metadata and safetensors weights. It does not include the base model. Import expects a valid Magnite Space adapter export and rejects a duplicate registered ID.</p><p>Keep a known-good export before deleting an adapter. Record the dataset and run configuration alongside your result.</p>"
+          "<p>Magnite Space exports an adapter archive with metadata and safetensors weights. It does not include the base model. Import expects a valid Magnite Space adapter export and rejects a duplicate registered ID.</p><p>Keep a known-good export before deleting an adapter. Record the dataset and run configuration alongside your result.</p><p>An import needs a valid <a href=\"magnite-docs://article/lora\">LoRA</a> configuration and <code>adapter_model.safetensors</code>. Pickle weights (<code>adapter_model.bin</code>) are refused because loading them could run code. The adapter's metadata records the base model snapshot it was trained on, and that snapshot must still be available on the computer that activates it.</p>"
         ]
       ]
     },
@@ -1058,17 +1345,17 @@
         [
           "import",
           "Dataset import fails",
-          "<p>Check the encoding, file format and row number in the error. JSONL needs one valid JSON object per line. Prompt/response values need nonempty strings. The current CSV field-size limit can reject oversized records.</p>"
+          "<p>Check the encoding, file format and row number in the error. <a href=\"magnite-docs://article/dataset-format?section=formats\">JSONL</a> needs one valid JSON object per line. Prompt/response values need nonempty strings. The current CSV field-size limit can reject oversized records.</p><p>Common messages: <em>invalid JSON</em> (a line is not a complete object, often a trailing comma or a pretty-printed record over several lines); <em>missing or extra CSV fields</em> (an unquoted comma or line break inside a value); <em>must be UTF-8 encoded text</em> (re-save the file as UTF-8).</p>"
         ],
         [
           "load",
           "Base model or runtime is unavailable",
-          "<p>Confirm that training is using compatible transformer weights, not a GGUF-only snapshot. Review installed package versions in Diagnostics and the selected run’s capability message. Keep the original base snapshot accessible when activating an adapter.</p>"
+          "<p>Confirm that training is using compatible transformer weights, not a GGUF-only snapshot. Review installed package versions in Diagnostics and the selected run’s capability message. Keep the original base snapshot accessible when activating an adapter.</p><p>“Training dependencies missing” in a source install means the backend was installed without its ML extras; install <code>backend[ml]</code> into the same environment the app uses. <a href=\"magnite-docs://article/lora?section=quantization\">QLoRA</a> additionally needs bitsandbytes and a supported GPU, and is not available on macOS; use plain LoRA there.</p>"
         ],
         [
           "memory",
           "Training stops with a memory error",
-          "<p>Inspect the device-wide memory reading and other active work. Reduce batch size or sequence length, then retry a short run with one change recorded. Use a smaller model if the available memory remains insufficient.</p>"
+          "<p>Inspect the device-wide memory reading and other active work. Reduce batch size or <a href=\"magnite-docs://article/parameters?section=recipe\">sequence length</a>, then retry a short run with one change recorded. Use a smaller model if the available memory remains insufficient.</p><p>Unload the chat model first: a loaded model and a training run on the same device compete for memory. Then try, in order: a shorter sequence length, batch size 1, QLoRA where supported, a smaller base model.</p>"
         ],
         [
           "result",
@@ -1076,9 +1363,84 @@
           "<p>Inspect your dataset for inconsistent targets and repeated examples. Compare the adapter against the base on prompts that were not used for training. Confirm that the intended adapter is active. A successful training status confirms execution, not model quality.</p>"
         ],
         [
+          "other",
+          "Other common problems",
+          "<table><thead><tr><th>Symptom</th><th>What to check</th></tr></thead><tbody><tr><td>Stop or Cancel seems slow</td><td>Cancelling is cooperative: loading, embedding or a training step has to return first.</td></tr><tr><td>Context exceeds the limit</td><td>Start a new conversation, lower Response tokens or retrieve fewer passages.</td></tr><tr><td>Adapter import rejected</td><td>Use a complete Magnite export; an adapter whose ID is already registered is refused.</td></tr><tr><td>Adapter chat fails</td><td>The matching Transformers base model must be available; a <a href=\"magnite-docs://article/model-types?section=three-artifacts\">GGUF</a> copy does not satisfy it.</td></tr><tr><td>Data-directory change has no effect</td><td>Restart the app; <code>MAGNITE_HOME</code> takes precedence and existing data is not moved.</td></tr><tr><td>“Data folder already in use”</td><td>Another copy of the app or backend uses the same data directory. Close it; do not delete the lock file.</td></tr></tbody></table>"
+        ],
+        [
           "report",
           "Collect a useful report",
-          "<p>Record the configuration and error text. Settings → Diagnostics offers a reviewable report with runtime details. Local logs can include file paths and model names; inspect what you copy before sharing.</p>"
+          "<p>Record the configuration and error text. Settings → Diagnostics offers a reviewable report with runtime details. Local logs can include file paths and model names; inspect what you copy before sharing.</p><p>A useful report names the app version, operating system, hardware, engine and model format, the steps that reproduce the problem and the error text. Leave out private datasets, tokens and your whole data folder.</p>"
+        ]
+      ]
+    },
+    {
+      "id": "shortcuts",
+      "title": "Keyboard shortcuts",
+      "short": "Keyboard shortcuts",
+      "group": "Help & reference",
+      "type": "REFERENCE",
+      "icon": "settings",
+      "description": "Move between workspaces, write messages and use Docs without the mouse.",
+      "sources": [
+        "workflow"
+      ],
+      "sections": [
+        [
+          "app",
+          "Across the app",
+          "<table><thead><tr><th>Action</th><th>Windows and Linux</th><th>macOS</th></tr></thead><tbody><tr><td>Open Settings</td><td>Ctrl+,</td><td>Command+,</td></tr><tr><td>New conversation</td><td>Ctrl+N</td><td>Command+N</td></tr><tr><td>Switch workspace</td><td>Ctrl+1 … Ctrl+9</td><td>Command+1 … Command+9</td></tr><tr><td>Collapse or expand the sidebar</td><td>Ctrl+B</td><td>Command+B</td></tr><tr><td>Close a dialog or drawer</td><td>Escape</td><td>Escape</td></tr></tbody></table><p>Hover over a sidebar item to see its number. Settings → General → Keyboard shortcuts shows the list with your platform's key names.</p>"
+        ],
+        [
+          "messages",
+          "Writing messages",
+          "<table><thead><tr><th>Action</th><th>Keys</th></tr></thead><tbody><tr><td>Send</td><td>Enter, or Ctrl+Enter if Settings → Chat → Send message with is set to it</td></tr><tr><td>New line</td><td>Shift+Enter</td></tr></tbody></table>"
+        ],
+        [
+          "docs",
+          "In Docs",
+          "<table><thead><tr><th>Action</th><th>Keys</th></tr></thead><tbody><tr><td>Open Docs</td><td>Ctrl+6 (Command+6)</td></tr><tr><td>Search</td><td>/ or Ctrl+K (Command+K)</td></tr><tr><td>Back and forward</td><td>Alt+Left and Alt+Right</td></tr><tr><td>Open a search result or a pasted section link</td><td>Enter in the search box</td></tr><tr><td>Switch dataset example tabs</td><td>Left and Right arrows, Home, End</td></tr><tr><td>Leave focus mode or close the topic drawer</td><td>Escape</td></tr></tbody></table>"
+        ],
+        [
+          "focus",
+          "Keyboard focus",
+          "<p>Tab and Shift+Tab move between controls, and a focus ring shows where you are once you start using the keyboard. Space activates a focused button. In the compact topic drawer, Tab stays inside the drawer until you close it.</p>"
+        ]
+      ]
+    },
+    {
+      "id": "install-updates",
+      "title": "Install, first launch and updates",
+      "short": "Install & updates",
+      "group": "Help & reference",
+      "type": "GUIDE",
+      "icon": "download",
+      "description": "Check a download, open the app for the first time on each platform, and keep it up to date.",
+      "sources": [
+        "install",
+        "macos",
+        "windows"
+      ],
+      "sections": [
+        [
+          "packages",
+          "Packages",
+          "<table><thead><tr><th>Platform</th><th>Package</th><th>Runs models on</th></tr></thead><tbody><tr><td>Linux x86-64 (glibc 2.35+)</td><td>AppImage</td><td>CPU</td></tr><tr><td>macOS 14+, Apple silicon</td><td>Disk image (.dmg)</td><td>Apple GPU (Metal)</td></tr><tr><td>Windows 10 (1809+) and 11, x64</td><td>Per-user installer (.exe)</td><td>CPU</td></tr></tbody></table><p>Each package bundles Qt and its own Python runtime; nothing else needs installing. Download only from the project's GitHub releases, and compare the file with the release's <code>SHA256SUMS</code> before opening it.</p>"
+        ],
+        [
+          "first-launch",
+          "First launch",
+          "<ul><li><strong>Linux</strong>: make the AppImage executable (<code>chmod +x</code>), keep it in a folder you can write to, and run it. Without FUSE, run it with <code>--appimage-extract-and-run</code>.</li><li><strong>macOS</strong>: the build is not notarized, so the first launch is blocked. Drag the app to Applications, open it once, then choose <strong>Open Anyway</strong> in System Settings → Privacy &amp; Security and confirm. Later launches work normally.</li><li><strong>Windows</strong>: the installer is not signed with a Microsoft certificate, so SmartScreen warns before it runs. Smart App Control blocks it entirely.</li></ul><p>The bundled first-launch guides for macOS and Windows below have the exact steps.</p>"
+        ],
+        [
+          "updates",
+          "Updates",
+          "<p>Settings → Updates checks for new previews, downloads them and installs when you choose <strong>Restart to install</strong>. Every update is checked against a signature built into the app and its SHA-256 before anything changes, and your data stays where it is.</p><ul><li><strong>Linux</strong>: the AppImage must be writable, in a writable folder and not a symlink. A version that does not start is rolled back.</li><li><strong>macOS</strong>: open the app from Applications or another writable folder, not from the disk image. A version that does not start is rolled back. macOS may ask to allow App Management.</li><li><strong>Windows</strong>: the setup program installs the update; a version that does not start is reported but not rolled back.</li></ul><p>A preview that changes the data format cannot be installed in place; install it from the release page instead.</p>"
+        ],
+        [
+          "source",
+          "Running from source",
+          "<p>A source build needs a C++20 compiler, CMake 3.20 or later, Qt 6 development libraries and Python 3.10 or later. Install the backend into <code>.venv</code> beside the checkout: <code>pip install -e backend</code> for <a href=\"magnite-docs://article/model-types?section=three-artifacts\">GGUF</a> chat, or <code>-e 'backend[ml]'</code> to add training, Transformers models and <a href=\"magnite-docs://article/knowledge\">Knowledge</a>. Run the app as <code>build/magnite-app</code> inside the checkout, so it can find the backend.</p>"
         ]
       ]
     },
@@ -1099,7 +1461,7 @@
         [
           "terms",
           "The working vocabulary",
-          "<table><thead><tr><th>Term</th><th>Meaning here</th></tr></thead><tbody><tr><td>Base model</td><td>The pretrained weights an adapter is built for.</td></tr><tr><td>Adapter</td><td>Learned task-specific parameters used with the base.</td></tr><tr><td>Dataset</td><td>The examples imported for a training job.</td></tr><tr><td>Token</td><td>A piece of text produced by the model’s tokenizer.</td></tr><tr><td>Sequence length</td><td>The training input-length limit after tokenization.</td></tr><tr><td>Epoch</td><td>A pass through the training examples.</td></tr><tr><td>Step</td><td>A recorded optimizer update in the run.</td></tr><tr><td>Validation</td><td>Evaluation on held-out examples.</td></tr><tr><td>Quantization</td><td>A lower-precision representation of model weights.</td></tr><tr><td>RAG</td><td>Retrieval-augmented generation: add relevant passages to the context.</td></tr></tbody></table>"
+          "<table><thead><tr><th>Term</th><th>Meaning here</th></tr></thead><tbody><tr><td>Base model</td><td>The pretrained weights an adapter is built for.</td></tr><tr><td>Adapter</td><td>Learned task-specific parameters used with the base.</td></tr><tr><td>Dataset</td><td>The examples imported for a training job.</td></tr><tr><td>Token</td><td>A piece of text produced by the model’s tokenizer.</td></tr><tr><td>Sequence length</td><td>The training input-length limit after tokenization.</td></tr><tr><td>Epoch</td><td>A pass through the training examples.</td></tr><tr><td>Step</td><td>A recorded optimizer update in the run.</td></tr><tr><td>Validation</td><td>Evaluation on held-out examples.</td></tr><tr><td>Quantization</td><td>A lower-precision representation of model weights.</td></tr><tr><td>RAG</td><td>Retrieval-augmented generation: add relevant passages to the context.</td></tr></tbody></table><table><thead><tr><th>Term</th><th>Meaning here</th></tr></thead><tbody><tr><td><a href=\"magnite-docs://article/tokens-context?section=budget\">Context window</a></td><td>The most tokens a model can consider at once, prompt and reply together.</td></tr><tr><td>Chat template</td><td>The tokenizer's rule for turning roles and messages into one sequence.</td></tr><tr><td><a href=\"magnite-docs://article/model-learning?section=generation\">Temperature</a></td><td>How strongly generation favors the most likely tokens; lower is steadier.</td></tr><tr><td>Loss</td><td>How poorly the model predicted the training targets; lower means a closer fit.</td></tr><tr><td><a href=\"magnite-docs://article/parameters?section=recipe\">Learning rate</a></td><td>The size of each optimizer update.</td></tr><tr><td>Batch size</td><td>Examples processed together for one update.</td></tr><tr><td><a href=\"magnite-docs://article/generalization?section=score\">Overfitting</a></td><td>Fitting the training data in a way that does not carry over to new inputs.</td></tr><tr><td>LoRA</td><td>Low-rank adaptation: training small update matrices beside frozen base weights.</td></tr><tr><td><a href=\"magnite-docs://article/lora?section=quantization\">QLoRA</a></td><td>LoRA on a base model loaded with 4-bit or 8-bit weights.</td></tr><tr><td>Rank</td><td>The size of a LoRA update; higher means more trainable values.</td></tr><tr><td><a href=\"magnite-docs://article/model-types?section=three-artifacts\">GGUF</a></td><td>A single-file model format for llama.cpp, usually quantized.</td></tr><tr><td>Safetensors</td><td>A weight file format that cannot run code when loaded.</td></tr><tr><td>Embedding</td><td>A vector that places texts with similar meaning close together.</td></tr><tr><td>Chunk</td><td>A passage of a document stored and searched as one unit.</td></tr><tr><td>Top-k</td><td>How many passages <a href=\"magnite-docs://article/rag\">retrieval</a> returns per question.</td></tr><tr><td>Engine</td><td>The runtime that loads a model and generates text: llama.cpp, torch, vLLM or Ollama.</td></tr></tbody></table>"
         ],
         [
           "read-controls",
@@ -1240,12 +1602,14 @@
     "blueprints": [
       "blueprint-nodes",
       "tool-mode",
-      "knowledge"
+      "knowledge",
+      "blueprint-examples"
     ],
     "blueprint-nodes": [
       "blueprints",
       "knowledge",
-      "lora"
+      "lora",
+      "blueprint-examples"
     ],
     "training-studio": [
       "first-run",
@@ -1256,6 +1620,36 @@
       "hub-library",
       "conversations",
       "troubleshooting"
+    ],
+    "blueprint-examples": [
+      "blueprints",
+      "blueprint-runs",
+      "blueprint-nodes"
+    ],
+    "blueprint-runs": [
+      "blueprint-examples",
+      "blueprint-safety",
+      "blueprint-models"
+    ],
+    "blueprint-safety": [
+      "tool-mode",
+      "blueprint-runs",
+      "settings-data"
+    ],
+    "blueprint-models": [
+      "blueprint-nodes",
+      "lora",
+      "adapters"
+    ],
+    "shortcuts": [
+      "welcome",
+      "conversations",
+      "settings-data"
+    ],
+    "install-updates": [
+      "settings-data",
+      "troubleshooting",
+      "first-model"
     ]
   }
 }

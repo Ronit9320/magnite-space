@@ -9,6 +9,11 @@ inline QString countOf(qint64 n, const QString &singular, const QString &plural 
     return QLocale().toString(n) + QLatin1Char(' ') + noun;
 }
 
+// Byte sizes everywhere in the app: decimal (SI) units like the Hugging Face Hub, one decimal.
+inline QString formatBytes(qint64 bytes) {
+    return QLocale().formattedDataSize(bytes < 0 ? 0 : bytes, 1, QLocale::DataSizeSIFormat);
+}
+
 #include <QDateTime>
 
 // One way to show a backend timestamp: "19 Nov 2026" or "19 Nov 2026, 12:24" in

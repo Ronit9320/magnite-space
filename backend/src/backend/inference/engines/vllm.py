@@ -5,7 +5,10 @@ import socket
 import os
 import atexit
 from backend.paths import app_home
-from typing import AsyncIterator, Optional
+from typing import TYPE_CHECKING, AsyncIterator, Optional
+
+if TYPE_CHECKING:
+    import subprocess
 
 import httpx
 

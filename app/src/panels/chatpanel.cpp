@@ -5,6 +5,10 @@
 #include <QKeyEvent>
 #include <QTextCursor>
 #include "panels/chatpanel.h"
+#include "modellabels.h"
+
+#include "attachments.h"
+#include "widgets/attachmenttray.h"
 #include "panels/blueprintpanel.h"
 #include "panels/chatstore.h"
 #include "panels/ragpanel.h"
@@ -30,6 +34,7 @@
 #include "widgets/toggleswitch.h"
 #include "widgets/combobox.h"
 #include "widgets/utilizationmeter.h"
+#include <QApplication>
 #include <QButtonGroup>
 #include <QDoubleSpinBox>
 #include <QHBoxLayout>
@@ -130,8 +135,7 @@ void ChatPanel::setupUi() {
         modeBar->addWidget(button);
     }
     modeBar->addStretch();
-    m_modeBar->hide();
-    contentLayout()->addWidget(m_modeBar);
+    m_modeBar->hide();   // placed under the active composer by placeModeBar() once the run panels exist
 
     m_modelToolbar = new QWidget(this);
     auto *toolbar = new QHBoxLayout(m_modelToolbar);
@@ -150,6 +154,16 @@ void ChatPanel::setupUi() {
         m_modelCombo->setToolTip(text.isEmpty() ? "Choose a model or enter its ID" : selectedModelId());
     });
     m_modelCombo->setToolTip("Choose a model or enter its ID");
+    connect(m_modelCombo, &QComboBox::activated, this, [this] {
+        // A model picked from the list is a finished choice: leave no text cursor blinking after its name.
+        // The arrow keys in the closed box also emit activated; they keep the cursor to go on choosing.
+        if (!m_modelCombo->closingPopup()) return;
+        m_modelCombo->lineEdit()->deselect();
+        // The list hands focus back to the box as it closes, so let that settle first.
+        QTimer::singleShot(0, m_modelCombo, [combo = m_modelCombo] {
+            if (auto *focus = combo->window()->focusWidget(); focus == combo || focus == combo->lineEdit()) focus->clearFocus();
+        });
+    });
     toolbar->addWidget(m_modelCombo);
     m_modelButton = new QPushButton("Load model", this);
     m_modelButton->setObjectName("conversationModelAction");
@@ -352,20 +366,30 @@ void ChatPanel::setupUi() {
     m_input->setFixedHeight(64);
     m_input->setTabChangesFocus(true);
     m_input->installEventFilter(this);
+    m_attachments = new AttachmentTray(AttachmentTray::Mode::Extract, this);
+    m_attachments->addDropTarget(composer->parentWidget());
+    m_attachments->addDropTarget(m_input->viewport());
+    m_attachments->setExtractor([this](const QString &path, int reserve, AttachmentTray::Reply done) {
+        if (!m_client || !m_client->isReady()) { done(0, QJsonObject{{"detail", "the local service is not connected."}}); return; }
+        m_client->post("/attachments/extract", QJsonObject{{"path", path}, {"max_tokens", reserve}},
+                       [done](int status, const QJsonDocument &doc) { done(status, doc.object()); });
+    });
+    composer->addWidget(m_attachments->chips());
     composer->addWidget(m_input);
     auto *actions = new QHBoxLayout();
-    m_ragCheck = new ToggleSwitch("Your knowledge", this);
+    actions->addWidget(m_attachments->button());
+    // The switch itself lives in the Knowledge drawer ("Use in this conversation"); until the drawer
+    // takes it, it stays hidden. Under the composer there is only an icon that flips it.
+    m_ragCheck = new ToggleSwitch(QString(), this);
+    m_ragCheck->setAccessibleName("Use in this conversation");
     m_ragCheck->setToolTip("Include matching passages from documents in your Knowledge workspace.");
-    actions->addWidget(m_ragCheck);
-    m_knowledgeContext = new Button("Knowledge off", this);
-    m_knowledgeContext->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
-    m_knowledgeContext->setMinimumWidth(145);
-    m_knowledgeContext->setProperty("themeIcon", "database");
-    m_knowledgeContext->setIcon(Theme::coloredIcon("database", QColor(Theme::textSecondary()), 16));
-    m_knowledgeContext->hide();
-    actions->addWidget(m_knowledgeContext);
-    connect(m_knowledgeContext, &QPushButton::clicked, this, &ChatPanel::showKnowledge);
+    m_ragCheck->hide();
+    m_composerKnowledge = toolbarIcon(this, "Knowledge off", "database");
+    m_composerKnowledge->setObjectName("composerKnowledgeToggle");
+    actions->addWidget(m_composerKnowledge);
+    connect(m_composerKnowledge, &QPushButton::clicked, m_ragCheck, &QCheckBox::toggle);
     connect(m_ragCheck, &QCheckBox::toggled, this, &ChatPanel::updateKnowledgeContext);
+    updateKnowledgeContext();
     m_activity = new StudioCanvas(this);
     m_activity->setProperty("brandMark",true);
     m_activity->setProperty("activityIndicator",true);
@@ -388,6 +412,11 @@ void ChatPanel::setupUi() {
     conversation->addWidget(m_meter->banner());
     conversation->addWidget(composer->parentWidget());
     conversation->addWidget(m_meter->bar());
+    m_chatFooter = new QWidget(column);
+    auto *chatFooter = new QHBoxLayout(m_chatFooter);
+    chatFooter->setContentsMargins(0, 0, 0, 0);
+    m_chatFooter->hide();
+    conversation->addWidget(m_chatFooter);
     auto *shortcutHint = new QLabel("Enter to send · Shift+Enter for a new line", this);
     shortcutHint->setProperty("chatShortcutHint",true);
     shortcutHint->setAlignment(Qt::AlignCenter);
@@ -425,6 +454,20 @@ void ChatPanel::setupUi() {
     auto usageMayHaveChanged = [this]() { if (m_modelLoaded) m_usageTimer->start(); };
     connect(m_input, &QPlainTextEdit::textChanged, this, usageMayHaveChanged);
     connect(m_maxTokensSpin, qOverload<int>(&QSpinBox::valueChanged), this, usageMayHaveChanged);
+    m_attachments->setReserve(m_maxTokensSpin->value());
+    connect(m_maxTokensSpin, qOverload<int>(&QSpinBox::valueChanged), m_attachments, &AttachmentTray::setReserve);
+    connect(m_attachments, &AttachmentTray::changed, this, [this, usageMayHaveChanged] {
+        updateActions();
+        usageMayHaveChanged();
+    });
+    connect(m_attachments, &AttachmentTray::warning, this, [this](const QString &text) {
+        if (text.isEmpty()) {
+            if (!m_attachWarning.isEmpty() && m_statusLabel->text() == m_attachWarning) setStatus("Ready.");
+        } else {
+            setStatus(text, "warn");
+        }
+        m_attachWarning = text;
+    });
     connect(m_meter, &ContextMeter::newChatRequested, this, &ChatPanel::onClearChat);
     reloadContextSettings();
     updateActions();
@@ -432,11 +475,25 @@ void ChatPanel::setupUi() {
 }
 
 QString ChatPanel::displayModelName(const QJsonObject &model) {
-    const QString name = model["name"].toString().trimmed();
-    if (!name.isEmpty()) return name;
-    // "huggingface:Qwen--Qwen3-0.6B" -> "Qwen3-0.6B"
-    const QString id = model["id"].toString();
-    return id.section(':', -1).section(QStringLiteral("--"), -1).section('/', -1);
+    return ModelLabels::displayName(model);
+}
+
+int ChatPanel::modelRow(const QString &ref) const {
+    if (ref.isEmpty()) return -1;
+    if (const int row = m_modelCombo->findData(ref); row >= 0) return row;
+    for (const auto &value : m_models) {
+        const auto model = value.toObject();
+        const QString path = model["path"].toString();
+        const bool samePath = !path.isEmpty() && (ref == path || ref.startsWith(path + '/'));
+        if (samePath || (!model["ref"].toString().isEmpty() && model["ref"].toString() == ref))
+            if (const int row = m_modelCombo->findData(model["id"].toString()); row >= 0) return row;
+    }
+    return -1;
+}
+
+QString ChatPanel::modelLabel(const QString &ref) const {
+    const int row = modelRow(ref);
+    return row >= 0 ? m_modelCombo->itemText(row) : ModelLabels::nameFromRef(ref);
 }
 
 QString ChatPanel::selectedModelId() const {
@@ -450,9 +507,17 @@ QString ChatPanel::selectedModelId() const {
 }
 
 void ChatPanel::selectModelId(const QString &id) {
-    const int idx = m_modelCombo->findData(id);
-    if (idx >= 0) m_modelCombo->setCurrentIndex(idx);
-    else m_modelCombo->setEditText(id);
+    const int idx = modelRow(id);
+    if (idx >= 0) { m_pendingModel.clear(); m_modelCombo->setCurrentIndex(idx); return; }
+    if (id.isEmpty()) return;
+    // Not listed yet (downloaded since the list was read, or reported as a path):
+    // refresh once and select it then; only an unknown model shows its raw reference.
+    if (m_client && m_client->isReady() && m_pendingModel != id) {
+        m_pendingModel = id;
+        refreshModels();
+        return;
+    }
+    m_modelCombo->setEditText(id);
 }
 
 bool ChatPanel::eventFilter(QObject *watched, QEvent *event) {
@@ -467,10 +532,7 @@ bool ChatPanel::eventFilter(QObject *watched, QEvent *event) {
     }
     if (watched == m_input && event->type() == QEvent::KeyPress) {
         auto *key = static_cast<QKeyEvent *>(event);
-        if ((key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter)
-            && !(key->modifiers() & Qt::ShiftModifier)
-            && (QSettings().value("chat/sendKey","enter").toString() != "modified"
-                || (key->modifiers() & Qt::ControlModifier))) {
+        if (Shortcuts::sends(key)) {
             if (!key->isAutoRepeat() && m_sendButton->isEnabled()) onSend();
             return true;
         }
@@ -496,22 +558,20 @@ void ChatPanel::refreshModels() {
         auto *picker = panel->m_modelCombo;
         const QJsonArray models = doc.array();
         const QSignalBlocker blockModelSignals(picker);
-        const QString prev = panel->selectedModelId();
+        const QString pending = std::exchange(panel->m_pendingModel, QString());
+        const QString prev = pending.isEmpty() ? panel->selectedModelId() : pending;
         picker->clear();
-        // Show readable names ("Qwen3-0.6B") and keep the full ID as item data;
-        // a repeated name gets its source so every entry stays distinguishable.
-        QHash<QString, int> nameCounts;
-        for (const QJsonValue &v : models) ++nameCounts[displayModelName(v.toObject())];
-        for (const QJsonValue &v : models) {
-            const QJsonObject m = v.toObject();
-            const QString id = m["id"].toString();
-            if (id.isEmpty()) continue;
-            QString label = displayModelName(m);
-            if (nameCounts.value(label) > 1) label += QStringLiteral(" · ") + id.section(':', 0, 0);
-            picker->addItem(label, id);
+        panel->m_models = models;
+        // Show readable names ("Qwen3-0.6B") and keep the full ID as item data; a repeated
+        // name gets its publisher ("Smol-GGUF · bartowski"), the full ID stays in the tooltip.
+        for (const auto &entry : ModelLabels::entries(models)) {
+            const QString id = entry.model["id"].toString();
+            picker->addItem(entry.label, id);
             picker->setItemData(picker->count() - 1, id, Qt::ToolTipRole);
         }
-        panel->selectModelId(prev);
+        const int row = panel->modelRow(prev);
+        if (row >= 0) picker->setCurrentIndex(row);
+        else picker->setEditText(prev);
     });
 }
 
@@ -572,11 +632,12 @@ void ChatPanel::applyEngineStatus(const QJsonObject &status) {
     const auto engine = status["engine"].toObject();
     m_modelLoaded = !engine.isEmpty();
     m_enginePill->setText("engine: " + (m_modelLoaded ? engine["description"].toString() : QStringLiteral("none")));
-    const auto loadedModel = status["loaded_model"].toString();
-    const auto modelSummary = "model: " + (m_modelLoaded ? loadedModel : QStringLiteral("—"));
-    if (m_modelLoaded && !loadedModel.isEmpty() && modelSummary != m_modelPill->text())
-        selectModelId(loadedModel);
-    m_modelPill->setText(modelSummary);
+    const auto loadedModel = m_modelLoaded ? status["loaded_model"].toString() : QString();
+    if (!loadedModel.isEmpty() && loadedModel != m_loadedRef) selectModelId(loadedModel);
+    m_loadedRef = loadedModel;
+    // The engine reports a resolved cache path; the pill names the model and keeps the path as a tooltip.
+    m_modelPill->setText("model: " + (loadedModel.isEmpty() ? QStringLiteral("—") : modelLabel(loadedModel)));
+    m_modelPill->setToolTip(loadedModel);
     const QString adapter = status["active_adapter"].toString();
     m_adapterPill->setText("adapter: " + adapter);
     m_adapterPill->setVisible(m_modelLoaded && !adapter.isEmpty());
@@ -598,12 +659,15 @@ QString ChatPanel::currentEngineName() const {
 }
 
 void ChatPanel::onLoadModel() {
+    loadModelRef(selectedModelId());
+}
+
+void ChatPanel::loadModelRef(const QString &modelRef) {
     if (isBusy() || (m_toolMode && m_toolMode->hasActiveTask())) return;
     if (!m_client || !m_client->isReady()) {
         setStatus("Backend not connected.", "error");
         return;
     }
-    const QString modelRef = selectedModelId();
     if (modelRef.isEmpty() || modelRef.startsWith("(")) {
         setStatus("Enter or select a model id.", "error");
         return;
@@ -618,17 +682,48 @@ void ChatPanel::onLoadModel() {
     updateActions();
     setStatus("Loading model… First use may download model files.");
 
-    m_client->post("/inference/load", body, [panel = QPointer<ChatPanel>(this)](int status, const QJsonDocument &doc) {
+    m_client->post("/inference/load", body, [panel = QPointer<ChatPanel>(this), requested = body["model"].toString()](int status, const QJsonDocument &doc) {
         if (!panel) return;
         panel->m_modelOperation = ModelOperation::Idle;
         if (status == 200) {
             const auto model = doc.object();
             panel->applyEngineStatus(model);
-            panel->setStatus("Loaded " + model["loaded_model"].toString() + ".");
+            // The toast confirms the load; the line under the composer stays clear instead of showing a cache path.
+            panel->setStatus({});
+            emit panel->modelLoaded(panel->modelLabel(requested.isEmpty() ? model["loaded_model"].toString() : requested));
             if (panel->m_chatContents->currentIndex() == 0) panel->m_input->setFocus();
         } else {
             panel->updateActions();
             const auto error = "Load failed: " + doc.object()["detail"].toString(QString("HTTP %1").arg(status));
+            panel->setStatus(error, "error");
+            panel->requestEngineStatus(error);
+        }
+    });
+}
+
+void ChatPanel::tryAdapter(const QString &adapterId, const QString &name) {
+    if (isBusy() || (m_toolMode && m_toolMode->hasActiveTask()) || adapterId.isEmpty()) return;
+    if (!m_client || !m_client->isReady()) {
+        setStatus("Backend not connected.", "error");
+        return;
+    }
+    ++m_engineStatusRequest;
+    m_modelOperation = ModelOperation::Loading;
+    if (m_toolMode) m_toolMode->modelChanged(true);
+    updateActions();
+    setStatus("Loading the base model with the " + name + " adapter…");
+    m_client->post("/inference/adapter", QJsonObject{{"adapter_id", adapterId}},
+                   [panel = QPointer<ChatPanel>(this), name](int status, const QJsonDocument &doc) {
+        if (!panel) return;
+        panel->m_modelOperation = ModelOperation::Idle;
+        if (status == 200) {
+            panel->applyEngineStatus(doc.object());
+            panel->setStatus({});
+            emit panel->modelLoaded(name + " adapter");
+            if (panel->m_chatContents->currentIndex() == 0) panel->m_input->setFocus();
+        } else {
+            panel->updateActions();
+            const auto error = "Adapter failed to load: " + doc.object()["detail"].toString(QString("HTTP %1").arg(status));
             panel->setStatus(error, "error");
             panel->requestEngineStatus(error);
         }
@@ -672,12 +767,16 @@ void ChatPanel::ensureTrailingStretch() {
 void ChatPanel::onSend() {
     if (m_modelOperation != ModelOperation::Idle || m_preparing) return;
     const QString text = m_input->toPlainText().trimmed();
-    if (text.isEmpty() || m_streaming) return;
+    if ((text.isEmpty() && m_attachments->isEmpty()) || m_streaming) return;
+    if (m_attachments->busy()) {
+        setStatus("Still reading the attached files…", "warn");
+        return;
+    }
     if (anyEditing()) {
         setStatus("Finish or cancel your edit first.", "warn");
         return;
     }
-    beginSend(PendingSend{PendingSend::NewMessage, ChatTree::kRoot, text});
+    beginSend(PendingSend{PendingSend::NewMessage, ChatTree::kRoot, text, Attachments::toJsonArray(m_attachments->attachments())});
 }
 
 bool ChatPanel::beginSend(const PendingSend &send) {
@@ -708,6 +807,7 @@ MessageRow *ChatPanel::makeRow(ChatBubble::Role role, ChatTree::NodeId node, con
     connect(row, &MessageRow::editRequested, this, &ChatPanel::onEditRequested);
     connect(row, &MessageRow::editSaved, this, &ChatPanel::onEditSaved);
     connect(row, &MessageRow::editCancelled, this, [this]() { updateActions(); });
+    if (role == ChatBubble::User) row->setAttachments(Attachments::fromJsonArray(m_tree.attachments(node)));
     addCitations(row, m_tree.citations(node));
     return row;
 }
@@ -768,7 +868,7 @@ void ChatPanel::onEditSaved(ChatTree::NodeId node, const QString &text) {
     // The editor has already closed. If the send cannot start, give the text back.
     // Saving a message that never got a reply, unchanged, sends it again rather than adding a second copy.
     const bool resend = node == m_tree.lastOnPath() && m_tree.role(node) == "user" && text == m_tree.content(node);
-    if (!beginSend(PendingSend{resend ? PendingSend::Retry : PendingSend::Edit, node, text})) {
+    if (!beginSend(PendingSend{resend ? PendingSend::Retry : PendingSend::Edit, node, text, m_tree.attachments(node)})) {
         if (MessageRow *row = rowForNode(node)) row->beginEdit(text);
     }
     updateActions();
@@ -810,7 +910,7 @@ bool ChatPanel::commitReply() {
 void ChatPanel::onRetry(ChatTree::NodeId reply) {
     if (m_streaming || m_preparing || m_modelOperation != ModelOperation::Idle || anyEditing()) return;
     if (reply == ChatTree::kRoot || reply != m_tree.lastOnPath() || m_tree.role(reply) != "assistant") return;
-    beginSend(PendingSend{PendingSend::Retry, reply, m_tree.content(m_tree.parentOf(reply))});
+    beginSend(PendingSend{PendingSend::Retry, reply, m_tree.content(m_tree.parentOf(reply)), {}});   // the tree already holds its attachments
 }
 
 void ChatPanel::measureThenSend(const PendingSend &send) {
@@ -818,13 +918,14 @@ void ChatPanel::measureThenSend(const PendingSend &send) {
     updateActions();
     m_stopButton->setEnabled(true);
     QJsonArray messages = effectiveMessages(prefixCount(send));
-    if (send.kind != PendingSend::Retry) messages.append(QJsonObject{{"role", "user"}, {"content", send.text}});
+    if (send.kind != PendingSend::Retry)
+        messages.append(QJsonObject{{"role", "user"}, {"content", Attachments::compose(send.attachments, send.text)}});
     QJsonObject body;
     body["messages"] = messages;
     body["max_tokens"] = m_maxTokensSpin->value();
     const quint64 requestId = ++m_prepareRequest;
-    m_prepareReply = m_client->post("/inference/context-usage", body, [this, requestId, send](int status, const QJsonDocument &doc) {
-        if (requestId != m_prepareRequest) return;
+    m_prepareReply = m_client->post("/inference/context-usage", body, [this, panel = QPointer<ChatPanel>(this), requestId, send](int status, const QJsonDocument &doc) {
+        if (!panel || requestId != m_prepareRequest) return;
         bool compact = false;
         if (status == 200) {
             const QJsonObject usage = doc.object();
@@ -852,7 +953,8 @@ void ChatPanel::compactThenSend(const PendingSend &send) {
     const QList<QJsonObject> path = m_tree.messages(prefix);
     QJsonArray posted;
     for (int i = base.covered; i < path.size(); ++i) posted.append(path.at(i));
-    if (send.kind != PendingSend::Retry) posted.append(QJsonObject{{"role", "user"}, {"content", send.text}});
+    if (send.kind != PendingSend::Retry)
+        posted.append(QJsonObject{{"role", "user"}, {"content", Attachments::compose(send.attachments, send.text)}});
     QJsonObject body;
     body["messages"] = posted;
     body["previous_summary"] = base.summary;
@@ -860,8 +962,8 @@ void ChatPanel::compactThenSend(const PendingSend &send) {
     body["target_fill"] = m_autoCompactPercent / 100.0;
     body["keep_recent"] = kKeepRecent;
     const quint64 requestId = m_prepareRequest;
-    m_prepareReply = m_client->post("/inference/compact", body, [this, requestId, send, base](int status, const QJsonDocument &doc) {
-        if (requestId != m_prepareRequest) return;
+    m_prepareReply = m_client->post("/inference/compact", body, [this, panel = QPointer<ChatPanel>(this), requestId, send, base](int status, const QJsonDocument &doc) {
+        if (!panel || requestId != m_prepareRequest) return;
         m_preparing = false;
         m_stopButton->setEnabled(false);
         updateActions();
@@ -945,7 +1047,10 @@ void ChatPanel::startSend(const PendingSend &send) {
     const QString text = send.text;
     m_activeSend = PendingSend();
     m_followOutput = true;
-    if (send.kind == PendingSend::NewMessage) m_input->clear();   // an edit leaves the composer's draft alone
+    if (send.kind == PendingSend::NewMessage) {   // an edit leaves the composer's draft alone
+        m_input->clear();
+        m_attachments->clear();
+    }
 
     // Add the user message to the conversation (an edit becomes a new version of the message it
     // replaces), with the compaction and dividers that led to it.
@@ -963,6 +1068,7 @@ void ChatPanel::startSend(const PendingSend &send) {
     } else {
         const ChatTree::NodeId parent = send.kind == PendingSend::Edit ? m_tree.parentOf(send.anchor) : m_tree.lastOnPath();
         m_replyParent = m_tree.addChild(parent, "user", text);
+        m_tree.setAttachments(m_replyParent, send.attachments);
         if (m_pendingCompaction) m_tree.setCompaction(m_replyParent, *m_pendingCompaction);
         for (const QString &note : m_pendingNotes) m_tree.addNote(m_replyParent, note);
         m_pendingCompaction.reset();
@@ -1188,9 +1294,8 @@ void ChatPanel::setKnowledgePanel(RagPanel *panel) {
     m_knowledgeUseHint->setTextFormat(Qt::PlainText);
     useCopy->addWidget(m_knowledgeUseHint);
     useRow->addLayout(useCopy, 1);
-    m_ragCheck->setText({});
-    m_ragCheck->setAccessibleName("Use in this conversation");
     useRow->addWidget(m_ragCheck, 0, Qt::AlignVCenter);
+    m_ragCheck->show();
     body->addSpacing(4);
     body->addWidget(use);
     body->addSpacing(6);
@@ -1209,7 +1314,6 @@ void ChatPanel::setKnowledgePanel(RagPanel *panel) {
     panel->setAutoFillBackground(false);
     body->addWidget(scroll, 1);
     m_knowledgeToggle->show();
-    m_knowledgeContext->show();
     connect(panel, &RagPanel::sourceScopeChanged, this, &ChatPanel::updateKnowledgeContext);
     connect(m_knowledgeToggle, &QPushButton::toggled, this, [this](bool open) { if (open) fitKnowledgeDrawer(); });
     updateKnowledgeContext();
@@ -1273,8 +1377,16 @@ void ChatPanel::addCitations(MessageRow *row, const QJsonArray &sources) {
 void ChatPanel::updateKnowledgeContext() {
     const bool enabled = m_ragCheck->isChecked();
     const int count = m_knowledge ? m_knowledge->enabledSourceCount() : 0;
-    m_knowledgeContext->setText(!enabled ? "Knowledge off" : count == 0 ? "Select sources" :
-                                count == 1 ? "1 source enabled" : QString("%1 sources enabled").arg(count));
+    // On: the accent; off: the quiet toolbar tone. The tone is kept as a property so a theme change repaints it.
+    m_composerKnowledge->setProperty("themeIconTone", enabled ? QVariant("accent") : QVariant());
+    m_composerKnowledge->setIcon(Theme::coloredIcon("database",
+        QColor(enabled ? Theme::accentPrimary() : Theme::textSecondary()), 18));
+    const QString sources = !m_knowledge ? QString()
+        : count == 0 ? QString(" · select sources") : count == 1 ? QString(" · 1 source") : QString(" · %1 sources").arg(count);
+    const QString state = enabled ? "Knowledge on" + sources : QString("Knowledge off");
+    m_composerKnowledge->setAccessibleName(state);
+    m_composerKnowledge->setToolTip(state + (enabled ? "\nClick to stop using your documents in this conversation."
+                                                     : "\nClick to use your documents in this conversation."));
     if (!m_knowledge || m_restoringKnowledge) return;
     QJsonObject knowledge{{"enabled", enabled}};
     if (m_knowledge->documentScope().isArray()) knowledge["document_ids"] = m_knowledge->documentScope();
@@ -1297,7 +1409,7 @@ void ChatPanel::setRunPanels(ConversationRunPanel *tool, ConversationRunPanel *b
     m_blueprintMode = blueprint;
     m_chatContents->addWidget(tool);
     m_chatContents->addWidget(blueprint);
-    m_modeBar->show();
+    placeModeBar(m_chatFooter);
     connect(m_modes, &QButtonGroup::idClicked, this, [this](int mode) { showMode(mode); });
     connect(tool, &ConversationRunPanel::activityChanged, this, &ChatPanel::updateActions);
 }
@@ -1306,6 +1418,7 @@ void ChatPanel::showMode(int mode, const QString &blueprint) {
     if (mode >= m_chatContents->count()) return;
     m_modes->button(mode)->setChecked(true);
     m_chatContents->setCurrentIndex(mode);
+    placeModeBar(mode == 1 ? m_toolMode->composerFooter() : mode == 2 ? m_blueprintMode->composerFooter() : m_chatFooter);
     m_modelToolbar->setVisible(mode != 2);
     m_toolModelStatus->setVisible(mode == 1 && !m_toolModelStatus->text().isEmpty());
     m_chatAdapter->setVisible(mode == 0 && m_modelLoaded && !m_chatAdapter->text().isEmpty());
@@ -1318,6 +1431,22 @@ void ChatPanel::showMode(int mode, const QString &blueprint) {
         m_blueprintMode->activate(blueprint);
     } else {
         m_input->setFocus();
+    }
+}
+
+// One row of mode buttons follows the visible mode, sitting right under that mode's composer.
+void ChatPanel::placeModeBar(QWidget *footer) {
+    if (!footer || m_modeBar->parentWidget() == footer) return;
+    auto *previous = m_modeBar->parentWidget();
+    const bool hadFocus = m_modeBar->isAncestorOf(QApplication::focusWidget());
+    if (previous && previous->layout()) previous->layout()->removeWidget(m_modeBar);
+    if (previous && previous != this) previous->hide();
+    m_modeBar->setParent(footer);
+    footer->layout()->addWidget(m_modeBar);
+    m_modeBar->show();
+    footer->show();
+    if (hadFocus) {
+        if (auto *checked = m_modes->checkedButton()) checked->setFocus(Qt::OtherFocusReason);
     }
 }
 
@@ -1463,14 +1592,15 @@ void ChatPanel::refreshContextUsage() {
         return;
     }
     QJsonArray messages = effectiveMessages();
-    const QString draft = m_input->toPlainText().trimmed();
+    const QString draft = Attachments::compose(m_attachments->attachments(), m_input->toPlainText().trimmed());
     if (!draft.isEmpty()) messages.append(QJsonObject{{"role", "user"}, {"content", draft}});
     QJsonObject body;
     body["messages"] = messages;
     body["max_tokens"] = m_maxTokensSpin->value();
     const quint64 requestId = ++m_usageRequest;
-    m_client->post("/inference/context-usage", body, [this, requestId](int status, const QJsonDocument &doc) {
-        if (requestId != m_usageRequest) return;
+    // The client outlives this panel, so a reply can arrive after the panel is gone (e.g. at shutdown).
+    m_client->post("/inference/context-usage", body, [this, panel = QPointer<ChatPanel>(this), requestId](int status, const QJsonDocument &doc) {
+        if (!panel || requestId != m_usageRequest) return;
         if (status == 200) {
             const QJsonObject usage = doc.object();
             m_meter->setUsage(usage["used"].toInt(), usage["reserved"].toInt(), usage["limit"].toInt(),
@@ -1527,7 +1657,9 @@ void ChatPanel::updateActions() {
     const bool ready = m_client && m_client->isReady();
     const bool toolBusy = m_toolMode && m_toolMode->hasActiveTask();
     for (auto *button : m_modes->buttons()) button->setEnabled(!busy);
-    m_sendButton->setEnabled(m_modelLoaded && !busy && !toolBusy && !m_input->toPlainText().trimmed().isEmpty());
+    const bool attached = m_attachments && !m_attachments->isEmpty();
+    const bool hasDraft = !m_input->toPlainText().trimmed().isEmpty() || attached;
+    m_sendButton->setEnabled(m_modelLoaded && !busy && !toolBusy && hasDraft && !(attached && m_attachments->busy()));
     m_modelButton->setEnabled(ready && !busy && !toolBusy);
     switch (m_modelOperation) {
     case ModelOperation::Loading: m_modelButton->setText("Loading…"); break;
@@ -1586,5 +1718,5 @@ void ChatPanel::loadModel(const QString &id) {
     if (isBusy() || (m_toolMode && m_toolMode->hasActiveTask())) return;
     if (m_chatContents->currentIndex() == 2) showOrdinaryChat();
     selectModelId(id);
-    onLoadModel();
+    loadModelRef(id);   // the picker may still be refreshing; load what was asked for
 }

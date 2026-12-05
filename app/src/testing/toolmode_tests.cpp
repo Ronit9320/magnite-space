@@ -5,15 +5,26 @@
 #include "panels/blueprintpanel.h"
 #include "panels/blueprintpreview.h"
 #include "panels/chatbubble.h"
+#include "panels/chatpanel.h"
+#include "widgets/attachmenttray.h"
 
 #include <QClipboard>
 #include <QDateTime>
 #include <QElapsedTimer>
+#include <QFile>
+#include <QFileInfo>
+#include <QTemporaryDir>
+#include <QComboBox>
+#include <QDir>
+#include <QMenu>
+#include <QTimer>
+#include <QApplication>
 #include <QGuiApplication>
 #include <QHostAddress>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QPlainTextEdit>
+#include <QPushButton>
 #include <QPointer>
 #include <QTcpServer>
 #include <QTcpSocket>
@@ -37,6 +48,24 @@ struct ToolService : QTcpServer {
     QString runStatus = "running";
     QString answer;           // The model's finished reply.
     bool silent = false;      // The task proposed nothing.
+    // The messages of the last task started; the run reports them back as its request.
+    QJsonArray messages{QJsonObject{{"role", "user"}, {"content", "list the files"}}};
+    QList<QJsonArray> posted;  // every task's messages, in order
+
+    // POST /attachments/extract: reads the file; .png is refused; "long*" returns 130,000 characters.
+    QByteArray extract(const QByteArray &request) {
+        const QString path = QJsonDocument::fromJson(request).object()["path"].toString();
+        const QFileInfo info(path);
+        if (info.suffix() == "png")
+            return reply(422, json(QJsonObject{{"detail", QJsonObject{{"code", "image"},
+                {"message", "Images aren't supported yet: the models here can only read text."}}}}));
+        QFile file(path);
+        (void)file.open(QIODevice::ReadOnly);   // a missing file reads as empty and fails the check
+        const QString text = info.fileName().startsWith("long") ? QString(130000, 'x') : QString::fromUtf8(file.readAll());
+        return reply(200, json(QJsonObject{{"name", info.fileName()}, {"path", info.absoluteFilePath()}, {"kind", "text"},
+            {"bytes", double(info.size())}, {"chars", int(text.size())}, {"tokens", 50}, {"exact", true},
+            {"context_limit", 32768}, {"text", text}}));
+    }
 
     static QByteArray reply(int status, const QByteArray &body, const char *type = "application/json") {
         return "HTTP/1.1 " + QByteArray::number(status) + " Fixture\r\nContent-Type: " + type +
@@ -58,7 +87,7 @@ struct ToolService : QTcpServer {
         record["snapshot"] = QJsonObject{
             {"blueprint", QJsonObject{{"name", "Tool chat"}, {"nodes", QJsonArray{node}}}},
             {"request", QJsonObject{{"inputs", QJsonObject{{"messages",
-                QJsonArray{QJsonObject{{"role", "user"}, {"content", "list the files"}}}}}}}},
+                messages}}}}},
             {"tool_model", QJsonObject{{"engine", "torch"}, {"model", "fixture"}}}};
         record["steps"] = QJsonArray{QJsonObject{{"node_id", "assistant"}, {"status", "running"}}};
         record["results"] = answer.isEmpty() ? QJsonObject{}
@@ -96,7 +125,12 @@ struct ToolService : QTcpServer {
                     }
                     if (path.endsWith("/decision")) decision = bytes->mid(end + 4, length);
                     QByteArray answer = reply(200, "[]");
-                    if (path == "/inference/tool-runs") answer = reply(202, json(summary("queued")));
+                    if (path == "/inference/tool-runs") {
+                        messages = QJsonDocument::fromJson(bytes->mid(end + 4, length)).object()["messages"].toArray();
+                        posted << messages;
+                        answer = reply(202, json(summary("queued")));
+                    }
+                    else if (path == "/attachments/extract") answer = extract(bytes->mid(end + 4, length));
                     else if (path == "/inference/tool-runs/capabilities")
                         answer = reply(200, json(QJsonObject{{"available", true}, {"label", "fixture"}, {"model", "fixture"}}));
                     else if (path.startsWith("/blueprints/runs/task") && outage)
@@ -376,6 +410,242 @@ void aReplyWithoutActionsIsFlagged(const Check &check) {
     }
 }
 
+// Files attached to a task: "+", chips, warnings, the 128,000-character limit, and the transcript.
+void filesCanBeAttachedToATask(const Check &check) {
+    ToolService service;
+    service.runStatus = "passed";
+    service.answer = "Done.";
+    service.silent = true;
+    service.status = "completed";
+    service.outcome = "completed";
+    if (!service.listen(QHostAddress::LocalHost, 0)) { check(false, "fixture service listens"); return; }
+    QTemporaryDir dir;
+    auto write = [&dir](const QString &name, const QByteArray &data) {
+        QFile file(dir.filePath(name));
+        (void)file.open(QIODevice::WriteOnly);   // the checks that read it back fail if this did not open
+        file.write(data);
+        return dir.filePath(name);
+    };
+    const QString notes = write("notes.txt", "The codeword is MAGNOLIA-4417.");
+    const QString image = write("cat.png", "\x89PNG");
+    const QString longFile = write("long.txt", "x");
+    BackendClient client;
+    client.setBaseUrl(QString("http://127.0.0.1:%1").arg(service.serverPort()));
+    BlueprintPreview preview(client, nullptr);
+    ConversationRunPanel panel(&preview, ConversationRunPanel::Mode::Tool);
+    panel.resize(900, 700);
+    panel.show();
+    pump(300);
+    auto *attach = panel.findChild<QPushButton *>("composerAttach");
+    auto *tray = panel.findChild<AttachmentTray *>();
+    auto *input = panel.findChild<QPlainTextEdit *>("toolTaskInput");
+    auto *send = visibleButton(panel, "Send ↑");
+    auto *error = panel.findChild<QLabel *>("blueprintError");
+    check(attach && tray && input && send && error, "the Tool mode composer has an attach button");
+    if (!(attach && tray && input && send && error)) return;
+    check(attach->isVisible() && attach->mapTo(&panel, QPoint()).x() < send->mapTo(&panel, QPoint()).x() &&
+          attach->mapTo(&panel, QPoint()).x() <= input->mapTo(&panel, QPoint()).x() + 8,
+          "the + sits at the left of the Tool mode composer");
+    pumpUntil([&] { return send->isEnabled() || input->toPlainText().isEmpty(); }, 3000);
+    auto chips = [&panel] {
+        int count = 0;
+        for (auto *chip : panel.findChildren<QWidget *>("attachmentChip"))
+            count += chip->isVisibleTo(&panel) && chip->parentWidget()->objectName() == "attachmentChips";
+        return count;
+    };
+    tray->addPaths({notes});
+    check(pumpUntil([&] { return chips() == 1 && !tray->busy(); }, 4000), "attaching shows a chip");
+    check(pumpUntil([&] { return send->isEnabled(); }, 4000), "a task with only an attachment can be sent");
+    if (auto *remove = panel.findChild<QPushButton *>("attachmentChipRemove")) remove->click();
+    check(pumpUntil([&] { return chips() == 0; }, 2000), "× removes the chip");
+    tray->addPaths({image});
+    check(pumpUntil([&] { return error->isVisible() && error->text().contains("Images aren't supported yet"); }, 4000) &&
+          chips() == 0, "an image warns in Tool mode and is not attached");
+    tray->addPaths({longFile});
+    pumpUntil([&] { return !tray->busy(); }, 4000);
+    input->setPlainText("summarize it");
+    pumpUntil([&] { return send->isEnabled(); }, 3000);
+    send->click();
+    check(pumpUntil([&] { return error->isVisible() && error->text().contains("128,000"); }, 3000) && service.posted.isEmpty(),
+          "attachments count toward the 128,000-character task limit");
+    tray->clear();
+
+    tray->addPaths({notes});
+    pumpUntil([&] { return !tray->busy(); }, 4000);
+    input->setPlainText("What is the codeword?");
+    pumpUntil([&] { return send->isEnabled(); }, 3000);
+    send->click();
+    check(pumpUntil([&] { return !service.posted.isEmpty(); }, 4000), "the task is sent");
+    const QString content = service.posted.value(0).last().toObject()["content"].toString();
+    check(content.startsWith("<attached_file name=\"notes.txt\"") && content.contains("MAGNOLIA-4417") &&
+          content.endsWith("\n\nWhat is the codeword?"), "the task message carries the file, then the typed text");
+    check(pumpUntil([&] { return chips() == 0 && input->toPlainText().isEmpty(); }, 3000), "sending clears the chips and the text");
+    auto transcriptChips = [&panel] {
+        int count = 0;
+        for (auto *row : panel.findChildren<QWidget *>("messageAttachments"))
+            count += row->isVisibleTo(&panel) ? int(row->findChildren<QWidget *>("attachmentChip").size()) : 0;
+        return count;
+    };
+    auto transcriptShowsFileText = [&panel] {
+        for (auto *bubble : panel.findChildren<ChatBubble *>())
+            if (bubble->isVisibleTo(&panel) && (bubble->text().contains("MAGNOLIA") || bubble->text().contains("<attached_file")))
+                return true;
+        return false;
+    };
+    check(pumpUntil([&] { return transcriptChips() == 1 && visibleText(panel, "Done."); }, 6000) && !transcriptShowsFileText(),
+          "the transcript shows a chip, not the file text");
+    if (const auto folder = qEnvironmentVariable("MAGNITE_TOOLMODE_CAPTURE"); !folder.isEmpty())
+        panel.grab().save(folder + "/task-with-file.png");
+
+    input->setPlainText("Thanks, and now?");
+    pumpUntil([&] { return send->isEnabled(); }, 3000);
+    send->click();
+    check(pumpUntil([&] { return service.posted.size() == 2; }, 4000), "a follow-up is sent");
+    check(pumpUntil([&] { return transcriptChips() == 1 && visibleText(panel, "Thanks, and now?"); }, 6000) &&
+          !transcriptShowsFileText(), "after a follow-up the first message still shows its chip");
+}
+
+// Blueprint mode: "+" fills the chosen workflow's file or folder Input with a path.
+void filesFillAWorkflowInput(const Check &check) {
+    BlueprintPreview preview(nullptr, false);
+    auto input = [&preview](const QString &id, const QString &name, const QString &type) {
+        auto node = preview.makeNode("input", id, 0, 0);
+        node["name"] = name;
+        node["input_type"] = type;
+        return node;
+    };
+    const QJsonObject both{{"id", "files-flow"}, {"name", "File flow"}, {"revision", 1},
+        {"nodes", QJsonArray{input("report", "Report", "file"), input("inbox", "Inbox", "folder")}}, {"edges", QJsonArray{}}};
+    const QJsonObject fileOnly{{"id", "file-flow"}, {"name", "Single file"}, {"revision", 1},
+        {"nodes", QJsonArray{input("report", "Report", "file")}}, {"edges", QJsonArray{}}};
+    const QJsonObject textOnly{{"id", "text-flow"}, {"name", "Text only"}, {"revision", 1},
+        {"nodes", QJsonArray{input("message", "Message", "json")}}, {"edges", QJsonArray{}}};
+    preview.saveBlueprint(textOnly);
+    preview.saveBlueprint(fileOnly);
+    preview.saveBlueprint(both);
+    QTemporaryDir dir;
+    QFile report(dir.filePath("report.txt"));
+    (void)report.open(QIODevice::WriteOnly);   // best-effort report; the checks themselves decide pass/fail
+    report.write("q3");
+    report.close();
+    QDir(dir.path()).mkdir("inbox");
+    const QString reportPath = QFileInfo(dir.filePath("report.txt")).absoluteFilePath();
+    const QString inboxPath = QFileInfo(dir.filePath("inbox")).absoluteFilePath();
+
+    ConversationRunPanel panel(&preview, ConversationRunPanel::Mode::Blueprint);
+    panel.resize(900, 650);
+    panel.show();
+    panel.activate();
+    pump(200);
+    auto *picker = panel.findChild<QComboBox *>();
+    auto *attach = panel.findChild<QPushButton *>("composerAttach");
+    auto *tray = panel.findChild<AttachmentTray *>();
+    auto *text = panel.findChild<QPlainTextEdit *>("workflowInput");
+    auto *run = visibleButton(panel, "Run workflow");
+    auto *error = panel.findChild<QLabel *>("blueprintError");
+    check(picker && attach && tray && text && run && error, "the Blueprint composer has an attach button");
+    if (!(picker && attach && tray && text && run && error)) return;
+    auto choose = [&](const QString &id) {
+        picker->setCurrentIndex(picker->findData(id));
+        pump(100);
+    };
+    auto chips = [&panel] {
+        QStringList names;
+        for (auto *chip : panel.findChildren<QWidget *>("attachmentChip"))
+            if (chip->isVisibleTo(&panel) && chip->parentWidget()->objectName() == "attachmentChips")
+                if (auto *label = chip->findChild<QLabel *>("attachmentChipName")) names << label->accessibleName();
+        return names;
+    };
+
+    choose("text-flow");
+    check(!attach->isEnabled() && attach->toolTip() == "This workflow doesn't take files.",
+          "a workflow without a file Input turns + off and says why");
+    choose("file-flow");
+    check(attach->isEnabled() && text->isVisible(), "a workflow with a file Input turns + on and still lets you type a path");
+    tray->addPaths({reportPath});
+    pump(100);
+    check(chips() == QStringList{"Report: report.txt"}, "attaching fills the file Input and names it on the chip");
+    check(!text->isVisible() && run->isEnabled(), "with its only Input filled, the text box hides and Run is on");
+    tray->addPaths({inboxPath});
+    pump(100);
+    check(error->isVisible() && error->text() == "This workflow doesn't take folders." && chips().size() == 1,
+          "a folder dropped on a file-only workflow warns");
+    if (auto *remove = panel.findChild<QPushButton *>("attachmentChipRemove")) remove->click();
+    pump(100);
+    check(chips().isEmpty() && text->isVisible() && !run->isEnabled(), "× clears the Input and brings the text box back");
+
+    choose("files-flow");
+    check(attach->isEnabled(), "a workflow with file and folder Inputs turns + on");
+    QStringList offered;
+    QTimer::singleShot(150, &panel, [&offered] {
+        if (auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget())) {
+            for (auto *action : menu->actions()) offered << action->text();
+            menu->close();
+        }
+    });
+    attach->click();
+    pump(300);
+    check(offered == QStringList{"Report (file)", "Inbox (folder)"}, "with several path Inputs, + asks which one to fill");
+    tray->addPaths({inboxPath, reportPath});
+    pump(100);
+    check(chips() == QStringList{"Inbox: inbox", "Report: report.txt"}, "a dropped folder and file each fill the matching Input");
+    check(!text->isVisible() && run->isEnabled(), "with every Input filled by a chip, Run needs no typing");
+
+    // How chips and typed text become the run's inputs.
+    Attachment file;
+    file.name = "Report: report.txt"; file.path = reportPath; file.kind = "file"; file.input = "report";
+    QString problem;
+    const QJsonObject contracts{{"report", QJsonObject{{"type", "string"}}}, {"note", QJsonObject{{"type", "string"}}}};
+    const auto merged = ConversationRunPanel::workflowInput(contracts, {file}, "hello", &problem);
+    check(problem.isEmpty() && merged == QJsonObject{{"report", reportPath}, {"note", "hello"}},
+          "a chip fills its Input and the typed text fills the remaining one");
+    const auto typedOnly = ConversationRunPanel::workflowInput(QJsonObject{{"report", QJsonObject{{"type", "string"}}}}, {},
+                                                               reportPath, &problem);
+    check(problem.isEmpty() && typedOnly == QJsonObject{{"report", reportPath}}, "without a chip, a typed path still works");
+
+    choose("text-flow");
+    check(chips().isEmpty(), "choosing another workflow drops chips that belonged to the previous one");
+}
+
+// Chat, Tool mode and Blueprint switch from a row under the composer of whichever mode is shown.
+void modeButtonsSitUnderTheComposer(const Check &check) {
+    BackendClient client;
+    BlueprintPreview preview(client, nullptr);
+    ChatPanel chat;
+    auto *tool = new ConversationRunPanel(&preview, ConversationRunPanel::Mode::Tool);
+    auto *blueprint = new ConversationRunPanel(&preview, ConversationRunPanel::Mode::Blueprint);
+    chat.setRunPanels(tool, blueprint);
+    chat.resize(1100, 760);
+    chat.show();
+    pump(200);
+    const struct { const char *button; const char *composer; const char *what; } modes[] = {
+        {"Tool mode", "toolTaskComposer", "Tool mode's buttons sit right under its composer"},
+        {"Blueprint", "workflowComposer", "Blueprint's buttons sit right under its composer"},
+        {"Chat", "chatComposer", "Chat's buttons sit right under its composer"},
+    };
+    for (const auto &mode : modes) {
+        if (auto *button = visibleButton(chat, mode.button)) button->click();
+        pump(150);
+        QWidget *composer = nullptr;
+        for (auto *frame : chat.findChildren<QWidget *>(mode.composer))
+            if (frame->isVisible()) composer = frame;
+        QPushButton *chatButton = visibleButton(chat, "Chat");
+        bool below = false;
+        if (composer && chatButton) {
+            const QRect box(composer->mapTo(&chat, QPoint()), composer->size());
+            const QRect pill(chatButton->mapTo(&chat, QPoint()), chatButton->size());
+            // Below the composer (the context bar may sit between), within its width, and close to it.
+            below = pill.top() >= box.bottom() && pill.top() - box.bottom() < 60 &&
+                    pill.left() >= box.left() - 1 && pill.right() <= box.right() + 1;
+        }
+        int rows = 0;
+        for (const char *name : {"Chat", "Tool mode", "Blueprint"}) rows += visibleButton(chat, name) != nullptr;
+        check(below && rows == 3, mode.what);
+        if (const auto folder = qEnvironmentVariable("MAGNITE_TOOLMODE_CAPTURE"); !folder.isEmpty())
+            chat.grab().save(folder + "/modes-" + QString(mode.composer) + ".png");
+    }
+}
+
 } // namespace
 
 int runToolModeChecks(const QString &only) {
@@ -392,6 +662,9 @@ int runToolModeChecks(const QString &only) {
     if (only.isEmpty() || only == "unrecorded") anUnrecordedActionIsNotCalledCancelled(check);
     if (only.isEmpty() || only == "unsettled") anUnsettledCardIsCheckedAgain(check);
     if (only.isEmpty() || only == "silent") aReplyWithoutActionsIsFlagged(check);
+    if (only.isEmpty() || only == "modes") modeButtonsSitUnderTheComposer(check);
+    if (only.isEmpty() || only == "attach") filesCanBeAttachedToATask(check);
+    if (only.isEmpty() || only == "workflowfiles") filesFillAWorkflowInput(check);
     fprintf(stderr, "[toolmode] %s (%d failures)\n", failures ? "FAIL" : "PASS", failures);
     return failures;
 }

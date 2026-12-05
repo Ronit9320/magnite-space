@@ -10,8 +10,7 @@ import httpx
 import numpy as np
 from fastapi import HTTPException
 
-from backend.rag import activity as activity_module
-from backend.rag import embeddings, memguard
+from backend.rag import context, embeddings, memguard
 from backend.rag.activity import exclusive, get_activity
 from backend.rag.batching import IngestCancelled
 from backend.rag.memguard import MemoryGuardTripped
@@ -161,7 +160,9 @@ class IngestTestCase(unittest.IsolatedAsyncioTestCase):
                 self.embed_hook(len(self.calls))
             return vectors(len(texts))
 
+        # context.py imports is_available by name, so it needs its own patch.
         for p in (patch.object(embeddings, "is_available", return_value=True),
+                  patch.object(context, "is_available", return_value=True),
                   patch.object(embeddings, "embed_documents", side_effect=embed_documents),
                   patch.object(embeddings, "embed_query", side_effect=lambda t, m, d=0: vectors(1)[0]),
                   patch.object(memguard, "available_memory_mb", return_value=50_000.0)):
@@ -216,7 +217,7 @@ class BatchingTests(IngestTestCase):
 class ProgressTests(IngestTestCase):
     async def test_progress_phases_and_final_state(self):
         await asyncio.to_thread(rag._ingest_document, self.request(64 * 40, name="book.txt"))
-        first, last = self.calls[0][1], self.calls[-1][1]
+        first = self.calls[0][1]
         self.assertTrue(first["active"])
         self.assertEqual((first["kind"], first["name"], first["phase"], first["total"]), ("ingest", "book.txt", "embedding", 40))
         self.assertEqual([snap["done"] for _, snap in self.calls], [0, 16, 32])

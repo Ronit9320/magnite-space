@@ -26,7 +26,6 @@ from backend.blueprints.evaluate import EvaluationReport
 from backend.blueprints.triggers import Scheduler
 from backend.blueprints.store import BlueprintStore, now
 from backend.inference.engines.base import BaseEngine
-from backend.inference.supervisor import get_supervisor
 from backend.paths import app_home
 from backend.tooling import pi_bridge
 from backend.tooling.actions import resolve_directory

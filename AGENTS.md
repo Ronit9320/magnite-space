@@ -2,6 +2,12 @@
 
 Native LLM desktop app: C++20/Qt6 client in `app/`, Python FastAPI backend in `backend/`. The client spawns and supervises the backend on a random `127.0.0.1` port; the C++ shell never does ML.
 
+## Finding your way
+
+- Area guides: `app/AGENTS.md`, `app/src/panels/AGENTS.md` (Blueprints editor), `app/src/testing/AGENTS.md`, `backend/AGENTS.md`, `backend/src/backend/blueprints/AGENTS.md`. Read the one for the area you are changing.
+- `docs/development/CODEMAP.md` (generated) maps every backend route to its handler and the C++ files that call it, and every backend module to the tests that import it.
+- After adding, renaming or removing a route or a desktop call, regenerate it with `PYTHONPATH=backend/src .venv/bin/python tools/codemap.py`. `backend/tests/test_codemap.py` fails when a desktop path matches no backend route or the map is stale.
+
 ## Build & run
 
 ```bash
@@ -15,7 +21,7 @@ cmake --build build -j
 - New C++ files must be added to `MAGNITE_SOURCES` in `app/CMakeLists.txt` (explicit list, AUTOMOC/AUTORCC on). Qt6 Widgets + Network + Svg and OpenSSL Crypto; `-Wall -Wextra`.
 - Source builds look up the repo from the binary's location: use `<repo>/build/magnite-app` for `backend/src` and `.venv` to resolve. Packaged builds instead use the isolated Python under `runtime/python` beside the executable. See `packaging/README.md` for the test AppImage recipe and checks.
 - Backend data lives in `~/.magnite` on Linux/macOS and `%APPDATA%/Magnite` on Windows (override `MAGNITE_HOME`). Run it standalone for debugging: `magnite-backend --port 0 --home ~/.magnite`. Desktop launches require a per-launch Bearer credential except for `/health`; tokenless standalone launches omit credential checks. The CLI enforces loopback Host values and a data-directory lock on POSIX/Windows; direct Uvicorn startup bypasses that wrapper.
-- `shared/` is an empty placeholder; the IPC contract lives in `backend/src/backend/routes/` and the C++ `BackendClient`.
+- The IPC contract lives in `backend/src/backend/routes/` and the C++ `BackendClient` (indexed in `docs/development/CODEMAP.md`).
 
 ## Verify
 
@@ -29,12 +35,13 @@ MAGNITE_SELFTEST_TRAINING=1   ./build/magnite-app --selftest        # LoRA job e
 MAGNITE_SELFTEST_ADAPTER=1   ./build/magnite-app --selftest        # train + hot-switch e2e
 MAGNITE_SELFTEST_RAG=1       ./build/magnite-app --selftest        # ingest -> query -> delete e2e
 MAGNITE_SELFTEST_TOOLMODE=1  ./build/magnite-app --selftest        # Tool mode tab: load -> send -> approve/deny e2e
+MAGNITE_SELFTEST_ATTACH=1    ./build/magnite-app --selftest        # Chat attachments: .md + .pdf -> real model quotes a codeword
 ./build/magnite-app --screenshot <dir>                             # capture panels, then exit
 ```
 
 Selftests download tiny toy models (e.g. `sshleifer/tiny-gpt2`) on first use; backend readiness takes ~13s. Pass prints `[selftest] PASS (0 failures)`.
 
-The Tool mode selftest needs Node 22.19+ and the Pi bridge packages (`npm ci --ignore-scripts --prefix backend/src/backend/tooling/pi`), and loads `Qwen/Qwen3-0.6B` with the torch engine (override with `MAGNITE_SELFTEST_TOOLMODE_MODEL` / `_ENGINE`).
+The Tool mode selftest needs Node 22.19+ and the Pi bridge packages (`npm ci --ignore-scripts --prefix backend/src/backend/tooling/pi`), and loads `Qwen/Qwen3-0.6B` with the torch engine (override with `MAGNITE_SELFTEST_TOOLMODE_MODEL` / `_ENGINE`). The attachment selftest loads `HuggingFaceTB/SmolLM2-135M-Instruct` with torch (override with `MAGNITE_SELFTEST_ATTACH_MODEL` / `_ENGINE`); the attachment ui-checks run alone with `MAGNITE_ATTACH_CHECK=1` (Chat) and `MAGNITE_TOOLMODE_CHECK=attach` / `workflowfiles` (Tool mode / Blueprint).
 
 ## Branch workflow
 

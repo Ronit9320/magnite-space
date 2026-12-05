@@ -8,18 +8,18 @@ identity, package, signing key, public release, or remote branch was changed.
 
 | Topic | Current description | Authoritative implementation / evidence |
 | --- | --- | --- |
-| Public distribution | Linux x86-64 `v0.1-preview` is published; Mac/Windows candidates remain testing artifacts | [README](../../README.md), [native packages](NATIVE_PACKAGES.md) |
-| Integrated packages | Linux AppImage, Mac ARM DMG and Windows CPU installer passed the recorded 2026-10-30 workflow from clean `3ee0a4c` | [Native verification and run link](NATIVE_PACKAGES.md) |
-| Linux compatibility | Ubuntu 22.04 build baseline, glibc ceiling 2.35; the Arch-built 2.43 artifact is historical | [Linux workflow](../../.github/workflows/build-linux.yml), [packaging guide](../../packaging/README.md) |
-| Desktop API authentication | Fresh Bearer token per launch; all HTTP paths except `/health` require it; loopback Host allow-list | [Access wrapper](../../backend/src/backend/local_access.py), [desktop launch](../../app/src/backend_manager.cpp), [client](../../app/src/backend_client.cpp) |
-| Developer API mode | CLI without a token omits credential checks; direct Uvicorn bypasses the CLI wrapper/lock | [Backend entry point](../../backend/src/backend/main.py), [API guide](../LOCAL_API.md) |
-| Data ownership | POSIX flock / Windows CRT lock prevents two CLI backends sharing a data directory | [Lock implementation](../../backend/src/backend/local_access.py), [regressions](../../backend/tests/test_local_access.py) |
-| Runtime/dependencies | Isolated packaged Python and full platform constraints; editable source bounds remain broad | [Runtime builder](../../packaging/prepare_runtime.py), [Windows builder](../../packaging/windows/build_package.ps1), [installation](../INSTALL.md) |
-| Backend lifetime | Linux parent-death signal, Mac parent watcher, Windows kill-on-close Job Object and authenticated graceful shutdown | [Backend main](../../backend/src/backend/main.py), [desktop manager](../../app/src/backend_manager.cpp) |
-| Training ownership/history | Active dataset references guarded; output paths keyed by job ID; snapshot/commit serialization | [Job manager](../../backend/src/backend/training/jobs.py), [trainer](../../backend/src/backend/training/trainer.py), [dataset routes](../../backend/src/backend/routes/training.py) |
-| Adapter integrity | Validated safetensors imports/exports and independent archive URLs; activation reloads torch/PEFT | [Adapter routes](../../backend/src/backend/routes/adapters.py), [API guide](../LOCAL_API.md) |
-| RAG extraction | Inline HTML/Markdown uses common extraction logic; PDFs need paths; no OCR | [RAG routes](../../backend/src/backend/routes/rag.py), [workflows](../WORKFLOWS.md) |
-| Storage/privacy | Windows APPDATA path; no telemetry or encryption-at-rest; GitHub/Hub/Ollama network activity documented | [Paths](../../backend/src/backend/paths.py), [storage guide](../STORAGE_AND_PRIVACY.md) |
+| Public distribution | Linux x86-64 `v0.1-preview` is published; Mac/Windows candidates remain testing artifacts | [README](../../../README.md), [native packages](../NATIVE_PACKAGES.md) |
+| Integrated packages | Linux AppImage, Mac ARM DMG and Windows CPU installer passed the recorded 2026-10-30 workflow from clean `3ee0a4c` | [Native verification and run link](../NATIVE_PACKAGES.md) |
+| Linux compatibility | Ubuntu 22.04 build baseline, glibc ceiling 2.35; the Arch-built 2.43 artifact is historical | [Linux workflow](../../../.github/workflows/build-linux.yml), [packaging guide](../../../packaging/README.md) |
+| Desktop API authentication | Fresh Bearer token per launch; all HTTP paths except `/health` require it; loopback Host allow-list | [Access wrapper](../../../backend/src/backend/local_access.py), [desktop launch](../../../app/src/backend_manager.cpp), [client](../../../app/src/backend_client.cpp) |
+| Developer API mode | CLI without a token omits credential checks; direct Uvicorn bypasses the CLI wrapper/lock | [Backend entry point](../../../backend/src/backend/main.py), [API guide](../../LOCAL_API.md) |
+| Data ownership | POSIX flock / Windows CRT lock prevents two CLI backends sharing a data directory | [Lock implementation](../../../backend/src/backend/local_access.py), [regressions](../../../backend/tests/test_local_access.py) |
+| Runtime/dependencies | Isolated packaged Python and full platform constraints; editable source bounds remain broad | [Runtime builder](../../../packaging/prepare_runtime.py), [Windows builder](../../../packaging/windows/build_package.ps1), [installation](../../INSTALL.md) |
+| Backend lifetime | Linux parent-death signal, Mac parent watcher, Windows kill-on-close Job Object and authenticated graceful shutdown | [Backend main](../../../backend/src/backend/main.py), [desktop manager](../../../app/src/backend_manager.cpp) |
+| Training ownership/history | Active dataset references guarded; output paths keyed by job ID; snapshot/commit serialization | [Job manager](../../../backend/src/backend/training/jobs.py), [trainer](../../../backend/src/backend/training/trainer.py), [dataset routes](../../../backend/src/backend/routes/training.py) |
+| Adapter integrity | Validated safetensors imports/exports and independent archive URLs; activation reloads torch/PEFT | [Adapter routes](../../../backend/src/backend/routes/adapters.py), [API guide](../../LOCAL_API.md) |
+| RAG extraction | Inline HTML/Markdown uses common extraction logic; PDFs need paths; no OCR | [RAG routes](../../../backend/src/backend/routes/rag.py), [workflows](../../WORKFLOWS.md) |
+| Storage/privacy | Windows APPDATA path; no telemetry or encryption-at-rest; GitHub/Hub/Ollama network activity documented | [Paths](../../../backend/src/backend/paths.py), [storage guide](../../STORAGE_AND_PRIVACY.md) |
 
 ## What was corrected
 
@@ -46,7 +46,7 @@ clean consumer-machine/physical-GPU acceptance, live vLLM/Ollama release checks,
 large-model/OOM and resource-contention coverage, durable chat, automatic training
 resume, automatic schema/path migration, PDF OCR, or retrieval-scale measurement.
 The security contact remains an owner-deferred placeholder. See
-[current limitations](../LIMITATIONS.md) and [release gates](../../RELEASE_CHECKLIST.md).
+[current limitations](../../LIMITATIONS.md) and [release gates](../../../RELEASE_CHECKLIST.md).
 
 Historical reports retain source-specific defect descriptions, old package names,
 test counts and temporary evidence paths. Their new notices identify the current

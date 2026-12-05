@@ -4,6 +4,21 @@
         <file alias="blueprints/node-docs.json">resources/blueprints/node-docs.json</file>
         <file alias="blueprints/order-preview.json">resources/blueprints/order-preview.json</file>
         <file alias="docs/catalog.json">resources/docs/catalog.json</file>
+        <file alias="docs/images/blueprints-editor-dark.png">resources/docs/images/blueprints-editor-dark.png</file>
+        <file alias="docs/images/blueprints-editor-light.png">resources/docs/images/blueprints-editor-light.png</file>
+        <file alias="docs/images/blueprints-library-dark.png">resources/docs/images/blueprints-library-dark.png</file>
+        <file alias="docs/images/blueprints-library-light.png">resources/docs/images/blueprints-library-light.png</file>
+        <file alias="docs/images/blueprints-model-binding.png">resources/docs/images/blueprints-model-binding.png</file>
+        <file alias="docs/images/blueprints-node-details-dark.png">resources/docs/images/blueprints-node-details-dark.png</file>
+        <file alias="docs/images/blueprints-node-details-light.png">resources/docs/images/blueprints-node-details-light.png</file>
+        <file alias="docs/images/blueprints-quick-add-dark.png">resources/docs/images/blueprints-quick-add-dark.png</file>
+        <file alias="docs/images/blueprints-quick-add-light.png">resources/docs/images/blueprints-quick-add-light.png</file>
+        <file alias="docs/images/blueprints-run-details-dark.png">resources/docs/images/blueprints-run-details-dark.png</file>
+        <file alias="docs/images/blueprints-run-details-light.png">resources/docs/images/blueprints-run-details-light.png</file>
+        <file alias="docs/images/blueprints-run-history.png">resources/docs/images/blueprints-run-history.png</file>
+        <file alias="docs/images/blueprints-test-cases.png">resources/docs/images/blueprints-test-cases.png</file>
+        <file alias="docs/images/conversation-blueprint-run.png">resources/docs/images/conversation-blueprint-run.png</file>
+        <file alias="docs/images/tool-approval.png">resources/docs/images/tool-approval.png</file>
         <!-- Installed-app update steps that run after the client exits (see update_manager.cpp). -->
         <file alias="updates/install-macos.sh">../packaging/macos/update_install.sh</file>
         <file alias="updates/install-windows.ps1">../packaging/windows/update_install.ps1</file>
@@ -14,6 +29,8 @@
         <file alias="docs/reference/LIMITATIONS.md">resources/docs/reference/LIMITATIONS.md</file>
         <file alias="docs/reference/STORAGE_AND_PRIVACY.md">resources/docs/reference/STORAGE_AND_PRIVACY.md</file>
         <file alias="docs/reference/TROUBLESHOOTING.md">resources/docs/reference/TROUBLESHOOTING.md</file>
+        <file alias="docs/reference/MACOS_FIRST_LAUNCH.md">resources/docs/reference/MACOS_FIRST_LAUNCH.md</file>
+        <file alias="docs/reference/WINDOWS_FIRST_LAUNCH.md">resources/docs/reference/WINDOWS_FIRST_LAUNCH.md</file>
 
         <!-- Theme stylesheet (placeholders resolved by Theme::qss at runtime) -->
         <file alias="theme/theme.qss">resources/theme/console.qss</file>
@@ -32,6 +49,8 @@
         <file alias="fonts/JetBrainsMono-Medium.ttf">resources/fonts/JetBrainsMono-Medium.ttf</file>
 
         <!-- Lucide-style line icons (provenance tracked in THIRD_PARTY_NOTICES.md), stroke="currentColor", tinted by Theme::coloredIcon -->
+        <file alias="icons/arrow-up.svg">resources/icons/arrow-up.svg</file>
+        <file alias="icons/bookmark.svg">resources/icons/bookmark.svg</file>
         <file alias="icons/box.svg">resources/icons/box.svg</file>
         <file alias="icons/check.svg">resources/icons/check.svg</file>
         <file alias="icons/check-white.svg">resources/icons/check-white.svg</file>
@@ -71,6 +90,7 @@
         <file alias="icons/ellipsis.svg">resources/icons/ellipsis.svg</file>
         <file alias="icons/expand.svg">resources/icons/expand.svg</file>
         <file alias="icons/shrink.svg">resources/icons/shrink.svg</file>
+        <file alias="icons/x.svg">resources/icons/x.svg</file>
         <file alias="icons/window-close.svg">resources/icons/window-close.svg</file>
         <file alias="icons/window-minimize.svg">resources/icons/window-minimize.svg</file>
         <file alias="icons/window-maximize.svg">resources/icons/window-maximize.svg</file>

@@ -661,6 +661,23 @@ int runBlueprintChecks(const QString &captures) {
     }
     check(canvas->window() == &panel && canvas->isVisible(), "leaving fullscreen restores the original canvas");
 
+    // With the window already fullscreen (the green button on macOS), a window-modal canvas is a sheet,
+    // and AppKit aborted the app in about half of the attempts as that sheet finished going fullscreen.
+    panel.showFullScreen();
+    pump(1500);
+    if (auto *full = visibleNamed<QPushButton>(panel, "Fullscreen canvas")) full->click();
+    pump(1500);
+    const bool nestedFullscreen = canvas->window() != &panel && canvas->window()->isFullScreen() &&
+                                  canvas->window()->windowModality() != Qt::WindowModal;
+    if (auto *exit = visibleNamed<QPushButton>(*canvas->window(), "Exit fullscreen")) exit->click();
+    pump(300);
+    panel.showNormal();
+    pump(1500);
+    panel.resize(1120, 720);
+    pump();
+    check(nestedFullscreen && canvas->window() == &panel && canvas->isVisible(),
+          "the canvas goes fullscreen and back while the window is already fullscreen");
+
     const auto graph = preview.example();
     const QJsonObject badEdge{{"from", "input"}, {"out", "text"}, {"to", "lookup"}, {"in", "index"}};
     check(preview.connectionError(graph, badEdge).contains("Text cannot connect to Integer"),
@@ -740,8 +757,10 @@ int runBlueprintChecks(const QString &captures) {
         auto *picker = visibleNamed<QComboBox>(flows, "Saved blueprint");
         if (picker && picker->count() > 1) picker->setCurrentIndex(1);
         pump();
-        if (auto *inputs = visibleNamed<QPlainTextEdit>(flows, "Workflow inputs")) inputs->setPlainText("Session check");
-        if (auto *run = visibleButton(flows, "Run workflow"); run && run->isEnabled()) run->click();
+        if (auto *inputs = visibleNamed<QPlainTextEdit>(flows, "Workflow inputs")) {
+            inputs->setPlainText("Session check");
+            key(inputs, Qt::Key_Return, {}, "\n");   // Enter sends here as in Chat and Tool mode
+        }
         pump(120);
         const auto workflowCards = [&flows] {
             int count = 0;
@@ -1265,6 +1284,38 @@ int runLiveBlueprintChecks(const QString &captures) {
                 std::fprintf(stderr, "[blueprints-live] files run %s: approved=%d %s\n", qPrintable(filesRun), approved,
                              QJsonDocument(session.run(filesRun)).toJson(QJsonDocument::Compact).left(3000).constData());
             check(ok, "files node reads a folder and writes a report after approvals");
+
+            // A folder Input with a long name must not widen the Run setup column past its viewport:
+            // the column has no horizontal scroll bar, so the whole card was cut off on the right.
+            auto pathNodes = published["nodes"].toArray();
+            auto pathNode = pathNodes.first().toObject();
+            pathNode["name"] = "Folder (try examples/documents)";
+            pathNode["input_type"] = "folder";
+            pathNodes.replace(0, pathNode);
+            auto longName = published;
+            longName["nodes"] = pathNodes;
+            longName["dirty"] = true;
+            session.saveBlueprint(longName);
+            pump();
+            panel.showLibrary();
+            pump();
+            for (auto *button : panel.findChildren<QPushButton *>()) {
+                if (button->isVisible() && button->text() == "Open"
+                    && visibleText(*button->parentWidget(), "Folder report check")) {
+                    button->click();
+                    break;
+                }
+            }
+            if (until([&] { return visibleButton(panel, "Test cases"); })) visibleButton(panel, "Test cases")->click();
+            pump();
+            auto *choose = panel.findChild<QPushButton *>("blueprintChoosePath");
+            QScrollArea *setup = nullptr;
+            for (QWidget *up = panel.findChild<QWidget *>("blueprintRunSetup"); up && !setup; up = up->parentWidget())
+                setup = qobject_cast<QScrollArea *>(up);
+            const bool fits = until([&] { return choose && choose->isVisible(); }) && setup
+                              && choose->mapTo(setup->viewport(), QPoint(choose->width(), 0)).x() <= setup->viewport()->width();
+            check(fits, "a long folder Input name keeps the Run setup card inside its column");
+            capture(panel, "live-run-setup-long-path");
         }
     }
 
@@ -1920,39 +1971,47 @@ int runLiveBlueprintChecks(const QString &captures) {
 
 
             if (auto *back = visibleNamed<QPushButton>(panel, "Back to library")) back->click();
-            if (auto *triage = visibleButton(panel, "Request triage example")) triage->click();
-            const auto triageDraft = [&] {
-                for (const auto &value : session.saved())
-                    if (value.toObject()["name"] == "Request triage") return value.toObject()["id"].toString();
-                return QString{};
-            }();
-            if (check(!triageDraft.isEmpty() && until([&] { return visibleButton(panel, "Publish"); }),
-                      "the desktop opens the editable request triage example")) {
-                // The example's Model node starts unbound; bind the cached checkpoint and reopen it.
-                QJsonObject draft;
-                for (const auto &value : session.saved())
-                    if (value.toObject()["id"] == triageDraft) draft = value.toObject();
-                auto nodes = draft["nodes"].toArray();
-                for (int i = 0; i < nodes.size(); ++i) {
-                    auto entry = nodes.at(i).toObject();
-                    if (entry["id"] == "triage") entry["model"] = modelId(testModel);
-                    nodes.replace(i, entry);
-                }
-                draft["nodes"] = nodes;
-                session.saveBlueprint(draft);
-                if (auto *back = visibleNamed<QPushButton>(panel, "Back to library")) back->click();
-                pump();
+            // A text Model node, a constant and an object builder in one draft.
+            const auto recordDraft = BlueprintPreview::id();
+            {
+                auto request = session.makeNode("input", "request", 0, 0);
+                auto agent = session.makeNode("generate", "summarize", 245, 0);
+                agent["response"] = "text";
+                agent["maxTokens"] = 160;
+                agent["prompt"] = "Summarize the request in one sentence.";
+                agent["model"] = modelId(testModel);
+                auto status = session.makeNode("constant", "status", 245, 175);
+                status["setting"] = "\"Needs review\"";
+                auto record = session.makeNode("build-object", "record", 490, 0);
+                const QJsonObject text{{"type", "string"}};
+                record["in"] = QJsonArray{
+                    QJsonObject{{"id", "summary"}, {"name", "Summary"}, {"type", "text"}, {"schema", text}},
+                    QJsonObject{{"id", "status"}, {"name", "Status"}, {"type", "text"}, {"schema", text}}};
+                auto output = session.makeNode("output", "result", 735, 0);
+                for (const auto &side : {"in", "out"})
+                    output[side] = QJsonArray{QJsonObject{{"id", "value"}, {"name", "Record"}, {"type", "object"},
+                                                          {"schema", QJsonObject{{"type", "object"}}}}};
+                session.saveBlueprint(QJsonObject{{"id", recordDraft}, {"revision", 0}, {"dirty", true},
+                    {"name", "Request record"}, {"description", ""},
+                    {"nodes", QJsonArray{request, agent, status, record, output}},
+                    {"edges", QJsonArray{BlueprintTest::edge("request", "value", "summarize", "value"),
+                                         BlueprintTest::edge("summarize", "value", "record", "summary"),
+                                         BlueprintTest::edge("status", "value", "record", "status"),
+                                         BlueprintTest::edge("record", "value", "result", "value")}}});
+            }
+            pump(300);
+            {
                 for (auto *button : panel.findChildren<QPushButton *>()) {
                     if (button->isVisible() && button->text() == "Open"
-                        && visibleText(*button->parentWidget(), "Request triage")) {
+                        && visibleText(*button->parentWidget(), "Request record")) {
                         button->click();
                         break;
                     }
                 }
-                until([&] { return visibleButton(panel, "Publish"); });
+                check(until([&] { return visibleButton(panel, "Publish"); }), "the record draft opens in the editor");
                 pump();
-                capture(panel, "live-triage-graph");
-                visibleButton(panel, "Publish")->click();
+                capture(panel, "live-record-graph");
+                if (auto *publish = visibleButton(panel, "Publish")) publish->click();
                 if (check(until([&] { return visibleText(panel, "Revision 1"); }),
                           "the Model node, constant, and object builder publish together")) {
                     if (auto *tests = visibleButton(panel, "Test cases")) tests->click();
@@ -1960,13 +2019,13 @@ int runLiveBlueprintChecks(const QString &captures) {
                         message->setPlainText("Please send replacement labels for order 245.");
                     if (auto *start = visibleButton(panel, "Start run")) start->click();
                     check(until([&] {
-                        const auto runs = session.runs(triageDraft);
+                        const auto runs = session.runs(recordDraft);
                         const auto run = runs.isEmpty() ? QJsonObject{} : runs.first().toObject();
                         const auto record = run["result"].toObject()["result"].toObject();
                         return run["status"] == "passed" && record["status"] == "Needs review" &&
                                !record["summary"].toString().trimmed().isEmpty() && run["decisions"].toArray().isEmpty();
-                    }, 60000), "the triage Model node returns text and builds the review record");
-                    capture(panel, "live-triage-result");
+                    }, 60000), "the Model node returns text and builds the review record");
+                    capture(panel, "live-record-result");
                     if (auto *history = visibleButton(panel, "Run history")) history->click();
                     pump(300);
                     capture(panel, "live-run-history");

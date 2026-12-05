@@ -2,7 +2,7 @@
 
 | Symptom | Check / next step |
 | --- | --- |
-| Backend unavailable | Launch from a terminal; keep the binary at `build/magnite-app`; check `.venv/bin/python` and backend installation. Run `PYTHONPATH=backend/src .venv/bin/python -m backend.main --port 0` for startup details. |
+| Backend unavailable | In a packaged app, quit and reopen Magnite and check Settings → Diagnostics. From source, launch from a terminal; keep the binary at `build/magnite-app`; check `.venv/bin/python` and backend installation. Run `PYTHONPATH=backend/src .venv/bin/python -m backend.main --port 0` for startup details. |
 | API returns 401 | Desktop backends require the per-launch Bearer credential, except `/health`. Manual API examples use a separate backend; see [local API](LOCAL_API.md). |
 | API returns 400 Host not allowed | Use a loopback URL/Host. Direct or proxied non-loopback access is unsupported. |
 | Data folder already in use | Close the other backend using that `MAGNITE_HOME` or choose a disposable directory. POSIX/Windows locks release when the holder exits; deleting the lock file is not a fix. |
@@ -13,7 +13,7 @@
 | Quantization/CUDA failure | Confirm torch and bitsandbytes support the installed GPU/runtime. Try unquantized LoRA only if the model fits; a smaller model may be needed. |
 | Out of memory | Unload inference before training; use smaller weights, batch size, sequence/context length, or supported quantization. GPU sharing is not yet release-verified. |
 | Download denied or offline | Check repository spelling, network access, model license/access approval, and HF authentication. Confirm required weights are cached before offline use. |
-| Cached HF models missing | Restart after updating, then refresh the local library. Verify `HF_HUB_CACHE` or `HF_HOME/hub` in the desktop's environment. Adapter-only, tokenizer-only and incomplete snapshots are not base models. See [discovery rules](development/BACKEND_PROCESS.md#4-model-library-discovery-pulls-and-deletion). |
+| Cached HF models missing | Restart after updating, then refresh the local library. Verify `HF_HUB_CACHE` or `HF_HOME/hub` in the desktop's environment. Adapter-only, tokenizer-only and incomplete snapshots are not base models. See discovery rules (repository: `docs/development/BACKEND_PROCESS.md`). |
 | RAG unavailable | Install ML extras; allow the first embedding-model download or prepopulate the cache. PDF parsing also needs pypdf. |
 | No usable PDF text | Scanned/image-only PDF OCR is not implemented; supply extracted text. |
 | No retrieved matches | Confirm documents are indexed; test the query in Knowledge; review similarity threshold and embedding model. |
@@ -27,4 +27,4 @@
 For bug reports include the commit/version, OS, Python/Qt versions, hardware,
 engine/model format, minimal reproduction, and a sanitized error excerpt. Do not
 attach private datasets, model credentials, or your whole application store.
-Use [security reporting](../SECURITY.md) for vulnerabilities.
+Use security reporting (repository: `SECURITY.md`) for vulnerabilities.

@@ -12,7 +12,7 @@ import httpx
 import numpy as np
 
 from backend.rag import embeddings, memguard
-from backend.rag.embeddings import Embedder, EmbedderSpec, MAX_SEQ_TOKENS_CAP, PRESETS
+from backend.rag.embeddings import Embedder, MAX_SEQ_TOKENS_CAP, PRESETS
 from backend.rag.memguard import MemoryGuardTripped
 from backend.rag.schemas import RagConfig
 from backend.rag.store import RagStore
@@ -433,7 +433,7 @@ class RouteTests(unittest.IsolatedAsyncioTestCase):
     async def test_ingest_does_not_rechunk_when_chunks_already_fit(self):
         text = " ".join(f"word{i}" for i in range(400)) + "."
         with self.encoder_with_tokens_per_word(1):
-            response = await self.client.post("/rag/documents", json={"name": "fits.txt", "content": text})
+            await self.client.post("/rag/documents", json={"name": "fits.txt", "content": text})
         with self.store._conn() as conn:
             sizes = [len(r["text"].split()) for r in conn.execute("SELECT text FROM rag_chunks")]
         self.assertEqual(max(sizes), 149)                              # the clamp from fit_chunking, untouched

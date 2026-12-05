@@ -19,6 +19,7 @@ from backend.rag.store import RagStore
 from backend.routes import rag
 
 from test_rag_large_ingest import IngestTestCase, words
+from pathlib import Path
 
 MODEL = "all-MiniLM-L6-v2"
 
@@ -200,6 +201,23 @@ class UnknownRatioTests(unittest.TestCase):
     def test_module_function_is_none_when_the_model_is_not_loaded(self):
         embeddings._reset_for_tests()
         self.assertIsNone(embeddings.unknown_ratio(["x"], "some/model"))
+
+
+
+class PdfTests(unittest.TestCase):
+    def test_empty_encrypted_and_image_only_documents(self):
+        try:
+            from pypdf import PdfWriter
+        except ImportError:
+            self.skipTest('pypdf optional dependency unavailable')
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)/'document.pdf'
+            for mode in ('empty', 'blank', 'encrypted'):
+                writer = PdfWriter()
+                if mode != 'empty': writer.add_blank_page(width=100, height=100)
+                if mode == 'encrypted': writer.encrypt('password')
+                writer.write(path)
+                with self.assertRaises(ValueError): extract_text(str(path), 'pdf')
 
 
 if __name__ == "__main__":

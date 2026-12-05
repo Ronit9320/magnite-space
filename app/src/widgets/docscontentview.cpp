@@ -2,6 +2,10 @@
 #include "theme.h"
 #include <QAbstractTextDocumentLayout>
 #include <QApplication>
+#include <QFile>
+#include <QKeyEvent>
+#include <QMouseEvent>
+#include <QPainterPath>
 #include <QLayout>
 #include <QPainter>
 #include <QResizeEvent>
@@ -39,6 +43,8 @@ DocsTextView::DocsTextView(QWidget *parent, bool expand) : QTextBrowser(parent),
     setMinimumWidth(0);
     setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard | Qt::LinksAccessibleByMouse |
                             Qt::LinksAccessibleByKeyboard);
+    // Reading text is selectable but never shows an editing caret.
+    setCursorWidth(0);
     document()->setDocumentMargin(0);
     auto option = document()->defaultTextOption();
     option.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
@@ -52,20 +58,23 @@ void DocsTextView::applyTextTheme() {
     QFont font(Theme::bodyFont());
     font.setPixelSize(qRound(14 * scale));
     document()->setDefaultFont(font);
-    document()->setDefaultStyleSheet(QString("body { color:%1; font-family:'%2'; } p { margin-top:0px; "
-                                             "margin-bottom:14px; line-height:180%; } "
-                                             "li { margin-bottom:8px; line-height:180%; } strong,b { "
-                                             "color:%3; font-weight:600; } "
-                                             "a { color:%4; text-decoration:underline; } table { "
-                                             "border-collapse:collapse; } "
-                                             "td,th { border-bottom:1px solid %5; padding:9px; } th { "
-                                             "color:%3; font-weight:600; } "
-                                             "code,pre { font-family:'%6'; background-color:%7; } "
-                                             ".article-callout { background-color:%7; margin:16px 0; "
-                                             "padding:14px; }")
-                                         .arg(Theme::textSecondary(), Theme::bodyFont(), Theme::textPrimary(),
-                                              Theme::accentLabel(), Theme::surfaceBorder(), Theme::monoFont(),
-                                              Theme::surfaceFill()));
+    document()->setDefaultStyleSheet(
+        QString("body { color:%1; font-family:'%2'; } "
+                "p { margin-top:0px; margin-bottom:14px; line-height:175%; } "
+                "ul, ol { margin-top:2px; margin-bottom:14px; } "
+                "li { margin-bottom:7px; line-height:170%; } "
+                "strong,b { color:%3; font-weight:600; } em,i { color:%3; } "
+                "a { color:%4; text-decoration:underline; } "
+                "table { border-collapse:collapse; margin-top:4px; margin-bottom:16px; } "
+                "th { color:%3; font-weight:600; background-color:%7; text-align:left; "
+                "border-bottom:1px solid %5; padding:9px 10px; } "
+                "td { border-bottom:1px solid %5; padding:9px 10px; vertical-align:top; line-height:150%; } "
+                "code { font-family:'%6'; background-color:%8; color:%3; } "
+                "pre { font-family:'%6'; background-color:%8; color:%3; padding:10px; } "
+                "h3 { color:%3; font-weight:600; margin-top:12px; margin-bottom:8px; } "
+                ".article-callout { background-color:%7; margin:16px 0; padding:14px; }")
+            .arg(Theme::textSecondary(), Theme::bodyFont(), Theme::textPrimary(), Theme::accentLabel(),
+                 Theme::surfaceBorder(), Theme::monoFont(), Theme::surfaceFill(), Theme::insetBackground()));
     QPalette colors = palette();
     colors.setColor(QPalette::Base, Qt::transparent);
     colors.setColor(QPalette::Text, QColor(Theme::textSecondary()));
@@ -235,4 +244,72 @@ void DocsDiagram::paintEvent(QPaintEvent *) {
             p.drawText(arrow, Qt::AlignCenter, m_kind == LoRA && i == 0 ? "+" : vertical ? "↓" : "→");
         }
     }
+}
+
+QString DocsFigure::resourceFor(const QString &image, bool dark) {
+    const QString themed = QStringLiteral(":/docs/images/%1-%2.png").arg(image, dark ? "dark" : "light");
+    return QFile::exists(themed) ? themed : QStringLiteral(":/docs/images/%1.png").arg(image);
+}
+DocsFigure::DocsFigure(const QString &image, const QString &caption, QWidget *parent) : QWidget(parent) {
+    setObjectName("docsFigure");
+    m_pixmap = QPixmap(resourceFor(image, Theme::isDark()));
+    auto policy = QSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    policy.setHeightForWidth(true);
+    setSizePolicy(policy);
+    setMinimumWidth(0);
+    setFocusPolicy(Qt::StrongFocus);
+    setCursor(Qt::PointingHandCursor);
+    setAccessibleName(caption.isEmpty() ? QStringLiteral("Screenshot") : caption);
+    setAccessibleDescription("Screenshot of Magnite Space. Press Enter to view it full size.");
+    setToolTip("View full size");
+}
+QSize DocsFigure::sizeHint() const {
+    const int width = m_pixmap.isNull() ? 400 : int(m_pixmap.width() / m_pixmap.devicePixelRatio());
+    return {width, heightForWidth(width)};
+}
+int DocsFigure::heightForWidth(int width) const {
+    if (m_pixmap.isNull() || m_pixmap.width() == 0)
+        return 60;
+    return qRound(double(width) * m_pixmap.height() / m_pixmap.width()) + 2;
+}
+void DocsFigure::paintEvent(QPaintEvent *) {
+    QPainter painter(this);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setRenderHint(QPainter::SmoothPixmapTransform);
+    const QRectF frame = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+    const qreal radius = Theme::cornerRadiusSmall() + 2;
+    QPainterPath clip;
+    clip.addRoundedRect(frame, radius, radius);
+    painter.save();
+    painter.setClipPath(clip);
+    if (m_pixmap.isNull())
+        painter.fillRect(rect(), QColor(Theme::surfaceFill()));
+    else
+        painter.drawPixmap(rect(), m_pixmap);
+    painter.restore();
+    QColor edge(hasFocus() || m_hover ? Theme::accentLabel() : Theme::divider());
+    painter.setPen(QPen(edge, hasFocus() ? 2 : 1));
+    painter.setBrush(Qt::NoBrush);
+    painter.drawRoundedRect(frame, radius, radius);
+}
+void DocsFigure::mouseReleaseEvent(QMouseEvent *event) {
+    if (event->button() == Qt::LeftButton && rect().contains(event->position().toPoint()))
+        emit activated();
+}
+void DocsFigure::keyPressEvent(QKeyEvent *event) {
+    if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter || event->key() == Qt::Key_Space) {
+        emit activated();
+        return;
+    }
+    QWidget::keyPressEvent(event);
+}
+void DocsFigure::enterEvent(QEnterEvent *event) {
+    m_hover = true;
+    update();
+    QWidget::enterEvent(event);
+}
+void DocsFigure::leaveEvent(QEvent *event) {
+    m_hover = false;
+    update();
+    QWidget::leaveEvent(event);
 }
