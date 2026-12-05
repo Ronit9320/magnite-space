@@ -426,6 +426,12 @@ void MainWindow::setupUi() {
         switchPanel(PanelChat);
         m_chatPanel->loadModel(id);
     });
+    connect(m_trainingPanel, &TrainingPanel::adapterTryRequested, this, [this](const QString &id, const QString &name) {
+        switchPanel(PanelChat);
+        m_chatPanel->tryAdapter(id, name);
+    });
+    // The Adapters page shows which adapter is active.
+    connect(m_chatPanel, &ChatPanel::modelLoaded, m_adaptersPanel, &AdaptersPanel::refresh);
     connect(m_modelHubPanel, &ModelHubPanel::modelsChanged, m_modelsPanel, &ModelsPanel::refresh);
     connect(m_modelsPanel, &ModelsPanel::modelImported, m_libraryPanel, [this](const QString &name) {
         m_libraryPanel->recordActivity(name, "Import", "Completed");

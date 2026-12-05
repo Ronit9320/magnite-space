@@ -19,6 +19,8 @@ class ModelRecord(BaseModel):
     meta: dict = Field(default_factory=dict)
     downloaded_at: str = ""
     status: str = "ready"
+    trainable: bool = Field(default=True, description="Can be LoRA fine-tuned (computed, not stored)")
+    trainable_reason: str = Field(default="", description="Why not, when trainable is false")
 
 
 class HubSearchResult(BaseModel):
@@ -47,6 +49,9 @@ class ImportModelRequest(BaseModel):
 class PullRequest(BaseModel):
     ref: str = Field(description="HF repo id or Ollama model name")
     source: str = Field("huggingface", description="'huggingface' or 'ollama'")
+    file: Optional[str] = Field(None, max_length=300, description=(
+        "One GGUF variant to download instead of the whole repository: a repo-relative "
+        "*.gguf path. It replaces any other variant of the repo already downloaded."))
 
 
 class PullJob(BaseModel):

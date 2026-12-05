@@ -116,6 +116,8 @@ set(MAGNITE_SOURCES
     src/panels/modelhubpanel.h
     src/testing/modelhub_tests.cpp
     src/testing/modelhub_tests.h
+    src/testing/behaviour_tests.cpp
+    src/testing/behaviour_tests.h
     src/testing/docs_tests.cpp
     src/testing/docs_tests.h
     src/panels/docslibrary.cpp
@@ -151,6 +153,9 @@ set(MAGNITE_SOURCES
     src/main.cpp
     src/mainwindow.cpp
     src/trainingduration.h
+    src/modellabels.h
+    src/trainingformat.h
+    src/modelfacts.h
     src/theme.cpp
     src/backend_manager.cpp
     src/backend_client.cpp

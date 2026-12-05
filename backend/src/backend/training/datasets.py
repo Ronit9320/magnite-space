@@ -184,6 +184,30 @@ class DatasetStore:
             ).fetchone()
         return self._from_row(row) if row else None
 
+    def preview(self, dataset_id: str, limit: int = 3) -> Optional[dict]:
+        """What training will read: the samples' kind ("chat", "text" or "mixed"), the first
+        rows (1-10, long text shortened) and the total row count. None for an unknown dataset."""
+        rec = self.get(dataset_id)
+        if rec is None:
+            return None
+        limit = max(1, min(int(limit), 10))
+        kinds: set[str] = set()
+        rows: list[dict] = []
+        with open(rec.path, encoding="utf-8") as f:
+            for index, line in enumerate(f):
+                if index >= 200:   # enough to tell the kind; large files are not read through
+                    break
+                if not line.strip():
+                    continue
+                sample = json.loads(line)
+                kinds.add("chat" if "messages" in sample else "text")
+                if len(rows) < limit:
+                    rows.append({"messages": [{"role": m["role"], "content": _shorten(m["content"])}
+                                              for m in sample["messages"]]}
+                                if "messages" in sample else {"text": _shorten(sample.get("text", ""))})
+        kind = kinds.pop() if len(kinds) == 1 else "mixed"
+        return {"kind": kind, "rows": rows, "total": rec.rows}
+
     def list(self) -> list[DatasetRecord]:
         with self._lock, self._conn() as conn:
             rows = conn.execute(
@@ -258,6 +282,11 @@ class DatasetStore:
             source=row["source"],
             created_at=row["created_at"],
         )
+
+
+def _shorten(text: str, limit: int = 240) -> str:
+    text = " ".join(text.split())
+    return text if len(text) <= limit else text[:limit].rstrip() + "…"
 
 
 def _detect_format(path: str) -> str:

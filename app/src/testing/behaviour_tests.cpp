@@ -1,0 +1,1245 @@
+#include "testing/behaviour_tests.h"
+#include "testing/textfit.h"
+#include "theme.h"
+
+#include "backend_client.h"
+#include "download_manager.h"
+#include "modellabels.h"
+#include "trainingformat.h"
+#include "textformat.h"
+#include "modelfacts.h"
+#include "panels/modelhubpanel.h"
+#include "panels/trainingpanel.h"
+#include "panels/chatpanel.h"
+#include "panels/trainingrunpanel.h"
+
+#include <QComboBox>
+#include <QAbstractItemView>
+#include <QApplication>
+#include <QMouseEvent>
+#include <QAbstractButton>
+#include <QUrlQuery>
+#include <QLabel>
+#include <QListWidget>
+#include <QMenu>
+#include <QTabBar>
+#include <QDateTime>
+#include <QRegularExpression>
+#include <QDialog>
+#include <QSettings>
+#include <QLineEdit>
+#include <QPushButton>
+#include <QProgressBar>
+#include <QTableWidget>
+#include <QElapsedTimer>
+#include <QEventLoop>
+#include <QHash>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QStandardItemModel>
+#include <QTcpServer>
+#include <QTcpSocket>
+#include <QTimer>
+#include <QUrl>
+#include <cmath>
+#include <cstdio>
+#include <functional>
+
+namespace {
+int failures = 0;
+
+void check(bool pass, const QString &message) {
+    if (!pass) {
+        ++failures;
+        fprintf(stderr, "[behaviour] FAIL: %s\n", qPrintable(message));
+    }
+}
+
+void pump(int milliseconds = 60) {
+    QEventLoop loop;
+    QTimer::singleShot(milliseconds, &loop, &QEventLoop::quit);
+    loop.exec();
+}
+
+bool waitFor(const std::function<bool()> &predicate) {
+    QElapsedTimer timer;
+    timer.start();
+    while (!predicate() && timer.elapsed() < 3000) pump(20);
+    return predicate();
+}
+
+// Answers GET/POST by path with canned JSON; unknown paths get 404.
+class RouteFixture : public QTcpServer {
+public:
+    QHash<QString, QByteArray> routes;
+    QHash<QString, int> delays;   // milliseconds before answering a path, to fix response order
+    QStringList requests;
+    QStringList targets;   // path and query of each request
+    QHash<QString, QByteArray> bodies;   // the last request body sent to each path
+    QHash<QString, int> codes;           // status per path when not 200
+
+    RouteFixture() {
+        connect(this, &QTcpServer::newConnection, this, [this] {
+            while (hasPendingConnections()) {
+                auto *socket = nextPendingConnection();
+                connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+                connect(socket, &QTcpSocket::readyRead, this, [this, socket] {
+                    const auto buffer = socket->property("buffer").toByteArray() + socket->readAll();
+                    socket->setProperty("buffer", buffer);
+                    const int headerEnd = buffer.indexOf("\r\n\r\n");
+                    if (headerEnd < 0 || socket->property("responded").toBool()) return;
+                    static const QRegularExpression lengthHeader("\r\ncontent-length:\\s*(\\d+)", QRegularExpression::CaseInsensitiveOption);
+                    const int length = lengthHeader.match(QString::fromLatin1(buffer.left(headerEnd))).captured(1).toInt();
+                    if (buffer.size() < headerEnd + 4 + length) return;   // wait for the whole body
+                    const auto firstLine = buffer.left(buffer.indexOf("\r\n"));
+                    const QString path = QUrl("http://fixture" + QString::fromUtf8(firstLine.split(' ').value(1))).path();
+                    bodies[path] = buffer.mid(headerEnd + 4, length);
+                    requests << QString::fromUtf8(firstLine.split(' ').value(0)) + ' ' + path;
+                    targets << QString::fromUtf8(firstLine.split(' ').value(1));
+                    socket->setProperty("responded", true);
+                    const bool known = routes.contains(path);
+                    const QByteArray body = known ? routes.value(path) : QByteArray("{}");
+                    const QByteArray code = known ? QByteArray::number(codes.value(path, 200)) : QByteArray("404");
+                    auto respond = [socket, code, body] {
+                        socket->write("HTTP/1.1 " + code +
+                                      " Fixture\r\nContent-Type: application/json\r\nContent-Length: " +
+                                      QByteArray::number(body.size()) + "\r\nConnection: close\r\n\r\n" + body);
+                        socket->disconnectFromHost();
+                    };
+                    if (delays.contains(path)) QTimer::singleShot(delays.value(path), socket, respond);
+                    else respond();
+                });
+            }
+        });
+    }
+};
+
+QByteArray json(const QJsonValue &value) {
+    return value.isArray() ? QJsonDocument(value.toArray()).toJson(QJsonDocument::Compact)
+                           : QJsonDocument(value.toObject()).toJson(QJsonDocument::Compact);
+}
+
+QJsonObject model(const QString &id, const QString &name, const QString &source, const QString &ref,
+                  const QString &path, bool trainable = true, const QString &reason = {}) {
+    return {{"id", id}, {"name", name}, {"source", source}, {"ref", ref}, {"path", path},
+            {"trainable", trainable}, {"trainable_reason", reason}};
+}
+
+void modelLabelChecks() {
+    const QJsonArray models{
+        model("huggingface:a--Smol-GGUF", "Smol-GGUF", "huggingface", "a/Smol-GGUF", "/c/a"),
+        model("huggingface:b--Smol-GGUF", "Smol-GGUF", "huggingface", "b/Smol-GGUF", "/c/b"),
+        model("huggingface:Qwen--Qwen3-0.6B", "Qwen3-0.6B", "huggingface", "Qwen/Qwen3-0.6B", "/c/q"),
+        model("local:abc", "Smol-GGUF", "local", "Smol.gguf", "/c/b"),   // same file as b: a duplicate
+    };
+    const auto entries = ModelLabels::entries(models);
+    QStringList labels;
+    for (const auto &entry : entries) labels << entry.label;
+    check(entries.size() == 3, "a model registered twice for the same file is listed once: " + labels.join(" | "));
+    check(labels.contains("Smol-GGUF · a") && labels.contains("Smol-GGUF · b"),
+          "two repos with the same name show their publishers: " + labels.join(" | "));
+    check(labels.contains("Qwen3-0.6B"), "a unique name is shown without a suffix");
+    check(ModelLabels::displayName(QJsonObject{{"id", "huggingface:Org--Some-Model"}}) == "Some-Model",
+          "a model without a name falls back to its repository name");
+}
+
+void trainingModelListChecks() {
+    RouteFixture fixture;
+    if (!fixture.listen(QHostAddress::LocalHost)) { check(false, "fixture listens"); return; }
+    const QString gguf = "GGUF files are for chat only.";
+    const QString embed = "Embedding models can't be fine-tuned.";
+    fixture.routes["/models"] = json(QJsonArray{
+        model("huggingface:BAAI--bge-m3", "bge-m3", "huggingface", "BAAI/bge-m3", "/c/bge", false, embed),
+        model("huggingface:a--Smol-GGUF", "Smol-GGUF", "huggingface", "a/Smol-GGUF", "/c/a", false, gguf),
+        model("local:abc", "Smol-GGUF", "local", "Smol.gguf", "/c/a", false, gguf),
+        model("huggingface:sshleifer--tiny-gpt2", "tiny-gpt2", "huggingface", "sshleifer/tiny-gpt2", "/c/t"),
+    });
+    fixture.routes["/datasets"] = "[]";
+    fixture.routes["/training/jobs"] = "[]";
+    BackendClient client;
+    client.setBaseUrl(QString("http://127.0.0.1:%1").arg(fixture.serverPort()));
+    TrainingPanel training;
+    training.setBackendClient(&client);
+    auto *combo = training.findChild<QComboBox *>("trainingBaseModel");
+    check(combo, "training has a base model picker named trainingBaseModel");
+    if (!combo) return;
+    check(waitFor([combo] { return combo->count() >= 3; }), "training lists the backend's models");
+    auto *items = qobject_cast<QStandardItemModel *>(combo->model());
+    int bge = -1, ggufRows = 0;
+    for (int row = 0; row < combo->count(); ++row) {
+        if (combo->itemData(row).toString() == "huggingface:BAAI--bge-m3") bge = row;
+        if (combo->itemText(row).startsWith("Smol-GGUF")) ++ggufRows;
+    }
+    check(combo->count() == 3, QString("the same GGUF file is listed once (%1 entries)").arg(combo->count()));
+    check(ggufRows == 1, "one entry for the duplicated GGUF file");
+    check(combo->itemData(0).toString() == "huggingface:sshleifer--tiny-gpt2", "trainable models are listed first");
+    check(bge >= 0 && items && !items->item(bge)->isEnabled(), "an embedding model cannot be picked for training");
+    check(bge >= 0 && combo->itemData(bge, Qt::ToolTipRole).toString() == embed, "the disabled entry explains why");
+    check(bge >= 0 && combo->itemText(bge).endsWith("not trainable"), "the entry says it is not trainable");
+}
+void chatPickerChecks() {
+    RouteFixture fixture;
+    if (!fixture.listen(QHostAddress::LocalHost)) { check(false, "fixture listens"); return; }
+    const QString snapshotB = "/cache/models--b--Smol-GGUF/snapshots/0123456789abcdef0123456789abcdef01234567";
+    QJsonArray models{
+        model("huggingface:a--Smol-GGUF", "Smol-GGUF", "huggingface", "a/Smol-GGUF", "/cache/models--a--Smol-GGUF/snapshots/fedcba"),
+        model("huggingface:b--Smol-GGUF", "Smol-GGUF", "huggingface", "b/Smol-GGUF", snapshotB),
+    };
+    fixture.routes["/models"] = json(models);
+    // The backend reports the loaded model as its resolved cache path, not its registry id.
+    const QJsonObject loaded{{"engine", QJsonObject{{"name", "llamacpp"}, {"description", "llama.cpp"}}}, {"loaded_model", snapshotB}};
+    fixture.routes["/inference/load"] = json(loaded);
+    BackendClient client;
+    client.setBaseUrl(QString("http://127.0.0.1:%1").arg(fixture.serverPort()));
+    ChatPanel chat;
+    chat.setBackendClient(&client);
+    auto *picker = chat.findChild<QComboBox *>("conversationModelPicker");
+    check(waitFor([picker] { return picker && picker->count() == 2; }), "chat lists the local models");
+    if (!picker || picker->count() != 2) return;
+    check(picker->itemText(0) != picker->itemText(1), "two repos with the same file name are told apart in the chat picker");
+    QStringList toast;
+    QObject::connect(&chat, &ChatPanel::modelLoaded, &chat, [&toast](const QString &name) { toast << name; });
+    chat.loadModel("huggingface:b--Smol-GGUF");
+    check(waitFor([&toast] { return toast.count() == 1; }), "loading a model announces it");
+    check(picker->currentText() == "Smol-GGUF · b", "after loading, the picker shows the model name, not its cache path: " + picker->currentText());
+    check(!toast.isEmpty() && toast.first() == "Smol-GGUF · b",
+          "the loaded toast uses the picker's name: " + toast.join(" | "));
+    // A model downloaded after the chat list was read: the picker refreshes and shows its name.
+    models.append(model("huggingface:c--Fresh", "Fresh", "huggingface", "c/Fresh", "/cache/models--c--Fresh/snapshots/1111"));
+    fixture.routes["/models"] = json(models);
+    fixture.routes["/inference/load"] = json(QJsonObject{{"engine", loaded["engine"]}, {"loaded_model", "/cache/models--c--Fresh/snapshots/1111"}});
+    chat.loadModel("huggingface:c--Fresh");
+    check(waitFor([&toast] { return toast.count() == 2; }), "loading a newly downloaded model announces it");
+    check(waitFor([picker] { return picker->currentText() == "Fresh"; }),
+          "a newly downloaded model shows its name after loading: " + picker->currentText());
+    check(toast.count() == 2 && toast.last() == "Fresh", "the toast names the new model");
+}
+void trainingFormatChecks() {
+    using namespace TrainingFormat;
+    const QJsonArray history{QJsonObject{{"step", 1}, {"loss", 2.0}}, QJsonObject{{"step", 2}, {"eval_loss", 1.0}},
+                             QJsonObject{{"step", 3}, {"loss", 1.5}}};
+    check(latestLoss(history) == 1.5, "latest loss is the last logged training loss, not validation loss");
+    check(!latestLoss(QJsonArray{QJsonObject{{"step", 1}, {"eval_loss", 1.0}}}).has_value(), "no training loss yet is unknown");
+    check(lossLabel("running") == "Latest loss" && lossLabel("queued") == "Latest loss", "a live run shows its latest loss");
+    check(lossLabel("done") == "Final loss" && lossLabel("cancelled") == "Final loss", "a finished run shows its final loss");
+    check(progressPercent(1, 300, 5, "cancelled") == 0, "step 1 of 300 is 0%, whatever the backend's progress field says");
+    check(progressPercent(150, 300, 0, "running") == 50, "progress follows steps");
+    check(progressPercent(0, 0, 0, "queued") == 0, "a run with no planned steps shows 0%");
+    check(progressPercent(300, 300, 99, "done") == 100, "a completed run is 100%");
+    check(progressPercent(10, 0, 42.4, "running") == 42, "without a step plan the backend's progress is used");
+    check(epochText(0.016667, 5) == "Epoch 0.0 of 5", "epochs are rounded: " + epochText(0.016667, 5));
+    check(epochText(2.5, 3) == "Epoch 2.5 of 3", "a fractional epoch keeps one decimal: " + epochText(2.5, 3));
+    check(epochText(1, 1) == "Epoch 1.0 of 1", "a single-epoch run: " + epochText(1, 1));
+    check(epochText(std::nan(""), 1) == "1 epoch planned", "unknown epoch shows the plan in the singular: " + epochText(std::nan(""), 1));
+    check(epochText(std::nan(""), 5) == "5 epochs planned", "unknown epoch shows the plan: " + epochText(std::nan(""), 5));
+}
+
+// A stopped run: one logged step out of 300, the backend's progress field says 5%,
+// and its "loss" field holds a different number than the last logged step.
+void trainingRunNumbersChecks() {
+    RouteFixture fixture;
+    if (!fixture.listen(QHostAddress::LocalHost)) { check(false, "fixture listens"); return; }
+    const QJsonObject job{{"id", "run1"}, {"name", "test2"}, {"status", "cancelled"}, {"base_model", "huggingface:org--tiny"},
+                          {"dataset_id", "d1"}, {"progress", 5}, {"current_step", 1}, {"total_steps", 300}, {"loss", 2.1},
+                          {"config", QJsonObject{{"epochs", 5}}}, {"created_at", "2026-12-04T10:00:00Z"},
+                          {"history", QJsonArray{QJsonObject{{"step", 1}, {"loss", 2.5}, {"epoch", 0.016667}, {"elapsed_seconds", 3.0}}}}};
+    fixture.routes["/models"] = "[]";
+    fixture.routes["/datasets"] = "[]";
+    fixture.routes["/training/jobs"] = json(QJsonArray{job});
+    BackendClient client;
+    client.setBaseUrl(QString("http://127.0.0.1:%1").arg(fixture.serverPort()));
+    TrainingPanel training;
+    training.setBackendClient(&client);
+    auto role = [&training](const char *name) -> QWidget * {
+        for (auto *widget : training.findChildren<QWidget *>())
+            if (widget->property("trainingRole").toString() == QLatin1String(name)) return widget;
+        return nullptr;
+    };
+    auto *reading = qobject_cast<QLabel *>(role("lossReading"));
+    auto *title = qobject_cast<QLabel *>(role("lossTitle"));
+    auto *epoch = qobject_cast<QLabel *>(role("epoch"));
+    auto *progress = qobject_cast<QProgressBar *>(role("progress"));
+    auto *table = training.findChild<QTableWidget *>("trainingExperimentTable");
+    check(reading && title && epoch && progress && table, "run readings are findable");
+    if (!reading || !title || !epoch || !progress || !table) return;
+    check(waitFor([table] { return table->rowCount() == 1 && table->item(0, 2); }), "the run is listed");
+    pump(80);   // a list rebuilt by a later refresh deletes its old row widgets on the next loop pass
+    QStringList listLosses;
+    for (auto *label : training.findChildren<QLabel *>("trainingIndexLoss")) listLosses << label->text();
+    check(reading->text() == "2.500", "headline shows the last logged loss: " + reading->text());
+    check(title->text() == "Final loss", "a stopped run labels it Final loss: " + title->text());
+    check(table->item(0, 2)->text() == "2.500", "the table shows the same loss: " + table->item(0, 2)->text());
+    check(listLosses == QStringList{"2.500"}, "the run list shows the same loss: " + listLosses.join(","));
+    check(progress->value() == 0, QString("step 1 of 300 shows 0%, not the backend's 5% (%1)").arg(progress->value()));
+    check(epoch->text().contains("Epoch 0.0 of 5") && !epoch->text().contains("0.016667"), "epoch is rounded: " + epoch->text());
+}
+// Item 5: Training and the hub read the same bytes the same way (decimal GB, as the Hub does).
+void memoryUnitChecks() {
+    TrainingPanel training;
+    training.applyTelemetry(QJsonDocument::fromJson(
+        R"({"accelerator":"SYSTEM","kind":"unified memory","used_bytes":6000000000,"total_bytes":8589934592})").object());
+    check(training.computeText("memory") == "6.0 GB / 8.6 GB", "training memory uses decimal GB: " + training.computeText("memory"));
+    check(training.computeText("capacity").startsWith(formatBytes(8589934592LL)), "training capacity matches the shared formatter: " + training.computeText("capacity"));
+    check(formatBytes(8589934592LL) == "8.6 GB" && formatBytes(412000000) == "412.0 MB", "the shared formatter is decimal");
+}
+void modelFactChecks() {
+    using ModelFacts::quantLabel;
+    const QList<QPair<QString, QString>> cases{
+        {"Qwen3-0.6B-IQ4_NL.gguf", "IQ4_NL"}, {"Qwen3-0.6B-IQ4_XS.gguf", "IQ4_XS"},
+        {"Qwen3-0.6B-UD-Q4_K_XL.gguf", "UD-Q4_K_XL"}, {"Qwen3-0.6B-UD-IQ1_S.gguf", "UD-IQ1_S"},
+        {"Qwen3-0.6B-Q4_K_M.gguf", "Q4_K_M"}, {"model.Q8_0.gguf", "Q8_0"}, {"Qwen3-0.6B-BF16.gguf", "BF16"},
+        {"smollm2-135m-instruct-q4_k_m.gguf", "Q4_K_M"}, {"sub/dir/Llama-3.2-1B-F16.gguf", "F16"}, {"weights.gguf", ""}};
+    for (const auto &[path, expected] : cases)
+        check(quantLabel(path) == expected, QString("quant label of %1 is '%2', got '%3'").arg(path, expected, quantLabel(path)));
+    const QJsonObject gguf{{"formats", QJsonArray{"gguf"}}, {"parameters", 6e8}};
+    auto fact = ModelFacts::weightFact(gguf);
+    check(fact.label == "Smallest GGUF" && fact.value.isEmpty(), "a GGUF-only repo has no FP16 figure before its files are known: " + fact.label);
+    QJsonObject withFiles = gguf;
+    withFiles["files"] = QJsonArray{QJsonObject{{"path", "a-BF16.gguf"}, {"size_bytes", 1.2e9}}, QJsonObject{{"path", "mmproj-a.gguf"}, {"size_bytes", 1e8}},
+                                    QJsonObject{{"path", "a-Q4_K_M.gguf"}, {"size_bytes", 3.5e8}}};
+    fact = ModelFacts::weightFact(withFiles);
+    check(fact.label == "Smallest GGUF" && fact.value == formatBytes(350000000), "a GGUF repo shows its smallest model file: " + fact.value);
+    fact = ModelFacts::weightFact(QJsonObject{{"formats", QJsonArray{"safetensors"}}, {"parameters", 6e8}});
+    check(fact.label == "FP16 weights" && fact.value == formatBytes(1200000000), "original weights keep the FP16 estimate: " + fact.value);
+}
+
+void memoryFitChecks() {
+    using ModelFacts::Fit;
+    using ModelFacts::memoryFit;
+    check(memoryFit(2e9, 4e9) == Fit::Fits, "half of free memory fits");
+    check(memoryFit(3e9, 4e9) == Fit::Fits, "75% of free memory still fits");
+    check(memoryFit(3.5e9, 4e9) == Fit::Tight, "between 75% and 100% is tight");
+    check(memoryFit(4e9, 4e9) == Fit::Tight, "exactly all free memory is tight");
+    check(memoryFit(4.1e9, 4e9) == Fit::TooLarge, "more than free memory is too large");
+    check(memoryFit(1e9, 0) == Fit::Unknown && memoryFit(0, 4e9) == Fit::Unknown, "missing numbers give no verdict");
+    check(ModelFacts::fitText(Fit::Fits, false) == "Fits in available memory", "fit wording: " + ModelFacts::fitText(Fit::Fits, false));
+    check(ModelFacts::fitText(Fit::TooLarge, true) == "Too large for available GPU memory", "GPU wording: " + ModelFacts::fitText(Fit::TooLarge, true));
+}
+
+QStringList cardTexts(ModelHubPanel &hub, const QString &repo) {
+    QStringList texts;
+    for (auto *frame : hub.findChildren<QWidget *>("hubModelCard"))
+        if (frame->property("repo").toString() == repo)
+            for (auto *label : frame->findChildren<QLabel *>()) texts << label->text();
+    return texts;
+}
+
+void hubCardChecks() {
+    RouteFixture fixture;
+    if (!fixture.listen(QHostAddress::LocalHost)) { check(false, "fixture listens"); return; }
+    fixture.routes["/models/discover"] = json(QJsonArray{
+        QJsonObject{{"repo_id", "org/Chat-GGUF"}, {"pipeline_tag", "text-generation"}, {"formats", QJsonArray{"gguf"}}, {"parameters", 6e8}},
+        QJsonObject{{"repo_id", "org/Chat"}, {"pipeline_tag", "text-generation"}, {"formats", QJsonArray{"safetensors"}}, {"parameters", 6e8}}});
+    fixture.routes["/models/sizes"] = json(QJsonObject{{"org/Chat-GGUF", 2e9}, {"org/Chat", 1.2e9}});
+    fixture.routes["/training/telemetry"] = json(QJsonObject{{"accelerator", "SYSTEM"}, {"kind", "unified memory"}, {"total_bytes", 8e9}, {"used_bytes", 5e9}});
+    fixture.routes["/models/hub-detail"] = json(QJsonObject{
+        {"repo_id", "org/Chat-GGUF"}, {"pipeline_tag", "text-generation"}, {"formats", QJsonArray{"gguf"}}, {"parameters", 6e8},
+        {"context_length", 40960}, {"total_bytes", 2e9}, {"layers", 28}, {"attention_heads", 16}, {"kv_heads", 8}, {"head_dim", 128},
+        {"files", QJsonArray{QJsonObject{{"path", "Chat-BF16.gguf"}, {"size_bytes", 1.2e9}}, QJsonObject{{"path", "Chat-IQ4_NL.gguf"}, {"size_bytes", 3.5e8}},
+                             QJsonObject{{"path", "Chat-UD-Q4_K_XL.gguf"}, {"size_bytes", 4e8}}, QJsonObject{{"path", "Chat-Q4_K_M.gguf"}, {"size_bytes", 4.2e8}}}}});
+    BackendClient client;
+    client.setBaseUrl(QString("http://127.0.0.1:%1").arg(fixture.serverPort()));
+    ModelHubPanel hub;
+    hub.resize(1180, 850);
+    hub.setBackendClient(&client);
+    hub.show();
+    check(waitFor([&hub] { return cardTexts(hub, "org/Chat").contains(formatBytes(1200000000)); }), "hub cards load");
+    const auto ggufCard = cardTexts(hub, "org/Chat-GGUF");
+    check(!ggufCard.contains("FP16 weights") && ggufCard.contains("Smallest GGUF"), "a GGUF card does not claim FP16 weights: " + ggufCard.join(" | "));
+    check(cardTexts(hub, "org/Chat").contains("FP16 weights"), "a safetensors card keeps its FP16 estimate");
+    const int contextAt = ggufCard.indexOf("Max. context");
+    check(contextAt >= 0 && ggufCard.value(contextAt + 1) == "Open to see", "an unknown context says how to find it: " + ggufCard.join(" | "));
+    hub.revealRepository("org/Chat-GGUF");
+    auto *weight = hub.findChild<QComboBox *>("hubEstimateWeight");
+    check(waitFor([&hub] { auto *w = hub.findChild<QComboBox *>("hubEstimateWeight"); return w && w->count() > 3; }), "details list the weight variants");
+    weight = hub.findChild<QComboBox *>("hubEstimateWeight");
+    QStringList variants;
+    for (int i = 0; weight && i < weight->count(); ++i) variants << weight->itemText(i).section(" · ", 0, 0);
+    check(variants.contains("IQ4_NL") && variants.contains("UD-Q4_K_XL") && variants.contains("Q4_K_M") && variants.contains("BF16"),
+          "variants keep their full quant names: " + variants.join(", "));
+    check(weight && weight->currentText().startsWith("Q4_K_M · "), "the estimate starts from Q4_K_M, not the largest file: " + (weight ? weight->currentText() : QString()));
+    using ModelFacts::preferredVariant;
+    check(preferredVariant({{"m-BF16.gguf", 1.2e9}, {"m-Q8_0.gguf", 6e8}, {"m-Q4_K_M.gguf", 4e8}}) == 2, "Q4_K_M is preferred when offered");
+    check(preferredVariant({{"m-BF16.gguf", 1.2e9}, {"m-Q3_K_S.gguf", 3e8}, {"m-Q8_0.gguf", 6e8}}) == 1, "otherwise the smallest variant");
+    check(preferredVariant({{"m-BF16.gguf", 1.2e9}, {"m-UD-Q4_K_M.gguf", 4.1e8}}) == 1, "a UD build of Q4_K_M counts as Q4_K_M");
+    check(preferredVariant({}) == -1 && preferredVariant({{"m.gguf", -1}}) == 0, "no variants, or no sizes, still give an answer");
+    // Apple Silicon / CPU (no CUDA): 3 GB of 8 GB free. BF16 1.2 GB + ~0.47 GB KV cache at 8K fits.
+    auto *verdict = hub.findChild<QLabel *>("hubEstimateStatus");
+    check(verdict && verdict->text() == "Fits in available memory", "unified/system memory gets a fit verdict: " + (verdict ? verdict->text() : QString()));
+    bool advisory = false;
+    for (auto *label : hub.findChildren<QLabel *>()) advisory |= label->text().contains("not a guarantee");
+    check(advisory, "the verdict says it is an estimate, not a guarantee");
+    if (auto *back = hub.findChild<QAbstractButton *>("hubBack")) back->click();
+    check(waitFor([&hub] { return cardTexts(hub, "org/Chat-GGUF").contains("40K"); }),
+          "after opening, the card shows the same context as the details: " + cardTexts(hub, "org/Chat-GGUF").join(" | "));
+    check(cardTexts(hub, "org/Chat-GGUF").contains(formatBytes(350000000)), "and its smallest GGUF size");
+}
+
+// Item 9: a running run can be stopped from beside its badge and from the run menu,
+// and from the Observatory while another run is on screen.
+QJsonObject trainingJob(const QString &id, const QString &name, const QString &status, const QString &created) {
+    return {{"id", id}, {"name", name}, {"status", status}, {"base_model", "huggingface:org--tiny"}, {"dataset_id", "d1"},
+            {"current_step", 2}, {"total_steps", 10}, {"config", QJsonObject{{"epochs", 1}}}, {"created_at", created},
+            {"history", QJsonArray{QJsonObject{{"step", 2}, {"loss", 1.5}, {"epoch", 0.2}, {"elapsed_seconds", 4.0}}}}};
+}
+
+QStringList menuTexts(QMenu *menu) {
+    QStringList texts;
+    for (auto *action : menu->actions()) if (!action->isSeparator()) texts << action->text() + (action->isEnabled() ? "" : " (off)");
+    return texts;
+}
+
+void trainingStopChecks() {
+    RouteFixture fixture;
+    if (!fixture.listen(QHostAddress::LocalHost)) { check(false, "fixture listens"); return; }
+    const auto live = trainingJob("run2", "live", "running", "2026-12-04T11:00:00Z");
+    fixture.routes["/models"] = "[]";
+    fixture.routes["/datasets"] = "[]";
+    fixture.routes["/training/jobs"] = json(QJsonArray{live, trainingJob("run1", "old", "done", "2026-12-04T10:00:00Z")});
+    fixture.routes["/training/status/run2"] = json(live);
+    fixture.routes["/training/cancel/run2"] = "{}";
+    BackendClient client;
+    client.setBaseUrl(QString("http://127.0.0.1:%1").arg(fixture.serverPort()));
+    TrainingPanel training;
+    training.resize(1300, 900);
+    training.setBackendClient(&client);
+    training.show();
+    auto *stop = training.findChild<QPushButton *>("trainingStopRun");
+    auto *badge = training.findChild<QLabel *>("trainingBadge");
+    auto *menu = training.findChild<QMenu *>("trainingRunMenu");
+    check(stop && badge && menu, "stop button, badge and run menu are findable");
+    if (!stop || !badge || !menu) return;
+    check(waitFor([stop] { return stop->isVisible() && stop->isEnabled(); }), "a running run shows Stop");
+    pump(100);
+    const int stopY = stop->mapTo(&training, stop->rect().center()).y(), badgeY = badge->mapTo(&training, badge->rect().center()).y();
+    check(qAbs(stopY - badgeY) < 12, QString("Stop sits on the badge's row (%1 vs %2)").arg(stopY).arg(badgeY));
+    emit menu->aboutToShow();
+    check(menuTexts(menu).contains("Stop run"), "the run menu offers Stop run: " + menuTexts(menu).join(", "));
+
+    // Observatory, looking at the finished run while run2 trains.
+    training.findChild<QTabBar *>("trainingWorkspaceTabs")->setCurrentIndex(1);
+    auto *runs = training.findChild<QListWidget *>("trainingRuns");
+    for (int i = 0; runs && i < runs->count(); ++i)
+        if (runs->item(i)->data(Qt::UserRole).toString() == "run1") runs->setCurrentRow(i);
+    check(waitFor([badge] { return badge->text().contains("Completed"); }), "the finished run is on screen: " + badge->text());
+    emit menu->aboutToShow();
+    QAction *stopActive = nullptr;
+    for (auto *action : menu->actions()) if (action->text() == "Stop active run") stopActive = action;
+    check(stopActive && stopActive->isEnabled(), "Observatory's run menu offers Stop active run: " + menuTexts(menu).join(", "));
+    if (!stopActive) return;
+    stopActive->trigger();
+    check(waitFor([&fixture] { return fixture.requests.contains("POST /training/cancel/run2"); }), "Stop active run cancels run2");
+    check(badge->text().contains("Completed"), "the finished run on screen keeps its own badge: " + badge->text());
+}
+
+// Item 10: the baseline is the user's choice, labelled so two runs with one name differ, and remembered per run.
+void baselineChooserChecks() {
+    const QJsonObject labelled{{"id", "aaaaaa11"}, {"name", "test2"}, {"created_at", "2026-12-04T10:00:00Z"}};
+    const QString when = QDateTime::fromString("2026-12-04T10:00:00Z", Qt::ISODate).toLocalTime().toString("d MMM HH:mm");
+    check(TrainingFormat::runLabel(labelled) == "test2 · " + when + " · #aaaaaa", "run label has date and short id: " + TrainingFormat::runLabel(labelled));
+    check(TrainingFormat::runLabel({{"id", "x1"}}).startsWith("Untitled run"), "a nameless run still has a label");
+
+    RouteFixture fixture;
+    if (!fixture.listen(QHostAddress::LocalHost)) { check(false, "fixture listens"); return; }
+    fixture.routes["/models"] = "[]";
+    fixture.routes["/datasets"] = "[]";
+    fixture.routes["/training/jobs"] = json(QJsonArray{trainingJob("aaaaaa11", "test2", "done", "2026-12-04T10:00:00Z"),
+                                                       trainingJob("bbbbbb22", "test2", "done", "2026-12-03T09:00:00Z"),
+                                                       trainingJob("cccccc33", "other", "done", "2026-12-02T08:00:00Z")});
+    BackendClient client;
+    client.setBaseUrl(QString("http://127.0.0.1:%1").arg(fixture.serverPort()));
+    TrainingPanel training;
+    training.resize(1300, 900);
+    training.setBackendClient(&client);
+    training.show();
+    auto *runA = training.findChild<QComboBox *>("compareRunA");
+    auto *runB = training.findChild<QComboBox *>("compareRunB");
+    auto *runs = training.findChild<QListWidget *>("trainingRuns");
+    auto *summary = training.findChild<QLabel *>("trainingComparisonSummary");
+    check(runA && runB && runs && summary, "comparison controls are findable");
+    if (!runA || !runB || !runs || !summary) return;
+    check(waitFor([runs] { return runs->count() == 3; }), "three runs are listed");
+    auto selectRun = [runs](const QString &id) {
+        for (int i = 0; i < runs->count(); ++i) if (runs->item(i)->data(Qt::UserRole).toString() == id) runs->setCurrentRow(i);
+        pump(60);
+    };
+    training.findChild<QTabBar *>("trainingWorkspaceTabs")->setCurrentIndex(1);
+    selectRun("aaaaaa11");
+    training.findChild<QPushButton *>("trainingCompareAction")->click();
+    pump(100);
+    check(runA->currentData().toString() == "aaaaaa11", "comparison starts from the run on screen: " + runA->currentText());
+    check(runB->currentData().toString().isEmpty() && runB->currentText() == "Choose a baseline", "no baseline is picked for the user: " + runB->currentText());
+    QStringList labels;
+    for (int i = 1; i < runB->count(); ++i) labels << runB->itemText(i);
+    check(labels.filter("test2").size() == 2 && labels.filter("#aaaaaa").size() == 1 && labels.filter("#bbbbbb").size() == 1,
+          "same-named runs are told apart: " + labels.join(" | "));
+    runB->setCurrentIndex(runB->findData("bbbbbb22"));
+    pump(60);
+    check(summary->text().contains("#bbbbbb"), "the summary names the baseline unambiguously: " + summary->text());
+    selectRun("cccccc33");
+    check(runA->currentData().toString() == "cccccc33" && runB->currentData().toString().isEmpty(), "another run starts without a baseline: " + runB->currentText());
+    selectRun("aaaaaa11");
+    check(runB->currentData().toString() == "bbbbbb22", "a run's baseline is remembered: " + runB->currentText());
+}
+
+// Item 11: a new run gets a name no other run has, and a typed duplicate is flagged.
+void runNameChecks() {
+    using TrainingFormat::uniqueRunName;
+    check(uniqueRunName("test2", {"test2"}) == "test2 2", "a taken name gets a number: " + uniqueRunName("test2", {"test2"}));
+    check(uniqueRunName("test2", {"test2", "test2 2"}) == "test2 3", "the number skips taken ones: " + uniqueRunName("test2", {"test2", "test2 2"}));
+    check(uniqueRunName("my run 2", {"my run 2"}) == "my run 3", "a numbered name counts on: " + uniqueRunName("my run 2", {"my run 2"}));
+    check(uniqueRunName("fresh", {"test2"}) == "fresh", "a free name is kept");
+    check(uniqueRunName("", {"test2"}).isEmpty(), "an empty name stays empty (the backend names it)");
+
+    RouteFixture fixture;
+    if (!fixture.listen(QHostAddress::LocalHost)) { check(false, "fixture listens"); return; }
+    fixture.routes["/models"] = "[]";
+    fixture.routes["/datasets"] = "[]";
+    fixture.routes["/training/jobs"] = json(QJsonArray{trainingJob("aaaaaa11", "test2", "done", "2026-12-04T10:00:00Z")});
+    BackendClient client;
+    client.setBaseUrl(QString("http://127.0.0.1:%1").arg(fixture.serverPort()));
+    TrainingPanel training;
+    training.resize(1300, 900);
+    training.setBackendClient(&client);
+    training.show();
+    check(waitFor([&training] { return training.findChild<QTableWidget *>("trainingExperimentTable")->rowCount() == 1; }), "the earlier run is listed");
+    training.applySettingsJson(R"({"adapterName":"test2"})");
+    for (auto *button : training.findChildren<QPushButton *>()) if (button->text() == "+ New run") { button->click(); break; }
+    pump(150);
+    auto *dialog = training.findChild<QDialog *>("trainingRunDialog");
+    auto *name = dialog ? dialog->findChild<QLineEdit *>("trainingDraft_adapterName") : nullptr;
+    auto *note = dialog ? dialog->findChild<QLabel *>("trainingDraftNameNote") : nullptr;
+    check(name && note, "the dialog's name field and its note are findable");
+    if (!name || !note) return;
+    check(name->text() == "test2 2", "the dialog proposes an unused name: " + name->text());
+    check(!note->isVisibleTo(dialog), "an unused name shows no warning");
+    name->setText("test2");
+    check(note->isVisibleTo(dialog) && note->text().contains("test2"), "a duplicate name is flagged: " + note->text());
+    name->setText("test2 final");
+    check(!note->isVisibleTo(dialog), "the warning clears for a new name");
+    dialog->reject();
+}
+
+// Item 12: a dataset that is no longer imported is cleared with a note when the dialog opens.
+void staleDatasetChecks() {
+    for (const bool imported : {false, true}) {
+        RouteFixture fixture;
+        if (!fixture.listen(QHostAddress::LocalHost)) { check(false, "fixture listens"); return; }
+        fixture.routes["/models"] = "[]";
+        fixture.routes["/datasets"] = imported ? json(QJsonArray{QJsonObject{{"id", "d1"}, {"name", "training"}, {"rows", 60}}}) : QByteArray("[]");
+        fixture.routes["/training/jobs"] = "[]";
+        BackendClient client;
+        client.setBaseUrl(QString("http://127.0.0.1:%1").arg(fixture.serverPort()));
+        TrainingPanel training;
+        training.resize(1300, 900);
+        training.setBackendClient(&client);
+        training.show();
+        check(waitFor([&fixture] { return fixture.requests.contains("GET /datasets"); }), "datasets are requested");
+        pump(150);
+        training.applySettingsJson(R"({"dataset":"training"})");
+        for (auto *button : training.findChildren<QPushButton *>()) if (button->text() == "+ New run") { button->click(); break; }
+        pump(150);
+        auto *dialog = training.findChild<QDialog *>("trainingRunDialog");
+        auto *dataset = dialog ? dialog->findChild<QComboBox *>("trainingDraft_dataset") : nullptr;
+        auto *status = dialog ? dialog->findChild<QLabel *>("trainingDialogStatus") : nullptr;
+        check(dataset && status, "the dialog's dataset field is findable");
+        if (!dataset || !status) return;
+        if (imported) {
+            check(dataset->currentText() == "training" && !status->text().contains("no longer"), "an imported dataset is kept: " + dataset->currentText() + " / " + status->text());
+        } else {
+            check(dataset->currentText().isEmpty(), "a dataset that is gone is cleared when the dialog opens: " + dataset->currentText());
+            check(status->text().contains("“training”") && status->property("state") == "warn", "and the dialog says why: " + status->text());
+        }
+        dialog->reject();
+    }
+}
+
+// Item 13: memory advice names only settings that can still go down.
+void memoryAdviceChecks() {
+    using TrainingFormat::memoryAdvice;
+    const auto minimal = memoryAdvice(1, 128, 4, false, false);
+    check(!minimal.contains("batch") && !minimal.contains("sequence") && !minimal.contains("rank") && minimal.contains("smaller base model"),
+          "settings already at their floor are not suggested: " + minimal);
+    const auto roomy = memoryAdvice(8, 2048, 64, true, false);
+    check(roomy.contains("smaller batch size") && roomy.contains("shorter max sequence length") && roomy.contains("lower LoRA rank") && roomy.contains("4-bit"),
+          "settings with room are suggested: " + roomy);
+    check(!memoryAdvice(8, 2048, 64, true, true).contains("4-bit"), "4-bit is not suggested when it is already on");
+    check(!memoryAdvice(8, 2048, 64, false, false).contains("4-bit"), "4-bit is not suggested where it is unavailable");
+    check(minimal.startsWith("May exceed available memory. Try "), "the advice reads as one sentence: " + minimal);
+    check(TrainingFormat::memoryRange(7.80e9, 7.84e9) == "~7.8 GB" && TrainingFormat::memoryRange(7.0e9, 7.8e9) == "~7.0 GB–7.8 GB",
+          "memory ranges collapse only when both ends read the same: " + TrainingFormat::memoryRange(7.80e9, 7.84e9));
+
+    RouteFixture fixture;
+    if (!fixture.listen(QHostAddress::LocalHost)) { check(false, "fixture listens"); return; }
+    fixture.routes["/models"] = json(QJsonArray{model("huggingface:org--tiny", "tiny", "huggingface", "org/tiny", "/m/tiny")});
+    fixture.routes["/datasets"] = json(QJsonArray{QJsonObject{{"id", "d1"}, {"name", "notes"}, {"rows", 60}}});
+    fixture.routes["/training/jobs"] = "[]";
+    fixture.routes["/training/estimate"] = json(QJsonObject{{"memory_low_bytes", 7.80e9}, {"memory_high_bytes", 7.84e9},
+                                                            {"memory", QJsonObject{{"available_bytes", 5.0e9}, {"kind", "unified memory"}}}});
+    BackendClient client;
+    client.setBaseUrl(QString("http://127.0.0.1:%1").arg(fixture.serverPort()));
+    TrainingPanel training;
+    training.resize(1300, 900);
+    training.setBackendClient(&client);
+    training.show();
+    check(waitFor([&fixture] { return fixture.requests.contains("GET /datasets") && fixture.requests.contains("GET /models"); }), "inputs are requested");
+    pump(150);
+    training.applySettingsJson(R"({"baseModel":"tiny","dataset":"notes","batchSize":1,"maxLength":512,"rank":8})");
+    for (auto *button : training.findChildren<QPushButton *>()) if (button->text() == "+ New run") { button->click(); break; }
+    auto *dialog = training.findChild<QDialog *>("trainingRunDialog");
+    auto *estimate = dialog ? dialog->findChild<QLabel *>("trainingDialogEstimate") : nullptr;
+    check(estimate && waitFor([estimate] { return estimate->text().contains("May exceed"); }), "the dialog warns about memory: " + (estimate ? estimate->text() : QString()));
+    if (!estimate) return;
+    check(!estimate->text().contains("batch"), "batch 1 is not told to use a smaller batch: " + estimate->text());
+    check(estimate->text().contains("shorter max sequence length"), "a 512-token run is told to shorten it: " + estimate->text());
+    check(estimate->text().contains("~7.8 GB estimated") && !estimate->text().contains("7.8 GB–7.8 GB"), "a range that rounds to one value shows once: " + estimate->text());
+    dialog->reject();
+}
+
+// Item 14: one name per setting on every setup and comparison screen, and no external-link arrow.
+void trainingLabelChecks() {
+    RouteFixture fixture;
+    if (!fixture.listen(QHostAddress::LocalHost)) { check(false, "fixture listens"); return; }
+    auto withConfig = [](QJsonObject job) {
+        job["config"] = QJsonObject{{"epochs", 1}, {"max_length", 512}, {"validation_split", 0.1}};
+        return job;
+    };
+    fixture.routes["/models"] = "[]";
+    fixture.routes["/datasets"] = "[]";
+    fixture.routes["/training/jobs"] = json(QJsonArray{withConfig(trainingJob("aaaaaa11", "a", "done", "2026-12-04T10:00:00Z")),
+                                                       withConfig(trainingJob("bbbbbb22", "b", "done", "2026-12-03T10:00:00Z"))});
+    BackendClient client;
+    client.setBaseUrl(QString("http://127.0.0.1:%1").arg(fixture.serverPort()));
+    TrainingPanel training;
+    training.resize(1300, 900);
+    training.setBackendClient(&client);
+    training.show();
+    auto *runA = training.findChild<QComboBox *>("compareRunA");
+    auto *runB = training.findChild<QComboBox *>("compareRunB");
+    check(waitFor([runB] { return runB->count() == 3; }), "both runs can be compared");
+    runA->setCurrentIndex(1);
+    runB->setCurrentIndex(2);
+    pump(60);
+    for (auto *button : training.findChildren<QPushButton *>()) if (button->text() == "+ New run") { button->click(); break; }
+    pump(150);
+    QStringList texts;
+    for (auto *label : training.findChildren<QLabel *>()) texts << label->text();
+    for (auto *button : training.findChildren<QAbstractButton *>()) texts << button->text();
+    if (auto *dialog = training.findChild<QDialog *>("trainingRunDialog")) {
+        for (auto *label : dialog->findChildren<QLabel *>()) texts << label->text();
+        for (auto *button : dialog->findChildren<QAbstractButton *>()) texts << button->text();
+        dialog->reject();
+    }
+    QHash<QString, QString> comparison;
+    auto *table = training.findChild<QTableWidget *>("trainingComparison");
+    for (int row = 0; table && row < table->rowCount(); ++row) {
+        texts << table->item(row, 0)->text();
+        comparison[table->item(row, 0)->text()] = table->item(row, 1)->text();
+    }
+    const QStringList retired{"Held-out validation", "Max length", "Maximum sequence", "Maximum length", "Max sequence", "Sequence",
+                              "Import file...", "Import file…", "Validation fraction", "Validation", "Configure & start ↗", "Start local training ↗"};
+    for (const auto &old : retired) check(!texts.contains(old), "retired label is gone: " + old);
+    for (const auto &wanted : {"Max sequence length", "Validation holdout (%)", "Validation holdout", "Import dataset…", "Configure and start"})
+        check(texts.contains(wanted), QString("unified label is used: ") + wanted);
+    check(comparison.value("Validation holdout") == "10%", "comparison shows the holdout as a percentage: " + comparison.value("Validation holdout"));
+    check(comparison.value("Max sequence length") == "512", "comparison names the sequence length the same way: " + comparison.value("Max sequence length"));
+}
+
+// Items 15 and 21: before any run the run card shows one note that agrees with the recipe,
+// with no badge, placeholder readings or unreported device rows.
+void emptyStudioChecks() {
+    RouteFixture fixture;
+    if (!fixture.listen(QHostAddress::LocalHost)) { check(false, "fixture listens"); return; }
+    fixture.routes["/models"] = "[]";
+    fixture.routes["/datasets"] = "[]";
+    fixture.routes["/training/jobs"] = "[]";
+    BackendClient client;
+    client.setBaseUrl(QString("http://127.0.0.1:%1").arg(fixture.serverPort()));
+    TrainingPanel training;
+    training.resize(1300, 900);
+    training.setBackendClient(&client);
+    training.show();
+    check(waitFor([&fixture] { return fixture.requests.contains("GET /training/jobs"); }), "runs are requested");
+    pump(150);
+    training.applySettingsJson(R"({"baseModel":"","dataset":""})");
+    training.applyTelemetry(QJsonDocument::fromJson(R"({"accelerator":"SYSTEM","kind":"unified memory","used_bytes":6000000000,"total_bytes":8000000000})").object());
+    pump(60);
+    auto visibleTexts = [&training] {
+        QStringList texts;
+        for (auto *label : training.findChildren<QLabel *>()) if (label->isVisibleTo(&training)) texts << label->text();
+        return texts;
+    };
+    auto *badge = training.findChild<QLabel *>("trainingBadge");
+    auto *note = training.findChild<QLabel *>("trainingRunEmpty");
+    auto *summary = training.findChild<QLabel *>("trainingRecipeSummary");
+    check(badge && note && summary, "badge, empty note and recipe summary are findable");
+    if (!badge || !note || !summary) return;
+    check(!badge->isVisibleTo(&training), "no Ready badge before any run: " + badge->text());
+    check(!training.findChild<QPushButton *>("trainingRunActions")->isVisibleTo(&training), "no run menu before there is a run");
+    check(note->isVisibleTo(&training) && note->text().contains("Choose a base model"), "one note says what to do first: " + note->text());
+    check(visibleTexts().filter("Waiting for").isEmpty(), "no placeholder readings: " + visibleTexts().filter("Waiting for").join(" | "));
+    check(visibleTexts().filter(QRegularExpression("^(Temperature|Power)")).isEmpty(), "unreported temperature and power are hidden");
+    check(summary->text().contains("Choose a base model") && !summary->text().startsWith(" "), "an empty recipe reads as a prompt: " + summary->text());
+    // Reading the (empty) run on screen must not turn it into a nameless run: the event log reads it,
+    // and a model list that arrives later re-renders whatever run is on screen.
+    fixture.delays["/models"] = 250;   // the model list arrives after the (empty) run list
+    const int modelRequests = fixture.requests.count("GET /models");
+    training.refreshOptions();
+    check(waitFor([&fixture, modelRequests] { return fixture.requests.count("GET /models") > modelRequests; }), "models are requested again");
+    pump(450);   // past the delayed answer
+    fixture.delays.clear();
+    check(!badge->isVisibleTo(&training) && note->isVisibleTo(&training), "an empty page stays empty after a refresh: " + badge->text());
+
+    fixture.routes["/models"] = json(QJsonArray{model("huggingface:org--tiny", "tiny", "huggingface", "org/tiny", "/m/tiny")});
+    fixture.routes["/datasets"] = json(QJsonArray{QJsonObject{{"id", "d1"}, {"name", "notes"}, {"rows", 60}}});
+    training.refreshOptions();
+    check(waitFor([&training] { return training.findChild<QComboBox *>("trainingDataset")->count() == 1; }), "a model and a dataset are listed");
+    training.applySettingsJson(R"({"baseModel":"tiny","dataset":"notes"})");
+    pump(60);
+    check(note->text().contains("Configure and start") && !note->text().contains("Choose a base model"),
+          "with a recipe ready the note points to starting it: " + note->text());
+    check(visibleTexts().filter("Choose a model and dataset").isEmpty(), "nothing asks for inputs that are already chosen");
+
+    training.applyTelemetry(QJsonDocument::fromJson(R"({"accelerator":"CUDA","temperature_c":61,"power_w":90,"used_bytes":1,"total_bytes":2})").object());
+    check(!visibleTexts().filter(QRegularExpression("^Temperature")).isEmpty(), "a reported temperature is shown");
+
+    fixture.routes["/training/jobs"] = json(QJsonArray{trainingJob("aaaaaa11", "first", "done", "2026-12-04T10:00:00Z")});
+    training.refreshOptions();
+    check(waitFor([badge] { return badge->isVisibleTo(badge->window()) && badge->text().contains("Completed"); }), "a run brings its badge back");
+    check(!note->isVisibleTo(&training), "and replaces the empty note with its readings");
+}
+
+// Item 16: where 4-bit training is unavailable the QLoRA row says so in its own text, like Full fine-tuning.
+void qloraAvailabilityChecks() {
+    RouteFixture fixture;
+    if (!fixture.listen(QHostAddress::LocalHost)) { check(false, "fixture listens"); return; }
+    const QString reason = "4-bit/8-bit QLoRA is not supported on macOS. Choose quantization 'None' (LoRA trains on the Apple GPU).";
+    fixture.routes["/models"] = "[]";
+    fixture.routes["/datasets"] = "[]";
+    fixture.routes["/training/jobs"] = "[]";
+    fixture.routes["/training/capabilities"] = json(QJsonObject{{"quantization", false}, {"quantization_detail", reason}});
+    BackendClient client;
+    client.setBaseUrl(QString("http://127.0.0.1:%1").arg(fixture.serverPort()));
+    TrainingPanel training;
+    training.setBackendClient(&client);
+    auto *method = training.findChild<QComboBox *>("trainingMethod");
+    auto *items = method ? qobject_cast<QStandardItemModel *>(method->model()) : nullptr;
+    check(items != nullptr, "training method list is findable");
+    if (!items) return;
+    check(waitFor([items] { return !(items->item(1)->flags() & Qt::ItemIsEnabled); }), "QLoRA is disabled where 4-bit is unavailable");
+    check(items->item(1)->text().startsWith("QLoRA · not available"), "the QLoRA row says why without hovering: " + items->item(1)->text());
+    check(items->item(1)->toolTip() == reason, "its tooltip carries the backend's reason: " + items->item(1)->toolTip());
+    check(!(items->item(2)->flags() & Qt::ItemIsEnabled) && items->item(2)->text().contains("not available"), "Full fine-tuning stays visibly unavailable");
+    training.applySettingsJson(R"j({"qlora":true,"quantization":"4-bit (NF4)"})j");
+    check(method->currentIndex() == 0, "a saved 4-bit recipe falls back to LoRA: " + method->currentText());
+}
+
+// Item 17: a finished run states its throughput with a unit, styles a loss change as better or worse,
+// and offers its adapter in Conversation.
+void runResultChecks() {
+    RouteFixture fixture;
+    if (!fixture.listen(QHostAddress::LocalHost)) { check(false, "fixture listens"); return; }
+    auto job = trainingJob("aaaaaa11", "first", "done", "2026-12-04T10:00:00Z");
+    job["adapter_id"] = "ad1";
+    job["history"] = QJsonArray{QJsonObject{{"step", 1}, {"loss", 2.0}, {"elapsed_seconds", 2.0}},
+                                QJsonObject{{"step", 11}, {"loss", 1.0}, {"elapsed_seconds", 22.0}}};
+    auto worse = trainingJob("bbbbbb22", "second", "cancelled", "2026-12-03T10:00:00Z");
+    worse["history"] = QJsonArray{QJsonObject{{"step", 1}, {"loss", 1.0}, {"elapsed_seconds", 2.0}},
+                                  QJsonObject{{"step", 2}, {"loss", 1.5}, {"elapsed_seconds", 4.0}}};
+    fixture.routes["/models"] = "[]";
+    fixture.routes["/datasets"] = "[]";
+    fixture.routes["/training/jobs"] = "[]";   // a first-ever run: the page starts empty
+    BackendClient client;
+    client.setBaseUrl(QString("http://127.0.0.1:%1").arg(fixture.serverPort()));
+    TrainingPanel training;
+    training.resize(1300, 900);
+    training.setBackendClient(&client);
+    training.show();
+    check(waitFor([&fixture] { return fixture.requests.contains("GET /training/jobs"); }), "runs are requested");
+    pump(100);
+    fixture.routes["/training/jobs"] = json(QJsonArray{job, worse});
+    training.refreshOptions();
+    QStringList tried;
+    QObject::connect(&training, &TrainingPanel::adapterTryRequested, &training,
+                     [&tried](const QString &id, const QString &name) { tried << id + "|" + name; });
+    auto *badge = training.findChild<QLabel *>("trainingBadge");
+    check(waitFor([badge] { return badge->text().contains("Completed"); }), "the finished run is on screen");
+    const auto notes = training.findChildren<QLabel *>("trainingStatNote");
+    check(notes.size() == 4, "four stat notes");
+    if (notes.size() != 4) return;
+    check(notes[2]->text().contains("steps / second"), "a finished run's throughput has its unit: " + notes[2]->text());
+    check(notes[0]->property("trend").toString() == "good", "a falling loss is styled as an improvement: " + notes[0]->text());
+    auto *tryButton = training.findChild<QPushButton *>("trainingTryAdapter");
+    check(tryButton && tryButton->isVisibleTo(&training), "a run with a saved adapter offers Try in Conversation");
+    if (tryButton) tryButton->click();
+    check(tried == QStringList{"ad1|first"}, "Try in Conversation asks for that adapter: " + tried.join(","));
+
+    auto *runs = training.findChild<QListWidget *>("trainingRuns");
+    for (int i = 0; runs && i < runs->count(); ++i)
+        if (runs->item(i)->data(Qt::UserRole).toString() == "bbbbbb22") runs->setCurrentRow(i);
+    check(waitFor([badge] { return badge->text() == "Stopped"; }), "the stopped run is on screen");
+    check(notes[0]->property("trend").toString() == "bad", "a rising loss is styled as a regression: " + notes[0]->text());
+    check(tryButton && !tryButton->isVisibleTo(&training), "a run without an adapter offers no Try button");
+    check(!notes[2]->text().contains("Waiting"), "a finished run never waits for samples: " + notes[2]->text());
+
+    fixture.routes["/inference/adapter"] = json(QJsonObject{{"loaded", true}, {"active_adapter_id", "ad1"}, {"active_adapter", "first"}});
+    ChatPanel chat;
+    chat.setBackendClient(&client);
+    QStringList loaded;
+    QObject::connect(&chat, &ChatPanel::modelLoaded, &chat, [&loaded](const QString &name) { loaded << name; });
+    chat.tryAdapter("ad1", "first");
+    check(waitFor([&fixture] { return fixture.requests.contains("POST /inference/adapter"); }), "Conversation activates the adapter");
+    check(waitFor([&loaded] { return !loaded.isEmpty(); }) && loaded.first().contains("first"), "and confirms it by name: " + loaded.join(","));
+}
+
+// Item 18: runs name their model and dataset; the internal id stays in tooltips.
+void runModelNameChecks() {
+    const QJsonArray models{model("huggingface:HuggingFaceTB--SmolLM2-135M-Instruct", "SmolLM2 135M Instruct", "huggingface",
+                                  "HuggingFaceTB/SmolLM2-135M-Instruct", "/m/smol")};
+    check(ModelLabels::nameFor(models, "huggingface:HuggingFaceTB--SmolLM2-135M-Instruct") == "SmolLM2 135M Instruct", "a known id gets its registry name");
+    check(ModelLabels::nameFor(models, "HuggingFaceTB/SmolLM2-135M-Instruct") == "SmolLM2 135M Instruct", "a Hub repo id gets the same name");
+    check(ModelLabels::nameFor(models, "huggingface:org--gone") == "gone", "an unknown id still reads as a name: " + ModelLabels::nameFor(models, "huggingface:org--gone"));
+
+    RouteFixture fixture;
+    if (!fixture.listen(QHostAddress::LocalHost)) { check(false, "fixture listens"); return; }
+    auto known = trainingJob("aaaaaa11", "first", "done", "2026-12-04T10:00:00Z");
+    known["base_model"] = "huggingface:HuggingFaceTB--SmolLM2-135M-Instruct";
+    auto gone = trainingJob("bbbbbb22", "second", "done", "2026-12-03T10:00:00Z");
+    gone["base_model"] = "huggingface:org--gone";
+    fixture.routes["/models"] = json(models);
+    fixture.routes["/datasets"] = json(QJsonArray{QJsonObject{{"id", "d1"}, {"name", "notes"}, {"rows", 60}}});
+    fixture.routes["/training/jobs"] = json(QJsonArray{known, gone});
+    BackendClient client;
+    client.setBaseUrl(QString("http://127.0.0.1:%1").arg(fixture.serverPort()));
+    TrainingPanel training;
+    training.resize(1300, 900);
+    training.setBackendClient(&client);
+    training.show();
+    auto *table = training.findChild<QTableWidget *>("trainingExperimentTable");
+    check(waitFor([table] { return table->rowCount() == 2 && table->item(0, 1) && table->item(0, 1)->text() == "SmolLM2 135M Instruct"; }),
+          "the experiment table names the model: " + (table->item(0, 1) ? table->item(0, 1)->text() : QString()));
+    check(table->item(0, 1) && table->item(0, 1)->toolTip().contains("huggingface:HuggingFaceTB--SmolLM2-135M-Instruct"), "the id stays in the tooltip");
+    check(table->item(1, 1) && table->item(1, 1)->text() == "gone", "a removed model still reads as a name");
+    auto *runA = training.findChild<QComboBox *>("compareRunA");
+    auto *runB = training.findChild<QComboBox *>("compareRunB");
+    runA->setCurrentIndex(1);
+    runB->setCurrentIndex(2);
+    pump(60);
+    QStringList texts;
+    for (auto *label : training.findChildren<QLabel *>()) texts << label->text();
+    auto *comparison = training.findChild<QTableWidget *>("trainingComparison");
+    for (int row = 0; comparison && row < comparison->rowCount(); ++row)
+        for (int col = 0; col < 3; ++col) if (comparison->item(row, col)) texts << comparison->item(row, col)->text();
+    check(texts.filter("huggingface:").isEmpty(), "no internal model id is shown: " + texts.filter("huggingface:").join(" | "));
+    check(!texts.filter("SmolLM2 135M Instruct").isEmpty() && !texts.filter("notes").isEmpty(), "the run card names the model and dataset");
+    check(texts.filter(QRegularExpression("^d1$")).isEmpty() && texts.filter("Dataset: d1").isEmpty(), "no dataset id is shown");
+
+    fixture.routes["/training/status/aaaaaa11"] = json(known);
+    TrainingRunPanel details;
+    details.setBackendClient(&client);
+    details.show();
+    details.openRun("aaaaaa11");
+    auto detailTexts = [&details] {
+        QStringList all;
+        for (auto *label : details.findChildren<QLabel *>()) all << label->text();
+        return all.join("\n");
+    };
+    check(waitFor([&] { return detailTexts().contains("Base model: SmolLM2 135M Instruct") && detailTexts().contains("Dataset: notes"); }),
+          "run details name the model and dataset: " + detailTexts().section("Base model", 1).left(80));
+    check(!detailTexts().contains("huggingface:"), "run details show no internal model id");
+}
+
+// Item 19: the run dialog shows what the chosen dataset holds, not just its row count.
+void datasetPreviewChecks() {
+    const QJsonObject chat{{"kind", "chat"}, {"total", 60}, {"rows", QJsonArray{
+        QJsonObject{{"messages", QJsonArray{QJsonObject{{"role", "user"}, {"content", "What is 2+2?"}},
+                                            QJsonObject{{"role", "assistant"}, {"content", "4"}}}}},
+        QJsonObject{{"messages", QJsonArray{QJsonObject{{"role", "user"}, {"content", "Capital of France?"}},
+                                            QJsonObject{{"role", "assistant"}, {"content", "Paris"}}}}}}}};
+    const auto chatText = TrainingFormat::datasetPreviewText(chat);
+    check(chatText.startsWith("Chat conversations · 60 rows"), "chat datasets say what they are: " + chatText);
+    check(chatText.contains("“What is 2+2?” → “4”") && chatText.contains("“Capital of France?” → “Paris”"), "chat samples read prompt → reply: " + chatText);
+    const auto plain = TrainingFormat::datasetPreviewText({{"kind", "text"}, {"total", 1}, {"rows", QJsonArray{QJsonObject{{"text", "Hello"}}}}});
+    check(plain == "Plain text · 1 row\n“Hello”", "plain text datasets show their lines: " + plain);
+    check(TrainingFormat::datasetPreviewText({{"kind", "mixed"}, {"total", 2}, {"rows", QJsonArray{}}}).startsWith("Chat and plain text · 2 rows"), "mixed datasets say so");
+
+    RouteFixture fixture;
+    if (!fixture.listen(QHostAddress::LocalHost)) { check(false, "fixture listens"); return; }
+    fixture.routes["/models"] = "[]";
+    fixture.routes["/datasets"] = json(QJsonArray{QJsonObject{{"id", "d1"}, {"name", "notes"}, {"rows", 60}}});
+    fixture.routes["/datasets/d1/preview"] = json(chat);
+    fixture.routes["/training/jobs"] = "[]";
+    BackendClient client;
+    client.setBaseUrl(QString("http://127.0.0.1:%1").arg(fixture.serverPort()));
+    TrainingPanel training;
+    training.resize(1300, 900);
+    training.setBackendClient(&client);
+    training.show();
+    check(waitFor([&fixture] { return fixture.requests.contains("GET /datasets"); }), "datasets are requested");
+    pump(150);
+    training.applySettingsJson(R"({"dataset":"notes"})");
+    for (auto *button : training.findChildren<QPushButton *>()) if (button->text() == "+ New run") { button->click(); break; }
+    auto *dialog = training.findChild<QDialog *>("trainingRunDialog");
+    auto *preview = dialog ? dialog->findChild<QLabel *>("trainingDatasetPreview") : nullptr;
+    check(preview && waitFor([preview, dialog] { return preview->isVisibleTo(dialog) && preview->text().contains("Paris"); }),
+          "the dialog previews the chosen dataset: " + (preview ? preview->text() : QString()));
+    auto *dataset = dialog ? dialog->findChild<QComboBox *>("trainingDraft_dataset") : nullptr;
+    if (dataset) dataset->setCurrentIndex(-1);
+    check(preview && waitFor([preview, dialog] { return !preview->isVisibleTo(dialog); }), "no preview without a dataset");
+    if (dialog) dialog->reject();
+}
+
+// Item 14 follow-up: the unified "Max sequence length" fits the run configuration card at Large text.
+void largeTextLabelChecks() {
+    const int storedSize = QSettings().value("appearance/interfaceSize", 1).toInt();
+    QSettings().setValue("appearance/interfaceSize", 2);
+    Theme::applyPreferences();
+    {
+        TrainingPanel training;
+        training.resize(1104, 760);
+        training.show();
+        pump(150);
+        const auto clipped = TextFit::clippedText(&training).filter("Max sequence length");
+        check(clipped.isEmpty(), "Max sequence length fits at Large size: " + clipped.join(" | "));
+    }
+    QSettings().setValue("appearance/interfaceSize", storedSize);
+    Theme::applyPreferences();
+}
+// Item 20: a click anywhere on the model or dataset box opens its list; a model folder still works.
+bool clickOpensPopup(QComboBox *combo) {
+    const QPoint at(combo->width() / 4, combo->height() / 2);   // the text area, away from the arrow
+    QWidget *target = combo->childAt(at) ? combo->childAt(at) : combo;
+    const QPoint local = target->mapFrom(combo, at), global = target->mapToGlobal(local);
+    QMouseEvent press(QEvent::MouseButtonPress, local, global, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+    QMouseEvent release(QEvent::MouseButtonRelease, local, global, Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+    QApplication::sendEvent(target, &press);
+    QApplication::sendEvent(target, &release);
+    pump(80);
+    const bool open = combo->view()->isVisible();
+    combo->hidePopup();
+    pump(40);
+    return open;
+}
+
+void comboOpenChecks() {
+    RouteFixture fixture;
+    if (!fixture.listen(QHostAddress::LocalHost)) { check(false, "fixture listens"); return; }
+    fixture.routes["/models"] = json(QJsonArray{model("huggingface:org--tiny", "tiny", "huggingface", "org/tiny", "/m/tiny")});
+    fixture.routes["/datasets"] = json(QJsonArray{QJsonObject{{"id", "d1"}, {"name", "notes"}, {"rows", 60}}});
+    fixture.routes["/training/jobs"] = "[]";
+    BackendClient client;
+    client.setBaseUrl(QString("http://127.0.0.1:%1").arg(fixture.serverPort()));
+    TrainingPanel training;
+    training.resize(1300, 900);
+    training.setBackendClient(&client);
+    training.show();
+    auto *modelBox = training.findChild<QComboBox *>("trainingBaseModel");
+    auto *datasetBox = training.findChild<QComboBox *>("trainingDataset");
+    check(modelBox && datasetBox, "the model and dataset boxes are findable");
+    if (!modelBox || !datasetBox) return;
+    check(waitFor([datasetBox, modelBox] { return datasetBox->count() == 1 && modelBox->count() == 1; }), "models and datasets are listed");
+    check(clickOpensPopup(modelBox), "a click on the model box's text opens its list");
+    check(clickOpensPopup(datasetBox), "a click on the dataset box's text opens its list");
+
+    training.applySettingsJson(R"({"baseModel":"/Users/me/models/my-llama","dataset":"gone"})");
+    pump(50);
+    check(modelBox->currentText() == "/Users/me/models/my-llama" && modelBox->currentData().toString() == "/Users/me/models/my-llama",
+          "a model folder stays selectable as its own entry: " + modelBox->currentText());
+    check(datasetBox->currentText().isEmpty(), "a saved dataset that is not imported is not shown as chosen: " + datasetBox->currentText());
+    training.applySettingsJson(R"({"baseModel":"tiny","dataset":"notes"})");
+    pump(50);
+    check(modelBox->currentData().toString() == "huggingface:org--tiny" && datasetBox->currentText() == "notes", "listed values are selected: " + modelBox->currentText());
+
+    for (auto *button : training.findChildren<QPushButton *>()) if (button->text() == "+ New run") { button->click(); break; }
+    pump(150);
+    auto *dialog = training.findChild<QDialog *>("trainingRunDialog");
+    auto *draftModel = dialog ? dialog->findChild<QComboBox *>("trainingDraft_baseModel") : nullptr;
+    auto *draftDataset = dialog ? dialog->findChild<QComboBox *>("trainingDraft_dataset") : nullptr;
+    check(draftModel && draftDataset, "the dialog's model and dataset boxes are findable");
+    if (!draftModel || !draftDataset) return;
+    check(clickOpensPopup(draftModel) && clickOpensPopup(draftDataset), "the dialog's boxes open from a click anywhere too");
+    check(draftDataset->currentText() == "notes", "the dialog starts from the chosen dataset: " + draftDataset->currentText());
+    dialog->reject();
+}
+// Items 22-24: the hub opens on chat models, filtered by the Hub; the choice is remembered and the count
+// says what is shown, in plain words.
+QLabel *hubResultCount(ModelHubPanel &hub) {
+    for (auto *label : hub.findChildren<QLabel *>()) if (label->accessibleName() == "Result count") return label;
+    return nullptr;
+}
+
+void hubTaskChecks() {
+    QSettings().remove("hub/task");
+    RouteFixture fixture;
+    if (!fixture.listen(QHostAddress::LocalHost)) { check(false, "fixture listens"); return; }
+    const QJsonArray two{QJsonObject{{"repo_id", "org/Chat-A"}, {"pipeline_tag", "text-generation"}, {"formats", QJsonArray{"gguf"}}},
+                         QJsonObject{{"repo_id", "other/Chat-B"}, {"pipeline_tag", "text-generation"}, {"formats", QJsonArray{"gguf"}}}};
+    fixture.routes["/models/discover"] = json(two);
+    fixture.routes["/models/sizes"] = "{}";
+    fixture.routes["/training/telemetry"] = "{}";
+    auto lastDiscover = [&fixture] {
+        for (int i = fixture.targets.size() - 1; i >= 0; --i) if (fixture.targets[i].startsWith("/models/discover")) return fixture.targets[i];
+        return QString();
+    };
+    auto discoverCount = [&fixture] { return fixture.targets.filter(QRegularExpression("^/models/discover")).size(); };
+    BackendClient client;
+    client.setBaseUrl(QString("http://127.0.0.1:%1").arg(fixture.serverPort()));
+    {
+        ModelHubPanel hub;
+        hub.resize(1180, 850);
+        hub.setBackendClient(&client);
+        hub.show();
+        auto *task = hub.findChild<QComboBox *>("hubTaskFilter");
+        auto *count = hubResultCount(hub);
+        check(task && count, "the task filter and result count are findable");
+        if (!task || !count) return;
+        check(waitFor([&] { return count->text().startsWith("2 "); }), "results arrive: " + count->text());
+        check(lastDiscover().contains("task=text-generation"), "the hub asks the Hub for chat models by default: " + lastDiscover());
+        check(task->currentData().toString() == "text-generation" && task->currentText() == "Text generation", "the task filter starts on Text generation: " + task->currentText());
+        check(count->text() == "2 models · Text generation", "the count says what is shown: " + count->text());
+        QStringList visible;
+        for (auto *label : hub.findChildren<QLabel *>()) if (label->isVisibleTo(&hub) && !label->text().isEmpty()) visible << label->text();
+        check(visible.filter("loaded", Qt::CaseInsensitive).isEmpty(), "no text calls search results “loaded”: " + visible.filter("loaded", Qt::CaseInsensitive).join(" | "));
+        check(visible.filter(QRegularExpression("^2 models")).size() == 1, "the count is not repeated in the footer: " + visible.filter("2 models").join(" | "));
+        QStringList labels;
+        for (int i = 0; i < task->count(); ++i) labels << task->itemText(i);
+        check(labels.filter("-").isEmpty() && labels.contains("All tasks"), "task choices read as words: " + labels.join(", "));
+        auto *publisher = hub.findChild<QComboBox *>("hubPublisherFilter");
+        if (publisher) {
+            publisher->setCurrentIndex(publisher->findData("org"));
+            pump(50);
+            check(count->text() == "1 of 2 shown · Text generation", "a local filter says how many are shown: " + count->text());
+            publisher->setCurrentIndex(0);
+        } else check(false, "the publisher filter is findable");
+        fixture.routes["/models/discover"] = json(QJsonArray{two[0]});
+        const int before = discoverCount();
+        task->setCurrentIndex(task->findData(""));
+        check(waitFor([&] { return discoverCount() > before && count->text().startsWith("1 "); }), "changing the task searches again: " + count->text());
+        check(!lastDiscover().contains("task="), "All tasks asks without a task: " + lastDiscover());
+        check(count->text() == "1 model", "one result is singular: " + count->text());
+    }
+    {
+        ModelHubPanel again;
+        again.setBackendClient(&client);
+        again.show();
+        auto *task = again.findChild<QComboBox *>("hubTaskFilter");
+        check(task && task->currentData().toString().isEmpty(), "the task choice is remembered: " + (task ? task->currentText() : QString()));
+    }
+    QSettings().remove("hub/task");
+}
+// Item 26: no time estimate until it is steady: 10 s of rate samples and two estimates within 25%.
+void downloadEtaChecks() {
+    DownloadManager::Item item;
+    item.state = DownloadManager::State::Running;
+    item.bytesTotal = 105'000'000;
+    item.bytesDone = 1'000'000;
+    item.bytesPerSecond = 710;   // the first, misleading sample: about 40 h
+    DownloadManager::noteEstimate(item, 1000);
+    check(DownloadManager::formatEta(item).isEmpty(), "the first sample shows no estimate: " + DownloadManager::formatEta(item));
+    item.bytesPerSecond = 2'000'000; item.bytesDone = 20'000'000;
+    DownloadManager::noteEstimate(item, 4000);
+    check(DownloadManager::formatEta(item).isEmpty(), "a few seconds in, still none: " + DownloadManager::formatEta(item));
+    item.bytesDone = 40'000'000; item.bytesPerSecond = 4'000'000;
+    DownloadManager::noteEstimate(item, 11000);
+    check(DownloadManager::formatEta(item).isEmpty(), "after 10 s, but with a jumpy estimate, none: " + DownloadManager::formatEta(item));
+    item.bytesDone = 42'000'000;
+    DownloadManager::noteEstimate(item, 12000);
+    check(DownloadManager::formatEta(item) == "15 s left", "two close estimates after 10 s show one: " + DownloadManager::formatEta(item));
+    item.bytesPerSecond = 0;
+    DownloadManager::noteEstimate(item, 20000);
+    check(DownloadManager::formatEta(item).isEmpty(), "a stalled download drops its estimate");
+}
+// Per-file download: the details page offers the chosen GGUF variant on its own.
+void variantDownloadChecks() {
+    RouteFixture fixture;
+    if (!fixture.listen(QHostAddress::LocalHost)) { check(false, "fixture listens"); return; }
+    fixture.routes["/models/discover"] = json(QJsonArray{QJsonObject{{"repo_id", "org/Chat-GGUF"}, {"pipeline_tag", "text-generation"}, {"formats", QJsonArray{"gguf"}}}});
+    fixture.routes["/models/sizes"] = "{}";
+    fixture.routes["/training/telemetry"] = json(QJsonObject{{"accelerator", "SYSTEM"}, {"kind", "unified memory"}, {"total_bytes", 8e9}, {"used_bytes", 5e9}});
+    fixture.routes["/models/hub-detail"] = json(QJsonObject{
+        {"repo_id", "org/Chat-GGUF"}, {"pipeline_tag", "text-generation"}, {"formats", QJsonArray{"gguf"}}, {"parameters", 6e8}, {"total_bytes", 1.6e9},
+        {"files", QJsonArray{QJsonObject{{"path", "Chat-BF16.gguf"}, {"size_bytes", 1.2e9}}, QJsonObject{{"path", "Chat-Q4_K_M.gguf"}, {"size_bytes", 4.2e8}}}}});
+    fixture.routes["/models/pull"] = json(QJsonObject{{"id", "job1"}});
+    fixture.codes["/models/pull"] = 202;
+    fixture.routes["/models/pull/job1"] = json(QJsonObject{{"status", "running"}, {"progress", 10}, {"bytes_done", 4.2e7}, {"bytes_total", 4.2e8}});
+    BackendClient client;
+    client.setBaseUrl(QString("http://127.0.0.1:%1").arg(fixture.serverPort()));
+    ModelHubPanel hub;
+    hub.resize(1180, 850);
+    hub.setBackendClient(&client);
+    hub.show();
+    hub.revealRepository("org/Chat-GGUF");
+    check(waitFor([&hub] { auto *w = hub.findChild<QComboBox *>("hubEstimateWeight"); return w && w->count() == 3; }), "details list the weight variants");
+    auto *weight = hub.findChild<QComboBox *>("hubEstimateWeight");
+    auto *variant = hub.findChild<QPushButton *>("hubDownloadVariant");
+    check(variant && variant->isVisibleTo(&hub), "a GGUF variant can be downloaded on its own");
+    if (!weight || !variant) return;
+    weight->setCurrentIndex(0);
+    check(!variant->isVisibleTo(&hub), "the FP16 estimate is not a file to download");
+    weight->setCurrentIndex(weight->findText("Q4_K_M", Qt::MatchStartsWith));
+    check(variant->isVisibleTo(&hub) && variant->isEnabled(), "choosing a variant offers it again");
+    QString confirmText;
+    QTimer::singleShot(80, [&confirmText] {
+        auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        if (!dialog) return;
+        for (auto *label : dialog->findChildren<QLabel *>()) confirmText += label->text() + "\n";
+        for (auto *button : dialog->findChildren<QPushButton *>()) if (button->text() == "Download variant") button->click();
+    });
+    variant->click();
+    check(confirmText.contains("Chat-Q4_K_M.gguf") && confirmText.contains("replaces"), "the confirmation names the file and says it replaces another variant: " + confirmText);
+    check(waitFor([&fixture] { return fixture.requests.contains("POST /models/pull"); }), "the download starts");
+    const auto body = QJsonDocument::fromJson(fixture.bodies.value("/models/pull")).object();
+    check(body.value("ref").toString() == "org/Chat-GGUF" && body.value("file").toString() == "Chat-Q4_K_M.gguf",
+          "only the chosen file is requested: " + QString::fromUtf8(fixture.bodies.value("/models/pull")));
+    check(waitFor([&hub] {   // the details page may have been rebuilt: look at every live copy
+              for (auto *button : hub.findChildren<QPushButton *>("hubDownloadVariant")) if (button->isVisibleTo(&hub) && button->isEnabled()) return false;
+              return true; }), "a downloading model offers no second download");
+    if (auto *cancel = hub.findChild<QPushButton *>("hubDetailCancelDownload")) cancel->click();
+    pump(100);
+}
+// Item 27: cards show real facts or nothing, not filler.
+void cardFillerChecks() {
+    RouteFixture fixture;
+    if (!fixture.listen(QHostAddress::LocalHost)) { check(false, "fixture listens"); return; }
+    fixture.routes["/models/discover"] = json(QJsonArray{
+        QJsonObject{{"repo_id", "org/Untagged"}, {"formats", QJsonArray{"safetensors"}}, {"parameters", 6e8}},
+        QJsonObject{{"repo_id", "org/Chat"}, {"pipeline_tag", "text-generation"}, {"formats", QJsonArray{"safetensors"}}, {"parameters", 6e8}}});
+    fixture.routes["/models/sizes"] = "{}";
+    fixture.routes["/training/telemetry"] = "{}";
+    BackendClient client;
+    client.setBaseUrl(QString("http://127.0.0.1:%1").arg(fixture.serverPort()));
+    ModelHubPanel hub;
+    hub.resize(1180, 850);
+    hub.setBackendClient(&client);
+    hub.show();
+    check(waitFor([&hub] { return !cardTexts(hub, "org/Untagged").isEmpty(); }), "cards load");
+    const auto untagged = cardTexts(hub, "org/Untagged").join(" | ");
+    check(!untagged.contains("General model") && !untagged.contains("Explore the model"), "an untagged model gets no filler: " + untagged);
+    const auto all = cardTexts(hub, "org/Untagged") + cardTexts(hub, "org/Chat");
+    check(all.filter("View the model for weight variants").isEmpty(), "no card repeats the view-the-model line");
+    check(cardTexts(hub, "org/Chat").contains("Text generation"), "a tagged model keeps its task");
+}
+// Item 28: the device reads in plain words: the chip's name, memory in a sentence, no unreported rows.
+void deviceWordingChecks() {
+    RouteFixture fixture;
+    if (!fixture.listen(QHostAddress::LocalHost)) { check(false, "fixture listens"); return; }
+    fixture.routes["/models/discover"] = "[]";
+    fixture.routes["/training/telemetry"] = json(QJsonObject{{"device", "Apple M1"}, {"accelerator", "SYSTEM"}, {"kind", "unified memory"},
+                                                            {"total_bytes", 8e9}, {"used_bytes", 5e9}, {"cpu_count", 8}, {"cpu_percent", 12},
+                                                            {"utilization_percent", QJsonValue()}, {"temperature_c", QJsonValue()}});
+    BackendClient client;
+    client.setBaseUrl(QString("http://127.0.0.1:%1").arg(fixture.serverPort()));
+    ModelHubPanel hub;
+    hub.resize(1180, 850);
+    hub.setBackendClient(&client);
+    hub.show();
+    auto visible = [&hub] {
+        QStringList texts;
+        for (auto *label : hub.findChildren<QLabel *>()) if (label->isVisibleTo(&hub)) texts << label->text();
+        return texts;
+    };
+    check(waitFor([&] { return visible().contains("Apple M1"); }), "the header names the chip: " + visible().filter("M1").join(" | "));
+    check(visible().filter("SYSTEM").isEmpty() && visible().filter("Local system").isEmpty(), "no runtime jargon: " + visible().filter("SYSTEM").join(" | "));
+    check(visible().contains("5.0 GB of 8.0 GB unified memory in use"), "memory reads as a sentence: " + visible().filter("in use").join(" | "));
+    QStringList dialogTexts;
+    QTimer::singleShot(150, [&dialogTexts] {
+        auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        if (!dialog) return;
+        for (auto *label : dialog->findChildren<QLabel *>()) if (label->isVisibleTo(dialog)) dialogTexts << label->text();
+        dialog->reject();
+    });
+    hub.findChild<QPushButton *>("hubDeviceDetails")->click();
+    check(dialogTexts.contains("Chip") && dialogTexts.contains("Apple M1"), "the details name the chip: " + dialogTexts.join(" | "));
+    check(dialogTexts.filter("Not reported").isEmpty(), "unreported readings are left out: " + dialogTexts.join(" | "));
+    check(!dialogTexts.contains("Runtime") && dialogTexts.filter("SYSTEM").isEmpty(), "no SYSTEM runtime row: " + dialogTexts.join(" | "));
+}
+// Item 29: Compare says up front when it is full, clears its message, and its dialog can view or download each model.
+void compareChecks() {
+    RouteFixture fixture;
+    if (!fixture.listen(QHostAddress::LocalHost)) { check(false, "fixture listens"); return; }
+    QJsonArray models;
+    for (int i = 0; i < 4; ++i)
+        models.append(QJsonObject{{"repo_id", QString("org/m%1").arg(i)}, {"pipeline_tag", "text-generation"}, {"formats", QJsonArray{"gguf"}},
+                                  {"downloads", 100 - i}, {"downloaded", i == 1}});
+    fixture.routes["/models/discover"] = json(models);
+    fixture.routes["/models/sizes"] = "{}";
+    fixture.routes["/training/telemetry"] = "{}";
+    fixture.routes["/models/hub-detail"] = json(QJsonObject{{"repo_id", "org/m2"}, {"pipeline_tag", "text-generation"}});
+    BackendClient client;
+    client.setBaseUrl(QString("http://127.0.0.1:%1").arg(fixture.serverPort()));
+    ModelHubPanel hub;
+    hub.resize(1180, 850);
+    hub.setBackendClient(&client);
+    hub.show();
+    auto compareButton = [&hub](const QString &repo) -> QPushButton * {
+        for (auto *button : hub.findChildren<QPushButton *>("hubCardCompare"))
+            if (button->property("hubRepo").toString() == repo && button->isVisibleTo(&hub)) return button;
+        return nullptr;
+    };
+    check(waitFor([&] { return compareButton("org/m3") != nullptr; }), "four cards load");
+    for (int i = 0; i < 3; ++i) if (auto *button = compareButton(QString("org/m%1").arg(i))) button->click();
+    pump(50);
+    auto *fourth = compareButton("org/m3");
+    check(fourth && !fourth->isEnabled() && fourth->toolTip().contains("three"), "the fourth Compare is disabled with the reason: " + (fourth ? fourth->toolTip() : QString()));
+    if (fourth) fourth->click();
+    pump(30);
+    QStringList shown;
+    QTimer::singleShot(150, [&shown, &hub] {
+        auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        if (!dialog) return;
+        for (auto *button : dialog->findChildren<QPushButton *>()) if (button->isVisibleTo(dialog)) shown << button->objectName() + ":" + button->text() + ":" + (button->isEnabled() ? "on" : "off");
+        for (auto *button : dialog->findChildren<QPushButton *>("hubCompareView"))
+            if (button->property("hubRepo").toString() == "org/m2") { button->click(); return; }
+        dialog->reject();
+        Q_UNUSED(hub);
+    });
+    hub.findChild<QPushButton *>("hubCompareModels")->click();
+    check(shown.filter(QRegularExpression("^hubCompareView:View:on")).size() == 3, "each model can be viewed from the comparison: " + shown.join(" | "));
+    check(shown.filter(QRegularExpression("^hubCompareDownload:Download:on")).size() == 2 && shown.contains("hubCompareDownload:Downloaded:off"),
+          "each model can be downloaded, and a downloaded one says so: " + shown.join(" | "));
+    check(waitFor([&hub] { auto *c = hub.findChild<QPushButton *>("hubDetailCompare"); return c && c->isVisibleTo(&hub); }), "View opens that model's page");
+    if (auto *back = hub.findChild<QAbstractButton *>("hubBack")) back->click();
+    pump(50);
+    for (auto *button : hub.findChildren<QPushButton *>()) if (button->text() == "Clear comparison") { button->click(); break; }
+    pump(30);
+    QStringList visible;
+    for (auto *label : hub.findChildren<QLabel *>()) if (label->isVisibleTo(&hub)) visible << label->text();
+    check(visible.filter("Compare up to three").isEmpty(), "clearing the comparison clears its message: " + visible.filter("Compare up").join(" | "));
+    check(compareButton("org/m3") && compareButton("org/m3")->isEnabled(), "after clearing, every card can be compared again");
+}
+}  // namespace
+
+int runBehaviourChecks() {
+    failures = 0;
+    modelLabelChecks();
+    trainingModelListChecks();
+    chatPickerChecks();
+    trainingFormatChecks();
+    trainingRunNumbersChecks();
+    memoryUnitChecks();
+    modelFactChecks();
+    memoryFitChecks();
+    hubCardChecks();
+    trainingStopChecks();
+    baselineChooserChecks();
+    runNameChecks();
+    staleDatasetChecks();
+    memoryAdviceChecks();
+    trainingLabelChecks();
+    emptyStudioChecks();
+    qloraAvailabilityChecks();
+    runResultChecks();
+    runModelNameChecks();
+    datasetPreviewChecks();
+    largeTextLabelChecks();
+    comboOpenChecks();
+    hubTaskChecks();
+    downloadEtaChecks();
+    variantDownloadChecks();
+    cardFillerChecks();
+    deviceWordingChecks();
+    compareChecks();
+    fprintf(stderr, "[behaviour] %s (%d failures)\n", failures ? "FAIL" : "PASS", failures);
+    return failures;
+}

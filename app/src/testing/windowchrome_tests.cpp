@@ -43,6 +43,15 @@ int runWindowChromeChecks(const QString &captures) {
     WindowChrome::attachMainWindow(&main, masthead);
     main.resize(700, 450);
     main.show(); pump();
+    // Normal runs use the system's own picker (Downloads, Desktop, recent places); headless checks
+    // keep Qt's picker, framed like the app, so no automated run waits on a system window.
+    check(WindowChrome::usesNativeFileDialogs("cocoa") && WindowChrome::usesNativeFileDialogs("windows")
+              && WindowChrome::usesNativeFileDialogs("xcb") && WindowChrome::usesNativeFileDialogs("wayland"),
+          "Mac, Windows and Linux use native file pickers");
+    check(!WindowChrome::usesNativeFileDialogs("offscreen") && !WindowChrome::usesNativeFileDialogs("minimal"),
+          "headless runs keep Qt's picker");
+    check(QCoreApplication::testAttribute(Qt::AA_DontUseNativeDialogs) == !WindowChrome::usesNativeFileDialogs(QGuiApplication::platformName()),
+          "the app applies the picker policy for its platform");
 #ifdef Q_OS_MACOS
     // macOS keeps its native title bar and traffic lights; the app draws no controls.
     check(!main.windowFlags().testFlag(Qt::FramelessWindowHint), "main window keeps the native macOS frame");
@@ -129,8 +138,7 @@ int runWindowChromeChecks(const QString &captures) {
     check(confirm.result() == QMessageBox::Cancel, "closing a confirmation preserves cancellation");
     QFileDialog files(&main, "Choose a file");
     files.show(); pump();
-    check(QCoreApplication::testAttribute(Qt::AA_DontUseNativeDialogs) && files.findChild<Button *>("windowClose"),
-          "file pickers use the same compact app frame");
+    check(files.findChild<Button *>("windowClose"), "a headless file picker uses the same compact app frame");
     files.reject();
     SettingsDetailDialog settings(&main);
     new QVBoxLayout(&settings);
