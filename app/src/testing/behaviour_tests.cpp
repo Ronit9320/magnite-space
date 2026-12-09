@@ -1184,7 +1184,7 @@ void cardFitChecks() {
         model("org/Huge-GGUF", "gguf", 8e9), model("org/Mystery", "safetensors", 0)});
     fixture.routes["/models/sizes"] = "{}";
     const auto telemetry = [](double used) {
-        return json(QJsonObject{{"device", "Apple M1"}, {"kind", "unified memory"}, {"total_bytes", 8e9}, {"used_bytes", used}});
+        return json(QJsonObject{{"device", "Apple M1"}, {"kind", "Unified/system RAM"}, {"total_bytes", 8e9}, {"used_bytes", used}});
     };
     fixture.routes["/training/telemetry"] = telemetry(5e9);   // 3.0 GB free
     BackendClient client;
@@ -1210,6 +1210,12 @@ void cardFitChecks() {
           "too large in FP16 points at a 4-bit GGUF: " + fit("org/Big"));
     check(fit("org/Huge-GGUF").startsWith("Too large | Needs about " + formatBytes(5760000000) + " at 4-bit"), "a GGUF repository is estimated at 4-bit: " + fit("org/Huge-GGUF"));
     check(fit("org/Mystery") == "hidden", "no parameter count, no verdict: " + fit("org/Mystery"));
+    {   // The backend's memory names read as one plain word, and the meter keeps its slim height.
+        QStringList line;
+        for (auto *text : hub.findChild<QWidget *>("hubDeviceStrip")->findChildren<QLabel *>()) if (text->isVisibleTo(&hub)) line << text->text();
+        check(line.contains("8.0 GB unified"), "Apple's Unified/system RAM reads as unified: " + line.join(" | "));
+        check(hub.findChild<QProgressBar *>("hubDeviceUsage")->height() == 4, "the memory meter stays 4 px tall");
+    }
     // New readings update the cards in place.
     fixture.routes["/training/telemetry"] = telemetry(1e9);   // 7.0 GB free
     hub.refresh();

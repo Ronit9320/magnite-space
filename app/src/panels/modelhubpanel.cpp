@@ -425,6 +425,7 @@ void ModelHubPanel::setupDiscovery() {
     m_deviceUsage->setRange(0, 100);
     m_deviceUsage->setTextVisible(false);
     m_deviceUsage->setFixedSize(72, 4);
+    m_deviceUsage->setProperty("raisedTrack", true);   // on the bare canvas the inset track would vanish
     m_deviceUsage->hide();
     device->addWidget(m_deviceUsage);
     m_deviceFree = label({}, "hubMeta", m_deviceStrip);
@@ -1482,7 +1483,10 @@ void ModelHubPanel::updateDeviceUi() {
     m_deviceUsage->setVisible(hasMemory);
     m_deviceMeta->setVisible(total > 0);
     m_deviceFree->setVisible(hasMemory || !measured);
-    if (total > 0) m_deviceMeta->setText(QString("%1 %2").arg(bytes(m_telemetry.value("total_bytes")), kind == "VRAM" ? QString("GPU") : memory.section(' ', 0, 0)));
+    // One word for the memory: "GPU" (VRAM), "unified" (Apple's "Unified/system RAM"), "RAM", or plain "memory".
+    const QString word = kind == "VRAM" ? QString("GPU") : kind.contains("unified", Qt::CaseInsensitive) ? QString("unified")
+                       : kind.contains("RAM", Qt::CaseInsensitive) ? QString("RAM") : QString("memory");
+    if (total > 0) m_deviceMeta->setText(bytes(m_telemetry.value("total_bytes")) + " " + word);
     if (hasMemory) {
         const double used = m_telemetry.value("used_bytes").toDouble();
         m_deviceUsage->setValue(qBound(0, qRound(used / total * 100), 100));

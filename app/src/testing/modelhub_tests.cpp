@@ -240,8 +240,14 @@ int runModelHubChecks(const QString &directory) {
         if (!directory.isEmpty()) dialog->grab().save(QDir(directory).filePath(QString("modelhub-device-") + (Theme::isDark() ? "dark" : "light") + ".png"));
         if (auto *scroll = dialog->findChild<QScrollArea *>()) {
             // Sized to its rows: every row shows without scrolling, and no empty band sits above the buttons.
+            // On a screen too short for every row (the offscreen screen at 2x is 400 px) it stops at the
+            // room it has and scrolls; that is the only case a scrollbar is allowed.
             const int spare = scroll->viewport()->height() - scroll->widget()->sizeHint().height();
-            check(scroll->verticalScrollBar()->maximum() == 0 && spare <= 8, "device details fits its rows without a gap or a scrollbar");
+            const int room = std::min(hub.window()->height(), dialog->screen()->availableGeometry().height()) - 60;
+            const bool fits = scroll->verticalScrollBar()->maximum() == 0 && spare <= 8;
+            const bool capped = spare < 0 && dialog->height() >= room - 2;
+            check(fits || capped, QString("device details fits its rows without a gap, or fills the room it has and scrolls (spare %1, height %2 of %3)")
+                                      .arg(spare).arg(dialog->height()).arg(room).toUtf8().constData());
         }
         fixture.telemetryStatus = 503;
         refresh->click();
