@@ -394,6 +394,33 @@ int runSettingsChecks(BackendClient* client, const QString& captures) {
     key(input, Qt::Key_Return, Qt::ControlModifier);
     check(!input->toPlainText().contains('\n'), "Ctrl/Command+Enter is consumed as a send action");
     panel.selectCategory(4);
+    {
+        // Hugging Face sign-in: the token field is offered only while signed out.
+        const QByteArray store = qgetenv("MAGNITE_CREDENTIAL_STORE");
+        qputenv("MAGNITE_CREDENTIAL_STORE", "memory");   // never touch a real keyring
+        auto* token = panel.findChild<QLineEdit*>("hubAccountToken");
+        auto* signIn = panel.findChild<QPushButton*>("hubAccountSignIn");
+        auto* signOut = panel.findChild<QPushButton*>("hubAccountSignOut");
+        auto* status = panel.findChild<QLabel*>("hubAccountStatus");
+        auto waitFor = [&](const QString& text) {
+            for (int waited = 0; !status->text().contains(text) && waited < 3000; waited += 20) pump(20);
+            return status->text().contains(text);
+        };
+        panel.refreshDetails();
+        check(waitFor("Not signed in") && token->isVisibleTo(&panel) && signIn->isVisibleTo(&panel) &&
+                  !signOut->isVisibleTo(&panel),
+              "signed out: the token field and Sign in are offered");
+        token->setText("hf_fixture");
+        signIn->click();
+        check(waitFor("fixture-user") && !token->isVisibleTo(&panel) && !signIn->isVisibleTo(&panel) &&
+                  signOut->isVisibleTo(&panel) && token->text().isEmpty(),
+              "signed in: no token field, only Sign out");
+        signOut->click();
+        check(waitFor("Not signed in") && token->isVisibleTo(&panel) && !signOut->isVisibleTo(&panel),
+              "signing out offers the token field again");
+        if (store.isNull()) qunsetenv("MAGNITE_CREDENTIAL_STORE");
+        else qputenv("MAGNITE_CREDENTIAL_STORE", store);
+    }
     auto* remove = panel.findChild<QPushButton*>("deleteAllChats");
     answer("Cancel");
     remove->click();

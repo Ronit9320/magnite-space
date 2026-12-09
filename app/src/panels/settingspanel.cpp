@@ -407,7 +407,7 @@ void SettingsPanel::setupUi() {
     connect(m_hubToken, &QLineEdit::returnPressed, this, &SettingsPanel::hubSignIn);
     {
         auto* actions = new QHBoxLayout;
-        auto* create = button("Create a token");
+        auto* create = m_hubCreate = button("Create a token");
         create->setObjectName("hubAccountCreateToken");
         connect(create, &QPushButton::clicked, this, [] {
             QDesktopServices::openUrl(QUrl("https://huggingface.co/settings/tokens"));
@@ -963,7 +963,7 @@ void SettingsPanel::renderHubAccount() {
         if (source == "environment")
             text += " The token comes from HF_TOKEN in Magnite Space's environment; change it there.";
         else if (source == "cli")
-            text += " Using the Hugging Face CLI login on this computer. Sign in here to use another account.";
+            text += " Using the Hugging Face CLI login on this computer; sign out there with hf auth logout.";
         else if (state == "invalid")
             text += " Sign in again with a new token.";
     }
@@ -973,7 +973,10 @@ void SettingsPanel::renderHubAccount() {
         text += "\n" + m_hubNotice;
     m_hubStatus->setText(text);
     const bool ready = m_client && m_client->isReady();
-    m_hubEntry->setVisible(source != "environment");
+    // A token is asked for only when none works: signed out, or the saved one was rejected.
+    const bool needsToken = source != "environment" && (state == "signed_out" || state == "invalid");
+    m_hubEntry->setVisible(needsToken);
+    m_hubCreate->setVisible(needsToken);
     m_hubSignIn->setEnabled(ready && !m_hubBusy);
     m_hubToken->setEnabled(!m_hubBusy);
     m_hubSignOut->setVisible(source == "app");
