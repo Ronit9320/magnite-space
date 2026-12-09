@@ -716,6 +716,34 @@ class PullWorkerTests(unittest.TestCase):
         self.assertEqual(progress, sorted(progress))
         self.assertEqual(progress[-1], 1000)
 
+    def test_a_resumed_download_counts_files_already_in_the_cache(self):
+        # A retry only opens progress bars for files still missing, so without
+        # counting the finished ones, progress would restart near zero and the
+        # shown value would freeze until the retry caught up.
+        with tempfile.TemporaryDirectory() as cache:
+            blobs = Path(cache) / "models--org--m" / "blobs"
+            blobs.mkdir(parents=True)
+            (blobs / "sha-done").write_bytes(b"x" * 600)          # finished LFS file
+            (blobs / "git-done").write_bytes(b"x" * 10)           # finished small file
+            (blobs / "sha-part.incomplete").write_bytes(b"x" * 50)  # partial: the bar counts it
+            info = lambda *a, **k: SimpleNamespace(siblings=[
+                SimpleNamespace(rfilename="a.safetensors", size=600, blob_id="g1", lfs=SimpleNamespace(sha256="sha-done")),
+                SimpleNamespace(rfilename="config.json", size=10, blob_id="git-done", lfs=None),
+                SimpleNamespace(rfilename="b.safetensors", size=400, blob_id="g2", lfs=SimpleNamespace(sha256="sha-part"))])
+            def download(repo_id, cache_dir, tqdm_class, **kw):
+                bar = tqdm_class(total=0, unit="B")
+                bar.total = 400
+                bar.update(50)    # the resumed partial file (initial)
+                bar.update(350)
+                return "/p"
+            code, lines = self.run_worker(download, info=info, argv=("org/m", cache))
+        self.assertEqual(code, 0)
+        self.assertEqual(lines[0], {"total": 1010})
+        progress = [l["done"] for l in lines if "done" in l]
+        self.assertEqual(progress[0], 610, "starts from the bytes already on disk")
+        self.assertEqual(progress[-1], 1010)
+        self.assertTrue(all(l["total"] == 1010 for l in lines if "done" in l))
+
     def test_only_byte_bars_count_and_duplicates_are_not_summed(self):
         def download(repo_id, cache_dir, tqdm_class, **kw):
             files = tqdm_class(total=9, unit="it", desc="Fetching 9 files")
