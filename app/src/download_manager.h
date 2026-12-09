@@ -31,6 +31,8 @@ public:
         bool etaSteady = false;       // set by noteEstimate()
         QString message;          // backend's live status ("Retrying in 8s…")
         QString error;
+        QString errorKind;        // backend's failure kind ("access_required", "network", ...), empty if unknown
+        QString errorUrl;         // a page that fixes the failure, if any
         QDateTime started;
         QDateTime finished;
         bool active() const { return state == State::Starting || state == State::Running || state == State::Cancelling; }
@@ -42,6 +44,8 @@ public:
 
     // Starts at once when nothing else is downloading; otherwise waits in the queue.
     void enqueue(const QString &repo, const QString &file = {});
+    // Downloads the same thing again: the repository, or the one GGUF variant it was.
+    void retry(const QString &repo);
     // Cancels the running download or takes a queued one out of the queue.
     void cancel(const QString &repo);
     void removeFromHistory(const QString &repo);
@@ -58,6 +62,14 @@ public:
     void refreshPartials();
     void deletePartial(const QString &repo);
     const QList<QJsonObject> &partials() const { return m_partials; }
+
+    // What fixes a failed download besides retrying it: open a page, or sign in to Hugging Face.
+    struct FailureAction {
+        QString label;            // empty when retrying is the only remedy
+        QString url;              // opened in the browser
+        bool signIn = false;      // open Settings at the Hugging Face account instead
+    };
+    static FailureAction failureAction(const Item &item);
 
     static QString stateLabel(State state);
     static QString formatRate(double bytesPerSecond);
