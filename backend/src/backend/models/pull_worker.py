@@ -23,11 +23,12 @@ import os
 import sys
 import threading
 import time
+from pathlib import Path
 
 from huggingface_hub import HfApi, snapshot_download
 from tqdm import tqdm
 
-from backend.models.hubsize import repo_size_bytes
+from backend.models.hubsize import DEFAULT_TIMEOUT
 
 _PARENT_POLL_SECONDS = 1.0
 _null_sink = None
@@ -52,6 +53,7 @@ class Reporter:
         self._pending: dict | None = None
         self._sent: dict | None = None
         self._expected = 0
+        self._cached = 0
 
     def _write(self, payload: dict) -> None:
         try:
@@ -70,9 +72,16 @@ class Reporter:
             self._expected = max(self._expected, total)
             self._write({"total": self._expected})
 
+    def resume_from(self, cached: int) -> None:
+        """Count bytes already complete in the cache; the bars only see the rest."""
+        with self._lock:
+            self._cached = max(0, int(cached))
+            self._write({"done": self._cached, "total": max(self._cached, self._expected)})
+
     def update(self, done: int, total: int) -> None:
         with self._lock:
-            self._pending = {"done": int(done), "total": int(max(total, self._expected))}
+            self._pending = {"done": int(done) + self._cached,
+                             "total": int(max(total + self._cached, self._expected))}
             now = time.monotonic()
             if self._last_emit is None or now - self._last_emit >= self._interval:
                 self._emit_pending(now)
@@ -124,16 +133,37 @@ def _progress_bar_class(reporter: Reporter):
 _VARIANT_EXTRAS = ["*.json", "README.md", "LICENSE*"]
 
 
-def _expected_bytes(repo_id: str, file: str | None = None) -> int:
-    """Expected size from metadata (the repo, or just the variant file); 0 if unavailable
-    (progress then uses the bar's total)."""
+def _blob_name(sibling) -> str:
+    """The file's name under the cache's blobs/ folder: the LFS sha256, else the git blob id."""
+    lfs = getattr(sibling, "lfs", None)
+    return str(getattr(lfs, "sha256", "") or getattr(sibling, "blob_id", "") or "")
+
+
+def _expected_bytes(repo_id: str, cache_dir: str, file: str | None = None) -> tuple[int, int]:
+    """(expected size, bytes already complete in the cache) from metadata, for the repo
+    or just the variant file; (0, 0) if unavailable (progress then uses the bar's total).
+
+    The Hub client opens no progress bar for a file that is already cached, so a
+    resumed download must count those files itself or its progress restarts low.
+    """
     try:
-        if file is None:
-            return repo_size_bytes(HfApi(), repo_id)
-        info = HfApi().model_info(repo_id, files_metadata=True)
-        return sum(int(s.size or 0) for s in (info.siblings or []) if getattr(s, "rfilename", None) == file)
+        info = HfApi().model_info(repo_id, files_metadata=True, timeout=DEFAULT_TIMEOUT)
     except Exception:  # noqa: BLE001 -- metadata is a nicety, never a reason to fail
-        return 0
+        return 0, 0
+    siblings = [s for s in (info.siblings or [])
+                if file is None or getattr(s, "rfilename", None) == file]
+    blobs = Path(cache_dir) / ("models--" + repo_id.replace("/", "--")) / "blobs"
+    total = cached = 0
+    for sibling in siblings:
+        size = int(getattr(sibling, "size", 0) or 0)
+        total += size
+        name = _blob_name(sibling)
+        try:
+            if size and name and (blobs / name).stat().st_size == size:
+                cached += size
+        except OSError:
+            pass
+    return total, cached
 
 
 def _retryable(exc: BaseException) -> bool:
@@ -203,9 +233,11 @@ def main(argv: list[str] | None = None, out=None) -> int:
     file = argv[2] if len(argv) == 3 else None
     _start_parent_watch()
     try:
-        total = _expected_bytes(repo_id, file)
+        total, cached = _expected_bytes(repo_id, cache_dir, file)
         if total:
             reporter.expect(total)
+        if cached:
+            reporter.resume_from(cached)
         options = {"allow_patterns": [file, *_VARIANT_EXTRAS]} if file else {}
         path = snapshot_download(
             repo_id=repo_id, cache_dir=cache_dir,
