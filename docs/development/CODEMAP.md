@@ -148,9 +148,9 @@ Source: `backend/src/backend/routes/system.py`
 
 | Method | Path | Handler | Desktop callers |
 | --- | --- | --- | --- |
-| GET | `/system/huggingface` | `huggingface_account` | `panels/settingspanel.cpp` |
-| DELETE | `/system/huggingface/token` | `huggingface_sign_out` | `panels/settingspanel.cpp` |
-| PUT | `/system/huggingface/token` | `huggingface_sign_in` | `panels/settingspanel.cpp` |
+| GET | `/system/huggingface` | `huggingface_account` | `panels/settingspanel.cpp`, `testing/uicheck.cpp` |
+| DELETE | `/system/huggingface/token` | `huggingface_sign_out` | `panels/settingspanel.cpp`, `testing/uicheck.cpp` |
+| PUT | `/system/huggingface/token` | `huggingface_sign_in` | `panels/settingspanel.cpp`, `testing/uicheck.cpp` |
 | GET | `/system/info` | `system_info` | `panels/settingspanel.cpp`, `testing/uicheck.cpp` |
 | GET | `/system/logs` | `local_logs` | `panels/settingspanel.cpp`, `testing/uicheck.cpp` |
 | GET | `/system/packages` | `runtime_packages` | `panels/settingspanel.cpp`, `testing/uicheck.cpp` |
@@ -215,7 +215,7 @@ Source: `backend/src/backend/routes/training.py`
 | `testing/blueprint_tests.cpp` | `GET /blueprints/connections`<br>`GET /blueprints/{blueprint_id}`<br>`PUT /blueprints/{blueprint_id}`<br>`PUT /blueprints/{blueprint_id}/trigger`<br>`POST /inference/load`<br>`POST /rag/config`<br>`POST /rag/documents` |
 | `testing/modelhub_tests.cpp` | `GET /models/discover`<br>`GET /models/hub-detail`<br>`DELETE /models/partials`<br>`GET /models/partials`<br>`POST /models/pull`<br>`GET /models/pull/{job_id}`<br>`POST /models/pull/{job_id}/cancel`<br>`GET /models/sizes`<br>`DELETE /models/{model_id}`<br>`GET /models/{model_id}`<br>`GET /training/telemetry` |
 | `testing/toolmode_tests.cpp` | `POST /attachments/extract`<br>`GET /blueprints/runs/{run_id}`<br>`GET /blueprints/runs/{run_id}/approvals`<br>`GET /blueprints/runs/{run_id}/events`<br>`POST /inference/tool-runs`<br>`GET /inference/tool-runs/capabilities` |
-| `testing/uicheck.cpp` | `GET /adapters`<br>`GET /datasets`<br>`POST /inference/chat`<br>`POST /inference/compact`<br>`POST /inference/context-usage`<br>`POST /inference/load`<br>`GET /inference/status`<br>`POST /inference/unload`<br>`GET /models`<br>`POST /models/pull`<br>`GET /models/pull/{job_id}`<br>`POST /models/pull/{job_id}/cancel`<br>`GET /models/search`<br>`GET /models/sizes`<br>`DELETE /models/{model_id}`<br>`GET /models/{model_id}`<br>`GET /rag/activity`<br>`POST /rag/clear`<br>`GET /rag/config`<br>`POST /rag/config`<br>`GET /rag/documents`<br>`POST /rag/documents`<br>`GET /rag/embedders`<br>`POST /rag/query`<br>`POST /rag/reindex`<br>`GET /rag/status`<br>`GET /system/info`<br>`GET /system/logs`<br>`GET /system/packages`<br>`GET /system/packages/install`<br>`POST /system/packages/install/cancel`<br>`POST /system/packages/{package_id}/install`<br>`GET /system/storage`<br>`POST /training/cancel/{job_id}`<br>`POST /training/estimate`<br>`GET /training/jobs`<br>`POST /training/start`<br>`GET /training/status/{job_id}`<br>`GET /training/telemetry` |
+| `testing/uicheck.cpp` | `GET /adapters`<br>`GET /datasets`<br>`POST /inference/chat`<br>`POST /inference/compact`<br>`POST /inference/context-usage`<br>`POST /inference/load`<br>`GET /inference/status`<br>`POST /inference/unload`<br>`GET /models`<br>`POST /models/pull`<br>`GET /models/pull/{job_id}`<br>`POST /models/pull/{job_id}/cancel`<br>`GET /models/search`<br>`GET /models/sizes`<br>`DELETE /models/{model_id}`<br>`GET /models/{model_id}`<br>`GET /rag/activity`<br>`POST /rag/clear`<br>`GET /rag/config`<br>`POST /rag/config`<br>`GET /rag/documents`<br>`POST /rag/documents`<br>`GET /rag/embedders`<br>`POST /rag/query`<br>`POST /rag/reindex`<br>`GET /rag/status`<br>`GET /system/huggingface`<br>`DELETE /system/huggingface/token`<br>`PUT /system/huggingface/token`<br>`GET /system/info`<br>`GET /system/logs`<br>`GET /system/packages`<br>`GET /system/packages/install`<br>`POST /system/packages/install/cancel`<br>`POST /system/packages/{package_id}/install`<br>`GET /system/storage`<br>`POST /training/cancel/{job_id}`<br>`POST /training/estimate`<br>`GET /training/jobs`<br>`POST /training/start`<br>`GET /training/status/{job_id}`<br>`GET /training/telemetry` |
 
 ## Backend modules and the tests that import them
 

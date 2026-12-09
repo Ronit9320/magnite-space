@@ -8,6 +8,8 @@
 #include "widgets/edgescrollbar.h"
 #include "widgets/progressbar.h"
 
+#include <QUrl>
+#include <QDesktopServices>
 #include <QDateTime>
 #include <QFrame>
 #include <QHBoxLayout>
@@ -337,9 +339,20 @@ void DownloadsPanel::renderHistory() {
         pill->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
         top->addWidget(pill, 0, Qt::AlignVCenter);
         if (item.state != State::Done && !m_downloads->isPending(item.repo)) {
+            const auto fix = DownloadManager::failureAction(item);
+            if (!fix.label.isEmpty()) {
+                auto *action = rowButton(fix.label, frame, "primaryBtn");
+                action->setProperty("failureAction", true);   // keeps primaryBtn styling
+                action->setAccessibleName(fix.label + " for " + item.repo);
+                connect(action, &QPushButton::clicked, this, [this, fix] {
+                    if (fix.signIn) emit signInRequested();
+                    else QDesktopServices::openUrl(QUrl(fix.url));
+                });
+                top->addWidget(action);
+            }
             auto *retry = rowButton("Retry", frame);
             retry->setAccessibleName("Retry download " + item.repo);
-            connect(retry, &QPushButton::clicked, this, [this, repo = item.repo] { m_downloads->enqueue(repo); });
+            connect(retry, &QPushButton::clicked, this, [this, repo = item.repo] { m_downloads->retry(repo); });
             top->addWidget(retry);
         }
         auto *open = rowButton("Model page", frame, {});

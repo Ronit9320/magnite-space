@@ -70,6 +70,10 @@ FAKE_WORKER = textwrap.dedent(r'''
         (root / "started").write_text("1"); time.sleep(120)
     elif mode == "gated":
         layout(False); emit(error="401 Client Error: repository is gated"); sys.exit(1)
+    elif mode == "noaccess":
+        layout(False); emit(error="You need access to this model.", retryable=False, kind="access_required",
+                            url="https://huggingface.co/org/noaccess", detail="403 Client Error: not in the authorized list")
+        sys.exit(1)
     elif mode == "crash":
         layout(False); sys.exit(3)
     elif mode in ("flaky", "dropping"):
@@ -369,9 +373,18 @@ class RetryTests(PullFixture):
         self.assertTrue(wait_for(lambda: registry.job_status(job_id).status not in ("queued", "running")))
         job = registry.job_status(job_id)
         self.assertEqual(job.status, "error")
-        self.assertIn("decoding response body", job.error)
+        self.assertEqual(job.error_kind, "network")
+        self.assertIn("kept dropping", job.error)
+        self.assertIn("decoding response body", job.error_detail)
         self.assertEqual((self.root / "attempts").read_text(), "2")
         self.assertTrue((self.cache / "models--org--dropping" / "blobs" / "part.incomplete").exists())
+
+    def test_a_classified_failure_reaches_the_job_with_its_action(self):
+        job = self.finished(self.registry.pull_hf("org/noaccess"))
+        self.assertEqual((job.status, job.error_kind), ("error", "access_required"))
+        self.assertEqual(job.error, "You need access to this model.")
+        self.assertEqual(job.error_url, "https://huggingface.co/org/noaccess")
+        self.assertIn("authorized list", job.error_detail)
 
     def test_permanent_errors_are_not_retried(self):
         registry = self.retrying_registry()
@@ -785,6 +798,45 @@ class PullWorkerTests(unittest.TestCase):
             def download(*a, _exc=exc, **k): raise _exc
             _, lines = self.run_worker(download)
             self.assertIs(lines[-1]["retryable"], expected, repr(exc))
+
+    def test_failures_become_plain_messages_with_an_action(self):
+        from huggingface_hub.errors import GatedRepoError, RepositoryNotFoundError, HfHubHTTPError
+        def http(cls, status, text):
+            return cls(text, response=SimpleNamespace(status_code=status, headers={}, request=None))
+        page = "https://huggingface.co/meta/llama"
+        cases = [
+            # exception, signed in, kind, url
+            (http(GatedRepoError, 403, "Access to model meta/llama is restricted and you are not in the authorized list."),
+             True, "access_required", page),
+            (http(GatedRepoError, 401, "Access to model meta/llama is restricted. You must be authenticated."),
+             False, "sign_in_required", page),
+            (http(GatedRepoError, 403, "Please enable access to public gated repositories in your fine-grained token settings"),
+             True, "token_permission", "https://huggingface.co/settings/tokens"),
+            (http(RepositoryNotFoundError, 401, "Repository Not Found"), False, "not_found", None),
+            (http(HfHubHTTPError, 401, "Invalid credentials in Authorization header"), True, "token_rejected", None),
+            (OSError(28, "No space left on device"), True, "disk_full", None),
+            (RuntimeError("error decoding response body"), True, None, None),
+        ]
+        for exc, signed_in, kind, url in cases:
+            failure = pull_worker.describe_failure(exc, "meta/llama", signed_in)
+            self.assertEqual((failure["kind"], failure["url"]), (kind, url), repr(exc))
+            self.assertEqual(failure["detail"], str(exc))
+            if kind:
+                self.assertNotIn("Client Error", failure["error"])
+                self.assertNotIn("Request ID", failure["error"])
+
+    def test_a_failure_line_carries_kind_url_and_detail(self):
+        from huggingface_hub.errors import GatedRepoError
+        def download(*a, **k):
+            raise GatedRepoError("403 not in the authorized list",
+                                 response=SimpleNamespace(status_code=403, headers={}, request=None))
+        with patch.object(pull_worker, "get_token", lambda: "hf_x"):
+            code, lines = self.run_worker(download)
+        self.assertEqual(code, 1)
+        self.assertEqual(lines[-1]["kind"], "access_required")
+        self.assertEqual(lines[-1]["url"], "https://huggingface.co/org/m")
+        self.assertFalse(lines[-1]["retryable"])
+        self.assertIn("authorized list", lines[-1]["detail"])
 
     def test_bad_arguments_are_an_error_not_a_crash(self):
         code, lines = self.run_worker(lambda *a, **k: "/p", argv=("only-one",))

@@ -80,9 +80,19 @@ _RETRY_ENV = {"HF_HUB_DISABLE_XET": "1"}
 
 
 class _WorkerFailed(RuntimeError):
-    def __init__(self, message: str, retryable: bool) -> None:
+    def __init__(self, message: str, retryable: bool, kind: Optional[str] = None,
+                 url: Optional[str] = None, detail: Optional[str] = None) -> None:
         super().__init__(message)
         self.retryable = retryable
+        self.kind, self.url, self.detail = kind, url, detail or message
+
+
+class _PullFailed(RuntimeError):
+    """A failed download, described for the user (see pull_worker.describe_failure)."""
+
+    def __init__(self, message: str, kind: Optional[str], url: Optional[str], detail: str) -> None:
+        super().__init__(message)
+        self.kind, self.url, self.detail = kind, url, detail
 
 
 class _Cancelled(Exception):
@@ -385,7 +395,12 @@ class ModelRegistry:
                 return self._run_pull_worker(repo_id, job, control, env, file)
             except _WorkerFailed as exc:
                 if not exc.retryable or attempt == attempts or control.cancel.is_set():
-                    raise RuntimeError(str(exc)) from None
+                    if exc.retryable and exc.kind is None:
+                        raise _PullFailed(
+                            f"The connection to Hugging Face kept dropping, even after {attempt} "
+                            f"attempt{'s' if attempt != 1 else ''}. Retry to resume where it stopped.",
+                            "network", None, exc.detail) from None
+                    raise _PullFailed(str(exc), exc.kind, exc.url, exc.detail) from None
                 delay = self._retry_delays[attempt - 1]
                 logger.warning("Download of %s failed (attempt %d of %d), retrying in %.0fs: %s",
                                repo_id, attempt, attempts, delay, exc)
@@ -410,7 +425,7 @@ class ModelRegistry:
                 raise RuntimeError(f"Could not start the download worker: {exc}") from exc
             proc = control.proc
 
-        result_path, error, retryable = "", "", False
+        result_path, error, retryable, failure = "", "", False, {}
         noise: collections.deque[str] = collections.deque(maxlen=3)
         for line in proc.stdout:
             try:
@@ -431,6 +446,8 @@ class ModelRegistry:
             if "error" in message:
                 error = str(message["error"])
                 retryable = message.get("retryable") is True
+                failure = {key: message.get(key) for key in ("kind", "url", "detail")
+                           if isinstance(message.get(key), str)}
             if message.get("result") == "ok":
                 result_path = str(message.get("path", ""))
         try:
@@ -441,7 +458,7 @@ class ModelRegistry:
         if control.cancel.is_set():
             return ""
         if error:
-            raise _WorkerFailed(error, retryable)
+            raise _WorkerFailed(error, retryable, **failure)
         if code != 0:
             detail = f": {noise[-1]}" if noise else ""
             raise RuntimeError(f"The download worker exited unexpectedly (code {code}){detail}")
@@ -594,7 +611,12 @@ class ModelRegistry:
                 # Partial files stay: a retry resumes from them.
                 job.status = "error"
                 job.error = str(exc)
+                job.error_kind = getattr(exc, "kind", None)
+                job.error_url = getattr(exc, "url", None)
+                job.error_detail = getattr(exc, "detail", None) or str(exc)
                 job.message = f"Failed: {exc}"
+                if job.error_detail != job.error:
+                    logger.warning("Download of %s failed (%s): %s", repo_id, job.error_kind, job.error_detail)
 
     def _finish_cancelled(self, job: PullJob, transaction: CacheTransaction,
                           identifier: str, had_record: bool) -> None:

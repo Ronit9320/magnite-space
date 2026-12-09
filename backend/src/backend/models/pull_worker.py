@@ -10,7 +10,10 @@ Protocol, one JSON object per stdout line (anything else is ignored):
     {"total": N}                  expected bytes, from repo metadata
     {"done": D, "total": T}       progress so far
     {"result": "ok", "path": P}   finished; P is the snapshot directory
-    {"error": "...", "retryable": B}  failed; B says whether trying again may help
+    {"error": "...", "retryable": B, "kind": K, "url": U, "detail": "..."}
+                                  failed: a plain message, whether trying again may help,
+                                  what went wrong (None when unknown), a page that fixes
+                                  it (or None) and the Hub client's own text
 
 Usage: python -m backend.models.pull_worker <repo_id> <cache_dir> [file]
 
@@ -25,7 +28,7 @@ import threading
 import time
 from pathlib import Path
 
-from huggingface_hub import HfApi, snapshot_download
+from huggingface_hub import HfApi, get_token, snapshot_download
 from tqdm import tqdm
 
 from backend.models.hubsize import DEFAULT_TIMEOUT
@@ -190,6 +193,55 @@ def _retryable(exc: BaseException) -> bool:
     return not isinstance(exc, (ValueError, TypeError, KeyboardInterrupt))
 
 
+_TOKENS_PAGE = "https://huggingface.co/settings/tokens"
+
+
+def describe_failure(exc: BaseException, repo_id: str, signed_in: bool) -> dict:
+    """A message a person can act on, instead of the Hub client's HTTP error text.
+
+    kind is None for failures without a known cause (connection drops are retried
+    and named by the backend once retries run out); the message is then the raw text.
+    """
+    import errno
+    from huggingface_hub import errors as hub_errors
+
+    page = f"https://huggingface.co/{repo_id}"
+    status = getattr(getattr(exc, "response", None), "status_code", None)
+    text = str(exc)
+
+    def result(kind, message, url=None):
+        return {"error": message, "kind": kind, "url": url, "detail": text}
+
+    gated = getattr(hub_errors, "GatedRepoError", ())
+    missing = getattr(hub_errors, "RepositoryNotFoundError", ())
+    if isinstance(exc, gated):
+        if "fine-grained" in text.lower():
+            return result("token_permission",
+                          "Your access token can't read gated models. Allow \u201cRead access to contents of all "
+                          "public gated repos you can access\u201d for it on Hugging Face, or sign in with a read token.",
+                          _TOKENS_PAGE)
+        if status == 401 or not signed_in:
+            return result("sign_in_required",
+                          "This model is gated. Sign in to Hugging Face in Settings, then request access "
+                          "on its model page.", page)
+        return result("access_required",
+                      "Your Hugging Face account doesn't have access to this model yet. Request access on its "
+                      "model page, then retry once the owner approves it.", page)
+    if isinstance(exc, missing):
+        return result("not_found",
+                      "This model wasn't found on Hugging Face. It may have been renamed or removed, or be "
+                      "private" + ("." if signed_in else " (sign in to Hugging Face to see your private models)."))
+    if status == 401 and signed_in:
+        return result("token_rejected", "Hugging Face rejected your saved token. Sign in again in Settings.")
+    if isinstance(exc, OSError) and exc.errno in (errno.ENOSPC, errno.EDQUOT):
+        return result("disk_full", "There isn't enough disk space to finish. Free some space and retry; "
+                                   "the parts already downloaded are kept.")
+    if isinstance(exc, OSError) and exc.errno in (errno.EACCES, errno.EROFS):
+        return result("cache_unwritable", "The model cache folder can't be written to. Check its permissions "
+                                          "(Settings \u2192 Storage & privacy shows where it is).")
+    return result(None, text or type(exc).__name__)
+
+
 def _start_parent_watch(interval: float = _PARENT_POLL_SECONDS) -> None:
     """Exit if the backend dies, so a killed backend cannot leave a download running."""
     parent = os.getppid()
@@ -247,7 +299,11 @@ def main(argv: list[str] | None = None, out=None) -> int:
         return 0
     except Exception as exc:  # noqa: BLE001
         reporter.flush()
-        reporter.message({"error": str(exc) or type(exc).__name__, "retryable": _retryable(exc)})
+        try:
+            signed_in = get_token() is not None
+        except Exception:  # noqa: BLE001
+            signed_in = False
+        reporter.message({**describe_failure(exc, repo_id, signed_in), "retryable": _retryable(exc)})
         return 1
 
 

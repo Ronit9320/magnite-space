@@ -114,7 +114,13 @@ public:
                         response = QJsonDocument(QJsonArray{QJsonObject{{"repo", "test/interrupted"}, {"bytes", 2.4e9}, {"files", 1},
                                                                         {"modified", "2026-11-30T18:00:00Z"}, {"has_complete_files", false}}});
                     } else if (path == "/models/pull/hub-job") {
-                        response = QJsonDocument(QJsonObject{{"status", pullState}, {"progress", 30}, {"bytes_done", 1e9}, {"bytes_total", 5e9}});
+                        QJsonObject status{{"status", pullState}, {"progress", 30}, {"bytes_done", 1e9}, {"bytes_total", 5e9}};
+                        if (pullState == "error") {
+                            status["error"] = "Your Hugging Face account doesn't have access to this model yet.";
+                            status["error_kind"] = "access_required";
+                            status["error_url"] = "https://huggingface.co/test/gated";
+                        }
+                        response = QJsonDocument(status);
                     } else {
                         code = 404;
                         response = QJsonDocument(QJsonObject{});
@@ -383,6 +389,40 @@ int runModelHubChecks(const QString &directory) {
         check(errorPill, "Downloads history marks the cancelled download in the error tone");
         if (!directory.isEmpty()) downloads.grab().save(QDir(directory).filePath(QString("downloads-history-") + (Theme::isDark() ? "dark" : "light") + ".png"));
         hub.downloads()->clearHistory();
+    }
+    {
+        // A failure the backend explains comes with the action that fixes it, and Retry
+        // asks for the same GGUF variant again rather than the whole repository.
+        auto *manager = hub.downloads();
+        fixture.pullState = "error";
+        manager->enqueue("test/gated", "model.Q4_K_M.gguf");
+        check(waitFor([&] { const auto *i = manager->find("test/gated"); return i && i->state == DownloadManager::State::Failed; }),
+              "a download the account cannot access fails");
+        const auto *item = manager->find("test/gated");
+        const auto fix = item ? DownloadManager::failureAction(*item) : DownloadManager::FailureAction{};
+        check(item && item->error.startsWith("Your Hugging Face account") && fix.label == "Request access" &&
+                  fix.url == "https://huggingface.co/test/gated" && !fix.signIn,
+              "the failure keeps the backend's message and offers Request access with the model page");
+        pump(150);
+        bool offered = false;
+        for (auto *button : downloads.findChildren<QPushButton *>())
+            offered = offered || (button->property("failureAction").toBool() && button->isVisibleTo(&downloads) &&
+                                  button->text() == "Request access" && button->objectName() == "primaryBtn");
+        check(offered, "Downloads offers Request access on the failed row");
+        if (item) {
+            DownloadManager::Item forged = *item;
+            forged.errorUrl = "https://example.com/huggingface.co/";
+            check(DownloadManager::failureAction(forged).label.isEmpty(), "only Hugging Face pages are opened from a failure");
+            forged.errorKind = "token_rejected";
+            check(DownloadManager::failureAction(forged).signIn, "a rejected token offers Sign in");
+        }
+        fixture.pullState = "running";
+        manager->retry("test/gated");
+        const auto *again = manager->find("test/gated");
+        check(again && again->pending() && again->file == "model.Q4_K_M.gguf", "Retry downloads the same GGUF variant again");
+        manager->cancel("test/gated");
+        check(waitFor([&] { return !manager->isPending("test/gated"); }), "the retried download can be cancelled");
+        manager->clearHistory();
     }
     fixture.pullState = "running";
     hub.findChild<QPushButton *>("hubBack")->click();

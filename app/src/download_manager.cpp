@@ -130,6 +130,22 @@ void DownloadManager::enqueue(const QString &repo, const QString &file) {
     startNext();
 }
 
+void DownloadManager::retry(const QString &repo) {
+    const Item *previous = find(repo);
+    enqueue(repo, previous ? previous->file : QString());
+}
+
+DownloadManager::FailureAction DownloadManager::failureAction(const Item &item) {
+    if (item.state != State::Failed) return {};
+    const QString &kind = item.errorKind;
+    // Only Hugging Face pages are opened from a failure, whatever the backend sent.
+    const bool hubPage = item.errorUrl.startsWith("https://huggingface.co/");
+    if (kind == "access_required" && hubPage) return {"Request access", item.errorUrl, false};
+    if (kind == "token_permission" && hubPage) return {"Token settings", item.errorUrl, false};
+    if (kind == "sign_in_required" || kind == "token_rejected") return {"Sign in", {}, true};
+    return {};
+}
+
 void DownloadManager::startNext() {
     if (m_pending.isEmpty() || activeItem() || !m_client || !m_client->isReady()) return;
     Item &item = m_pending.first();
@@ -143,6 +159,8 @@ void DownloadManager::startNext() {
     item.etaSteady = false;
     item.message.clear();
     item.error.clear();
+    item.errorKind.clear();
+    item.errorUrl.clear();
     m_rateBytes = 0;
     m_rateAtMs = nowMs();
     const QString repo = item.repo;
@@ -251,6 +269,8 @@ void DownloadManager::poll() {
         else if (value == "cancelled") guard->finishActive(State::Cancelled, "Download cancelled. Partial files were removed.");
         else if (value == "error") {
             const QString error = status.value("error").toString();
+            item->errorKind = status.value("error_kind").toString();
+            item->errorUrl = status.value("error_url").toString();
             guard->finishActive(State::Failed, error.isEmpty() ? "Download failed." : error);
         } else emit guard->changed();
     });
@@ -334,6 +354,9 @@ void DownloadManager::loadHistory() {
         Item item;
         item.repo = entry.value("repo").toString();
         if (item.repo.isEmpty()) continue;
+        item.file = entry.value("file").toString();
+        item.errorKind = entry.value("error_kind").toString();
+        item.errorUrl = entry.value("error_url").toString();
         item.state = stateFromKey(entry.value("state").toString());
         item.bytesDone = static_cast<qint64>(entry.value("bytes_done").toDouble());
         item.bytesTotal = static_cast<qint64>(entry.value("bytes_total").toDouble());
@@ -350,7 +373,8 @@ void DownloadManager::saveHistory() const {
     QJsonArray entries;
     for (const auto &item : m_history) {
         entries.append(QJsonObject{
-            {"repo", item.repo}, {"state", stateKey(item.state)},
+            {"repo", item.repo}, {"state", stateKey(item.state)}, {"file", item.file},
+            {"error_kind", item.errorKind}, {"error_url", item.errorUrl},
             {"bytes_done", double(item.bytesDone)}, {"bytes_total", double(item.bytesTotal)},
             {"progress", item.progress}, {"message", item.message},
             {"started", item.started.toString(Qt::ISODate)}, {"finished", item.finished.toString(Qt::ISODate)},
