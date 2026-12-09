@@ -33,6 +33,7 @@
 #include <QHash>
 #include "widgets/toggleswitch.h"
 #include "widgets/combobox.h"
+#include "widgets/modelpicker.h"
 #include "widgets/utilizationmeter.h"
 #include <QApplication>
 #include <QButtonGroup>
@@ -84,7 +85,6 @@ QPushButton *toolbarIcon(QWidget *parent, const QString &label, const QString &i
 ChatPanel::ChatPanel(QWidget *parent)
     : BasePanel("Conversation", parent, true)
     , m_client(nullptr)
-    , m_modelCombo(nullptr)
     , m_engineCombo(nullptr)
     , m_maxTokensSpin(nullptr)
     , m_tempSpin(nullptr)
@@ -141,35 +141,14 @@ void ChatPanel::setupUi() {
     auto *toolbar = new QHBoxLayout(m_modelToolbar);
     toolbar->setContentsMargins(0, 0, 0, 0);
     toolbar->setSpacing(6);
-    m_modelCombo = new ComboBox(this);
-    m_modelCombo->setObjectName("conversationModelPicker");
-    m_modelCombo->setEditable(true);
-    m_modelCombo->setInsertPolicy(QComboBox::NoInsert);
-    m_modelCombo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-    m_modelCombo->setFixedWidth(205);
-    m_modelCombo->setAccessibleName("Model");
-    m_modelCombo->lineEdit()->setAccessibleName("Model ID");
-    m_modelCombo->lineEdit()->setPlaceholderText("Select model");
-    connect(m_modelCombo, &QComboBox::currentTextChanged, this, [this](const QString &text) {
-        m_modelCombo->setToolTip(text.isEmpty() ? "Choose a model or enter its ID" : selectedModelId());
+    // The model choice lives in the composer, beside Send (placeModelPicker); picking a model loads it.
+    m_modelPicker = new ModelPicker(this);
+    connect(m_modelPicker, &ModelPicker::chosen, this, [this](const QString &id) {
+        if (m_modelLoaded && modelRow(m_loadedRef) >= 0 && modelRow(m_loadedRef) == modelRow(id)) return;   // already loaded
+        selectModelId(id);
+        loadModelRef(id);
     });
-    m_modelCombo->setToolTip("Choose a model or enter its ID");
-    connect(m_modelCombo, &QComboBox::activated, this, [this] {
-        // A model picked from the list is a finished choice: leave no text cursor blinking after its name.
-        // The arrow keys in the closed box also emit activated; they keep the cursor to go on choosing.
-        if (!m_modelCombo->closingPopup()) return;
-        m_modelCombo->lineEdit()->deselect();
-        // The list hands focus back to the box as it closes, so let that settle first.
-        QTimer::singleShot(0, m_modelCombo, [combo = m_modelCombo] {
-            if (auto *focus = combo->window()->focusWidget(); focus == combo || focus == combo->lineEdit()) focus->clearFocus();
-        });
-    });
-    toolbar->addWidget(m_modelCombo);
-    m_modelButton = new QPushButton("Load model", this);
-    m_modelButton->setObjectName("conversationModelAction");
-    m_modelButton->setMinimumWidth(105);
-    m_modelButton->setCursor(Qt::PointingHandCursor);
-    toolbar->addWidget(m_modelButton);
+    connect(m_modelPicker, &ModelPicker::unloadRequested, this, &ChatPanel::onUnloadModel);
     toolbar->addStretch();
     m_utilization = new UtilizationMeter(12, 2, this);
     m_utilization->setFixedWidth(106);
@@ -252,10 +231,6 @@ void ChatPanel::setupUi() {
     controls->addWidget(refreshBtn, 0, Qt::AlignLeft);
     controls->addStretch();
     connect(refreshBtn, &QPushButton::clicked, this, [this]() { refreshModels(); refreshEngineStatus(); });
-    connect(m_modelButton, &QPushButton::clicked, this, [this] {
-        if (m_modelLoaded) onUnloadModel();
-        else onLoadModel();
-    });
     auto *telemetryTimer = new QTimer(this);
     connect(telemetryTimer, &QTimer::timeout, this, &ChatPanel::refreshUtilization);
     telemetryTimer->start(3000);
@@ -377,6 +352,7 @@ void ChatPanel::setupUi() {
     composer->addWidget(m_attachments->chips());
     composer->addWidget(m_input);
     auto *actions = new QHBoxLayout();
+    m_chatActions = actions;
     actions->addWidget(m_attachments->button());
     // The switch itself lives in the Knowledge drawer ("Use in this conversation"); until the drawer
     // takes it, it stays hidden. Under the composer there is only an icon that flips it.
@@ -409,6 +385,7 @@ void ChatPanel::setupUi() {
     m_sendButton->setObjectName("primaryBtn");
     actions->addWidget(m_sendButton);
     composer->addLayout(actions);
+    placeModelPicker(0);
     conversation->addWidget(m_meter->banner());
     conversation->addWidget(composer->parentWidget());
     conversation->addWidget(m_meter->bar());
@@ -480,35 +457,29 @@ QString ChatPanel::displayModelName(const QJsonObject &model) {
 
 int ChatPanel::modelRow(const QString &ref) const {
     if (ref.isEmpty()) return -1;
-    if (const int row = m_modelCombo->findData(ref); row >= 0) return row;
+    if (const int row = m_modelPicker->findId(ref); row >= 0) return row;
     for (const auto &value : m_models) {
         const auto model = value.toObject();
         const QString path = model["path"].toString();
         const bool samePath = !path.isEmpty() && (ref == path || ref.startsWith(path + '/'));
         if (samePath || (!model["ref"].toString().isEmpty() && model["ref"].toString() == ref))
-            if (const int row = m_modelCombo->findData(model["id"].toString()); row >= 0) return row;
+            if (const int row = m_modelPicker->findId(model["id"].toString()); row >= 0) return row;
     }
     return -1;
 }
 
 QString ChatPanel::modelLabel(const QString &ref) const {
     const int row = modelRow(ref);
-    return row >= 0 ? m_modelCombo->itemText(row) : ModelLabels::nameFromRef(ref);
+    return row >= 0 ? m_modelPicker->itemText(row) : ModelLabels::nameFromRef(ref);
 }
 
 QString ChatPanel::selectedModelId() const {
-    const QString text = m_modelCombo->currentText().trimmed();
-    const int idx = m_modelCombo->findText(text);
-    if (idx >= 0) {
-        const QString id = m_modelCombo->itemData(idx).toString();
-        if (!id.isEmpty()) return id;
-    }
-    return text;   // a typed-in model ID
+    return m_modelPicker->selectedId().trimmed();   // a listed ID or a typed-in one
 }
 
 void ChatPanel::selectModelId(const QString &id) {
     const int idx = modelRow(id);
-    if (idx >= 0) { m_pendingModel.clear(); m_modelCombo->setCurrentIndex(idx); return; }
+    if (idx >= 0) { m_pendingModel.clear(); m_modelPicker->setSelectedId(m_modelPicker->itemId(idx)); return; }
     if (id.isEmpty()) return;
     // Not listed yet (downloaded since the list was read, or reported as a path):
     // refresh once and select it then; only an unknown model shows its raw reference.
@@ -517,7 +488,7 @@ void ChatPanel::selectModelId(const QString &id) {
         refreshModels();
         return;
     }
-    m_modelCombo->setEditText(id);
+    m_modelPicker->setSelectedId(id);
 }
 
 bool ChatPanel::eventFilter(QObject *watched, QEvent *event) {
@@ -555,23 +526,19 @@ void ChatPanel::refreshModels() {
     if (!m_client || !m_client->isReady()) return;
     m_client->get("/models", [panel = QPointer<ChatPanel>(this)](int status, const QJsonDocument &doc) {
         if (!panel || status != 200) return;
-        auto *picker = panel->m_modelCombo;
+        auto *picker = panel->m_modelPicker;
         const QJsonArray models = doc.array();
-        const QSignalBlocker blockModelSignals(picker);
         const QString pending = std::exchange(panel->m_pendingModel, QString());
         const QString prev = pending.isEmpty() ? panel->selectedModelId() : pending;
-        picker->clear();
         panel->m_models = models;
-        // Show readable names ("Qwen3-0.6B") and keep the full ID as item data; a repeated
-        // name gets its publisher ("Smol-GGUF · bartowski"), the full ID stays in the tooltip.
-        for (const auto &entry : ModelLabels::entries(models)) {
-            const QString id = entry.model["id"].toString();
-            picker->addItem(entry.label, id);
-            picker->setItemData(picker->count() - 1, id, Qt::ToolTipRole);
-        }
+        // Show readable names ("Qwen3-0.6B") and keep the full ID; a repeated name gets its
+        // publisher ("Smol-GGUF · bartowski"), the full ID is the row's tooltip.
+        QList<QPair<QString, QString>> rows;
+        for (const auto &entry : ModelLabels::entries(models)) rows.append({entry.label, entry.model["id"].toString()});
+        picker->setModels(rows);
         const int row = panel->modelRow(prev);
-        if (row >= 0) picker->setCurrentIndex(row);
-        else picker->setEditText(prev);
+        picker->setSelectedId(row >= 0 ? picker->itemId(row) : prev);
+        panel->updateActions();   // the closed picker names the loaded model, which the new list may now know
     });
 }
 
@@ -677,6 +644,7 @@ void ChatPanel::loadModelRef(const QString &modelRef) {
     if (!engineName.isEmpty()) body["engine"] = engineName;
 
     ++m_engineStatusRequest;
+    m_loadingRef = modelRef;
     m_modelOperation = ModelOperation::Loading;
     if (m_toolMode) m_toolMode->modelChanged(true);
     updateActions();
@@ -708,6 +676,7 @@ void ChatPanel::tryAdapter(const QString &adapterId, const QString &name) {
         return;
     }
     ++m_engineStatusRequest;
+    m_loadingRef = name;   // the picker reads "Loading <adapter>…"
     m_modelOperation = ModelOperation::Loading;
     if (m_toolMode) m_toolMode->modelChanged(true);
     updateActions();
@@ -1419,7 +1388,7 @@ void ChatPanel::showMode(int mode, const QString &blueprint) {
     m_modes->button(mode)->setChecked(true);
     m_chatContents->setCurrentIndex(mode);
     placeModeBar(mode == 1 ? m_toolMode->composerFooter() : mode == 2 ? m_blueprintMode->composerFooter() : m_chatFooter);
-    m_modelToolbar->setVisible(mode != 2);
+    placeModelPicker(mode);
     m_toolModelStatus->setVisible(mode == 1 && !m_toolModelStatus->text().isEmpty());
     m_chatAdapter->setVisible(mode == 0 && m_modelLoaded && !m_chatAdapter->text().isEmpty());
     m_knowledgeToggle->setVisible(mode == 0 && m_knowledge);
@@ -1448,6 +1417,18 @@ void ChatPanel::placeModeBar(QWidget *footer) {
     if (hadFocus) {
         if (auto *checked = m_modes->checkedButton()) checked->setFocus(Qt::OtherFocusReason);
     }
+}
+
+// The model picker sits in the visible composer's action row, just before Stop and Send.
+// Blueprint runs choose their models per step, so that mode has none.
+void ChatPanel::placeModelPicker(int mode) {
+    if (mode == 2) { m_modelPicker->hidePopup(); m_modelPicker->hide(); return; }
+    if (mode == 1) { m_toolMode->placeModelPicker(m_modelPicker); return; }
+    if (m_modelPicker->parentWidget() && m_modelPicker->parentWidget()->layout())
+        m_modelPicker->parentWidget()->layout()->removeWidget(m_modelPicker);
+    m_modelPicker->setParent(m_stopButton->parentWidget());
+    m_chatActions->insertWidget(m_chatActions->indexOf(m_stopButton), m_modelPicker);
+    m_modelPicker->show();
 }
 
 void ChatPanel::showOrdinaryChat() { showMode(0); }
@@ -1660,20 +1641,18 @@ void ChatPanel::updateActions() {
     const bool attached = m_attachments && !m_attachments->isEmpty();
     const bool hasDraft = !m_input->toPlainText().trimmed().isEmpty() || attached;
     m_sendButton->setEnabled(m_modelLoaded && !busy && !toolBusy && hasDraft && !(attached && m_attachments->busy()));
-    m_modelButton->setEnabled(ready && !busy && !toolBusy);
+    // The closed picker names the loaded model (never a pick that failed to load). Until one is
+    // loaded, choosing one is the next step, so the picker takes the accent.
+    m_modelPicker->setEnabled(ready && !busy && !toolBusy);
+    const int loadedRow = m_modelLoaded ? modelRow(m_loadedRef) : -1;
+    m_modelPicker->setLoadedId(loadedRow >= 0 ? m_modelPicker->itemId(loadedRow) : m_modelLoaded ? m_loadedRef : QString());
     switch (m_modelOperation) {
-    case ModelOperation::Loading: m_modelButton->setText("Loading…"); break;
-    case ModelOperation::Unloading: m_modelButton->setText("Unloading…"); break;
-    case ModelOperation::Idle: m_modelButton->setText(m_modelLoaded ? "Unload model" : "Load model"); break;
+    case ModelOperation::Loading: m_modelPicker->setDisplay("Loading " + modelLabel(m_loadingRef) + "…", false); break;
+    case ModelOperation::Unloading: m_modelPicker->setDisplay("Unloading…", false); break;
+    case ModelOperation::Idle:
+        m_modelPicker->setDisplay(m_modelLoaded ? modelLabel(m_loadedRef) : QStringLiteral("Choose a model"), !m_modelLoaded);
+        break;
     }
-    // Until a model is loaded, loading one is the next step: give it the primary style.
-    const bool needsModel = !m_modelLoaded && m_modelOperation == ModelOperation::Idle;
-    if (m_modelButton->property("needsModel").toBool() != needsModel) {
-        m_modelButton->setProperty("needsModel", needsModel);
-        m_modelButton->style()->unpolish(m_modelButton);
-        m_modelButton->style()->polish(m_modelButton);
-    }
-    m_modelCombo->setEnabled(!busy && !toolBusy);
     m_engineCombo->setEnabled(!busy && !toolBusy);
     m_input->setReadOnly(m_preparing);
     refreshRows();

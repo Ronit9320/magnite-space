@@ -18,6 +18,8 @@ class QButtonGroup;
 class QStackedWidget;
 class QComboBox;
 class ComboBox;
+class ModelPicker;
+class QHBoxLayout;
 class QPlainTextEdit;
 class QPushButton;
 class QCheckBox;
@@ -132,6 +134,7 @@ private:
     void showOrdinaryChat();
     void showMode(int mode, const QString &blueprint = {});
     void placeModeBar(QWidget *footer);
+    void placeModelPicker(int mode);
     QVBoxLayout *addDrawer(const QString &title, const QString &name, QPushButton *toggle);
     void requestEngineStatus(const QString &error = {});
     void applyEngineStatus(const QJsonObject &status);
@@ -182,7 +185,7 @@ private:
     void renderTranscript(int pathCount = -1, const QStringList &trailingNotes = QStringList());
 
     BackendClient *m_client;
-    ComboBox *m_modelCombo;
+    ModelPicker *m_modelPicker = nullptr;
     QComboBox *m_engineCombo;
     QSpinBox *m_maxTokensSpin;
     QDoubleSpinBox *m_tempSpin;
@@ -224,7 +227,7 @@ private:
     AttachmentTray *m_attachments = nullptr;   // the "+" and file chips of the Chat composer
     QString m_attachWarning;                    // the tray's warning while it is in the status line
     QPushButton *m_sendButton;
-    QPushButton *m_modelButton = nullptr;
+    QHBoxLayout *m_chatActions = nullptr;   // the Chat composer's action row (the picker sits before Stop)
     UtilizationMeter *m_utilization = nullptr;
     QLabel *m_utilizationLabel = nullptr;
     bool m_utilizationPending = false;
@@ -267,6 +270,7 @@ private:
     QJsonArray m_models;            // last /models list, for matching paths back to entries
     QString m_pendingModel;         // selected before the list knew it; applied after the refresh
     QString m_loadedRef;            // engine's loaded_model, as last reported
+    QString m_loadingRef;           // the model a load in progress asked for
     int modelRow(const QString &ref) const;
     void loadModelRef(const QString &modelRef);
     int m_autoCompactPercent = 85;

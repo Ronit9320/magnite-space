@@ -191,14 +191,14 @@ QScrollBar::add-page:horizontal { background: transparent; }
 QScrollBar::sub-page:horizontal { background: transparent; }
 QSpinBox::up-arrow, QDoubleSpinBox::up-arrow { image: none; }
 QSpinBox::down-arrow, QDoubleSpinBox::down-arrow { image: none; }
-QComboBox#conversationModelPicker {
-    background: transparent; border: none; padding: 5px 26px 5px 3px; min-height: 24px;
-}
-QComboBox#conversationModelPicker:focus, QComboBox#conversationModelPicker:hover {
-    background: @surfaceFillHover;
-}
-QComboBox#conversationModelPicker QLineEdit { background: transparent; }
-QComboBox#conversationModelPicker::drop-down { width: 24px; }
+/* The composer's model picker: a quiet label with a chevron (painted in the right padding) and an upward list. */
+QPushButton#conversationModelPicker { padding: 6px 30px 6px 12px; min-height: 20px; font-weight: 500; }
+QFrame#modelPickerPopup { background: @surfaceFill; border: 1px solid @divider; border-radius: 12px; }
+QListWidget#modelPickerList { background: transparent; border: none; outline: 0; padding: 0; }
+QListWidget#modelPickerList::item { color: @textPrimary; padding: 6px 8px; border-radius: 6px; }
+QListWidget#modelPickerList::item:selected, QListWidget#modelPickerList::item:hover { background: @surfaceFillHover; color: @textPrimary; }
+QFrame#modelPickerRule { background: @divider; border: none; }
+QPushButton#modelPickerUnload { padding: 6px 8px; font-weight: 400; color: @textSecondary; }
 QPushButton[conversationIcon="true"] {
     background: transparent; border: none; padding: 0;
 }
@@ -212,14 +212,6 @@ QLabel#attachmentChipName { color: @textPrimary; font-size: 12px; font-weight: 5
 QLabel#attachmentChipMeta { color: @textMuted; font-size: 11px; background: transparent; }
 QLabel#attachmentChipIcon { background: transparent; }
 QPushButton#attachmentChipRemove { border-radius: 6px; }
-QPushButton#conversationModelAction { border: none; background: @surfaceFill; }
-QPushButton#conversationModelAction:hover, QPushButton#conversationModelAction:focus { background: @surfaceFillHover; }
-QPushButton#conversationModelAction:pressed { background: @surfaceFillActive; }
-QPushButton#conversationModelAction:disabled { background: @insetBackground; }
-QPushButton#conversationModelAction[needsModel="true"] { background: @accentPrimary; color: @accentText; }
-QPushButton#conversationModelAction[needsModel="true"]:hover, QPushButton#conversationModelAction[needsModel="true"]:focus { background: @accentHover; }
-QPushButton#conversationModelAction[needsModel="true"]:pressed { background: @accentActive; }
-QPushButton#conversationModelAction[needsModel="true"]:disabled { background: @insetBackground; color: @textMuted; }
 QLabel#conversationUtilization { color: @textSecondary; font-family: @monoFont; font-size: 11px; }
 QFrame[conversationDrawer="true"] { background: @surfaceFill; border: none; border-radius: 10px; }
 QPushButton#conversationMode { background: transparent; color: @textSecondary; border: 1px solid transparent; padding: 6px 14px; }

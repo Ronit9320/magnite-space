@@ -1,3 +1,4 @@
+#include "widgets/modelpicker.h"
 #include "testing/behaviour_tests.h"
 #include "testing/textfit.h"
 #include "theme.h"
@@ -194,7 +195,7 @@ void chatPickerChecks() {
     client.setBaseUrl(QString("http://127.0.0.1:%1").arg(fixture.serverPort()));
     ChatPanel chat;
     chat.setBackendClient(&client);
-    auto *picker = chat.findChild<QComboBox *>("conversationModelPicker");
+    auto *picker = chat.findChild<ModelPicker *>("conversationModelPicker");
     check(waitFor([picker] { return picker && picker->count() == 2; }), "chat lists the local models");
     if (!picker || picker->count() != 2) return;
     check(picker->itemText(0) != picker->itemText(1), "two repos with the same file name are told apart in the chat picker");

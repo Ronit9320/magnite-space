@@ -54,6 +54,7 @@
 #include "widgets/toggleswitch.h"
 #include "widgets/button.h"
 #include "widgets/settingswindow.h"
+#include "widgets/modelpicker.h"
 #include "testing/textfit.h"
 #include "testing/frameaudit.h"
 #include "widgets/tabwidget.h"
@@ -2385,33 +2386,47 @@ int runUiCheck(const QString &captures) {
     check(chat.findChild<QWidget *>("chatActivity")->isHidden() && chat.findChildren<ChatBubble *>().size()==2,"chat success ends animation and displays response");
     capture(&chat,"chat-conversation");
     fixture.holdChat=true; input->setPlainText("Continue"); send->click(); pump();
-    auto *modelAction = chat.findChild<QPushButton *>("conversationModelAction");
-    check(!chat.findChild<QWidget *>("chatActivity")->isHidden() && !modelAction->isEnabled()
-          && modelAction->text() == "Unload model",
+    auto *picker = chat.findChild<ModelPicker *>("conversationModelPicker");
+    // The picker's list: Unload sits at its bottom; a row (or a typed ID) is chosen with Enter.
+    const auto pickerUnload = [&] {
+        picker->showPopup(); pump();
+        auto *unload = picker->popup() ? picker->popup()->findChild<QPushButton *>("modelPickerUnload") : nullptr;
+        if (unload && unload->isVisible()) unload->click();   // no pump: the checks below see the request in flight
+        else picker->hidePopup();
+    };
+    const auto pickerChoose = [&](const QString &filter) {
+        picker->showPopup(); pump();
+        auto *field = picker->popup() ? picker->popup()->findChild<QLineEdit *>("modelPickerFilter") : nullptr;
+        if (!field) { picker->hidePopup(); return; }
+        field->setText(filter); pump();
+        key(field, Qt::Key_Return); pump();
+    };
+    check(!chat.findChild<QWidget *>("chatActivity")->isHidden() && picker && !picker->isEnabled()
+          && picker->currentText() != "Choose a model",
           "streaming prevents model loads and unloads");
     QMetaObject::invokeMethod(&chat,"onClearChat"); pump();
     check(chat.findChild<QWidget *>("chatActivity")->isHidden() && chat.findChild<QLabel *>("emptyConversation")->isVisible(),"new chat stops a live stream and restores welcome");
     {
-        auto *picker = chat.findChild<QComboBox *>("conversationModelPicker");
         auto *status = chat.findChild<QLabel *>("statusLabel");
+        const QString loadedText = picker->currentText();
         input->setPlainText("Draft to keep");
         fixture.unloadStatus = 409;
-        modelAction->click();
-        check(chat.isBusy() && !modelAction->isEnabled() && !send->isEnabled(), "unloading blocks concurrent model and chat actions");
-        check(waitUntil([&] { return modelAction->isEnabled() && modelAction->text() == "Unload model"
+        pickerUnload();
+        check(chat.isBusy() && !picker->isEnabled() && !send->isEnabled(), "unloading blocks concurrent model and chat actions");
+        check(waitUntil([&] { return picker->isEnabled() && picker->currentText() == loadedText
                                       && status->text().contains("Unload failed: Model is busy"); }),
               "a refused unload reports the error and keeps the loaded model available");
         fixture.unloadStatus = 200;
-        modelAction->click();
-        check(waitUntil([&] { return !chat.isBusy() && modelAction->isEnabled() && modelAction->text() == "Load model"; })
+        pickerUnload();
+        check(waitUntil([&] { return !chat.isBusy() && picker->isEnabled() && picker->currentText() == "Choose a model"; })
+              && picker->property("primary").toBool()
               && !fixture.inferenceLoaded && !send->isEnabled() && input->toPlainText() == "Draft to keep",
-              "unload clears the loaded model and preserves the draft");
+              "unload clears the loaded model, makes choosing one the next step and preserves the draft");
         QString loadedName;
         const auto announce = QObject::connect(&chat, &ChatPanel::modelLoaded, &chat, [&](const QString &name) { loadedName = name; });
-        picker->setEditText("studio/sample-model");
-        modelAction->click();
-        check(waitUntil([&] { return modelAction->isEnabled() && modelAction->text() == "Unload model"; })
-              && fixture.inferenceLoaded, "the same button offers Unload model after loading");
+        pickerChoose("Sample local");
+        check(waitUntil([&] { return picker->isEnabled() && picker->currentText() == "Sample local model"; })
+              && fixture.inferenceLoaded && !picker->property("primary").toBool(), "choosing a model in the picker loads it");
         // The toast uses the picker's readable name ("Sample local model"), never an ID or a cache path.
         check(!loadedName.isEmpty() && loadedName == picker->currentText() && !loadedName.contains('/')
               && !status->text().startsWith("Loaded"),
@@ -2420,37 +2435,55 @@ int runUiCheck(const QString &captures) {
         input->clear();
     }
     {
-        // Picking a model from the list is a finished choice: no text cursor stays blinking after its name.
-        auto *picker = chat.findChild<QComboBox *>("conversationModelPicker");
-        while (picker->count() < 2) picker->addItem(QString("Sample model %1").arg(picker->count()), "studio/sample-model");
-        picker->setCurrentIndex(0);
-        // An editable combo keeps focus itself and shows the cursor in its line edit.
-        const auto editing = [&] { auto *focus = chat.window()->focusWidget(); return focus == picker || focus == picker->lineEdit(); };
+        // The picker is a button with a list: no text field of its own, so no cursor after a choice.
+        // Its list opens upward over the conversation and marks the loaded model.
+        check(picker->findChildren<QLineEdit *>().size() <= 1 && !qobject_cast<QComboBox *>(static_cast<QWidget *>(picker)),
+              "the composer's model picker has no text field of its own");
         chat.activateWindow();
-        picker->lineEdit()->setFocus();
-        pump();
-        const bool editingBefore = editing();
-        picker->showPopup();
-        auto *view = picker->view();
-        waitUntil([&] { return view->isVisible(); }, 1500);
-        pump(QApplication::doubleClickInterval() + 100);   // a release right after opening is ignored
-        const QModelIndex row = view->model()->index(1, 0);
-        view->setCurrentIndex(row);
-        const QPointF at = view->visualRect(row).center();
-        QMouseEvent release(QEvent::MouseButtonRelease, at, view->viewport()->mapToGlobal(at), Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
-        QApplication::sendEvent(view->viewport(), &release);
-        waitUntil([&] { return !view->isVisible(); }, 1500);
-        pump(200);
-        check(editingBefore && picker->currentIndex() == 1 && !editing(),
-              "choosing a model from the list leaves no text cursor in the picker");
-        // The arrow keys in the closed picker still step through models while it keeps the cursor.
-        picker->lineEdit()->setFocus();
-        pump();
-        key(picker, Qt::Key_Up);
-        pump(100);
-        check(picker->currentIndex() == 0 && editing(),
-              "the arrow keys step through models without leaving the picker");
-        picker->setEditText("studio/sample-model");
+        picker->showPopup(); pump();
+        auto *popup = picker->popup();
+        auto *list = popup ? popup->findChild<QListWidget *>("modelPickerList") : nullptr;
+        check(popup && popup->isVisible() && popup->geometry().bottom() < picker->mapToGlobal(QPoint()).y(),
+              "the model list opens upward, above the composer");
+        bool marked = false;
+        if (list) for (int i = 0; i < list->count(); ++i)
+            marked |= list->item(i)->text() == "Sample local model" && list->item(i)->data(Qt::AccessibleDescriptionRole).toString() == "Loaded";
+        check(marked, "the loaded model is marked in the list");
+        if (popup) { capture(popup, "chat-model-picker-list"); capture(&chat, "chat-model-picker"); }
+        picker->hidePopup(); pump();
+        auto *focus = chat.window()->focusWidget();
+        check(!qobject_cast<QLineEdit *>(focus) || !picker->isAncestorOf(focus), "closing the list leaves no cursor in the picker");
+    }
+    {
+        // On its own: the arrow keys move through the list from the filter, Enter picks, and a filter
+        // that matches nothing offers to load the typed text as a model ID.
+        QWidget host; auto *row = new QHBoxLayout(&host);
+        auto *alone = new ModelPicker(&host); row->addWidget(alone);
+        alone->setModels({{"First model", "org/first"}, {"Second model", "org/second"}});
+        host.resize(400, 300); host.show(); pump();
+        QStringList chosen;
+        QObject::connect(alone, &ModelPicker::chosen, &host, [&](const QString &id) { chosen << id; });
+        alone->showPopup(); pump();
+        auto *field = alone->popup()->findChild<QLineEdit *>("modelPickerFilter");
+        key(field, Qt::Key_Down); key(field, Qt::Key_Return); pump();
+        check(chosen == QStringList{"org/second"} && !alone->isPopupVisible(), "picker: Down then Enter picks the next model and closes the list");
+        alone->showPopup(); pump();
+        field->setText("someone/unlisted-model"); pump();
+        auto *list = alone->popup()->findChild<QListWidget *>("modelPickerList");
+        check(list && list->count() == 1 && list->item(0)->text() == "Load “someone/unlisted-model”", "picker: an unmatched filter offers to load it as a model ID");
+        key(field, Qt::Key_Return); pump();
+        check(chosen.size() == 2 && chosen.last() == "someone/unlisted-model", "picker: Enter loads the typed model ID");
+        alone->showPopup(); pump();
+        key(field, Qt::Key_Escape); pump();
+        check(!alone->isPopupVisible() && chosen.size() == 2, "picker: Escape closes the list without choosing");
+        auto *unload = alone->popup()->findChild<QPushButton *>("modelPickerUnload");
+        alone->showPopup(); pump();
+        check(unload && !unload->isVisible(), "picker: Unload is offered only while a model is loaded");
+        alone->hidePopup();
+        alone->setLoadedId("org/first");
+        alone->showPopup(); pump();
+        check(unload && unload->isVisible(), "picker: Unload shows while a model is loaded");
+        alone->hidePopup();
     }
     auto *utilization = chat.findChild<QLabel *>("conversationUtilization");
     check(utilization && waitUntil([&] { return utilization->text() == "GPU 94%"; }),
@@ -2546,8 +2579,6 @@ int runUiCheck(const QString &captures) {
         header.setBackendClient(&client);
         header.resize(800, 628);
         header.show();
-        auto *picker = header.findChild<QComboBox *>("conversationModelPicker");
-        picker->setCurrentText("studio/sample-model");
         auto *settingsIcon = header.findChild<QPushButton *>("chatSettingsToggle");
         auto *knowledgeIcon = header.findChild<QPushButton *>("conversationKnowledgeToggle");
         const bool wasDark = Theme::isDark();
