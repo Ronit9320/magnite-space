@@ -722,6 +722,40 @@ int runUiCheck(const QString &captures) {
         check(tabs && tabs->count() == 5, "Library exposes five native views");
         check(!models->findChildren<ModelCard *>().isEmpty(), "Library displays real registry records");
         {
+            // A Hub model row: Pin sits between Organize and Load model, toggles in one click,
+            // and a click on the row itself (not its buttons) asks for the model's Hub page.
+            ModelCard *row = nullptr;
+            for (auto *card : models->findChildren<ModelCard *>()) if (card->id() == "studio/sample-model") row = card;
+            auto *organize = row ? row->findChild<QPushButton *>("libraryOrganize") : nullptr;
+            auto *pin = row ? row->findChild<QPushButton *>("libraryPin") : nullptr;
+            QPushButton *load = nullptr;
+            if (row) for (auto *button : row->findChildren<QPushButton *>()) if (button->text() == "Load model") load = button;
+            const auto x = [&](QWidget *w) { return w->mapTo(&library, QPoint()).x(); };
+            check(organize && pin && load && x(organize) < x(pin) && x(pin) < x(load), "Library: Pin sits between Organize and Load model");
+            QStringList opened;
+            QObject::connect(&library, &LibraryPanel::openModelRequested, &library, [&](const QString &repo) { opened << repo; });
+            const auto mouseClick = [](QWidget *target, QPoint at) {
+                const QPoint global = target->mapToGlobal(at);
+                QMouseEvent press(QEvent::MouseButtonPress, at, global, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+                QMouseEvent release(QEvent::MouseButtonRelease, at, global, Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+                QApplication::sendEvent(target, &press);
+                QApplication::sendEvent(target, &release);
+            };
+            if (pin) {
+                const bool before = pin->property("pinned").toBool();
+                mouseClick(pin, pin->rect().center()); pump();
+                pin = row->findChild<QPushButton *>("libraryPin");
+                check(pin && pin->property("pinned").toBool() != before && pin->toolTip() == (before ? "Pin" : "Unpin"), "Library: Pin toggles the row in one click");
+                check(opened.isEmpty(), "Library: clicking Pin does not open the model page");
+                mouseClick(pin, pin->rect().center()); pump();
+                check(row->findChild<QPushButton *>("libraryPin")->property("pinned").toBool() == before, "Library: Pin toggles back");
+            }
+            if (row) mouseClick(row, QPoint(8, row->height() / 2));
+            pump();
+            check(opened == QStringList{"studio/sample-model"}, "Library: clicking a Hub model row opens its Hub page");
+            check(row && row->testAttribute(Qt::WA_Hover), "Library: a Hub model row shows a hover state");
+        }
+        {
             // Text-fit guard for the Library rows at a realistic small-window width.
             const int storedSize=QSettings().value("appearance/interfaceSize",1).toInt();
             library.resize(820,700); pump(120);

@@ -388,7 +388,7 @@ ModelHubPanel::ModelHubPanel(QWidget *parent)
     connect(find, &QShortcut::activated, this, [this] { backToDiscovery(); m_search->setFocus(); m_search->selectAll(); });
     auto *back = new QShortcut(QKeySequence(Qt::ALT | Qt::Key_Left), this);
     back->setContext(Qt::WidgetWithChildrenShortcut);
-    connect(back, &QShortcut::activated, this, &ModelHubPanel::backToDiscovery);
+    connect(back, &QShortcut::activated, this, &ModelHubPanel::goBack);
 }
 
 void ModelHubPanel::setupDiscovery() {
@@ -1036,10 +1036,10 @@ void ModelHubPanel::renderDetails() {
     m_memoryStatus = nullptr;
     m_estimateDetail = nullptr;
     m_detailDevice = nullptr;
-    auto *back = new Button("← Back to models", m_details);
+    auto *back = new Button(m_returnTo.isEmpty() ? "← Back to models" : "← Back to " + m_returnTo, m_details);
     back->setFlat(true);
     back->setObjectName("hubBack");
-    connect(back, &QPushButton::clicked, this, &ModelHubPanel::backToDiscovery);
+    connect(back, &QPushButton::clicked, this, &ModelHubPanel::goBack);
     m_detailLayout->addWidget(back, 0, Qt::AlignLeft);
     auto *heading = new QHBoxLayout;
     heading->setSpacing(22);
@@ -1363,7 +1363,15 @@ void ModelHubPanel::renderDetails() {
     updateDownloadUi();
 }
 
+// Back from a model page: to the list, or to the workspace that opened the page.
+void ModelHubPanel::goBack() {
+    const bool elsewhere = !m_returnTo.isEmpty() && m_pages->currentIndex() == 1;
+    backToDiscovery();
+    if (elsewhere) emit returnRequested();
+}
+
 void ModelHubPanel::backToDiscovery() {
+    m_returnTo.clear();
     ++m_detailGeneration;
     status({});
     m_pages->setCurrentIndex(0);

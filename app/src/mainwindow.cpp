@@ -437,6 +437,11 @@ void MainWindow::setupUi() {
             [this](const QString &repo, const QString &status, const QString &detail) {
         m_libraryPanel->recordActivity(repo, "Download", status, detail);
     });
+    connect(m_libraryPanel, &LibraryPanel::openModelRequested, this, [this](const QString &repo) {
+        switchPanel(PanelHub);
+        m_modelHubPanel->revealRepositoryFrom(repo, "Library");
+    });
+    connect(m_modelHubPanel, &ModelHubPanel::returnRequested, this, [this] { switchPanel(PanelModels); });
     connect(m_libraryPanel, &LibraryPanel::retryDownload, this, [this](const QString &repo) {
         switchPanel(PanelHub);
         m_modelHubPanel->revealRepository(repo);

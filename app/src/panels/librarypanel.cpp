@@ -314,15 +314,34 @@ void LibraryPanel::filterItems() {
                 actions->insertWidget(0, button);
             else card->layout()->addWidget(button);
             connect(button, &QPushButton::clicked, this, [this, key, name] { organize(key, name); });
+            // Pin sits between Organize and Load model: one click, no dialog.
+            auto *pin = new Button(card);
+            pin->setObjectName("libraryPin");
+            pin->setFlat(true);
+            pin->setProperty("quietFocus", true);
+            pin->setFixedSize(34, 34);
+            pin->setIconSize(QSize(16, 16));
+            if (auto *actions = card->findChild<QHBoxLayout *>("libraryItemActions"))
+                actions->insertWidget(actions->indexOf(button) + 1, pin);
+            else card->layout()->addWidget(pin);
+            connect(pin, &QPushButton::clicked, this, [this, key] { togglePinned(key); });
         }
         const auto meta = m_memberships.value(key).toObject();
         const bool pinned = meta["pinned"].toBool();
         button->setText("Organize");
-        const QString iconName = pinned ? "check" : "settings";
-        button->setProperty("themeIcon", iconName);
-        button->setIcon(Theme::coloredIcon(iconName, QColor(Theme::textSecondary()), 14));
-        button->setToolTip(pinned ? "Pinned · Edit organization" : "Pin or assign to a project or folder");
+        button->setProperty("themeIcon", "settings");
+        button->setIcon(Theme::coloredIcon("settings", QColor(Theme::textSecondary()), 14));
+        button->setToolTip("Assign to a project or folder");
         button->setMinimumWidth(108);
+        if (auto *pin = card->findChild<Button *>("libraryPin")) {
+            pin->setProperty("pinned", pinned);
+            pin->setProperty("themeIcon", "pin");
+            if (pinned) pin->setProperty("themeIconTone", "accent");
+            else pin->setProperty("themeIconTone", QVariant());
+            pin->setIcon(Theme::coloredIcon("pin", QColor(pinned ? Theme::accentPrimary() : Theme::textSecondary()), 16));
+            pin->setToolTip(pinned ? "Unpin" : "Pin");
+            pin->setAccessibleName((pinned ? "Unpin " : "Pin ") + name);
+        }
         const bool inScope = m_scope.isEmpty() || (m_folderScope ? meta["folder"].toString() == m_scope
                                                                : meta["projects"].toArray().contains(m_scope));
         const bool show = inScope && (!m_pinned->isChecked() || pinned) && searchText.contains(query, Qt::CaseInsensitive);
@@ -362,6 +381,16 @@ void LibraryPanel::filterItems() {
                 continue;
             }
             const auto name = card->data().value("ref").toString(card->id());
+            if (!card->property("libraryOpensHub").isValid()) {
+                // A model that came from the Hub opens its Hub page; a click on its buttons does not.
+                const QString repo = hubRepoOf(card->data());
+                card->setProperty("libraryOpensHub", !repo.isEmpty());
+                if (!repo.isEmpty()) {
+                    card->setAttribute(Qt::WA_Hover);
+                    card->setToolTip("Open " + repo + " in Model hub");
+                    connect(card, &ModelCard::cardClicked, this, [this, repo] { emit openModelRequested(repo); });
+                }
+            }
             if (apply(card, "model:" + card->id(), name, name + " " + card->id() + " " + card->data()["name"].toString())) orderedVisible.append(card);
         }
     }
@@ -687,6 +716,20 @@ void LibraryPanel::addFiles(bool folder) {
     m_collectionInfo[key] = meta;
     save();
     renderCollections();
+}
+
+// The Hub repository a local model came from, or empty for an imported or Ollama model.
+QString LibraryPanel::hubRepoOf(const QJsonObject &model) {
+    const QString ref = model.value("ref").toString();
+    return model.value("source").toString() == "huggingface" && ref.count('/') == 1 ? ref : QString();
+}
+
+void LibraryPanel::togglePinned(const QString &key) {
+    auto meta = m_memberships.value(key).toObject();
+    meta["pinned"] = !meta["pinned"].toBool();
+    m_memberships[key] = meta;
+    save();
+    filterItems();
 }
 
 void LibraryPanel::organize(const QString &key, const QString &name) {

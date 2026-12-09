@@ -484,6 +484,26 @@ int runModelHubChecks(const QString &directory) {
         if (auto *back = hub.findChild<QPushButton *>("hubBack")) back->click();
         pump(80);
     }
+    {   // A page opened from the Library says so on its Back button and returns there.
+        int returned = 0;
+        QObject::connect(&hub, &ModelHubPanel::returnRequested, &hub, [&] { ++returned; });
+        hub.revealRepositoryFrom("test/model-1", "Library");
+        pump(120);
+        QPushButton *back = nullptr;
+        for (auto *button : hub.findChildren<QPushButton *>("hubBack")) if (button->isVisible()) back = button;
+        check(back && back->text() == "← Back to Library", "a model page opened from the Library offers Back to Library");
+        if (back) back->click();
+        pump(80);
+        check(returned == 1, "Back to Library asks to return to the Library");
+        hub.revealRepository("test/model-1");
+        pump(120);
+        back = nullptr;
+        for (auto *button : hub.findChildren<QPushButton *>("hubBack")) if (button->isVisible()) back = button;
+        check(back && back->text() == "← Back to models", "a page opened in the Hub itself keeps Back to models");
+        if (back) back->click();
+        pump(80);
+        check(returned == 1, "Back to models stays in the Hub");
+    }
     client.abortAll();
     pump();
     fprintf(stderr, "[modelhub] %s (%d failures)\n", failures ? "FAIL" : "PASS", failures);

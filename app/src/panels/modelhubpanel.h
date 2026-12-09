@@ -47,10 +47,14 @@ signals:
     void downloadActivity(const QString &repo, const QString &status, const QString &detail);
     void modelRemoved(const QString &id);
     void downloadsRequested();
+    // Back on a model page opened by revealRepositoryFrom: return to that workspace.
+    void returnRequested();
 
 public slots:
     void refresh();
-    void revealRepository(const QString &repo) { openDetails(repo); }
+    void revealRepository(const QString &repo) { m_returnTo.clear(); openDetails(repo); }
+    // Opens a model page whose Back button returns to another workspace ("Library").
+    void revealRepositoryFrom(const QString &repo, const QString &returnTo) { m_returnTo = returnTo; openDetails(repo); }
     void refreshLocalState();
 
 protected:
@@ -69,6 +73,7 @@ private:
     void openDetails(const QString &repo);
     void renderDetails();
     void backToDiscovery();
+    void goBack();
     void updateEstimate();
     void refreshDevice();
     void updateDeviceUi();
@@ -143,6 +148,7 @@ private:
     QString m_renderedRepo;
     QJsonObject m_detailData;
     QString m_detailRepo;
+    QString m_returnTo;   // a workspace name when the open page came from it
     QString m_query;
     int m_offset = 0;
     quint64 m_searchGeneration = 0;
