@@ -97,6 +97,8 @@
 #include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QTimer>
+#include <QHelpEvent>
+#include <QToolTip>
 #include <QVBoxLayout>
 #include <QVariant>
 #include <QUrlQuery>
@@ -723,7 +725,7 @@ int runUiCheck(const QString &captures) {
         check(tabs && tabs->count() == 5, "Library exposes five native views");
         check(!models->findChildren<ModelCard *>().isEmpty(), "Library displays real registry records");
         {
-            // A Hub model row: Pin sits between Organize and Load model, toggles in one click,
+            // A Hub model row: Pin sits just right of Load model, toggles in one click,
             // and a click on the row itself (not its buttons) asks for the model's Hub page.
             ModelCard *row = nullptr;
             for (auto *card : models->findChildren<ModelCard *>()) if (card->id() == "studio/sample-model") row = card;
@@ -732,7 +734,8 @@ int runUiCheck(const QString &captures) {
             QPushButton *load = nullptr;
             if (row) for (auto *button : row->findChildren<QPushButton *>()) if (button->text() == "Load model") load = button;
             const auto x = [&](QWidget *w) { return w->mapTo(&library, QPoint()).x(); };
-            check(organize && pin && load && x(organize) < x(pin) && x(pin) < x(load), "Library: Pin sits between Organize and Load model");
+            check(organize && pin && load && x(organize) < x(load) && x(load) < x(pin), "Library: Pin sits right of Load model");
+            check(organize && organize->icon().isNull() && organize->text() == "Organize", "Library: Organize is text only, no icon");
             QStringList opened;
             QObject::connect(&library, &LibraryPanel::openModelRequested, &library, [&](const QString &repo) { opened << repo; });
             const auto mouseClick = [](QWidget *target, QPoint at) {
@@ -2623,7 +2626,7 @@ int runUiCheck(const QString &captures) {
             int before=requests();
             chat.refreshEngineStatus();
             check(waitUntil([&]{ return requests()>before && ring->isVisible(); }),"meter appears once a model is known to be loaded");
-            check(ring->toolTip().contains("1,000 of 4,096") && ring->toolTip().contains("256 reserved") && !bar->isVisible() && !banner->isVisible(),"default Ring shows the numbers on hover; bar and banner stay hidden");
+            check(ring->toolTip().startsWith("69% of context left") && ring->toolTip().contains("2,840 of 4,096 tokens left") && ring->toolTip().contains("1,000 used") && ring->toolTip().contains("256 reserved") && !bar->isVisible() && !banner->isVisible(),"default Ring shows how much context is left on hover; bar and banner stay hidden: "+ring->toolTip());
             check(lastUsage().value("max_tokens").toInt()==256,"usage request carries the Response tokens reserve");
 
             fixture.usageUsed=3000; chat.refreshContextUsage();
@@ -2644,9 +2647,9 @@ int runUiCheck(const QString &captures) {
             fixture.usageUsed=1000; fixture.holdUsageOnce=true; before=requests();
             chat.refreshContextUsage(); waitUntil([&]{ return requests()==before+1; });
             fixture.usageUsed=2000; chat.refreshContextUsage();
-            check(waitUntil([&]{ return ring->toolTip().contains("2,000 of"); }),"the newer usage reply is shown");
+            check(waitUntil([&]{ return ring->toolTip().contains("2,000 used"); }),"the newer usage reply is shown");
             fixture.releaseHeldUsage(); pump(300);
-            check(ring->toolTip().contains("2,000 of"),"a late, older usage reply is ignored");
+            check(ring->toolTip().contains("2,000 used"),"a late, older usage reply is ignored");
 
             fixture.usageStatus=409; chat.refreshContextUsage();
             check(waitUntil([&]{ return !ring->isVisible(); }),"a backend that reports no model hides the meter");
@@ -4563,7 +4566,17 @@ int runUiCheck(const QString &captures) {
         check(meter.warningText()=="Reduce Response tokens","reserve larger than the window asks to reduce Response tokens");
         meter.setStyle(Style::Ring); meter.setUsage(1400,256,4096,true); pump();
         check(meter.ring()->isVisible() && !meter.bar()->isVisible() && !meter.banner()->isVisible(),"Ring style shows only the ring");
-        check(meter.ring()->toolTip().contains("1,400 of 4,096") && meter.ring()->toolTip().contains("256 reserved"),"ring tooltip gives the exact numbers");
+        check(meter.remaining()==2440 && meter.ring()->toolTip().startsWith("60% of context left") && meter.ring()->toolTip().contains("2,440 of 4,096 tokens left") &&
+              meter.ring()->toolTip().contains("1,400 used") && meter.ring()->toolTip().contains("256 reserved"),"ring tooltip leads with the context left, then the exact numbers");
+        {
+            QHelpEvent hover(QEvent::ToolTip, meter.ring()->rect().center(), meter.ring()->mapToGlobal(meter.ring()->rect().center()));
+            QApplication::sendEvent(meter.ring(), &hover); pump(60);
+            check(QToolTip::isVisible() && QToolTip::text().contains("of context left"),"hovering the ring pops up the context left: "+QToolTip::text());
+            QToolTip::hideText();
+        }
+        meter.setUsage(4000,256,4096,true);
+        check(meter.remaining()==0 && meter.ring()->toolTip().startsWith("0% of context left"),"a full window never reports negative room");
+        meter.setUsage(1400,256,4096,true);
         meter.setStyle(Style::Bar); pump();
         check(!meter.ring()->isVisible() && meter.bar()->isVisible(),"Bar style shows only the bar");
         auto *barLabel=meter.bar()->findChild<QLabel *>("contextBarText");

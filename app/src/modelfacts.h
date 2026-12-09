@@ -130,4 +130,28 @@ inline QString fitText(Fit fit, bool gpu) {
     return QStringLiteral("MEMORY ESTIMATE");
 }
 
+// The family a model belongs to, as a Hub search term for its siblings: the name up to its size
+// or variant ("SmolLM2-135M-Instruct-GGUF" -> "SmolLM2", "Llama-3.2-1B-Instruct" -> "Llama-3.2",
+// "Meta-Llama-3.1-8B" -> "Meta-Llama-3.1", "gemma-2-2b-it" -> "gemma-2"). At most two words, plus
+// a trailing version number. Empty when nothing usable is left.
+inline QString familyQuery(const QString &repo) {
+    static const QRegularExpression word(QStringLiteral("[^-_ ]+"));
+    static const QRegularExpression size(QStringLiteral("^(\\d+x)?\\d+(\\.\\d+)?[bmkt]$"), QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression version(QStringLiteral("^v?\\d+(\\.\\d+)*$"), QRegularExpression::CaseInsensitiveOption);
+    static const QStringList variants{
+        "instruct", "chat", "it", "base", "gguf", "awq", "gptq", "mlx", "exl2", "onnx", "hf",
+        "fp16", "bf16", "fp8", "int4", "int8", "4bit", "8bit", "preview", "latest"};
+    const QString name = repo.section('/', -1);
+    int kept = 0, end = 0;   // the name is cut, not rebuilt, so "_" or "-" stay as the Hub spells them
+    for (auto words = word.globalMatch(name); words.hasNext() && kept < 3;) {
+        const auto match = words.next();
+        const QString text = match.captured();
+        if (size.match(text).hasMatch() || variants.contains(text.toLower())) break;
+        if (kept == 2 && !version.match(text).hasMatch()) break;
+        ++kept;
+        end = match.capturedEnd();
+    }
+    return name.left(end);
+}
+
 }  // namespace ModelFacts

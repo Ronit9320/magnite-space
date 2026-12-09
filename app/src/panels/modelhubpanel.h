@@ -74,6 +74,8 @@ private:
     void showComparison();
     void openDetails(const QString &repo);
     void renderDetails();
+    void loadSimilar(const QString &repo, quint64 generation);
+    void renderSimilar();
     void backToDiscovery();
     void goBack();
     void updateEstimate();
@@ -148,6 +150,7 @@ private:
     QProgressBar *m_detailProgressBar = nullptr;
     QPushButton *m_detailCancel = nullptr;
     QPushButton *m_viewDownloads = nullptr;
+    QWidget *m_similarHost = nullptr;   // "Similar models" at the foot of a model's page
 
     QList<QJsonObject> m_models;
     QHash<QString, QJsonObject> m_metadata;
@@ -166,6 +169,10 @@ private:
     bool m_hasMore = false;
     bool m_detailLoading = false;
     QString m_detailError;
+    QString m_similarFor;               // the repo the similar models below were found for
+    QString m_similarNote;              // what the list is: the model's family, or its task
+    QList<QJsonObject> m_similar;
+    bool m_similarLoading = false;
     QJsonObject m_telemetry;
     bool m_deviceLoading = false;
     bool m_deleting = false;

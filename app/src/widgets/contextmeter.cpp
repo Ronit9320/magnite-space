@@ -203,6 +203,10 @@ double ContextMeter::fill() const {
     return m_hasUsage && m_limit > 0 ? double(m_used + m_reserved) / m_limit : 0.0;
 }
 
+int ContextMeter::remaining() const {
+    return m_hasUsage ? qMax(0, m_limit - m_used - m_reserved) : 0;
+}
+
 ContextMeter::Level ContextMeter::level() const { return ContextMeterLogic::levelFor(fill()); }
 
 QString ContextMeter::warningText() const {
@@ -228,12 +232,13 @@ void ContextMeter::refresh() {
         const Level lv = level();
         static_cast<FillWidget *>(m_ring.data())->setFill(f, lv);
         if (auto *track = m_bar->findChild<QWidget *>("contextBarTrack")) static_cast<FillWidget *>(track)->setFill(f, lv);
+        // Hovering answers "how much room is left?" first; what is used and reserved follows.
         const QString estimate = m_exact ? QString() : QStringLiteral("~");
-        m_ring->setToolTip(QString("%1%2% of context used\n%1%3 of %4 tokens\n%1%5 reserved for the reply")
-                               .arg(estimate, QString::number(qRound(f * 100)),
-                                    QLocale(QLocale::English).toString(m_used),
-                                    QLocale(QLocale::English).toString(m_limit),
-                                    QLocale(QLocale::English).toString(m_reserved)));
+        const QLocale english(QLocale::English);
+        m_ring->setToolTip(QString("%1%2% of context left\n%1%3 of %4 tokens left\n%1%5 used · %6 reserved for the reply")
+                               .arg(estimate, QString::number(qMax(0, 100 - qRound(f * 100))),
+                                    english.toString(remaining()), english.toString(m_limit),
+                                    english.toString(m_used), english.toString(m_reserved)));
         m_barText->setText(ContextMeterLogic::usageText(m_used, m_reserved, m_limit, m_exact) +
                            QString(" · %1 reserved for reply").arg(QLocale(QLocale::English).toString(m_reserved)));
         m_bannerText->setText(warningText());

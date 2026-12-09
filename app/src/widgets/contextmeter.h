@@ -59,6 +59,7 @@ public:
 
     bool hasUsage() const { return m_hasUsage; }
     double fill() const;
+    int remaining() const;   // tokens still free after the conversation and the reply reserve
     Level level() const;
     // Empty below 70%; "Reduce Response tokens" when the reserve alone fills the window.
     QString warningText() const;

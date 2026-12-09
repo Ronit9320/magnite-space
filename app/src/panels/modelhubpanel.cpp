@@ -1030,6 +1030,7 @@ void ModelHubPanel::openDetails(const QString &repo) {
         }
         renderDetails();
     });
+    loadSimilar(repo, generation);
 }
 
 void ModelHubPanel::renderDetails() {
@@ -1055,6 +1056,7 @@ void ModelHubPanel::renderDetails() {
     m_memoryStatus = nullptr;
     m_estimateDetail = nullptr;
     m_detailDevice = nullptr;
+    m_similarHost = nullptr;
     auto *back = new Button(m_returnTo.isEmpty() ? "← Back to models" : "← Back to " + m_returnTo, m_details);
     back->setFlat(true);
     back->setObjectName("hubBack");
@@ -1377,9 +1379,129 @@ void ModelHubPanel::renderDetails() {
     railLayout->addStretch();
     columns->addWidget(rail, 0, Qt::AlignTop);
     m_detailLayout->addLayout(columns);
+    m_similarHost = new QWidget(m_details);
+    m_similarHost->setObjectName("hubSimilar");
+    auto *similar = new QVBoxLayout(m_similarHost);
+    similar->setContentsMargins(0, 10, 0, 0);
+    similar->setSpacing(12);
+    m_detailLayout->addWidget(m_similarHost);
+    renderSimilar();
     m_detailLayout->addStretch();
     updateEstimate();
     updateDownloadUi();
+}
+
+// Models like the open one: its family first (other sizes, instruct and quantized builds), topped
+// up with popular models of the same task when the family is small. Two Hub searches at most.
+void ModelHubPanel::loadSimilar(const QString &repo, quint64 generation) {
+    m_similarFor = repo;
+    m_similar.clear();
+    m_similarNote.clear();
+    m_similarLoading = true;
+    if (!m_client || !m_client->isReady()) { m_similarLoading = false; return; }
+    constexpr int shown = 6;
+    const QString family = ModelFacts::familyQuery(repo);
+    auto keep = [this, repo](const QJsonDocument &document) {
+        if (!document.isArray()) return;
+        for (const auto &value : document.array()) {
+            const auto model = value.toObject();
+            const auto id = repoId(model);
+            if (id.isEmpty() || id.compare(repo, Qt::CaseInsensitive) == 0 || m_similar.size() >= shown) continue;
+            const bool seen = std::any_of(m_similar.begin(), m_similar.end(),
+                                          [&id](const QJsonObject &entry) { return repoId(entry).compare(id, Qt::CaseInsensitive) == 0; });
+            if (!seen) m_similar.append(model);
+        }
+    };
+    auto current = [this, repo, generation] { return generation == m_detailGeneration && repo == m_detailRepo; };
+    auto byTask = [this, keep, current] {
+        QString task = m_detailData.value("pipeline_tag").toString();
+        if (task.isEmpty()) task = defaultHubTask;
+        QUrlQuery query;
+        query.addQueryItem("q", QString());
+        query.addQueryItem("limit", QString::number(shown + 2));
+        query.addQueryItem("task", task);
+        const QString name = taskLabel(task);
+        request("/models/discover?" + query.toString(QUrl::FullyEncoded), [this, keep, current, name](int code, const QJsonDocument &document) {
+            if (!current()) return;
+            const bool had = !m_similar.isEmpty();
+            if (code == 200) keep(document);
+            if (!had) m_similarNote = "Popular " + name.toLower() + " models";
+            else if (m_similarNote.isEmpty()) m_similarNote = "Related models";
+            m_similarLoading = false;
+            renderSimilar();
+        });
+    };
+    if (family.isEmpty()) { byTask(); return; }
+    QUrlQuery query;
+    query.addQueryItem("q", family);
+    query.addQueryItem("limit", QString::number(shown * 2));
+    request("/models/discover?" + query.toString(QUrl::FullyEncoded), [this, keep, current, byTask, family](int code, const QJsonDocument &document) {
+        if (!current()) return;
+        if (code == 200) keep(document);
+        if (m_similar.size() >= 3) {
+            m_similarNote = QString("Other versions and sizes of %1").arg(family);
+            m_similarLoading = false;
+            renderSimilar();
+            return;
+        }
+        if (!m_similar.isEmpty()) m_similarNote = QString("Other versions of %1, and related models").arg(family);
+        byTask();
+    });
+}
+
+void ModelHubPanel::renderSimilar() {
+    if (!m_similarHost) return;
+    auto *layout = m_similarHost->layout();
+    clearLayout(layout);
+    const bool ours = m_similarFor.compare(m_detailRepo, Qt::CaseInsensitive) == 0;
+    if (!ours || (!m_similarLoading && m_similar.isEmpty())) {
+        m_similarHost->hide();
+        return;
+    }
+    m_similarHost->show();
+    auto *column = static_cast<QVBoxLayout *>(layout);
+    auto *heading = new QVBoxLayout;
+    heading->setSpacing(4);
+    heading->addWidget(label("Similar models", "hubSectionTitle", m_similarHost));
+    auto *note = label(m_similarLoading ? "Finding similar models…" : m_similarNote, "hubMeta", m_similarHost);
+    note->setObjectName("hubSimilarNote");
+    heading->addWidget(note);
+    column->addLayout(heading);
+    if (m_similarLoading) return;
+    auto *grid = new QGridLayout;
+    grid->setHorizontalSpacing(12);
+    grid->setVerticalSpacing(12);
+    constexpr int perRow = 3;
+    for (int i = 0; i < m_similar.size(); ++i) {
+        const auto model = m_similar[i];
+        const auto repo = repoId(model);
+        auto *card = new QFrame(m_similarHost);
+        card->setObjectName("hubSimilarCard");
+        card->setProperty("repo", repo);
+        ClickSurface::install(card, [this, repo] { openDetails(repo); });
+        auto *body = new QVBoxLayout(card);
+        body->setContentsMargins(16, 14, 16, 12);
+        body->setSpacing(8);
+        auto *top = new QHBoxLayout;
+        top->addWidget(publisherRow(repo.section('/', 0, 0), card), 1);
+        if (model.value("downloaded").toBool()) top->addWidget(pill("✓ Local", card, "hubLocalPill"));
+        body->addLayout(top);
+        auto *name = modelLink(repo, card);
+        name->setProperty("noFill", true);   // the card shows the hover, not a box around the name
+        connect(name, &QPushButton::clicked, this, [this, repo] { openDetails(repo); });
+        body->addWidget(name);
+        QStringList tags;
+        if (!taskName(model).isEmpty()) tags << taskName(model);
+        if (model.value("parameters").toDouble() > 0) tags << number(model.value("parameters").toDouble());
+        if (model.value("formats").toArray().contains("gguf")) tags << "GGUF";
+        addPills(body, tags);
+        body->addStretch();
+        body->addWidget(label(countLabel(model.value("downloads").toDouble()) + " downloads  ·  " +
+                              countLabel(model.value("likes").toDouble()) + " likes", "hubSmallMeta", card));
+        grid->addWidget(card, i / perRow, i % perRow);
+    }
+    for (int c = 0; c < perRow; ++c) grid->setColumnStretch(c, 1);
+    column->addLayout(grid);
 }
 
 // Back from a model page: to the list, or to the workspace that opened the page.
@@ -1406,6 +1528,7 @@ void ModelHubPanel::backToDiscovery() {
     m_memoryBar = nullptr;
     m_memoryStatus = nullptr;
     m_detailDevice = nullptr;
+    m_similarHost = nullptr;
     renderCards();
     updateDownloadUi();   // the strip returns for a download whose page was open
     // The cards were rebuilt while hidden; lay them out now so the old position exists again.
@@ -1589,11 +1712,8 @@ void ModelHubPanel::showDeviceDetails() {
     auto *actions = new QHBoxLayout;
     auto *refresh = new Button("Refresh readings", &dialog);
     refresh->setObjectName("hubRefreshDevice");
-    auto *close = new Button("Close", &dialog);
-    close->setObjectName("hubCloseDevice");
     actions->addWidget(refresh);
-    actions->addStretch();
-    actions->addWidget(close);
+    actions->addStretch();   // the heading's × closes the window; no second Close here
     layout->addLayout(actions);
     auto render = [this, fields, refresh, statusText] {
         clearLayout(fields);
@@ -1621,7 +1741,6 @@ void ModelHubPanel::showDeviceDetails() {
     };
     connect(this, &ModelHubPanel::deviceUpdated, &dialog, render);
     connect(refresh, &QPushButton::clicked, this, &ModelHubPanel::refreshDevice);
-    connect(close, &QPushButton::clicked, &dialog, &QDialog::reject);
     render();
     dialog.fitToContent(deviceScroll, dialog.width(), dialogRoom(this));
     refreshDevice();

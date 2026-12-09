@@ -365,6 +365,18 @@ void hubCardChecks() {
     check(preferredVariant({{"m-BF16.gguf", 1.2e9}, {"m-Q3_K_S.gguf", 3e8}, {"m-Q8_0.gguf", 6e8}}) == 1, "otherwise the smallest variant");
     check(preferredVariant({{"m-BF16.gguf", 1.2e9}, {"m-UD-Q4_K_M.gguf", 4.1e8}}) == 1, "a UD build of Q4_K_M counts as Q4_K_M");
     check(preferredVariant({}) == -1 && preferredVariant({{"m.gguf", -1}}) == 0, "no variants, or no sizes, still give an answer");
+    {
+        using ModelFacts::familyQuery;
+        const QList<QPair<QString, QString>> families{
+            {"HuggingFaceTB/SmolLM2-135M-Instruct-GGUF", "SmolLM2"}, {"Qwen/Qwen3-0.6B", "Qwen3"},
+            {"meta-llama/Llama-3.2-1B-Instruct", "Llama-3.2"}, {"meta-llama/Meta-Llama-3.1-8B-Instruct", "Meta-Llama-3.1"},
+            {"google/gemma-2-2b-it", "gemma-2"}, {"microsoft/Phi-3.5-mini-instruct", "Phi-3.5"},
+            {"mistralai/Mistral-7B-Instruct-v0.3", "Mistral"}, {"Qwen/Qwen2.5-0.5B-Instruct-GGUF", "Qwen2.5"},
+            {"sshleifer/tiny-gpt2", "tiny-gpt2"}, {"sentence-transformers/all_MiniLM_L6_v2", "all_MiniLM"},
+            {"mistralai/Mixtral-8x7B-v0.1", "Mixtral"}, {"org/7B", ""}};
+        for (const auto &[repo, family] : families)
+            check(familyQuery(repo) == family, "family of " + repo + " is “" + family + "”, got “" + familyQuery(repo) + "”");
+    }
     // Apple Silicon / CPU (no CUDA): 3 GB of 8 GB free. BF16 1.2 GB + ~0.47 GB KV cache at 8K fits.
     auto *verdict = hub.findChild<QLabel *>("hubEstimateStatus");
     check(verdict && verdict->text() == "Fits in available memory", "unified/system memory gets a fit verdict: " + (verdict ? verdict->text() : QString()));

@@ -308,31 +308,29 @@ void LibraryPanel::filterItems() {
         if (!button) {
             button = new Button("Organize…", card);
             button->setObjectName("libraryOrganize");
-            button->setProperty("themeIcon", "settings");
-            button->setIcon(Theme::coloredIcon("settings", QColor(Theme::textSecondary()), 14));
-            if (auto *actions = card->findChild<QHBoxLayout *>("libraryItemActions"))
-                actions->insertWidget(0, button);
+            auto *actions = card->findChild<QHBoxLayout *>("libraryItemActions");
+            if (actions) actions->insertWidget(0, button);
             else card->layout()->addWidget(button);
             connect(button, &QPushButton::clicked, this, [this, key, name] { organize(key, name); });
-            // Pin sits between Organize and Load model: one click, no dialog.
+            // Pin sits just right of the row's main action (Load model, Activate): one click, no dialog.
             auto *pin = new Button(card);
             pin->setObjectName("libraryPin");
             pin->setFlat(true);
             pin->setProperty("quietFocus", true);
             pin->setFixedSize(34, 34);
             pin->setIconSize(QSize(16, 16));
-            if (auto *actions = card->findChild<QHBoxLayout *>("libraryItemActions"))
-                actions->insertWidget(actions->indexOf(button) + 1, pin);
+            QWidget *primary = nullptr;
+            for (auto *child : card->findChildren<QPushButton *>())
+                if (child->property("libraryPrimaryAction").toBool()) primary = child;
+            const int at = actions && primary ? actions->indexOf(primary) : -1;
+            if (actions) actions->insertWidget(at >= 0 ? at + 1 : actions->indexOf(button) + 1, pin);
             else card->layout()->addWidget(pin);
             connect(pin, &QPushButton::clicked, this, [this, key] { togglePinned(key); });
         }
         const auto meta = m_memberships.value(key).toObject();
         const bool pinned = meta["pinned"].toBool();
         button->setText("Organize");
-        button->setProperty("themeIcon", "settings");
-        button->setIcon(Theme::coloredIcon("settings", QColor(Theme::textSecondary()), 14));
         button->setToolTip("Assign to a project or folder");
-        button->setMinimumWidth(108);
         if (auto *pin = card->findChild<Button *>("libraryPin")) {
             pin->setProperty("pinned", pinned);
             pin->setProperty("themeIcon", "pin");

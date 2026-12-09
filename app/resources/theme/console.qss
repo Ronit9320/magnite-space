@@ -562,6 +562,8 @@ QLabel#hubTag { background: @insetBackground; color: @textSecondary; padding: 3p
 QLabel#hubCallout { background: @insetBackground; border-left: 2px solid transparent; padding: 12px; color: @textSecondary; }
 QFrame#hubModelCard, QFrame#hubFilters, QFrame#hubDownloadStrip, QFrame#hubCompareTray { background: @surfaceFill; border: 1px solid transparent; border-radius: 10px; }
 QFrame#hubModelCard:hover { background: @surfaceFillHover; }
+QFrame#hubSimilarCard { background: @surfaceFill; border: 1px solid transparent; border-radius: 10px; }
+QFrame#hubSimilarCard:hover { background: @surfaceFillHover; }
 QPushButton#hubFiltersToggle:checked { background: @accentSelectedFill; color: @accentLabel; border: 1px solid @accentLabel; }
 QPushButton#hubViewDetails { background: transparent; border: none; color: @textPrimary; padding: 6px 8px; }
 QPushButton#hubViewDetails:hover { background: @surfaceFillHover; }
@@ -586,9 +588,9 @@ QFrame#hubSurface, QFrame#hubStats {
 }
 QLabel#hubDeviceName { font-size: 12px; font-weight: 500; color: @textPrimary; }
 QPushButton#hubDeviceDetails { font-size: 12px; min-height: 0; padding: 3px 6px; }
+QProgressBar#hubDeviceUsage { min-height: 4px; max-height: 4px; border-radius: 2px; }
 /* A card's memory verdict: a small pill in its top row and a line under its figures. */
 QLabel#hubFitBadge { background: @insetBackground; border: 1px solid transparent; border-radius: 10px; padding: 2px 8px; font-size: 11px; font-weight: 500; color: @textMuted; }
-QProgressBar#hubDeviceUsage { min-height: 4px; max-height: 4px; border-radius: 2px; }
 QLabel#hubFitNote { font-size: 11px; color: @textMuted; }
 QLabel#hubFitBadge[state="ok"], QLabel#hubFitNote[state="ok"] { color: @statusSuccess; }
 QLabel#hubFitBadge[state="warn"], QLabel#hubFitNote[state="warn"] { color: @statusWarning; }
