@@ -65,18 +65,21 @@ def _drop_other_variants(snapshot: str, keep: str) -> None:
             logger.warning("Could not remove the previous variant's data %s: %s", blob, exc)
 
 
-# Waits before each further attempt after a transient failure (dropped connection,
-# Xet transfer error). Partial files are kept, so each attempt resumes.
+# Waits before each further attempt after a transient failure. Partial files are kept,
+# so each attempt resumes. The count is of attempts in a row that made no progress: an
+# attempt that downloaded anything starts the count again, so a slow, flaky link still
+# finishes a large model, while one that gets nowhere gives up after len + 1 tries.
 _RETRY_DELAYS = (3.0, 8.0, 20.0, 45.0)
 
-# Xet opens dozens of parallel range requests by default. On a slow link each one
-# then takes minutes and the CDN drops them mid-body ("error decoding response body").
-_FIRST_ATTEMPT_ENV = {
-    "HF_XET_CLIENT_AC_INITIAL_DOWNLOAD_CONCURRENCY": "4",
-    "HF_XET_CLIENT_AC_MAX_DOWNLOAD_CONCURRENCY": "8",
-}
-# Later attempts use plain HTTP, which resumes each partial file with a Range request.
-_RETRY_ENV = {"HF_HUB_DISABLE_XET": "1"}
+# An attempt that receives no data for this long is stopped and resumed. Connections
+# can hang without an error, which would otherwise leave a download waiting forever.
+_STALL_SECONDS = 60.0
+
+# Plain HTTP on every attempt. Xet opens dozens of parallel range requests; on slower
+# links the CDN drops them mid-body ("error decoding response body"), and the bytes it
+# had fetched were largely fetched again. HTTP resumes each partial file with a Range
+# request and was as fast in our measurements.
+_DOWNLOAD_ENV = {"HF_HUB_DISABLE_XET": "1"}
 
 
 class _WorkerFailed(RuntimeError):
@@ -186,7 +189,8 @@ class ModelRegistry:
 
     def __init__(self, store: ModelStore, hf_cache: Optional[str] = None,
                  pull_command: Optional[Callable[[str, str], list[str]]] = None,
-                 retry_delays: tuple[float, ...] = _RETRY_DELAYS):
+                 retry_delays: tuple[float, ...] = _RETRY_DELAYS,
+                 stall_seconds: float = _STALL_SECONDS):
         self._store = store
         self._api = HfApi()
         self._hf_cache = hf_cache if hf_cache is not None else HF_HUB_CACHE
@@ -196,6 +200,7 @@ class ModelRegistry:
         self._pull_lock = threading.Lock()
         self._pull_command = pull_command or _default_pull_command
         self._retry_delays = tuple(retry_delays)
+        self._stall_seconds = stall_seconds
         # Hub repo sizes by lower-cased repo id; only successful lookups are kept.
         self._size_cache: dict[str, int] = {}
         self._size_cache_limit = 2000
@@ -387,29 +392,32 @@ class ModelRegistry:
         failure. Byte progress is copied onto the job as it arrives.
         """
         job, control = self._jobs[job_id], self._controls[job_id]
-        attempts = len(self._retry_delays) + 1
-        for attempt in range(1, attempts + 1):
+        limit = len(self._retry_delays) + 1      # tries in a row without progress
+        stuck = 0
+        attempt = 0
+        while True:
+            attempt += 1
             env = dict(os.environ)
-            env.update(_FIRST_ATTEMPT_ENV if attempt == 1 else _RETRY_ENV)
+            env.update(_DOWNLOAD_ENV)
+            before = job.bytes_done
             try:
                 return self._run_pull_worker(repo_id, job, control, env, file)
             except _WorkerFailed as exc:
-                if not exc.retryable or attempt == attempts or control.cancel.is_set():
+                stuck = 0 if job.bytes_done > before else stuck + 1
+                if not exc.retryable or not self._retry_delays or stuck >= limit or control.cancel.is_set():
                     if exc.retryable and exc.kind is None:
                         raise _PullFailed(
-                            f"The connection to Hugging Face kept dropping, even after {attempt} "
-                            f"attempt{'s' if attempt != 1 else ''}. Retry to resume where it stopped.",
+                            f"The connection to Hugging Face kept dropping: {stuck} tries in a row made "
+                            "no progress. Retry to resume where it stopped.",
                             "network", None, exc.detail) from None
                     raise _PullFailed(str(exc), exc.kind, exc.url, exc.detail) from None
-                delay = self._retry_delays[attempt - 1]
-                logger.warning("Download of %s failed (attempt %d of %d), retrying in %.0fs: %s",
-                               repo_id, attempt, attempts, delay, exc)
-                job.message = (f"Connection interrupted. Retrying in {delay:.0f}s "
-                               f"(attempt {attempt + 1} of {attempts})")
+                delay = self._retry_delays[min(stuck, len(self._retry_delays) - 1)]
+                logger.warning("Download of %s failed (attempt %d, %d without progress), retrying in %.0fs: %s",
+                               repo_id, attempt, stuck, delay, exc)
+                job.message = f"Connection interrupted. Retrying in {delay:.0f}s"
                 if control.cancel.wait(delay):
                     return ""
-                job.message = f"Resuming download (attempt {attempt + 1} of {attempts})"
-        return ""
+                job.message = "Resuming download"
 
     def _run_pull_worker(self, repo_id: str, job: PullJob, control: "_PullControl",
                          env: dict[str, str], file: Optional[str] = None) -> str:
@@ -424,6 +432,22 @@ class ModelRegistry:
             except OSError as exc:
                 raise RuntimeError(f"Could not start the download worker: {exc}") from exc
             proc = control.proc
+
+        # Stop an attempt that stops receiving data; it then fails as retryable and resumes.
+        stalled = threading.Event()
+
+        def watch() -> None:
+            seen, since = job.bytes_done, time.monotonic()
+            while proc.poll() is None and not control.cancel.is_set():
+                time.sleep(min(1.0, self._stall_seconds / 4))
+                if job.bytes_done > seen:
+                    seen, since = job.bytes_done, time.monotonic()
+                elif time.monotonic() - since >= self._stall_seconds:
+                    stalled.set()
+                    proc.kill()
+                    return
+
+        threading.Thread(target=watch, name="pull-stall-watch", daemon=True).start()
 
         result_path, error, retryable, failure = "", "", False, {}
         noise: collections.deque[str] = collections.deque(maxlen=3)
@@ -457,6 +481,8 @@ class ModelRegistry:
             code = proc.wait()
         if control.cancel.is_set():
             return ""
+        if stalled.is_set():
+            raise _WorkerFailed(f"No data arrived for {self._stall_seconds:.0f} seconds", True)
         if error:
             raise _WorkerFailed(error, retryable, **failure)
         if code != 0:

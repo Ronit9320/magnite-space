@@ -85,8 +85,27 @@ FAKE_WORKER = textwrap.dedent(r'''
         if mode == "flaky" and n >= 3:
             emit(total=3000); emit(done=3000, total=3000); emit(result="ok", path=layout(True))
         else:
-            layout(False); emit(total=3000); emit(done=1000 * n, total=3000)
+            # dropping makes no progress after its first attempt
+            layout(False); emit(total=3000); emit(done=1000, total=3000)
             emit(error="error decoding response body", retryable=True); sys.exit(1)
+    elif mode == "creeping":
+        # every attempt gets a little further, then drops; the sixth finishes
+        count = root / "attempts"
+        n = int(count.read_text()) + 1 if count.exists() else 1
+        count.write_text(str(n))
+        if n >= 6:
+            emit(total=6000); emit(done=6000, total=6000); emit(result="ok", path=layout(True))
+        else:
+            layout(False); emit(total=6000); emit(done=1000 * n, total=6000)
+            emit(error="error decoding response body", retryable=True); sys.exit(1)
+    elif mode == "stalling":
+        # the first attempt stops receiving data without failing; the second finishes
+        count = root / "attempts"
+        n = int(count.read_text()) + 1 if count.exists() else 1
+        count.write_text(str(n))
+        if n == 1:
+            layout(False); emit(total=3000); emit(done=500, total=3000); time.sleep(120)
+        emit(total=3000); emit(done=3000, total=3000); emit(result="ok", path=layout(True))
     elif mode == "variants":
         # one GGUF variant (argv[3]) added to the repo's snapshot, as allow_patterns would
         blobs = folder / "blobs"; snap = folder / "snapshots" / "rev1"; refs = folder / "refs"
@@ -339,9 +358,9 @@ class FailureTests(PullFixture):
 
 
 class RetryTests(PullFixture):
-    def retrying_registry(self, delays=(0.01, 0.01, 0.01)):
+    def retrying_registry(self, delays=(0.01, 0.01, 0.01), stall_seconds=60.0):
         registry = ModelRegistry(
-            self.store, str(self.cache), retry_delays=delays,
+            self.store, str(self.cache), retry_delays=delays, stall_seconds=stall_seconds,
             pull_command=lambda repo, cache: [sys.executable, str(self.script), repo, cache])
         self.addCleanup(registry.shutdown)
         patcher = patch.object(registry._api, "model_info", return_value=self.registry._api.model_info())
@@ -357,15 +376,29 @@ class RetryTests(PullFixture):
         self.assertEqual((self.root / "attempts").read_text(), "3")
         self.assertIsNotNone(registry.get_model(model_id("huggingface", "org/flaky")))
 
-    def test_first_attempt_caps_xet_and_retries_fall_back_to_http(self):
+    def test_every_attempt_uses_plain_http(self):
+        # Xet dropped mid-transfer on every slow link we measured; HTTP resumes each file.
         registry = self.retrying_registry()
         job_id = registry.pull_hf("org/flaky")
         self.assertTrue(wait_for(lambda: registry.job_status(job_id).status == "done"))
-        first = json.loads((self.root / "env1").read_text())
-        second = json.loads((self.root / "env2").read_text())
-        self.assertEqual(first.get("HF_XET_CLIENT_AC_MAX_DOWNLOAD_CONCURRENCY"), "8")
-        self.assertNotIn("HF_HUB_DISABLE_XET", first)
-        self.assertEqual(second.get("HF_HUB_DISABLE_XET"), "1")
+        for n in (1, 2, 3):
+            self.assertEqual(json.loads((self.root / f"env{n}").read_text()).get("HF_HUB_DISABLE_XET"), "1")
+
+    def test_attempts_that_make_progress_do_not_use_up_the_retries(self):
+        registry = self.retrying_registry(delays=(0.01, 0.01))   # three tries without progress
+        job_id = registry.pull_hf("org/creeping")
+        self.assertTrue(wait_for(lambda: registry.job_status(job_id).status not in ("queued", "running")))
+        self.assertEqual(registry.job_status(job_id).status, "done")
+        self.assertEqual((self.root / "attempts").read_text(), "6")
+
+    def test_a_stalled_transfer_is_restarted(self):
+        registry = self.retrying_registry(stall_seconds=0.6)
+        job_id = registry.pull_hf("org/stalling")
+        started = time.monotonic()
+        self.assertTrue(wait_for(lambda: registry.job_status(job_id).status not in ("queued", "running"), 20))
+        self.assertEqual(registry.job_status(job_id).status, "done")
+        self.assertEqual((self.root / "attempts").read_text(), "2")
+        self.assertLess(time.monotonic() - started, 15, "the stalled attempt was stopped, not waited out")
 
     def test_retries_give_up_with_the_last_error_and_keep_partials(self):
         registry = self.retrying_registry(delays=(0.01,))
@@ -376,7 +409,8 @@ class RetryTests(PullFixture):
         self.assertEqual(job.error_kind, "network")
         self.assertIn("kept dropping", job.error)
         self.assertIn("decoding response body", job.error_detail)
-        self.assertEqual((self.root / "attempts").read_text(), "2")
+        # one try with progress, then two in a row without
+        self.assertEqual((self.root / "attempts").read_text(), "3")
         self.assertTrue((self.cache / "models--org--dropping" / "blobs" / "part.incomplete").exists())
 
     def test_a_classified_failure_reaches_the_job_with_its_action(self):
