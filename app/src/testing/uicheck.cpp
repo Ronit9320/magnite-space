@@ -3496,7 +3496,8 @@ int runUiCheck(const QString &captures) {
         chat.hide();
     }
     settings.show(); pump();
-    bool hosted=false; for(auto *edit:settings.findChildren<QLineEdit *>()) hosted|=edit->echoMode()==QLineEdit::Password;
+    // No hosted-inference API keys. The one secret field is the Hugging Face download token.
+    bool hosted=false; for(auto *edit:settings.findChildren<QLineEdit *>()) hosted|=edit->echoMode()==QLineEdit::Password && edit->objectName()!="hubAccountToken";
     QComboBox *engineCombo=nullptr; for(auto *combo:settings.findChildren<QComboBox *>()) if(combo->accessibleName()=="Default inference engine") engineCombo=combo;
     check(!hosted && engineCombo && engineCombo->count()==3,"Settings exposes only supported local engines");
     auto *motion=settings.findChild<QCheckBox *>("reducedMotionToggle"); motion->setChecked(true);

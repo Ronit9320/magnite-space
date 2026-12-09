@@ -1,4 +1,5 @@
 #include "backend_manager.h"
+#include "hub_credentials.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -109,6 +110,18 @@ void BackendManager::launchBackend() {
     if (!env.value("MAGNITE_HOME").isEmpty())
         env.insert("MAGNITE_HOME", QFileInfo(env.value("MAGNITE_HOME")).absoluteFilePath());
     env.insert("MAGNITE_ENGINE_OVERRIDE", QString::number(qBound(0, settings.value("engine/override", 0).toInt(), 2)));
+    // The Hugging Face sign-in, from the system password store. A token the user set in the
+    // environment wins (the backend then reports it as theirs and keeps it read-only).
+    env.remove("MAGNITE_HF_TOKEN_FROM_APP");
+    if (!env.contains("HF_TOKEN") && !env.contains("HUGGING_FACE_HUB_TOKEN") && HubCredentials::remembered()) {
+        const auto saved = HubCredentials::load();
+        if (saved.ok && !saved.value.isEmpty()) {
+            env.insert("HF_TOKEN", saved.value);
+            env.insert("MAGNITE_HF_TOKEN_FROM_APP", "1");
+        } else if (!saved.ok) {
+            qWarning("[magnite] could not read the saved Hugging Face token: %s", qPrintable(saved.error));
+        }
+    }
     QString python;
     if (packaged) {
 #ifdef Q_OS_WIN

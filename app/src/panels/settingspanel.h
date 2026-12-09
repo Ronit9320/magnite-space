@@ -124,6 +124,19 @@ class SettingsPanel : public BasePanel {
     void cancelInstall();
     void pollInstall();
     bool m_detailsPending = false;
+    // Hugging Face sign-in (Storage & privacy). The token itself is never kept here.
+    void refreshHubAccount();
+    void renderHubAccount();
+    void hubSignIn();
+    void hubSignOut();
+    QLabel* m_hubStatus = nullptr;
+    QLineEdit* m_hubToken = nullptr;
+    QWidget* m_hubEntry = nullptr;
+    QPushButton* m_hubSignIn = nullptr;
+    QPushButton* m_hubSignOut = nullptr;
+    QJsonObject m_hubAccount;
+    QString m_hubNotice;
+    bool m_hubBusy = false;
     bool m_installPolling = false;
     QTimer* m_installPoll = nullptr;
 };

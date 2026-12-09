@@ -1,4 +1,4 @@
-"""Local, read-only settings information. Never import an ML runtime to inspect it."""
+"""Local settings information and the Hugging Face sign-in. Never import an ML runtime to inspect it."""
 from __future__ import annotations
 
 import importlib.metadata
@@ -10,6 +10,9 @@ import stat
 import time
 
 from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, Field
+
+from backend import hub_account
 from backend._features import BLUEPRINTS_AND_TOOLS
 from backend._version import RELEASE_VERSION
 from backend.paths import app_home
@@ -238,3 +241,29 @@ def local_logs():
     except OSError as exc:
         raise HTTPException(status_code=500, detail="Could not read the runtime log") from exc
     return {"text": redact_log(text), "truncated": length > 65536}
+
+
+class HubToken(BaseModel):
+    token: str = Field(max_length=hub_account.MAX_TOKEN_LENGTH)
+
+
+@router.get("/huggingface")
+def huggingface_account():
+    """Who downloads run as. The token itself is never returned."""
+    return hub_account.account()
+
+
+@router.put("/huggingface/token")
+def huggingface_sign_in(body: HubToken):
+    try:
+        return hub_account.sign_in(body.token)
+    except hub_account.HubAccountError as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.detail) from None
+
+
+@router.delete("/huggingface/token")
+def huggingface_sign_out():
+    try:
+        return hub_account.sign_out()
+    except hub_account.HubAccountError as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.detail) from None

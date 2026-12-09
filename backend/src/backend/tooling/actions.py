@@ -22,6 +22,7 @@ from urllib.parse import urlsplit
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, TypeAdapter
 
+from backend import hub_account
 from backend.paths import app_home
 from backend.textcheck import ensure_utf8
 
@@ -555,6 +556,12 @@ def _prepare(action, directory: Path) -> PreparedAction:
                           timeout=action.timeout)
 
 
+def _command_environment() -> dict[str, str]:
+    """The backend's environment minus the Hugging Face sign-in: a command a model asked
+    to run never acts as the user's Hub account."""
+    return hub_account.scrub(dict(os.environ))
+
+
 def _kill_command(process: subprocess.Popen) -> None:
     if os.name != "nt":
         try:
@@ -785,7 +792,8 @@ def execute(action: PreparedAction, stop: Event) -> ActionResult:
                 return ActionResult("handler_unavailable")
             # The normalized target starts with an absolute path or HTTP(S).
             process = subprocess.Popen([launcher, action.target], stdin=subprocess.DEVNULL,
-                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                       env=_command_environment())
             try:
                 if process.wait(timeout=0.5) != 0:
                     return ActionResult("nonzero_exit")
@@ -795,7 +803,7 @@ def execute(action: PreparedAction, stop: Event) -> ActionResult:
 
     process = subprocess.Popen([action.target, *action.arguments], cwd=action.directory, shell=False,
                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                               start_new_session=os.name != "nt")
+                               start_new_session=os.name != "nt", env=_command_environment())
     chunks: list[bytes] = []
     reader = Thread(target=_collect, args=(process.stdout, chunks), name="command-output", daemon=True)
     reader.start()

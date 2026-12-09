@@ -148,6 +148,9 @@ Source: `backend/src/backend/routes/system.py`
 
 | Method | Path | Handler | Desktop callers |
 | --- | --- | --- | --- |
+| GET | `/system/huggingface` | `huggingface_account` | `panels/settingspanel.cpp` |
+| DELETE | `/system/huggingface/token` | `huggingface_sign_out` | `panels/settingspanel.cpp` |
+| PUT | `/system/huggingface/token` | `huggingface_sign_in` | `panels/settingspanel.cpp` |
 | GET | `/system/info` | `system_info` | `panels/settingspanel.cpp`, `testing/uicheck.cpp` |
 | GET | `/system/logs` | `local_logs` | `panels/settingspanel.cpp`, `testing/uicheck.cpp` |
 | GET | `/system/packages` | `runtime_packages` | `panels/settingspanel.cpp`, `testing/uicheck.cpp` |
@@ -204,7 +207,7 @@ Source: `backend/src/backend/routes/training.py`
 | `panels/modelhubpanel.cpp` | `GET /adapters`<br>`GET /models`<br>`GET /models/discover`<br>`GET /models/hub-detail`<br>`GET /models/sizes`<br>`DELETE /models/{model_id}`<br>`GET /models/{model_id}`<br>`GET /training/telemetry` |
 | `panels/modelspanel.cpp` | `GET /adapters`<br>`GET /inference/status`<br>`GET /models`<br>`POST /models/import`<br>`POST /models/pull`<br>`GET /models/pull/{job_id}`<br>`POST /models/pull/{job_id}/cancel`<br>`GET /models/search`<br>`GET /models/sizes`<br>`DELETE /models/{model_id}`<br>`GET /models/{model_id}`<br>`GET /rag/documents`<br>`POST /rag/documents`<br>`GET /training/jobs` |
 | `panels/ragpanel.cpp` | `GET /rag/activity`<br>`POST /rag/clear`<br>`POST /rag/config`<br>`GET /rag/documents`<br>`POST /rag/documents`<br>`DELETE /rag/documents/{doc_id}`<br>`GET /rag/embedders`<br>`POST /rag/query`<br>`POST /rag/reindex`<br>`GET /rag/status` |
-| `panels/settingspanel.cpp` | `DELETE /models/partials`<br>`GET /models/partials`<br>`DELETE /models/{model_id}`<br>`GET /models/{model_id}`<br>`GET /system/info`<br>`GET /system/logs`<br>`GET /system/packages`<br>`GET /system/packages/install`<br>`POST /system/packages/install/cancel`<br>`POST /system/packages/{package_id}/install`<br>`GET /system/stats`<br>`GET /system/storage` |
+| `panels/settingspanel.cpp` | `DELETE /models/partials`<br>`GET /models/partials`<br>`DELETE /models/{model_id}`<br>`GET /models/{model_id}`<br>`GET /system/huggingface`<br>`DELETE /system/huggingface/token`<br>`PUT /system/huggingface/token`<br>`GET /system/info`<br>`GET /system/logs`<br>`GET /system/packages`<br>`GET /system/packages/install`<br>`POST /system/packages/install/cancel`<br>`POST /system/packages/{package_id}/install`<br>`GET /system/stats`<br>`GET /system/storage` |
 | `panels/trainingpanel.cpp` | `GET /datasets`<br>`POST /datasets/ingest`<br>`GET /datasets/{dataset_id}/preview`<br>`GET /models`<br>`POST /training/cancel/{job_id}`<br>`GET /training/capabilities`<br>`POST /training/estimate`<br>`GET /training/jobs`<br>`POST /training/start`<br>`GET /training/status/{job_id}`<br>`GET /training/telemetry` |
 | `panels/trainingrunpanel.cpp` | `GET /datasets`<br>`GET /models`<br>`GET /training/status/{job_id}` |
 | `testing/attachment_tests.cpp` | `POST /attachments/extract`<br>`POST /inference/chat`<br>`POST /inference/context-usage`<br>`GET /inference/status`<br>`POST /inference/unload`<br>`GET /models` |
@@ -222,7 +225,7 @@ and ui-check suites in `app/src/testing/`.
 
 | Module | Tests |
 | --- | --- |
-| `backend` | `test_attachments.py`, `test_feature_profile.py`, `test_local_access.py`, `test_parent_watch.py`, `test_runtime_packages.py`, `test_startup_and_shutdown.py` |
+| `backend` | `test_attachments.py`, `test_feature_profile.py`, `test_hub_account.py`, `test_local_access.py`, `test_parent_watch.py`, `test_runtime_packages.py`, `test_startup_and_shutdown.py` |
 | `backend._features` | `test_blueprints.py`, `test_feature_profile.py`, `test_tool_approvals.py`, `test_usage_stats.py` |
 | `backend._version` | `test_updates.py` |
 | `backend.adapters` | — |
@@ -252,6 +255,7 @@ and ui-check suites in `app/src/testing/`.
 | `backend.blueprints.triggers` | `test_blueprint_triggers.py` |
 | `backend.blueprints.wired` | — |
 | `backend.database` | `test_blueprints.py`, `test_database.py`, `test_startup_and_shutdown.py`, `test_tool_approvals.py`, `test_training_persistence.py`, `test_training_worker.py`, `test_usage_stats.py` |
+| `backend.hub_account` | `test_hub_account.py` |
 | `backend.inference` | `test_runtime_packages.py` |
 | `backend.inference.context` | `test_context_window.py` |
 | `backend.inference.engines` | `test_runtime_packages.py`, `test_startup_and_shutdown.py` |
@@ -300,10 +304,10 @@ and ui-check suites in `app/src/testing/`.
 | `backend.routes.tooling` | — |
 | `backend.routes.training` | `test_blueprint_learning.py`, `test_blueprints.py`, `test_model_delete.py`, `test_trainability.py`, `test_training_estimates.py` |
 | `backend.runtime_packages` | — |
-| `backend.server` | `live_blueprint_support.py`, `live_workflow.py`, `test_blueprint_files.py`, `test_blueprint_workflows.py`, `test_blueprints.py`, `test_cache_discovery.py`, `test_feature_profile.py`, `test_hub_metadata.py`, `test_model_delete.py`, `test_model_pull.py`, `test_model_search.py`, `test_model_sizes.py`, `test_partial_downloads.py`, `test_rag_embedder.py`, `test_rag_hybrid_search.py`, `test_rag_large_ingest.py`, `test_rag_reindex.py`, `test_rag_speed_hint.py`, `test_rag_ui_contract.py`, `test_regressions.py`, `test_runtime_packages.py`, `test_startup_and_shutdown.py`, `test_tool_approvals.py`, `test_trainability.py`, `test_usage_stats.py` |
+| `backend.server` | `live_blueprint_support.py`, `live_workflow.py`, `test_blueprint_files.py`, `test_blueprint_workflows.py`, `test_blueprints.py`, `test_cache_discovery.py`, `test_feature_profile.py`, `test_hub_account.py`, `test_hub_metadata.py`, `test_model_delete.py`, `test_model_pull.py`, `test_model_search.py`, `test_model_sizes.py`, `test_partial_downloads.py`, `test_rag_embedder.py`, `test_rag_hybrid_search.py`, `test_rag_large_ingest.py`, `test_rag_reindex.py`, `test_rag_speed_hint.py`, `test_rag_ui_contract.py`, `test_regressions.py`, `test_runtime_packages.py`, `test_startup_and_shutdown.py`, `test_tool_approvals.py`, `test_trainability.py`, `test_usage_stats.py` |
 | `backend.textcheck` | — |
-| `backend.tooling` | `test_blueprint_files.py`, `test_tool_approvals.py`, `test_tool_context.py` |
-| `backend.tooling.actions` | `test_blueprint_files.py`, `test_blueprint_learning.py`, `test_tool_approvals.py`, `test_tool_write.py` |
+| `backend.tooling` | `test_blueprint_files.py`, `test_hub_account.py`, `test_tool_approvals.py`, `test_tool_context.py` |
+| `backend.tooling.actions` | `test_blueprint_files.py`, `test_blueprint_learning.py`, `test_hub_account.py`, `test_tool_approvals.py`, `test_tool_write.py` |
 | `backend.tooling.approvals` | `test_blueprint_files.py`, `test_tool_approvals.py` |
 | `backend.tooling.pi_bridge` | `test_tool_approvals.py`, `test_tool_context.py`, `test_tool_write.py` |
 | `backend.training` | `test_quantization_support.py`, `test_runtime_packages.py`, `test_training_device_telemetry.py`, `test_training_worker.py` |
