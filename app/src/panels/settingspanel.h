@@ -134,6 +134,7 @@ class SettingsPanel : public BasePanel {
     QWidget* m_hubEntry = nullptr;
     QPushButton* m_hubSignIn = nullptr;
     QPushButton* m_hubSignOut = nullptr;
+    QPushButton* m_hubCreate = nullptr;
     QJsonObject m_hubAccount;
     QString m_hubNotice;
     bool m_hubBusy = false;
