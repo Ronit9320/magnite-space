@@ -7,6 +7,7 @@
 #include "panels/modelcard.h"
 #include "theme.h"
 #include "widgets/button.h"
+#include "widgets/clicksurface.h"
 #include "widgets/combobox.h"
 #include "widgets/flowlayout.h"
 #include "widgets/progressbar.h"
@@ -396,7 +397,6 @@ void ModelHubPanel::setupDiscovery() {
     layout->setContentsMargins(0, 0, 0, 16);
     layout->setSpacing(18);
     layout->addWidget(label("Model hub", "hubPageTitle", m_discovery));
-    layout->addWidget(label("Find, understand and run the right model for your work.", "panelSubtitle", m_discovery));
     auto *deviceCard = new QFrame(m_discovery);
     deviceCard->setObjectName("hubDeviceCard");
     auto *device = new QHBoxLayout(deviceCard);
@@ -728,6 +728,8 @@ void ModelHubPanel::renderCards() {
         frame->setProperty("repo", repo);
         frame->setProperty("selected", m_compared.contains(repo));
         frame->setMinimumWidth(300);
+        // The whole card opens the model; Compare and the links inside keep their own clicks.
+        ClickSurface::install(frame, [this, repo] { openDetails(repo); });
         auto *body = new QVBoxLayout(frame);
         body->setContentsMargins(18, 16, 18, 14);
         body->setSpacing(10);
@@ -757,6 +759,7 @@ void ModelHubPanel::renderCards() {
         top->addWidget(compare);
         body->addLayout(top);
         auto *name = modelLink(repo, frame);
+        name->setProperty("noFill", true);   // the card shows the hover, not a box around the name
         connect(name, &QPushButton::clicked, this, [this, repo] { openDetails(repo); });
         body->addWidget(name);
         auto *summary = label(description(model), "hubCardDescription", frame);

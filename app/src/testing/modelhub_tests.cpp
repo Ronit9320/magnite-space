@@ -7,6 +7,8 @@
 #include "theme.h"
 #include "widgets/button.h"
 
+#include <QMouseEvent>
+
 #include <QApplication>
 #include <QAbstractButton>
 #include <QCheckBox>
@@ -450,6 +452,37 @@ int runModelHubChecks(const QString &directory) {
             check(list->verticalScrollBar()->value() == 0,
                   qUtf8Printable(QString("scrolling a model page leaves the list at the top (%1)").arg(list->verticalScrollBar()->value())));
         }
+    }
+    {   // The whole card opens the model, not only its name; Compare inside the card keeps its own click.
+        const auto pageOpen = [&hub] { auto *back = hub.findChild<QPushButton *>("hubBack"); return back && back->isVisible(); };
+        const auto clickOn = [](QWidget *target) {
+            const QPoint local(target->width() / 2, target->height() / 2), global = target->mapToGlobal(local);
+            QMouseEvent press(QEvent::MouseButtonPress, local, global, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+            QMouseEvent release(QEvent::MouseButtonRelease, local, global, Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+            QApplication::sendEvent(target, &press);
+            QApplication::sendEvent(target, &release);
+        };
+        QWidget *card = nullptr;
+        for (auto *frame : hub.findChildren<QWidget *>("hubModelCard"))
+            if (!card && frame->isVisible()) card = frame;
+        auto *compare = card ? card->findChild<QPushButton *>("hubCardCompare") : nullptr;
+        auto *summary = card ? card->findChild<QLabel *>("hubCardDescription") : nullptr;
+        auto *name = card ? card->findChild<QPushButton *>("hubModelName") : nullptr;
+        check(card && card->testAttribute(Qt::WA_Hover) && card->cursor().shape() == Qt::PointingHandCursor,
+              "a Hub card shows a hover state and a pointing cursor as a whole");
+        check(name && name->property("noFill").toBool(), "a Hub card's name draws no hover box of its own");
+        if (compare) {
+            const bool was = compare->isChecked();
+            clickOn(compare);
+            pump(80);
+            check(!pageOpen() && compare->isChecked() != was, "Compare on a card toggles without opening the model");
+            clickOn(compare);
+            pump(80);
+        }
+        if (summary) clickOn(summary);
+        check(summary && waitFor(pageOpen), "clicking anywhere on a Hub card opens its model page");
+        if (auto *back = hub.findChild<QPushButton *>("hubBack")) back->click();
+        pump(80);
     }
     client.abortAll();
     pump();

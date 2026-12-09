@@ -53,6 +53,7 @@
 #include <QAccessible>
 #include "widgets/toggleswitch.h"
 #include "widgets/button.h"
+#include "widgets/settingswindow.h"
 #include "testing/textfit.h"
 #include "testing/frameaudit.h"
 #include "widgets/tabwidget.h"
@@ -4197,6 +4198,32 @@ int runUiCheck(const QString &captures) {
         int asked=0; QObject::connect(&bar,&Sidebar::newChatRequested,[&]{ ++asked; });
         plus->click();
         check(asked==1,"sidebar: the + asks for a new chat");
+        check(plus->isFlat()&&plus->property("selected").toBool(),"sidebar: the + is a plain icon, accent while a new conversation is open");
+        bar.history()->setChats(saved,saved.first().id); pump();
+        check(!plus->property("selected").toBool(),"sidebar: the + goes back to the plain tint once a saved chat is open");
+        bar.history()->setChats(saved,QString()); pump();
+        check(plus->property("selected").toBool(),"sidebar: starting a new conversation makes the + accent again");
+        bar.setCurrentPanel(1); pump();
+        check(!plus->property("selected").toBool(),"sidebar: the + is not accent on another workspace");
+        bar.setCurrentPanel(4); pump();
+        {
+            // A dialog's close button takes focus when the dialog opens; that must not fill it.
+            // Keyboard focus (Tab) still shows.
+            SettingsDetailDialog dialog;
+            auto *layout=new QVBoxLayout(&dialog);
+            auto *close=Ui::dialogCloseButton(&dialog);
+            layout->addWidget(close);
+            dialog.resize(120,80); dialog.show(); pump();
+            close->clearFocus(); pump();
+            const QImage resting=close->grab().toImage();
+            close->setFocus(Qt::ActiveWindowFocusReason); pump();
+            const QImage opened=close->grab().toImage();
+            close->clearFocus(); close->setFocus(Qt::TabFocusReason); pump();
+            const QImage tabbed=close->grab().toImage();
+            check(close->property("quietFocus").toBool()&&resting==opened,"dialog close: focus from opening the dialog leaves the ✕ unhighlighted");
+            check(resting!=tabbed,"dialog close: keyboard focus still highlights the ✕");
+            dialog.close();
+        }
         auto *listNew=bar.history()->findChild<QPushButton *>("historyNew");
         bar.setBusy(true);
         check(listNew&&!plus->isEnabled()&&!listNew->isEnabled(),"sidebar: busy turns off the + and the list's New chat row together");

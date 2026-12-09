@@ -154,7 +154,6 @@ private:
     QLabel *m_pageTitle = nullptr;
     QBoxLayout *m_heading = nullptr;
     QBoxLayout *m_recipeRow = nullptr;
-    QLabel *m_pageSubtitle = nullptr;
     QLabel *m_breadcrumb = nullptr;
     QLabel *m_compareSummary = nullptr;
     QCheckBox *m_smoothing = nullptr;

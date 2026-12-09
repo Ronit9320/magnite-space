@@ -51,8 +51,6 @@ ModelsPanel::ModelsPanel(QWidget *parent)
     , m_overviewTimer(nullptr)
     , m_selectedCard(nullptr)
 {
-    setHeaderSubtitle(
-        "Local weights and remote repositories. Select a model to begin.");
     setupUi();
 }
 

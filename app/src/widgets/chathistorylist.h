@@ -31,6 +31,8 @@ public:
 
     // Replaces the rows. The open chat is highlighted; the scroll position is kept.
     void setChats(const QList<ChatSummary> &chats, const QString &openId);
+    // True while a saved chat is open; false on a new, not yet saved conversation.
+    bool hasOpenChat() const { return !m_openId.isEmpty(); }
     // "N chats could not be read" under the list (hidden at zero). Damaged chat files are never touched.
     void setUnreadableCount(int count);
     // While busy (a reply streaming, a send prepared, a model loading, an editor open): New chat and opening
@@ -47,6 +49,7 @@ signals:
     void renameRequested(const QString &id);
     void pinRequested(const QString &id, bool pinned);
     void deleteRequested(const QString &id);
+    void openChanged();
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;

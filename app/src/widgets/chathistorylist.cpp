@@ -100,9 +100,11 @@ QString ChatHistoryList::idOf(int row) const {
 }
 
 void ChatHistoryList::setChats(const QList<ChatSummary> &chats, const QString &openId) {
+    const bool changed = m_openId != openId;
     m_openId = openId;
     m_chats = chats;
     rebuild();
+    if (changed) emit openChanged();
 }
 
 void ChatHistoryList::useConversationWorkspace() {

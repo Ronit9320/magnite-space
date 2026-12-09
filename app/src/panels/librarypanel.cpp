@@ -81,7 +81,6 @@ LibraryPanel::LibraryPanel(ModelsPanel *models, AdaptersPanel *adapters)
     auto *header = new QHBoxLayout;
     auto *identity = new QVBoxLayout;
     identity->addWidget(text("Library", "hubPageTitle", this));
-    identity->addWidget(text("Organize local models and adapters by project and folder.", "panelSubtitle", this));
     header->addLayout(identity, 1);
     m_downloadsButton = new Button("Downloads", this);
     m_downloadsButton->setObjectName("libraryDownloads");

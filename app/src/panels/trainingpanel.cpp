@@ -212,8 +212,7 @@ void TrainingPanel::setupUi() {
     m_pageTitle=label("Training studio","trainingPageTitle"); titleRow->addWidget(m_pageTitle);
     titleRow->addWidget(label("CREATE / ITERATE","trainingTitleMarker")); titleRow->addStretch();
     titles->addLayout(titleRow);
-    m_pageSubtitle=label("Your next iteration starts with what you learned.","trainingSubtitle");
-    m_pageSubtitle->setWordWrap(true); titles->addWidget(m_pageSubtitle); heading->addLayout(titles,1);
+    heading->addLayout(titles,1);
     auto *exportRun=new Button("Export run",this); exportRun->setObjectName("trainingExportRun"); exportRun->setMinimumWidth(124); exportRun->setProperty("trainingHeaderAction",true);
     exportRun->setIcon(Theme::coloredIcon("file-up",QColor(Theme::textSecondary()),14)); exportRun->setEnabled(false);
     connect(exportRun,&QPushButton::clicked,this,[this] {
@@ -1713,7 +1712,6 @@ void TrainingPanel::updateResponsiveLayout() {
     if (m_heading) m_heading->setDirection(width()<1000 ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
     if (m_recipeRow) m_recipeRow->setDirection(narrow ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
     m_pageTitle->setText(observatory?"Run observatory":"Training studio");
-    m_pageSubtitle->setText(observatory?"Follow the signals. Understand the difference between runs.":"Your next iteration starts with what you learned.");
     m_breadcrumb->setText(observatory?"Workspace   /   Training   /   Observatory":"Workspace   /   Training   /   Studio");
     const auto titles=findChildren<QLabel *>("trainingTitleMarker");
     if (!titles.isEmpty()) { titles.first()->setText(observatory?"OBSERVE / COMPARE":"CREATE / ITERATE"); titles.first()->setVisible(width()>=1100); }

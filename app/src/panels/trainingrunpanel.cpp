@@ -16,7 +16,6 @@
 #include <QTimer>
 
 TrainingRunPanel::TrainingRunPanel(QWidget *parent) : BasePanel("Training run",parent) {
-    setHeaderSubtitle("Review measurements, configuration and the outcome of this run.");
     auto *toolbar=new QHBoxLayout();
     auto *back=new Button("‹ Back",this); back->setObjectName("secondaryBtn");
     connect(back,&QPushButton::clicked,this,&TrainingRunPanel::backRequested);
