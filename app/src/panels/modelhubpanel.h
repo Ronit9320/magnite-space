@@ -15,6 +15,7 @@ class DownloadManager;
 class Button;
 class ComboBox;
 class FlowLayout;
+class QBoxLayout;
 class QCheckBox;
 class QJsonDocument;
 class QLabel;
@@ -59,6 +60,7 @@ public slots:
 
 protected:
     void showEvent(QShowEvent *event) override;
+    bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
     using Reply = std::function<void(int, const QJsonDocument &)>;
@@ -78,6 +80,8 @@ private:
     void refreshDevice();
     void updateDeviceUi();
     void showDeviceDetails();
+    void updateHeadLayout();
+    void updateFitBadges();
     void startDownload();
     void startVariantDownload();
     void updateCompareAvailability();
@@ -104,6 +108,10 @@ private:
     ComboBox *m_format = nullptr;
     ComboBox *m_sort = nullptr;
     QCheckBox *m_localOnly = nullptr;
+    QBoxLayout *m_head = nullptr;        // title + device line; stacks on a narrow page
+    QLabel *m_title = nullptr;
+    QWidget *m_deviceStrip = nullptr;
+    QLabel *m_deviceFree = nullptr;
     QLabel *m_device = nullptr;
     QLabel *m_deviceMeta = nullptr;
     QProgressBar *m_deviceUsage = nullptr;

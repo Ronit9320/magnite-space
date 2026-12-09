@@ -581,10 +581,17 @@ QWidget#modelHubPanel QCheckBox::indicator:checked {
 QWidget#modelHubPanel QCheckBox:focus::indicator { border-color: @accentLabel; }
 
 /* Model Hub reference layout: native desktop cards, model page and utility dialogs. */
-QFrame#hubDeviceCard, QFrame#hubSurface, QFrame#hubStats {
+QFrame#hubSurface, QFrame#hubStats {
     background: @surfaceFill; border: 1px solid transparent; border-radius: 10px;
 }
-QLabel#hubDeviceTitle { font-size: 12px; font-weight: 500; color: @textPrimary; }
+QLabel#hubDeviceName { font-size: 12px; font-weight: 500; color: @textPrimary; }
+QPushButton#hubDeviceDetails { font-size: 12px; min-height: 0; padding: 3px 6px; }
+/* A card's memory verdict: a small pill in its top row and a line under its figures. */
+QLabel#hubFitBadge { background: @insetBackground; border: 1px solid transparent; border-radius: 10px; padding: 2px 8px; font-size: 11px; font-weight: 500; color: @textMuted; }
+QLabel#hubFitNote { font-size: 11px; color: @textMuted; }
+QLabel#hubFitBadge[state="ok"], QLabel#hubFitNote[state="ok"] { color: @statusSuccess; }
+QLabel#hubFitBadge[state="warn"], QLabel#hubFitNote[state="warn"] { color: @statusWarning; }
+QLabel#hubFitBadge[state="error"], QLabel#hubFitNote[state="error"] { color: @statusError; }
 QLabel#hubPublisherAvatar { background: @canvasBackground; color: @textPrimary; border-radius: 5px; font-family: @headingFont; font-size: 13px; font-weight: 600; }
 QLabel#hubPublisher { font-size: 11px; color: @textSecondary; }
 QPushButton#hubModelName, QPushButton#hubComparisonModelName {

@@ -396,47 +396,55 @@ void ModelHubPanel::setupDiscovery() {
     auto *layout = new QVBoxLayout(m_discovery);
     layout->setContentsMargins(0, 0, 0, 16);
     layout->setSpacing(18);
-    layout->addWidget(label("Model hub", "hubPageTitle", m_discovery));
-    auto *deviceCard = new QFrame(m_discovery);
-    deviceCard->setObjectName("hubDeviceCard");
-    auto *device = new QHBoxLayout(deviceCard);
-    device->setContentsMargins(18, 15, 18, 15);
-    device->setSpacing(14);
-    auto *deviceIcon = label({}, "hubDeviceIcon", deviceCard);
+    // The title row carries this computer as one quiet status line: chip, memory, a usage
+    // meter and what is free now. Details opens every reading. On a narrow page the line
+    // drops under the title instead of squeezing it.
+    m_head = new QBoxLayout(QBoxLayout::LeftToRight);
+    m_head->setSpacing(16);
+    m_title = label("Model hub", "hubPageTitle", m_discovery);
+    m_head->addWidget(m_title, 1);
+    m_deviceStrip = new QWidget(m_discovery);
+    m_deviceStrip->setObjectName("hubDeviceStrip");
+    auto *device = new QHBoxLayout(m_deviceStrip);
+    device->setContentsMargins(0, 0, 0, 0);
+    device->setSpacing(10);
+    auto *deviceIcon = label({}, "hubDeviceIcon", m_deviceStrip);
     deviceIcon->setProperty("themeIcon", "cpu");
-    deviceIcon->setProperty("themeIconSize", 22);
-    deviceIcon->setPixmap(Theme::coloredIcon("cpu", QColor(Theme::textSecondary()), 22).pixmap(22, 22));
-    deviceIcon->setFixedSize(28, 28);
+    deviceIcon->setProperty("themeIconSize", 15);
+    deviceIcon->setPixmap(Theme::coloredIcon("cpu", QColor(Theme::textSecondary()), 15).pixmap(15, 15));
+    deviceIcon->setFixedSize(16, 16);
     deviceIcon->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
     device->addWidget(deviceIcon);
-    auto *deviceName = new QVBoxLayout;
-    deviceName->setSpacing(4);
-    deviceName->addWidget(label("Your device", "hubDeviceTitle", deviceCard));
-    m_device = label("Waiting for hardware readings…", "hubSmallMeta", deviceCard);
-    deviceName->addWidget(m_device);
-    device->addLayout(deviceName, 2);
-    auto *memory = new QVBoxLayout;
-    memory->setSpacing(7);
-    m_deviceMeta = label("Memory unavailable", "hubSmallMeta", deviceCard);
-    // One line ("6.3 GB / 8.6 GB UNIFIED/SYSTEM RAM in use"); the device name column gives way instead.
-    m_deviceMeta->setWordWrap(false);
-    m_deviceMeta->setSizePolicy(QSizePolicy::Minimum, QSizePolicy::Preferred);
-    memory->addWidget(m_deviceMeta);
-    m_deviceUsage = new ProgressBar(deviceCard);
+    m_device = label("Reading your hardware…", "hubDeviceName", m_deviceStrip);
+    device->addWidget(m_device);
+    m_deviceMeta = label({}, "hubMeta", m_deviceStrip);
+    device->addWidget(m_deviceMeta);
+    m_deviceUsage = new ProgressBar(m_deviceStrip);
     m_deviceUsage->setObjectName("hubDeviceUsage");
     m_deviceUsage->setAccessibleName("Device memory in use");
     m_deviceUsage->setRange(0, 100);
     m_deviceUsage->setTextVisible(false);
-    m_deviceUsage->setFixedHeight(5);
+    m_deviceUsage->setFixedSize(72, 4);
     m_deviceUsage->hide();
-    memory->addWidget(m_deviceUsage);
-    device->addLayout(memory, 1);
-    m_deviceButton = new Button("Device details", deviceCard);
+    device->addWidget(m_deviceUsage);
+    m_deviceFree = label({}, "hubMeta", m_deviceStrip);
+    m_deviceFree->setObjectName("hubDeviceFree");
+    device->addWidget(m_deviceFree);
+    m_deviceButton = new Button("Details", m_deviceStrip);
     m_deviceButton->setObjectName("hubDeviceDetails");
-    m_deviceButton->setMinimumWidth(112);
+    m_deviceButton->setFlat(true);
+    m_deviceButton->setProperty("quietFocus", true);
+    m_deviceButton->setAccessibleName("Device details");
+    m_deviceButton->setToolTip("Every reading for this computer");
     connect(m_deviceButton, &QPushButton::clicked, this, &ModelHubPanel::showDeviceDetails);
     device->addWidget(m_deviceButton);
-    layout->addWidget(deviceCard);
+    for (auto *text : {m_device, m_deviceMeta, m_deviceFree}) {
+        text->setWordWrap(false);
+        text->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
+    }
+    m_head->addWidget(m_deviceStrip, 0, Qt::AlignVCenter);
+    layout->addLayout(m_head);
+    m_discovery->installEventFilter(this);
 
     auto *search = new QHBoxLayout;
     m_search = new QLineEdit(m_discovery);
@@ -735,6 +743,12 @@ void ModelHubPanel::renderCards() {
         body->setSpacing(10);
         auto *top = new QHBoxLayout;
         top->addWidget(publisherRow(repo.section('/', 0, 0), frame), 1);
+        frame->setProperty("hubModel", model);
+        auto *fitBadge = label({}, "hubFitBadge", frame);
+        fitBadge->setWordWrap(false);
+        fitBadge->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+        fitBadge->hide();
+        top->addWidget(fitBadge);
         if (model.value("downloaded").toBool()) top->addWidget(pill("✓ Local", frame, "hubLocalPill"));
         auto *compare = new Button("Compare", frame);
         compare->setCheckable(true);
@@ -794,6 +808,9 @@ void ModelHubPanel::renderCards() {
             metrics->addLayout(column, 1);
         }
         body->addLayout(metrics);
+        auto *fitNote = label({}, "hubFitNote", frame);
+        fitNote->hide();
+        body->addWidget(fitNote);
         body->addStretch();
         body->addWidget(rule(frame));
         auto *popularity = new QHBoxLayout;
@@ -837,6 +854,7 @@ void ModelHubPanel::renderCards() {
     m_compareCount->setText(m_compared.size() == 1 ? QString("1 of 3 selected · Select one more to compare") : QString("%1 of 3 models selected").arg(m_compared.size()));
     m_compareButton->setEnabled(m_compared.size() >= 2);
     updateCompareAvailability();
+    updateFitBadges();
     m_cardHost->updateGeometry();
 }
 
@@ -1459,18 +1477,69 @@ void ModelHubPanel::updateDeviceUi() {
     m_device->setText(measured ? known(m_telemetry.value("device").toString()) : m_deviceLoading ? "Reading your hardware…" : "Hardware readings unavailable");
     const double total = m_telemetry.value("total_bytes").toDouble();
     const bool hasMemory = total > 0 && m_telemetry.value("used_bytes").isDouble();
+    const QString kind = m_telemetry.value("kind").toString();
+    const QString memory = kind == "VRAM" ? QString("GPU memory") : kind.isEmpty() ? QString("memory") : kind.toLower();
     m_deviceUsage->setVisible(hasMemory);
+    m_deviceMeta->setVisible(total > 0);
+    m_deviceFree->setVisible(hasMemory || !measured);
+    if (total > 0) m_deviceMeta->setText(QString("%1 %2").arg(bytes(m_telemetry.value("total_bytes")), kind == "VRAM" ? QString("GPU") : memory.section(' ', 0, 0)));
     if (hasMemory) {
         const double used = m_telemetry.value("used_bytes").toDouble();
         m_deviceUsage->setValue(qBound(0, qRound(used / total * 100), 100));
-        const QString kind = m_telemetry.value("kind").toString();
-        m_deviceMeta->setText(QString("%1 of %2 %3 in use").arg(bytes(m_telemetry.value("used_bytes")), bytes(m_telemetry.value("total_bytes")),
-                                                               kind == "VRAM" ? QString("GPU memory") : kind.isEmpty() ? QString("memory") : kind.toLower()).simplified());
-    } else m_deviceMeta->setText(m_deviceLoading ? "Updating memory readings…" : "Memory measurements unavailable");
+        const QString sentence = QString("%1 of %2 %3 in use").arg(bytes(m_telemetry.value("used_bytes")), bytes(m_telemetry.value("total_bytes")), memory).simplified();
+        m_deviceUsage->setToolTip(sentence);
+        m_deviceUsage->setAccessibleDescription(sentence);
+        m_deviceFree->setText(ModelCard::formatBytes(static_cast<qint64>(std::max(0.0, total - used))) + " free");
+        m_deviceFree->setToolTip(sentence);
+    } else m_deviceFree->setText(m_deviceLoading ? "Updating…" : measured ? QString() : "Memory unavailable");
     m_deviceButton->setEnabled(true);
     if (m_detailDevice) m_detailDevice->setText(measured ? known(m_telemetry.value("device").toString()) + "\n" + bytes(m_telemetry.value("total_bytes")) + " " + m_telemetry.value("kind").toString() : "Device measurements unavailable");
+    updateHeadLayout();
+    updateFitBadges();
     updateEstimate();
     emit deviceUpdated();
+}
+
+bool ModelHubPanel::eventFilter(QObject *watched, QEvent *event) {
+    if (watched == m_discovery && (event->type() == QEvent::Resize || event->type() == QEvent::Show)) updateHeadLayout();
+    return BasePanel::eventFilter(watched, event);
+}
+
+void ModelHubPanel::updateHeadLayout() {
+    if (!m_head || !m_title || !m_deviceStrip) return;
+    // Side by side when the title and the whole device line fit; otherwise the line goes under the title.
+    const int needed = m_title->fontMetrics().horizontalAdvance(m_title->text()) + 24 + m_head->spacing() + m_deviceStrip->sizeHint().width();
+    const auto direction = m_discovery->width() >= needed ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom;
+    if (m_head->direction() == direction) return;
+    m_head->setDirection(direction);
+    m_head->setAlignment(m_deviceStrip, direction == QBoxLayout::LeftToRight ? Qt::AlignVCenter : Qt::AlignLeft);
+}
+
+// Each card's verdict against memory free right now; telemetry refreshes it without rebuilding the cards.
+void ModelHubPanel::updateFitBadges() {
+    if (!m_cardHost) return;
+    const double total = m_telemetry.value("total_bytes").toDouble();
+    const double available = total > 0 && m_telemetry.value("used_bytes").isDouble() ? std::max(0.0, total - m_telemetry.value("used_bytes").toDouble()) : 0;
+    for (auto *frame : m_cardHost->findChildren<QFrame *>("hubModelCard")) {
+        auto *badge = frame->findChild<QLabel *>("hubFitBadge");
+        auto *note = frame->findChild<QLabel *>("hubFitNote");
+        if (!badge || !note) continue;
+        const auto model = frame->property("hubModel").toJsonObject();
+        const auto fit = ModelFacts::memoryFit(ModelFacts::cardMemoryNeeded(model), available);
+        const QString state = fit == ModelFacts::Fit::Fits ? "ok" : fit == ModelFacts::Fit::Tight ? "warn" : "error";
+        const QString text = ModelFacts::fitNote(model, available);
+        badge->setText(ModelFacts::fitBadge(fit));
+        note->setText(text);
+        badge->setToolTip("Estimated from the parameter count against memory free now. Open the model for an estimate with its real cache size.");
+        note->setToolTip(badge->toolTip());
+        badge->setAccessibleName("Memory fit: " + badge->text());
+        for (auto *label : {badge, note}) {
+            label->setVisible(fit != ModelFacts::Fit::Unknown);
+            label->setProperty("state", state);
+            label->style()->unpolish(label);
+            label->style()->polish(label);
+        }
+    }
 }
 
 void ModelHubPanel::refreshDevice() {
