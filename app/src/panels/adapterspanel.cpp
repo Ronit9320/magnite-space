@@ -28,9 +28,6 @@ AdaptersPanel::AdaptersPanel(QWidget *parent)
     , m_emptyState(nullptr)
     , m_statusLabel(nullptr)
 {
-    setHeaderSubtitle(
-        "Manage trained adapters: activate one for inference, export/import, "
-        "or delete. Activating hot-switches the Chat panel's active model.");
     setupUi();
 }
 

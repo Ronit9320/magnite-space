@@ -63,7 +63,12 @@ class PullJob(BaseModel):
     bytes_done: int = Field(default=0, description="Bytes downloaded so far (0 if unknown)")
     bytes_total: int = Field(default=0, description="Expected total bytes (0 if unknown)")
     message: str = ""
-    error: Optional[str] = None
+    error: Optional[str] = Field(None, description="What went wrong, in plain words")
+    error_kind: Optional[str] = Field(None, description=(
+        "access_required|sign_in_required|token_permission|token_rejected|not_found|disk_full|"
+        "cache_unwritable|network, or None when the cause is unknown"))
+    error_url: Optional[str] = Field(None, description="A page that fixes the failure (model page, token settings)")
+    error_detail: Optional[str] = Field(None, description="The Hub client's own error text, for diagnosis")
 
 
 class HealthResponse(BaseModel):

@@ -63,6 +63,7 @@ set(MAGNITE_SOURCES
     src/backend_client.cpp
     src/backend_manager.cpp
     src/download_manager.cpp
+    src/hub_credentials.cpp
     src/download_manager.h
     src/main.cpp
     src/mainwindow.cpp
@@ -163,6 +164,9 @@ set(MAGNITE_SOURCES
     src/widgets/chathistorylist.h
     src/widgets/clickfeedback.cpp
     src/widgets/clickfeedback.h
+    src/widgets/clicksurface.h
+    src/widgets/modelpicker.cpp
+    src/widgets/modelpicker.h
     src/widgets/combobox.cpp
     src/widgets/combobox.h
     src/widgets/componentfocus.cpp
@@ -313,6 +317,16 @@ target_link_libraries(magnite-app PRIVATE
     Qt6::Svg
     OpenSSL::Crypto
 )
+
+# The Hugging Face token lives in the system password store (hub_credentials.cpp).
+# Linux loads libsecret at run time, so it is neither a build nor a start-up dependency.
+if(APPLE)
+    target_link_libraries(magnite-app PRIVATE "-framework Security" "-framework CoreFoundation")
+elseif(WIN32)
+    target_link_libraries(magnite-app PRIVATE advapi32)
+else()
+    target_link_libraries(magnite-app PRIVATE ${CMAKE_DL_LIBS})
+endif()
 
 if(TARGET Qt6::DBus)
     target_link_libraries(magnite-app PRIVATE Qt6::DBus)

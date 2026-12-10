@@ -133,11 +133,14 @@ void Button::paintEvent(QPaintEvent *) {
     const bool selection=isCheckable() && isChecked() && property("selectionToggle").toBool() && !primary;
     if (selection) { fill=mix(QColor(Theme::accentSelectedFill()),hover,m_hover->value()*0.4); border=QColor(Theme::accentLabel()); ink=QColor(Theme::accentLabel()); }
     if (!isEnabled()) { fill=QColor(Theme::insetBackground()); ink=QColor(Theme::textMuted()); border=QColor(Qt::transparent); if (ghost) { fill.setAlpha(0); border.setAlpha(0); } }
-    if (hasFocus() && isEnabled()) {
+    // "quietFocus": focus that did not come from the keyboard (a dialog opening, a click) leaves no fill.
+    if (hasFocus() && isEnabled() && (m_keyboardFocus || !property("quietFocus").toBool())) {
         if (!isDown() && !isChecked()) fill=hover;
         // Icon-only buttons get the neutral keyboard ring from KeyboardFocusRing, never an accent outline.
         if (m_keyboardFocus && !(text().isEmpty() && !icon().isNull())) border=QColor(primary?Theme::accentText():Theme::accentLabel());
     }
+    // "noFill": a text link inside a larger clickable surface; the surface shows the hover instead.
+    if (property("noFill").toBool()) fill.setAlpha(0);
     const QRectF bounds=QRectF(rect()).adjusted(1,1,-1,-1);
     painter.setBrush(fill);
     painter.setPen(card ? QPen(Qt::NoPen) : QPen(border, 1));

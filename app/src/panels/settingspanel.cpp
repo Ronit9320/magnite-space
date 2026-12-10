@@ -1,5 +1,6 @@
 #include "panels/settingspanel.h"
 #include "backend_client.h"
+#include "hub_credentials.h"
 #include "panels/chatpanel.h"
 #include "panels/chatstore.h"
 #include "panels/greeting.h"
@@ -380,6 +381,50 @@ void SettingsPanel::setupUi() {
         if (!QDesktopServices::openUrl(QUrl::fromLocalFile(m_cacheDirectory)))
             setStatus("Could not open the cache folder.");
     });
+    line(storage);
+    storage->addWidget(label("Hugging Face account", "settingsRowTitle"));
+    m_hubStatus = label("Connect to the local service to check your Hugging Face account.", "settingsHint");
+    m_hubStatus->setObjectName("hubAccountStatus");
+    m_hubStatus->setAccessibleName("Hugging Face account status");
+    storage->addWidget(m_hubStatus);
+    m_hubEntry = new QWidget;
+    {
+        auto* entry = new QHBoxLayout(m_hubEntry);
+        entry->setContentsMargins(0, 0, 0, 0);
+        m_hubToken = new QLineEdit;
+        m_hubToken->setObjectName("hubAccountToken");
+        m_hubToken->setAccessibleName("Hugging Face access token");
+        m_hubToken->setPlaceholderText("Paste an access token (hf_…)");
+        m_hubToken->setEchoMode(QLineEdit::Password);
+        m_hubToken->setMaxLength(512);
+        entry->addWidget(m_hubToken, 1);
+        m_hubSignIn = button("Sign in", "primaryBtn");
+        m_hubSignIn->setObjectName("hubAccountSignIn");
+        entry->addWidget(m_hubSignIn);
+    }
+    storage->addWidget(m_hubEntry);
+    connect(m_hubSignIn, &QPushButton::clicked, this, &SettingsPanel::hubSignIn);
+    connect(m_hubToken, &QLineEdit::returnPressed, this, &SettingsPanel::hubSignIn);
+    {
+        auto* actions = new QHBoxLayout;
+        auto* create = m_hubCreate = button("Create a token");
+        create->setObjectName("hubAccountCreateToken");
+        connect(create, &QPushButton::clicked, this, [] {
+            QDesktopServices::openUrl(QUrl("https://huggingface.co/settings/tokens"));
+        });
+        actions->addWidget(create);
+        m_hubSignOut = button("Sign out");
+        m_hubSignOut->setObjectName("hubAccountSignOut");
+        m_hubSignOut->hide();
+        connect(m_hubSignOut, &QPushButton::clicked, this, &SettingsPanel::hubSignOut);
+        actions->addWidget(m_hubSignOut);
+        actions->addStretch();
+        storage->addLayout(actions);
+    }
+    storage->addWidget(label("Signing in raises download rate limits and allows gated models once you "
+                             "accept their license on huggingface.co. A read-only token is enough. It is "
+                             "kept in " + HubCredentials::storeName() + ", never in Magnite Space's files.",
+                             "settingsHint"));
     auto* models = button("Manage models");
     row(storage, "Downloaded models", "Review and remove model files individually in the Library.",
         models);
@@ -782,6 +827,7 @@ void SettingsPanel::refreshDetails() {
     });
     refreshPackages();
     refreshPartials();
+    refreshHubAccount();
     m_client->get("/system/storage", [this](int status, const QJsonDocument& doc) {
         m_detailsPending = false;
         if (status != 200 || !doc.isObject()) {
@@ -885,6 +931,111 @@ void SettingsPanel::refreshProfile() {
         guard->m_profileStatus->setText(unavailable.isEmpty()
             ? "Counts come from data stored on this computer. Nothing leaves your device."
             : "Not available right now: " + unavailable.join(", ") + ". Install the optional ML features or retry.");
+    });
+}
+void SettingsPanel::refreshHubAccount() {
+    if (!m_client || !m_client->isReady() || m_hubBusy)
+        return;
+    QPointer<SettingsPanel> guard(this);
+    m_client->get("/system/huggingface", [guard](int status, const QJsonDocument& doc) {
+        if (!guard || guard->m_hubBusy)
+            return;
+        guard->m_hubAccount = status == 200 && doc.isObject() ? doc.object() : QJsonObject{};
+        guard->renderHubAccount();
+    });
+}
+void SettingsPanel::renderHubAccount() {
+    const QString state = m_hubAccount["status"].toString();
+    const QString source = m_hubAccount["source"].toString();
+    const QString name = m_hubAccount["name"].toString();
+    QString text;
+    if (m_hubBusy)
+        text = "Checking with Hugging Face…";
+    else if (state.isEmpty())
+        text = "Could not check your Hugging Face account. Open Settings again to retry.";
+    else if (state == "signed_out")
+        text = "Not signed in. Downloads are anonymous: lower rate limits and no gated models.";
+    else if (state == "invalid" || state == "unverified")
+        text = m_hubAccount["detail"].toString();
+    else
+        text = name.isEmpty() ? "Signed in." : "Signed in as " + name + ".";
+    if (!m_hubBusy && state != "signed_out" && !state.isEmpty()) {
+        if (source == "environment")
+            text += " The token comes from HF_TOKEN in Magnite Space's environment; change it there.";
+        else if (source == "cli")
+            text += " Using the Hugging Face CLI login on this computer; sign out there with hf auth logout.";
+        else if (state == "invalid")
+            text += " Sign in again with a new token.";
+    }
+    if (!m_hubBusy && m_hubAccount["role"].toString() == "write")
+        text += " This token can also change your Hugging Face account; a read-only token is enough.";
+    if (!m_hubNotice.isEmpty())
+        text += "\n" + m_hubNotice;
+    m_hubStatus->setText(text);
+    const bool ready = m_client && m_client->isReady();
+    // A token is asked for only when none works: signed out, or the saved one was rejected.
+    const bool needsToken = source != "environment" && (state == "signed_out" || state == "invalid");
+    m_hubEntry->setVisible(needsToken);
+    m_hubCreate->setVisible(needsToken);
+    m_hubSignIn->setEnabled(ready && !m_hubBusy);
+    m_hubToken->setEnabled(!m_hubBusy);
+    m_hubSignOut->setVisible(source == "app");
+    m_hubSignOut->setEnabled(ready && !m_hubBusy);
+}
+void SettingsPanel::hubSignIn() {
+    const QString token = m_hubToken->text().trimmed();
+    if (token.isEmpty() || m_hubBusy || !m_client || !m_client->isReady())
+        return;
+    m_hubBusy = true;
+    m_hubNotice.clear();
+    renderHubAccount();
+    QPointer<SettingsPanel> guard(this);
+    m_client->put("/system/huggingface/token", QJsonObject{{"token", token}},
+                  [guard, token](int status, const QJsonDocument& doc) {
+        if (!guard)
+            return;
+        guard->m_hubBusy = false;
+        if (status != 200 || !doc.isObject()) {
+            const QString detail = doc.object()["detail"].toString();
+            guard->m_hubNotice = detail.isEmpty()
+                ? QString("Could not sign in (HTTP %1).").arg(status) : detail;
+            guard->renderHubAccount();
+            return;
+        }
+        guard->m_hubToken->clear();
+        guard->m_hubAccount = doc.object();
+        const auto saved = HubCredentials::save(token);
+        if (!saved.ok)
+            guard->m_hubNotice = "Signed in for this session only: the token could not be saved to " +
+                                 HubCredentials::storeName() + " (" + saved.error +
+                                 "). Sign in again after restarting.";
+        guard->renderHubAccount();
+    });
+}
+void SettingsPanel::hubSignOut() {
+    if (m_hubBusy || !m_client || !m_client->isReady())
+        return;
+    m_hubBusy = true;
+    m_hubNotice.clear();
+    renderHubAccount();
+    QPointer<SettingsPanel> guard(this);
+    m_client->remove("/system/huggingface/token", [guard](int status, const QJsonDocument& doc) {
+        if (!guard)
+            return;
+        guard->m_hubBusy = false;
+        if (status != 200 || !doc.isObject()) {
+            const QString detail = doc.object()["detail"].toString();
+            guard->m_hubNotice = detail.isEmpty()
+                ? QString("Could not sign out (HTTP %1).").arg(status) : detail;
+            guard->renderHubAccount();
+            return;
+        }
+        guard->m_hubAccount = doc.object();
+        const auto removed = HubCredentials::remove();
+        if (!removed.ok)
+            guard->m_hubNotice = "Signed out, but the token could not be removed from " +
+                                 HubCredentials::storeName() + " (" + removed.error + ").";
+        guard->renderHubAccount();
     });
 }
 void SettingsPanel::refreshPartials() {

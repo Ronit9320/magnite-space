@@ -70,6 +70,10 @@ FAKE_WORKER = textwrap.dedent(r'''
         (root / "started").write_text("1"); time.sleep(120)
     elif mode == "gated":
         layout(False); emit(error="401 Client Error: repository is gated"); sys.exit(1)
+    elif mode == "noaccess":
+        layout(False); emit(error="You need access to this model.", retryable=False, kind="access_required",
+                            url="https://huggingface.co/org/noaccess", detail="403 Client Error: not in the authorized list")
+        sys.exit(1)
     elif mode == "crash":
         layout(False); sys.exit(3)
     elif mode in ("flaky", "dropping"):
@@ -81,8 +85,27 @@ FAKE_WORKER = textwrap.dedent(r'''
         if mode == "flaky" and n >= 3:
             emit(total=3000); emit(done=3000, total=3000); emit(result="ok", path=layout(True))
         else:
-            layout(False); emit(total=3000); emit(done=1000 * n, total=3000)
+            # dropping makes no progress after its first attempt
+            layout(False); emit(total=3000); emit(done=1000, total=3000)
             emit(error="error decoding response body", retryable=True); sys.exit(1)
+    elif mode == "creeping":
+        # every attempt gets a little further, then drops; the sixth finishes
+        count = root / "attempts"
+        n = int(count.read_text()) + 1 if count.exists() else 1
+        count.write_text(str(n))
+        if n >= 6:
+            emit(total=6000); emit(done=6000, total=6000); emit(result="ok", path=layout(True))
+        else:
+            layout(False); emit(total=6000); emit(done=1000 * n, total=6000)
+            emit(error="error decoding response body", retryable=True); sys.exit(1)
+    elif mode == "stalling":
+        # the first attempt stops receiving data without failing; the second finishes
+        count = root / "attempts"
+        n = int(count.read_text()) + 1 if count.exists() else 1
+        count.write_text(str(n))
+        if n == 1:
+            layout(False); emit(total=3000); emit(done=500, total=3000); time.sleep(120)
+        emit(total=3000); emit(done=3000, total=3000); emit(result="ok", path=layout(True))
     elif mode == "variants":
         # one GGUF variant (argv[3]) added to the repo's snapshot, as allow_patterns would
         blobs = folder / "blobs"; snap = folder / "snapshots" / "rev1"; refs = folder / "refs"
@@ -335,9 +358,9 @@ class FailureTests(PullFixture):
 
 
 class RetryTests(PullFixture):
-    def retrying_registry(self, delays=(0.01, 0.01, 0.01)):
+    def retrying_registry(self, delays=(0.01, 0.01, 0.01), stall_seconds=60.0):
         registry = ModelRegistry(
-            self.store, str(self.cache), retry_delays=delays,
+            self.store, str(self.cache), retry_delays=delays, stall_seconds=stall_seconds,
             pull_command=lambda repo, cache: [sys.executable, str(self.script), repo, cache])
         self.addCleanup(registry.shutdown)
         patcher = patch.object(registry._api, "model_info", return_value=self.registry._api.model_info())
@@ -353,15 +376,29 @@ class RetryTests(PullFixture):
         self.assertEqual((self.root / "attempts").read_text(), "3")
         self.assertIsNotNone(registry.get_model(model_id("huggingface", "org/flaky")))
 
-    def test_first_attempt_caps_xet_and_retries_fall_back_to_http(self):
+    def test_every_attempt_uses_plain_http(self):
+        # Xet dropped mid-transfer on every slow link we measured; HTTP resumes each file.
         registry = self.retrying_registry()
         job_id = registry.pull_hf("org/flaky")
         self.assertTrue(wait_for(lambda: registry.job_status(job_id).status == "done"))
-        first = json.loads((self.root / "env1").read_text())
-        second = json.loads((self.root / "env2").read_text())
-        self.assertEqual(first.get("HF_XET_CLIENT_AC_MAX_DOWNLOAD_CONCURRENCY"), "8")
-        self.assertNotIn("HF_HUB_DISABLE_XET", first)
-        self.assertEqual(second.get("HF_HUB_DISABLE_XET"), "1")
+        for n in (1, 2, 3):
+            self.assertEqual(json.loads((self.root / f"env{n}").read_text()).get("HF_HUB_DISABLE_XET"), "1")
+
+    def test_attempts_that_make_progress_do_not_use_up_the_retries(self):
+        registry = self.retrying_registry(delays=(0.01, 0.01))   # three tries without progress
+        job_id = registry.pull_hf("org/creeping")
+        self.assertTrue(wait_for(lambda: registry.job_status(job_id).status not in ("queued", "running")))
+        self.assertEqual(registry.job_status(job_id).status, "done")
+        self.assertEqual((self.root / "attempts").read_text(), "6")
+
+    def test_a_stalled_transfer_is_restarted(self):
+        registry = self.retrying_registry(stall_seconds=0.6)
+        job_id = registry.pull_hf("org/stalling")
+        started = time.monotonic()
+        self.assertTrue(wait_for(lambda: registry.job_status(job_id).status not in ("queued", "running"), 20))
+        self.assertEqual(registry.job_status(job_id).status, "done")
+        self.assertEqual((self.root / "attempts").read_text(), "2")
+        self.assertLess(time.monotonic() - started, 15, "the stalled attempt was stopped, not waited out")
 
     def test_retries_give_up_with_the_last_error_and_keep_partials(self):
         registry = self.retrying_registry(delays=(0.01,))
@@ -369,9 +406,19 @@ class RetryTests(PullFixture):
         self.assertTrue(wait_for(lambda: registry.job_status(job_id).status not in ("queued", "running")))
         job = registry.job_status(job_id)
         self.assertEqual(job.status, "error")
-        self.assertIn("decoding response body", job.error)
-        self.assertEqual((self.root / "attempts").read_text(), "2")
+        self.assertEqual(job.error_kind, "network")
+        self.assertIn("kept dropping", job.error)
+        self.assertIn("decoding response body", job.error_detail)
+        # one try with progress, then two in a row without
+        self.assertEqual((self.root / "attempts").read_text(), "3")
         self.assertTrue((self.cache / "models--org--dropping" / "blobs" / "part.incomplete").exists())
+
+    def test_a_classified_failure_reaches_the_job_with_its_action(self):
+        job = self.finished(self.registry.pull_hf("org/noaccess"))
+        self.assertEqual((job.status, job.error_kind), ("error", "access_required"))
+        self.assertEqual(job.error, "You need access to this model.")
+        self.assertEqual(job.error_url, "https://huggingface.co/org/noaccess")
+        self.assertIn("authorized list", job.error_detail)
 
     def test_permanent_errors_are_not_retried(self):
         registry = self.retrying_registry()
@@ -716,6 +763,34 @@ class PullWorkerTests(unittest.TestCase):
         self.assertEqual(progress, sorted(progress))
         self.assertEqual(progress[-1], 1000)
 
+    def test_a_resumed_download_counts_files_already_in_the_cache(self):
+        # A retry only opens progress bars for files still missing, so without
+        # counting the finished ones, progress would restart near zero and the
+        # shown value would freeze until the retry caught up.
+        with tempfile.TemporaryDirectory() as cache:
+            blobs = Path(cache) / "models--org--m" / "blobs"
+            blobs.mkdir(parents=True)
+            (blobs / "sha-done").write_bytes(b"x" * 600)          # finished LFS file
+            (blobs / "git-done").write_bytes(b"x" * 10)           # finished small file
+            (blobs / "sha-part.incomplete").write_bytes(b"x" * 50)  # partial: the bar counts it
+            info = lambda *a, **k: SimpleNamespace(siblings=[
+                SimpleNamespace(rfilename="a.safetensors", size=600, blob_id="g1", lfs=SimpleNamespace(sha256="sha-done")),
+                SimpleNamespace(rfilename="config.json", size=10, blob_id="git-done", lfs=None),
+                SimpleNamespace(rfilename="b.safetensors", size=400, blob_id="g2", lfs=SimpleNamespace(sha256="sha-part"))])
+            def download(repo_id, cache_dir, tqdm_class, **kw):
+                bar = tqdm_class(total=0, unit="B")
+                bar.total = 400
+                bar.update(50)    # the resumed partial file (initial)
+                bar.update(350)
+                return "/p"
+            code, lines = self.run_worker(download, info=info, argv=("org/m", cache))
+        self.assertEqual(code, 0)
+        self.assertEqual(lines[0], {"total": 1010})
+        progress = [l["done"] for l in lines if "done" in l]
+        self.assertEqual(progress[0], 610, "starts from the bytes already on disk")
+        self.assertEqual(progress[-1], 1010)
+        self.assertTrue(all(l["total"] == 1010 for l in lines if "done" in l))
+
     def test_only_byte_bars_count_and_duplicates_are_not_summed(self):
         def download(repo_id, cache_dir, tqdm_class, **kw):
             files = tqdm_class(total=9, unit="it", desc="Fetching 9 files")
@@ -757,6 +832,45 @@ class PullWorkerTests(unittest.TestCase):
             def download(*a, _exc=exc, **k): raise _exc
             _, lines = self.run_worker(download)
             self.assertIs(lines[-1]["retryable"], expected, repr(exc))
+
+    def test_failures_become_plain_messages_with_an_action(self):
+        from huggingface_hub.errors import GatedRepoError, RepositoryNotFoundError, HfHubHTTPError
+        def http(cls, status, text):
+            return cls(text, response=SimpleNamespace(status_code=status, headers={}, request=None))
+        page = "https://huggingface.co/meta/llama"
+        cases = [
+            # exception, signed in, kind, url
+            (http(GatedRepoError, 403, "Access to model meta/llama is restricted and you are not in the authorized list."),
+             True, "access_required", page),
+            (http(GatedRepoError, 401, "Access to model meta/llama is restricted. You must be authenticated."),
+             False, "sign_in_required", page),
+            (http(GatedRepoError, 403, "Please enable access to public gated repositories in your fine-grained token settings"),
+             True, "token_permission", "https://huggingface.co/settings/tokens"),
+            (http(RepositoryNotFoundError, 401, "Repository Not Found"), False, "not_found", None),
+            (http(HfHubHTTPError, 401, "Invalid credentials in Authorization header"), True, "token_rejected", None),
+            (OSError(28, "No space left on device"), True, "disk_full", None),
+            (RuntimeError("error decoding response body"), True, None, None),
+        ]
+        for exc, signed_in, kind, url in cases:
+            failure = pull_worker.describe_failure(exc, "meta/llama", signed_in)
+            self.assertEqual((failure["kind"], failure["url"]), (kind, url), repr(exc))
+            self.assertEqual(failure["detail"], str(exc))
+            if kind:
+                self.assertNotIn("Client Error", failure["error"])
+                self.assertNotIn("Request ID", failure["error"])
+
+    def test_a_failure_line_carries_kind_url_and_detail(self):
+        from huggingface_hub.errors import GatedRepoError
+        def download(*a, **k):
+            raise GatedRepoError("403 not in the authorized list",
+                                 response=SimpleNamespace(status_code=403, headers={}, request=None))
+        with patch.object(pull_worker, "get_token", lambda: "hf_x"):
+            code, lines = self.run_worker(download)
+        self.assertEqual(code, 1)
+        self.assertEqual(lines[-1]["kind"], "access_required")
+        self.assertEqual(lines[-1]["url"], "https://huggingface.co/org/m")
+        self.assertFalse(lines[-1]["retryable"])
+        self.assertIn("authorized list", lines[-1]["detail"])
 
     def test_bad_arguments_are_an_error_not_a_crash(self):
         code, lines = self.run_worker(lambda *a, **k: "/p", argv=("only-one",))

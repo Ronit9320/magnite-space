@@ -20,6 +20,7 @@ public:
 
 signals:
     void openRepository(const QString &repo);
+    void signInRequested();                        // a failure needs a Hugging Face sign-in
     void browseRequested();
     void closeRequested();
 

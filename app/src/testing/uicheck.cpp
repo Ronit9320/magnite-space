@@ -53,6 +53,8 @@
 #include <QAccessible>
 #include "widgets/toggleswitch.h"
 #include "widgets/button.h"
+#include "widgets/settingswindow.h"
+#include "widgets/modelpicker.h"
 #include "testing/textfit.h"
 #include "testing/frameaudit.h"
 #include "widgets/tabwidget.h"
@@ -95,6 +97,8 @@
 #include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QTimer>
+#include <QHelpEvent>
+#include <QToolTip>
 #include <QVBoxLayout>
 #include <QVariant>
 #include <QUrlQuery>
@@ -217,6 +221,7 @@ struct Fixture : QTcpServer {
     bool serveActiveTraining = false;
     bool designPreview = false;
     bool packageInstallRunning = false;
+    bool hubSignedIn = false;
     bool emptyTrainingJobs = false;
     bool includeSubmittedTraining = false;
     bool deferTrainingCancellation = false;
@@ -424,6 +429,12 @@ struct Fixture : QTcpServer {
                     else if (path == "/system/packages/torch/install" && method == "POST") { packageInstallRunning=true; status=202; body=R"({"id":"torch","state":"running","log_tail":""})"; }
                     else if (path == "/system/packages/install/cancel" && method == "POST") { packageInstallRunning=false; body=R"({"cancelled":true})"; }
                     else if (path == "/system/packages") body=R"({"packages":[{"id":"llama.cpp","label":"llama.cpp","role":"Chat engine for GGUF models","installed_version":"0.3.35","state":"installed","reason":null,"size_hint":"May compile on install","installable":false},{"id":"vLLM","label":"vLLM","role":"High-throughput GPU model server","installed_version":null,"state":"unsupported","reason":"Not available on macOS","size_hint":"Several GB","installable":false},{"id":"torch","label":"PyTorch","role":"Training, adapters and Transformers inference","installed_version":null,"state":"missing","reason":null,"size_hint":"Large download, from 200 MB to several GB","installable":true},{"id":"PEFT","label":"PEFT","role":"LoRA adapters for Transformers models","installed_version":null,"state":"blocked","reason":"Needs PyTorch first","size_hint":"Small, but pulls in PyTorch dependencies","installable":false}]})";
+                    else if (path == "/system/huggingface" || path == "/system/huggingface/token") {
+                        if (method == "PUT") hubSignedIn = true;
+                        else if (method == "DELETE") hubSignedIn = false;
+                        body = hubSignedIn ? R"({"status":"signed_in","source":"app","name":"fixture-user","role":"read","detail":null})"
+                                           : R"({"status":"signed_out","source":null,"name":null,"role":null,"detail":null})";
+                    }
                     else if (path == "/system/storage") body=R"({"data_directory":"/fixture/magnite","model_cache":"/fixture/model-cache","workspace":{"bytes":820000000,"complete":true},"models":{"bytes":17800000000,"complete":false},"free_bytes":80000000000,"disk_total_bytes":245000000000,"cache_on_data_volume":true,"combined_locations":false})";
                     else if (path == "/system/logs") body=R"({"text":"Runtime ready\nNo model loaded","truncated":false})";
                     else if (path == "/adapters") body=R"([{"id":"fixture-adapter","training_job_id":"fixture-job","name":"Support assistant","base_model":"studio/sample-model","rank":8,"method":"lora","size_mb":8.5,"trained_at":"2026-09-30T10:00:00Z"},{"id":"fixture-adapter-2","name":"A long adapter name that should remain readable in a compact window","base_model":"studio/another-model","rank":16,"method":"lora","size_mb":12.3}])";
@@ -720,6 +731,41 @@ int runUiCheck(const QString &captures) {
         auto *tabs = library.findChild<QTabWidget *>("libraryTabs");
         check(tabs && tabs->count() == 5, "Library exposes five native views");
         check(!models->findChildren<ModelCard *>().isEmpty(), "Library displays real registry records");
+        {
+            // A Hub model row: Pin sits just right of Load model, toggles in one click,
+            // and a click on the row itself (not its buttons) asks for the model's Hub page.
+            ModelCard *row = nullptr;
+            for (auto *card : models->findChildren<ModelCard *>()) if (card->id() == "studio/sample-model") row = card;
+            auto *organize = row ? row->findChild<QPushButton *>("libraryOrganize") : nullptr;
+            auto *pin = row ? row->findChild<QPushButton *>("libraryPin") : nullptr;
+            QPushButton *load = nullptr;
+            if (row) for (auto *button : row->findChildren<QPushButton *>()) if (button->text() == "Load model") load = button;
+            const auto x = [&](QWidget *w) { return w->mapTo(&library, QPoint()).x(); };
+            check(organize && pin && load && x(organize) < x(load) && x(load) < x(pin), "Library: Pin sits right of Load model");
+            check(organize && organize->icon().isNull() && organize->text() == "Organize", "Library: Organize is text only, no icon");
+            QStringList opened;
+            QObject::connect(&library, &LibraryPanel::openModelRequested, &library, [&](const QString &repo) { opened << repo; });
+            const auto mouseClick = [](QWidget *target, QPoint at) {
+                const QPoint global = target->mapToGlobal(at);
+                QMouseEvent press(QEvent::MouseButtonPress, at, global, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+                QMouseEvent release(QEvent::MouseButtonRelease, at, global, Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+                QApplication::sendEvent(target, &press);
+                QApplication::sendEvent(target, &release);
+            };
+            if (pin) {
+                const bool before = pin->property("pinned").toBool();
+                mouseClick(pin, pin->rect().center()); pump();
+                pin = row->findChild<QPushButton *>("libraryPin");
+                check(pin && pin->property("pinned").toBool() != before && pin->toolTip() == (before ? "Pin" : "Unpin"), "Library: Pin toggles the row in one click");
+                check(opened.isEmpty(), "Library: clicking Pin does not open the model page");
+                mouseClick(pin, pin->rect().center()); pump();
+                check(row->findChild<QPushButton *>("libraryPin")->property("pinned").toBool() == before, "Library: Pin toggles back");
+            }
+            if (row) mouseClick(row, QPoint(8, row->height() / 2));
+            pump();
+            check(opened == QStringList{"studio/sample-model"}, "Library: clicking a Hub model row opens its Hub page");
+            check(row && row->testAttribute(Qt::WA_Hover), "Library: a Hub model row shows a hover state");
+        }
         {
             // Text-fit guard for the Library rows at a realistic small-window width.
             const int storedSize=QSettings().value("appearance/interfaceSize",1).toInt();
@@ -2350,33 +2396,47 @@ int runUiCheck(const QString &captures) {
     check(chat.findChild<QWidget *>("chatActivity")->isHidden() && chat.findChildren<ChatBubble *>().size()==2,"chat success ends animation and displays response");
     capture(&chat,"chat-conversation");
     fixture.holdChat=true; input->setPlainText("Continue"); send->click(); pump();
-    auto *modelAction = chat.findChild<QPushButton *>("conversationModelAction");
-    check(!chat.findChild<QWidget *>("chatActivity")->isHidden() && !modelAction->isEnabled()
-          && modelAction->text() == "Unload model",
+    auto *picker = chat.findChild<ModelPicker *>("conversationModelPicker");
+    // The picker's list: Unload sits at its bottom; a row (or a typed ID) is chosen with Enter.
+    const auto pickerUnload = [&] {
+        picker->showPopup(); pump();
+        auto *unload = picker->popup() ? picker->popup()->findChild<QPushButton *>("modelPickerUnload") : nullptr;
+        if (unload && unload->isVisible()) unload->click();   // no pump: the checks below see the request in flight
+        else picker->hidePopup();
+    };
+    const auto pickerChoose = [&](const QString &filter) {
+        picker->showPopup(); pump();
+        auto *field = picker->popup() ? picker->popup()->findChild<QLineEdit *>("modelPickerFilter") : nullptr;
+        if (!field) { picker->hidePopup(); return; }
+        field->setText(filter); pump();
+        key(field, Qt::Key_Return); pump();
+    };
+    check(!chat.findChild<QWidget *>("chatActivity")->isHidden() && picker && !picker->isEnabled()
+          && picker->currentText() != "Choose a model",
           "streaming prevents model loads and unloads");
     QMetaObject::invokeMethod(&chat,"onClearChat"); pump();
     check(chat.findChild<QWidget *>("chatActivity")->isHidden() && chat.findChild<QLabel *>("emptyConversation")->isVisible(),"new chat stops a live stream and restores welcome");
     {
-        auto *picker = chat.findChild<QComboBox *>("conversationModelPicker");
         auto *status = chat.findChild<QLabel *>("statusLabel");
+        const QString loadedText = picker->currentText();
         input->setPlainText("Draft to keep");
         fixture.unloadStatus = 409;
-        modelAction->click();
-        check(chat.isBusy() && !modelAction->isEnabled() && !send->isEnabled(), "unloading blocks concurrent model and chat actions");
-        check(waitUntil([&] { return modelAction->isEnabled() && modelAction->text() == "Unload model"
+        pickerUnload();
+        check(chat.isBusy() && !picker->isEnabled() && !send->isEnabled(), "unloading blocks concurrent model and chat actions");
+        check(waitUntil([&] { return picker->isEnabled() && picker->currentText() == loadedText
                                       && status->text().contains("Unload failed: Model is busy"); }),
               "a refused unload reports the error and keeps the loaded model available");
         fixture.unloadStatus = 200;
-        modelAction->click();
-        check(waitUntil([&] { return !chat.isBusy() && modelAction->isEnabled() && modelAction->text() == "Load model"; })
+        pickerUnload();
+        check(waitUntil([&] { return !chat.isBusy() && picker->isEnabled() && picker->currentText() == "Choose a model"; })
+              && picker->property("primary").toBool()
               && !fixture.inferenceLoaded && !send->isEnabled() && input->toPlainText() == "Draft to keep",
-              "unload clears the loaded model and preserves the draft");
+              "unload clears the loaded model, makes choosing one the next step and preserves the draft");
         QString loadedName;
         const auto announce = QObject::connect(&chat, &ChatPanel::modelLoaded, &chat, [&](const QString &name) { loadedName = name; });
-        picker->setEditText("studio/sample-model");
-        modelAction->click();
-        check(waitUntil([&] { return modelAction->isEnabled() && modelAction->text() == "Unload model"; })
-              && fixture.inferenceLoaded, "the same button offers Unload model after loading");
+        pickerChoose("Sample local");
+        check(waitUntil([&] { return picker->isEnabled() && picker->currentText() == "Sample local model"; })
+              && fixture.inferenceLoaded && !picker->property("primary").toBool(), "choosing a model in the picker loads it");
         // The toast uses the picker's readable name ("Sample local model"), never an ID or a cache path.
         check(!loadedName.isEmpty() && loadedName == picker->currentText() && !loadedName.contains('/')
               && !status->text().startsWith("Loaded"),
@@ -2385,37 +2445,55 @@ int runUiCheck(const QString &captures) {
         input->clear();
     }
     {
-        // Picking a model from the list is a finished choice: no text cursor stays blinking after its name.
-        auto *picker = chat.findChild<QComboBox *>("conversationModelPicker");
-        while (picker->count() < 2) picker->addItem(QString("Sample model %1").arg(picker->count()), "studio/sample-model");
-        picker->setCurrentIndex(0);
-        // An editable combo keeps focus itself and shows the cursor in its line edit.
-        const auto editing = [&] { auto *focus = chat.window()->focusWidget(); return focus == picker || focus == picker->lineEdit(); };
+        // The picker is a button with a list: no text field of its own, so no cursor after a choice.
+        // Its list opens upward over the conversation and marks the loaded model.
+        check(picker->findChildren<QLineEdit *>().size() <= 1 && !qobject_cast<QComboBox *>(static_cast<QWidget *>(picker)),
+              "the composer's model picker has no text field of its own");
         chat.activateWindow();
-        picker->lineEdit()->setFocus();
-        pump();
-        const bool editingBefore = editing();
-        picker->showPopup();
-        auto *view = picker->view();
-        waitUntil([&] { return view->isVisible(); }, 1500);
-        pump(QApplication::doubleClickInterval() + 100);   // a release right after opening is ignored
-        const QModelIndex row = view->model()->index(1, 0);
-        view->setCurrentIndex(row);
-        const QPointF at = view->visualRect(row).center();
-        QMouseEvent release(QEvent::MouseButtonRelease, at, view->viewport()->mapToGlobal(at), Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
-        QApplication::sendEvent(view->viewport(), &release);
-        waitUntil([&] { return !view->isVisible(); }, 1500);
-        pump(200);
-        check(editingBefore && picker->currentIndex() == 1 && !editing(),
-              "choosing a model from the list leaves no text cursor in the picker");
-        // The arrow keys in the closed picker still step through models while it keeps the cursor.
-        picker->lineEdit()->setFocus();
-        pump();
-        key(picker, Qt::Key_Up);
-        pump(100);
-        check(picker->currentIndex() == 0 && editing(),
-              "the arrow keys step through models without leaving the picker");
-        picker->setEditText("studio/sample-model");
+        picker->showPopup(); pump();
+        auto *popup = picker->popup();
+        auto *list = popup ? popup->findChild<QListWidget *>("modelPickerList") : nullptr;
+        check(popup && popup->isVisible() && popup->geometry().bottom() < picker->mapToGlobal(QPoint()).y(),
+              "the model list opens upward, above the composer");
+        bool marked = false;
+        if (list) for (int i = 0; i < list->count(); ++i)
+            marked |= list->item(i)->text() == "Sample local model" && list->item(i)->data(Qt::AccessibleDescriptionRole).toString() == "Loaded";
+        check(marked, "the loaded model is marked in the list");
+        if (popup) { capture(popup, "chat-model-picker-list"); capture(&chat, "chat-model-picker"); }
+        picker->hidePopup(); pump();
+        auto *focus = chat.window()->focusWidget();
+        check(!qobject_cast<QLineEdit *>(focus) || !picker->isAncestorOf(focus), "closing the list leaves no cursor in the picker");
+    }
+    {
+        // On its own: the arrow keys move through the list from the filter, Enter picks, and a filter
+        // that matches nothing offers to load the typed text as a model ID.
+        QWidget host; auto *row = new QHBoxLayout(&host);
+        auto *alone = new ModelPicker(&host); row->addWidget(alone);
+        alone->setModels({{"First model", "org/first"}, {"Second model", "org/second"}});
+        host.resize(400, 300); host.show(); pump();
+        QStringList chosen;
+        QObject::connect(alone, &ModelPicker::chosen, &host, [&](const QString &id) { chosen << id; });
+        alone->showPopup(); pump();
+        auto *field = alone->popup()->findChild<QLineEdit *>("modelPickerFilter");
+        key(field, Qt::Key_Down); key(field, Qt::Key_Return); pump();
+        check(chosen == QStringList{"org/second"} && !alone->isPopupVisible(), "picker: Down then Enter picks the next model and closes the list");
+        alone->showPopup(); pump();
+        field->setText("someone/unlisted-model"); pump();
+        auto *list = alone->popup()->findChild<QListWidget *>("modelPickerList");
+        check(list && list->count() == 1 && list->item(0)->text() == "Load “someone/unlisted-model”", "picker: an unmatched filter offers to load it as a model ID");
+        key(field, Qt::Key_Return); pump();
+        check(chosen.size() == 2 && chosen.last() == "someone/unlisted-model", "picker: Enter loads the typed model ID");
+        alone->showPopup(); pump();
+        key(field, Qt::Key_Escape); pump();
+        check(!alone->isPopupVisible() && chosen.size() == 2, "picker: Escape closes the list without choosing");
+        auto *unload = alone->popup()->findChild<QPushButton *>("modelPickerUnload");
+        alone->showPopup(); pump();
+        check(unload && !unload->isVisible(), "picker: Unload is offered only while a model is loaded");
+        alone->hidePopup();
+        alone->setLoadedId("org/first");
+        alone->showPopup(); pump();
+        check(unload && unload->isVisible(), "picker: Unload shows while a model is loaded");
+        alone->hidePopup();
     }
     auto *utilization = chat.findChild<QLabel *>("conversationUtilization");
     check(utilization && waitUntil([&] { return utilization->text() == "GPU 94%"; }),
@@ -2511,8 +2589,6 @@ int runUiCheck(const QString &captures) {
         header.setBackendClient(&client);
         header.resize(800, 628);
         header.show();
-        auto *picker = header.findChild<QComboBox *>("conversationModelPicker");
-        picker->setCurrentText("studio/sample-model");
         auto *settingsIcon = header.findChild<QPushButton *>("chatSettingsToggle");
         auto *knowledgeIcon = header.findChild<QPushButton *>("conversationKnowledgeToggle");
         const bool wasDark = Theme::isDark();
@@ -2557,7 +2633,7 @@ int runUiCheck(const QString &captures) {
             int before=requests();
             chat.refreshEngineStatus();
             check(waitUntil([&]{ return requests()>before && ring->isVisible(); }),"meter appears once a model is known to be loaded");
-            check(ring->toolTip().contains("1,000 of 4,096") && ring->toolTip().contains("256 reserved") && !bar->isVisible() && !banner->isVisible(),"default Ring shows the numbers on hover; bar and banner stay hidden");
+            check(ring->toolTip().startsWith("69% of context left") && ring->toolTip().contains("2,840 of 4,096 tokens left") && ring->toolTip().contains("1,000 used") && ring->toolTip().contains("256 reserved") && !bar->isVisible() && !banner->isVisible(),"default Ring shows how much context is left on hover; bar and banner stay hidden: "+ring->toolTip());
             check(lastUsage().value("max_tokens").toInt()==256,"usage request carries the Response tokens reserve");
 
             fixture.usageUsed=3000; chat.refreshContextUsage();
@@ -2578,9 +2654,9 @@ int runUiCheck(const QString &captures) {
             fixture.usageUsed=1000; fixture.holdUsageOnce=true; before=requests();
             chat.refreshContextUsage(); waitUntil([&]{ return requests()==before+1; });
             fixture.usageUsed=2000; chat.refreshContextUsage();
-            check(waitUntil([&]{ return ring->toolTip().contains("2,000 of"); }),"the newer usage reply is shown");
+            check(waitUntil([&]{ return ring->toolTip().contains("2,000 used"); }),"the newer usage reply is shown");
             fixture.releaseHeldUsage(); pump(300);
-            check(ring->toolTip().contains("2,000 of"),"a late, older usage reply is ignored");
+            check(ring->toolTip().contains("2,000 used"),"a late, older usage reply is ignored");
 
             fixture.usageStatus=409; chat.refreshContextUsage();
             check(waitUntil([&]{ return !ring->isVisible(); }),"a backend that reports no model hides the meter");
@@ -3496,7 +3572,8 @@ int runUiCheck(const QString &captures) {
         chat.hide();
     }
     settings.show(); pump();
-    bool hosted=false; for(auto *edit:settings.findChildren<QLineEdit *>()) hosted|=edit->echoMode()==QLineEdit::Password;
+    // No hosted-inference API keys. The one secret field is the Hugging Face download token.
+    bool hosted=false; for(auto *edit:settings.findChildren<QLineEdit *>()) hosted|=edit->echoMode()==QLineEdit::Password && edit->objectName()!="hubAccountToken";
     QComboBox *engineCombo=nullptr; for(auto *combo:settings.findChildren<QComboBox *>()) if(combo->accessibleName()=="Default inference engine") engineCombo=combo;
     check(!hosted && engineCombo && engineCombo->count()==3,"Settings exposes only supported local engines");
     auto *motion=settings.findChild<QCheckBox *>("reducedMotionToggle"); motion->setChecked(true);
@@ -4197,6 +4274,32 @@ int runUiCheck(const QString &captures) {
         int asked=0; QObject::connect(&bar,&Sidebar::newChatRequested,[&]{ ++asked; });
         plus->click();
         check(asked==1,"sidebar: the + asks for a new chat");
+        check(plus->isFlat()&&plus->property("selected").toBool(),"sidebar: the + is a plain icon, accent while a new conversation is open");
+        bar.history()->setChats(saved,saved.first().id); pump();
+        check(!plus->property("selected").toBool(),"sidebar: the + goes back to the plain tint once a saved chat is open");
+        bar.history()->setChats(saved,QString()); pump();
+        check(plus->property("selected").toBool(),"sidebar: starting a new conversation makes the + accent again");
+        bar.setCurrentPanel(1); pump();
+        check(!plus->property("selected").toBool(),"sidebar: the + is not accent on another workspace");
+        bar.setCurrentPanel(4); pump();
+        {
+            // A dialog's close button takes focus when the dialog opens; that must not fill it.
+            // Keyboard focus (Tab) still shows.
+            SettingsDetailDialog dialog;
+            auto *layout=new QVBoxLayout(&dialog);
+            auto *close=Ui::dialogCloseButton(&dialog);
+            layout->addWidget(close);
+            dialog.resize(120,80); dialog.show(); pump();
+            close->clearFocus(); pump();
+            const QImage resting=close->grab().toImage();
+            close->setFocus(Qt::ActiveWindowFocusReason); pump();
+            const QImage opened=close->grab().toImage();
+            close->clearFocus(); close->setFocus(Qt::TabFocusReason); pump();
+            const QImage tabbed=close->grab().toImage();
+            check(close->property("quietFocus").toBool()&&resting==opened,"dialog close: focus from opening the dialog leaves the ✕ unhighlighted");
+            check(resting!=tabbed,"dialog close: keyboard focus still highlights the ✕");
+            dialog.close();
+        }
         auto *listNew=bar.history()->findChild<QPushButton *>("historyNew");
         bar.setBusy(true);
         check(listNew&&!plus->isEnabled()&&!listNew->isEnabled(),"sidebar: busy turns off the + and the list's New chat row together");
@@ -4471,7 +4574,17 @@ int runUiCheck(const QString &captures) {
         check(meter.warningText()=="Reduce Response tokens","reserve larger than the window asks to reduce Response tokens");
         meter.setStyle(Style::Ring); meter.setUsage(1400,256,4096,true); pump();
         check(meter.ring()->isVisible() && !meter.bar()->isVisible() && !meter.banner()->isVisible(),"Ring style shows only the ring");
-        check(meter.ring()->toolTip().contains("1,400 of 4,096") && meter.ring()->toolTip().contains("256 reserved"),"ring tooltip gives the exact numbers");
+        check(meter.remaining()==2440 && meter.ring()->toolTip().startsWith("60% of context left") && meter.ring()->toolTip().contains("2,440 of 4,096 tokens left") &&
+              meter.ring()->toolTip().contains("1,400 used") && meter.ring()->toolTip().contains("256 reserved"),"ring tooltip leads with the context left, then the exact numbers");
+        {
+            QHelpEvent hover(QEvent::ToolTip, meter.ring()->rect().center(), meter.ring()->mapToGlobal(meter.ring()->rect().center()));
+            QApplication::sendEvent(meter.ring(), &hover); pump(60);
+            check(QToolTip::isVisible() && QToolTip::text().contains("of context left"),"hovering the ring pops up the context left: "+QToolTip::text());
+            QToolTip::hideText();
+        }
+        meter.setUsage(4000,256,4096,true);
+        check(meter.remaining()==0 && meter.ring()->toolTip().startsWith("0% of context left"),"a full window never reports negative room");
+        meter.setUsage(1400,256,4096,true);
         meter.setStyle(Style::Bar); pump();
         check(!meter.ring()->isVisible() && meter.bar()->isVisible(),"Bar style shows only the bar");
         auto *barLabel=meter.bar()->findChild<QLabel *>("contextBarText");

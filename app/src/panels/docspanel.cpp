@@ -191,9 +191,6 @@ void DocsPanel::setupUi() {
     m_forward->setFixedWidth(28);
     top->addWidget(m_forward);
     top->addWidget(text("Docs", "docsToolbarTitle"));
-    m_toolbarSubtitle = text("/   Guides, models & data.", "docsHint");
-    m_toolbarSubtitle->setWordWrap(false);
-    top->addWidget(m_toolbarSubtitle);
     top->addStretch();
     m_search = new QLineEdit;
     m_search->setObjectName("docsSearch");
@@ -722,14 +719,10 @@ QWidget *DocsPanel::collectionRow(const DocsArticle &article) {
 void DocsPanel::renderCollection(QVBoxLayout *body) {
     const bool saved = m_route.kind == "saved";
     body->setSpacing(14);
-    // Header in the shape the Library and Training pages use: title, one-line summary, a quiet facts strip.
+    // Header in the shape the Library and Training pages use: title, then a quiet facts strip.
     auto *header = new QVBoxLayout;
     header->setSpacing(4);
     header->addWidget(text(saved ? "Saved articles" : "All articles", "docsPageTitle"));
-    header->addWidget(text(saved ? "Explanations and examples you want to return to."
-                                 : "Guides to the app and the ideas behind models, data and training. "
-                                   "Every article stands on its own.",
-                           "docsPageSubtitle"));
     body->addLayout(header);
     {
         auto *facts = frame("docsFacts");
@@ -1627,7 +1620,6 @@ void DocsPanel::updateResponsive() {
     } else
         m_navigation->setVisible(m_navOpen);
     m_menu->setVisible(m_compact && !m_focus);
-    m_toolbarSubtitle->setVisible(width() >= 980);
     if (m_navOpen) {
         m_scrim->setGeometry(m_shell->rect());
         m_navigation->setGeometry(0, 0, 222, m_shell->height());

@@ -7,6 +7,7 @@
 #include "panels/modelcard.h"
 #include "theme.h"
 #include "widgets/button.h"
+#include "widgets/clicksurface.h"
 #include "widgets/combobox.h"
 #include "widgets/flowlayout.h"
 #include "widgets/progressbar.h"
@@ -387,7 +388,7 @@ ModelHubPanel::ModelHubPanel(QWidget *parent)
     connect(find, &QShortcut::activated, this, [this] { backToDiscovery(); m_search->setFocus(); m_search->selectAll(); });
     auto *back = new QShortcut(QKeySequence(Qt::ALT | Qt::Key_Left), this);
     back->setContext(Qt::WidgetWithChildrenShortcut);
-    connect(back, &QShortcut::activated, this, &ModelHubPanel::backToDiscovery);
+    connect(back, &QShortcut::activated, this, &ModelHubPanel::goBack);
 }
 
 void ModelHubPanel::setupDiscovery() {
@@ -395,48 +396,56 @@ void ModelHubPanel::setupDiscovery() {
     auto *layout = new QVBoxLayout(m_discovery);
     layout->setContentsMargins(0, 0, 0, 16);
     layout->setSpacing(18);
-    layout->addWidget(label("Model hub", "hubPageTitle", m_discovery));
-    layout->addWidget(label("Find, understand and run the right model for your work.", "panelSubtitle", m_discovery));
-    auto *deviceCard = new QFrame(m_discovery);
-    deviceCard->setObjectName("hubDeviceCard");
-    auto *device = new QHBoxLayout(deviceCard);
-    device->setContentsMargins(18, 15, 18, 15);
-    device->setSpacing(14);
-    auto *deviceIcon = label({}, "hubDeviceIcon", deviceCard);
+    // The title row carries this computer as one quiet status line: chip, memory, a usage
+    // meter and what is free now. Details opens every reading. On a narrow page the line
+    // drops under the title instead of squeezing it.
+    m_head = new QBoxLayout(QBoxLayout::LeftToRight);
+    m_head->setSpacing(16);
+    m_title = label("Model hub", "hubPageTitle", m_discovery);
+    m_head->addWidget(m_title, 1);
+    m_deviceStrip = new QWidget(m_discovery);
+    m_deviceStrip->setObjectName("hubDeviceStrip");
+    auto *device = new QHBoxLayout(m_deviceStrip);
+    device->setContentsMargins(0, 0, 0, 0);
+    device->setSpacing(10);
+    auto *deviceIcon = label({}, "hubDeviceIcon", m_deviceStrip);
     deviceIcon->setProperty("themeIcon", "cpu");
-    deviceIcon->setProperty("themeIconSize", 22);
-    deviceIcon->setPixmap(Theme::coloredIcon("cpu", QColor(Theme::textSecondary()), 22).pixmap(22, 22));
-    deviceIcon->setFixedSize(28, 28);
+    deviceIcon->setProperty("themeIconSize", 15);
+    deviceIcon->setPixmap(Theme::coloredIcon("cpu", QColor(Theme::textSecondary()), 15).pixmap(15, 15));
+    deviceIcon->setFixedSize(16, 16);
     deviceIcon->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
     device->addWidget(deviceIcon);
-    auto *deviceName = new QVBoxLayout;
-    deviceName->setSpacing(4);
-    deviceName->addWidget(label("Your device", "hubDeviceTitle", deviceCard));
-    m_device = label("Waiting for hardware readings…", "hubSmallMeta", deviceCard);
-    deviceName->addWidget(m_device);
-    device->addLayout(deviceName, 2);
-    auto *memory = new QVBoxLayout;
-    memory->setSpacing(7);
-    m_deviceMeta = label("Memory unavailable", "hubSmallMeta", deviceCard);
-    // One line ("6.3 GB / 8.6 GB UNIFIED/SYSTEM RAM in use"); the device name column gives way instead.
-    m_deviceMeta->setWordWrap(false);
-    m_deviceMeta->setSizePolicy(QSizePolicy::Minimum, QSizePolicy::Preferred);
-    memory->addWidget(m_deviceMeta);
-    m_deviceUsage = new ProgressBar(deviceCard);
+    m_device = label("Reading your hardware…", "hubDeviceName", m_deviceStrip);
+    device->addWidget(m_device);
+    m_deviceMeta = label({}, "hubMeta", m_deviceStrip);
+    device->addWidget(m_deviceMeta);
+    m_deviceUsage = new ProgressBar(m_deviceStrip);
     m_deviceUsage->setObjectName("hubDeviceUsage");
     m_deviceUsage->setAccessibleName("Device memory in use");
     m_deviceUsage->setRange(0, 100);
     m_deviceUsage->setTextVisible(false);
-    m_deviceUsage->setFixedHeight(5);
+    m_deviceUsage->setFixedSize(72, 4);
+    m_deviceUsage->setProperty("raisedTrack", true);   // on the bare canvas the inset track would vanish
     m_deviceUsage->hide();
-    memory->addWidget(m_deviceUsage);
-    device->addLayout(memory, 1);
-    m_deviceButton = new Button("Device details", deviceCard);
+    device->addWidget(m_deviceUsage);
+    m_deviceFree = label({}, "hubMeta", m_deviceStrip);
+    m_deviceFree->setObjectName("hubDeviceFree");
+    device->addWidget(m_deviceFree);
+    m_deviceButton = new Button("Details", m_deviceStrip);
     m_deviceButton->setObjectName("hubDeviceDetails");
-    m_deviceButton->setMinimumWidth(112);
+    m_deviceButton->setFlat(true);
+    m_deviceButton->setProperty("quietFocus", true);
+    m_deviceButton->setAccessibleName("Device details");
+    m_deviceButton->setToolTip("Every reading for this computer");
     connect(m_deviceButton, &QPushButton::clicked, this, &ModelHubPanel::showDeviceDetails);
     device->addWidget(m_deviceButton);
-    layout->addWidget(deviceCard);
+    for (auto *text : {m_device, m_deviceMeta, m_deviceFree}) {
+        text->setWordWrap(false);
+        text->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
+    }
+    m_head->addWidget(m_deviceStrip, 0, Qt::AlignVCenter);
+    layout->addLayout(m_head);
+    m_discovery->installEventFilter(this);
 
     auto *search = new QHBoxLayout;
     m_search = new QLineEdit(m_discovery);
@@ -728,11 +737,19 @@ void ModelHubPanel::renderCards() {
         frame->setProperty("repo", repo);
         frame->setProperty("selected", m_compared.contains(repo));
         frame->setMinimumWidth(300);
+        // The whole card opens the model; Compare and the links inside keep their own clicks.
+        ClickSurface::install(frame, [this, repo] { openDetails(repo); });
         auto *body = new QVBoxLayout(frame);
         body->setContentsMargins(18, 16, 18, 14);
         body->setSpacing(10);
         auto *top = new QHBoxLayout;
         top->addWidget(publisherRow(repo.section('/', 0, 0), frame), 1);
+        frame->setProperty("hubModel", model);
+        auto *fitBadge = label({}, "hubFitBadge", frame);
+        fitBadge->setWordWrap(false);
+        fitBadge->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+        fitBadge->hide();
+        top->addWidget(fitBadge);
         if (model.value("downloaded").toBool()) top->addWidget(pill("✓ Local", frame, "hubLocalPill"));
         auto *compare = new Button("Compare", frame);
         compare->setCheckable(true);
@@ -757,6 +774,7 @@ void ModelHubPanel::renderCards() {
         top->addWidget(compare);
         body->addLayout(top);
         auto *name = modelLink(repo, frame);
+        name->setProperty("noFill", true);   // the card shows the hover, not a box around the name
         connect(name, &QPushButton::clicked, this, [this, repo] { openDetails(repo); });
         body->addWidget(name);
         auto *summary = label(description(model), "hubCardDescription", frame);
@@ -791,6 +809,9 @@ void ModelHubPanel::renderCards() {
             metrics->addLayout(column, 1);
         }
         body->addLayout(metrics);
+        auto *fitNote = label({}, "hubFitNote", frame);
+        fitNote->hide();
+        body->addWidget(fitNote);
         body->addStretch();
         body->addWidget(rule(frame));
         auto *popularity = new QHBoxLayout;
@@ -834,6 +855,7 @@ void ModelHubPanel::renderCards() {
     m_compareCount->setText(m_compared.size() == 1 ? QString("1 of 3 selected · Select one more to compare") : QString("%1 of 3 models selected").arg(m_compared.size()));
     m_compareButton->setEnabled(m_compared.size() >= 2);
     updateCompareAvailability();
+    updateFitBadges();
     m_cardHost->updateGeometry();
 }
 
@@ -1008,6 +1030,7 @@ void ModelHubPanel::openDetails(const QString &repo) {
         }
         renderDetails();
     });
+    loadSimilar(repo, generation);
 }
 
 void ModelHubPanel::renderDetails() {
@@ -1033,10 +1056,11 @@ void ModelHubPanel::renderDetails() {
     m_memoryStatus = nullptr;
     m_estimateDetail = nullptr;
     m_detailDevice = nullptr;
-    auto *back = new Button("← Back to models", m_details);
+    m_similarHost = nullptr;
+    auto *back = new Button(m_returnTo.isEmpty() ? "← Back to models" : "← Back to " + m_returnTo, m_details);
     back->setFlat(true);
     back->setObjectName("hubBack");
-    connect(back, &QPushButton::clicked, this, &ModelHubPanel::backToDiscovery);
+    connect(back, &QPushButton::clicked, this, &ModelHubPanel::goBack);
     m_detailLayout->addWidget(back, 0, Qt::AlignLeft);
     auto *heading = new QHBoxLayout;
     heading->setSpacing(22);
@@ -1355,12 +1379,140 @@ void ModelHubPanel::renderDetails() {
     railLayout->addStretch();
     columns->addWidget(rail, 0, Qt::AlignTop);
     m_detailLayout->addLayout(columns);
+    m_similarHost = new QWidget(m_details);
+    m_similarHost->setObjectName("hubSimilar");
+    auto *similar = new QVBoxLayout(m_similarHost);
+    similar->setContentsMargins(0, 10, 0, 0);
+    similar->setSpacing(12);
+    m_detailLayout->addWidget(m_similarHost);
+    renderSimilar();
     m_detailLayout->addStretch();
     updateEstimate();
     updateDownloadUi();
 }
 
+// Models like the open one: its family first (other sizes, instruct and quantized builds), topped
+// up with popular models of the same task when the family is small. Two Hub searches at most.
+void ModelHubPanel::loadSimilar(const QString &repo, quint64 generation) {
+    m_similarFor = repo;
+    m_similar.clear();
+    m_similarNote.clear();
+    m_similarLoading = true;
+    if (!m_client || !m_client->isReady()) { m_similarLoading = false; return; }
+    constexpr int shown = 6;
+    const QString family = ModelFacts::familyQuery(repo);
+    auto keep = [this, repo](const QJsonDocument &document) {
+        if (!document.isArray()) return;
+        for (const auto &value : document.array()) {
+            const auto model = value.toObject();
+            const auto id = repoId(model);
+            if (id.isEmpty() || id.compare(repo, Qt::CaseInsensitive) == 0 || m_similar.size() >= shown) continue;
+            const bool seen = std::any_of(m_similar.begin(), m_similar.end(),
+                                          [&id](const QJsonObject &entry) { return repoId(entry).compare(id, Qt::CaseInsensitive) == 0; });
+            if (!seen) m_similar.append(model);
+        }
+    };
+    auto current = [this, repo, generation] { return generation == m_detailGeneration && repo == m_detailRepo; };
+    auto byTask = [this, keep, current] {
+        QString task = m_detailData.value("pipeline_tag").toString();
+        if (task.isEmpty()) task = defaultHubTask;
+        QUrlQuery query;
+        query.addQueryItem("q", QString());
+        query.addQueryItem("limit", QString::number(shown + 2));
+        query.addQueryItem("task", task);
+        const QString name = taskLabel(task);
+        request("/models/discover?" + query.toString(QUrl::FullyEncoded), [this, keep, current, name](int code, const QJsonDocument &document) {
+            if (!current()) return;
+            const bool had = !m_similar.isEmpty();
+            if (code == 200) keep(document);
+            if (!had) m_similarNote = "Popular " + name.toLower() + " models";
+            else if (m_similarNote.isEmpty()) m_similarNote = "Related models";
+            m_similarLoading = false;
+            renderSimilar();
+        });
+    };
+    if (family.isEmpty()) { byTask(); return; }
+    QUrlQuery query;
+    query.addQueryItem("q", family);
+    query.addQueryItem("limit", QString::number(shown * 2));
+    request("/models/discover?" + query.toString(QUrl::FullyEncoded), [this, keep, current, byTask, family](int code, const QJsonDocument &document) {
+        if (!current()) return;
+        if (code == 200) keep(document);
+        if (m_similar.size() >= 3) {
+            m_similarNote = QString("Other versions and sizes of %1").arg(family);
+            m_similarLoading = false;
+            renderSimilar();
+            return;
+        }
+        if (!m_similar.isEmpty()) m_similarNote = QString("Other versions of %1, and related models").arg(family);
+        byTask();
+    });
+}
+
+void ModelHubPanel::renderSimilar() {
+    if (!m_similarHost) return;
+    auto *layout = m_similarHost->layout();
+    clearLayout(layout);
+    const bool ours = m_similarFor.compare(m_detailRepo, Qt::CaseInsensitive) == 0;
+    if (!ours || (!m_similarLoading && m_similar.isEmpty())) {
+        m_similarHost->hide();
+        return;
+    }
+    m_similarHost->show();
+    auto *column = static_cast<QVBoxLayout *>(layout);
+    auto *heading = new QVBoxLayout;
+    heading->setSpacing(4);
+    heading->addWidget(label("Similar models", "hubSectionTitle", m_similarHost));
+    auto *note = label(m_similarLoading ? "Finding similar models…" : m_similarNote, "hubMeta", m_similarHost);
+    note->setObjectName("hubSimilarNote");
+    heading->addWidget(note);
+    column->addLayout(heading);
+    if (m_similarLoading) return;
+    auto *grid = new QGridLayout;
+    grid->setHorizontalSpacing(12);
+    grid->setVerticalSpacing(12);
+    constexpr int perRow = 3;
+    for (int i = 0; i < m_similar.size(); ++i) {
+        const auto model = m_similar[i];
+        const auto repo = repoId(model);
+        auto *card = new QFrame(m_similarHost);
+        card->setObjectName("hubSimilarCard");
+        card->setProperty("repo", repo);
+        ClickSurface::install(card, [this, repo] { openDetails(repo); });
+        auto *body = new QVBoxLayout(card);
+        body->setContentsMargins(16, 14, 16, 12);
+        body->setSpacing(8);
+        auto *top = new QHBoxLayout;
+        top->addWidget(publisherRow(repo.section('/', 0, 0), card), 1);
+        if (model.value("downloaded").toBool()) top->addWidget(pill("✓ Local", card, "hubLocalPill"));
+        body->addLayout(top);
+        auto *name = modelLink(repo, card);
+        name->setProperty("noFill", true);   // the card shows the hover, not a box around the name
+        connect(name, &QPushButton::clicked, this, [this, repo] { openDetails(repo); });
+        body->addWidget(name);
+        QStringList tags;
+        if (!taskName(model).isEmpty()) tags << taskName(model);
+        if (model.value("parameters").toDouble() > 0) tags << number(model.value("parameters").toDouble());
+        if (model.value("formats").toArray().contains("gguf")) tags << "GGUF";
+        addPills(body, tags);
+        body->addStretch();
+        body->addWidget(label(countLabel(model.value("downloads").toDouble()) + " downloads  ·  " +
+                              countLabel(model.value("likes").toDouble()) + " likes", "hubSmallMeta", card));
+        grid->addWidget(card, i / perRow, i % perRow);
+    }
+    for (int c = 0; c < perRow; ++c) grid->setColumnStretch(c, 1);
+    column->addLayout(grid);
+}
+
+// Back from a model page: to the list, or to the workspace that opened the page.
+void ModelHubPanel::goBack() {
+    const bool elsewhere = !m_returnTo.isEmpty() && m_pages->currentIndex() == 1;
+    backToDiscovery();
+    if (elsewhere) emit returnRequested();
+}
+
 void ModelHubPanel::backToDiscovery() {
+    m_returnTo.clear();
     ++m_detailGeneration;
     status({});
     m_pages->setCurrentIndex(0);
@@ -1376,6 +1528,7 @@ void ModelHubPanel::backToDiscovery() {
     m_memoryBar = nullptr;
     m_memoryStatus = nullptr;
     m_detailDevice = nullptr;
+    m_similarHost = nullptr;
     renderCards();
     updateDownloadUi();   // the strip returns for a download whose page was open
     // The cards were rebuilt while hidden; lay them out now so the old position exists again.
@@ -1448,18 +1601,72 @@ void ModelHubPanel::updateDeviceUi() {
     m_device->setText(measured ? known(m_telemetry.value("device").toString()) : m_deviceLoading ? "Reading your hardware…" : "Hardware readings unavailable");
     const double total = m_telemetry.value("total_bytes").toDouble();
     const bool hasMemory = total > 0 && m_telemetry.value("used_bytes").isDouble();
+    const QString kind = m_telemetry.value("kind").toString();
+    const QString memory = kind == "VRAM" ? QString("GPU memory") : kind.isEmpty() ? QString("memory") : kind.toLower();
     m_deviceUsage->setVisible(hasMemory);
+    m_deviceMeta->setVisible(total > 0);
+    m_deviceFree->setVisible(hasMemory || !measured);
+    // One word for the memory: "GPU" (VRAM), "unified" (Apple's "Unified/system RAM"), "RAM", or plain "memory".
+    const QString word = kind == "VRAM" ? QString("GPU") : kind.contains("unified", Qt::CaseInsensitive) ? QString("unified")
+                       : kind.contains("RAM", Qt::CaseInsensitive) ? QString("RAM") : QString("memory");
+    if (total > 0) m_deviceMeta->setText(bytes(m_telemetry.value("total_bytes")) + " " + word);
     if (hasMemory) {
         const double used = m_telemetry.value("used_bytes").toDouble();
         m_deviceUsage->setValue(qBound(0, qRound(used / total * 100), 100));
-        const QString kind = m_telemetry.value("kind").toString();
-        m_deviceMeta->setText(QString("%1 of %2 %3 in use").arg(bytes(m_telemetry.value("used_bytes")), bytes(m_telemetry.value("total_bytes")),
-                                                               kind == "VRAM" ? QString("GPU memory") : kind.isEmpty() ? QString("memory") : kind.toLower()).simplified());
-    } else m_deviceMeta->setText(m_deviceLoading ? "Updating memory readings…" : "Memory measurements unavailable");
+        const QString sentence = QString("%1 of %2 %3 in use").arg(bytes(m_telemetry.value("used_bytes")), bytes(m_telemetry.value("total_bytes")), memory).simplified();
+        m_deviceUsage->setToolTip(sentence);
+        m_deviceUsage->setAccessibleDescription(sentence);
+        m_deviceFree->setText(ModelCard::formatBytes(static_cast<qint64>(std::max(0.0, total - used))) + " free");
+        m_deviceFree->setToolTip(sentence);
+    } else m_deviceFree->setText(m_deviceLoading ? "Updating…" : measured ? QString() : "Memory unavailable");
     m_deviceButton->setEnabled(true);
     if (m_detailDevice) m_detailDevice->setText(measured ? known(m_telemetry.value("device").toString()) + "\n" + bytes(m_telemetry.value("total_bytes")) + " " + m_telemetry.value("kind").toString() : "Device measurements unavailable");
+    updateHeadLayout();
+    updateFitBadges();
     updateEstimate();
     emit deviceUpdated();
+}
+
+bool ModelHubPanel::eventFilter(QObject *watched, QEvent *event) {
+    if (watched == m_discovery && (event->type() == QEvent::Resize || event->type() == QEvent::Show)) updateHeadLayout();
+    return BasePanel::eventFilter(watched, event);
+}
+
+void ModelHubPanel::updateHeadLayout() {
+    if (!m_head || !m_title || !m_deviceStrip) return;
+    // Side by side when the title and the whole device line fit; otherwise the line goes under the title.
+    const int needed = m_title->fontMetrics().horizontalAdvance(m_title->text()) + 24 + m_head->spacing() + m_deviceStrip->sizeHint().width();
+    const auto direction = m_discovery->width() >= needed ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom;
+    if (m_head->direction() == direction) return;
+    m_head->setDirection(direction);
+    m_head->setAlignment(m_deviceStrip, direction == QBoxLayout::LeftToRight ? Qt::AlignVCenter : Qt::AlignLeft);
+}
+
+// Each card's verdict against memory free right now; telemetry refreshes it without rebuilding the cards.
+void ModelHubPanel::updateFitBadges() {
+    if (!m_cardHost) return;
+    const double total = m_telemetry.value("total_bytes").toDouble();
+    const double available = total > 0 && m_telemetry.value("used_bytes").isDouble() ? std::max(0.0, total - m_telemetry.value("used_bytes").toDouble()) : 0;
+    for (auto *frame : m_cardHost->findChildren<QFrame *>("hubModelCard")) {
+        auto *badge = frame->findChild<QLabel *>("hubFitBadge");
+        auto *note = frame->findChild<QLabel *>("hubFitNote");
+        if (!badge || !note) continue;
+        const auto model = frame->property("hubModel").toJsonObject();
+        const auto fit = ModelFacts::memoryFit(ModelFacts::cardMemoryNeeded(model), available);
+        const QString state = fit == ModelFacts::Fit::Fits ? "ok" : fit == ModelFacts::Fit::Tight ? "warn" : "error";
+        const QString text = ModelFacts::fitNote(model, available);
+        badge->setText(ModelFacts::fitBadge(fit));
+        note->setText(text);
+        badge->setToolTip("Estimated from the parameter count against memory free now. Open the model for an estimate with its real cache size.");
+        note->setToolTip(badge->toolTip());
+        badge->setAccessibleName("Memory fit: " + badge->text());
+        for (auto *label : {badge, note}) {
+            label->setVisible(fit != ModelFacts::Fit::Unknown);
+            label->setProperty("state", state);
+            label->style()->unpolish(label);
+            label->style()->polish(label);
+        }
+    }
 }
 
 void ModelHubPanel::refreshDevice() {
@@ -1505,11 +1712,8 @@ void ModelHubPanel::showDeviceDetails() {
     auto *actions = new QHBoxLayout;
     auto *refresh = new Button("Refresh readings", &dialog);
     refresh->setObjectName("hubRefreshDevice");
-    auto *close = new Button("Close", &dialog);
-    close->setObjectName("hubCloseDevice");
     actions->addWidget(refresh);
-    actions->addStretch();
-    actions->addWidget(close);
+    actions->addStretch();   // the heading's × closes the window; no second Close here
     layout->addLayout(actions);
     auto render = [this, fields, refresh, statusText] {
         clearLayout(fields);
@@ -1537,7 +1741,6 @@ void ModelHubPanel::showDeviceDetails() {
     };
     connect(this, &ModelHubPanel::deviceUpdated, &dialog, render);
     connect(refresh, &QPushButton::clicked, this, &ModelHubPanel::refreshDevice);
-    connect(close, &QPushButton::clicked, &dialog, &QDialog::reject);
     render();
     dialog.fitToContent(deviceScroll, dialog.width(), dialogRoom(this));
     refreshDevice();

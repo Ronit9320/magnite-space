@@ -1,6 +1,8 @@
 #include "panels/librarypanel.h"
 #include "widgets/clickfeedback.h"
 #include "widgets/brandmark.h"
+#include <QDesktopServices>
+#include <QUrl>
 #include <QShortcut>
 #include "mainwindow.h"
 #include <QScrollArea>
@@ -392,14 +394,24 @@ void MainWindow::setupUi() {
                 switchPanel(PanelHub);
                 m_modelHubPanel->revealRepository(repo);
             });
+        } else if (cancelled) {
+            showToast(QString("Download of %1 cancelled.").arg(repo), "error", "Downloads",
+                      [this] { switchPanel(PanelDownloads); });
         } else {
-            showToast(cancelled ? QString("Download of %1 cancelled.").arg(repo)
-                                : QString("Download of %1 failed: %2").arg(repo, message),
-                      "error", cancelled ? "Downloads" : "Retry", [this, repo, cancelled] {
-                if (cancelled) switchPanel(PanelDownloads);
-                else m_downloads->enqueue(repo);
-            });
+            // The backend's message says what went wrong and what to do; the action does it.
+            const auto fix = item ? DownloadManager::failureAction(*item) : DownloadManager::FailureAction{};
+            const QString text = QString("Couldn't download %1. %2").arg(repo, message);
+            if (fix.signIn)
+                showToast(text, "error", fix.label, [this] { openHubSignIn(); });
+            else if (!fix.label.isEmpty())
+                showToast(text, "error", fix.label, [url = fix.url] { QDesktopServices::openUrl(QUrl(url)); });
+            else
+                showToast(text, "error", "Retry", [this, repo] { m_downloads->retry(repo); });
         }
+    });
+    connect(m_downloadsPanel, &DownloadsPanel::signInRequested, this, [this] {
+        m_downloadsWindow->reject();
+        openHubSignIn();
     });
     connect(m_downloads, &DownloadManager::notice, this, [this](const QString &message, bool error) {
         showToast(message, error ? "error" : QString(), "Downloads", [this] { switchPanel(PanelDownloads); });
@@ -437,6 +449,11 @@ void MainWindow::setupUi() {
             [this](const QString &repo, const QString &status, const QString &detail) {
         m_libraryPanel->recordActivity(repo, "Download", status, detail);
     });
+    connect(m_libraryPanel, &LibraryPanel::openModelRequested, this, [this](const QString &repo) {
+        switchPanel(PanelHub);
+        m_modelHubPanel->revealRepositoryFrom(repo, "Library");
+    });
+    connect(m_modelHubPanel, &ModelHubPanel::returnRequested, this, [this] { switchPanel(PanelModels); });
     connect(m_libraryPanel, &LibraryPanel::retryDownload, this, [this](const QString &repo) {
         switchPanel(PanelHub);
         m_modelHubPanel->revealRepository(repo);
@@ -991,6 +1008,11 @@ void MainWindow::updateDownloadIndicator() {
     const QString detail = active ? active->repo : QString();
     m_downloadIndicator->setToolTip(detail.isEmpty() ? "Open Downloads" : detail + " — open Downloads");
     m_downloadIndicator->setAccessibleName(text + (detail.isEmpty() ? QString() : ", " + detail));
+}
+
+void MainWindow::openHubSignIn() {
+    m_settingsPanel->selectCategory(4);   // Storage & privacy holds the Hugging Face account
+    m_settingsWindow->openSettings();
 }
 
 void MainWindow::placeToast() {

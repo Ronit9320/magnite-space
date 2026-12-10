@@ -76,6 +76,7 @@ private:
     void showWorkspace();
     void startBackend();
     void notifyCompletion(const QString &kind, bool success, bool preview=false);
+    void openHubSignIn();   // Settings at the Hugging Face account
     // A short in-app notice in the window's corner; "error" tone reads in the error colour.
     void showToast(const QString &message, const QString &tone = {}, const QString &action = {},
                    std::function<void()> onAction = {});

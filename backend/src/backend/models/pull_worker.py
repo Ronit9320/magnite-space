@@ -10,7 +10,10 @@ Protocol, one JSON object per stdout line (anything else is ignored):
     {"total": N}                  expected bytes, from repo metadata
     {"done": D, "total": T}       progress so far
     {"result": "ok", "path": P}   finished; P is the snapshot directory
-    {"error": "...", "retryable": B}  failed; B says whether trying again may help
+    {"error": "...", "retryable": B, "kind": K, "url": U, "detail": "..."}
+                                  failed: a plain message, whether trying again may help,
+                                  what went wrong (None when unknown), a page that fixes
+                                  it (or None) and the Hub client's own text
 
 Usage: python -m backend.models.pull_worker <repo_id> <cache_dir> [file]
 
@@ -23,11 +26,12 @@ import os
 import sys
 import threading
 import time
+from pathlib import Path
 
-from huggingface_hub import HfApi, snapshot_download
+from huggingface_hub import HfApi, get_token, snapshot_download
 from tqdm import tqdm
 
-from backend.models.hubsize import repo_size_bytes
+from backend.models.hubsize import DEFAULT_TIMEOUT
 
 _PARENT_POLL_SECONDS = 1.0
 _null_sink = None
@@ -52,6 +56,7 @@ class Reporter:
         self._pending: dict | None = None
         self._sent: dict | None = None
         self._expected = 0
+        self._cached = 0
 
     def _write(self, payload: dict) -> None:
         try:
@@ -70,9 +75,16 @@ class Reporter:
             self._expected = max(self._expected, total)
             self._write({"total": self._expected})
 
+    def resume_from(self, cached: int) -> None:
+        """Count bytes already complete in the cache; the bars only see the rest."""
+        with self._lock:
+            self._cached = max(0, int(cached))
+            self._write({"done": self._cached, "total": max(self._cached, self._expected)})
+
     def update(self, done: int, total: int) -> None:
         with self._lock:
-            self._pending = {"done": int(done), "total": int(max(total, self._expected))}
+            self._pending = {"done": int(done) + self._cached,
+                             "total": int(max(total + self._cached, self._expected))}
             now = time.monotonic()
             if self._last_emit is None or now - self._last_emit >= self._interval:
                 self._emit_pending(now)
@@ -124,16 +136,37 @@ def _progress_bar_class(reporter: Reporter):
 _VARIANT_EXTRAS = ["*.json", "README.md", "LICENSE*"]
 
 
-def _expected_bytes(repo_id: str, file: str | None = None) -> int:
-    """Expected size from metadata (the repo, or just the variant file); 0 if unavailable
-    (progress then uses the bar's total)."""
+def _blob_name(sibling) -> str:
+    """The file's name under the cache's blobs/ folder: the LFS sha256, else the git blob id."""
+    lfs = getattr(sibling, "lfs", None)
+    return str(getattr(lfs, "sha256", "") or getattr(sibling, "blob_id", "") or "")
+
+
+def _expected_bytes(repo_id: str, cache_dir: str, file: str | None = None) -> tuple[int, int]:
+    """(expected size, bytes already complete in the cache) from metadata, for the repo
+    or just the variant file; (0, 0) if unavailable (progress then uses the bar's total).
+
+    The Hub client opens no progress bar for a file that is already cached, so a
+    resumed download must count those files itself or its progress restarts low.
+    """
     try:
-        if file is None:
-            return repo_size_bytes(HfApi(), repo_id)
-        info = HfApi().model_info(repo_id, files_metadata=True)
-        return sum(int(s.size or 0) for s in (info.siblings or []) if getattr(s, "rfilename", None) == file)
+        info = HfApi().model_info(repo_id, files_metadata=True, timeout=DEFAULT_TIMEOUT)
     except Exception:  # noqa: BLE001 -- metadata is a nicety, never a reason to fail
-        return 0
+        return 0, 0
+    siblings = [s for s in (info.siblings or [])
+                if file is None or getattr(s, "rfilename", None) == file]
+    blobs = Path(cache_dir) / ("models--" + repo_id.replace("/", "--")) / "blobs"
+    total = cached = 0
+    for sibling in siblings:
+        size = int(getattr(sibling, "size", 0) or 0)
+        total += size
+        name = _blob_name(sibling)
+        try:
+            if size and name and (blobs / name).stat().st_size == size:
+                cached += size
+        except OSError:
+            pass
+    return total, cached
 
 
 def _retryable(exc: BaseException) -> bool:
@@ -158,6 +191,55 @@ def _retryable(exc: BaseException) -> bool:
     if isinstance(exc, OSError) and exc.errno in (errno.ENOSPC, errno.EDQUOT, errno.EACCES, errno.EROFS):
         return False
     return not isinstance(exc, (ValueError, TypeError, KeyboardInterrupt))
+
+
+_TOKENS_PAGE = "https://huggingface.co/settings/tokens"
+
+
+def describe_failure(exc: BaseException, repo_id: str, signed_in: bool) -> dict:
+    """A message a person can act on, instead of the Hub client's HTTP error text.
+
+    kind is None for failures without a known cause (connection drops are retried
+    and named by the backend once retries run out); the message is then the raw text.
+    """
+    import errno
+    from huggingface_hub import errors as hub_errors
+
+    page = f"https://huggingface.co/{repo_id}"
+    status = getattr(getattr(exc, "response", None), "status_code", None)
+    text = str(exc)
+
+    def result(kind, message, url=None):
+        return {"error": message, "kind": kind, "url": url, "detail": text}
+
+    gated = getattr(hub_errors, "GatedRepoError", ())
+    missing = getattr(hub_errors, "RepositoryNotFoundError", ())
+    if isinstance(exc, gated):
+        if "fine-grained" in text.lower():
+            return result("token_permission",
+                          "Your access token can't read gated models. Allow \u201cRead access to contents of all "
+                          "public gated repos you can access\u201d for it on Hugging Face, or sign in with a read token.",
+                          _TOKENS_PAGE)
+        if status == 401 or not signed_in:
+            return result("sign_in_required",
+                          "This model is gated. Sign in to Hugging Face in Settings, then request access "
+                          "on its model page.", page)
+        return result("access_required",
+                      "Your Hugging Face account doesn't have access to this model yet. Request access on its "
+                      "model page, then retry once the owner approves it.", page)
+    if isinstance(exc, missing):
+        return result("not_found",
+                      "This model wasn't found on Hugging Face. It may have been renamed or removed, or be "
+                      "private" + ("." if signed_in else " (sign in to Hugging Face to see your private models)."))
+    if status == 401 and signed_in:
+        return result("token_rejected", "Hugging Face rejected your saved token. Sign in again in Settings.")
+    if isinstance(exc, OSError) and exc.errno in (errno.ENOSPC, errno.EDQUOT):
+        return result("disk_full", "There isn't enough disk space to finish. Free some space and retry; "
+                                   "the parts already downloaded are kept.")
+    if isinstance(exc, OSError) and exc.errno in (errno.EACCES, errno.EROFS):
+        return result("cache_unwritable", "The model cache folder can't be written to. Check its permissions "
+                                          "(Settings \u2192 Storage & privacy shows where it is).")
+    return result(None, text or type(exc).__name__)
 
 
 def _start_parent_watch(interval: float = _PARENT_POLL_SECONDS) -> None:
@@ -203,9 +285,11 @@ def main(argv: list[str] | None = None, out=None) -> int:
     file = argv[2] if len(argv) == 3 else None
     _start_parent_watch()
     try:
-        total = _expected_bytes(repo_id, file)
+        total, cached = _expected_bytes(repo_id, cache_dir, file)
         if total:
             reporter.expect(total)
+        if cached:
+            reporter.resume_from(cached)
         options = {"allow_patterns": [file, *_VARIANT_EXTRAS]} if file else {}
         path = snapshot_download(
             repo_id=repo_id, cache_dir=cache_dir,
@@ -215,7 +299,11 @@ def main(argv: list[str] | None = None, out=None) -> int:
         return 0
     except Exception as exc:  # noqa: BLE001
         reporter.flush()
-        reporter.message({"error": str(exc) or type(exc).__name__, "retryable": _retryable(exc)})
+        try:
+            signed_in = get_token() is not None
+        except Exception:  # noqa: BLE001
+            signed_in = False
+        reporter.message({**describe_failure(exc, repo_id, signed_in), "retryable": _retryable(exc)})
         return 1
 
 

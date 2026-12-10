@@ -125,6 +125,7 @@ ModelCard::ModelCard(const QJsonObject &data, bool isHub, QWidget *parent, bool 
     const bool loads = !isHub || m_downloaded;
     auto *action = new Button(loads ? "Load model" : "Download",this);
     action->setObjectName("primaryBtn");
+    action->setProperty("libraryPrimaryAction", true);   // the Library places Pin right after it
     m_actionButton = action;
     if (isHub) {
         actions->addWidget(state,1);

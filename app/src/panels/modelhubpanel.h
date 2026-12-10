@@ -15,6 +15,7 @@ class DownloadManager;
 class Button;
 class ComboBox;
 class FlowLayout;
+class QBoxLayout;
 class QCheckBox;
 class QJsonDocument;
 class QLabel;
@@ -47,14 +48,19 @@ signals:
     void downloadActivity(const QString &repo, const QString &status, const QString &detail);
     void modelRemoved(const QString &id);
     void downloadsRequested();
+    // Back on a model page opened by revealRepositoryFrom: return to that workspace.
+    void returnRequested();
 
 public slots:
     void refresh();
-    void revealRepository(const QString &repo) { openDetails(repo); }
+    void revealRepository(const QString &repo) { m_returnTo.clear(); openDetails(repo); }
+    // Opens a model page whose Back button returns to another workspace ("Library").
+    void revealRepositoryFrom(const QString &repo, const QString &returnTo) { m_returnTo = returnTo; openDetails(repo); }
     void refreshLocalState();
 
 protected:
     void showEvent(QShowEvent *event) override;
+    bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
     using Reply = std::function<void(int, const QJsonDocument &)>;
@@ -68,11 +74,16 @@ private:
     void showComparison();
     void openDetails(const QString &repo);
     void renderDetails();
+    void loadSimilar(const QString &repo, quint64 generation);
+    void renderSimilar();
     void backToDiscovery();
+    void goBack();
     void updateEstimate();
     void refreshDevice();
     void updateDeviceUi();
     void showDeviceDetails();
+    void updateHeadLayout();
+    void updateFitBadges();
     void startDownload();
     void startVariantDownload();
     void updateCompareAvailability();
@@ -99,6 +110,10 @@ private:
     ComboBox *m_format = nullptr;
     ComboBox *m_sort = nullptr;
     QCheckBox *m_localOnly = nullptr;
+    QBoxLayout *m_head = nullptr;        // title + device line; stacks on a narrow page
+    QLabel *m_title = nullptr;
+    QWidget *m_deviceStrip = nullptr;
+    QLabel *m_deviceFree = nullptr;
     QLabel *m_device = nullptr;
     QLabel *m_deviceMeta = nullptr;
     QProgressBar *m_deviceUsage = nullptr;
@@ -135,6 +150,7 @@ private:
     QProgressBar *m_detailProgressBar = nullptr;
     QPushButton *m_detailCancel = nullptr;
     QPushButton *m_viewDownloads = nullptr;
+    QWidget *m_similarHost = nullptr;   // "Similar models" at the foot of a model's page
 
     QList<QJsonObject> m_models;
     QHash<QString, QJsonObject> m_metadata;
@@ -143,6 +159,7 @@ private:
     QString m_renderedRepo;
     QJsonObject m_detailData;
     QString m_detailRepo;
+    QString m_returnTo;   // a workspace name when the open page came from it
     QString m_query;
     int m_offset = 0;
     quint64 m_searchGeneration = 0;
@@ -152,6 +169,10 @@ private:
     bool m_hasMore = false;
     bool m_detailLoading = false;
     QString m_detailError;
+    QString m_similarFor;               // the repo the similar models below were found for
+    QString m_similarNote;              // what the list is: the model's family, or its task
+    QList<QJsonObject> m_similar;
+    bool m_similarLoading = false;
     QJsonObject m_telemetry;
     bool m_deviceLoading = false;
     bool m_deleting = false;
