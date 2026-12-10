@@ -105,7 +105,7 @@ class DocsPanel : public BasePanel {
     QVBoxLayout *m_navigationBody = nullptr;
     QScrollArea *m_topicScroll = nullptr, *m_scroll = nullptr;
     QLineEdit *m_search = nullptr;
-    QLabel *m_status = nullptr, *m_toolbarSubtitle = nullptr;
+    QLabel *m_status = nullptr;
     QPushButton *m_backToTop = nullptr;
     MotionValue *m_topMotion = nullptr;
     QPushButton *m_menu = nullptr, *m_back = nullptr, *m_forward = nullptr, *m_savedButton = nullptr;

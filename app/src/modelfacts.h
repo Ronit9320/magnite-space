@@ -85,6 +85,40 @@ inline Fit memoryFit(double needed, double available) {
     return needed <= available ? Fit::Tight : Fit::TooLarge;
 }
 
+// A search card knows only the parameter count, not the cache shape, so it estimates:
+// FP16 weights (two bytes a parameter), or about 4.8 bits a parameter for a GGUF-only
+// repository (its usual Q4_K_M variant), plus a fifth for the KV cache and runtime.
+// 0 when the parameter count is unknown. The model page gives the exact figure.
+inline double cardMemoryNeeded(const QJsonObject &model, bool fourBit = false) {
+    const double parameters = model.value("parameters").toDouble();
+    if (!(parameters > 0)) return 0;
+    return parameters * (fourBit || ggufOnly(model) ? 0.6 : 2.0) * 1.2;
+}
+
+// The short verdict a card shows; empty when nothing can be said.
+inline QString fitBadge(Fit fit) {
+    switch (fit) {
+        case Fit::Fits: return QStringLiteral("Runs well");
+        case Fit::Tight: return QStringLiteral("Tight");
+        case Fit::TooLarge: return QStringLiteral("Too large");
+        case Fit::Unknown: break;
+    }
+    return {};
+}
+
+// The line under a card's figures: what the model needs and what that means here.
+inline QString fitNote(const QJsonObject &model, double available) {
+    const double needed = cardMemoryNeeded(model);
+    const Fit fit = memoryFit(needed, available);
+    if (fit == Fit::Unknown) return {};
+    QString note = QStringLiteral("Needs about ") + formatBytes(static_cast<qint64>(needed));
+    if (ggufOnly(model)) note += QStringLiteral(" at 4-bit");
+    if (fit == Fit::Tight) return note + QStringLiteral(" · close other apps first");
+    if (fit == Fit::TooLarge && !ggufOnly(model) && memoryFit(cardMemoryNeeded(model, true), available) != Fit::TooLarge)
+        return note + QStringLiteral(" · a 4-bit GGUF would fit");
+    return note + QStringLiteral(" · ") + formatBytes(static_cast<qint64>(available)) + QStringLiteral(" free");
+}
+
 inline QString fitText(Fit fit, bool gpu) {
     const QString memory = gpu ? QStringLiteral("available GPU memory") : QStringLiteral("available memory");
     switch (fit) {
@@ -94,6 +128,30 @@ inline QString fitText(Fit fit, bool gpu) {
         case Fit::Unknown: break;
     }
     return QStringLiteral("MEMORY ESTIMATE");
+}
+
+// The family a model belongs to, as a Hub search term for its siblings: the name up to its size
+// or variant ("SmolLM2-135M-Instruct-GGUF" -> "SmolLM2", "Llama-3.2-1B-Instruct" -> "Llama-3.2",
+// "Meta-Llama-3.1-8B" -> "Meta-Llama-3.1", "gemma-2-2b-it" -> "gemma-2"). At most two words, plus
+// a trailing version number. Empty when nothing usable is left.
+inline QString familyQuery(const QString &repo) {
+    static const QRegularExpression word(QStringLiteral("[^-_ ]+"));
+    static const QRegularExpression size(QStringLiteral("^(\\d+x)?\\d+(\\.\\d+)?[bmkt]$"), QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression version(QStringLiteral("^v?\\d+(\\.\\d+)*$"), QRegularExpression::CaseInsensitiveOption);
+    static const QStringList variants{
+        "instruct", "chat", "it", "base", "gguf", "awq", "gptq", "mlx", "exl2", "onnx", "hf",
+        "fp16", "bf16", "fp8", "int4", "int8", "4bit", "8bit", "preview", "latest"};
+    const QString name = repo.section('/', -1);
+    int kept = 0, end = 0;   // the name is cut, not rebuilt, so "_" or "-" stay as the Hub spells them
+    for (auto words = word.globalMatch(name); words.hasNext() && kept < 3;) {
+        const auto match = words.next();
+        const QString text = match.captured();
+        if (size.match(text).hasMatch() || variants.contains(text.toLower())) break;
+        if (kept == 2 && !version.match(text).hasMatch()) break;
+        ++kept;
+        end = match.capturedEnd();
+    }
+    return name.left(end);
 }
 
 }  // namespace ModelFacts

@@ -57,6 +57,7 @@ QPushButton#cardDanger { color: @dangerText; background: @dangerFill; }
 QPushButton#destructiveBtn:hover, QPushButton#cancelDownload:hover { background: @dangerHover; }
 QPushButton#cardDanger:hover { background: @dangerHover; }
 QPushButton#libraryRowDelete { padding: 0; min-height: 0; background: transparent; border-color: transparent; }
+QPushButton#libraryPin { padding: 0; min-height: 0; }
 QPushButton#libraryRowDelete:hover { background: @dangerHover; border-color: @dangerHover; }
 QLabel#panelTitle { font-family: @headingFont; font-size: 24px; font-weight: 600; }
 QLabel#panelSubtitle { color: @textSecondary; font-size: 12px; }
@@ -190,14 +191,14 @@ QScrollBar::add-page:horizontal { background: transparent; }
 QScrollBar::sub-page:horizontal { background: transparent; }
 QSpinBox::up-arrow, QDoubleSpinBox::up-arrow { image: none; }
 QSpinBox::down-arrow, QDoubleSpinBox::down-arrow { image: none; }
-QComboBox#conversationModelPicker {
-    background: transparent; border: none; padding: 5px 26px 5px 3px; min-height: 24px;
-}
-QComboBox#conversationModelPicker:focus, QComboBox#conversationModelPicker:hover {
-    background: @surfaceFillHover;
-}
-QComboBox#conversationModelPicker QLineEdit { background: transparent; }
-QComboBox#conversationModelPicker::drop-down { width: 24px; }
+/* The composer's model picker: a quiet label with a chevron (painted in the right padding) and an upward list. */
+QPushButton#conversationModelPicker { padding: 6px 30px 6px 12px; min-height: 20px; font-weight: 500; }
+QFrame#modelPickerPopup { background: @surfaceFill; border: 1px solid @divider; border-radius: 12px; }
+QListWidget#modelPickerList { background: transparent; border: none; outline: 0; padding: 0; }
+QListWidget#modelPickerList::item { color: @textPrimary; padding: 6px 8px; border-radius: 6px; }
+QListWidget#modelPickerList::item:selected, QListWidget#modelPickerList::item:hover { background: @surfaceFillHover; color: @textPrimary; }
+QFrame#modelPickerRule { background: @divider; border: none; }
+QPushButton#modelPickerUnload { padding: 6px 8px; font-weight: 400; color: @textSecondary; }
 QPushButton[conversationIcon="true"] {
     background: transparent; border: none; padding: 0;
 }
@@ -211,14 +212,6 @@ QLabel#attachmentChipName { color: @textPrimary; font-size: 12px; font-weight: 5
 QLabel#attachmentChipMeta { color: @textMuted; font-size: 11px; background: transparent; }
 QLabel#attachmentChipIcon { background: transparent; }
 QPushButton#attachmentChipRemove { border-radius: 6px; }
-QPushButton#conversationModelAction { border: none; background: @surfaceFill; }
-QPushButton#conversationModelAction:hover, QPushButton#conversationModelAction:focus { background: @surfaceFillHover; }
-QPushButton#conversationModelAction:pressed { background: @surfaceFillActive; }
-QPushButton#conversationModelAction:disabled { background: @insetBackground; }
-QPushButton#conversationModelAction[needsModel="true"] { background: @accentPrimary; color: @accentText; }
-QPushButton#conversationModelAction[needsModel="true"]:hover, QPushButton#conversationModelAction[needsModel="true"]:focus { background: @accentHover; }
-QPushButton#conversationModelAction[needsModel="true"]:pressed { background: @accentActive; }
-QPushButton#conversationModelAction[needsModel="true"]:disabled { background: @insetBackground; color: @textMuted; }
 QLabel#conversationUtilization { color: @textSecondary; font-family: @monoFont; font-size: 11px; }
 QFrame[conversationDrawer="true"] { background: @surfaceFill; border: none; border-radius: 10px; }
 QPushButton#conversationMode { background: transparent; color: @textSecondary; border: 1px solid transparent; padding: 6px 14px; }
@@ -568,6 +561,9 @@ QLabel#hubLocalState { font-size: 11px; color: @statusSuccess; }
 QLabel#hubTag { background: @insetBackground; color: @textSecondary; padding: 3px 8px; border-radius: 6px; font-size: 11px; }
 QLabel#hubCallout { background: @insetBackground; border-left: 2px solid transparent; padding: 12px; color: @textSecondary; }
 QFrame#hubModelCard, QFrame#hubFilters, QFrame#hubDownloadStrip, QFrame#hubCompareTray { background: @surfaceFill; border: 1px solid transparent; border-radius: 10px; }
+QFrame#hubModelCard:hover { background: @surfaceFillHover; }
+QFrame#hubSimilarCard { background: @surfaceFill; border: 1px solid transparent; border-radius: 10px; }
+QFrame#hubSimilarCard:hover { background: @surfaceFillHover; }
 QPushButton#hubFiltersToggle:checked { background: @accentSelectedFill; color: @accentLabel; border: 1px solid @accentLabel; }
 QPushButton#hubViewDetails { background: transparent; border: none; color: @textPrimary; padding: 6px 8px; }
 QPushButton#hubViewDetails:hover { background: @surfaceFillHover; }
@@ -587,10 +583,18 @@ QWidget#modelHubPanel QCheckBox::indicator:checked {
 QWidget#modelHubPanel QCheckBox:focus::indicator { border-color: @accentLabel; }
 
 /* Model Hub reference layout: native desktop cards, model page and utility dialogs. */
-QFrame#hubDeviceCard, QFrame#hubSurface, QFrame#hubStats {
+QFrame#hubSurface, QFrame#hubStats {
     background: @surfaceFill; border: 1px solid transparent; border-radius: 10px;
 }
-QLabel#hubDeviceTitle { font-size: 12px; font-weight: 500; color: @textPrimary; }
+QLabel#hubDeviceName { font-size: 12px; font-weight: 500; color: @textPrimary; }
+QPushButton#hubDeviceDetails { font-size: 12px; min-height: 0; padding: 3px 6px; }
+QProgressBar#hubDeviceUsage { min-height: 4px; max-height: 4px; border-radius: 2px; }
+/* A card's memory verdict: a small pill in its top row and a line under its figures. */
+QLabel#hubFitBadge { background: @insetBackground; border: 1px solid transparent; border-radius: 10px; padding: 2px 8px; font-size: 11px; font-weight: 500; color: @textMuted; }
+QLabel#hubFitNote { font-size: 11px; color: @textMuted; }
+QLabel#hubFitBadge[state="ok"], QLabel#hubFitNote[state="ok"] { color: @statusSuccess; }
+QLabel#hubFitBadge[state="warn"], QLabel#hubFitNote[state="warn"] { color: @statusWarning; }
+QLabel#hubFitBadge[state="error"], QLabel#hubFitNote[state="error"] { color: @statusError; }
 QLabel#hubPublisherAvatar { background: @canvasBackground; color: @textPrimary; border-radius: 5px; font-family: @headingFont; font-size: 13px; font-weight: 600; }
 QLabel#hubPublisher { font-size: 11px; color: @textSecondary; }
 QPushButton#hubModelName, QPushButton#hubComparisonModelName {
@@ -663,6 +667,7 @@ QFrame#modelCard[libraryRow="true"], QFrame#adapterCard[libraryRow="true"], QFra
     border-bottom: 1px solid @divider;
     border-radius: 0;
 }
+QFrame#modelCard[libraryRow="true"]:hover,
 QFrame#modelCard[libraryRow="true"][selected="true"], QFrame#adapterCard[libraryRow="true"][active="true"] {
     background: @surfaceFillHover;
 }

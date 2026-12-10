@@ -77,6 +77,8 @@ Sidebar::Sidebar(const QList<NavItem> &workspaces, const NavItem &settings, int 
             // Collapsed, a small + stands in for the chat list's New chat row.
             m_newChat = new Button(this);
             m_newChat->setObjectName("sidebarNewChat");
+            m_newChat->setFlat(true);   // an icon like the workspace items: no box until hovered
+            m_newChat->setProperty("quietFocus", true);
             m_newChat->setFixedSize(kExpandedNewChat, kExpandedNewChat);
             m_newChat->setToolTip("New chat");
             m_newChat->setAccessibleName("New chat");
@@ -101,6 +103,8 @@ Sidebar::Sidebar(const QList<NavItem> &workspaces, const NavItem &settings, int 
         navigation->addSpacing(kDividerGap);
         m_newChat = new Button(this);
         m_newChat->setObjectName("sidebarNewChat");
+        m_newChat->setFlat(true);   // an icon like the workspace items: no box until hovered
+        m_newChat->setProperty("quietFocus", true);
         m_newChat->setFixedSize(kExpandedNewChat, kExpandedNewChat);
         m_newChat->setToolTip("New conversation");
         m_newChat->setAccessibleName("New conversation");
@@ -115,6 +119,8 @@ Sidebar::Sidebar(const QList<NavItem> &workspaces, const NavItem &settings, int 
         connect(open, &QShortcut::activated, this, [this] { emit panelRequested(m_historyPanel); });
     }
     if (m_playground) navigation->addStretch();
+    // The + turns accent while a new, unsaved conversation is the open one.
+    if (m_history) connect(m_history, &ChatHistoryList::openChanged, this, &Sidebar::refreshIcons);
     auto *local=new QFrame(this); local->setObjectName("sidebarLocalCard");
     auto *localBody=new QVBoxLayout(local); localBody->setContentsMargins(12,12,12,12); localBody->setSpacing(6);
     // An icon, not a status dot: this card states where work runs; live status is in the title bar.
@@ -283,7 +289,11 @@ void Sidebar::refreshIcons() {
     applyToggle();
     if (m_newChat) {
         const int plus = m_state.collapsed() ? kCollapsedPlus : kExpandedPlus;
-        m_newChat->setIcon(Theme::coloredIcon("plus", QColor(m_newChat->isEnabled() ? Theme::accentLabel() : Theme::textMuted()), plus));
+        // Tinted like the workspace icons: secondary when idle, accent while a new conversation is open.
+        const bool selected = m_current == m_historyPanel && m_history && !m_history->hasOpenChat();
+        const QColor tone(!m_newChat->isEnabled() ? Theme::textMuted() : selected ? Theme::accentPrimary() : Theme::textSecondary());
+        m_newChat->setProperty("selected", selected);
+        m_newChat->setIcon(Theme::coloredIcon("plus", tone, plus));
         m_newChat->setIconSize(QSize(plus, plus));
     }
     if (m_history) m_history->refreshIcons();

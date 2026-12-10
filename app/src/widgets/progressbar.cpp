@@ -19,7 +19,7 @@ void ProgressBar::paintEvent(QPaintEvent *event) {
     QPainter painter(this); painter.setRenderHint(QPainter::Antialiasing);
     const QRectF bounds=rect();
     const qreal radius=qMin(4.0,height()/2.0);
-    painter.setPen(Qt::NoPen); painter.setBrush(QColor(Theme::insetBackground())); painter.drawRoundedRect(bounds,radius,radius);
+    painter.setPen(Qt::NoPen); painter.setBrush(QColor(property("raisedTrack").toBool()?Theme::fieldFill():Theme::insetBackground())); painter.drawRoundedRect(bounds,radius,radius);
     const qreal portion=value()>=minimum() && maximum()>minimum()?qBound(0.0,(m_motion->value()-minimum())/(qreal(maximum())-minimum()),1.0):0;
     if (portion>0) {
         QPainterPath clip; clip.addRoundedRect(bounds,radius,radius); painter.setClipPath(clip);

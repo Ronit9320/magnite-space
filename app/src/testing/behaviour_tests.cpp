@@ -1,3 +1,4 @@
+#include "widgets/modelpicker.h"
 #include "testing/behaviour_tests.h"
 #include "testing/textfit.h"
 #include "theme.h"
@@ -194,7 +195,7 @@ void chatPickerChecks() {
     client.setBaseUrl(QString("http://127.0.0.1:%1").arg(fixture.serverPort()));
     ChatPanel chat;
     chat.setBackendClient(&client);
-    auto *picker = chat.findChild<QComboBox *>("conversationModelPicker");
+    auto *picker = chat.findChild<ModelPicker *>("conversationModelPicker");
     check(waitFor([picker] { return picker && picker->count() == 2; }), "chat lists the local models");
     if (!picker || picker->count() != 2) return;
     check(picker->itemText(0) != picker->itemText(1), "two repos with the same file name are told apart in the chat picker");
@@ -364,6 +365,18 @@ void hubCardChecks() {
     check(preferredVariant({{"m-BF16.gguf", 1.2e9}, {"m-Q3_K_S.gguf", 3e8}, {"m-Q8_0.gguf", 6e8}}) == 1, "otherwise the smallest variant");
     check(preferredVariant({{"m-BF16.gguf", 1.2e9}, {"m-UD-Q4_K_M.gguf", 4.1e8}}) == 1, "a UD build of Q4_K_M counts as Q4_K_M");
     check(preferredVariant({}) == -1 && preferredVariant({{"m.gguf", -1}}) == 0, "no variants, or no sizes, still give an answer");
+    {
+        using ModelFacts::familyQuery;
+        const QList<QPair<QString, QString>> families{
+            {"HuggingFaceTB/SmolLM2-135M-Instruct-GGUF", "SmolLM2"}, {"Qwen/Qwen3-0.6B", "Qwen3"},
+            {"meta-llama/Llama-3.2-1B-Instruct", "Llama-3.2"}, {"meta-llama/Meta-Llama-3.1-8B-Instruct", "Meta-Llama-3.1"},
+            {"google/gemma-2-2b-it", "gemma-2"}, {"microsoft/Phi-3.5-mini-instruct", "Phi-3.5"},
+            {"mistralai/Mistral-7B-Instruct-v0.3", "Mistral"}, {"Qwen/Qwen2.5-0.5B-Instruct-GGUF", "Qwen2.5"},
+            {"sshleifer/tiny-gpt2", "tiny-gpt2"}, {"sentence-transformers/all_MiniLM_L6_v2", "all_MiniLM"},
+            {"mistralai/Mixtral-8x7B-v0.1", "Mixtral"}, {"org/7B", ""}};
+        for (const auto &[repo, family] : families)
+            check(familyQuery(repo) == family, "family of " + repo + " is “" + family + "”, got “" + familyQuery(repo) + "”");
+    }
     // Apple Silicon / CPU (no CUDA): 3 GB of 8 GB free. BF16 1.2 GB + ~0.47 GB KV cache at 8K fits.
     auto *verdict = hub.findChild<QLabel *>("hubEstimateStatus");
     check(verdict && verdict->text() == "Fits in available memory", "unified/system memory gets a fit verdict: " + (verdict ? verdict->text() : QString()));
@@ -1141,7 +1154,22 @@ void deviceWordingChecks() {
     };
     check(waitFor([&] { return visible().contains("Apple M1"); }), "the header names the chip: " + visible().filter("M1").join(" | "));
     check(visible().filter("SYSTEM").isEmpty() && visible().filter("Local system").isEmpty(), "no runtime jargon: " + visible().filter("SYSTEM").join(" | "));
-    check(visible().contains("5.0 GB of 8.0 GB unified memory in use"), "memory reads as a sentence: " + visible().filter("in use").join(" | "));
+    check(visible().contains("8.0 GB unified") && visible().contains("3.0 GB free"), "the header line reads size and free memory: " + visible().filter("GB").join(" | "));
+    check(hub.findChild<QProgressBar *>("hubDeviceUsage")->toolTip() == "5.0 GB of 8.0 GB unified memory in use", "the meter explains itself as a sentence");
+    {   // A status line beside the title, not a card: same row on a wide page, under the title on a narrow one.
+        auto *title = hub.findChild<QLabel *>("hubPageTitle");
+        auto *strip = hub.findChild<QWidget *>("hubDeviceStrip");
+        auto centre = [&hub](QWidget *w) { return w->mapTo(&hub, w->rect().center()).y(); };
+        check(!hub.findChild<QFrame *>("hubDeviceCard"), "the full-width device card is gone");
+        check(title && strip && qAbs(centre(title) - centre(strip)) < 12, "the device line sits on the title row");
+        hub.resize(560, 850);
+        pump(150);
+        check(strip->mapTo(&hub, QPoint()).y() >= title->mapTo(&hub, QPoint(0, title->height())).y() - 2
+              && strip->width() >= strip->sizeHint().width(), "on a narrow page the line drops under the title, whole");
+        hub.resize(1180, 850);
+        pump(150);
+        check(qAbs(centre(title) - centre(strip)) < 12, "and returns beside it when there is room");
+    }
     QStringList dialogTexts;
     QTimer::singleShot(150, [&dialogTexts] {
         auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
@@ -1153,6 +1181,60 @@ void deviceWordingChecks() {
     check(dialogTexts.contains("Chip") && dialogTexts.contains("Apple M1"), "the details name the chip: " + dialogTexts.join(" | "));
     check(dialogTexts.filter("Not reported").isEmpty(), "unreported readings are left out: " + dialogTexts.join(" | "));
     check(!dialogTexts.contains("Runtime") && dialogTexts.filter("SYSTEM").isEmpty(), "no SYSTEM runtime row: " + dialogTexts.join(" | "));
+}
+// Each Hub card says whether it runs here: estimated from the parameter count against free memory.
+void cardFitChecks() {
+    RouteFixture fixture;
+    if (!fixture.listen(QHostAddress::LocalHost)) { check(false, "fixture listens"); return; }
+    auto model = [](const QString &repo, const QString &format, double parameters) {
+        QJsonObject object{{"repo_id", repo}, {"pipeline_tag", "text-generation"}, {"formats", QJsonArray{format}}};
+        if (parameters > 0) object["parameters"] = parameters;
+        return object;
+    };
+    fixture.routes["/models/discover"] = json(QJsonArray{
+        model("org/Small", "safetensors", 6e8), model("org/Mid", "safetensors", 1e9), model("org/Big", "safetensors", 1.7e9),
+        model("org/Huge-GGUF", "gguf", 8e9), model("org/Mystery", "safetensors", 0)});
+    fixture.routes["/models/sizes"] = "{}";
+    const auto telemetry = [](double used) {
+        return json(QJsonObject{{"device", "Apple M1"}, {"kind", "Unified/system RAM"}, {"total_bytes", 8e9}, {"used_bytes", used}});
+    };
+    fixture.routes["/training/telemetry"] = telemetry(5e9);   // 3.0 GB free
+    BackendClient client;
+    client.setBaseUrl(QString("http://127.0.0.1:%1").arg(fixture.serverPort()));
+    ModelHubPanel hub;
+    hub.resize(1180, 850);
+    hub.setBackendClient(&client);
+    hub.show();
+    auto fit = [&hub](const QString &repo) {
+        for (auto *frame : hub.findChildren<QWidget *>("hubModelCard"))
+            if (frame->property("repo").toString() == repo) {
+                auto *badge = frame->findChild<QLabel *>("hubFitBadge");
+                auto *note = frame->findChild<QLabel *>("hubFitNote");
+                if (!badge || !note) return QString("missing");
+                return badge->isVisibleTo(&hub) ? badge->text() + " | " + note->text() + " | " + badge->property("state").toString() : QString("hidden");
+            }
+        return QString("no card");
+    };
+    check(waitFor([&] { return fit("org/Small").startsWith("Runs well"); }), "a small model runs well: " + fit("org/Small"));
+    check(fit("org/Small") == "Runs well | Needs about " + formatBytes(1440000000) + " · 3.0 GB free | ok", "its note says what it needs and what is free: " + fit("org/Small"));
+    check(fit("org/Mid") == "Tight | Needs about " + formatBytes(2400000000) + " · close other apps first | warn", "close to the limit is tight: " + fit("org/Mid"));
+    check(fit("org/Big").startsWith("Too large") && fit("org/Big").contains("a 4-bit GGUF would fit") && fit("org/Big").endsWith("| error"),
+          "too large in FP16 points at a 4-bit GGUF: " + fit("org/Big"));
+    check(fit("org/Huge-GGUF").startsWith("Too large | Needs about " + formatBytes(5760000000) + " at 4-bit"), "a GGUF repository is estimated at 4-bit: " + fit("org/Huge-GGUF"));
+    check(fit("org/Mystery") == "hidden", "no parameter count, no verdict: " + fit("org/Mystery"));
+    {   // The backend's memory names read as one plain word, and the meter keeps its slim height.
+        QStringList line;
+        for (auto *text : hub.findChild<QWidget *>("hubDeviceStrip")->findChildren<QLabel *>()) if (text->isVisibleTo(&hub)) line << text->text();
+        check(line.contains("8.0 GB unified"), "Apple's Unified/system RAM reads as unified: " + line.join(" | "));
+        check(hub.findChild<QProgressBar *>("hubDeviceUsage")->height() == 4, "the memory meter stays 4 px tall");
+    }
+    // New readings update the cards in place.
+    fixture.routes["/training/telemetry"] = telemetry(1e9);   // 7.0 GB free
+    hub.refresh();
+    check(waitFor([&] { return fit("org/Big").startsWith("Runs well"); }), "more free memory turns a verdict around: " + fit("org/Big"));
+    fixture.routes["/training/telemetry"] = "{}";
+    hub.refresh();
+    check(waitFor([&] { return fit("org/Small") == "hidden"; }), "without readings the cards say nothing: " + fit("org/Small"));
 }
 // Item 29: Compare says up front when it is full, clears its message, and its dialog can view or download each model.
 void compareChecks() {
@@ -1239,6 +1321,7 @@ int runBehaviourChecks() {
     variantDownloadChecks();
     cardFillerChecks();
     deviceWordingChecks();
+    cardFitChecks();
     compareChecks();
     fprintf(stderr, "[behaviour] %s (%d failures)\n", failures ? "FAIL" : "PASS", failures);
     return failures;

@@ -7,6 +7,8 @@
 #include "theme.h"
 #include "widgets/button.h"
 
+#include <QMouseEvent>
+
 #include <QApplication>
 #include <QAbstractButton>
 #include <QCheckBox>
@@ -237,6 +239,10 @@ int runModelHubChecks(const QString &directory) {
         auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
         check(dialog && dialog->objectName() == "hubDeviceDialog", "device details opens a native utility window");
         if (!dialog) return;
+        bool closeText = false;
+        for (auto *button : dialog->findChildren<QPushButton *>()) closeText = closeText || button->text() == "Close";
+        check(!closeText && dialog->findChild<QPushButton *>("hubRefreshDevice"),
+              "device details closes from its heading × only; Refresh readings stays");
         const auto popup = dialog->grab().toImage();
         check(popup.pixelColor(0, 0).alpha() == 0 && popup.pixelColor(popup.width()/2, popup.height()/2).alpha() > 0, "popup has transparent rounded corners and an opaque body");
         auto *refresh = dialog->findChild<QPushButton *>("hubRefreshDevice");
@@ -244,8 +250,14 @@ int runModelHubChecks(const QString &directory) {
         if (!directory.isEmpty()) dialog->grab().save(QDir(directory).filePath(QString("modelhub-device-") + (Theme::isDark() ? "dark" : "light") + ".png"));
         if (auto *scroll = dialog->findChild<QScrollArea *>()) {
             // Sized to its rows: every row shows without scrolling, and no empty band sits above the buttons.
+            // On a screen too short for every row (the offscreen screen at 2x is 400 px) it stops at the
+            // room it has and scrolls; that is the only case a scrollbar is allowed.
             const int spare = scroll->viewport()->height() - scroll->widget()->sizeHint().height();
-            check(scroll->verticalScrollBar()->maximum() == 0 && spare <= 8, "device details fits its rows without a gap or a scrollbar");
+            const int room = std::min(hub.window()->height(), dialog->screen()->availableGeometry().height()) - 60;
+            const bool fits = scroll->verticalScrollBar()->maximum() == 0 && spare <= 8;
+            const bool capped = spare < 0 && dialog->height() >= room - 2;
+            check(fits || capped, QString("device details fits its rows without a gap, or fills the room it has and scrolls (spare %1, height %2 of %3)")
+                                      .arg(spare).arg(dialog->height()).arg(room).toUtf8().constData());
         }
         fixture.telemetryStatus = 503;
         refresh->click();
@@ -314,6 +326,33 @@ int runModelHubChecks(const QString &directory) {
     };
     check(details("test/model-1"), "clicking a model name opens its dedicated page");
     check(waitFor([&] { auto *button = hub.findChild<QPushButton *>("hubDownloadModel"); return button && button->isEnabled(); }), "metadata enables repository download");
+    {   // The foot of a model's page lists similar models, never the open one.
+        const auto similarRepos = [&hub] {
+            QStringList repos;
+            for (auto *card : hub.findChildren<QWidget *>("hubSimilarCard"))
+                if (card->isVisibleTo(&hub)) repos << card->property("repo").toString();
+            return repos;
+        };
+        check(waitFor([&] { return !similarRepos().isEmpty(); }), "a model page lists similar models at its foot");
+        const auto repos = similarRepos();
+        check(!repos.contains("test/model-1") && repos.contains("test/model-0"),
+              qUtf8Printable("similar models leave out the open model: " + repos.join(", ")));
+        auto *similar = hub.findChild<QWidget *>("hubSimilar");
+        auto *tabs = hub.findChild<QTabWidget *>("hubDetailTabs");
+        check(similar && tabs && similar->mapTo(&hub, QPoint()).y() > tabs->mapTo(&hub, QPoint()).y() + tabs->height() - 1,
+              "similar models sit below the page's tabs");
+        auto *note = hub.findChild<QLabel *>("hubSimilarNote");
+        check(note && note->isVisibleTo(&hub) && !note->text().isEmpty() && !note->text().contains("Finding"),
+              qUtf8Printable("the similar list says what it is: " + (note ? note->text() : QString())));
+        for (auto *scroll : hub.findChildren<QScrollArea *>("cardScroll")) {
+            if (!scroll->isVisibleTo(&hub)) continue;
+            scroll->verticalScrollBar()->setValue(scroll->verticalScrollBar()->maximum());
+            pump(60);
+            capture("modelhub-similar");
+            scroll->verticalScrollBar()->setValue(0);
+            pump(60);
+        }
+    }
     auto *estimate = hub.findChild<QLabel *>("hubMemoryEstimate");
     const auto before = estimate->text();
     hub.findChild<QComboBox *>("hubEstimateContext")->setCurrentIndex(3);
@@ -490,6 +529,79 @@ int runModelHubChecks(const QString &directory) {
             check(list->verticalScrollBar()->value() == 0,
                   qUtf8Printable(QString("scrolling a model page leaves the list at the top (%1)").arg(list->verticalScrollBar()->value())));
         }
+    }
+    {   // The whole card opens the model, not only its name; Compare inside the card keeps its own click.
+        const auto pageOpen = [&hub] { auto *back = hub.findChild<QPushButton *>("hubBack"); return back && back->isVisible(); };
+        const auto clickOn = [](QWidget *target) {
+            const QPoint local(target->width() / 2, target->height() / 2), global = target->mapToGlobal(local);
+            QMouseEvent press(QEvent::MouseButtonPress, local, global, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+            QMouseEvent release(QEvent::MouseButtonRelease, local, global, Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+            QApplication::sendEvent(target, &press);
+            QApplication::sendEvent(target, &release);
+        };
+        QWidget *card = nullptr;
+        for (auto *frame : hub.findChildren<QWidget *>("hubModelCard"))
+            if (!card && frame->isVisible()) card = frame;
+        auto *compare = card ? card->findChild<QPushButton *>("hubCardCompare") : nullptr;
+        auto *summary = card ? card->findChild<QLabel *>("hubCardDescription") : nullptr;
+        auto *name = card ? card->findChild<QPushButton *>("hubModelName") : nullptr;
+        check(card && card->testAttribute(Qt::WA_Hover) && card->cursor().shape() == Qt::PointingHandCursor,
+              "a Hub card shows a hover state and a pointing cursor as a whole");
+        check(name && name->property("noFill").toBool(), "a Hub card's name draws no hover box of its own");
+        if (compare) {
+            const bool was = compare->isChecked();
+            clickOn(compare);
+            pump(80);
+            check(!pageOpen() && compare->isChecked() != was, "Compare on a card toggles without opening the model");
+            clickOn(compare);
+            pump(80);
+        }
+        if (summary) clickOn(summary);
+        check(summary && waitFor(pageOpen), "clicking anywhere on a Hub card opens its model page");
+        if (auto *back = hub.findChild<QPushButton *>("hubBack")) back->click();
+        pump(80);
+    }
+    {   // A similar model's card opens that model's page.
+        hub.revealRepository("test/model-1");
+        QWidget *card = nullptr;
+        check(waitFor([&] {
+            for (auto *frame : hub.findChildren<QWidget *>("hubSimilarCard"))
+                if (frame->isVisibleTo(&hub) && frame->property("repo").toString() == "test/model-0") card = frame;
+            return card != nullptr;
+        }), "the similar list is shown again for a reopened page");
+        if (card) {
+            const QPoint local(card->width() - 6, card->height() - 6), global = card->mapToGlobal(local);
+            QMouseEvent press(QEvent::MouseButtonPress, local, global, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+            QMouseEvent release(QEvent::MouseButtonRelease, local, global, Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+            QApplication::sendEvent(card, &press);
+            QApplication::sendEvent(card, &release);
+            pump(120);
+            QLabel *title = nullptr;
+            for (auto *label : hub.findChildren<QLabel *>("hubDetailTitle")) if (label->isVisible()) title = label;
+            check(title && title->text() == "model-0", qUtf8Printable("clicking a similar model opens its page: " + (title ? title->text() : QString())));
+        }
+        if (auto *back = hub.findChild<QPushButton *>("hubBack")) back->click();
+        pump(80);
+    }
+    {   // A page opened from the Library says so on its Back button and returns there.
+        int returned = 0;
+        QObject::connect(&hub, &ModelHubPanel::returnRequested, &hub, [&] { ++returned; });
+        hub.revealRepositoryFrom("test/model-1", "Library");
+        pump(120);
+        QPushButton *back = nullptr;
+        for (auto *button : hub.findChildren<QPushButton *>("hubBack")) if (button->isVisible()) back = button;
+        check(back && back->text() == "← Back to Library", "a model page opened from the Library offers Back to Library");
+        if (back) back->click();
+        pump(80);
+        check(returned == 1, "Back to Library asks to return to the Library");
+        hub.revealRepository("test/model-1");
+        pump(120);
+        back = nullptr;
+        for (auto *button : hub.findChildren<QPushButton *>("hubBack")) if (button->isVisible()) back = button;
+        check(back && back->text() == "← Back to models", "a page opened in the Hub itself keeps Back to models");
+        if (back) back->click();
+        pump(80);
+        check(returned == 1, "Back to models stays in the Hub");
     }
     client.abortAll();
     pump();

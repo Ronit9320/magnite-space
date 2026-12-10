@@ -164,6 +164,9 @@ set(MAGNITE_SOURCES
     src/widgets/chathistorylist.h
     src/widgets/clickfeedback.cpp
     src/widgets/clickfeedback.h
+    src/widgets/clicksurface.h
+    src/widgets/modelpicker.cpp
+    src/widgets/modelpicker.h
     src/widgets/combobox.cpp
     src/widgets/combobox.h
     src/widgets/componentfocus.cpp

@@ -266,8 +266,6 @@ void BlueprintPanel::setupLibrary(QVBoxLayout *page) {
     header->setContentsMargins(0, 0, 6, 0);  // the list below leaves 6px for its scroll bar
     auto *titles = new QVBoxLayout;
     titles->addWidget(label("Blueprints", "hubPageTitle"));
-    titles->addWidget(wrapped("Chain local models, rules and tools into workflows you can test, rerun and run from Conversation.",
-                              "panelSubtitle"));
     header->addLayout(titles, 1);
     const auto headerAction = [this, header](const QString &text, const QString &icon) {
         auto *button = action(text);

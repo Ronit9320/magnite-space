@@ -1,3 +1,4 @@
+#include "widgets/modelpicker.h"
 #include "testing/toolmode_tests.h"
 #include "testing/blueprint_test_support.h"
 
@@ -641,6 +642,20 @@ void modeButtonsSitUnderTheComposer(const Check &check) {
         int rows = 0;
         for (const char *name : {"Chat", "Tool mode", "Blueprint"}) rows += visibleButton(chat, name) != nullptr;
         check(below && rows == 3, mode.what);
+        // The model picker follows the composer too: in it, left of Send, for Chat and Tool mode;
+        // Blueprint chooses models per step, so it has none.
+        auto *picker = chat.findChild<ModelPicker *>("conversationModelPicker");
+        const bool blueprintMode = QString(mode.composer) == "workflowComposer";
+        bool placed = false;
+        if (picker && composer && !blueprintMode) {
+            QPushButton *send = nullptr;
+            for (auto *button : composer->findChildren<QPushButton *>())
+                if (button->isVisible() && button->text().startsWith("Send")) send = button;
+            placed = picker->isVisible() && composer->isAncestorOf(picker) && send
+                     && picker->mapTo(&chat, QPoint()).x() < send->mapTo(&chat, QPoint()).x();
+        }
+        check(blueprintMode ? picker && !picker->isVisible() : placed,
+              blueprintMode ? "Blueprint shows no model picker" : (QString(mode.button) + ": the model picker sits in the composer, left of Send").toUtf8().constData());
         if (const auto folder = qEnvironmentVariable("MAGNITE_TOOLMODE_CAPTURE"); !folder.isEmpty())
             chat.grab().save(folder + "/modes-" + QString(mode.composer) + ".png");
     }

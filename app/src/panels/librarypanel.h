@@ -31,6 +31,8 @@ signals:
     void openChatRequested(const QString &id);
     void retryDownload(const QString &repo);
     void downloadsRequested();
+    // A model downloaded from the Hub was clicked: show its Hub page.
+    void openModelRequested(const QString &repo);
 private:
     void updateView();
     void filterItems();
@@ -42,6 +44,8 @@ private:
     void addChat(bool folder);
     void addFiles(bool folder);
     void organize(const QString &key, const QString &name);
+    void togglePinned(const QString &key);
+    static QString hubRepoOf(const QJsonObject &model);
     void save();
     void refreshStorage();
 

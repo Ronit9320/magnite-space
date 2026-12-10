@@ -110,6 +110,7 @@ AdapterCard::AdapterCard(const QJsonObject &data, QWidget *parent, bool compact)
     m_activateButton = new Button(QStringLiteral("Activate"), this);
     m_activateButton->setObjectName(QStringLiteral("cardPrimary"));
     m_activateButton->setCursor(Qt::PointingHandCursor);
+    m_activateButton->setProperty("libraryPrimaryAction", true);   // the Library places Pin right after it
     auto *exportButton = new Button(QStringLiteral("Export"), this);
     exportButton->setObjectName(QStringLiteral("cardBtn"));
     exportButton->setCursor(Qt::PointingHandCursor);

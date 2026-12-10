@@ -28,6 +28,7 @@ class QPlainTextEdit;
 class QProgressBar;
 class QScrollArea;
 class QStackedWidget;
+class QHBoxLayout;
 class QVBoxLayout;
 
 class BlueprintPanel : public QWidget {
@@ -203,6 +204,8 @@ public:
     bool hasActiveTask() const;
     // Empty row right under the composer; the chat panel puts its mode buttons there.
     QWidget *composerFooter() const { return m_composerFooter; }
+    // The chat panel's model picker joins this composer's action row, just before Stop and Send.
+    void placeModelPicker(QWidget *picker);
     // A workflow run's inputs: each attached path fills its Input; the typed text fills the others
     // (plain text for a single text Input, otherwise a JSON object keyed by Input).
     static QJsonObject workflowInput(const QJsonObject &contracts, const QList<Attachment> &files,
@@ -243,6 +246,7 @@ private:
     QLabel *m_inputHint;
     Button *m_send;
     Button *m_stop = nullptr;
+    QHBoxLayout *m_actions = nullptr;
     Button *m_newTask = nullptr;
     QWidget *m_composerFooter = nullptr;
     QJsonObject m_chatGraph;

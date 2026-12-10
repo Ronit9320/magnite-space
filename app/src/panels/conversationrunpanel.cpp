@@ -236,6 +236,7 @@ ConversationRunPanel::ConversationRunPanel(BlueprintPreview *preview, Mode mode,
     m_error->hide();
     composer->addWidget(m_error);
     auto *actions = new QHBoxLayout;
+    m_actions = actions;
     if (m_attachments) actions->addWidget(m_attachments->button());
     m_inputHint = wrapped({});
     actions->addWidget(m_inputHint, 1);
@@ -315,6 +316,15 @@ void ConversationRunPanel::activate(const QString &blueprint) {
         refreshComposer();
         m_input->setFocus();
     }
+}
+
+void ConversationRunPanel::placeModelPicker(QWidget *picker) {
+    if (!picker || !m_actions) return;
+    QWidget *before = m_stop ? static_cast<QWidget *>(m_stop) : m_send;
+    if (picker->parentWidget() && picker->parentWidget()->layout()) picker->parentWidget()->layout()->removeWidget(picker);
+    picker->setParent(before->parentWidget());
+    m_actions->insertWidget(m_actions->indexOf(before), picker);
+    picker->show();
 }
 
 void ConversationRunPanel::modelChanged(bool changing) {
