@@ -11,6 +11,8 @@ import sys
 CHUNK = 3900          # below GitHub's 4096-character annotation limit
 MAX_ANNOTATIONS = 9   # GitHub keeps 10 error annotations per step
 FAILURE = re.compile(r"(FAIL:|FAIL \(|^ERROR:|\] FAIL\b|Traceback \(most recent call last\)|AssertionError|CalledProcessError)")
+# Indented detail lines that UI checks print right after a failure ("[docs-check]   scroll=...").
+DETAIL = re.compile(r"^\[[\w-]+\]   \S")
 
 
 def escaped(value):
@@ -43,7 +45,7 @@ def first_tracebacks(lines, limit=6):
 
 def report(log):
     lines = log.read_text(errors="replace").splitlines()
-    names = list(dict.fromkeys(line.strip() for line in lines if FAILURE.search(line)))
+    names = list(dict.fromkeys(line.rstrip() for line in lines if FAILURE.search(line) or DETAIL.match(line)))
     parts = []
     if names:
         parts.extend(f"failing checks ({len(names)}):\n" + c for c in chunks("\n".join(names)))
