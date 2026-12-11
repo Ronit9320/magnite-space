@@ -532,7 +532,7 @@ Verification layers are complementary:
 | Visual captures | `./build/magnite-app --screenshot <dir>` | Panel screenshots for manual review |
 | Additional live checks | [`backend/tests/live_workflow.py`](../../backend/tests/live_workflow.py) | Real-service workflow verification |
 
-The [CI workflow](../../.github/workflows/verify.yml) configures Ubuntu, Python 3.12, Qt offscreen mode, temporary application/settings storage, a base backend installation, backend regressions, native build, theme audit, UI checks and bare selftest. Its configuration is not evidence that a particular hosted run passed. Live vLLM/Ollama, platform packaging and hardware combinations require separate verification; see [native package evidence](NATIVE_PACKAGES.md), the [historical verification report](../release/VERIFICATION.md), and [release checklist](../../RELEASE_CHECKLIST.md).
+The [CI workflow](../../.github/workflows/verify.yml) configures Linux, macOS and Windows with Python 3.12, the pinned Qt 6.8.3 in offscreen mode, temporary application/settings storage, a base backend installation, backend regressions, native build, theme audit, ctest, UI checks and bare selftest (the selftest is skipped on `dev`). Its configuration is not evidence that a particular hosted run passed. Live vLLM/Ollama, platform packaging and hardware combinations require separate verification; see [native package evidence](NATIVE_PACKAGES.md), the [historical verification report](../release/VERIFICATION.md), and [release checklist](../../RELEASE_CHECKLIST.md).
 
 ## Extension points and constraints
 

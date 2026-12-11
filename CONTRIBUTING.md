@@ -18,18 +18,23 @@ Create a new branch from `dev` for every change, including fixes and cleanup.
 Merge completed work into `dev` for integration testing. Promote tested changes
 from `dev` to `master`. Do not develop directly on `dev` or `master`, or merge
 feature branches directly into `master`. Pushes and PRs to `dev` and `master`
-build and test all three platforms; they never publish anything.
+build and test the app on Linux, macOS and Windows (`verify.yml`). The
+installers (`native-packages.yml`) are built for every change to `master`, and
+on `dev` only when packaging changes. None of this publishes anything. PRs into
+`master` and `release/**` must pass the `verify-result` and `packages-result`
+checks; documentation-only PRs pass them without building.
 
 Delete completed feature branches after their commits are merged into `dev`.
 Check for unmerged commits before deleting a branch; preserve ongoing work.
 
 ## Releases
 
-Each public release is cut from `dev` onto its own `release/` branch, for example
-`release/magnite-spacev0.2` for v0.2-preview. Pushes and PRs to `release/**`
-build and test all three platforms. Only the manual **Publish preview release**
-workflow (`.github/workflows/release.yml`) publishes, and only from a release
-branch. See the [release pipeline](docs/development/RELEASE_PIPELINE.md).
+Each public release is cut from a `master` commit whose checks are green onto
+its own `release/` branch, for example `release/magnite-spacev0.2` for
+v0.2-preview. Pushes and PRs to `release/**` build and test the app and the
+installers on all three platforms. Only the **Publish preview release** workflow
+(`.github/workflows/release.yml`) publishes, and only from a release branch: run
+it by hand, or push a version tag, which stops at a draft. See the [release pipeline](docs/development/RELEASE_PIPELINE.md).
 
 - The release commit sets `RELEASE_VERSION`, `RELEASE_NAME` and a higher
   `UPDATE_SEQUENCE` in `backend/src/backend/_version.py`, writes

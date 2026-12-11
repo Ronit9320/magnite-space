@@ -12,12 +12,15 @@ The existing public `v0.1-preview` assets remain unchanged. Follow-up results
 and the earlier baseline run `41081185134` are recorded in
 [the release plan](MULTIPLATFORM_RELEASE_PLAN.md).
 
-`native-packages.yml` is an **artifact-only** coordinator for pushes to
-`dev`, `master` and `release/**`, PRs targeting those branches, and manual runs on
-`release/**`. Automatic jobs use positive path filters for app, backend,
-packaging, workflows, license and third-party notices. Ordinary
-documentation-only pushes skip them; packaged documentation under `packaging/`
-still triggers checks. Feature branches do not run on push. Keep the central
+`native-packages.yml` is an **artifact-only** coordinator for pushes and PRs to
+`master` and `release/**`, a nightly run on `master`, and manual runs. On `dev`
+it runs only when packaging changes, through `native-packages-dev.yml`; other
+`dev` changes are covered by `verify.yml` on all three platforms. Pushes use
+positive path filters for app, backend, packaging, workflows, license and
+third-party notices; PRs always run a small `changes` job and skip the builds
+for documentation-only changes, while the `packages-result` check still
+reports. Packaged documentation under `packaging/` still triggers builds.
+Feature branches do not run on push. Keep the central
 workflow files tracked rather than deleting them on each platform branch. It has
 read-only repository permission, no publishing job, and no release signing
 secrets. Publication is `release.yml`'s job, from a release branch, using the
