@@ -382,6 +382,12 @@ void DocsPanel::flushPosition() {
     QSettings().sync();
 }
 void DocsPanel::savePosition() {
+    // The article being read counts as the last one even before its position has been restored,
+    // so leaving it quickly still offers "Continue reading" for it.
+    if (m_route.kind == "article" && !m_route.id.isEmpty() && m_lastArticle != m_route.id) {
+        QSettings().setValue("docs/lastArticle", m_route.id);
+        m_lastArticle = m_route.id;
+    }
     if (!m_ready || m_restoring || m_route.kind != "article" || !m_scroll->widget())
         return;
     auto *bar = m_scroll->verticalScrollBar();

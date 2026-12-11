@@ -230,8 +230,9 @@ int runDocsChecks(const QString &captures) {
                     return resume && resume->isVisible()
                         && resume->text().contains(docs.library().article("training-studio")->title);
                 });
-                check(resume && resume->text().contains(docs.library().article("training-studio")->title),
-                      "All articles offers to continue the last article");
+                if (!check(resume && resume->text().contains(docs.library().article("training-studio")->title),
+                           "All articles offers to continue the last article"))
+                    fprintf(stderr, "[docs-check]   continue button: %s\n", resume ? qPrintable(resume->text()) : "(none)");
             }
             if (Features::blueprintsAndTools) {
                 docs.openArticle("blueprints", "create");
