@@ -845,6 +845,7 @@ class ReplyParsingTests(unittest.TestCase):
                         if line.startswith("make a folder called Work"))
         self.assertEqual(pi_bridge.proposal(json.loads(line.split(" -> ", 1)[1]))["arguments"], [str(desk / "Work")])
 
+    @SIMULATES_POSIX
     def test_without_a_documents_folder_the_copy_example_stays_in_a_folder_that_exists(self):
         self._home("Desktop")
         with patch("backend.tooling.pi_bridge.sys.platform", "darwin"):

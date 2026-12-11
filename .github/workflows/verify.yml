@@ -34,7 +34,7 @@ jobs:
           - os: macos
             runner: macos-15
             qt_arch: clang_64
-            app: build/magnite-app.app/Contents/MacOS/magnite-app
+            app: build/Magnite.app/Contents/MacOS/Magnite
           - os: windows
             runner: windows-2022
             qt_arch: win64_msvc2022_64
@@ -80,6 +80,7 @@ jobs:
           version: ${{ env.QT_VERSION }}
           arch: ${{ matrix.qt_arch }}
           cache: true
+          setup-python: false   # keep the job's Python 3.12; the action would install the newest Python
       - name: Install native prerequisites (Linux)
         if: matrix.os == 'linux'
         run: |

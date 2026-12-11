@@ -144,11 +144,11 @@ def _expand_home(argument: str) -> str:
 
 
 def _split_command(command: str) -> list[str]:
-    """Split a command line into argv. Windows keeps backslashes in paths, so its split is not POSIX,
-    but a quoted argument still means the text between the quotes, not the quotes themselves."""
+    """Split a command line into argv. Windows keeps backslashes in paths, so its split is not POSIX.
+    There, as for Windows programs, only double quotes group an argument and are not part of it."""
     if os.name != "nt":
         return shlex.split(command)
-    return [item[1:-1] if len(item) >= 2 and item[0] == item[-1] and item[0] in "\"'" else item
+    return [item[1:-1] if len(item) >= 2 and item[0] == item[-1] == '"' else item
             for item in shlex.split(command, posix=False)]
 
 
@@ -434,7 +434,15 @@ def _join_command(parts: list[str]) -> str:
     def operator(part: str) -> bool:
         return bool(re.fullmatch(r"\d?[|<>&;]+\d?", part)) and not (part == ";" and find_exec)
 
-    return " ".join(part if operator(part) else shlex.quote(part) for part in parts)
+    return " ".join(part if operator(part) else _quote(part) for part in parts)
+
+
+def _quote(part: str) -> str:
+    """Quote one argument so _split_command gives it back unchanged on this platform."""
+    if os.name != "nt":
+        return shlex.quote(part)
+    needs = not part or re.search(r"[\s|<>&;'^]", part)
+    return f'"{part}"' if needs and '"' not in part else part
 
 
 def _call(value) -> dict | None:

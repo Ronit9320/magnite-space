@@ -38,6 +38,7 @@ jobs:
           version: '6.8.3'
           arch: linux_gcc_64
           cache: true
+          setup-python: false
       - name: Install build dependencies
         run: |
           sudo apt-get update

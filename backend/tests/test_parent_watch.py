@@ -41,12 +41,14 @@ class ParentWatchTests(unittest.TestCase):
     def test_a_forced_exit_leaves_every_thread_stack_in_the_log(self):
         with tempfile.TemporaryDirectory() as home:
             log = main._open_hang_log(home)
-            self.addCleanup(log.close)
             ppids = iter([4242, 1])
-            with patch.object(main.os, "getppid", side_effect=lambda: next(ppids)), \
-                    patch.object(main.os, "kill"), patch.object(main.time, "sleep"), \
-                    patch.object(main.os, "_exit"):
-                main._watch_parent(4242, interval=0)
+            try:
+                with patch.object(main.os, "getppid", side_effect=lambda: next(ppids)), \
+                        patch.object(main.os, "kill"), patch.object(main.time, "sleep"), \
+                        patch.object(main.os, "_exit"):
+                    main._watch_parent(4242, interval=0)
+            finally:
+                log.close()  # Windows cannot delete the folder while the log is open
             text = (Path(home) / main.HANG_LOG).read_text()
         self.assertIn("did not shut down", text)
         self.assertIn("test_a_forced_exit_leaves_every_thread_stack_in_the_log", text)

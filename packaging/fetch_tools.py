@@ -23,7 +23,11 @@ def download(url, path):
                '--proto', '=https', '--proto-redir', '=https']
     if url.startswith('https://api.github.com/'):
         command += ['--header', 'Accept: application/octet-stream']
-    return subprocess.run(command + [url, '--output', str(path)]).returncode == 0
+    try:
+        subprocess.run(command + [url, '--output', str(path)], check=True)
+    except subprocess.CalledProcessError:
+        return False
+    return True
 
 
 def fetch_tool(entry, destination):
@@ -48,7 +52,8 @@ def fetch_tool(entry, destination):
             return target
     finally:
         temporary.unlink(missing_ok=True)
-    raise RuntimeError(f"No source served the pinned {target.name} ({entry['sha256']}):\n  " + "\n  ".join(tried)
+    raise RuntimeError(f"Checksum mismatch or failed download for {target.name} ({entry['sha256']}) from every source:\n  "
+                       + "\n  ".join(tried)
                        + "\nReview packaging/tools.lock.json; do not bypass verification.")
 
 
