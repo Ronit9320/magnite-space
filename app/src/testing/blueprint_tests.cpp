@@ -2059,14 +2059,19 @@ int runLiveBlueprintChecks(const QString &captures) {
         tour["nodes"] = nodes;
         session.saveBlueprint(tour);
         if (auto *back = visibleNamed<QPushButton>(panel, "Back to library")) back->click();
-        pump();
-        for (auto *button : panel.findChildren<QPushButton *>()) {
-            if (button->isVisible() && button->text() == "Open" && visibleText(*button->parentWidget(), "Dialog tour")) {
-                button->click();
-                break;
-            }
-        }
-        pump();
+        // The library lists the new draft once it has refreshed; open it, then wait for its nodes.
+        QPushButton *openTour = nullptr;
+        until([&] {
+            openTour = nullptr;
+            for (auto *button : panel.findChildren<QPushButton *>())
+                if (button->isVisible() && button->text() == "Open" && visibleText(*button->parentWidget(), "Dialog tour"))
+                    openTour = button;
+            return openTour != nullptr;
+        });
+        if (openTour) openTour->click();
+        if (!until([&] { auto *list = nodeTree(panel); return list && list->count() >= operations.size(); }))
+            std::fprintf(stderr, "[blueprints-live]   the Dialog tour draft %s\n",
+                         openTour ? "opened without its nodes" : "never appeared in the library");
         const auto captureDialog = [&](const QString &name, const std::function<void()> &trigger) {
             bool seen = false;
             QTimer poll;
