@@ -1,0 +1,58 @@
+name: Mirror pinned build tools
+
+# Upstream linuxdeploy/AppImage tools publish rolling `continuous` assets and
+# delete the old bytes on every rebuild, which breaks pinned packaging builds.
+# This copies each pinned, checksum-verified tool into this repository's
+# `build-tools` pre-release, where packaging/fetch_tools.py looks first.
+on:
+  push:
+    branches: [master, dev, feature/ci-checks]
+    paths: ['packaging/tools.lock.json', '.github/workflows/mirror-build-tools.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: mirror-build-tools
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: build-tools
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create the build-tools pre-release once
+        run: |
+          if ! gh release view "$TAG" > /dev/null 2>&1; then
+            gh release create "$TAG" --target "$GITHUB_SHA" --prerelease --latest=false \
+              --title "Pinned build tools (mirror)" \
+              --notes "Checksum-pinned copies of third-party packaging tools, named <sha256 prefix>-<file>. Not a Magnite release; see packaging/tools.lock.json."
+          fi
+      - name: Upload every pinned tool that is not mirrored yet
+        run: |
+          mkdir -p "$RUNNER_TEMP/tools"
+          existing="$(gh release view "$TAG" --json assets --jq '.assets[].name')"
+          jq -c '.[]' packaging/tools.lock.json | while read -r entry; do
+            name="$(jq -r .name <<< "$entry")"
+            sha="$(jq -r .sha256 <<< "$entry")"
+            asset="$(basename "$(jq -r .mirror_url <<< "$entry")")"
+            if grep -qxF "$asset" <<< "$existing"; then echo "already mirrored: $asset"; continue; fi
+            file="$RUNNER_TEMP/tools/$asset"
+            for url in $(jq -r '.url, .upstream_url | select(. != null)' <<< "$entry"); do
+              header=()
+              [[ "$url" == https://api.github.com/* ]] && header=(--header 'Accept: application/octet-stream')
+              if curl --fail --location --retry 3 --silent --show-error "${header[@]}" "$url" --output "$file" \
+                  && echo "$sha  $file" | sha256sum --check --status; then
+                gh release upload "$TAG" "$file"
+                echo "mirrored $name as $asset"
+                continue 2
+              fi
+            done
+            echo "::error title=$name::no upstream source still serves sha256 $sha; pin a new version in packaging/tools.lock.json"
+            exit 1
+          done

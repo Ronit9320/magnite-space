@@ -143,6 +143,15 @@ def _expand_home(argument: str) -> str:
     return os.path.expanduser(argument) if argument == "~" or argument.startswith(prefixes) else argument
 
 
+def _split_command(command: str) -> list[str]:
+    """Split a command line into argv. Windows keeps backslashes in paths, so its split is not POSIX,
+    but a quoted argument still means the text between the quotes, not the quotes themselves."""
+    if os.name != "nt":
+        return shlex.split(command)
+    return [item[1:-1] if len(item) >= 2 and item[0] == item[-1] and item[0] in "\"'" else item
+            for item in shlex.split(command, posix=False)]
+
+
 def proposal(call: dict) -> dict:
     """Turn a model tool call into an exact broker action."""
     name, arguments = call.get("name"), call.get("arguments") or {}
@@ -154,7 +163,7 @@ def proposal(call: dict) -> dict:
             raise ValueError("run_command needs a command")
         if _has_shell_operator(command):
             raise Rejected("shell_syntax")
-        argv = shlex.split(command, posix=os.name != "nt")
+        argv = _split_command(command)
         if not argv:
             raise ValueError("run_command needs a command")
         return {"action": "command", "executable": argv[0],

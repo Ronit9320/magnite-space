@@ -1,23 +1,26 @@
 [
   {
     "name": "linuxdeploy-x86_64.AppImage",
-    "url": "https://api.github.com/repos/linuxdeploy/linuxdeploy/releases/assets/699514588",
-    "sha256": "df908b19f1ed1cdafa79508d415aa12d6c56ce4d56d4149aa8c09286718706e5",
-    "source_commit": "07333c6e942c7d71782b66be924c5d867f9dfdfc",
-    "upstream_url": "https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage"
+    "sha256": "36afdc02a991409fc418c110ecc23b1d0e89b792b437551d64a165c585efb0a1",
+    "mirror_url": "https://github.com/Ronit9320/magnite-space/releases/download/build-tools/36afdc02a991-linuxdeploy-x86_64.AppImage",
+    "url": "https://api.github.com/repos/linuxdeploy/linuxdeploy/releases/assets/817816807",
+    "upstream_url": "https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage",
+    "source_commit": "07333c6e942c7d71782b66be924c5d867f9dfdfc"
   },
   {
     "name": "linuxdeploy-plugin-qt-x86_64.AppImage",
-    "url": "https://api.github.com/repos/linuxdeploy/linuxdeploy-plugin-qt/releases/assets/525032210",
     "sha256": "cfc1055b2b9dbc08412b579f20990b7b41a17b61beaa5847dc9477c96c9e9617",
-    "source_commit": "9b9fca179e7312ae4a433ad6c3183d73c116180b",
-    "upstream_url": "https://github.com/linuxdeploy/linuxdeploy-plugin-qt/releases/download/continuous/linuxdeploy-plugin-qt-x86_64.AppImage"
+    "mirror_url": "https://github.com/Ronit9320/magnite-space/releases/download/build-tools/cfc1055b2b9d-linuxdeploy-plugin-qt-x86_64.AppImage",
+    "url": "https://api.github.com/repos/linuxdeploy/linuxdeploy-plugin-qt/releases/assets/525032210",
+    "upstream_url": "https://github.com/linuxdeploy/linuxdeploy-plugin-qt/releases/download/continuous/linuxdeploy-plugin-qt-x86_64.AppImage",
+    "source_commit": "9b9fca179e7312ae4a433ad6c3183d73c116180b"
   },
   {
     "name": "runtime-x86_64",
-    "url": "https://api.github.com/repos/AppImage/type2-runtime/releases/assets/657374641",
     "sha256": "617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46",
-    "source_commit": "fedfad51acc2860b2916a1eef32ba4a500ff31ef",
-    "upstream_url": "https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64"
+    "mirror_url": "https://github.com/Ronit9320/magnite-space/releases/download/build-tools/617aa77314d5-runtime-x86_64",
+    "url": "https://api.github.com/repos/AppImage/type2-runtime/releases/assets/657374641",
+    "upstream_url": "https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64",
+    "source_commit": "fedfad51acc2860b2916a1eef32ba4a500ff31ef"
   }
 ]

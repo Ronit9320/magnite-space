@@ -1,11 +1,18 @@
 name: Native integration packages
+# Full installers for Linux, macOS and Windows. These are slow and depend on
+# third-party downloads, so they run where a release is close: master, release
+# branches, nightly on master, and on dev only when packaging itself changes
+# (native-packages-dev.yml). release.yml rebuilds everything again to publish.
 on:
   push:
-    branches: [dev, master, 'release/**']
+    branches: [master, 'release/**', feature/ci-checks]
     paths: ['app/**', 'backend/**', 'packaging/**', '.github/workflows/**', 'LICENSE', 'THIRD_PARTY_NOTICES.md']
   pull_request:
-    branches: [dev, master, 'release/**']
+    branches: [master, 'release/**']
     paths: ['app/**', 'backend/**', 'packaging/**', '.github/workflows/**', 'LICENSE', 'THIRD_PARTY_NOTICES.md']
+  schedule:
+    - cron: '17 3 * * *'   # nightly on the default branch: catches upstream tool/runner drift early
+  workflow_call:
   workflow_dispatch:
 
 permissions:
@@ -15,8 +22,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   source:
-    # Artifact-only: dev/master/release pushes and PRs into them, or a manual run on a release branch.
-    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/heads/release/')
+    # Artifact-only: nothing here publishes; release.yml is the only publisher.
     runs-on: ubuntu-22.04
     outputs:
       sha: ${{ steps.source.outputs.sha }}
