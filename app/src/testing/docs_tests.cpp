@@ -26,6 +26,7 @@
 #include <QThread>
 #include <QTimer>
 #include <cstdio>
+#include <functional>
 namespace {
 void pump(int ms = 90) {
     QElapsedTimer t;
@@ -34,6 +35,13 @@ void pump(int ms = 90) {
         QApplication::processEvents();
         QThread::msleep(2);
     }
+}
+// Wait for a condition instead of a fixed time: CI machines (macOS runners above all) can be slow.
+bool until(const std::function<bool()> &predicate, int ms = 4000) {
+    QElapsedTimer t;
+    t.start();
+    while (!predicate() && t.elapsed() < ms) pump(20);
+    return predicate();
 }
 void key(QWidget *target, int code, Qt::KeyboardModifiers modifiers = Qt::NoModifier) {
     QKeyEvent e(QEvent::KeyPress, code, modifiers);
@@ -64,10 +72,14 @@ int runDocsChecks(const QString &captures) {
         {
             // A fresh panel lists subjects only: every one starts collapsed.
             int articleLinks = 0, subjects = 0;
-            for (auto *b : docs.findChildren<QPushButton *>("docsArticleNav"))
-                articleLinks += b->isVisible();
-            for (auto *b : docs.findChildren<QPushButton *>("docsSubject"))
-                subjects += b->isVisible();
+            until([&] {
+                articleLinks = subjects = 0;
+                for (auto *b : docs.findChildren<QPushButton *>("docsArticleNav"))
+                    articleLinks += b->isVisible();
+                for (auto *b : docs.findChildren<QPushButton *>("docsSubject"))
+                    subjects += b->isVisible();
+                return subjects == 7 && articleLinks == 0;
+            });
             if (!check(subjects == 7 && articleLinks == 0, "every topic subject starts collapsed"))
                 fprintf(stderr, "[docs-check]   subjects=%d (want 7) article links=%d (want 0)\n", subjects, articleLinks);
         }
@@ -171,13 +183,15 @@ int runDocsChecks(const QString &captures) {
             auto *top = button(&docs, "docsBackToTop");
             check(top && !top->isVisible(), "back-to-top waits until the reader scrolls");
             reading->verticalScrollBar()->setValue(reading->verticalScrollBar()->maximum());
-            pump(120);
-            check(top && top->isVisible() && reading->viewport()->rect().contains(reading->viewport()->mapFrom(&docs, top->mapTo(&docs, top->rect().center()))),
-                  "the end of a long article offers a floating back-to-top arrow");
+            const auto arrowShown = [&] {
+                return top && top->isVisible() && reading->viewport()->rect().contains(
+                    reading->viewport()->mapFrom(&docs, top->mapTo(&docs, top->rect().center())));
+            };
+            check(until(arrowShown), "the end of a long article offers a floating back-to-top arrow");
             if (top)
                 top->click();
-            pump(500);
-            check(reading->verticalScrollBar()->value() == 0 && top && !top->isVisible(), "back-to-top returns to the start");
+            check(until([&] { return reading->verticalScrollBar()->value() == 0 && top && !top->isVisible(); }),
+                  "back-to-top returns to the start");
             {
                 int links = 0;
                 for (const auto &a : docs.library().articles())
@@ -196,7 +210,7 @@ int runDocsChecks(const QString &captures) {
                     const QString from = incoming.first()->property("articleId").toString();
                     const QString section = incoming.first()->property("sectionId").toString();
                     incoming.first()->click();
-                    pump();
+                    until([&] { return docs.currentArticleId() == from && docs.activeSection() == section; });
                     check(docs.currentArticleId() == from && docs.activeSection() == section,
                           "a backlink opens the linking article at the section that links");
                 }
@@ -210,22 +224,30 @@ int runDocsChecks(const QString &captures) {
                 QObject::disconnect(connection);
                 check(requested == "training", "an app guide opens its workspace");
                 docs.showLibrary();
-                pump();
-                auto *resume = button(&docs, "docsRecent");
+                QPushButton *resume = nullptr;
+                until([&] {
+                    resume = button(&docs, "docsRecent");
+                    return resume && resume->isVisible()
+                        && resume->text().contains(docs.library().article("training-studio")->title);
+                });
                 check(resume && resume->text().contains(docs.library().article("training-studio")->title),
                       "All articles offers to continue the last article");
             }
             if (Features::blueprintsAndTools) {
                 docs.openArticle("blueprints", "create");
-                pump(180);
                 QList<DocsFigure *> figures;
-                for (auto *figure : docs.findChildren<DocsFigure *>())
-                    if (figure->isVisible())
-                        figures << figure;
-                bool drawn = !figures.isEmpty();
-                for (auto *figure : figures)
-                    drawn &= figure->isValid() && figure->height() >= figure->heightForWidth(figure->width()) - 2 &&
-                             !figure->accessibleName().isEmpty();
+                bool drawn = false;
+                until([&] {
+                    figures.clear();
+                    for (auto *figure : docs.findChildren<DocsFigure *>())
+                        if (figure->isVisible())
+                            figures << figure;
+                    drawn = !figures.isEmpty();
+                    for (auto *figure : figures)
+                        drawn &= figure->isValid() && figure->height() >= figure->heightForWidth(figure->width()) - 2 &&
+                                 !figure->accessibleName().isEmpty();
+                    return drawn;
+                });
                 if (!check(drawn, "Blueprint articles show captioned screenshots at the column width")) {
                     fprintf(stderr, "[docs-check]   visible figures=%d\n", int(figures.size()));
                     for (auto *figure : figures)
@@ -350,7 +372,7 @@ int runDocsChecks(const QString &captures) {
         docs.showLibrary();
         pump();
         docs.openArticle("model-learning");
-        pump();
+        until([&] { return qAbs(scroll->verticalScrollBar()->value() - position.value("offset").toInt()) < 8; });
         if (!check(qAbs(scroll->verticalScrollBar()->value() - position.value("offset").toInt()) < 8,
                    "returning to an article restores its place"))
             fprintf(stderr, "[docs-check]   scroll=%d saved offset=%d maximum=%d\n", scroll->verticalScrollBar()->value(),

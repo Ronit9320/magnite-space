@@ -944,8 +944,12 @@ int runLiveBlueprintChecks(const QString &captures) {
             {"content", "# Refund policy\n\nRefunds are issued within five business days after the item arrives."
                         "\n\n# Shipping\n\nStandard shipping takes three to seven days."}},
             [ingested](int status, const QJsonDocument &) { *ingested = status ? status : -1; });
-        if (check(waitFor([&] { return *ingested != 0; }, 90000) && *ingested == 201,
-                  "the clean profile indexes a Knowledge document for search")) {
+        waitFor([&] { return *ingested != 0; }, 90000);
+        // The GGUF-only package has no embedding model; there, a clear 503 is the right answer.
+        const bool withoutMl = qEnvironmentVariable("MAGNITE_PACKAGE_WITHOUT_ML") == "1";
+        if (withoutMl && *ingested == 503) {
+            fprintf(stderr, "[blueprints-live] skip: Knowledge indexing needs the ML extras this package omits\n");
+        } else if (check(*ingested == 201, "the clean profile indexes a Knowledge document for search")) {
             const auto context = runNode(knowledge, {{"query", "How long do refunds take?"}}, "context").toString();
             check(context.startsWith("[1] policy.md: ") && context.contains("five business days"),
                   "Knowledge search returns cited passages for a Model prompt");
