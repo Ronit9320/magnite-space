@@ -10,7 +10,6 @@ on:
     paths: ['app/**', 'backend/**', 'packaging/**', 'tools/**', 'docs/development/CODEMAP.md', '.github/workflows/**', 'LICENSE', 'THIRD_PARTY_NOTICES.md']
   pull_request:
     branches: [dev, master, 'release/**']
-    paths: ['app/**', 'backend/**', 'packaging/**', 'tools/**', 'docs/development/CODEMAP.md', '.github/workflows/**', 'LICENSE', 'THIRD_PARTY_NOTICES.md']
   workflow_dispatch:
 
 permissions:
@@ -21,8 +20,29 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    # PRs always run this workflow so its result check reports; the heavy jobs run only when
+    # the PR changes something they test (a docs-only PR skips them and passes).
+    runs-on: ubuntu-24.04
+    outputs:
+      relevant: ${{ steps.diff.outputs.relevant }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: diff
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" != pull_request ]]; then echo "relevant=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          files="$(git diff --name-only "$BASE"...HEAD)"
+          printf 'changed:\n%s\n' "$files"
+          if grep -Eq '^(app/|backend/|packaging/|tools/|\.github/workflows/|docs/development/CODEMAP\.md$|LICENSE$|THIRD_PARTY_NOTICES\.md$)' <<< "$files"; then relevant=true; else relevant=false; fi
+          echo "relevant=$relevant" >> "$GITHUB_OUTPUT"
   checks:
     name: ${{ matrix.os }}
+    needs: changes
+    if: needs.changes.outputs.relevant == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -158,3 +178,22 @@ jobs:
           path: ci-logs/
           if-no-files-found: ignore
           retention-days: 14
+
+  result:
+    # The one check to require in branch rulesets: passes when every job above passed, or when
+    # they were skipped because the PR changes nothing they test.
+    name: verify-result
+    needs: [changes, checks]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          RELEVANT: ${{ needs.changes.outputs.relevant }}
+          CHANGES: ${{ needs.changes.result }}
+          CHECKS: ${{ needs.checks.result }}
+        run: |
+          env | grep -E '^(RELEVANT|CHANGES|CHECKS)=' | sort
+          [[ "$CHANGES" == success ]] || exit 1
+          if [[ "$RELEVANT" == true ]]; then
+            for result in $CHECKS; do [[ "$result" == success ]] || exit 1; done
+          fi
