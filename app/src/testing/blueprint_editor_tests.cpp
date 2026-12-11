@@ -1153,6 +1153,8 @@ void checkWorkspaceFixes(BlueprintPreview &preview, const QString &captures) {
         }
     };
     bool steady = steps.size() > 3;
+    QStringList why;
+    if (!steady) why << QString("only %1 steps").arg(steps.size());
     const auto toggle = [&](QPushButton *step) {
         QHash<QObject *, QRect> before;
         for (auto *each : steps) before[each->parentWidget()] = each->parentWidget()->geometry();
@@ -1162,19 +1164,29 @@ void checkWorkspaceFixes(BlueprintPreview &preview, const QString &captures) {
         pump(50);
         qApp->removeEventFilter(&frames);
         steady &= !frames.headersMoved;
+        if (frames.headersMoved) why << "a step header moved inside its card";
         for (auto it = frames.cards.cbegin(); it != frames.cards.cend(); ++it)
             for (const auto &painted : it.value())
-                steady &= painted == before[it.key()] || painted == qobject_cast<QWidget *>(it.key())->geometry();
+                if (painted != before[it.key()] && painted != qobject_cast<QWidget *>(it.key())->geometry()) {
+                    steady = false;
+                    const QRect now = qobject_cast<QWidget *>(it.key())->geometry();
+                    why << QString("card painted at %1x%2+%3+%4, before %5x%6, now %7x%8").arg(painted.width())
+                               .arg(painted.height()).arg(painted.x()).arg(painted.y()).arg(before[it.key()].width())
+                               .arg(before[it.key()].height()).arg(now.width()).arg(now.height());
+                }
     };
     for (auto *step : steps) toggle(step);
     if (auto *trace = panel.findChild<QScrollArea *>("blueprintRunDetails")) {
         steady &= trace->verticalScrollBar()->maximum() > 0;  // otherwise nothing could be squeezed
+        if (trace->verticalScrollBar()->maximum() <= 0)
+            why << QString("the run trace does not scroll (viewport %1 px high)").arg(trace->viewport()->height());
         trace->verticalScrollBar()->setValue(trace->verticalScrollBar()->maximum() / 2);
         pump(50);
     }
     save(panel, "blueprints-inspected-run-dark.png");
     for (auto *step : steps) toggle(step);
     check(steady, "opening and closing the steps of an inspected run paints no squeezed or shifted frame");
+    for (const auto &reason : why.mid(0, 6)) fprintf(stderr, "[blueprint-editor]   %s\n", qPrintable(reason));
     if (auto *library = visibleNamed<QPushButton>(panel, "Back to library")) library->click();
     pump(50);
     preview.deleteBlueprint("fix-run");

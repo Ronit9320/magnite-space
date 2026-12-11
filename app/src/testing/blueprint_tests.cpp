@@ -14,6 +14,7 @@
 #include "theme.h"
 #include "widgets/blueprintscene.h"
 #include "widgets/blueprintview.h"
+#include "widgets/modelpicker.h"
 
 #include <QApplication>
 #include <QComboBox>
@@ -870,12 +871,12 @@ int runLiveBlueprintChecks(const QString &captures) {
     check(session.saveBlueprint(draft) && session.published().isEmpty(), "draft is visible only in the editor");
     chat.resize(740, 660);
     chat.show();
-    check(visibleNamed<QComboBox>(chat, "Model") && visibleNamed<QPlainTextEdit>(chat, "Chat message"),
+    check(visibleNamed<ModelPicker>(chat, "Model") && visibleNamed<QPlainTextEdit>(chat, "Chat message"),
           "Chat opens with the local model controls and model test composer");
     capture(chat, "live-conversation-chat-dark");
     if (auto *mode = visibleButton(chat, "Blueprint")) mode->click();
     check(visibleText(chat, "Open your draft in Blueprints") &&
-          visibleButton(chat, "Open Blueprints") && !visibleNamed<QComboBox>(chat, "Model"),
+          visibleButton(chat, "Open Blueprints") && !visibleNamed<ModelPicker>(chat, "Model"),
           "the Workflow view explains unpublished drafts and links to the library");
 
     pump();
@@ -1005,7 +1006,7 @@ int runLiveBlueprintChecks(const QString &captures) {
     auto *taskSend = visibleButton(chat, "Send ↑");
     if (auto *message = visibleNamed<QPlainTextEdit>(chat, "Task message")) message->setPlainText("Help with a task.");
     check(until([&] { return visibleText(chat, "Load a model first"); }) &&
-          visibleNamed<QComboBox>(chat, "Model") && taskSend && !taskSend->isEnabled(),
+          visibleNamed<ModelPicker>(chat, "Model") && taskSend && !taskSend->isEnabled(),
           "Tool mode offers a model picker and disables sending without a loaded model");
     capture(chat, "live-conversation-tool-light");
     if (auto *open = visibleButton(panel, "Open in Conversation")) open->click();

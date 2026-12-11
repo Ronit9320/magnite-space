@@ -47,6 +47,7 @@ int runDocsChecks(const QString &captures) {
         if (!ok)
             ++failures;
         fprintf(stderr, "[docs-check] %s %s\n", ok ? "ok:" : "FAIL:", message);
+        return ok;
     };
     QSettings settings;
     QMap<QString, QVariant> prior;
@@ -67,7 +68,8 @@ int runDocsChecks(const QString &captures) {
                 articleLinks += b->isVisible();
             for (auto *b : docs.findChildren<QPushButton *>("docsSubject"))
                 subjects += b->isVisible();
-            check(subjects == 7 && articleLinks == 0, "every topic subject starts collapsed");
+            if (!check(subjects == 7 && articleLinks == 0, "every topic subject starts collapsed"))
+                fprintf(stderr, "[docs-check]   subjects=%d (want 7) article links=%d (want 0)\n", subjects, articleLinks);
         }
         // Builds without Blueprints and Tool mode omit their seven articles.
         const int expectedArticles = Features::blueprintsAndTools ? 32 : 25;
@@ -224,7 +226,13 @@ int runDocsChecks(const QString &captures) {
                 for (auto *figure : figures)
                     drawn &= figure->isValid() && figure->height() >= figure->heightForWidth(figure->width()) - 2 &&
                              !figure->accessibleName().isEmpty();
-                check(drawn, "Blueprint articles show captioned screenshots at the column width");
+                if (!check(drawn, "Blueprint articles show captioned screenshots at the column width")) {
+                    fprintf(stderr, "[docs-check]   visible figures=%d\n", int(figures.size()));
+                    for (auto *figure : figures)
+                        fprintf(stderr, "[docs-check]   figure valid=%d width=%d height=%d wanted=%d name=%s\n",
+                                figure->isValid(), figure->width(), figure->height(),
+                                figure->heightForWidth(figure->width()), qPrintable(figure->accessibleName()));
+                }
                 bool opened = false;
                 if (!figures.isEmpty()) {
                     QTimer::singleShot(60, qApp, [&] {
@@ -343,8 +351,10 @@ int runDocsChecks(const QString &captures) {
         pump();
         docs.openArticle("model-learning");
         pump();
-        check(qAbs(scroll->verticalScrollBar()->value() - position.value("offset").toInt()) < 8,
-              "returning to an article restores its place");
+        if (!check(qAbs(scroll->verticalScrollBar()->value() - position.value("offset").toInt()) < 8,
+                   "returning to an article restores its place"))
+            fprintf(stderr, "[docs-check]   scroll=%d saved offset=%d maximum=%d\n", scroll->verticalScrollBar()->value(),
+                    position.value("offset").toInt(), scroll->verticalScrollBar()->maximum());
         docs.setFocusMode(true);
         pump();
         check(docs.focusMode() && !docs.findChild<QWidget *>("docsNavigation")->isVisible(),
