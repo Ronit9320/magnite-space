@@ -1470,6 +1470,10 @@ int runLiveBlueprintChecks(const QString &captures) {
             check(written.contains("<one.md>") && written.contains("<two.md>"),
                   "W5: For each labels every file in a folder and one approved write saves the report");
 
+#ifdef Q_OS_WIN
+            // W6 runs a POSIX shell script; Windows has no /bin/sh to run it with.
+            std::fprintf(stderr, "[blueprints-live] skip: W6 runs a shell script, which needs macOS or Linux\n");
+#else
             // W6 (Phase 4): Run command passes a hostile path as one argument, after approving the exact command.
             QDir(workspace).mkpath("scripts");
             QFile notify(workspace.filePath("scripts/notify.sh"));
@@ -1517,6 +1521,8 @@ int runLiveBlueprintChecks(const QString &captures) {
             if (w6Receipt.isEmpty())
                 std::fprintf(stderr, "[blueprints-live] W6 run: %s\n",
                              QJsonDocument(session.run(w6Run)).toJson(QJsonDocument::Compact).left(2500).constData());
+
+#endif
 
             // Phase 5: the bundled examples are there on connect, laid out by step depth.
             QHash<QString, QString> examples;
