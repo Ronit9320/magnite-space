@@ -59,8 +59,9 @@ jobs:
         run: |
           echo "MAGNITE_HOME=$RUNNER_TEMP/magnite-data" >> "$GITHUB_ENV"
           echo "XDG_CONFIG_HOME=$RUNNER_TEMP/magnite-config" >> "$GITHUB_ENV"
-          mkdir -p ci-logs
       - uses: actions/checkout@v4
+      - name: Create the log folder (checkout empties the workspace)
+        run: mkdir -p "$LOGS"
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
