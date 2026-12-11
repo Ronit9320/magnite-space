@@ -6,7 +6,7 @@ name: Mirror pinned build tools
 # `build-tools` pre-release, where packaging/fetch_tools.py looks first.
 on:
   push:
-    branches: [master, dev, feature/ci-checks]
+    branches: [master, dev]
     paths: ['packaging/tools.lock.json', '.github/workflows/mirror-build-tools.yml']
   workflow_dispatch:
 

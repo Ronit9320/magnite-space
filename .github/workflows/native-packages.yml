@@ -5,7 +5,7 @@ name: Native integration packages
 # (native-packages-dev.yml). release.yml rebuilds everything again to publish.
 on:
   push:
-    branches: [master, 'release/**', feature/ci-checks]
+    branches: [master, 'release/**']
     paths: ['app/**', 'backend/**', 'packaging/**', '.github/workflows/**', 'LICENSE', 'THIRD_PARTY_NOTICES.md']
   pull_request:
     branches: [master, 'release/**']
