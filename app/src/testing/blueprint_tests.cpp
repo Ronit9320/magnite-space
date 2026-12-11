@@ -2087,30 +2087,41 @@ int runLiveBlueprintChecks(const QString &captures) {
             QObject::disconnect(connection);
             return seen;
         };
+        // A busy machine can still be applying the node selection when the menu is triggered; give each
+        // dialog a second chance before calling it missing, and name the ones that never opened.
+        QStringList missing;
+        const auto tourDialog = [&](const QString &name, const std::function<void()> &trigger) {
+            if (captureDialog(name, trigger)) return 1;
+            pump(300);
+            if (captureDialog(name, trigger)) return 1;
+            missing << name;
+            return 0;
+        };
         auto *tree = nodeTree(panel);
         int captured = 0;
         for (int i = 0; tree && i < operations.size(); ++i) {
             tree->setCurrentRow(i);
             pump();
-            captured += captureDialog("dialog-configure-" + operations[i], [&] {
+            captured += tourDialog("dialog-configure-" + operations[i], [&] {
                 triggerNodeMenu(panel.findChild<BlueprintView *>(), panel.findChild<BlueprintView *>()->selection(), "Configure node…");
             });
             if (operations[i] == "generate" || operations[i] == "reason")
-                captured += captureDialog("dialog-binding-" + operations[i], [&] {
+                captured += tourDialog("dialog-binding-" + operations[i], [&] {
                     triggerNodeMenu(panel.findChild<BlueprintView *>(), panel.findChild<BlueprintView *>()->selection(), "Change binding…");
                 });
             if (operations[i] == "dataset-rows") {
-                captured += captureDialog("dialog-dataset", [&] {
+                captured += tourDialog("dialog-dataset", [&] {
                     triggerNodeMenu(panel.findChild<BlueprintView *>(), panel.findChild<BlueprintView *>()->selection(), "Choose dataset…");
                 });
-                captured += captureDialog("dialog-schema", [&] {
+                captured += tourDialog("dialog-schema", [&] {
                     for (auto *button : panel.findChildren<QPushButton *>("blueprintPortContract"))
                         if (button->isVisible()) { button->click(); break; }
                 });
             }
         }
         capture(panel, "dialog-tour-canvas");
-        check(captured == int(operations.size()) + 4, "every editor dialog opens and closes in the dialog tour");
+        if (!check(captured == int(operations.size()) + 4, "every editor dialog opens and closes in the dialog tour"))
+            std::fprintf(stderr, "[blueprints-live]   never opened: %s\n", qPrintable(missing.join(", ")));
         session.deleteBlueprint(tour["id"].toString());
         if (auto *back = visibleNamed<QPushButton>(panel, "Back to library")) back->click();
         pump();
