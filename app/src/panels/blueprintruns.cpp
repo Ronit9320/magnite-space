@@ -760,6 +760,8 @@ void BlueprintPanel::refreshRun() {
         io->addLayout(output, 1);
         details->addLayout(io);
         cardLayout->addWidget(info);
+        // While a card is taller than its content for a moment (just after closing), keep the header at the top.
+        cardLayout->addStretch();
         info->setVisible(button->isChecked());
         m_trace->addWidget(card);
         m_trace->addSpacing(6);
@@ -769,6 +771,8 @@ void BlueprintPanel::refreshRun() {
             Ui::holdPaint(m_traceScroll);
             info->setVisible(expanded);
             arrow->setText(expanded ? "⌄" : "›");
+            // Lay the trace out now rather than on the next queued pass, which a busy machine can paint before.
+            if (auto *content = m_traceScroll->widget(); content && content->layout()) content->layout()->activate();
         });
         if (id == focusedStep) button->setFocus();
     }

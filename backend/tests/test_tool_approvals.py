@@ -22,6 +22,10 @@ from backend.database import connection
 from backend.local_access import LocalAccessMiddleware
 from backend.routes.blueprints import blueprint_runner
 from backend._features import BLUEPRINTS_AND_TOOLS
+
+# These tests patch sys.platform to macOS/Linux, but paths and quoting still follow the real host.
+# Windows prompts carry no file-command examples, so there is nothing to check there.
+SIMULATES_POSIX = unittest.skipIf(os.name == "nt", "simulates a macOS/Linux host")
 from backend.server import app
 from backend.tooling import approvals, pi_bridge
 from backend.tooling.actions import Rejected, prepare
@@ -784,6 +788,7 @@ class ReplyParsingTests(unittest.TestCase):
         with patch("backend.tooling.pi_bridge.sys.platform", "win32"), patch.dict(os.environ, {"OneDrive": ""}):
             self.assertEqual(pi_bridge.user_folders(), [("home", home), ("Documents", home / "Documents")])
 
+    @SIMULATES_POSIX
     def test_the_prompt_shows_commands_that_make_delete_and_copy_with_each_platform_s_commands(self):
         self._home("Desktop", "Documents")
         # Folders inside the home folder are written with ~, which keeps the prompt short; commands expand it.
@@ -828,6 +833,7 @@ class ReplyParsingTests(unittest.TestCase):
         with patch("backend.tooling.pi_bridge.sys.platform", "linux"), patch.dict(os.environ, {"XDG_CONFIG_HOME": "rel"}):
             self.assertEqual(pi_bridge.user_folders(), [("home", home), ("Desktop", home / "Schreibtisch")])
 
+    @SIMULATES_POSIX
     def test_a_folder_name_with_shell_characters_is_quoted_so_its_example_is_not_refused(self):
         home = self._home()
         desk = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve() / "R&D"
@@ -839,6 +845,7 @@ class ReplyParsingTests(unittest.TestCase):
                         if line.startswith("make a folder called Work"))
         self.assertEqual(pi_bridge.proposal(json.loads(line.split(" -> ", 1)[1]))["arguments"], [str(desk / "Work")])
 
+    @SIMULATES_POSIX
     def test_without_a_documents_folder_the_copy_example_stays_in_a_folder_that_exists(self):
         self._home("Desktop")
         with patch("backend.tooling.pi_bridge.sys.platform", "darwin"):
@@ -846,6 +853,7 @@ class ReplyParsingTests(unittest.TestCase):
         self.assertEqual(line, 'copy report.txt on my desktop to report-copy.txt -> ' + json.dumps(
             {"name": "run_command", "arguments": {"command": "cp ~/Desktop/report.txt ~/Desktop/report-copy.txt"}}))
 
+    @SIMULATES_POSIX
     def test_example_commands_parse_back_to_the_folders_they_name(self):
         home = self._home("Desktop")
         example = lambda: json.loads(next(line for line in pi_bridge.system_prompt(None).splitlines()

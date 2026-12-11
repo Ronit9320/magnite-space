@@ -27,7 +27,7 @@ import re
 import sys
 from collections import defaultdict
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parent.parent
 APP_SRC = ROOT / "app" / "src"
@@ -229,7 +229,7 @@ def cpp_calls(prefixes: set[str]) -> list[Call]:
             # Fixture servers dispatch on prefixes: path.startsWith("/models/").
             if re.search(r"startsWith\(\s*$", text[max(0, match.start() - 20):match.start()]):
                 template, open_tail = template + PARAM if template.endswith("/") else template, True
-            calls.append(Call(str(path.relative_to(ROOT)), text.count("\n", 0, match.start()) + 1,
+            calls.append(Call(path.relative_to(ROOT).as_posix(), text.count("\n", 0, match.start()) + 1,
                               _method_before(text, match.start()), template, open_tail))
     return calls
 
@@ -325,7 +325,7 @@ def render(routes: list[Route], calls: list[Call]) -> str:
         out += [f"### `{module}`", "", f"Source: `backend/src/{source}`", "",
                 "| Method | Path | Handler | Desktop callers |", "| --- | --- | --- | --- |"]
         for route in by_module[module]:
-            callers = ", ".join(f"`{Path(c).relative_to('app/src')}`" for c in sorted(route.callers)) or "—"
+            callers = ", ".join(f"`{PurePosixPath(c).relative_to('app/src')}`" for c in sorted(route.callers)) or "—"
             out.append(f"| {route.method} | `{route.path}` | `{route.handler.rsplit('.', 1)[-1]}` | {callers} |")
         out.append("")
 
@@ -337,7 +337,7 @@ def render(routes: list[Route], calls: list[Call]) -> str:
             per_file[caller].add(f"{route.method} {route.path}")
     for file in sorted(per_file):
         listed = "<br>".join(f"`{r}`" for r in sorted(per_file[file], key=lambda r: r.split(" ", 1)[::-1]))
-        out.append(f"| `{Path(file).relative_to('app/src')}` | {listed} |")
+        out.append(f"| `{PurePosixPath(file).relative_to('app/src')}` | {listed} |")
     out.append("")
 
     tests = tests_by_module()

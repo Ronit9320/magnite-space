@@ -178,7 +178,9 @@ class FileActionPrepareTests(unittest.TestCase):
         self.assertEqual(replaces["bytes"], 8)
         self.assertIn("modified", replaces)
         actions.execute(prepared, _never())
-        self.assertEqual((target.read_text(), target.stat().st_mode & 0o777), ("new", 0o600))
+        self.assertEqual(target.read_text(), "new")
+        if os.name != "nt":  # Windows has no owner-only mode bits; chmod only sets read-only there.
+            self.assertEqual(target.stat().st_mode & 0o777, 0o600)
 
     def test_keep_both_saves_under_a_new_name(self):
         (self.folder / "report.md").write_text("first")

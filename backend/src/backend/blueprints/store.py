@@ -215,11 +215,13 @@ class BlueprintStore:
             return {(row["id"], row["revision"]) for row in conn.execute("SELECT id, revision FROM revisions")}
 
     def revisions(self, limit: int, offset: int) -> list[BlueprintSummary]:
+        # Newest first. Saves within one clock tick (about 15 ms on Windows) tie on updated_at, so the
+        # later write, by rowid, wins the tie.
         with connection(self.path) as conn:
             rows = conn.execute(
                 """SELECT id, revision, updated_at, name FROM revisions AS rev
                    WHERE NOT EXISTS (SELECT 1 FROM revisions WHERE id = rev.id AND revision > rev.revision)
-                   ORDER BY updated_at DESC, id LIMIT ? OFFSET ?""", (limit, offset)).fetchall()
+                   ORDER BY updated_at DESC, rev.rowid DESC LIMIT ? OFFSET ?""", (limit, offset)).fetchall()
         return [BlueprintSummary(**dict(row)) for row in rows]
 
     def revision(self, blueprint_id: str, revision: int | None = None) -> Revision | None:

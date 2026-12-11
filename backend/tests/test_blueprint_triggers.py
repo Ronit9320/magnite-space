@@ -106,6 +106,7 @@ class ScheduleTests(TriggerTestCase):
 
 
 class DaylightSavingTests(unittest.TestCase):
+    @unittest.skipUnless(hasattr(time, "tzset"), "switching the local time zone needs time.tzset (POSIX)")
     def test_a_daily_time_runs_once_across_the_autumn_change(self):
         import os
         from unittest.mock import patch
