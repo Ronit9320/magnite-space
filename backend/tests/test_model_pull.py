@@ -616,7 +616,10 @@ class ParentWatchTests(unittest.TestCase):
                        "p=subprocess.Popen([sys.executable,'-B','-c',sys.argv[1]]); p.wait()")
         environment = dict(os.environ)
         environment["PYTHONPATH"] = os.pathsep.join(map(str, sys.path))
-        parent = subprocess.Popen([sys.executable, "-B", "-c", parent_code, worker],
+        # A Windows venv's python.exe is a launcher that runs the real interpreter as its child;
+        # killing the launcher would leave that parent alive. Start the base interpreter directly.
+        interpreter = getattr(sys, "_base_executable", sys.executable) if os.name == "nt" else sys.executable
+        parent = subprocess.Popen([interpreter, "-B", "-c", parent_code, worker],
                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                   text=True, env=environment)
         child = None
