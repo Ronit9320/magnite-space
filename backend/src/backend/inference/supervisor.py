@@ -212,7 +212,8 @@ class InferenceSupervisor:
 
         Only absolute paths are checked: registry and Ollama references are resolved by the engine.
         """
-        if not os.path.isabs(ref):
+        # Since Python 3.13, Windows no longer calls a rooted path without a drive ("\\models\\x.gguf") absolute.
+        if not (os.path.isabs(ref) or ref.startswith(("/", "\\"))):
             return
         if not os.path.exists(ref):
             raise ValueError(f"Model not found: {ref}")

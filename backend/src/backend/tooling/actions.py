@@ -396,7 +396,8 @@ def _prepare_read_files(action: ReadFilesAction, directory: Path) -> PreparedAct
     folder = _resolve_path(action.target, directory)
     if not folder.is_dir():
         raise ValueError("Read files requires a folder")
-    if Path(action.pattern).is_absolute() or ".." in Path(action.pattern).parts:
+    # anchor also catches patterns that are rooted on Windows without being absolute there: "/etc/*", "C:x".
+    if Path(action.pattern).anchor or ".." in Path(action.pattern).parts:
         raise ValueError("The file pattern must stay inside the folder")
     matches: dict[str, Path] = {}
     wanted = set(action.names) if action.names is not None else None

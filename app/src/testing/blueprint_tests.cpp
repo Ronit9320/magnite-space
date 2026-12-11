@@ -14,6 +14,7 @@
 #include "theme.h"
 #include "widgets/blueprintscene.h"
 #include "widgets/blueprintview.h"
+#include "widgets/modelpicker.h"
 
 #include <QApplication>
 #include <QComboBox>
@@ -870,12 +871,12 @@ int runLiveBlueprintChecks(const QString &captures) {
     check(session.saveBlueprint(draft) && session.published().isEmpty(), "draft is visible only in the editor");
     chat.resize(740, 660);
     chat.show();
-    check(visibleNamed<QComboBox>(chat, "Model") && visibleNamed<QPlainTextEdit>(chat, "Chat message"),
+    check(visibleNamed<ModelPicker>(chat, "Model") && visibleNamed<QPlainTextEdit>(chat, "Chat message"),
           "Chat opens with the local model controls and model test composer");
     capture(chat, "live-conversation-chat-dark");
     if (auto *mode = visibleButton(chat, "Blueprint")) mode->click();
     check(visibleText(chat, "Open your draft in Blueprints") &&
-          visibleButton(chat, "Open Blueprints") && !visibleNamed<QComboBox>(chat, "Model"),
+          visibleButton(chat, "Open Blueprints") && !visibleNamed<ModelPicker>(chat, "Model"),
           "the Workflow view explains unpublished drafts and links to the library");
 
     pump();
@@ -943,8 +944,12 @@ int runLiveBlueprintChecks(const QString &captures) {
             {"content", "# Refund policy\n\nRefunds are issued within five business days after the item arrives."
                         "\n\n# Shipping\n\nStandard shipping takes three to seven days."}},
             [ingested](int status, const QJsonDocument &) { *ingested = status ? status : -1; });
-        if (check(waitFor([&] { return *ingested != 0; }, 90000) && *ingested == 201,
-                  "the clean profile indexes a Knowledge document for search")) {
+        waitFor([&] { return *ingested != 0; }, 90000);
+        // The GGUF-only package has no embedding model; there, a clear 503 is the right answer.
+        const bool withoutMl = qEnvironmentVariable("MAGNITE_PACKAGE_WITHOUT_ML") == "1";
+        if (withoutMl && *ingested == 503) {
+            fprintf(stderr, "[blueprints-live] skip: Knowledge indexing needs the ML extras this package omits\n");
+        } else if (check(*ingested == 201, "the clean profile indexes a Knowledge document for search")) {
             const auto context = runNode(knowledge, {{"query", "How long do refunds take?"}}, "context").toString();
             check(context.startsWith("[1] policy.md: ") && context.contains("five business days"),
                   "Knowledge search returns cited passages for a Model prompt");
@@ -1005,7 +1010,7 @@ int runLiveBlueprintChecks(const QString &captures) {
     auto *taskSend = visibleButton(chat, "Send ↑");
     if (auto *message = visibleNamed<QPlainTextEdit>(chat, "Task message")) message->setPlainText("Help with a task.");
     check(until([&] { return visibleText(chat, "Load a model first"); }) &&
-          visibleNamed<QComboBox>(chat, "Model") && taskSend && !taskSend->isEnabled(),
+          visibleNamed<ModelPicker>(chat, "Model") && taskSend && !taskSend->isEnabled(),
           "Tool mode offers a model picker and disables sending without a loaded model");
     capture(chat, "live-conversation-tool-light");
     if (auto *open = visibleButton(panel, "Open in Conversation")) open->click();
@@ -1465,6 +1470,10 @@ int runLiveBlueprintChecks(const QString &captures) {
             check(written.contains("<one.md>") && written.contains("<two.md>"),
                   "W5: For each labels every file in a folder and one approved write saves the report");
 
+#ifdef Q_OS_WIN
+            // W6 runs a POSIX shell script; Windows has no /bin/sh to run it with.
+            std::fprintf(stderr, "[blueprints-live] skip: W6 runs a shell script, which needs macOS or Linux\n");
+#else
             // W6 (Phase 4): Run command passes a hostile path as one argument, after approving the exact command.
             QDir(workspace).mkpath("scripts");
             QFile notify(workspace.filePath("scripts/notify.sh"));
@@ -1512,6 +1521,8 @@ int runLiveBlueprintChecks(const QString &captures) {
             if (w6Receipt.isEmpty())
                 std::fprintf(stderr, "[blueprints-live] W6 run: %s\n",
                              QJsonDocument(session.run(w6Run)).toJson(QJsonDocument::Compact).left(2500).constData());
+
+#endif
 
             // Phase 5: the bundled examples are there on connect, laid out by step depth.
             QHash<QString, QString> examples;
@@ -2048,14 +2059,19 @@ int runLiveBlueprintChecks(const QString &captures) {
         tour["nodes"] = nodes;
         session.saveBlueprint(tour);
         if (auto *back = visibleNamed<QPushButton>(panel, "Back to library")) back->click();
-        pump();
-        for (auto *button : panel.findChildren<QPushButton *>()) {
-            if (button->isVisible() && button->text() == "Open" && visibleText(*button->parentWidget(), "Dialog tour")) {
-                button->click();
-                break;
-            }
-        }
-        pump();
+        // The library lists the new draft once it has refreshed; open it, then wait for its nodes.
+        QPushButton *openTour = nullptr;
+        until([&] {
+            openTour = nullptr;
+            for (auto *button : panel.findChildren<QPushButton *>())
+                if (button->isVisible() && button->text() == "Open" && visibleText(*button->parentWidget(), "Dialog tour"))
+                    openTour = button;
+            return openTour != nullptr;
+        });
+        if (openTour) openTour->click();
+        if (!until([&] { auto *list = nodeTree(panel); return list && list->count() >= operations.size(); }))
+            std::fprintf(stderr, "[blueprints-live]   the Dialog tour draft %s\n",
+                         openTour ? "opened without its nodes" : "never appeared in the library");
         const auto captureDialog = [&](const QString &name, const std::function<void()> &trigger) {
             bool seen = false;
             QTimer poll;
@@ -2076,30 +2092,41 @@ int runLiveBlueprintChecks(const QString &captures) {
             QObject::disconnect(connection);
             return seen;
         };
+        // A busy machine can still be applying the node selection when the menu is triggered; give each
+        // dialog a second chance before calling it missing, and name the ones that never opened.
+        QStringList missing;
+        const auto tourDialog = [&](const QString &name, const std::function<void()> &trigger) {
+            if (captureDialog(name, trigger)) return 1;
+            pump(300);
+            if (captureDialog(name, trigger)) return 1;
+            missing << name;
+            return 0;
+        };
         auto *tree = nodeTree(panel);
         int captured = 0;
         for (int i = 0; tree && i < operations.size(); ++i) {
             tree->setCurrentRow(i);
             pump();
-            captured += captureDialog("dialog-configure-" + operations[i], [&] {
+            captured += tourDialog("dialog-configure-" + operations[i], [&] {
                 triggerNodeMenu(panel.findChild<BlueprintView *>(), panel.findChild<BlueprintView *>()->selection(), "Configure node…");
             });
             if (operations[i] == "generate" || operations[i] == "reason")
-                captured += captureDialog("dialog-binding-" + operations[i], [&] {
+                captured += tourDialog("dialog-binding-" + operations[i], [&] {
                     triggerNodeMenu(panel.findChild<BlueprintView *>(), panel.findChild<BlueprintView *>()->selection(), "Change binding…");
                 });
             if (operations[i] == "dataset-rows") {
-                captured += captureDialog("dialog-dataset", [&] {
+                captured += tourDialog("dialog-dataset", [&] {
                     triggerNodeMenu(panel.findChild<BlueprintView *>(), panel.findChild<BlueprintView *>()->selection(), "Choose dataset…");
                 });
-                captured += captureDialog("dialog-schema", [&] {
+                captured += tourDialog("dialog-schema", [&] {
                     for (auto *button : panel.findChildren<QPushButton *>("blueprintPortContract"))
                         if (button->isVisible()) { button->click(); break; }
                 });
             }
         }
         capture(panel, "dialog-tour-canvas");
-        check(captured == int(operations.size()) + 4, "every editor dialog opens and closes in the dialog tour");
+        if (!check(captured == int(operations.size()) + 4, "every editor dialog opens and closes in the dialog tour"))
+            std::fprintf(stderr, "[blueprints-live]   never opened: %s\n", qPrintable(missing.join(", ")));
         session.deleteBlueprint(tour["id"].toString());
         if (auto *back = visibleNamed<QPushButton>(panel, "Back to library")) back->click();
         pump();

@@ -1,11 +1,17 @@
 name: Native integration packages
+# Full installers for Linux, macOS and Windows. These are slow and depend on
+# third-party downloads, so they run where a release is close: master, release
+# branches, nightly on master, and on dev only when packaging itself changes
+# (native-packages-dev.yml). release.yml rebuilds everything again to publish.
 on:
   push:
-    branches: [dev, master, 'release/**']
+    branches: [master, 'release/**']
     paths: ['app/**', 'backend/**', 'packaging/**', '.github/workflows/**', 'LICENSE', 'THIRD_PARTY_NOTICES.md']
   pull_request:
-    branches: [dev, master, 'release/**']
-    paths: ['app/**', 'backend/**', 'packaging/**', '.github/workflows/**', 'LICENSE', 'THIRD_PARTY_NOTICES.md']
+    branches: [master, 'release/**']
+  schedule:
+    - cron: '17 3 * * *'   # nightly on the default branch: catches upstream tool/runner drift early
+  workflow_call:
   workflow_dispatch:
 
 permissions:
@@ -14,9 +20,29 @@ concurrency:
   group: native-integration-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  changes:
+    # PRs always run this workflow so its result check reports; the heavy jobs run only when
+    # the PR changes something they test (a docs-only PR skips them and passes).
+    runs-on: ubuntu-24.04
+    outputs:
+      relevant: ${{ steps.diff.outputs.relevant }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: diff
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" != pull_request ]]; then echo "relevant=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          files="$(git diff --name-only "$BASE"...HEAD)"
+          printf 'changed:\n%s\n' "$files"
+          if grep -Eq '^(app/|backend/|packaging/|\.github/workflows/|LICENSE$|THIRD_PARTY_NOTICES\.md$)' <<< "$files"; then relevant=true; else relevant=false; fi
+          echo "relevant=$relevant" >> "$GITHUB_OUTPUT"
   source:
-    # Artifact-only: dev/master/release pushes and PRs into them, or a manual run on a release branch.
-    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/heads/release/')
+    # Artifact-only: nothing here publishes; release.yml is the only publisher.
+    needs: changes
+    if: needs.changes.outputs.relevant == 'true'
     runs-on: ubuntu-22.04
     outputs:
       sha: ${{ steps.source.outputs.sha }}
@@ -59,3 +85,26 @@ jobs:
         env:
           SOURCE_SHA: ${{ needs.source.outputs.sha }}
         run: python3 packaging/verify_artifact_set.py --source-sha "$SOURCE_SHA" collected
+
+  result:
+    # The one check to require in branch rulesets: passes when every job above passed, or when
+    # they were skipped because the PR changes nothing they test.
+    name: packages-result
+    needs: [changes, source, linux, macos, windows, acceptance]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          RELEVANT: ${{ needs.changes.outputs.relevant }}
+          CHANGES: ${{ needs.changes.result }}
+          SOURCE: ${{ needs.source.result }}
+          LINUX: ${{ needs.linux.result }}
+          MACOS: ${{ needs.macos.result }}
+          WINDOWS: ${{ needs.windows.result }}
+          ACCEPTANCE: ${{ needs.acceptance.result }}
+        run: |
+          env | grep -E '^(RELEVANT|CHANGES|SOURCE|LINUX|MACOS|WINDOWS|ACCEPTANCE)=' | sort
+          [[ "$CHANGES" == success ]] || exit 1
+          if [[ "$RELEVANT" == true ]]; then
+            for result in $SOURCE $LINUX $MACOS $WINDOWS $ACCEPTANCE; do [[ "$result" == success ]] || exit 1; done
+          fi

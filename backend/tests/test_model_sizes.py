@@ -128,7 +128,9 @@ class RegistrySizesTests(unittest.TestCase):
         elapsed = time.monotonic() - started
         self.assertGreater(api.peak, 1, "must overlap requests")
         self.assertLessEqual(api.peak, 6, "must not hammer the Hub")
-        self.assertLess(elapsed, 30 * 0.05 * 0.6, "30 serial requests would take 1.5s")
+        # The peak above proves overlap; the time only has to beat a serial run (1.5 s), because a
+        # busy CI machine (the macOS runners above all) can take ~0.9 s for an ideal 0.25 s.
+        self.assertLess(elapsed, 30 * 0.05, "30 serial requests would take 1.5s")
 
     def test_a_slow_hub_cannot_hold_the_response_forever(self):
         self.use(FakeApi({"slow/repo": info(1)}, delay=1.5))

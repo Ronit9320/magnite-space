@@ -575,9 +575,12 @@ int runModelHubChecks(const QString &directory) {
             QMouseEvent release(QEvent::MouseButtonRelease, local, global, Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
             QApplication::sendEvent(card, &press);
             QApplication::sendEvent(card, &release);
-            pump(120);
             QLabel *title = nullptr;
-            for (auto *label : hub.findChildren<QLabel *>("hubDetailTitle")) if (label->isVisible()) title = label;
+            waitFor([&] {
+                title = nullptr;
+                for (auto *label : hub.findChildren<QLabel *>("hubDetailTitle")) if (label->isVisible()) title = label;
+                return title && title->text() == "model-0";
+            });
             check(title && title->text() == "model-0", qUtf8Printable("clicking a similar model opens its page: " + (title ? title->text() : QString())));
         }
         if (auto *back = hub.findChild<QPushButton *>("hubBack")) back->click();
@@ -587,17 +590,19 @@ int runModelHubChecks(const QString &directory) {
         int returned = 0;
         QObject::connect(&hub, &ModelHubPanel::returnRequested, &hub, [&] { ++returned; });
         hub.revealRepositoryFrom("test/model-1", "Library");
-        pump(120);
         QPushButton *back = nullptr;
-        for (auto *button : hub.findChildren<QPushButton *>("hubBack")) if (button->isVisible()) back = button;
+        const auto visibleBack = [&] {
+            back = nullptr;
+            for (auto *button : hub.findChildren<QPushButton *>("hubBack")) if (button->isVisible()) back = button;
+            return back;
+        };
+        waitFor([&] { return visibleBack() && back->text() == "← Back to Library"; });
         check(back && back->text() == "← Back to Library", "a model page opened from the Library offers Back to Library");
         if (back) back->click();
         pump(80);
         check(returned == 1, "Back to Library asks to return to the Library");
         hub.revealRepository("test/model-1");
-        pump(120);
-        back = nullptr;
-        for (auto *button : hub.findChildren<QPushButton *>("hubBack")) if (button->isVisible()) back = button;
+        waitFor([&] { return visibleBack() && back->text() == "← Back to models"; });
         check(back && back->text() == "← Back to models", "a page opened in the Hub itself keeps Back to models");
         if (back) back->click();
         pump(80);

@@ -37,6 +37,12 @@ for module in qt6-base qt6-svg qt6-wayland; do
         cp -a "/usr/share/licenses/$module/." "$app_dir/usr/bin/licenses/$module/"
     fi
 done
+# A pinned Qt (CI installs Qt 6.8.3 with aqtinstall) ships no distro notices: use the
+# Qt 6.8.3 license texts kept in the repository for the macOS package.
+if [[ -n "${QT_ROOT_DIR:-}" && -d "$repo_dir/packaging/macos/licenses/qt" ]]; then
+    mkdir -p "$app_dir/usr/bin/licenses/qt"
+    cp -a "$repo_dir/packaging/macos/licenses/qt/." "$app_dir/usr/bin/licenses/qt/"
+fi
 # Debian/Ubuntu Qt copyright metadata, alongside the Arch notices above.
 for module in libqt6core6 libqt6gui6 libqt6widgets6 libqt6network6 libqt6svg6 libssl3 libstdc++6 libgcc-s1 gcc-11-base; do
     if [[ -f "/usr/share/doc/$module/copyright" ]]; then
