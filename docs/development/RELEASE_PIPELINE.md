@@ -9,21 +9,26 @@ themselves from those releases. The current release branch is
 
 ## Branches and what runs
 
-| Event | `verify.yml` + `native-packages.yml` | Publishes? |
-| --- | --- | --- |
-| Push to a feature branch | — | No |
-| PR into `dev`, `master` or `release/**` | Build and test all three platforms (code/packaging/workflow changes) | No |
-| Push to `dev` or `master` | Build and test all three platforms | No |
-| Push to `release/**` | Build and test all three platforms | No |
-| Manual **Publish preview release** on `release/**` | Builds, tests, signs and publishes | **Yes**, after the checks below |
-| Push of a version tag on a `release/**` commit | Builds, tests, signs, creates a **draft** | Draft only; you publish it |
-| Manual run on any other branch | `release.yml` refuses | No |
+| Event | `verify.yml` (app, three platforms) | `native-packages.yml` (installers, three platforms) | Publishes? |
+| --- | --- | --- | --- |
+| Push to a feature branch | — | — | No |
+| Push or PR to `dev` | Yes, without `--selftest` | Only when packaging changes (`native-packages-dev.yml`) | No |
+| Push or PR to `master` | Yes, with `--selftest` | Yes, and nightly | No |
+| Push or PR to `release/**` | Yes, with `--selftest` | Yes | No |
+| Manual **Publish preview release** on `release/**` | `release.yml` builds, tests, signs and publishes | | **Yes**, after the checks below |
+| Push of a version tag on a `release/**` commit | `release.yml` builds, tests, signs, creates a **draft** | | Draft only; you publish it |
+| Manual run on any other branch | `release.yml` refuses | | No |
 
-Documentation-only changes skip the automatic builds. `linux-preview.yml` is a
-manual Linux-only package build and never publishes.
+Documentation-only changes skip the automatic builds. On PRs each workflow still
+reports one result check, `verify-result` and `packages-result`; they pass when
+the real jobs passed or were skipped because the PR changes nothing they test.
+The `master` and `release/**` rulesets require exactly these two checks.
+`linux-preview.yml` is a manual Linux-only package build and never publishes.
 
-`dev` and `master` keep every feature that is in development. A release branch is
-cut from `dev` and only receives fixes, by `git cherry-pick` from `dev`. Never
+`dev` and `master` keep every feature that is in development. Tested `dev`
+changes are promoted to `master`, where the installers are built and tested. A
+release branch is cut from a green `master` commit and only receives fixes, by
+`git cherry-pick` from `dev`. Never
 merge a release branch back: its version, release notes and feature switches
 belong to that release only. Changes to the release machinery (workflows,
 updater, packaging) are made on `dev`, or cherry-picked there from the release
@@ -36,7 +41,8 @@ release branch's copy of the workflow.
 
 ## Cutting a release
 
-1. Branch from tested `dev`: `git switch -c release/<name> origin/dev`.
+1. Branch from a `master` commit whose `verify.yml` and `native-packages.yml`
+   runs are green: `git switch -c release/<name> origin/master`.
 2. In `backend/src/backend/_version.py` set `RELEASE_VERSION` (format
    `vMAJOR.MINOR[.PATCH]-preview[.N]`), `RELEASE_NAME` (the GitHub release title)
    and an `UPDATE_SEQUENCE` higher than every published release. Change

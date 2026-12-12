@@ -1043,9 +1043,14 @@ int runLiveBlueprintChecks(const QString &captures) {
           "chat shows the persisted revision, submitted inputs, and exact target");
     capture(chat, "live-chat-approval-light");
 
-    if (auto *open = visibleButton(chat, "Open full run")) open->click();
-    pump();
-    check(visibleText(panel, runId) && visibleButton(panel, "Deny"), "chat links to the same pending run in Blueprints");
+    auto *openRun = visibleButton(chat, "Open full run");
+    if (openRun) openRun->click();
+    // The run page loads its record from the backend; a slow runner needs more than one pump.
+    if (!check(until([&] { return visibleText(panel, runId) && visibleButton(panel, "Deny"); }),
+               "chat links to the same pending run in Blueprints"))
+        std::fprintf(stderr, "[blueprints-live]   Open full run %s; run id shown: %s; Deny shown: %s\n",
+                     openRun ? "clicked" : "button not found", visibleText(panel, runId) ? "yes" : "no",
+                     visibleButton(panel, "Deny") ? "yes" : "no");
     client.abortAll();
     client.setBaseUrl({});
     check(until([&] {
