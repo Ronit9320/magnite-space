@@ -359,17 +359,26 @@ int runDocsChecks(const QString &captures) {
             check(code->lineWrapMode() == QPlainTextEdit::NoWrap, "long lines can scroll without clipping");
         }
         docs.openArticle("model-learning", "objective");
-        pump();
-        check(docs.activeSection() == "objective", "deep section navigation highlights the active section");
+        if (!check(until([&] { return docs.activeSection() == "objective"; }),
+                   "deep section navigation highlights the active section"))
+            std::fprintf(stderr, "[docs-check]   active section: %s\n", qPrintable(docs.activeSection()));
         auto *save = button(&docs, "docsSaveArticle");
         save->click();
         check(settings.value("docs/savedArticles").toStringList().contains("model-learning"),
               "saved article persists locally");
         auto *scroll = docs.findChild<QScrollArea *>("docsScroll");
         scroll->verticalScrollBar()->setValue(scroll->verticalScrollBar()->maximum() / 2);
-        pump(240);
+        // The position is written after a short quiet period, which a busy runner can stretch.
+        const auto savedOffset = [&] {
+            return settings.value("docs/positions/model-learning").toMap().value("offset").toInt();
+        };
+        // An earlier position may already be saved (opening a section scrolls); wait for this one.
+        const int scrolledTo = scroll->verticalScrollBar()->value();
+        if (!check(until([&] { return scrolledTo > 0 && qAbs(savedOffset() - scrolledTo) < 8; }),
+                   "reading position is saved quietly"))
+            std::fprintf(stderr, "[docs-check]   scroll %d of %d, saved offset %d\n",
+                         scroll->verticalScrollBar()->value(), scroll->verticalScrollBar()->maximum(), savedOffset());
         const auto position = settings.value("docs/positions/model-learning").toMap();
-        check(position.value("offset").toInt() > 0, "reading position is saved quietly");
         docs.showLibrary();
         pump();
         docs.openArticle("model-learning");
