@@ -88,7 +88,8 @@ int main(int argc, char *argv[]) {
     const bool selftest = argc > 1 && QString(argv[1]) == "--selftest";
     const bool uiCheck = argc > 1 && QString(argv[1]) == "--ui-check";
     const bool windowCheck = argc > 1 && QString(argv[1]) == "--window-check";
-    if (selftest || uiCheck || windowCheck) {
+    const bool film = argc > 3 && QString(argv[1]) == "--film";
+    if (selftest || uiCheck || windowCheck || film) {
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope,
                           QDir::tempPath() + "/magnite-selftest-" + QString::number(QCoreApplication::applicationPid()));
         QSettings::setDefaultFormat(QSettings::IniFormat);
@@ -119,7 +120,7 @@ int main(int argc, char *argv[]) {
 
     MainWindow window;
     // Verification runs keep the fixed 1280x820 window so captures stay deterministic.
-    const bool verification = selftest || (argc > 1 && QString(argv[1]) == "--screenshot");
+    const bool verification = selftest || film || (argc > 1 && QString(argv[1]) == "--screenshot");
     if (!verification && QSettings().value("appearance/startMaximized", true).toBool())
         window.showMaximized();
     else
@@ -133,6 +134,12 @@ int main(int argc, char *argv[]) {
         QTimer::singleShot(delay, &window, [&window, dir = QString(argv[2])]() {
             window.captureScreenshots(dir);
         });
+    }
+
+    // Product footage: play a script against the window and record it (see mainwindow_film.cpp).
+    if (film) {
+        const QString script = QString::fromLocal8Bit(argv[2]), out = QString::fromLocal8Bit(argv[3]);
+        QTimer::singleShot(1500, &window, [&window, script, out] { window.runFilm(script, out); });
     }
 
     if (selftest) {
