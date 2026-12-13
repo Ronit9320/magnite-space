@@ -10,9 +10,9 @@ remote publication is part of this build. The evidence for every claim below is 
 - SHA-256 `480508361da193be7b8bfb9cf39caff3829073baa9b14ad93aeadabf76ce61de`, recorded in `dist/SHA256SUMS-macos`.
   `(cd dist && shasum -a 256 -c SHA256SUMS-macos)` printed `OK` on 2026-10-30.
 - Apple silicon (arm64) only. Minimum macOS 14.0 (Sonoma), enforced by `LSMinimumSystemVersion` and by `verify_bundle.py`, which fails any
-  Mach-O whose `minos` exceeds 14.0 ([ADR 0002](adr/0002-minimum-macos.md)).
+  Mach-O whose `minos` exceeds 14.0.
 - Built and tested on one Mac: Apple M1, 8 GB, macOS 27.0.1 (build 26A434), Apple clang 14.0.3 (Command Line Tools 14.3.1, SDK 13.3,
-  no full Xcode), CMake 4.4.3, Qt 6.8.3. Full host record: [`environment-macos.txt`](environment-macos.txt).
+  no full Xcode), CMake 4.4.3, Qt 6.8.3.
 - Bundled python-build-standalone Python 3.12.12, torch 2.14.0 (CPU/MPS), transformers 5.16.1, peft 0.20.0, sentence-transformers 6.0.1,
   huggingface_hub 1.33.0, and llama-cpp-python 0.3.35 built from source with Metal (`GGML_METAL=ON`, embedded shaders). bitsandbytes is
   not included. Pins: `packaging/macos/requirements-macos-arm64.txt`; resolved set: `packaging/macos/constraints-macos-arm64.txt`.
@@ -34,7 +34,7 @@ remote publication is part of this build. The evidence for every claim below is 
 
 The client launches the bundled interpreter (`Contents/Resources/runtime/python/bin/python3 -B -I`) and never falls back to a host
 Python once a runtime directory exists. The backend binds to loopback on a random port and requires a per-launch secret and a loopback
-`Host` header; a second copy on the same data folder refuses to start ([ADR 0009](adr/0009-local-api-authentication.md)). The bundle is
+`Host` header; a second copy on the same data folder refuses to start. The bundle is
 ad-hoc signed.
 
 ## Verification
@@ -76,7 +76,7 @@ All results below were produced on the machine above; see `LOG.md` for the comma
 
 - **No Developer ID signing, no notarization, no stapling.** The signature is ad-hoc. Gatekeeper blocks the first launch of a
   downloaded copy; the user must use Privacy & Security → Open Anyway. Phase 11 is blocked on an Apple Developer Program enrollment,
-  a Developer ID Application certificate and a `notarytool` profile ([ADR 0005](adr/0005-signing-approach.md)).
+  a Developer ID Application certificate and a `notarytool` profile.
 - **The Gatekeeper dialog wording was not captured**, so it is not quoted anywhere. The flow itself (blocked → Privacy & Security →
   Open Anyway → launched) was completed in Phase 10.
 - **No truly clean machine.** The proxy account still sees machine-wide Homebrew (`/opt/homebrew`) and `/usr/local/bin/python3`. The app

@@ -24,7 +24,7 @@ before you add a method.
 
 Backend counterpart: `backend/src/backend/blueprints/` (see its `AGENTS.md`) and
 `routes/blueprints.py`. Node kinds and their settings are listed in
-`docs/development/blueprints/NODE_CATALOG.md`.
+`app/resources/blueprints/node-catalog.json`.
 
 Tests: `../testing/blueprint_tests.cpp` (behaviour) and `../testing/blueprint_editor_tests.cpp`
 (editor UI), run by `--ui-check`. Live checks use `MAGNITE_BLUEPRINTS_LIVE_CHECK`.

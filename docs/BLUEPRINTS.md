@@ -20,8 +20,7 @@ while it is open. Enter starts a run from an input box and Shift+Enter adds a li
 1. Open **Add node** on the canvas, or pick a card from the node library on the
    left (search it, or press `/`). **Saved** holds reusable copies of configured
    nodes; right-click a node and choose **Save to node library…** to add one.
-   The [node catalog](development/blueprints/NODE_CATALOG.md) lists the available
-   operations. Click an output dot and then a matching input dot, or right-click
+   Click an output dot and then a matching input dot, or right-click
    a node and choose **Connect ports…**. Expand a node in **Workflow nodes** to see incoming
    and outgoing links. Selecting a link in the tree reveals the node at its other
    end.
@@ -281,8 +280,7 @@ file limit of 5000) fails the step at that input.
 
 The results below refer to local inference in the desktop. A supported engine
 can still produce text that fails a node's schema or Pi's structured response
-format. Exact acceptance evidence and platform coverage are in the
-[Blueprint acceptance record](development/blueprints/ACCEPTANCE.md).
+format.
 
 | Engine or checkpoint | Ordinary chat | Blueprint Model and Reasoning | Tool mode |
 | --- | --- | --- | --- |

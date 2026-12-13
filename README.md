@@ -120,8 +120,7 @@ LoRA fine-tuning, streaming inference and chat over your own documents.
 
 </details>
 
-<sub>Screenshots use the app's built-in synthetic fixture data. See
-[how they are captured](docs/release/SCREENSHOTS.md).</sub>
+<sub>Screenshots use the app's built-in synthetic fixture data.</sub>
 
 ## Download
 

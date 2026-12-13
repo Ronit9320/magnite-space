@@ -29,8 +29,7 @@ Apple GPU (Metal/MPS). Blueprints and Tool mode are not included in v0.2-preview
 
 A clean exported source tree and fresh base-only Python 3.12.12 venv passed the
 build, regressions, theme audit, and desktop selftest on the existing Arch Linux
-host. See [verification](release/VERIFICATION.md) and the
-[observed base package versions](release/base-environment.txt).
+host.
 There is no universal minimum VRAM guarantee. CPU GGUF inference does not require
 training extras; quantized training is platform/hardware dependent.
 

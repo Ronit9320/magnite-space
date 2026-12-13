@@ -80,3 +80,41 @@ build-windows/
 
 # Local test reports and probes
 docs/testing/
+
+# Internal plans, logs and unannounced drafts: kept locally, not published
+docs/superpowers/
+docs/development/blueprints/PRIORITY1_PLAN.md
+docs/development/blueprints/PHASE2_PLAN.md
+docs/development/blueprints/PHASE3_PLAN.md
+docs/development/blueprints/PHASE4_PLAN.md
+docs/development/blueprints/PHASE5_PLAN.md
+docs/development/blueprints/NODE_INVENTORY.md
+docs/development/blueprints/NODE_CATALOG.md
+docs/development/blueprints/ACCEPTANCE.md
+docs/development/blueprints/ORDER_BENCHMARK.md
+docs/development/blueprints/mockups/
+docs/development/MULTIPLATFORM_RELEASE_PLAN.md
+docs/development/RAG_ENGINE_UPDATE_PLAN.md
+docs/development/RAG_RESEARCH_REVIEW.md
+docs/development/CLI_AND_AGENT_ACCESS.md
+docs/development/TRAINING_MOCKUP_WORKFLOW.md
+docs/development/FRONTEND_ANALYSIS.md
+docs/development/archive/
+docs/release/macos/PLAN.md
+docs/release/macos/LOG.md
+docs/release/macos/ISSUES.md
+docs/release/macos/STATUS.md
+docs/release/macos/DECISIONS.md
+docs/release/macos/environment-macos.txt
+docs/release/macos/adr/
+docs/release/PUBLICATION_REVIEW.md
+docs/release/VERIFICATION.md
+docs/release/UI_POLISH.md
+docs/release/LINUX_REVERIFY.md
+docs/release/V0_1_LINUX_TESTING.md
+docs/release/DEMO.md
+docs/release/SCREENSHOTS.md
+docs/release/base-environment.txt
+design/social/v0.3-blueprints
+design/social/v0.3-carousel
+design/social/v0.3-coming-soon
