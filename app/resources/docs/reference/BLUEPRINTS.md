@@ -271,8 +271,7 @@ file limit of 5000) fails the step at that input.
 
 The results below refer to local inference in the desktop. A supported engine
 can still produce text that fails a node's schema or Pi's structured response
-format. Exact acceptance evidence and platform coverage are in the
-Blueprint acceptance record in the repository's development docs.
+format.
 
 | Engine or checkpoint | Ordinary chat | Blueprint Model and Reasoning | Tool mode |
 | --- | --- | --- | --- |

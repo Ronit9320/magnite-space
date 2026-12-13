@@ -22,10 +22,9 @@ approvals with `../tooling/`.
 | Labeled cases and evaluation reports | `evaluate.py` |
 | Bundled examples A, B and C | `examples.py` (sample files are written to the data folder's `tool-workspace/examples/`) |
 
-- Design docs: `docs/development/blueprints/` (`NODE_ARCHITECTURE.md`, `NODE_CATALOG.md`, and
-  `NODE_INVENTORY.md` for status). User docs: `docs/BLUEPRINTS.md`, `docs/WORKFLOWS.md`.
+- Design docs: `docs/development/blueprints/` (`NODE_ARCHITECTURE.md`). User docs: `docs/BLUEPRINTS.md`, `docs/WORKFLOWS.md`.
 - Desktop side: `app/src/panels/AGENTS.md`.
 - Tests: `backend/tests/test_blueprint*.py`. The `test_blueprint_*.py` names follow the modules
   above.
 - A new node is done only when it has all six parts listed in `NODE_ARCHITECTURE.md`. Also update
-  the desktop inspector fields and `NODE_CATALOG.md`.
+  the desktop inspector fields and `app/resources/blueprints/node-catalog.json`.

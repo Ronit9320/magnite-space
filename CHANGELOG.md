@@ -63,4 +63,4 @@ Preview delivery adds GitHub Actions/AppImage releases, a single version source,
 signed metadata, in-app update controls, an idle gate and atomic installation
 with startup recovery. The first GitHub prerelease was published after hosted
 verification passed. See
-[verification](docs/release/VERIFICATION.md) and [remaining gates](RELEASE_CHECKLIST.md).
+[remaining gates](RELEASE_CHECKLIST.md).

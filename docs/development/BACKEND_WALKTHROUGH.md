@@ -329,7 +329,7 @@ A single-user desktop app. The backend binds loopback, but loopback is shared by
 and is reachable from **web pages in the user's browser** (DNS rebinding, or blind cross-origin requests). The
 defences below keep the API to the one desktop process that launched it, keep untrusted input (Hub metadata,
 archives, model output, documents) from escaping its lane, and keep the model from acting on the computer without
-a person's per-action approval. Recorded as ADR 0009 / ISSUE-011 (`docs/release/macos/adr/0009`).
+a person's per-action approval.
 
 ### 6.1 Network exposure and authentication
 
@@ -591,8 +591,7 @@ Defined in the backend but not called by any non-test Qt code at this revision: 
 `/models/{id}` (GET), `/datasets/{id}` (GET/DELETE), `/adapters/{id}` (GET), `POST /blueprints`,
 `/blueprints/validate`, `/blueprints/import`, `/blueprints/{id}/export`, `/blueprints/evaluations/{id}/cancel`,
 and `GET /rag/config` (the panel reads settings from `/rag/status`). They are used by tests, the selftests, or
-external callers;
-see `docs/development/CLI_AND_AGENT_ACCESS.md` for the external-access work in progress.
+external callers.
 
 ---
 

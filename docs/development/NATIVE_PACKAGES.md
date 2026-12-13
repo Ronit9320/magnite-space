@@ -8,9 +8,7 @@ Download the platform `*-preview-*` testing artifacts from that run; evidence
 artifacts contain environment, resolved dependencies and test logs. GitHub may
 require login for downloads. No release is needed to test these artifacts.
 Checksums and provenance are included and verified by the combined gate.
-The existing public `v0.1-preview` assets remain unchanged. Follow-up results
-and the earlier baseline run `41081185134` are recorded in
-[the release plan](MULTIPLATFORM_RELEASE_PLAN.md).
+The existing public `v0.1-preview` assets remain unchanged.
 
 `native-packages.yml` is an **artifact-only** coordinator for pushes and PRs to
 `master` and `release/**`, a nightly run on `master`, and manual runs. On `dev`
@@ -103,9 +101,7 @@ Workflow files alone do not establish native acceptance or Phase 3 completion.
 The Blueprint integration stages the pinned Node executable and Pi dependencies
 in each native build. The platform smoke checks start Pi from the installed or
 relocated runtime with the host Node path removed. The Linux job also builds
-and checks a separate GGUF package without ML extras. Blueprint acceptance
-and exact platform results are tracked together in the
-[Blueprint acceptance record](blueprints/ACCEPTANCE.md).
+and checks a separate GGUF package without ML extras.
 
 ## Integrating app work into dev
 

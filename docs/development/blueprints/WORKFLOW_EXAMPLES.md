@@ -158,9 +158,7 @@ for two approvals however many files the folder holds. The live check
 
 - **Order intake.** Start with the built-in order example. A customer cancels
   an old order and requests six items at $3 each. The selected clause should be the new
-  order. With $5 shipping, the total should be $23. The
-  [order benchmark](ORDER_BENCHMARK.md) records real adapter results and invalid
-  clause selections.
+  order. With $5 shipping, the total should be $23.
 - **Request triage.** Start with the built-in Pi example with a local model
   loaded in Chat. “Please send replacement labels for order 245” should produce
   a summary that keeps the requested action and order number, plus a

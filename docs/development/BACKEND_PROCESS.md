@@ -1,8 +1,7 @@
 # Backend process and call map
 
 This document describes the code in `backend/src/backend` and its desktop callers.
-For request bodies and examples, see [LOCAL_API.md](../LOCAL_API.md). For the audit,
-verified behavior, and unresolved issues, see [BACKEND_AUDIT.md](archive/BACKEND_AUDIT.md).
+For request bodies and examples, see [LOCAL_API.md](../LOCAL_API.md).
 
 ## 1. Desktop startup through readiness
 
