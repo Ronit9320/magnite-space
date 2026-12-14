@@ -13,6 +13,7 @@ from backend.training.jobs import TrainingJobManager
 from backend.training.trainer import quantization_support
 from backend.training.schemas import (
     DatasetIngestRequest,
+    DatasetInspectRequest,
     DatasetRecord,
     TrainingConfig,
     TrainingJob,
@@ -134,15 +135,27 @@ def ingest_dataset(body: DatasetIngestRequest):
     store = _get_datasets()
     try:
         if body.path:
-            return store.ingest_path(body.path, name=body.name, fmt=body.format)
+            return store.ingest_path(body.path, name=body.name, fmt=body.format,
+                                     mapping=body.mapping, max_rows=body.max_rows)
         if body.content:
             if len(body.content) > MAX_CONTENT_CHARS:
                 raise HTTPException(status_code=413, detail=f"Content too long (limit {MAX_CONTENT_CHARS:,} characters)")
             if not body.name.strip():
                 raise ValueError("'name' is required when sending raw content")
             return store.ingest_content(body.name.strip(), body.content,
-                                        fmt=body.format or "text", source="upload")
+                                        fmt=body.format or "text", source="upload",
+                                        mapping=body.mapping, max_rows=body.max_rows)
         raise ValueError("Provide either 'path' or 'content'")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@datasets_router.post("/inspect")
+def inspect_dataset(body: DatasetInspectRequest):
+    """The first rows of a local file before import: format, columns, whether a column mapping
+    is needed, a suggested mapping and the samples it would make."""
+    try:
+        return _get_datasets().inspect(body.path, body.mapping)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
