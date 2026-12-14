@@ -15,6 +15,7 @@ import shutil
 import threading
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from typing import Callable, Optional
 
 import httpx
@@ -28,6 +29,7 @@ DONE_STATES = ("done", "failed", "cancelled")
 SEARCH_FIELDS = ["author", "cardData", "description", "downloads", "gated", "lastModified", "likes", "tags"]
 README_LIMIT = 40_000
 PREVIEW_ROWS = 8
+DETAIL_TTL = 600.0   # seconds a dataset page is served from memory
 KEEP_FINISHED = 50
 
 
@@ -156,6 +158,7 @@ class HubDatasets:
         self._client_factory = client_factory
         self._api_factory = api_factory
         self._jobs: dict[str, dict] = {}
+        self._details: dict[str, tuple[float, dict]] = {}
         self._cancel: dict[str, threading.Event] = {}
         self._lock = threading.Lock()
 
@@ -207,27 +210,43 @@ class HubDatasets:
 
     def detail(self, repo: str) -> dict:
         """Everything the dataset page shows: the card's facts and text, splits with sizes, the
-        columns with their types, the first rows and how they would map onto training samples."""
-        try:
-            info = self._api().dataset_info(repo)
-        except (httpx.HTTPError, OSError) as exc:
-            status = getattr(getattr(exc, "response", None), "status_code", None)
-            if status in (401, 403):
-                raise HubDatasetError("access_required", f"'{repo}' is private or gated.", _page(repo)) from exc
-            if status == 404:
-                raise HubDatasetError("not_found", f"No dataset '{repo}' on Hugging Face.", _page(repo)) from exc
-            raise HubDatasetError("network", f"Could not reach the Hugging Face Hub: {exc}") from exc
-        result = _describe(info)
-        result.update({"page": _page(repo), "readme": self._readme(repo),
-                       "file_count": len(getattr(info, "siblings", None) or []),
-                       "storage_bytes": getattr(info, "used_storage", None) or 0,
-                       "created": _iso(getattr(info, "created_at", None)),
-                       "splits": [], "columns": [], "rows": [], "viewer_error": ""})
-        try:
-            result["splits"] = self.info(repo)["splits"]
-        except HubDatasetError as exc:
-            result["viewer_error"] = exc.detail
-            return result
+        columns with their types, the first rows and how they would map onto training samples.
+        Kept for a few minutes, so opening a page again is instant."""
+        with self._lock:
+            cached = self._details.get(repo)
+            if cached and time.monotonic() - cached[0] < DETAIL_TTL:
+                return cached[1]
+        result = self._detail(repo)
+        with self._lock:
+            self._details[repo] = (time.monotonic(), result)
+        return result
+
+    def _detail(self, repo: str) -> dict:
+        # The card, its text and the split list are independent: fetch them together.
+        with ThreadPoolExecutor(max_workers=3, thread_name_prefix="dataset-detail") as pool:
+            info_call = pool.submit(self._api().dataset_info, repo)
+            readme_call = pool.submit(self._readme, repo)
+            splits_call = pool.submit(self.info, repo)
+            try:
+                info = info_call.result()
+            except (httpx.HTTPError, OSError) as exc:
+                status = getattr(getattr(exc, "response", None), "status_code", None)
+                if status in (401, 403):
+                    raise HubDatasetError("access_required", f"'{repo}' is private or gated.", _page(repo)) from exc
+                if status == 404:
+                    raise HubDatasetError("not_found", f"No dataset '{repo}' on Hugging Face.", _page(repo)) from exc
+                raise HubDatasetError("network", f"Could not reach the Hugging Face Hub: {exc}") from exc
+            result = _describe(info)
+            result.update({"page": _page(repo), "readme": readme_call.result(),
+                           "file_count": len(getattr(info, "siblings", None) or []),
+                           "storage_bytes": getattr(info, "used_storage", None) or 0,
+                           "created": _iso(getattr(info, "created_at", None)),
+                           "splits": [], "columns": [], "rows": [], "viewer_error": ""})
+            try:
+                result["splits"] = splits_call.result()["splits"]
+            except HubDatasetError as exc:
+                result["viewer_error"] = exc.detail
+                return result
         first = next((s for s in result["splits"] if s["split"] == "train"), result["splits"][0])
         result["preview_split"] = {"config": first["config"], "split": first["split"]}
         try:

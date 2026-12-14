@@ -16,6 +16,7 @@
 #include <QDropEvent>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QFrame>
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QJsonDocument>
@@ -174,6 +175,10 @@ void DatasetImportDialog::build() {
     auto *hub = new QVBoxLayout(m_hubPage);
     hub->setContentsMargins(0, 0, 0, 0);
     hub->setSpacing(8);
+    m_searchBox = new QWidget(m_hubPage);
+    auto *searchBox = new QVBoxLayout(m_searchBox);
+    searchBox->setContentsMargins(0, 0, 0, 0);
+    searchBox->setSpacing(8);
     auto *searchRow = new QHBoxLayout;
     m_hubSearch = new QLineEdit(m_hubPage);
     m_hubSearch->setObjectName("datasetHubSearch");
@@ -185,17 +190,44 @@ void DatasetImportDialog::build() {
     search->setAutoDefault(false);
     searchRow->addWidget(m_hubSearch, 1);
     searchRow->addWidget(search);
-    hub->addLayout(searchRow);
+    searchBox->addLayout(searchRow);
     m_hubResults = new QListWidget(m_hubPage);
     m_hubResults->setObjectName("datasetHubResults");
     m_hubResults->setAccessibleName("Hugging Face datasets");
     m_hubResults->setFixedHeight(168);
     m_hubResults->setWordWrap(true);
-    hub->addWidget(m_hubResults);
-    m_hubRepo = text({}, "hubSmallTitle", m_hubPage);
-    m_hubRepo->hide();
-    hub->addWidget(m_hubRepo);
+    searchBox->addWidget(m_hubResults);
+    hub->addWidget(m_searchBox);
+    m_chosenBox = new QFrame(m_hubPage);
+    m_chosenBox->setObjectName("datasetLocalRow");
+    auto *chosen = new QHBoxLayout(m_chosenBox);
+    chosen->setContentsMargins(14, 10, 10, 10);
+    auto *chosenTexts = new QVBoxLayout;
+    chosenTexts->setSpacing(2);
+    m_hubRepo = text({}, "hubSmallTitle", m_chosenBox);
+    m_hubRepo->setObjectName("datasetChosenTitle");
+    m_hubRepoMeta = text({}, "hubMeta", m_chosenBox);
+    chosenTexts->addWidget(m_hubRepo);
+    chosenTexts->addWidget(m_hubRepoMeta);
+    chosen->addLayout(chosenTexts, 1);
+    auto *change = new Button("Change", m_chosenBox);
+    change->setObjectName("datasetChangeRepo");
+    change->setAutoDefault(false);
+    connect(change, &QPushButton::clicked, this, [this] {
+        m_chosenBox->hide();
+        m_searchBox->show();
+        m_hubSearch->setFocus();
+        if (m_hubResults->count() == 0) searchHub();
+        refit();
+    });
+    chosen->addWidget(change, 0, Qt::AlignVCenter);
+    m_chosenBox->hide();
+    hub->addWidget(m_chosenBox);
+    m_splitCaption = text("Subset and split", "hubMeta", m_hubPage);
+    m_splitCaption->hide();
+    hub->addWidget(m_splitCaption);
     m_split = new ComboBox(m_hubPage);
+    m_splitCaption->setBuddy(m_split);
     m_split->setObjectName("datasetHubSplit");
     m_split->setAccessibleName("Subset and split");
     m_split->setProperty("fitPopupToRows", true);
@@ -449,8 +481,12 @@ void DatasetImportDialog::searchHub() {
             if (!item.value("size_category").toString().isEmpty()) facts << item.value("size_category").toString() + " rows";
             if (!item.value("license").toString().isEmpty()) facts << item.value("license").toString();
             if (item.value("gated").toBool()) facts << "gated: needs access";
-            auto *row = new QListWidgetItem(item.value("repo").toString() + "\n" + facts.join(" · "), self->m_hubResults);
-            row->setData(Qt::UserRole, item.value("repo").toString());
+            const auto repo = item.value("repo").toString();
+            const auto pretty = item.value("pretty_name").toString().trimmed();
+            const auto title = pretty.isEmpty() ? repo.section('/', 1) : pretty;
+            auto *row = new QListWidgetItem(title + "\n" + repo + " · " + facts.join(" · "), self->m_hubResults);
+            row->setData(Qt::UserRole, repo);
+            row->setData(Qt::UserRole + 1, title);
             row->setToolTip(item.value("repo").toString());
         }
         if (self->m_hubResults->count() == 0)
@@ -464,10 +500,16 @@ void DatasetImportDialog::searchHub() {
 void DatasetImportDialog::chooseRepo(const QString &repo) {
     if (repo.isEmpty() || !m_client) return;
     m_repo = repo;
-    m_hubRepo->setText(repo);
-    m_hubRepo->show();
+    QString title = repo.section('/', 1);
+    for (int i = 0; i < m_hubResults->count(); ++i)
+        if (m_hubResults->item(i)->data(Qt::UserRole).toString() == repo) title = m_hubResults->item(i)->data(Qt::UserRole + 1).toString();
+    m_hubRepo->setText(title);
+    m_hubRepoMeta->setText(repo);
+    m_searchBox->hide();
+    m_chosenBox->show();
     m_split->clear();
     m_split->hide();
+    m_splitCaption->hide();
     m_info = {};
     m_mappingSection->hide();
     showStatus("Reading the dataset's subsets and splits…");
@@ -500,7 +542,8 @@ void DatasetImportDialog::chooseRepo(const QString &repo) {
             }
             self->m_split->setCurrentIndex(-1);
         }
-        self->m_split->setVisible(self->m_split->count() > 1);
+        self->m_split->setVisible(self->m_split->count() > 0);
+        self->m_splitCaption->setVisible(self->m_split->count() > 0);
         self->m_split->setCurrentIndex(qMax(0, preferred));   // fills the row cap and name, then previews
         self->showStatus({});
         self->refit();
