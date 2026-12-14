@@ -1538,16 +1538,23 @@ void datasetHubViewChecks() {
     QScrollArea *pageScroll = nullptr;
     for (auto *area : hub.findChildren<QScrollArea *>()) if (area->widget() == view) pageScroll = area;
     if (tabs && pageScroll) {
+        // The card's text view takes its height only after its text is laid out, which can take
+        // several rounds of layout on a slow machine: read the range once it has stopped changing.
+        auto *bar = pageScroll->verticalScrollBar();
+        auto settled = [bar] {
+            int last = -1;
+            waitFor([bar, &last] { const int now = bar->maximum(); const bool same = now == last; last = now; return same; });
+            return last;
+        };
         tabs->setCurrentIndex(0);
-        pump(80);
-        const int longPage = pageScroll->verticalScrollBar()->maximum();
+        waitFor([bar] { return bar->maximum() > 0; });
+        const int longPage = settled();
         tabs->setCurrentIndex(1);
-        pump(80);
-        const int shortPage = pageScroll->verticalScrollBar()->maximum();
+        waitFor([bar, longPage] { return bar->maximum() < longPage / 2; });
+        const int shortPage = settled();
         check(longPage > 0 && shortPage < longPage / 2, QString("a short tab does not keep the long tab's height (scroll range %1 on First rows, %2 on Dataset card)").arg(shortPage).arg(longPage));
         tabs->setCurrentIndex(0);
-        pump(80);
-        check(pageScroll->verticalScrollBar()->maximum() == longPage, "returning to the dataset card restores its height");
+        check(waitFor([bar, longPage] { return bar->maximum() == longPage; }), "returning to the dataset card restores its height");
     }
     if (tabs) { tabs->setCurrentIndex(1); capture(&hub, "hub-dataset-rows"); tabs->setCurrentIndex(2); capture(&hub, "hub-dataset-structure"); }
     QPushButton *back = nullptr;
