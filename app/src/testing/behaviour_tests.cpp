@@ -20,6 +20,11 @@
 #include <QPointer>
 #include <QSpinBox>
 #include <QTabWidget>
+#include <QTextBrowser>
+#include <QScrollBar>
+#include <QScrollArea>
+#include <QFile>
+#include <QDir>
 
 #include <QComboBox>
 #include <QAbstractItemView>
@@ -1463,7 +1468,8 @@ void datasetHubViewChecks() {
                                                   QJsonObject{{"id", "d2"}, {"name", "qa"}, {"rows", 10}, {"source", "hf:org/qa/default/train"}}});
     fixture.routes["/datasets/hub/detail"] = json(QJsonObject{{"repo", "org/qa"}, {"author", "org"}, {"pretty_name", "QA pairs"},
         {"summary", "Short questions with answers, written by hand."}, {"license", "mit"}, {"downloads", 1200}, {"likes", 4},
-        {"readme", "# QA pairs\n\nHand-written **questions**."}, {"file_count", 3}, {"storage_bytes", 4096},
+        {"readme", "# QA pairs\n\nHand-written **questions**.\n\n" + QString("A long paragraph about how the questions were written and checked. ").repeated(12).append("\n\n").repeated(30)},
+        {"file_count", 3}, {"storage_bytes", 4096},
         {"splits", QJsonArray{QJsonObject{{"config", "default"}, {"split", "train"}, {"rows", 900}, {"bytes", 2048}},
                               QJsonObject{{"config", "default"}, {"split", "test"}, {"rows", 100}, {"bytes", 512}}}},
         {"columns", QJsonArray{QJsonObject{{"name", "question"}, {"type", "string"}}, QJsonObject{{"name", "answer"}, {"type", "string"}}}},
@@ -1526,6 +1532,23 @@ void datasetHubViewChecks() {
     check(splits && splits->rowCount() == 2 && columns && columns->rowCount() == 2 && rows && rows->rowCount() == 1
           && rows->item(0, 1)->text() == "Paris", "splits, columns and first rows are tabulated");
     capture(&hub, "hub-dataset-page");
+    auto *readme = view->findChild<QTextBrowser *>("datasetReadme");
+    check(readme && readme->toPlainText().startsWith("Hand-written questions."),
+          "the dataset card is a text view that paints only what is on screen, not one large label");
+    QScrollArea *pageScroll = nullptr;
+    for (auto *area : hub.findChildren<QScrollArea *>()) if (area->widget() == view) pageScroll = area;
+    if (tabs && pageScroll) {
+        tabs->setCurrentIndex(0);
+        pump(80);
+        const int longPage = pageScroll->verticalScrollBar()->maximum();
+        tabs->setCurrentIndex(1);
+        pump(80);
+        const int shortPage = pageScroll->verticalScrollBar()->maximum();
+        check(longPage > 0 && shortPage < longPage / 2, QString("a short tab does not keep the long tab's height (scroll range %1 on First rows, %2 on Dataset card)").arg(shortPage).arg(longPage));
+        tabs->setCurrentIndex(0);
+        pump(80);
+        check(pageScroll->verticalScrollBar()->maximum() == longPage, "returning to the dataset card restores its height");
+    }
     if (tabs) { tabs->setCurrentIndex(1); capture(&hub, "hub-dataset-rows"); tabs->setCurrentIndex(2); capture(&hub, "hub-dataset-structure"); }
     QPushButton *back = nullptr;
     for (auto *button : view->findChildren<QPushButton *>("hubBack")) if (button->isVisible()) back = button;
