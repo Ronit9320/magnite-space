@@ -139,6 +139,7 @@ set(MAGNITE_SOURCES
     src/panels/datasethubview.h
     src/panels/datasetimportdialog.cpp
     src/panels/datasetimportdialog.h
+    src/panels/hubui.h
     src/panels/downloadspanel.cpp
     src/panels/downloadspanel.h
     src/panels/greeting.cpp

@@ -58,8 +58,11 @@ class FakeHub:
                     for i, s in enumerate(self.shards)]})
             if path == "/first-rows":
                 return httpx.Response(200, json={
-                    "features": [{"name": "question"}, {"name": "answer"}],
+                    "features": [{"name": "question", "type": {"dtype": "string", "_type": "Value"}},
+                                 {"name": "answer", "type": {"dtype": "string", "_type": "Value"}}],
                     "rows": [{"row": {"question": "Q0", "answer": "A0"}}, {"row": {"question": "Q1", "answer": ""}}]})
+        if url.endswith("/raw/main/README.md"):
+            return httpx.Response(200, text="---\nlicense: mit\n---\n# QA pairs\n\nHand-written.\n")
         for index, data in enumerate(self.shards):
             if url == SHARD.format(index):
                 self.downloaded.append(index)
@@ -157,13 +160,62 @@ class HubDatasetTests(unittest.TestCase):
         self.assertFalse(os.path.exists(self.work / job_id))
 
     def test_search_reads_tags(self):
-        info = SimpleNamespace(id="org/qa", downloads=5, likes=2, gated="auto",
-                               tags=["license:mit", "size_categories:1K<n<10K", "task_categories:text-generation"])
-        api = SimpleNamespace(list_datasets=lambda **kw: iter([info]))
-        hub = HubDatasets(self.store, str(self.work), api_factory=lambda: api)
-        self.assertEqual(hub.search("qa"), [{"repo": "org/qa", "downloads": 5, "likes": 2, "gated": True,
-                                             "license": "mit", "size_category": "1K<n<10K",
-                                             "tasks": ["text-generation"]}])
+        hub = HubDatasets(self.store, str(self.work), api_factory=lambda: self.api())
+        found = hub.search("qa")
+        self.assertEqual(len(found), 1)
+        self.assertEqual({k: found[0][k] for k in ("repo", "downloads", "likes", "gated", "license", "size_category",
+                                                   "tasks", "languages", "pretty_name", "author")},
+                         {"repo": "org/qa", "downloads": 5, "likes": 2, "gated": True, "license": "mit",
+                          "size_category": "1K<n<10K", "tasks": ["text-generation"], "languages": ["en"],
+                          "pretty_name": "QA pairs", "author": "org"})
+        self.assertEqual(found[0]["summary"], "Short questions with answers, written by hand.")
+        self.assertEqual(found[0]["last_modified"], "2024-05-01T00:00:00")
+
+    def api(self, missing=False):
+        def dataset_info(repo):
+            if missing:
+                raise httpx.HTTPStatusError("missing", request=httpx.Request("GET", "https://hub"),
+                                            response=httpx.Response(404))
+            return self.info
+        return SimpleNamespace(list_datasets=lambda **kw: iter([self.info]), dataset_info=dataset_info)
+
+    @property
+    def info(self):
+        from datetime import datetime
+        return SimpleNamespace(
+            id="org/qa", author="org", downloads=5, likes=2, gated="auto", last_modified=datetime(2024, 5, 1),
+            created_at=datetime(2023, 1, 2), used_storage=4096, siblings=[1, 2, 3],
+            card_data={"pretty_name": "QA pairs"},
+            description="\n\tDataset Card for QA pairs\n\tDataset Summary\n Short questions with answers,\n written by hand.",
+            tags=["license:mit", "size_categories:1K<n<10K", "task_categories:text-generation", "language:en"])
+
+    def test_detail_collects_card_splits_columns_and_rows(self):
+        hub = HubDatasets(self.store, str(self.work), api_factory=lambda: self.api(),
+                          client_factory=lambda: httpx.Client(transport=httpx.MockTransport(self.fake.handler)))
+        detail = hub.detail(REPO)
+        self.assertEqual(detail["readme"], "# QA pairs\n\nHand-written.")
+        self.assertEqual(detail["file_count"], 3)
+        self.assertEqual(detail["splits"][0]["rows"], 8)
+        self.assertEqual(detail["columns"], [{"name": "question", "type": "string"}, {"name": "answer", "type": "string"}])
+        self.assertEqual(detail["rows"][0], {"question": "Q0", "answer": "A0"})
+        self.assertTrue(detail["needs_mapping"])
+        self.assertEqual(detail["suggested"]["response"], "answer")
+        self.assertEqual(detail["preview_split"], {"config": "default", "split": "train"})
+
+    def test_detail_without_viewer_still_describes_the_card(self):
+        self.fake.splits = False
+        hub = HubDatasets(self.store, str(self.work), api_factory=lambda: self.api(),
+                          client_factory=lambda: httpx.Client(transport=httpx.MockTransport(self.fake.handler)))
+        detail = hub.detail(REPO)
+        self.assertEqual(detail["splits"], [])
+        self.assertIn("not prepared", detail["viewer_error"])
+        self.assertEqual(detail["pretty_name"], "QA pairs")
+
+    def test_detail_of_a_missing_dataset(self):
+        hub = HubDatasets(self.store, str(self.work), api_factory=lambda: self.api(missing=True))
+        with self.assertRaises(HubDatasetError) as ctx:
+            hub.detail(REPO)
+        self.assertEqual(ctx.exception.kind, "not_found")
 
     def test_routes_validate_repo_and_report_errors(self):
         with patch.object(training_routes, "_hub_datasets", self.hub):
