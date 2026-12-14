@@ -5,6 +5,7 @@
 #include "backend_client.h"
 #include "download_manager.h"
 #include "panels/datasethubview.h"
+#include "panels/hubui.h"
 #include <QButtonGroup>
 #include "panels/modelcard.h"
 #include "theme.h"
@@ -59,29 +60,9 @@
 #include <utility>
 
 namespace {
+using namespace HubUi;
+
 constexpr int pageSize = 30;
-
-QLabel *label(const QString &text, const QString &style, QWidget *parent) {
-    auto *widget = new QLabel(text, parent);
-    widget->setTextFormat(Qt::PlainText);
-    widget->setObjectName(style);
-    widget->setWordWrap(true);
-    widget->setMinimumWidth(0);
-    widget->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    return widget;
-}
-
-QString known(const QString &value) {
-    return value.isEmpty() ? QStringLiteral("Not reported") : value;
-}
-
-QString number(double value) {
-    if (value <= 0 || !std::isfinite(value)) return QStringLiteral("Not reported");
-    if (value >= 1e9) return QString::number(value / 1e9, 'f', 1) + "B";
-    if (value >= 1e6) return QString::number(value / 1e6, 'f', 1) + "M";
-    if (value >= 1e3) return QString::number(value / 1e3, 'f', 1) + "K";
-    return QString::number(value, 'f', 0);
-}
 
 QString tokens(const QJsonValue &value) {
     const qint64 count = static_cast<qint64>(value.toDouble());
@@ -92,12 +73,6 @@ QString tokens(const QJsonValue &value) {
 QString bytes(const QJsonValue &value) {
     const auto size = static_cast<qint64>(value.toDouble());
     return value.isDouble() && size >= 0 ? ModelCard::formatBytes(size) : QStringLiteral("Not reported");
-}
-
-QString strings(const QJsonValue &value) {
-    QStringList result;
-    for (const auto &entry : value.toArray()) result << entry.toString();
-    return result.isEmpty() ? QStringLiteral("Not reported") : result.join(", ");
 }
 
 QString repoId(const QJsonObject &model) {
@@ -121,68 +96,6 @@ QFrame *rule(QWidget *parent) {
     return line;
 }
 
-QVBoxLayout *surface(QWidget *parent, const QString &title = {}) {
-    auto *body = Surface::card(parent);
-    body->parentWidget()->setObjectName("hubSurface");
-    body->setContentsMargins(22, 21, 22, 21);
-    body->setSpacing(14);
-    if (!title.isEmpty()) body->addWidget(label(title, "hubSectionTitle", body->parentWidget()));
-    return body;
-}
-
-QLabel *avatar(const QString &publisher, QWidget *parent) {
-    auto *mark = label(publisher.left(1).toUpper(), "hubPublisherAvatar", parent);
-    mark->setFixedSize(25, 25);
-    mark->setAlignment(Qt::AlignCenter);
-    mark->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
-    return mark;
-}
-
-QWidget *publisherRow(const QString &publisher, QWidget *parent) {
-    auto *widget = new QWidget(parent);
-    auto *layout = new QHBoxLayout(widget);
-    layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(8);
-    layout->addWidget(avatar(publisher, widget));
-    layout->addWidget(label(publisher, "hubPublisher", widget), 1);
-    return widget;
-}
-
-// Tags stay on one line; full metadata remains available on hover and in details.
-class HubPill : public QLabel {
-public:
-    HubPill(const QString &text, QWidget *parent) : QLabel(text, parent), m_text(text) {
-        setTextFormat(Qt::PlainText);
-        setWordWrap(false);
-        setIndent(0);
-        setToolTip(text);
-        setAccessibleName(text);
-        setMinimumWidth(0);
-        setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
-    }
-    QSize sizeHint() const override {
-        ensurePolished();
-        // Size from the stylesheet's real padding and border, so a bordered status pill never elides.
-        const QMargins m = contentsMargins();
-        return {fontMetrics().horizontalAdvance(m_text) + qMax(16, m.left() + m.right()) + 2,
-                fontMetrics().height() + qMax(6, m.top() + m.bottom())};
-    }
-    QSize minimumSizeHint() const override { return {0, sizeHint().height()}; }
-protected:
-    void resizeEvent(QResizeEvent *event) override {
-        QLabel::resizeEvent(event);
-        setText(fontMetrics().elidedText(m_text, Qt::ElideRight, qMax(0, contentsRect().width())));
-    }
-private:
-    QString m_text;
-};
-
-QLabel *pill(const QString &text, QWidget *parent, const QString &style = "hubPill") {
-    auto *widget = new HubPill(text, parent);
-    widget->setObjectName(style);
-    return widget;
-}
-
 void dialogHeading(QVBoxLayout *layout, const QString &title, QDialog *dialog) {
     auto *header = new QWidget(dialog);
     header->setProperty("windowDragRegion", true);
@@ -191,16 +104,6 @@ void dialogHeading(QVBoxLayout *layout, const QString &title, QDialog *dialog) {
     row->addWidget(label(title, "hubDialogTitle", header), 1);
     row->addWidget(Ui::dialogCloseButton(dialog, header));
     layout->addWidget(header);
-}
-
-void addPills(QVBoxLayout *body, const QStringList &values) {
-    auto *row = new QHBoxLayout;
-    row->setSpacing(6);
-    for (const auto &value : values) {
-        if (!value.isEmpty() && value != "Not reported") row->addWidget(pill(value, body->parentWidget()));
-    }
-    row->addStretch();
-    body->addLayout(row);
 }
 
 // One human name per Hub task, shared by the cards, the details page and the Task filter.
@@ -234,10 +137,6 @@ QString description(const QJsonObject &model) {
     return {};   // no task, no description: the card keeps the space but says nothing
 }
 
-QString countLabel(double count) {
-    return count == 0 ? QStringLiteral("0") : number(count);
-}
-
 Button *modelLink(const QString &repo, QWidget *parent) {
     auto *button = new Button(repo.section('/', 1), parent);
     button->setObjectName("hubModelName");
@@ -259,20 +158,6 @@ Button *modelLink(const QString &repo, QWidget *parent) {
         QObject::connect(activate, &QShortcut::activated, button, &QPushButton::click);
     }
     return button;
-}
-
-void addSpec(QVBoxLayout *layout, const QString &name, const QString &value) {
-    auto *frame = new QFrame(layout->parentWidget());
-    frame->setObjectName("hubSpecRow");
-    auto *row = new QHBoxLayout(frame);
-    row->setContentsMargins(0, 10, 0, 10);
-    row->setSpacing(18);
-    row->addWidget(label(name, "hubMeta", frame), 1);
-    auto *text = label(value, "hubValue", frame);
-    text->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    text->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-    row->addWidget(text, 2);
-    layout->addWidget(frame);
 }
 
 class MemoryBreakdown : public QWidget {
@@ -333,20 +218,6 @@ int dialogRoom(const QWidget *panel) {
     const QWidget *host = panel->window();
     return std::min(host->height(), host->screen()->availableGeometry().height()) - 60;
 }
-
-QTableWidget *table(const QStringList &headers, QWidget *parent) {
-    auto *widget = new QTableWidget(0, headers.size(), parent);
-    widget->setHorizontalHeaderLabels(headers);
-    widget->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
-    widget->horizontalHeader()->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);
-    widget->verticalHeader()->hide();
-    widget->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    widget->setSelectionBehavior(QAbstractItemView::SelectRows);
-    widget->setWordWrap(true);
-    widget->setShowGrid(false);
-    widget->setMinimumHeight(220);
-    return widget;
-}
 }
 
 ModelHubPanel::ModelHubPanel(QWidget *parent)
@@ -363,6 +234,9 @@ ModelHubPanel::ModelHubPanel(QWidget *parent)
     m_datasetView = new DatasetHubView(m_pages);
     m_pages->addWidget(scrollPage(m_datasetView, m_pages));
     connect(m_datasetView, &DatasetHubView::datasetsChanged, this, &ModelHubPanel::datasetsChanged);
+    connect(m_datasetView, &DatasetHubView::pageChanged, this, [this] {
+        if (auto *scroll = qobject_cast<QScrollArea *>(m_pages->widget(2))) scroll->verticalScrollBar()->setValue(0);
+    });
     auto *views = new QHBoxLayout;
     views->setSpacing(2);
     m_viewTabs = new QButtonGroup(this);
@@ -1545,6 +1419,10 @@ void ModelHubPanel::renderSimilar() {
 
 // Back from a model page: to the list, or to the workspace that opened the page.
 void ModelHubPanel::goBack() {
+    if (m_pages->currentIndex() == 2) {   // Datasets: back from a dataset's page to the list
+        if (m_datasetView->showingDetails()) m_datasetView->backToList();
+        return;
+    }
     const bool elsewhere = !m_returnTo.isEmpty() && m_pages->currentIndex() == 1;
     backToDiscovery();
     if (elsewhere) emit returnRequested();

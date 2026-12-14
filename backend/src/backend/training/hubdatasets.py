@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import re
 import shutil
 import threading
 import time
@@ -24,6 +25,9 @@ from backend.training.schemas import DatasetMapping
 VIEWER = "https://datasets-server.huggingface.co"
 HUB = "https://huggingface.co"
 DONE_STATES = ("done", "failed", "cancelled")
+SEARCH_FIELDS = ["author", "cardData", "description", "downloads", "gated", "lastModified", "likes", "tags"]
+README_LIMIT = 40_000
+PREVIEW_ROWS = 8
 KEEP_FINISHED = 50
 
 
@@ -60,6 +64,78 @@ def _token() -> Optional[str]:
 
 def _tag(tags: list[str], prefix: str) -> str:
     return next((t[len(prefix):] for t in tags if t.startswith(prefix)), "")
+
+
+def _iso(value) -> str:
+    if value is None:
+        return ""
+    return value.isoformat() if hasattr(value, "isoformat") else str(value)
+
+
+def _card(info) -> dict:
+    card = getattr(info, "card_data", None) or getattr(info, "cardData", None)
+    if card is None:
+        return {}
+    if hasattr(card, "to_dict"):
+        card = card.to_dict()
+    return card if isinstance(card, dict) else {}
+
+
+_HEADINGS = re.compile(r"^(?:(?:Dataset Card for|Dataset Summary|Dataset Description|Dataset Details|Summary|"
+                       r"Description|Overview)\b\s*)+", re.IGNORECASE)
+
+
+def _summary(text: str, title: str) -> str:
+    """The card's opening sentences as one short paragraph, without its leading headings."""
+    text = " ".join((text or "").split())
+    for _ in range(4):
+        before = text
+        if title and text.lower().startswith(f"dataset card for {title.lower()}"):
+            text = text[len("dataset card for ") + len(title):].lstrip()
+        text = _HEADINGS.sub("", text).lstrip(" :-")
+        if text == before:
+            break
+    return text if len(text) <= 320 else text[:320].rsplit(" ", 1)[0] + "…"
+
+
+def _type_name(kind) -> str:
+    if isinstance(kind, list):
+        return "list"
+    if not isinstance(kind, dict):
+        return "unknown"
+    name = kind.get("_type", "")
+    if name == "Value":
+        return kind.get("dtype", "value")
+    if name in ("Sequence", "List", "LargeList"):
+        return "list"
+    if name == "ClassLabel":
+        return "label"
+    if name:
+        return name.lower()
+    return "struct"
+
+
+def _describe(info) -> dict:
+    tags = list(getattr(info, "tags", None) or [])
+    card = _card(info)
+    repo = info.id
+    pretty = card.get("pretty_name") if isinstance(card.get("pretty_name"), str) else ""
+    return {
+        "repo": repo,
+        "author": getattr(info, "author", None) or repo.split("/")[0],
+        "pretty_name": pretty or "",
+        "summary": _summary(getattr(info, "description", None) or "", pretty or repo.rsplit("/", 1)[-1]),
+        "downloads": getattr(info, "downloads", 0) or 0,
+        "likes": getattr(info, "likes", 0) or 0,
+        "gated": bool(getattr(info, "gated", False)),
+        "license": _tag(tags, "license:"),
+        "size_category": _tag(tags, "size_categories:"),
+        "tasks": [t[len("task_categories:"):] for t in tags if t.startswith("task_categories:")],
+        "languages": [t[len("language:"):] for t in tags if t.startswith("language:")],
+        "modalities": [t[len("modality:"):] for t in tags if t.startswith("modality:")],
+        "formats": [t[len("format:"):] for t in tags if t.startswith("format:")],
+        "last_modified": _iso(getattr(info, "last_modified", None)),
+    }
 
 
 def default_name(repo: str, config: str, split: str) -> str:
@@ -117,26 +193,73 @@ class HubDatasets:
                                         f"{message or f'HTTP {response.status_code}'}", _page(repo))
         return data if isinstance(data, dict) else {}
 
+    def _api(self):
+        return self._api_factory() if self._api_factory else __import__("huggingface_hub").HfApi()
+
     def search(self, q: str, limit: int = 20, offset: int = 0) -> list[dict]:
-        api = self._api_factory() if self._api_factory else __import__("huggingface_hub").HfApi()
         kwargs = {"search": q} if q else {"filter": "task_categories:text-generation"}
         try:
-            found = list(api.list_datasets(sort="downloads", limit=offset + limit, **kwargs))[offset:]
+            found = list(self._api().list_datasets(sort="downloads", limit=offset + limit, expand=SEARCH_FIELDS,
+                                                   **kwargs))[offset:]
         except (httpx.HTTPError, OSError) as exc:
             raise HubDatasetError("network", f"Could not reach the Hugging Face Hub: {exc}") from exc
-        results = []
-        for info in found:
-            tags = list(getattr(info, "tags", None) or [])
-            results.append({
-                "repo": info.id,
-                "downloads": getattr(info, "downloads", 0) or 0,
-                "likes": getattr(info, "likes", 0) or 0,
-                "gated": bool(getattr(info, "gated", False)),
-                "license": _tag(tags, "license:"),
-                "size_category": _tag(tags, "size_categories:"),
-                "tasks": [t[len("task_categories:"):] for t in tags if t.startswith("task_categories:")],
-            })
-        return results
+        return [_describe(info) for info in found]
+
+    def detail(self, repo: str) -> dict:
+        """Everything the dataset page shows: the card's facts and text, splits with sizes, the
+        columns with their types, the first rows and how they would map onto training samples."""
+        try:
+            info = self._api().dataset_info(repo)
+        except (httpx.HTTPError, OSError) as exc:
+            status = getattr(getattr(exc, "response", None), "status_code", None)
+            if status in (401, 403):
+                raise HubDatasetError("access_required", f"'{repo}' is private or gated.", _page(repo)) from exc
+            if status == 404:
+                raise HubDatasetError("not_found", f"No dataset '{repo}' on Hugging Face.", _page(repo)) from exc
+            raise HubDatasetError("network", f"Could not reach the Hugging Face Hub: {exc}") from exc
+        result = _describe(info)
+        result.update({"page": _page(repo), "readme": self._readme(repo),
+                       "file_count": len(getattr(info, "siblings", None) or []),
+                       "storage_bytes": getattr(info, "used_storage", None) or 0,
+                       "created": _iso(getattr(info, "created_at", None)),
+                       "splits": [], "columns": [], "rows": [], "viewer_error": ""})
+        try:
+            result["splits"] = self.info(repo)["splits"]
+        except HubDatasetError as exc:
+            result["viewer_error"] = exc.detail
+            return result
+        first = next((s for s in result["splits"] if s["split"] == "train"), result["splits"][0])
+        result["preview_split"] = {"config": first["config"], "split": first["split"]}
+        try:
+            data = self._viewer("/first-rows", repo, config=first["config"], split=first["split"])
+        except HubDatasetError as exc:
+            result["viewer_error"] = exc.detail
+            return result
+        features = [f for f in data.get("features", []) if f.get("name")]
+        result["columns"] = [{"name": f["name"], "type": _type_name(f.get("type"))} for f in features]
+        rows = [r.get("row", {}) for r in data.get("rows", [])[:20]]
+        described = describe_rows(rows, [f["name"] for f in features], "parquet", None, limit=PREVIEW_ROWS)
+        result["rows"] = described["rows"]
+        result["samples"] = described["samples"][:3]
+        for key in ("detected", "suggested", "needs_mapping"):
+            result[key] = described[key]
+        return result
+
+    def _readme(self, repo: str) -> str:
+        """The dataset card's Markdown without its YAML header, shortened; empty when unavailable."""
+        try:
+            with self._client() as client:
+                response = client.get(f"{HUB}/datasets/{repo}/raw/main/README.md", headers=self._headers())
+        except httpx.HTTPError:
+            return ""
+        if response.status_code != 200:
+            return ""
+        text = response.text
+        if text.startswith("---"):
+            end = text.find("\n---", 3)
+            text = text[end + 4:] if end >= 0 else text
+        text = text.strip()
+        return text if len(text) <= README_LIMIT else text[:README_LIMIT].rstrip() + "\n\n…"
 
     def info(self, repo: str) -> dict:
         """The repo's configs and splits with row counts and download sizes."""

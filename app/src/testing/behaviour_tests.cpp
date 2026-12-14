@@ -19,6 +19,7 @@
 #include <QCheckBox>
 #include <QPointer>
 #include <QSpinBox>
+#include <QTabWidget>
 
 #include <QComboBox>
 #include <QAbstractItemView>
@@ -1448,9 +1449,22 @@ void datasetCardChecks() {
 void datasetHubViewChecks() {
     RouteFixture fixture;
     if (!fixture.listen(QHostAddress::LocalHost)) { check(false, "fixture listens"); return; }
-    fixture.routes["/datasets/hub/search"] = json(QJsonArray{QJsonObject{{"repo", "org/qa"}, {"downloads", 1200}, {"likes", 4},
-        {"gated", true}, {"license", "mit"}, {"size_category", "10K<n<100K"}}});
-    fixture.routes["/datasets"] = json(QJsonArray{QJsonObject{{"id", "d1"}, {"name", "notes"}, {"rows", 60}, {"size_kb", 12}, {"source", "upload"}}});
+    fixture.routes["/datasets/hub/search"] = json(QJsonArray{QJsonObject{{"repo", "org/qa"}, {"author", "org"}, {"downloads", 1200}, {"likes", 4},
+        {"gated", true}, {"license", "mit"}, {"size_category", "10K<n<100K"}, {"pretty_name", "QA pairs"},
+        {"summary", "Short questions with answers, written by hand."}, {"tasks", QJsonArray{"question-answering"}},
+        {"languages", QJsonArray{"en"}}, {"last_modified", "2024-05-01T00:00:00"}}});
+    fixture.routes["/datasets"] = json(QJsonArray{QJsonObject{{"id", "d1"}, {"name", "notes"}, {"rows", 60}, {"size_kb", 12}, {"source", "upload"}},
+                                                  QJsonObject{{"id", "d2"}, {"name", "qa"}, {"rows", 10}, {"source", "hf:org/qa/default/train"}}});
+    fixture.routes["/datasets/hub/detail"] = json(QJsonObject{{"repo", "org/qa"}, {"author", "org"}, {"pretty_name", "QA pairs"},
+        {"summary", "Short questions with answers, written by hand."}, {"license", "mit"}, {"downloads", 1200}, {"likes", 4},
+        {"readme", "# QA pairs\n\nHand-written **questions**."}, {"file_count", 3}, {"storage_bytes", 4096},
+        {"splits", QJsonArray{QJsonObject{{"config", "default"}, {"split", "train"}, {"rows", 900}, {"bytes", 2048}},
+                              QJsonObject{{"config", "default"}, {"split", "test"}, {"rows", 100}, {"bytes", 512}}}},
+        {"columns", QJsonArray{QJsonObject{{"name", "question"}, {"type", "string"}}, QJsonObject{{"name", "answer"}, {"type", "string"}}}},
+        {"rows", QJsonArray{QJsonObject{{"question", "Capital of France?"}, {"answer", "Paris"}}}},
+        {"preview_split", QJsonObject{{"config", "default"}, {"split", "train"}}}, {"needs_mapping", true},
+        {"suggested", QJsonObject{{"kind", "prompt_response"}, {"prompt", "question"}, {"response", "answer"}}},
+        {"samples", QJsonArray{chatSample("Capital of France?", "Paris")}}, {"viewer_error", ""}});
     BackendClient client;
     client.setBaseUrl(QString("http://127.0.0.1:%1").arg(fixture.serverPort()));
     ModelHubPanel hub;
@@ -1468,7 +1482,43 @@ void datasetHubViewChecks() {
     bool gatedPill = false;
     for (auto *label : hub.findChildren<QLabel *>("hubPill")) gatedPill |= label->text() == "Needs access" && label->isVisible();
     check(gatedPill, "a gated dataset says it needs access");
+    QStringList cardTexts;
+    for (auto *frame : hub.findChildren<QFrame *>("datasetHubCard"))
+        for (auto *label : frame->findChildren<QLabel *>()) cardTexts << label->text();
+    for (const auto &wanted : {"Short questions with answers, written by hand.", "Downloads", "Likes", "Updated", "✓ Downloaded", "Question answering"})
+        check(cardTexts.contains(wanted), QString("the card shows ") + wanted + ": " + cardTexts.join(" | "));
     capture(&hub, "hub-datasets");
+    QPushButton *name = nullptr;
+    for (auto *button : hub.findChildren<QPushButton *>("hubModelName")) if (button->text() == "QA pairs") name = button;
+    check(name != nullptr, "the card names the dataset by its card title");
+    if (name) name->click();
+    auto *view = hub.datasetView();
+    check(waitFor([&fixture] { return fixture.targets.filter("/datasets/hub/detail?repo=org/qa").size() == 1; }), "opening a card loads the dataset's page");
+    auto *tabs = view->findChild<QTabWidget *>("hubDetailTabs");
+    check(waitFor([view] { return view->findChild<QTabWidget *>("hubDetailTabs") != nullptr; }), "the dataset page has tabs");
+    tabs = view->findChild<QTabWidget *>("hubDetailTabs");
+    QStringList tabNames;
+    for (int i = 0; tabs && i < tabs->count(); ++i) tabNames << tabs->tabText(i);
+    check(tabNames == QStringList{"Overview", "Splits", "Columns", "First rows"}, "the page's tabs: " + tabNames.join(" | "));
+    auto *titleLabel = view->findChild<QLabel *>("hubDetailTitle");
+    check(titleLabel && titleLabel->text() == "QA pairs", "the page is titled by the card's name");
+    QStringList pageTexts;
+    for (auto *label : view->findChildren<QLabel *>()) pageTexts << label->text();
+    check(pageTexts.contains("1,000") && pageTexts.contains("✓ In your datasets"), "the page totals the rows and marks a downloaded dataset");
+    check(pageTexts.join("\n").contains("Needs a column choice") && pageTexts.join("\n").contains("“question” as the prompt"),
+          "the page says which columns training would use");
+    auto *splits = view->findChild<QTableWidget *>("datasetSplitTable");
+    auto *columns = view->findChild<QTableWidget *>("datasetColumnTable");
+    auto *rows = view->findChild<QTableWidget *>("datasetRowTable");
+    check(splits && splits->rowCount() == 2 && columns && columns->rowCount() == 2 && rows && rows->rowCount() == 1
+          && rows->item(0, 1)->text() == "Paris", "splits, columns and first rows are tabulated");
+    capture(&hub, "hub-dataset-page");
+    if (tabs) { tabs->setCurrentIndex(3); capture(&hub, "hub-dataset-rows"); }
+    QPushButton *back = nullptr;
+    for (auto *button : view->findChildren<QPushButton *>("hubBack")) if (button->isVisible()) back = button;
+    if (back) back->click();
+    check(!view->showingDetails() && waitFor([&hub] { return hub.findChildren<QFrame *>("datasetHubCard").size() == 1; }),
+          "Back returns to the dataset list");
     QPushButton *modelsTab = nullptr;
     for (auto *button : hub.findChildren<QPushButton *>("hubViewTab")) if (button->text() == "Models") modelsTab = button;
     if (modelsTab) modelsTab->click();

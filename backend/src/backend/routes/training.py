@@ -209,6 +209,15 @@ def hub_dataset_info(repo: Annotated[str, Query(min_length=3, max_length=200)]):
         raise _hub_error(exc) from exc
 
 
+@datasets_router.get("/hub/detail")
+def hub_dataset_detail(repo: Annotated[str, Query(min_length=3, max_length=200)]):
+    """A Hub dataset's page: card facts and text, splits, columns, first rows and their mapping."""
+    try:
+        return _get_hub_datasets().detail(_check_repo(repo))
+    except HubDatasetError as exc:
+        raise _hub_error(exc) from exc
+
+
 @datasets_router.get("/hub/preview")
 def hub_dataset_preview(repo: Annotated[str, Query(min_length=3, max_length=200)],
                         config: Annotated[str, Query(min_length=1, max_length=200)],
