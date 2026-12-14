@@ -1,8 +1,7 @@
 # Training page and live visualisation
 
 Developed on `feature/training-visualisation`, starting from `dev`, for integration
-into `dev`. The [mockup workflow](TRAINING_MOCKUP_WORKFLOW.md) records how the
-browser explorations were built and translated into Qt.
+into `dev`.
 The original split view followed the supplied `design/pages/training_page` PNG
 (the design folder is local and ignored by Git). Subsequent iterations below
 explore alternative native layouts and record the implemented refinements.

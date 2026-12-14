@@ -120,8 +120,8 @@ sandbox failures are not application success. Record environment limitations.
 Explain the user-visible problem, resulting behavior, and relevant verification.
 Add regression tests for meaningful behavior changes, especially errors, storage,
 and lifecycle behavior. Keep unrelated formatting/refactors separate. Include
-screenshots for visible UI changes, and refresh the README images following
-[docs/release/SCREENSHOTS.md](docs/release/SCREENSHOTS.md) when a pictured panel changes. Describe unverified hardware/service paths.
+screenshots for visible UI changes, and refresh the README images
+(`./build/magnite-app --screenshot <dir>`) when a pictured panel changes. Describe unverified hardware/service paths.
 Do not add credentials, private datasets, downloaded weights, or generated build trees.
 
 Original contributions are submitted under the project's [MIT license](LICENSE).

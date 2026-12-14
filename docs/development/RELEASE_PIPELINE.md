@@ -312,8 +312,7 @@ atomic helper installation/rollback with disposable launcher fixtures instead.
 ## Later work
 
 AppImageUpdate/zsync deltas, `.deb`/`.rpm` repositories, Flatpak, staged rollout,
-a stable channel (`v1.0.0` from `master`, see the
-[multi-platform plan](MULTIPLATFORM_RELEASE_PLAN.md)), key rotation, a migration
+a stable channel (`v1.0.0` from `master`), key rotation, a migration
 framework for `DATA_SCHEMA` changes, and OS code signing.
 
 ## History: v0.1-preview implementation and verification log

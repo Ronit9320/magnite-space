@@ -72,8 +72,7 @@ Completed without application-source, build-configuration, or dependency changes
 MIT license (owner selected), public guides, synthetic examples, contributor and
 security-policy draft, issue/PR templates, CI workflow configuration, dark/light
 preview screenshots, dependency/asset inventory, limited local-history scan,
-and current baseline verification. See [verification](docs/release/VERIFICATION.md)
-and [publication review](docs/release/PUBLICATION_REVIEW.md).
+and current baseline verification.
 
 **Owner-deferred:** replace `[PRIVATE_SECURITY_CONTACT_PENDING]` in SECURITY.md
 before publication. The user will supply the contact later. Hosted source and Linux CPU preview CI
@@ -82,7 +81,7 @@ recorded demo, and remaining source changes are not claimed complete.
 
 ## Release scope
 
-Ship the existing native desktop workflow: acquire/manage models, train LoRA/QLoRA adapters locally, manage and activate adapters, serve local inference, and ingest/retrieve documents for RAG chat. Use the Studio 03-based Studio Motion interface; see the [UI polish verification](docs/release/UI_POLISH.md).
+Ship the existing native desktop workflow: acquire/manage models, train LoRA/QLoRA adapters locally, manage and activate adapters, serve local inference, and ingest/retrieve documents for RAG chat. Use the Studio 03-based Studio Motion interface.
 
 Hosted inference, cloud training, provider billing, cloud credentials, and cloud job infrastructure are outside this release. Build-plan phases 7 and 8 are excluded; only the local portions of phases 9 and 10 apply.
 
@@ -219,7 +218,7 @@ does not depend on local-only planning files.
 - LoRA/QLoRA training has a serialized queue, cancellation, durable history, and adapter registration.
 - Adapter import/export and activation exist. Activation uses a PEFT/torch restart; clearing an adapter unloads inference.
 - RAG uses sentence-transformers with SQLite/NumPy retrieval, not ChromaDB/FAISS. Extraction, configuration, retrieval, and chat-context budgeting exist.
-- The [audit follow-up](docs/development/archive/AUDIT_2026-09-27.md#follow-up-audit--2026-09-28--dev) records repairs for F1–F16, 24 passing offline tests, desktop feature checks, and a combined real-model workflow. These are historical results to rerun for the release candidate.
+- The 2026-09-28 audit follow-up recorded repairs for F1–F16, 24 passing offline tests, desktop feature checks, and a combined real-model workflow. These are historical results to rerun for the release candidate.
 - Live vLLM/Ollama, larger-model/OOM behavior, macOS/Windows, and forced-process-death coverage remain unverified in that record.
 
 Unchecked items below are work or evidence still required, not assertions that every corresponding feature is broken.
@@ -228,7 +227,7 @@ Unchecked items below are work or evidence still required, not assertions that e
 
 ### 1. Freeze the local product surface
 
-- [x] Remove the disabled Hosted API choice, endpoint/key controls, and hosted-only members from Settings. Preserve cleanup of legacy stored keys. Verified saved indices remain Auto=0, vLLM=1, llama.cpp=2; see UI_POLISH.md.
+- [x] Remove the disabled Hosted API choice, endpoint/key controls, and hosted-only members from Settings. Preserve cleanup of legacy stored keys. Verified saved indices remain Auto=0, vLLM=1, llama.cpp=2.
 - [x] Remove cloud/hosted promises from the public roadmap and release copy. Label historical audit/design material as historical where necessary; retain its evidence.
 - [x] Publish a feature/compatibility table: GGUF → llama.cpp; transformer weights → torch or separately installed vLLM; Ollama records → Ollama; trained PEFT adapters → torch. State that GGUF inference weights are not the ordinary PEFT training input.
 - [x] Document the existing serving endpoints, request examples, streaming terminal/error events, non-streaming responses, loopback binding, and lifecycle. Avoid advertising OpenAI compatibility beyond what the API actually implements.
@@ -249,7 +248,7 @@ Completion: licensing, provenance, contribution, and reporting information are a
 
 ### 3. Make installation reproducible
 
-- [x] Verify an exported clean source tree and fresh base-only Python 3.12.12 environment on the development host: install, build, 24 regressions, theme, and desktop/IPC tests passed; package versions recorded in docs/release/base-environment.txt.
+- [x] Verify an exported clean source tree and fresh base-only Python 3.12.12 environment on the development host: install, build, 24 regressions, theme, and desktop/IPC tests passed.
 - [ ] Verify a clean clone and fresh Python environment on the first supported OS; document tested distro, compiler, Qt, Python, and hardware versions plus system packages.
 - [x] Provide full dependency constraints for the packaged Linux CPU, Mac ARM and Windows CPU runtimes, installed/tested by the native jobs. Source pyproject bounds remain broad; GPU recipes need separate verification. See `packaging/constraints-cpu.txt`, `packaging/macos/constraints-macos-arm64.txt`, and `packaging/windows/constraints-windows-x86_64.txt`.
 - [ ] Verify/document CPU llama.cpp installation, including native build prerequisites, and the supported GPU setup. Document vLLM and Ollama installation separately because they are not supplied by the current ML extra.
@@ -274,8 +273,8 @@ Completion: no known data-loss, unauthorized local-file operation, orphan-proces
 
 - [x] Configure CI for offline backend regressions, CMake build, theme audit, and the bare desktop selftest with loopback access.
 - [x] Run hosted verification: [source CI](https://github.com/Ronit9320/magnite_llm/actions/runs/39993267083) and [Linux preview package/publication](https://github.com/Ronit9320/magnite_llm/actions/runs/39993267559) passed on 2026-10-23.
-- [x] Verify the historical 2026-09-29 baseline: 24 regressions, build, theme, bare desktop test, all five feature tests, and combined workflow; see docs/release/VERIFICATION.md. Current native candidate evidence is in docs/development/NATIVE_PACKAGES.md; these are separate snapshots.
-- [x] Run all five feature selftests on the UI candidate with disposable MAGNITE_HOME and XDG_CONFIG_HOME: pull, inference, training, adapters, and RAG. Passed 2026-09-30; see docs/release/UI_POLISH.md. Rerun after subsequent functional changes.
+- [x] Verify the historical 2026-09-29 baseline: 24 regressions, build, theme, bare desktop test, all five feature tests, and combined workflow. Current native candidate evidence is in docs/development/NATIVE_PACKAGES.md; these are separate snapshots.
+- [x] Run all five feature selftests on the UI candidate with disposable MAGNITE_HOME and XDG_CONFIG_HOME: pull, inference, training, adapters, and RAG. Passed 2026-09-30. Rerun after subsequent functional changes.
 - [x] Run `backend/tests/live_workflow.py` for the combined train → adapter → RAG chat → export/import workflow. Passed locally and in the hosted v0.1-preview package job with disposable data.
 - [ ] Test representative usable models and a mixed document corpus in addition to tiny random models. Record memory, latency, cancellation, retrieval relevance, and context-limit behavior; token delivery alone does not establish answer quality.
 - [ ] Verify live vLLM/Ollama if they are advertised as supported; otherwise label those integrations experimental and keep the supported path clear.
@@ -292,7 +291,7 @@ Completion: reproducible checks pass for the exact candidate commit and its adve
 - [x] Add troubleshooting for backend startup, engine/model mismatch, CUDA/quantization installation, memory limits, embedding downloads, empty retrieval, and cooperative cancellation.
 - [x] Document storage/deletion/backup behavior, settings restart requirements, retained histories, and current chat persistence limits. Describe actual outbound connections without implying downloads are offline.
 - [x] Capture current empty-state screenshots in both themes with disposable data/settings.
-- [ ] Refresh screenshots after source cleanup and record a populated end-to-end demo using docs/release/DEMO.md; avoid credentials, private paths, datasets, and unsupported claims.
+- [ ] Refresh screenshots after source cleanup and record a populated end-to-end demo; avoid credentials, private paths, datasets, and unsupported claims.
 - [x] Use the canonical v0.1-preview identity across CMake, Python, and FastAPI (Python package metadata spelling is derived); prepare CHANGELOG and draft release notes with features, installation, limitations, and verification links.
 - [x] Publish the first explicitly unfinished [v0.1-preview](https://github.com/Ronit9320/magnite_llm/releases/tag/v0.1-preview) on 2026-10-23 at `e629bfb`, with final preview notes. The owner deferred the broader checklist; unchecked gates remain open.
 
@@ -319,7 +318,7 @@ These are prioritized improvements, not a reason to restart implemented systems 
 
 - [x] Make backend/Python/resource discovery work outside the repository layout and add CMake installation/AppImage packaging rules. The Linux package uses an adjacent isolated Python runtime; see [packaging instructions](packaging/README.md).
 - [x] Build the historical pre-preview AppImage with Qt, Python and CPU inference/LoRA/RAG dependencies (superseded; not the v0.1-preview artifact). Built 2026-10-08 on `release/v0.1-testing`, commit `6c83de5`; approximately 418 MiB. Model weights download separately.
-- [x] Verify relocated startup, theme/UI checks, GGUF inference and the combined CPU LoRA/adapter/RAG workflow. Record checksums, resolved dependencies and build provenance locally. See [Linux test-build verification](docs/release/V0_1_LINUX_TESTING.md).
+- [x] Verify relocated startup, theme/UI checks, GGUF inference and the combined CPU LoRA/adapter/RAG workflow. Record checksums, resolved dependencies and build provenance locally.
 - [ ] Test on a clean second Linux desktop, including native integration, Qt plugins, backend process cleanup and removal behavior. Current CI packages target x86-64/Ubuntu 22.04 with a glibc 2.35 ceiling and passed hosted package checks. The glibc 2.43 requirement belongs to the historical Arch-built artifact only.
 
 ### Windows .exe — native testing installer verified; public release pending
@@ -331,8 +330,8 @@ These are prioritized improvements, not a reason to restart implemented systems 
 
 ### macOS .dmg — testing build produced; not release-ready
 
-- [x] Select and document the initial architecture (Apple Silicon and/or Intel) and minimum macOS version; prepare a native macOS build environment. *(Apple silicon arm64, macOS 14.0+: `docs/release/macos/adr/0001-target-architecture.md`, `0002-minimum-macos.md`, `environment-macos.txt`.)*
-- [x] Build a self-contained `.app` containing Qt frameworks/plugins, Python, the backend and platform-compatible ML dependencies; package it as a v0.1 testing `.dmg`. Record exact source/dependency versions and a SHA-256 checksum. *(`dist/Magnite-0.1.0-test.1-arm64.dmg`, SHA-256 `48050836…`; see `docs/release/macos/V0_1_MACOS_TESTING.md` and LOG.md Phases 5, 7 and the ISSUE-011 entry. Built from a modified tree, so that earlier artifact is not claimed reproducible from a commit. The integrated 2026-10-30 DMG was rebuilt from clean `3ee0a4c` and passed native gates; see `docs/development/NATIVE_PACKAGES.md`.)*
+- [x] Select and document the initial architecture (Apple Silicon and/or Intel) and minimum macOS version; prepare a native macOS build environment. *(Apple silicon arm64, macOS 14.0+.)*
+- [x] Build a self-contained `.app` containing Qt frameworks/plugins, Python, the backend and platform-compatible ML dependencies; package it as a v0.1 testing `.dmg`. Record exact source/dependency versions and a SHA-256 checksum. *(`dist/Magnite-0.1.0-test.1-arm64.dmg`, SHA-256 `48050836…`; see `docs/release/macos/V0_1_MACOS_TESTING.md`. Built from a modified tree, so that earlier artifact is not claimed reproducible from a commit. The integrated 2026-10-30 DMG was rebuilt from clean `3ee0a4c` and passed native gates; see `docs/development/NATIVE_PACKAGES.md`.)*
 - [ ] Verify installation and launch on a clean Mac without a developer checkout or system Python. Test supported inference/training/RAG paths, backend process cleanup, upgrade and removal while preserving user data. Record Metal/MPS and quantization limits separately.
   *Not ticked: the app was verified from the dmg (11/11) and in a second standard account (6/6), with Metal/MPS and the QLoRA limit recorded in `ML_MATRIX.md`, but never on a Mac free of Homebrew/system Python, the Gatekeeper dialog wording was not captured, and the cross-account API check was skipped. See LOG.md Phases 8–10.*
 - [ ] Complete Developer ID signing, notarization and Gatekeeper verification before public distribution. *DEFERRED by the maintainer (2026-10-30); users approve the app via `docs/MACOS_FIRST_LAUNCH.md`. Would need an Apple Developer Program enrollment, a Developer ID Application certificate and a `notarytool` profile. The test build is ad-hoc signed.*
@@ -355,7 +354,7 @@ the complete v0.1 rollout.
 - Seamless guided training, advanced evaluation, RAG engine upgrades, and agents
   are scheduled through the post-v0.1 milestones above.
 - A vector-database replacement without measured need; RAG upgrades start with benchmarks.
-- Additional features without defined acceptance criteria. The subsequently requested UI refinement is recorded in docs/release/UI_POLISH.md.
+- Additional features without defined acceptance criteria.
 
 Hosted/cloud services and public network serving remain outside the agreed local
 roadmap unless separately scoped. They are not prerequisites for v1.0.

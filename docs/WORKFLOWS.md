@@ -115,5 +115,3 @@ Text PDFs are supported; OCR for scanned PDFs is not implemented. The SQLite/Num
 store is local. Choosing another embedding model re-embeds the stored chunks
 (reindexing) without needing the original files. Removing a document deletes its indexed
 representation, not the source document on disk.
-
-For a short demonstration sequence, see the [demo runbook](release/DEMO.md).
