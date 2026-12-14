@@ -1,4 +1,5 @@
 """Hugging Face dataset search, splits, preview and download, against a mocked Hub."""
+import importlib.util
 import io
 import json
 import os
@@ -22,7 +23,13 @@ REPO = "org/qa"
 SHARD = "https://huggingface.co/datasets/org/qa/resolve/refs%2Fconvert%2Fparquet/default/train/{:04d}.parquet"
 
 
+HAS_PYARROW = importlib.util.find_spec("pyarrow") is not None
+needs_pyarrow = unittest.skipUnless(HAS_PYARROW, "pyarrow is not installed (ml extra)")
+
+
 def _parquet(rows):
+    if not HAS_PYARROW:   # search, details and routes only need the bytes to exist
+        return b"PAR1" + json.dumps(rows).encode() + b"PAR1"
     import pyarrow as pa
     import pyarrow.parquet as pq
     buffer = io.BytesIO()
@@ -116,6 +123,7 @@ class HubDatasetTests(unittest.TestCase):
         self.assertEqual(mapped["samples"][0]["messages"][1]["content"], "A0")
         self.assertEqual(mapped["skipped"], 1)
 
+    @needs_pyarrow
     def test_pull_downloads_and_ingests(self):
         mapping = DatasetMapping(kind="prompt_response", prompt="question", response="answer")
         job = self.wait(self.hub.pull(REPO, "default", "train", mapping, max_rows=3))
@@ -127,24 +135,28 @@ class HubDatasetTests(unittest.TestCase):
         self.assertEqual(job["bytes_done"], len(self.fake.shards[0]))
         self.assertFalse(any(self.work.iterdir()))
 
+    @needs_pyarrow
     def test_pull_whole_split(self):
         mapping = DatasetMapping(kind="prompt_response", prompt="question", response="answer")
         job = self.wait(self.hub.pull(REPO, "default", "train", mapping))
         self.assertEqual(job["dataset"]["rows"], 8)
         self.assertEqual(self.fake.downloaded, [0, 1])
 
+    @needs_pyarrow
     def test_pull_needing_a_mapping_fails_clearly(self):
         job = self.wait(self.hub.pull(REPO, "default", "train"))
         self.assertEqual(job["state"], "failed")
         self.assertEqual(job["error_kind"], "invalid")
         self.assertEqual(self.store.list(), [])
 
+    @needs_pyarrow
     def test_pull_gated(self):
         self.fake.gated = True
         job = self.wait(self.hub.pull(REPO, "default", "train"))
         self.assertEqual(job["error_kind"], "access_required")
         self.assertEqual(job["error_url"], "https://huggingface.co/datasets/org/qa")
 
+    @needs_pyarrow
     def test_cancel_cleans_up(self):
         self.fake.hold = threading.Event()
         job_id = self.hub.pull(REPO, "default", "train",
@@ -238,17 +250,26 @@ class HubDatasetTests(unittest.TestCase):
             self.assertEqual(ctx.exception.status_code, 403)
             self.assertEqual(ctx.exception.detail["kind"], "access_required")
             self.fake.gated = False
-            job = training_routes.hub_dataset_pull(DatasetHubPullRequest(
-                repo=REPO, config="default", split="train", max_rows=2,
-                mapping=DatasetMapping(kind="prompt_response", prompt="question", response="answer")))
-            done = self.wait(job["id"])
-            self.assertEqual(training_routes.hub_dataset_pull_status(job["id"])["state"], done["state"])
+            if HAS_PYARROW:
+                job = training_routes.hub_dataset_pull(DatasetHubPullRequest(
+                    repo=REPO, config="default", split="train", max_rows=2,
+                    mapping=DatasetMapping(kind="prompt_response", prompt="question", response="answer")))
+                done = self.wait(job["id"])
+                self.assertEqual(training_routes.hub_dataset_pull_status(job["id"])["state"], done["state"])
             with self.assertRaises(HTTPException) as ctx:
                 training_routes.hub_dataset_pull_status("missing")
             self.assertEqual(ctx.exception.status_code, 404)
             preview = training_routes.hub_dataset_preview(repo=REPO, config="default", split="train",
                                                           kind="prompt_response", prompt="question", response="answer")
             self.assertEqual(json.loads(json.dumps(preview))["samples"][0]["messages"][0]["content"], "Q0")
+
+    def test_pull_without_parquet_packages_says_what_to_install(self):
+        with patch.object(training_routes, "_hub_datasets", self.hub), \
+                patch("importlib.util.find_spec", lambda name, *args: None):
+            with self.assertRaises(HTTPException) as ctx:
+                training_routes.hub_dataset_pull(DatasetHubPullRequest(repo=REPO, config="default", split="train"))
+        self.assertEqual(ctx.exception.detail["kind"], "missing_packages")
+        self.assertIn("training packages", ctx.exception.detail["message"])
 
 
 if __name__ == "__main__":
