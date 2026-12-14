@@ -99,6 +99,15 @@ class DatasetIngestRequest(BaseModel):
     max_rows: Optional[int] = Field(default=None, ge=1, le=10_000_000, description="Keep at most this many rows")
 
 
+class DatasetHubPullRequest(BaseModel):
+    repo: str = Field(min_length=3, max_length=200)
+    config: str = Field(min_length=1, max_length=200)
+    split: str = Field(min_length=1, max_length=200)
+    mapping: Optional[DatasetMapping] = None
+    max_rows: Optional[int] = Field(default=None, ge=1, le=10_000_000)
+    name: str = Field(default="", max_length=200)
+
+
 class DatasetInspectRequest(BaseModel):
     path: str = Field(min_length=1, max_length=4096)
     mapping: Optional[DatasetMapping] = None

@@ -178,6 +178,13 @@ Source: `backend/src/backend/routes/training.py`
 | Method | Path | Handler | Desktop callers |
 | --- | --- | --- | --- |
 | GET | `/datasets` | `list_datasets` | `panels/blueprintbackend.cpp`, `panels/trainingpanel.cpp`, `panels/trainingrunpanel.cpp`, `testing/behaviour_tests.cpp`, `testing/uicheck.cpp` |
+| GET | `/datasets/hub/info` | `hub_dataset_info` | — |
+| GET | `/datasets/hub/preview` | `hub_dataset_preview` | — |
+| POST | `/datasets/hub/pull` | `hub_dataset_pull` | — |
+| GET | `/datasets/hub/pull/{job_id}` | `hub_dataset_pull_status` | — |
+| POST | `/datasets/hub/pull/{job_id}/cancel` | `hub_dataset_pull_cancel` | — |
+| GET | `/datasets/hub/pulls` | `hub_dataset_pulls` | — |
+| GET | `/datasets/hub/search` | `hub_dataset_search` | — |
 | POST | `/datasets/ingest` | `ingest_dataset` | `mainwindow_selftest.cpp`, `panels/trainingpanel.cpp` |
 | POST | `/datasets/inspect` | `inspect_dataset` | — |
 | DELETE | `/datasets/{dataset_id}` | `delete_dataset` | — |
@@ -293,7 +300,7 @@ and ui-check suites in `app/src/testing/`.
 | `backend.rag.store` | `test_rag_cancel_save.py`, `test_rag_context_packing.py`, `test_rag_embedder.py`, `test_rag_embedder_lifecycle.py`, `test_rag_hybrid_scale.py`, `test_rag_hybrid_search.py`, `test_rag_index_incremental.py`, `test_rag_ingest_input.py`, `test_rag_keyword_sync.py`, `test_rag_low_fixes.py`, `test_rag_reindex.py`, `test_rag_retrieval_quality.py`, `test_rag_search_index.py`, `test_rag_store_resilience.py`, `test_startup_and_shutdown.py` |
 | `backend.request_limits` | `test_request_limits.py` |
 | `backend.request_work` | `test_regressions.py` |
-| `backend.routes` | `test_adapter_archives.py`, `test_attachments.py`, `test_blueprint_gguf.py`, `test_cache_discovery.py`, `test_dataset_mapping.py`, `test_dataset_preview.py`, `test_hub_metadata.py`, `test_inference_requests.py`, `test_model_delete.py`, `test_model_pull.py`, `test_model_search.py`, `test_model_sizes.py`, `test_partial_downloads.py`, `test_quantization_support.py`, `test_rag_cancel_save.py`, `test_rag_context_packing.py`, `test_rag_embedder.py`, `test_rag_embedder_lifecycle.py`, `test_rag_hybrid_search.py`, `test_rag_ingest_input.py`, `test_rag_large_ingest.py`, `test_rag_low_fixes.py`, `test_rag_reindex.py`, `test_rag_speed_hint.py`, `test_rag_store_resilience.py`, `test_rag_ui_contract.py`, `test_regressions.py`, `test_request_limits.py`, `test_runtime_packages.py`, `test_system_settings.py`, `test_trainability.py`, `test_training_estimates.py`, `test_training_worker.py`, `test_usage_stats.py` |
+| `backend.routes` | `test_adapter_archives.py`, `test_attachments.py`, `test_blueprint_gguf.py`, `test_cache_discovery.py`, `test_dataset_mapping.py`, `test_dataset_preview.py`, `test_hub_datasets.py`, `test_hub_metadata.py`, `test_inference_requests.py`, `test_model_delete.py`, `test_model_pull.py`, `test_model_search.py`, `test_model_sizes.py`, `test_partial_downloads.py`, `test_quantization_support.py`, `test_rag_cancel_save.py`, `test_rag_context_packing.py`, `test_rag_embedder.py`, `test_rag_embedder_lifecycle.py`, `test_rag_hybrid_search.py`, `test_rag_ingest_input.py`, `test_rag_large_ingest.py`, `test_rag_low_fixes.py`, `test_rag_reindex.py`, `test_rag_speed_hint.py`, `test_rag_store_resilience.py`, `test_rag_ui_contract.py`, `test_regressions.py`, `test_request_limits.py`, `test_runtime_packages.py`, `test_system_settings.py`, `test_trainability.py`, `test_training_estimates.py`, `test_training_worker.py`, `test_usage_stats.py` |
 | `backend.routes.adapters` | `test_blueprints.py`, `test_regressions.py` |
 | `backend.routes.attachments` | — |
 | `backend.routes.blueprints` | `test_blueprint_triggers.py`, `test_blueprints.py`, `test_tool_approvals.py` |
@@ -312,11 +319,12 @@ and ui-check suites in `app/src/testing/`.
 | `backend.tooling.approvals` | `test_blueprint_files.py`, `test_tool_approvals.py` |
 | `backend.tooling.pi_bridge` | `test_tool_approvals.py`, `test_tool_context.py`, `test_tool_write.py` |
 | `backend.training` | `test_quantization_support.py`, `test_runtime_packages.py`, `test_training_device_telemetry.py`, `test_training_worker.py` |
-| `backend.training.datasets` | `test_dataset_mapping.py`, `test_dataset_preview.py`, `test_dataset_prompt_response.py`, `test_datasets.py`, `test_inference_requests.py`, `test_regressions.py`, `test_startup_and_shutdown.py`, `test_training_worker.py` |
+| `backend.training.datasets` | `test_dataset_mapping.py`, `test_dataset_preview.py`, `test_dataset_prompt_response.py`, `test_datasets.py`, `test_hub_datasets.py`, `test_inference_requests.py`, `test_regressions.py`, `test_startup_and_shutdown.py`, `test_training_worker.py` |
 | `backend.training.estimates` | `test_training_device_telemetry.py`, `test_training_estimates.py` |
+| `backend.training.hubdatasets` | `test_hub_datasets.py` |
 | `backend.training.jobs` | `test_datasets.py`, `test_quantization_support.py`, `test_regressions.py`, `test_startup_and_shutdown.py`, `test_trainability.py`, `test_training_persistence.py`, `test_training_telemetry.py`, `test_training_worker.py` |
 | `backend.training.runner` | `test_training_worker.py` |
-| `backend.training.schemas` | `live_training_visualisation.py`, `test_blueprints.py`, `test_dataset_mapping.py`, `test_datasets.py`, `test_quantization_support.py`, `test_regressions.py`, `test_startup_and_shutdown.py`, `test_trainability.py`, `test_training_estimates.py`, `test_training_persistence.py`, `test_training_telemetry.py`, `test_training_worker.py` |
+| `backend.training.schemas` | `live_training_visualisation.py`, `test_blueprints.py`, `test_dataset_mapping.py`, `test_datasets.py`, `test_hub_datasets.py`, `test_quantization_support.py`, `test_regressions.py`, `test_startup_and_shutdown.py`, `test_trainability.py`, `test_training_estimates.py`, `test_training_persistence.py`, `test_training_telemetry.py`, `test_training_worker.py` |
 | `backend.training.telemetry` | `test_training_device_telemetry.py` |
 | `backend.training.train_worker` | `test_runtime_packages.py`, `test_training_worker.py` |
 | `backend.training.trainer` | `live_training_visualisation.py`, `test_quantization_support.py`, `test_regressions.py`, `test_training_telemetry.py`, `test_training_worker.py` |
