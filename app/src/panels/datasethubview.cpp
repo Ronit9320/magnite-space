@@ -9,6 +9,7 @@
 #include "widgets/button.h"
 #include "widgets/clicksurface.h"
 #include "widgets/confirmation.h"
+#include "widgets/docscontentview.h"
 #include "widgets/emptystate.h"
 #include "widgets/flowlayout.h"
 #include "widgets/progressbar.h"
@@ -27,6 +28,10 @@
 #include <QResizeEvent>
 #include <QStyle>
 #include <QTabBar>
+#include <QTextBlock>
+#include <QTextCursor>
+#include <QTextDocument>
+#include <QTextList>
 #include <QTableWidget>
 #include <QUrl>
 #include <QUrlQuery>
@@ -148,6 +153,16 @@ QLabel *icon(const QString &name, QWidget *parent, int size = 13) {
     mark->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
     return mark;
 }
+
+// A tab's page that only claims height while it is the one shown. QTabWidget otherwise sizes
+// every tab to its tallest page, so a short tab would scroll on past its end.
+class TabPage : public QWidget {
+public:
+    using QWidget::QWidget;
+    QSize sizeHint() const override { return isHidden() ? QSize(0, 0) : QWidget::sizeHint(); }
+    QSize minimumSizeHint() const override { return isHidden() ? QSize(0, 0) : QWidget::minimumSizeHint(); }
+    int heightForWidth(int width) const override { return isHidden() ? 0 : QWidget::heightForWidth(width); }
+};
 
 void setTone(QLabel *label, const QString &state) {
     label->setProperty("state", state);
@@ -584,7 +599,7 @@ void DatasetHubView::renderDetails() {
     m_tabs->tabBar()->setProperty("underline", true);
     m_tabs->tabBar()->setElideMode(Qt::ElideNone);
     auto tab = [this](const QString &name) {
-        auto *page = new QWidget(m_tabs);
+        auto *page = new TabPage(m_tabs);
         auto *layout = new QVBoxLayout(page);
         layout->setContentsMargins(0, 18, 0, 0);
         layout->setSpacing(18);
@@ -601,14 +616,26 @@ void DatasetHubView::renderDetails() {
     // The page already shows the title: a card that opens with its own "# Title" starts below it.
     QString readme = data.value("readme").toString().trimmed();
     if (readme.startsWith("# ")) readme = readme.section('\n', 1).trimmed();
-    auto *readmeText = new QLabel(readme.isEmpty() ? QStringLiteral("The publisher has not written a dataset card.") : readme, card->parentWidget());
+    // A text view lays the card out once per width and paints only what is on screen; a QLabel
+    // re-lays out all of it on every size query and paints all of it on every scroll step.
+    auto *readmeText = new DocsTextView(card->parentWidget());
     readmeText->setObjectName("datasetReadme");
-    readmeText->setTextFormat(readme.isEmpty() ? Qt::PlainText : Qt::MarkdownText);
-    readmeText->setWordWrap(true);
-    readmeText->setOpenExternalLinks(true);
-    readmeText->setTextInteractionFlags(Qt::TextBrowserInteraction);
-    readmeText->setMinimumWidth(0);
-    readmeText->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    readmeText->setReferenceMarkdown(readme.isEmpty() ? QStringLiteral("The publisher has not written a dataset card.") : readme);
+    {   // Markdown paragraphs arrive without spacing between them.
+        QTextCursor cursor(readmeText->document());
+        cursor.beginEditBlock();
+        for (auto block = readmeText->document()->begin(); block.isValid(); block = block.next()) {
+            if (block.textList()) continue;
+            auto format = block.blockFormat();
+            format.setBottomMargin(std::max<qreal>(format.bottomMargin(), 12));
+            cursor.setPosition(block.position());
+            cursor.setBlockFormat(format);
+        }
+        cursor.endEditBlock();
+    }
+    connect(readmeText, &QTextBrowser::anchorClicked, this, [](const QUrl &url) {
+        if (url.scheme() == "https" || url.scheme() == "http") QDesktopServices::openUrl(url);
+    });
     card->addWidget(readmeText);
     overview->addWidget(card->parentWidget());
     overview->addStretch();
@@ -686,6 +713,7 @@ void DatasetHubView::renderDetails() {
     structure->addWidget(columnBody->parentWidget());
     structure->addStretch();
     m_tabs->setCurrentIndex(qBound(0, previousTab, m_tabs->count() - 1));
+    connect(m_tabs, &QTabWidget::currentChanged, m_tabs, [tabs = m_tabs] { tabs->updateGeometry(); });
     m_detailColumns->addWidget(m_tabs, 1);
 
     m_rail = new QWidget(m_details);

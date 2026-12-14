@@ -659,7 +659,7 @@ QListWidget#datasetHubResults::item:selected { background: @surfaceFillActive; c
 QLabel#datasetImportPreview, QLabel#trainingDatasetSamples { background: @insetBackground; border-radius: 8px; padding: 10px 12px; color: @textSecondary; font-size: 12px; }
 QLabel#trainingDatasetWarnings { color: @statusWarning; font-size: 11px; }
 QFrame#datasetHubCard, QFrame#datasetLocalRow { background: @surfaceFill; border: 1px solid transparent; border-radius: 10px; }
-QLabel#datasetReadme { color: @textSecondary; font-size: 13px; }
+QTextBrowser#datasetReadme, QTextBrowser#datasetReadme:focus { background: transparent; border: none; padding: 0; }
 QFrame#datasetHubCard:hover, QFrame#datasetLocalRow:hover { background: @surfaceFillHover; }
 QDialog#datasetImportDialog QFrame#datasetLocalRow, QDialog#datasetImportDialog QFrame#datasetLocalRow:hover { background: @insetBackground; }
 QLabel#datasetFitStatus { font-family: @headingFont; font-size: 14px; font-weight: 600; color: @textPrimary; }
