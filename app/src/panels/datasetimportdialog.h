@@ -86,7 +86,11 @@ private:
     QLineEdit *m_path = nullptr;
     QLineEdit *m_hubSearch = nullptr;
     QListWidget *m_hubResults = nullptr;
+    QWidget *m_searchBox = nullptr;   // search and results, while a dataset is being chosen
+    QWidget *m_chosenBox = nullptr;   // the chosen dataset, with Change
     QLabel *m_hubRepo = nullptr;
+    QLabel *m_hubRepoMeta = nullptr;
+    QLabel *m_splitCaption = nullptr;
     ComboBox *m_split = nullptr;
     QPlainTextEdit *m_paste = nullptr;
     ComboBox *m_pasteFormat = nullptr;

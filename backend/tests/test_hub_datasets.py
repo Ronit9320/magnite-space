@@ -211,6 +211,16 @@ class HubDatasetTests(unittest.TestCase):
         self.assertIn("not prepared", detail["viewer_error"])
         self.assertEqual(detail["pretty_name"], "QA pairs")
 
+    def test_detail_is_kept_for_a_second_visit(self):
+        calls = []
+        api = self.api()
+        counting = SimpleNamespace(list_datasets=api.list_datasets,
+                                   dataset_info=lambda repo: calls.append(repo) or api.dataset_info(repo))
+        hub = HubDatasets(self.store, str(self.work), api_factory=lambda: counting,
+                          client_factory=lambda: httpx.Client(transport=httpx.MockTransport(self.fake.handler)))
+        self.assertEqual(hub.detail(REPO), hub.detail(REPO))
+        self.assertEqual(calls, [REPO])
+
     def test_detail_of_a_missing_dataset(self):
         hub = HubDatasets(self.store, str(self.work), api_factory=lambda: self.api(missing=True))
         with self.assertRaises(HubDatasetError) as ctx:
