@@ -234,6 +234,9 @@ ModelHubPanel::ModelHubPanel(QWidget *parent)
     m_datasetView = new DatasetHubView(m_pages);
     m_pages->addWidget(scrollPage(m_datasetView, m_pages));
     connect(m_datasetView, &DatasetHubView::datasetsChanged, this, &ModelHubPanel::datasetsChanged);
+    connect(m_datasetView, &DatasetHubView::pageChanged, this, [this] {
+        if (auto *scroll = qobject_cast<QScrollArea *>(m_pages->widget(2))) scroll->verticalScrollBar()->setValue(0);
+    });
     auto *views = new QHBoxLayout;
     views->setSpacing(2);
     m_viewTabs = new QButtonGroup(this);
@@ -1416,6 +1419,10 @@ void ModelHubPanel::renderSimilar() {
 
 // Back from a model page: to the list, or to the workspace that opened the page.
 void ModelHubPanel::goBack() {
+    if (m_pages->currentIndex() == 2) {   // Datasets: back from a dataset's page to the list
+        if (m_datasetView->showingDetails()) m_datasetView->backToList();
+        return;
+    }
     const bool elsewhere = !m_returnTo.isEmpty() && m_pages->currentIndex() == 1;
     backToDiscovery();
     if (elsewhere) emit returnRequested();
