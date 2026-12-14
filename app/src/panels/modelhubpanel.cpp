@@ -4,6 +4,8 @@
 
 #include "backend_client.h"
 #include "download_manager.h"
+#include "panels/datasethubview.h"
+#include <QButtonGroup>
 #include "panels/modelcard.h"
 #include "theme.h"
 #include "widgets/button.h"
@@ -358,6 +360,31 @@ ModelHubPanel::ModelHubPanel(QWidget *parent)
     m_detailLayout->setContentsMargins(0, 0, 0, 16);
     m_detailLayout->setSpacing(18);
     m_pages->addWidget(scrollPage(m_details, m_pages));
+    m_datasetView = new DatasetHubView(m_pages);
+    m_pages->addWidget(scrollPage(m_datasetView, m_pages));
+    connect(m_datasetView, &DatasetHubView::datasetsChanged, this, &ModelHubPanel::datasetsChanged);
+    auto *views = new QHBoxLayout;
+    views->setSpacing(2);
+    m_viewTabs = new QButtonGroup(this);
+    for (const auto &name : {QString("Models"), QString("Datasets")}) {
+        auto *tab = new QPushButton(name, this);
+        tab->setObjectName("hubViewTab");
+        tab->setCheckable(true);
+        tab->setAccessibleName("Show " + name.toLower());
+        tab->setCursor(Qt::PointingHandCursor);
+        m_viewTabs->addButton(tab, m_viewTabs->buttons().size());
+        views->addWidget(tab);
+    }
+    views->addStretch();
+    m_viewTabs->button(0)->setChecked(true);
+    contentLayout()->insertLayout(contentLayout()->indexOf(m_pages), views);
+    connect(m_viewTabs, &QButtonGroup::idClicked, this, [this](int id) { if (id == 1) showDatasets(); else showModels(); });
+    // Opening a model page from elsewhere (Library, search) is the Models view again.
+    connect(m_pages, &QStackedWidget::currentChanged, this, [this](int index) {
+        if (auto *tab = m_viewTabs->button(index == 2 ? 1 : 0)) tab->setChecked(true);
+        if (index != 2) m_modelsPage = index;
+        m_status->setVisible(index != 2 && !m_status->text().isEmpty());
+    });
     m_downloadStrip = new QFrame(this);
     m_downloadStrip->setObjectName("hubDownloadStrip");
     auto *download = new QHBoxLayout(m_downloadStrip);
@@ -582,9 +609,20 @@ void ModelHubPanel::request(const QString &path, Reply reply) {
     });
 }
 
+void ModelHubPanel::setDatasetDownloads(DatasetDownloads *downloads) { m_datasetView->setDatasetDownloads(downloads); }
+
+void ModelHubPanel::showDatasets(const QString &repo) {
+    m_pages->setCurrentIndex(2);
+    m_datasetView->activate();
+    if (!repo.isEmpty()) m_datasetView->openDownload(repo);
+}
+
+void ModelHubPanel::showModels() { m_pages->setCurrentIndex(m_modelsPage); }
+
 void ModelHubPanel::setBackendClient(BackendClient *client) {
     m_client = client;
     if (m_downloads) m_downloads->setBackendClient(client);
+    m_datasetView->setBackendClient(client);
     refreshDevice();
     search();
 }
@@ -599,6 +637,7 @@ void ModelHubPanel::showEvent(QShowEvent *event) {
     refreshDevice();
     refreshLocalState();
     if (!m_loaded && !m_searching && m_client && m_client->isReady()) search();
+    if (m_pages->currentIndex() == 2) m_datasetView->activate();
 }
 
 void ModelHubPanel::refreshLocalState() {
@@ -1949,7 +1988,7 @@ void ModelHubPanel::confirmAndDelete(const QString &id, double sizeMb, int depen
 
 void ModelHubPanel::status(const QString &message, const QString &tone) {
     m_status->setText(message);
-    m_status->setVisible(!message.isEmpty());
+    m_status->setVisible(!message.isEmpty() && m_pages->currentIndex() != 2);   // model news stays off the Datasets view
     applyStatusTone(m_status, tone);
 }
 
