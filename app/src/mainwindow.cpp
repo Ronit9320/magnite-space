@@ -322,6 +322,9 @@ void MainWindow::setupUi() {
     m_modelHubPanel->setDownloadManager(m_downloads);
     m_downloadsPanel = new DownloadsPanel(m_downloads);
     m_trainingPanel = new TrainingPanel();
+    // One list of Hugging Face dataset downloads: started from Training's import or the Hub's Datasets view.
+    m_modelHubPanel->setDatasetDownloads(m_trainingPanel->datasetDownloads());
+    connect(m_modelHubPanel, &ModelHubPanel::datasetsChanged, m_trainingPanel, &TrainingPanel::refreshOptions);
     m_ragPanel = new RagPanel();
     m_adaptersPanel = new AdaptersPanel();
     m_adaptersPanel->useLibraryWorkspace();

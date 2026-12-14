@@ -13,6 +13,12 @@
 #include "panels/trainingpanel.h"
 #include "panels/chatpanel.h"
 #include "panels/trainingrunpanel.h"
+#include "panels/datasetimportdialog.h"
+#include "panels/datasethubview.h"
+#include "dataset_downloads.h"
+#include <QCheckBox>
+#include <QPointer>
+#include <QSpinBox>
 
 #include <QComboBox>
 #include <QAbstractItemView>
@@ -1292,6 +1298,184 @@ void compareChecks() {
 }
 }  // namespace
 
+namespace {
+// Dataset import: a file whose columns need mapping, a Hugging Face download with a row cap,
+// the run popup's dataset card and the Model Hub's Datasets view.
+// MAGNITE_DATASET_CAPTURES=<dir> saves what these checks show, for a look at the layout.
+void capture(QWidget *widget, const QString &name) {
+    const auto dir = qEnvironmentVariable("MAGNITE_DATASET_CAPTURES");
+    if (dir.isEmpty() || !widget) return;
+    pump(120);
+    widget->grab().save(dir + "/" + name + ".png");
+}
+
+QJsonObject chatSample(const QString &prompt, const QString &reply) {
+    return {{"messages", QJsonArray{QJsonObject{{"role", "user"}, {"content", prompt}},
+                                    QJsonObject{{"role", "assistant"}, {"content", reply}}}}};
+}
+
+void datasetImportFileChecks() {
+    RouteFixture fixture;
+    if (!fixture.listen(QHostAddress::LocalHost)) { check(false, "fixture listens"); return; }
+    fixture.routes["/datasets/inspect"] = json(QJsonObject{
+        {"format", "csv"}, {"columns", QJsonArray{"q", "a"}}, {"detected", QJsonValue()}, {"needs_mapping", true},
+        {"suggested", QJsonObject{{"kind", "prompt_response"}, {"prompt", "q"}, {"response", "a"}, {"system", ""}, {"text", ""}, {"messages", ""}}},
+        {"rows", QJsonArray{QJsonObject{{"q", "Capital of France?"}, {"a", "Paris"}}}},
+        {"samples", QJsonArray{chatSample("Capital of France?", "Paris")}}, {"skipped", 1}, {"error", ""}});
+    fixture.routes["/datasets/ingest"] = json(QJsonObject{{"id", "new1"}, {"name", "qa"}, {"rows", 2}});
+    fixture.codes["/datasets/ingest"] = 201;
+    BackendClient client;
+    client.setBaseUrl(QString("http://127.0.0.1:%1").arg(fixture.serverPort()));
+    auto *dialog = new DatasetImportDialog(&client, nullptr);
+    QString importedId;
+    QObject::connect(dialog, &DatasetImportDialog::imported, [&importedId](const QString &id, const QString &) { importedId = id; });
+    QPointer<DatasetImportDialog> guard(dialog);
+    dialog->openFile("/data/qa.csv");
+    check(waitFor([&fixture] { return fixture.requests.count("POST /datasets/inspect") >= 2; }),
+          "an unrecognised file is inspected again with the suggested columns");
+    auto *kind = dialog->findChild<QComboBox *>("datasetMappingKind");
+    auto *prompt = dialog->findChild<QComboBox *>("datasetMappingPrompt");
+    auto *preview = dialog->findChild<QLabel *>("datasetImportPreview");
+    auto *name = dialog->findChild<QLineEdit *>("datasetImportName");
+    auto *action = dialog->findChild<QPushButton *>("datasetImportAction");
+    check(kind && kind->currentData().toString() == "prompt_response", "the suggested format is chosen: " + (kind ? kind->currentText() : QString()));
+    check(prompt && prompt->currentText() == "q" && prompt->isVisible(), "the suggested prompt column is shown");
+    check(preview && waitFor([preview] { return preview->text().contains("Paris") && preview->text().contains("left out"); }),
+          "the preview shows the mapped sample and the skipped rows: " + (preview ? preview->text() : QString()));
+    check(name && name->text() == "qa", "the file name becomes the dataset name: " + (name ? name->text() : QString()));
+    check(action && waitFor([action] { return action->isEnabled(); }), "Import is enabled once the preview has samples");
+    capture(dialog, "import-file-mapping");
+    const QJsonObject sent = QJsonDocument::fromJson(fixture.bodies.value("/datasets/inspect")).object();
+    check(sent["mapping"].toObject()["response"].toString() == "a", "the second inspect sends the mapping");
+    if (action) action->click();
+    check(waitFor([&importedId] { return importedId == "new1"; }), "a successful import reports the new dataset");
+    const QJsonObject ingest = QJsonDocument::fromJson(fixture.bodies.value("/datasets/ingest")).object();
+    check(ingest["path"].toString() == "/data/qa.csv" && ingest["mapping"].toObject()["prompt"].toString() == "q"
+          && !ingest.contains("max_rows"), "the import sends the path and mapping without a row cap: " + QString::fromUtf8(fixture.bodies.value("/datasets/ingest")));
+    check(waitFor([guard] { return guard.isNull(); }), "the dialog closes after importing");
+}
+
+void datasetImportHubChecks() {
+    RouteFixture fixture;
+    if (!fixture.listen(QHostAddress::LocalHost)) { check(false, "fixture listens"); return; }
+    fixture.routes["/datasets/hub/search"] = json(QJsonArray{QJsonObject{{"repo", "org/qa"}, {"downloads", 1200}, {"likes", 4},
+        {"gated", false}, {"license", "mit"}, {"size_category", "10K<n<100K"}}});
+    fixture.routes["/datasets/hub/info"] = json(QJsonObject{{"repo", "org/qa"}, {"splits", QJsonArray{
+        QJsonObject{{"config", "default"}, {"split", "test"}, {"rows", 500}, {"bytes", 1000}},
+        QJsonObject{{"config", "default"}, {"split", "train"}, {"rows", 50000}, {"bytes", 100000}}}}});
+    fixture.routes["/datasets/hub/preview"] = json(QJsonObject{
+        {"format", "parquet"}, {"columns", QJsonArray{"instruction", "output"}}, {"needs_mapping", false},
+        {"detected", QJsonObject{{"kind", "auto"}}}, {"suggested", QJsonObject{{"kind", "auto"}}},
+        {"rows", QJsonArray{}}, {"samples", QJsonArray{chatSample("Name a colour", "Blue")}}, {"skipped", 0}, {"error", ""}});
+    fixture.routes["/datasets/hub/pull"] = json(QJsonObject{{"id", "j1"}, {"repo", "org/qa"}, {"config", "default"},
+        {"split", "train"}, {"state", "running"}, {"bytes_done", 0}, {"bytes_total", 100}});
+    fixture.codes["/datasets/hub/pull"] = 202;
+    fixture.routes["/datasets/hub/pull/j1"] = json(QJsonObject{{"id", "j1"}, {"repo", "org/qa"}, {"state", "done"},
+        {"bytes_done", 100}, {"bytes_total", 100}, {"dataset", QJsonObject{{"id", "d9"}, {"name", "qa"}, {"rows", 10000}}}});
+    BackendClient client;
+    client.setBaseUrl(QString("http://127.0.0.1:%1").arg(fixture.serverPort()));
+    DatasetDownloads downloads;
+    downloads.setBackendClient(&client);
+    QString finishedId;
+    QObject::connect(&downloads, &DatasetDownloads::finished, [&finishedId](const QJsonObject &dataset) { finishedId = dataset["id"].toString(); });
+    auto *dialog = new DatasetImportDialog(&client, &downloads);
+    QString importedId;
+    QObject::connect(dialog, &DatasetImportDialog::imported, [&importedId](const QString &id, const QString &) { importedId = id; });
+    dialog->openHub("org/qa");
+    check(waitFor([&fixture] { return fixture.requests.contains("GET /datasets/hub/preview"); }), "choosing a repository previews its train split");
+    const auto target = fixture.targets.filter("/datasets/hub/preview").value(0);
+    check(target.contains("split=train") && target.contains("repo=org/qa"), "the train split is chosen first: " + target);
+    auto *limit = dialog->findChild<QCheckBox *>("datasetLimitRows");
+    auto *maxRows = dialog->findChild<QSpinBox *>("datasetMaxRows");
+    auto *action = dialog->findChild<QPushButton *>("datasetImportAction");
+    auto *results = dialog->findChild<QListWidget *>("datasetHubResults");
+    check(limit && limit->isChecked() && maxRows && maxRows->value() == 10000, "a large split is capped at 10,000 rows by default");
+    check(results && waitFor([results] { return results->count() == 1; }), "Hub search results are listed");
+    check(action && action->text() == "Download" && waitFor([action] { return action->isEnabled(); }), "Download is enabled after the preview");
+    capture(dialog, "import-hub");
+    if (action) action->click();
+    check(waitFor([&importedId] { return importedId == "d9"; }), "the dialog reports the downloaded dataset");
+    check(finishedId == "d9", "the shared download list announces the finished dataset");
+    const QJsonObject pull = QJsonDocument::fromJson(fixture.bodies.value("/datasets/hub/pull")).object();
+    check(pull["repo"].toString() == "org/qa" && pull["split"].toString() == "train" && pull["max_rows"].toInt() == 10000
+          && pull["name"].toString() == "qa" && !pull.contains("mapping"),
+          "the download sends repository, split, cap and name: " + QString::fromUtf8(fixture.bodies.value("/datasets/hub/pull")));
+}
+
+void datasetCardChecks() {
+    RouteFixture fixture;
+    if (!fixture.listen(QHostAddress::LocalHost)) { check(false, "fixture listens"); return; }
+    fixture.routes["/models"] = "[]";
+    fixture.routes["/datasets"] = json(QJsonArray{QJsonObject{{"id", "d1"}, {"name", "notes"}, {"rows", 60}, {"size_kb", 12},
+                                                              {"source", "hf:org/qa/default/train"}}});
+    fixture.routes["/datasets/d1/preview"] = json(QJsonObject{{"kind", "chat"}, {"total", 60},
+        {"rows", QJsonArray{chatSample("Capital of France?", "Paris")}}, {"warnings", QJsonArray{"3 duplicate rows."}}});
+    fixture.routes["/training/jobs"] = "[]";
+    BackendClient client;
+    client.setBaseUrl(QString("http://127.0.0.1:%1").arg(fixture.serverPort()));
+    TrainingPanel training;
+    training.resize(1300, 900);
+    training.setBackendClient(&client);
+    training.show();
+    check(waitFor([&fixture] { return fixture.requests.contains("GET /datasets"); }), "datasets are requested");
+    pump(150);
+    for (auto *button : training.findChildren<QPushButton *>()) if (button->text() == "+ New run") { button->click(); break; }
+    auto *dialog = training.findChild<QDialog *>("trainingRunDialog");
+    auto *dataset = dialog ? dialog->findChild<QComboBox *>("trainingDraft_dataset") : nullptr;
+    if (dataset) dataset->setCurrentIndex(-1);
+    auto *empty = dialog ? dialog->findChild<QLabel *>("trainingDatasetEmpty") : nullptr;
+    check(empty && waitFor([empty, dialog] { return empty->isVisibleTo(dialog); }), "the card says when no dataset is chosen");
+    QStringList sources;
+    for (const auto *name : {"trainingDraftImport", "trainingDraftHub", "trainingDraftPaste"})
+        if (auto *button = dialog ? dialog->findChild<QPushButton *>(name) : nullptr) sources << button->text();
+    check(sources == QStringList{"From file…", "From Hugging Face…", "Paste text…"}, "the card offers every source: " + sources.join(" | "));
+    if (dataset) dataset->setCurrentIndex(dataset->findText("notes"));
+    auto *preview = dialog ? dialog->findChild<QLabel *>("trainingDatasetPreview") : nullptr;
+    auto *warnings = dialog ? dialog->findChild<QLabel *>("trainingDatasetWarnings") : nullptr;
+    check(preview && waitFor([preview] { return preview->text().contains("Hugging Face org/qa"); }),
+          "the card names the dataset's source: " + (preview ? preview->text() : QString()));
+    check(warnings && waitFor([warnings, dialog] { return warnings->isVisibleTo(dialog) && warnings->text().contains("duplicate"); }),
+          "the card shows the dataset's warnings");
+    check(empty && !empty->isVisibleTo(dialog), "the empty note hides once a dataset is chosen");
+    capture(dialog, "run-popup-dataset-card");
+    if (auto *hub = dialog ? dialog->findChild<QPushButton *>("trainingDraftHub") : nullptr) hub->click();
+    auto *importer = dialog ? dialog->findChild<DatasetImportDialog *>() : nullptr;
+    check(importer && importer->source() == DatasetImportDialog::Source::Hub, "From Hugging Face opens the import on the Hub tab");
+    if (importer) importer->reject();
+    if (dialog) dialog->reject();
+}
+
+void datasetHubViewChecks() {
+    RouteFixture fixture;
+    if (!fixture.listen(QHostAddress::LocalHost)) { check(false, "fixture listens"); return; }
+    fixture.routes["/datasets/hub/search"] = json(QJsonArray{QJsonObject{{"repo", "org/qa"}, {"downloads", 1200}, {"likes", 4},
+        {"gated", true}, {"license", "mit"}, {"size_category", "10K<n<100K"}}});
+    fixture.routes["/datasets"] = json(QJsonArray{QJsonObject{{"id", "d1"}, {"name", "notes"}, {"rows", 60}, {"size_kb", 12}, {"source", "upload"}}});
+    BackendClient client;
+    client.setBaseUrl(QString("http://127.0.0.1:%1").arg(fixture.serverPort()));
+    ModelHubPanel hub;
+    hub.resize(1200, 860);
+    hub.setBackendClient(&client);
+    hub.show();
+    QPushButton *datasetsTab = nullptr;
+    for (auto *button : hub.findChildren<QPushButton *>("hubViewTab")) if (button->text() == "Datasets") datasetsTab = button;
+    check(datasetsTab != nullptr, "the Model Hub has a Datasets view");
+    if (datasetsTab) datasetsTab->click();
+    check(waitFor([&hub] { return hub.findChildren<QFrame *>("datasetHubCard").size() == 1; }), "popular datasets are shown as cards");
+    check(waitFor([&hub] {
+        for (auto *button : hub.findChildren<QPushButton *>("datasetDelete")) if (button->accessibleName() == "Delete notes") return true;
+        return false; }), "imported datasets are listed with Delete");
+    bool gatedPill = false;
+    for (auto *label : hub.findChildren<QLabel *>("hubPill")) gatedPill |= label->text() == "Needs access" && label->isVisible();
+    check(gatedPill, "a gated dataset says it needs access");
+    capture(&hub, "hub-datasets");
+    QPushButton *modelsTab = nullptr;
+    for (auto *button : hub.findChildren<QPushButton *>("hubViewTab")) if (button->text() == "Models") modelsTab = button;
+    if (modelsTab) modelsTab->click();
+    check(!hub.datasetView()->isVisible(), "Models returns to the model list");
+}
+}
+
 int runBehaviourChecks() {
     failures = 0;
     modelLabelChecks();
@@ -1323,6 +1507,10 @@ int runBehaviourChecks() {
     deviceWordingChecks();
     cardFitChecks();
     compareChecks();
+    datasetImportFileChecks();
+    datasetImportHubChecks();
+    datasetCardChecks();
+    datasetHubViewChecks();
     fprintf(stderr, "[behaviour] %s (%d failures)\n", failures ? "FAIL" : "PASS", failures);
     return failures;
 }

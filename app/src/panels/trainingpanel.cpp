@@ -39,6 +39,12 @@
 #include "trainingformat.h"
 
 #include "backend_client.h"
+#include "dataset_downloads.h"
+#include "panels/datasetimportdialog.h"
+#include <QMimeData>
+#include <QLocale>
+#include <QDragEnterEvent>
+#include <QDropEvent>
 #include "widgets/surface.h"
 #include "widgets/studiocanvas.h"
 #include "theme.h"
@@ -178,6 +184,7 @@ TrainingPanel::TrainingPanel(QWidget *parent)
     , m_statusLabel(nullptr)
 {
     setupUi();
+    setDatasetDownloads(new DatasetDownloads(this));
 }
 
 namespace {
@@ -655,7 +662,10 @@ void TrainingPanel::setupUi() {
     auto *summaryRow=new QHBoxLayout(); summaryRow->addWidget(m_recipeSummary,1); summaryRow->addWidget(configure); recipe->insertLayout(2,summaryRow);
     recipeActions->addStretch(); recipeActions->addWidget(m_startButton); recipe->addLayout(recipeActions); m_startButton->hide();
     m_runDialog=new SettingsDetailDialog(this); m_runDialog->setObjectName("trainingRunDialog"); m_runDialog->setWindowTitle("Configure your next run");
-    m_runDialog->setModal(true); m_runDialog->resize(700,700); m_dialogLayout=new QVBoxLayout(m_runDialog); m_dialogLayout->setContentsMargins(12,12,12,12);
+    m_runDialog->setModal(true); m_runDialog->resize(700,700);
+    // A dropped dataset file opens its import.
+    m_runDialog->setAcceptDrops(true); m_runDialog->installEventFilter(this);
+    m_dialogLayout=new QVBoxLayout(m_runDialog); m_dialogLayout->setContentsMargins(12,12,12,12);
     connect(m_runDialog,&QDialog::finished,this,&TrainingPanel::closeRunDialog);
     m_archive=new QWidget(this); m_archive->setObjectName("trainingArchive"); auto *archive=new QVBoxLayout(m_archive);
     archive->setContentsMargins(0,0,0,0); archive->setSpacing(14); contentLayout()->addWidget(m_archive);
@@ -856,6 +866,7 @@ void TrainingPanel::setupHyperparameters(QWidget *parent) {
 
 void TrainingPanel::setBackendClient(BackendClient *client) {
     m_client = client;
+    if (m_datasetDownloads) m_datasetDownloads->setBackendClient(client);
     if (client && client->isReady()) {
         setStatus({});
         refreshOptions();
@@ -1004,30 +1015,37 @@ void TrainingPanel::onBrowseBaseModel() {
     }
 }
 
-void TrainingPanel::onBrowseDataset() {
-    const QString path = QFileDialog::getOpenFileName(
-        m_configuring?static_cast<QWidget *>(m_runDialog):this, "Import dataset", QString(),
-        "Datasets (*.jsonl *.json *.csv *.txt);;All files (*)");
-    if (path.isEmpty() || !m_client || !m_client->isReady()) return;
+void TrainingPanel::onBrowseDataset() { openDatasetImport(0); }
 
-    QJsonObject body;
-    body["path"] = path;
-    setStatus("Importing dataset...");
-    m_client->post("/datasets/ingest", body,
-        [this](int status, const QJsonDocument &doc) {
-            if (status != 201) {
-                if (status == 400) {
-                    setStatus("Import failed: " + doc.object()["detail"].toString(), "error");
-                } else {
-                    setStatus(QString("Import failed (HTTP %1).").arg(status), "error");
-                }
-                return;
-            }
-            const QJsonObject rec = doc.object();
-            setStatus(QString("Imported dataset \"%1\" (%2).")
-                          .arg(rec["name"].toString(), countOf(rec["rows"].toInt(), "row")));
-            refreshDatasets(rec["id"].toString());
-        });
+void TrainingPanel::setDatasetDownloads(DatasetDownloads *downloads) {
+    if (m_datasetDownloads==downloads) return;
+    if (m_datasetDownloads) {
+        disconnect(m_datasetDownloads,nullptr,this,nullptr);
+        if (m_datasetDownloads->parent()==this) m_datasetDownloads->deleteLater();
+    }
+    m_datasetDownloads=downloads;
+    if (!downloads) return;
+    if (m_client) downloads->setBackendClient(m_client);
+    connect(downloads,&DatasetDownloads::finished,this,[this](const QJsonObject &dataset) {
+        setStatus(QString("Downloaded dataset \"%1\" (%2).").arg(dataset["name"].toString(),countOf(dataset["rows"].toInt(),"row")),"ok");
+        // Selected only when nothing else is: a download from the Model Hub must not change a chosen dataset.
+        refreshDatasets(m_datasetCombo->currentText().isEmpty()?dataset["id"].toString():QString());
+    });
+    connect(downloads,&DatasetDownloads::failed,this,[this](const QString &repo,const QString &message) {
+        setStatus(QString("Dataset download from %1 failed: %2").arg(repo,message),"error",false);
+    });
+}
+
+void TrainingPanel::openDatasetImport(int source,const QString &argument) {
+    QWidget *parent=m_configuring?static_cast<QWidget *>(m_runDialog):window();
+    auto *dialog=new DatasetImportDialog(m_client,m_datasetDownloads,parent);
+    connect(dialog,&DatasetImportDialog::imported,this,[this](const QString &id,const QString &name) {
+        setStatus(QString("Imported dataset \"%1\".").arg(name),"ok");
+        refreshDatasets(id);
+    });
+    if (source==1) dialog->openHub(argument);
+    else if (source==2) dialog->openPaste();
+    else dialog->openFile(argument);
 }
 
 QString TrainingPanel::quantizationCode() const {
@@ -1940,11 +1958,29 @@ void TrainingPanel::openRunDialog() {
     }
     form->addLayout(inputs);
     auto *inputActions=new QHBoxLayout(); auto *folder=new Button("Model folder…",body); folder->setObjectName("trainingDraftFolder");
-    auto *importDataset=new Button("Import dataset…",body); importDataset->setObjectName("trainingDraftImport");
-    inputActions->addWidget(folder); inputActions->addWidget(importDataset); inputActions->addStretch(); form->addLayout(inputActions);
-    auto *datasetPreview=text({},"trainingDatasetPreview"); datasetPreview->hide(); form->addWidget(datasetPreview);
+    inputActions->addWidget(folder); inputActions->addStretch(); form->addLayout(inputActions);
+    // The dataset decides what the run learns: what is chosen (kind, rows, two samples, warnings) and
+    // the ways to add another. Dropping a dataset file onto the popup opens the import for it.
+    auto *datasetCard=new QFrame(body); datasetCard->setObjectName("trainingDatasetCard");
+    auto *datasetBox=new QVBoxLayout(datasetCard); datasetBox->setContentsMargins(0,0,0,0); datasetBox->setSpacing(7);
+    datasetBox->addWidget(text("Training data","trainingMicro"));
+    auto *datasetEmpty=text("No dataset chosen. Add one from a file, Hugging Face or pasted text; you can also drop a file here.","trainingDatasetEmpty");
+    datasetBox->addWidget(datasetEmpty);
+    auto *datasetPreview=text({},"trainingDatasetPreview"); datasetPreview->hide(); datasetBox->addWidget(datasetPreview);
+    auto *datasetWarnings=text({},"trainingDatasetWarnings"); datasetWarnings->hide(); datasetBox->addWidget(datasetWarnings);
+    auto *datasetSources=new QHBoxLayout(); datasetSources->setSpacing(8);
+    auto *importDataset=new Button("From file…",datasetCard); importDataset->setObjectName("trainingDraftImport");
+    importDataset->setToolTip("Import JSONL, JSON, CSV, Parquet or plain text");
+    auto *hubDataset=new Button("From Hugging Face…",datasetCard); hubDataset->setObjectName("trainingDraftHub");
+    hubDataset->setToolTip("Search and download a dataset from Hugging Face");
+    auto *pasteDataset=new Button("Paste text…",datasetCard); pasteDataset->setObjectName("trainingDraftPaste");
+    for (auto *button : {importDataset,hubDataset,pasteDataset}) { button->setAutoDefault(false); datasetSources->addWidget(button); }
+    datasetSources->addStretch(); datasetBox->addLayout(datasetSources);
+    form->addWidget(datasetCard);
     connect(qobject_cast<QComboBox *>(m_dialogEditors.value("dataset")),&QComboBox::currentTextChanged,this,&TrainingPanel::requestDatasetPreview);
     connect(folder,&QPushButton::clicked,this,&TrainingPanel::onBrowseBaseModel); connect(importDataset,&QPushButton::clicked,this,&TrainingPanel::onBrowseDataset);
+    connect(hubDataset,&QPushButton::clicked,this,[this] { openDatasetImport(1); });
+    connect(pasteDataset,&QPushButton::clicked,this,[this] { openDatasetImport(2); });
     auto *fields=new QGridLayout(); fields->setHorizontalSpacing(16); fields->setVerticalSpacing(7);
     auto integer=[this,body,text](QGridLayout *grid,int row,int col,const QString &key,const QString &title,QSpinBox *source) {
         auto *editor=new SpinBox(body); editor->setRange(source->minimum(),source->maximum()); editor->setValue(source->value());
@@ -2011,15 +2047,40 @@ void TrainingPanel::openRunDialog() {
 void TrainingPanel::requestDatasetPreview() {
     auto *dataset=m_configuring?qobject_cast<QComboBox *>(m_dialogEditors.value("dataset")):nullptr;
     auto *preview=m_runDialog->findChild<QLabel *>("trainingDatasetPreview");
+    auto *warnings=m_runDialog->findChild<QLabel *>("trainingDatasetWarnings");
+    auto *empty=m_runDialog->findChild<QLabel *>("trainingDatasetEmpty");
     if (!dataset || !preview) return;
     const int generation=++m_previewGeneration;
     const int index=m_datasetCombo->findText(dataset->currentText().trimmed());
-    if (index<0 || dataset->currentText().trimmed().isEmpty() || !m_client || !m_client->isReady()) { preview->hide(); return; }
-    m_client->get("/datasets/"+m_datasetCombo->itemData(index).toString()+"/preview?limit=2",[this,generation](int status,const QJsonDocument &doc) {
+    if (index<0 || dataset->currentText().trimmed().isEmpty() || !m_client || !m_client->isReady()) {
+        preview->hide(); if (warnings) warnings->hide(); if (empty) empty->show();
+        QTimer::singleShot(0,this,&TrainingPanel::fitRunDialog); return;
+    }
+    if (empty) empty->hide();
+    const QString id=m_datasetCombo->itemData(index).toString();
+    m_client->get("/datasets/"+id+"/preview?limit=2",[this,generation,id](int status,const QJsonDocument &doc) {
         auto *preview=m_runDialog->findChild<QLabel *>("trainingDatasetPreview");
+        auto *warnings=m_runDialog->findChild<QLabel *>("trainingDatasetWarnings");
         if (!m_configuring || generation!=m_previewGeneration || !preview) return;
         preview->setVisible(status==200 && doc.isObject());
-        if (preview->isVisibleTo(m_runDialog)) preview->setText(TrainingFormat::datasetPreviewText(doc.object()));
+        if (preview->isVisibleTo(m_runDialog)) {
+            QString summary=TrainingFormat::datasetPreviewText(doc.object());
+            for (const auto &value : m_datasets) {
+                const auto record=value.toObject();
+                if (record["id"].toString()!=id) continue;
+                const double kb=record["size_kb"].toDouble();
+                const auto source=record["source"].toString();
+                QStringList facts;
+                if (kb>0) facts << QLocale().formattedDataSize(qint64(kb*1024),1,QLocale::DataSizeTraditionalFormat);
+                if (source.startsWith("hf:")) facts << "from Hugging Face " + source.mid(3).section('/',0,1);
+                if (!facts.isEmpty()) summary.replace(summary.indexOf('\n')<0?summary.size():summary.indexOf('\n'),0," · "+facts.join(" · "));
+                break;
+            }
+            preview->setText(summary);
+        }
+        QStringList notes;
+        for (const auto &value : doc.object()["warnings"].toArray()) notes << "⚠ " + value.toString();
+        if (warnings) { warnings->setText(notes.join("\n")); warnings->setVisible(preview->isVisibleTo(m_runDialog) && !notes.isEmpty()); }
         QTimer::singleShot(0,this,&TrainingPanel::fitRunDialog);
     });
 }
@@ -2234,6 +2295,15 @@ void TrainingPanel::wireScrolling(QWidget *root) {
 }
 
 bool TrainingPanel::eventFilter(QObject *watched,QEvent *event) {
+    if (watched==m_runDialog && (event->type()==QEvent::DragEnter || event->type()==QEvent::Drop)) {
+        auto *drop=static_cast<QDropEvent *>(event);
+        const auto urls=drop->mimeData()->urls();
+        const bool dataset=urls.size()==1 && urls.first().isLocalFile() && DatasetImportDialog::isDatasetFile(urls.first().toLocalFile());
+        if (!dataset) return BasePanel::eventFilter(watched,event);
+        drop->acceptProposedAction();
+        if (event->type()==QEvent::Drop) openDatasetImport(0,urls.first().toLocalFile());
+        return true;
+    }
     if (watched==m_stopButton && event->type()==QEvent::EnabledChange) {
         m_stopButton->setVisible(m_stopButton->isEnabled() || (m_cancelPending && m_displayedJob.value("id").toString()==m_jobId));
         return BasePanel::eventFilter(watched,event);
