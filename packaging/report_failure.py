@@ -62,14 +62,18 @@ def main(roots):
             logs.append(path)
         elif path.is_dir():
             logs.extend(path.rglob("*.log"))
-    logs = sorted(logs, key=lambda p: p.stat().st_mtime, reverse=True)[:8]
-    sent = 0
-    for log in logs:
-        for part in report(log):
-            if sent >= MAX_ANNOTATIONS:
-                return
-            print(f"::error title={escaped(log.name)}::{escaped(part)}")
-            sent += 1
+    # Logs that name a failure come first (newest first), then the newest others: a step can
+    # write several logs, and the failing one is not always the last one written.
+    def failed(log):
+        return any(FAILURE.search(line) for line in log.read_text(errors="replace").splitlines())
+
+    logs = sorted(logs, key=lambda p: (failed(p), p.stat().st_mtime), reverse=True)[:8]
+    reports = [(log, report(log)) for log in logs]
+    # Every failing log's list of failing checks before any traceback or tail.
+    ordered = [(log, parts[0]) for log, parts in reports if parts and parts[0].startswith("failing checks")]
+    ordered += [(log, part) for log, parts in reports for part in parts if (log, part) not in ordered]
+    for log, part in ordered[:MAX_ANNOTATIONS]:
+        print(f"::error title={escaped(log.name)}::{escaped(part)}")
 
 
 if __name__ == "__main__":

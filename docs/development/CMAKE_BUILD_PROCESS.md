@@ -339,26 +339,11 @@ QT_QPA_PLATFORM=offscreen ./build/magnite-app --screenshot /tmp/magnite-panels
 
 ## 7. Continuous Integration Pipeline (CI)
 
-The GitHub Actions workflow defined in [`.github/workflows/verify.yml`](../../.github/workflows/verify.yml) automates this build and verification process on Ubuntu 24.04:
+The GitHub Actions workflow defined in [`.github/workflows/verify.yml`](../../.github/workflows/verify.yml) runs this build and verification on Linux (Ubuntu 24.04), macOS 15 and Windows Server 2022, with the official Qt 6.8.3 the installers ship (installed by `jurplel/install-qt-action`, not the distribution's Qt). Each platform runs, in order:
 
-```yaml
-- name: Install native prerequisites
-  run: |
-    sudo apt-get update
-    sudo apt-get install --no-install-recommends -y \
-      build-essential cmake ninja-build qt6-base-dev libqt6svg6-dev libgl1-mesa-dev
+1. Offline backend regressions (`python -m unittest discover -s backend/tests`); Linux also runs `ruff`.
+2. `cmake -S app -B build -G Ninja -DCMAKE_BUILD_TYPE=Release` and `cmake --build build`.
+3. `--theme-check`, `ctest`, and `--ui-check`; Linux also runs the packaging tests.
+4. `--selftest`, except for pushes and PRs on `dev`.
 
-- name: Build client
-  run: |
-    cmake -S app -B build -G Ninja
-    cmake --build build -j2
-
-- name: Theme audit
-  run: ./build/magnite-app --theme-check
-
-- name: UI interaction and layout checks
-  run: ./build/magnite-app --ui-check
-
-- name: Desktop and IPC selftest
-  run: ./build/magnite-app --selftest
-```
+A failing step posts its failing checks as annotations on the run (`packaging/report_failure.py`), and every step's log is uploaded as the `verify-logs-<os>` artifact. The installers are built by `native-packages.yml`; see [native packages](NATIVE_PACKAGES.md) and [the release pipeline](RELEASE_PIPELINE.md).
