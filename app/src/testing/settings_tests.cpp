@@ -36,6 +36,7 @@
 #include <QScrollBar>
 #include <QSettings>
 #include <QStackedWidget>
+#include <QTabBar>
 #include <QTemporaryDir>
 #include <QThread>
 #include <QTimer>
@@ -321,27 +322,37 @@ int runSettingsChecks(BackendClient* client, const QString& captures) {
     check(window.width() >= 1100 && window.height() >= 760,
           "settings opens large enough for long lists (wider than the old 960 × 720)");
     auto* pages = panel.findChild<QStackedWidget*>("settingsPages");
-    check(pages && pages->count() == 10, "all ten categories exist, including Profile and Files on this device");
+    check(pages && pages->count() == 9, "all nine categories exist, including Profile");
     {
+        // Storage & privacy holds three tabs; Files on this device is one of them, not a menu entry.
         auto* files = panel.findChild<DeviceFilesView*>("deviceFiles");
-        auto* filesPage = files ? pages->widget(9) : nullptr;
-        check(filesPage && filesPage->isAncestorOf(files) && !pages->widget(4)->isAncestorOf(files),
-              "Files on this device has its own Settings page, not a block inside Storage & privacy");
-        auto* open = panel.findChild<QPushButton*>("deviceFilesOpen");
-        panel.selectCategory(4);
-        if (open) open->click();
-        check(open && pages->currentIndex() == 9, "Storage & privacy links to the Files on this device page");
-        QStringList order;
+        auto* tabs = panel.findChild<QTabBar*>("storageTabs");
+        check(files && pages->widget(4)->isAncestorOf(files) && tabs && tabs->count() == 3 &&
+                  tabs->tabText(1) == "Files on this device",
+              "Files on this device is a tab inside Storage & privacy");
+        bool listed = false;
         for (auto* item : panel.findChildren<QPushButton*>("settingsCategory"))
-            if (item->isVisibleTo(&panel)) order << item->accessibleName();
-        QList<QPushButton*> nav = panel.findChildren<QPushButton*>("settingsCategory");
-        std::sort(nav.begin(), nav.end(), [](QPushButton* a, QPushButton* b) { return a->mapTo(a->window(), QPoint()).y() < b->mapTo(b->window(), QPoint()).y(); });
-        int storageAt = -1, filesAt = -1;
-        for (int i = 0; i < nav.size(); ++i) {
-            if (nav[i]->accessibleName() == "Storage & privacy") storageAt = i;
-            if (nav[i]->accessibleName() == "Files on this device") filesAt = i;
-        }
-        check(storageAt >= 0 && filesAt == storageAt + 1, "Files on this device is listed right after Storage & privacy");
+            listed = listed || item->accessibleName() == "Files on this device";
+        check(!listed, "Files on this device is not a separate Settings menu entry");
+        panel.selectCategory(4);
+        panel.selectStorageTab(1);
+        pump();
+        check(tabs->tabText(2) == "Account && privacy" &&
+                  tabs->tabRect(2).width() >= tabs->fontMetrics().horizontalAdvance("Account & privacy"),
+              "the Account & privacy tab shows its whole name, with a literal &");
+        check(tabs->currentIndex() == 1 && files->isVisibleTo(&panel) &&
+                  !panel.findChild<QLineEdit*>("settingsDataDirectory")->isVisibleTo(&panel),
+              "the Files tab shows the scan and hides the storage controls");
+        panel.selectStorageTab(0);
+        pump();
+        auto* save = panel.findChild<QPushButton*>("settingsStorageSave");
+        auto* dir = panel.findChild<QLineEdit*>("settingsDataDirectory");
+        check(save && dir && save->isVisibleTo(&panel) && qAbs(save->mapTo(&panel, QPoint()).y() - dir->mapTo(&panel, QPoint()).y()) < 12,
+              "the data folder field, Browse and Save sit on one line");
+        int groups = 0;
+        for (auto* group : pages->widget(4)->findChildren<QFrame*>("settingsGroup"))
+            if (group->isVisibleTo(&panel)) ++groups;
+        check(groups >= 2, "storage controls are grouped into cards (data folder, model files)");
         panel.selectCategory(0);
     }
     {
@@ -556,6 +567,7 @@ int runSettingsChecks(BackendClient* client, const QString& captures) {
     key(input, Qt::Key_Return, Qt::ControlModifier);
     check(!input->toPlainText().contains('\n'), "Ctrl/Command+Enter is consumed as a send action");
     panel.selectCategory(4);
+    panel.selectStorageTab(2);   // Account & privacy
     {
         // Hugging Face sign-in: the token field is offered only while signed out.
         const QByteArray store = qgetenv("MAGNITE_CREDENTIAL_STORE");

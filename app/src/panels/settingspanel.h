@@ -33,6 +33,7 @@ class SettingsPanel : public BasePanel {
     void setChatContext(ChatStore* store, ChatPanel* chat);
     void setRuntimeLogs(std::function<QString()> logs) { m_runtimeLogs = std::move(logs); }
     void selectCategory(int index);
+    void selectStorageTab(int index);   // Storage & privacy: 0 Storage, 1 Files on this device, 2 Account & privacy
     void refreshDetails();
   signals:
     void settingsChanged();
@@ -77,6 +78,8 @@ class SettingsPanel : public BasePanel {
     QCheckBox* m_automatic = nullptr;
     QPushButton* m_saveButton = nullptr;
     QPushButton* m_storageSave = nullptr;
+    class SegmentedTabBar* m_storageTabs = nullptr;
+    QList<QWidget*> m_storagePanes;
     QPushButton* m_deleteChats = nullptr;
     QLabel* m_statusLabel = nullptr;
     QLabel* m_updateStatus = nullptr;

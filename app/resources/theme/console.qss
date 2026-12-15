@@ -472,6 +472,11 @@ QLabel#settingsProfileAvatar { background: @surfaceFillActive; border-radius: 26
 QLabel#settingsSectionEyebrow { color: @textMuted; font-size: 11px; font-weight: 500; letter-spacing: 1px; padding-top: 6px; }
 QFrame[metricTone="models"] QLabel#settingsHint { color: @accentLabel; }
 QFrame[metricTone="workspace"] QLabel#settingsHint { color: @comparisonSeries; }
+/* Settings cards that group related rows (Storage & privacy). */
+QFrame#settingsGroup { background: @canvasBackground; border: 1px solid transparent; border-radius: 10px; }
+QLabel#settingsGroupTitle { font-family: @headingFont; font-size: 16px; }
+QLabel#settingsPath { color: @textSecondary; font-size: 12px; }
+
 /* Settings → Files on this device: an overview card, then one card per section. */
 QFrame#deviceFilesOverview { background: @canvasBackground; border: 1px solid transparent; border-radius: 10px; }
 QFrame#deviceFilesOverview QFrame#settingsMetric { background: @surfaceFill; }
