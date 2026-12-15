@@ -278,5 +278,8 @@ def delete_adapter(adapter_id: str):
             if not rec.meta.get("linked"):   # a linked adapter's folder is the user's: only the link goes
                 _remove_local(rec)
             store.delete(adapter_id)
+        if rec.meta.get("linked"):
+            from backend.routes.storage import forget_linked
+            forget_linked(rec.path)
     except RuntimeError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc

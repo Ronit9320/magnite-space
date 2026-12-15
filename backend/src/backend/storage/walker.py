@@ -6,7 +6,7 @@ import json
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Iterable
+from typing import Callable, Iterable, Optional
 
 from backend.models.resolution import has_transformer_weights
 from backend.storage.places import Place
@@ -89,14 +89,17 @@ def _classify_dir(path: Path, place: str) -> list[Find] | None:
     return None
 
 
-def walk(place: Place, skip: Iterable[Path], max_depth: int = 12,
-         max_entries: int = 200_000) -> tuple[list[Find], bool]:
-    """Everything usable under a place, and whether a depth/entry limit cut the walk short."""
+def walk(place: Place, skip: Iterable[Path], max_depth: int = 12, max_entries: int = 200_000,
+         stop: Optional[Callable[[], bool]] = None) -> tuple[list[Find], bool]:
+    """Everything usable under a place, and whether a depth/entry limit cut the walk short.
+    `stop` is checked per folder; when it returns True the walk ends with what it found so far."""
     skipped = {Path(p) for p in skip}
     finds: list[Find] = []
     entries, limit_hit = 0, False
     stack = [(place.path, 0)]
     while stack:
+        if stop is not None and stop():
+            break
         folder, depth = stack.pop()
         if folder in skipped:
             continue
