@@ -33,6 +33,7 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QScreen>
 #include <QScrollBar>
 #include <QSettings>
 #include <QStackedWidget>
@@ -147,22 +148,24 @@ int runSettingsChecks(BackendClient* client, const QString& captures) {
         // Files on this device: linked items say where they live; the scan view lists places,
         // leftovers with their total, and only user folders can be removed from scanning.
         const QString home = "/home/u";
+        // Labels show the platform's separators: Windows reads ~\Downloads.
+        auto shown = [](const char* text) { return QDir::toNativeSeparators(QString::fromUtf8(text)); };
         const QJsonObject gguf{{"source", "local"}, {"path", "/home/u/Downloads/x.gguf"},
                                {"meta", QJsonObject{{"linked", true}, {"found_in", "downloads"}}}};
-        check(Linked::label(gguf, home) == "Linked · ~/Downloads", "a linked GGUF names its folder with ~ for home");
+        check(Linked::label(gguf, home) == shown("Linked · ~/Downloads"), "a linked GGUF names its folder with ~ for home");
         const QJsonObject folderModel{{"source", "local"}, {"path", "/home/u/models/Qwen2.5-1.5B"},
                                       {"meta", QJsonObject{{"linked", true}}}};
-        check(Linked::label(folderModel, home) == "Linked · ~/models/Qwen2.5-1.5B",
+        check(Linked::label(folderModel, home) == shown("Linked · ~/models/Qwen2.5-1.5B"),
               "a linked model folder with dots in its name is shown as the folder itself");
         const QJsonObject adapter{{"path", "/home/u/Projects/Robin_LoRA/general_adapter"}, {"missing", true},
                                   {"meta", QJsonObject{{"linked", true}}}};
-        check(Linked::label(adapter, home) == "Missing · ~/Projects/Robin_LoRA/general_adapter",
+        check(Linked::label(adapter, home) == shown("Missing · ~/Projects/Robin_LoRA/general_adapter"),
               "a linked adapter whose files are gone says Missing");
         const QJsonObject dataset{{"source", "linked:/data/a.jsonl?split=x"}, {"format", "jsonl"}, {"path", "/data/a.jsonl"}};
-        check(Linked::label(dataset, home) == "Linked · /data", "a linked dataset file names its folder");
+        check(Linked::label(dataset, home) == shown("Linked · /data"), "a linked dataset file names its folder");
         const QJsonObject split{{"source", "linked:/home/u/.cache/huggingface/datasets/o___s/default/0.0.0/abc?split=train"},
                                 {"format", "arrow"}};
-        check(Linked::label(split, home) == "Linked · ~/.cache/huggingface/datasets/o___s/default/0.0.0/abc",
+        check(Linked::label(split, home) == shown("Linked · ~/.cache/huggingface/datasets/o___s/default/0.0.0/abc"),
               "a linked Hugging Face split names its cache folder");
         check(Linked::label(QJsonObject{{"source", "upload"}, {"path", "/x/y.jsonl"}}, home).isEmpty() &&
                   Linked::label(QJsonObject{{"source", "huggingface"}, {"path", "/h"}, {"meta", QJsonObject{}}}, home).isEmpty(),
@@ -319,8 +322,18 @@ int runSettingsChecks(BackendClient* client, const QString& captures) {
     pump();
     check(window.isModal() && window.isVisible() && panel.isVisible(),
           "settings opens as a modal native utility window");
-    check(window.width() >= 1100 && window.height() >= 760,
-          "settings opens large enough for long lists (wider than the old 960 × 720)");
+    {
+        // 1180 × 820 for long lists (the old size was 960 × 720), or as much of it as the
+        // workspace and the screen leave, never below its minimum size: the offscreen screen CI
+        // runs on is only 800 × 800.
+        const QRect screen = workspace.screen()->availableGeometry();
+        const QSize room(qMin(workspace.width() - 40, screen.width() - 32), qMin(workspace.height() - 40, screen.height() - 32));
+        const QSize wanted = QSize(1180, 820).boundedTo(room).expandedTo(window.minimumSize());
+        auto text = [](const QSize& size) { return QString("%1 × %2").arg(size.width()).arg(size.height()); };
+        check(window.size() == wanted, ("settings opens at 1180 × 820, or the room the workspace and screen leave: " +
+                                        text(window.size()) + " on a " + text(screen.size()) + " screen, wanted " + text(wanted))
+                                           .toUtf8().constData());
+    }
     auto* pages = panel.findChild<QStackedWidget*>("settingsPages");
     check(pages && pages->count() == 9, "all nine categories exist, including Profile");
     {
