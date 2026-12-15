@@ -8,7 +8,10 @@
 #include "update_config.h"
 #include "build_features.h"
 #include "update_manager.h"
+#include "panels/datasetimportdialog.h"
+#include "panels/devicefilesview.h"
 #include "widgets/brandmark.h"
+#include "widgets/tabwidget.h"
 #include "widgets/button.h"
 #include "widgets/combobox.h"
 #include "widgets/confirmation.h"
@@ -23,8 +26,6 @@
 #include <QButtonGroup>
 #include <QClipboard>
 #include <QCoreApplication>
-#include "panels/datasetimportdialog.h"
-#include "panels/devicefilesview.h"
 #include <QDate>
 #include <QDateTime>
 #include <QDesktopServices>
@@ -37,7 +38,6 @@
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QJsonArray>
-#include "widgets/tabwidget.h"
 #include <QJsonDocument>
 #include <QLabel>
 #include <QLineEdit>
@@ -48,6 +48,9 @@
 #include <QSaveFile>
 #include <QScrollArea>
 #include <QSettings>
+#include <QShortcut>
+#include <QSysInfo>
+#include <QKeyEvent>
 #include <QSignalBlocker>
 #include <QStackedWidget>
 #include <QTimer>
@@ -57,17 +60,21 @@
 #include <memory>
 
 namespace {
-// Page indexes are stable (other code selects them by number); Profile is listed first in the menu.
+// Page indexes are stable (other code selects them by number). The sidebar lists them in
+// kNavigation order, grouped like a desktop preferences window.
 const QStringList titles = {"General",           "Appearance",    "Chat",        "Runtime",
                             "Storage & privacy", "Notifications", "Diagnostics", "Updates", "Profile"};
-const QStringList icons = {"settings", "layers", "message-circle", "cpu",
-                           "database", "box",    "file-text",      "refresh-cw", "user"};
+const QStringList icons = {"sliders-horizontal", "palette", "message-circle", "cpu",
+                           "hard-drive",         "bell",    "activity",       "refresh-cw", "user"};
 constexpr int kProfilePage = 8;
-// The menu's order: Profile first, Updates apart (-1: a rule).
-const QList<int> kMenuOrder = {kProfilePage, 0, 1, 2, 3, 4, 5, 6, -1, 7};
+// -1 starts a group: the next string in kGroups is its label.
+const QList<int> kNavigation = {kProfilePage, 0, 1, 2, 5, -1, 3, 4, -1, 6, 7};
+const QStringList kGroups = {"Models", "Support"};
 // Storage & privacy's tabs.
 const QStringList kStorageTabs = {"Storage", "Files on this device", "Account & privacy"};
 constexpr int kFilesTab = 1;
+// The readable width of a page; wider windows centre the column.
+constexpr int kColumnWidth = 780;
 // A one-line label that keeps its own font's line height as an explicit minimum, so a
 // layout that measured it before its stylesheet font applied can never squeeze it.
 class LineLabel : public QLabel {
@@ -80,6 +87,41 @@ protected:
         if (event->type() == QEvent::FontChange || event->type() == QEvent::StyleChange)
             setMinimumHeight(fontMetrics().height() + contentsMargins().top() + contentsMargins().bottom());
     }
+};
+// The sidebar search field: a search icon in front and the shortcut that focuses it at the end.
+class SearchField : public QLineEdit {
+public:
+    explicit SearchField(QWidget* parent = nullptr) : QLineEdit(parent) {
+        setObjectName("settingsSearch");
+        setPlaceholderText("Search");
+        setAccessibleName("Search settings");
+        m_icon = addAction(QIcon(), QLineEdit::LeadingPosition);
+        m_key = new QLabel(Shortcuts::label(QKeySequence(QKeySequence::Find)), this);
+        m_key->setObjectName("settingsSearchKey");
+        m_key->setAttribute(Qt::WA_TransparentForMouseEvents);
+        connect(this, &QLineEdit::textChanged, m_key, [this](const QString& text) {
+            m_key->setVisible(text.isEmpty());
+        });
+        refreshIcon();
+    }
+    void refreshIcon() { m_icon->setIcon(Theme::coloredIcon("search", QColor(Theme::textMuted()), 14)); }
+
+protected:
+    void resizeEvent(QResizeEvent* event) override {
+        QLineEdit::resizeEvent(event);
+        m_key->adjustSize();
+        m_key->move(width() - m_key->width() - 8, (height() - m_key->height()) / 2);
+        setTextMargins(0, 0, m_key->width() + 6, 0);
+    }
+    void changeEvent(QEvent* event) override {
+        QLineEdit::changeEvent(event);
+        if (event->type() == QEvent::StyleChange || event->type() == QEvent::FontChange)
+            resizeEvent(nullptr);
+    }
+
+private:
+    QAction* m_icon;
+    QLabel* m_key;
 };
 QLabel* label(const QString& text, const char* name, QWidget* parent = nullptr) {
     auto* result = new QLabel(text, parent);
@@ -99,69 +141,10 @@ void line(QVBoxLayout* layout) {
     rule->setFixedHeight(1);
     layout->addWidget(rule);
 }
-void row(QVBoxLayout* layout, const QString& title, const QString& description,
-         QWidget* control = nullptr) {
-    auto* host = new QWidget;
-    host->setObjectName("settingsRow");
-    auto* body = new QHBoxLayout(host);
-    body->setContentsMargins(0, 17, 0, 17);
-    body->setSpacing(20);
-    auto* copy = new QVBoxLayout;
-    copy->setSpacing(6);
-    copy->addWidget(label(title, "settingsRowTitle"));
-    copy->addWidget(label(description, "settingsHint"));
-    body->addLayout(copy, 1);
-    if (control)
-        body->addWidget(control, 0, Qt::AlignVCenter);
-    layout->addWidget(host);
-    line(layout);
-}
-void note(QVBoxLayout* layout, const QString& title, const QString& text) {
-    auto* host = new QFrame;
-    host->setObjectName("settingsNote");
-    auto* body = new QVBoxLayout(host);
-    body->setContentsMargins(16, 14, 16, 14);
-    body->setSpacing(8);
-    body->addWidget(label(title, "settingsRowTitle"));
-    body->addWidget(label(text, "settingsHint"));
-    layout->addWidget(host);
-}
-// A card that groups related settings: a title, an optional line about it, then its rows.
-QVBoxLayout* group(QVBoxLayout* layout, const QString& title, const QString& about = {}) {
-    auto* host = new QFrame;
-    host->setObjectName("settingsGroup");
-    auto* body = new QVBoxLayout(host);
-    body->setContentsMargins(18, 16, 18, 8);
-    body->setSpacing(6);
-    body->addWidget(label(title, "settingsGroupTitle"));
-    if (!about.isEmpty())
-        body->addWidget(label(about, "settingsHint"));
-    body->addSpacing(4);
-    layout->addWidget(host);
-    return body;
-}
-// A row inside a group: a rule above it, title and description on the left, a control on the right.
-QLabel* groupRow(QVBoxLayout* group, const QString& title, const QString& description,
-                 QWidget* control = nullptr) {
-    auto* rule = new QFrame;
-    rule->setObjectName("settingsRule");
-    rule->setFixedHeight(1);
-    group->addWidget(rule);
-    auto* host = new QWidget;
-    host->setObjectName("settingsRow");
-    auto* body = new QHBoxLayout(host);
-    body->setContentsMargins(0, 12, 0, 12);
-    body->setSpacing(20);
-    auto* copy = new QVBoxLayout;
-    copy->setSpacing(4);
-    copy->addWidget(label(title, "settingsRowTitle"));
-    auto* hint = label(description, "settingsHint");
-    copy->addWidget(hint);
-    body->addLayout(copy, 1);
-    if (control)
-        body->addWidget(control, 0, Qt::AlignVCenter);
-    group->addWidget(host);
-    return hint;
+// Rows inside a card are separated by a hairline; the first one is not.
+void separate(QVBoxLayout* card) {
+    if (card->count() > 0)
+        line(card);
 }
 QWidget* signature(bool large) {
     auto* host = new QWidget;
@@ -169,14 +152,81 @@ QWidget* signature(bool large) {
     auto* body = new QVBoxLayout(host);
     body->setContentsMargins(0, 0, 0, 0);
     body->setSpacing(6);
-    body->addWidget(new BrandLockup(large ? 232 : 150, host));
+    body->addWidget(new BrandLockup(large ? 200 : 132, host));
     body->addWidget(label(QCoreApplication::applicationVersion(), "settingsHint"));
     return host;
+}
+void repolish(QWidget* widget) {
+    widget->style()->unpolish(widget);
+    widget->style()->polish(widget);
 }
 } // namespace
 
 SettingsPanel::SettingsPanel(QWidget* parent) : BasePanel("Settings", parent, true) {
     setupUi();
+}
+QVBoxLayout* SettingsPanel::addSection(int page, const QString& title) {
+    auto* column = m_columns[page];
+    if (column->count() > 0)
+        column->addSpacing(22);
+    auto* heading = label(title, "settingsSectionTitle");
+    column->addWidget(heading);
+    column->addSpacing(10);
+    m_searchIndex.append({page, title, {}, heading});
+    auto* card = new QFrame;
+    card->setObjectName("settingsCard");
+    auto* body = new QVBoxLayout(card);
+    body->setContentsMargins(0, 0, 0, 0);
+    body->setSpacing(0);
+    column->addWidget(card);
+    return body;
+}
+QWidget* SettingsPanel::addRow(QVBoxLayout* card, int page, const QString& title,
+                               const QString& description, QWidget* control) {
+    separate(card);
+    auto* host = new QWidget;
+    host->setObjectName("settingsRow");
+    host->setAttribute(Qt::WA_StyledBackground);
+    auto* body = new QHBoxLayout(host);
+    body->setContentsMargins(18, 14, 18, 14);
+    body->setSpacing(24);
+    auto* copy = new QVBoxLayout;
+    copy->setSpacing(4);
+    copy->addWidget(label(title, "settingsRowTitle"));
+    if (!description.isEmpty())
+        copy->addWidget(label(description, "settingsHint"));
+    body->addLayout(copy, 1);
+    if (control)
+        body->addWidget(control, 0, Qt::AlignVCenter);
+    card->addWidget(host);
+    m_searchIndex.append({page, title, description, host});
+    return host;
+}
+QVBoxLayout* SettingsPanel::addBlock(QVBoxLayout* card, int page, const QString& title,
+                                     const QString& description) {
+    separate(card);
+    auto* host = new QWidget;
+    host->setObjectName("settingsRow");
+    host->setAttribute(Qt::WA_StyledBackground);
+    auto* body = new QVBoxLayout(host);
+    body->setContentsMargins(18, 14, 18, 16);
+    body->setSpacing(10);
+    if (!title.isEmpty()) {
+        auto* copy = new QVBoxLayout;
+        copy->setSpacing(4);
+        copy->addWidget(label(title, "settingsRowTitle"));
+        if (!description.isEmpty())
+            copy->addWidget(label(description, "settingsHint"));
+        body->addLayout(copy);
+        m_searchIndex.append({page, title, description, host});
+    }
+    card->addWidget(host);
+    return body;
+}
+void SettingsPanel::addCardHint(int page, const QString& text) {
+    auto* hint = label(text, "settingsCardHint");
+    m_columns[page]->addSpacing(8);
+    m_columns[page]->addWidget(hint);
 }
 void SettingsPanel::setupUi() {
     setObjectName("settingsPanel");
@@ -187,73 +237,124 @@ void SettingsPanel::setupUi() {
     shell->setContentsMargins(0, 0, 0, 0);
     shell->setSpacing(0);
     root->addLayout(shell);
+
+    // ── Sidebar: search, grouped categories, signature ──────────────────────
     auto* nav = new QWidget;
     nav->setObjectName("settingsNavigation");
-    nav->setFixedWidth(218);
+    nav->setFixedWidth(226);
+    auto* navFrame = new QVBoxLayout(nav);
+    navFrame->setContentsMargins(12, 14, 12, 0);
+    navFrame->setSpacing(0);
+    auto* search = new SearchField;
+    m_search = search;
+    navFrame->addWidget(m_search);
+    navFrame->addSpacing(12);
     // The sidebar scrolls when it is taller than the window (large interface sizes,
     // short screens) instead of squeezing its labels.
-    auto* navFrame = new QVBoxLayout(nav);
-    navFrame->setContentsMargins(0, 0, 0, 0);
     auto* navScroll = new QScrollArea;
     navScroll->setObjectName("settingsScroll");
     navScroll->setFrameShape(QFrame::NoFrame);
     navScroll->setWidgetResizable(true);
     navScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    navFrame->addWidget(navScroll);
+    navFrame->addWidget(navScroll, 1);
     auto* navContent = new QWidget;
     navScroll->setWidget(navContent);
     auto* navBody = new QVBoxLayout(navContent);
-    navBody->setContentsMargins(16, 28, 16, 22);
-    navBody->setSpacing(4);
-    navBody->addWidget(label("Settings", "settingsNavTitle"));
-    navBody->addSpacing(22);
-    for (int i = 0; i < titles.size(); ++i) {
+    navBody->setContentsMargins(0, 0, 0, 18);
+    navBody->setSpacing(0);
+    m_categoryList = new QWidget;
+    auto* categories = new QVBoxLayout(m_categoryList);
+    categories->setContentsMargins(0, 0, 0, 0);
+    categories->setSpacing(2);
+    m_navigation.resize(titles.size());
+    int group = 0;
+    for (int i : kNavigation) {
+        if (i < 0) {
+            categories->addSpacing(14);
+            categories->addWidget(label(kGroups[group++], "settingsNavGroup"));
+            categories->addSpacing(4);
+            continue;
+        }
         auto* item = button(QString(titles[i]).replace("&", "&&"), "settingsCategory");
         item->setCheckable(true);
         item->setFlat(true);
         item->setProperty("leftAligned", true);
         item->setProperty("category", i);
         item->setAccessibleName(titles[i]);
-        item->setIconSize(QSize(17, 17));
-        m_navigation.append(item);
+        item->setIconSize(QSize(16, 16));
+        m_navigation[i] = item;
+        categories->addWidget(item);
+        if (i == kProfilePage)
+            categories->addSpacing(8);   // your workspace first, then preferences
         connect(item, &QPushButton::clicked, this, [this, i] { selectCategory(i); });
     }
-    for (int i : kMenuOrder) {
-        if (i < 0) {
-            navBody->addSpacing(10);
-            line(navBody);
-            navBody->addSpacing(10);
-            continue;
-        }
-        navBody->addWidget(m_navigation[i]);
-        if (i == kProfilePage)
-            navBody->addSpacing(8);   // your workspace comes first, a little apart
-    }
+    navBody->addWidget(m_categoryList);
+    m_results = new QWidget;
+    m_results->setObjectName("settingsSearchResults");
+    m_resultsBody = new QVBoxLayout(m_results);
+    m_resultsBody->setContentsMargins(0, 0, 0, 0);
+    m_resultsBody->setSpacing(2);
+    m_results->hide();
+    navBody->addWidget(m_results);
     navBody->addStretch();
-    navBody->addWidget(signature(false));
+    navBody->addSpacing(18);
+    auto* brand = signature(false);
+    brand->setContentsMargins(10, 0, 0, 0);
+    navBody->addWidget(brand);
     shell->addWidget(nav);
+    connect(m_search, &QLineEdit::textChanged, this, &SettingsPanel::runSearch);
+    connect(m_search, &QLineEdit::returnPressed, this, [this] {
+        if (!m_resultButtons.isEmpty())
+            m_resultButtons.first()->click();
+    });
+    m_search->installEventFilter(this);
+    auto* find = new QShortcut(QKeySequence::Find, this);
+    find->setContext(Qt::WidgetWithChildrenShortcut);
+    connect(find, &QShortcut::activated, this, [this] {
+        m_search->setFocus(Qt::ShortcutFocusReason);
+        m_search->selectAll();
+    });
+
+    // ── Content: breadcrumb header, page, status ────────────────────────────
     auto* right = new QWidget;
     right->setObjectName("settingsContent");
     auto* rightBody = new QVBoxLayout(right);
-    rightBody->setContentsMargins(34, 26, 24, 0);
+    rightBody->setContentsMargins(0, 0, 0, 0);
     rightBody->setSpacing(0);
-    auto* heading = new QHBoxLayout;
-    auto* headingCopy = new QVBoxLayout;
-    headingCopy->setSpacing(8);
+    auto* header = new QWidget;
+    header->setObjectName("settingsHeader");
+    header->setAttribute(Qt::WA_StyledBackground);
+    header->setProperty("windowDragRegion", true);
+    auto* heading = new QHBoxLayout(header);
+    heading->setContentsMargins(22, 10, 12, 10);
+    heading->setSpacing(10);
+    auto* crumb = label("Settings", "settingsCrumb");
+    crumb->setWordWrap(false);
+    crumb->setProperty("windowDragRegion", true);
+    heading->addWidget(crumb);
+    auto* slash = label("/", "settingsCrumbSeparator");
+    slash->setWordWrap(false);
+    slash->setProperty("windowDragRegion", true);
+    heading->addWidget(slash);
     m_title = label("", "settingsTitle");
+    m_title->setWordWrap(false);
     m_title->setProperty("windowDragRegion", true);
-    headingCopy->addWidget(m_title);
-    heading->addLayout(headingCopy, 1);
+    heading->addWidget(m_title, 1);
+    auto* reset = button("Restore defaults", "settingsHeaderAction");
+    reset->setObjectName("resetPreferencesButton");
+    reset->setProperty("settingsHeaderAction", true);
+    reset->setToolTip("Restore app preferences. Your name, data directory and saved content stay in place.");
+    reset->setIconSize(QSize(14, 14));
+    heading->addWidget(reset, 0, Qt::AlignVCenter);
+    connect(reset, &QPushButton::clicked, this, &SettingsPanel::resetPreferences);
     auto* close = button("×", "settingsClose");
     close->setAccessibleName("Close settings");
     close->setFixedSize(30, 30);
-    heading->addWidget(close, 0, Qt::AlignTop);
+    heading->addWidget(close, 0, Qt::AlignVCenter);
     connect(close, &QPushButton::clicked, this, &SettingsPanel::closeRequested);
-    rightBody->addLayout(heading);
-    rightBody->addSpacing(24);
+    rightBody->addWidget(header);
     m_pages = new QStackedWidget;
     m_pages->setObjectName("settingsPages");
-    QList<QVBoxLayout*> columns;
     for (int i = 0; i < titles.size(); ++i) {
         auto* scroll = new QScrollArea;
         scroll->setObjectName("settingsScroll");
@@ -261,132 +362,185 @@ void SettingsPanel::setupUi() {
         scroll->setWidgetResizable(true);
         scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         auto* page = new QWidget;
-        auto* column = new QVBoxLayout(page);
-        column->setContentsMargins(0, 0, 12, 20);
-        column->setSpacing(10);
+        auto* centre = new QHBoxLayout(page);
+        centre->setContentsMargins(28, 26, 22, 28);
+        centre->addStretch();
+        auto* columnHost = new QWidget;
+        columnHost->setObjectName("settingsColumn");
+        columnHost->setMaximumWidth(kColumnWidth);
+        columnHost->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+        auto* column = new QVBoxLayout(columnHost);
+        column->setContentsMargins(0, 0, 0, 0);
+        column->setSpacing(0);
+        centre->addWidget(columnHost, 100);
+        centre->addStretch();
         scroll->setWidget(page);
         m_pages->addWidget(scroll);
-        columns << column;
+        m_columns << column;
     }
     rightBody->addWidget(m_pages, 1);
-    line(rightBody);
     m_statusLabel = label("Changes save automatically on this device.", "settingsFooter");
     m_statusLabel->setAccessibleName("Settings status");
     rightBody->addWidget(m_statusLabel);
     shell->addWidget(right, 1);
-    auto* general = columns[0];
-    general->addWidget(label("What should we call you?", "settingsRowTitle"));
-    m_profileName = new QLineEdit;
-    m_profileName->setObjectName("profileName");
-    m_profileName->setAccessibleName("Your name");
-    m_profileName->setPlaceholderText("Your name (optional)");
-    m_profileName->setMaxLength(80);
-    general->addWidget(m_profileName);
-    general->addWidget(label("Used in the greeting when you start a new chat.", "settingsHint"));
-    note(general, "Just for your workspace",
-         "Your name stays on this computer. Leave it empty for a greeting without a name.");
-    auto* shortcuts = button("View shortcuts");
-    shortcuts->setObjectName("settingsShortcuts");
-    row(general, "Keyboard shortcuts", "Review the shortcuts available throughout Magnite Space.",
-        shortcuts);
-    connect(shortcuts, &QPushButton::clicked, this, &SettingsPanel::showShortcuts);
-    auto* reset = button("Reset…");
-    reset->setObjectName("resetPreferencesButton");
-    row(general, "Reset preferences",
-        "Restore app preferences. Saved content and your data directory stay in place.", reset);
-    connect(reset, &QPushButton::clicked, this, &SettingsPanel::resetPreferences);
-    auto* appearance = columns[1];
-    m_theme = new ComboBox(this);
-    m_theme->setObjectName("settingsTheme");
-    m_theme->addItem("Light", "light");
-    m_theme->addItem("Dark", "dark");
-    m_theme->addItem("System", "system");
-#if QT_VERSION < QT_VERSION_CHECK(6, 5, 0)
-    m_theme->setToolTip("System uses the desktop appearance at launch on this Qt version. Restart "
-                        "after changing your system theme.");
-#endif
-    m_theme->hide();
-    appearance->addWidget(label("Color theme", "settingsRowTitle"));
-    auto* choices = new QHBoxLayout;
-    choices->setSpacing(12);
-    auto* themeGroup = new QButtonGroup(this);
-    themeGroup->setExclusive(true);
-    for (int i = 0; i < 3; ++i) {
-        auto* choice = new ThemeChoice(m_theme->itemData(i).toString());
-        choice->setObjectName("themeChoice" + QString::number(i));
-        themeGroup->addButton(choice, i);
-        choices->addWidget(choice);
-        connect(choice, &QPushButton::clicked, this, [this, i] { m_theme->setCurrentIndex(i); });
-    }
-    appearance->addLayout(choices);
-    appearance->addWidget(
-        label("Choose a theme, or let Magnite Space follow your system.", "settingsHint"));
-    connect(m_theme, qOverload<int>(&QComboBox::currentIndexChanged), this,
-            [themeGroup](int index) {
-                if (auto* choice = themeGroup->button(index))
-                    choice->setChecked(true);
-            });
-    m_grid = new ToggleSwitch("", this);
-    m_grid->setObjectName("gridToggle");
-    m_grid->setAccessibleName("Instrument grid");
-    row(appearance, "Instrument grid", "A subtle grid behind your workspace.", m_grid);
-    m_reducedMotion = new ToggleSwitch("", this);
-    m_reducedMotion->setObjectName("reducedMotionToggle");
-    m_reducedMotion->setAccessibleName("Reduce motion");
-    row(appearance, "Reduce motion", "Keep activity indicators still and simplify animations.",
-        m_reducedMotion);
-    m_startMaximized = new ToggleSwitch("", this);
-    m_startMaximized->setObjectName("startMaximizedToggle");
-    m_startMaximized->setAccessibleName("Open maximized");
-    row(appearance, "Open maximized", "Fill the screen when Magnite Space starts.",
-        m_startMaximized);
-    m_scale = new ComboBox;
-    m_scale->setObjectName("settingsInterfaceSize");
-    m_scale->addItems({"Compact", "Default", "Large"});
-    row(appearance, "Interface size", "Adjust text size across Magnite Space.", m_scale);
-    auto* chat = columns[2];
-    m_sendKey = new ComboBox;
-    m_sendKey->setObjectName("sendKeyCombo");
-    m_sendKey->addItem("Enter to send", "enter");
-    m_sendKey->addItem(Shortcuts::label(Shortcuts::modifiedSend()), "modified");
-    row(chat, "Send message with",
-        Shortcuts::label(Shortcuts::newLine()) + " always adds a new line.", m_sendKey);
-    m_meterStyle = new ComboBox;
-    m_meterStyle->setObjectName("meterStyleCombo");
-    m_meterStyle->addItem("Ring", "ring");
-    m_meterStyle->addItem("Bar", "bar");
-    m_meterStyle->addItem("Ring + banner", "ringBanner");
-    m_meterStyle->addItem("Off", "off");
-    row(chat, "Context meter", "Show context usage. Warnings begin at 70%.", m_meterStyle);
-    m_autoCompact = new ComboBox;
-    m_autoCompact->setObjectName("autoCompactCombo");
-    m_autoCompact->addItem("Off", 0);
-    for (int percent = 70; percent <= 90; percent += 5)
-        m_autoCompact->addItem(QString::number(percent) + "%", percent);
-    row(chat, "Auto-compact", "Summarize older messages when you send at this threshold.",
-        m_autoCompact);
-    note(chat, "More room for the conversation",
-         "Compacting summarizes older context for the model. Your original messages stay visible "
-         "in the chat.");
-    auto* runtime = columns[3];
-    m_engineOverride = new ComboBox;
-    m_engineOverride->setAccessibleName("Default inference engine");
-    m_engineOverride->addItems({"Auto (detect hardware)", "Local (vLLM)", "Local (llama.cpp)"});
-    row(runtime, "Default inference engine",
-        "Auto chooses a compatible engine for your model and hardware.", m_engineOverride);
-    note(runtime, "Applies to the next model you load",
-         "Your current model keeps its existing engine. Individual model overrides, including "
-         "torch and Ollama, live in Conversation → Model settings.");
-    m_saveButton = button("Save changes", "primaryBtn");
-    runtime->addWidget(m_saveButton, 0, Qt::AlignLeft);
-    connect(m_saveButton, &QPushButton::clicked, this, &SettingsPanel::onSave);
-    auto* details = button("View diagnostics");
-    row(runtime, "Local runtime",
-        "Check backend connectivity, installed engines and detected hardware.", details);
-    connect(details, &QPushButton::clicked, this, [this] { selectCategory(6); });
+
+    // ── General ─────────────────────────────────────────────────────────────
     {
-        // Storage & privacy: three tabs, each a column of cards. Hidden panes take no space.
-        auto* page = columns[4];
+        auto* card = addSection(0, "Profile");
+        m_profileName = new QLineEdit;
+        m_profileName->setObjectName("profileName");
+        m_profileName->setAccessibleName("Your name");
+        m_profileName->setPlaceholderText("Your name (optional)");
+        m_profileName->setMaxLength(80);
+        m_profileName->setFixedWidth(220);
+        addRow(card, 0, "What should we call you?",
+               "Used in the greeting when you start a new chat. Your name stays on this computer.",
+               m_profileName);
+        card = addSection(0, "Startup");
+        m_startMaximized = new ToggleSwitch("", this);
+        m_startMaximized->setObjectName("startMaximizedToggle");
+        m_startMaximized->setAccessibleName("Open maximized");
+        addRow(card, 0, "Open maximized", "Fill the screen when Magnite Space starts.", m_startMaximized);
+        card = addSection(0, "Confirmations");
+        m_confirmChatDelete = new ToggleSwitch("", this);
+        m_confirmChatDelete->setObjectName("confirmChatDeleteToggle");
+        m_confirmChatDelete->setAccessibleName("Delete confirmation");
+        addRow(card, 0, "Delete confirmation",
+               "Ask before deleting a conversation and all its versions from the chat list.",
+               m_confirmChatDelete);
+        auto* always = label("Always asked", "settingsValue");
+        always->setWordWrap(false);
+        addRow(card, 0, "Bulk and storage deletions",
+               "Deleting all chats, partial downloads or models always asks first.", always);
+        card = addSection(0, "Keyboard");
+        auto* shortcuts = button("View shortcuts");
+        shortcuts->setObjectName("settingsShortcuts");
+        addRow(card, 0, "Keyboard shortcuts",
+               "Review the shortcuts available throughout Magnite Space.", shortcuts);
+        connect(shortcuts, &QPushButton::clicked, this, &SettingsPanel::showShortcuts);
+        auto* findKey = label(Shortcuts::label(QKeySequence(QKeySequence::Find)), "settingsKeycapSmall");
+        findKey->setWordWrap(false);
+        addRow(card, 0, "Search settings", "Jump to any setting from the search field in the sidebar.",
+               findKey);
+    }
+
+    // ── Appearance ──────────────────────────────────────────────────────────
+    {
+        m_theme = new ComboBox(this);
+        m_theme->setObjectName("settingsTheme");
+        m_theme->addItem("Light", "light");
+        m_theme->addItem("Dark", "dark");
+        m_theme->addItem("System", "system");
+#if QT_VERSION < QT_VERSION_CHECK(6, 5, 0)
+        m_theme->setToolTip("System uses the desktop appearance at launch on this Qt version. Restart "
+                            "after changing your system theme.");
+#endif
+        m_theme->hide();
+        auto* column = m_columns[1];
+        auto* heading = label("Color theme", "settingsSectionTitle");
+        column->addWidget(heading);
+        m_searchIndex.append({1, "Color theme", "Light Dark System theme mode", heading});
+        column->addSpacing(10);
+        auto* choices = new QHBoxLayout;
+        choices->setSpacing(12);
+        auto* themeGroup = new QButtonGroup(this);
+        themeGroup->setExclusive(true);
+        for (int i = 0; i < 3; ++i) {
+            auto* choice = new ThemeChoice(m_theme->itemData(i).toString());
+            choice->setObjectName("themeChoice" + QString::number(i));
+            themeGroup->addButton(choice, i);
+            choices->addWidget(choice);
+            connect(choice, &QPushButton::clicked, this, [this, i] { m_theme->setCurrentIndex(i); });
+        }
+        column->addLayout(choices);
+        addCardHint(1, "Choose a theme, or let Magnite Space follow your system.");
+        connect(m_theme, qOverload<int>(&QComboBox::currentIndexChanged), this,
+                [themeGroup](int index) {
+                    if (auto* choice = themeGroup->button(index))
+                        choice->setChecked(true);
+                });
+        auto* card = addSection(1, "Display");
+        m_scale = new ComboBox;
+        m_scale->setObjectName("settingsInterfaceSize");
+        m_scale->addItems({"Compact", "Default", "Large"});
+        m_scale->setMinimumWidth(170);
+        addRow(card, 1, "Interface size", "Adjust text size across Magnite Space.", m_scale);
+        m_grid = new ToggleSwitch("", this);
+        m_grid->setObjectName("gridToggle");
+        m_grid->setAccessibleName("Instrument grid");
+        addRow(card, 1, "Instrument grid", "A subtle grid behind your workspace.", m_grid);
+        card = addSection(1, "Accessibility");
+        m_reducedMotion = new ToggleSwitch("", this);
+        m_reducedMotion->setObjectName("reducedMotionToggle");
+        m_reducedMotion->setAccessibleName("Reduce motion");
+        addRow(card, 1, "Reduce motion", "Keep activity indicators still and simplify animations.",
+               m_reducedMotion);
+    }
+
+    // ── Chat ────────────────────────────────────────────────────────────────
+    {
+        auto* card = addSection(2, "Composer");
+        m_sendKey = new ComboBox;
+        m_sendKey->setObjectName("sendKeyCombo");
+        m_sendKey->addItem("Enter to send", "enter");
+        m_sendKey->addItem(Shortcuts::label(Shortcuts::modifiedSend()), "modified");
+        m_sendKey->setMinimumWidth(170);
+        addRow(card, 2, "Send message with",
+               Shortcuts::label(Shortcuts::newLine()) + " always adds a new line.", m_sendKey);
+        card = addSection(2, "Context window");
+        m_meterStyle = new ComboBox;
+        m_meterStyle->setObjectName("meterStyleCombo");
+        m_meterStyle->addItem("Ring", "ring");
+        m_meterStyle->addItem("Bar", "bar");
+        m_meterStyle->addItem("Ring + banner", "ringBanner");
+        m_meterStyle->addItem("Off", "off");
+        m_meterStyle->setMinimumWidth(170);
+        addRow(card, 2, "Context meter", "Show context usage. Warnings begin at 70%.", m_meterStyle);
+        m_autoCompact = new ComboBox;
+        m_autoCompact->setObjectName("autoCompactCombo");
+        m_autoCompact->addItem("Off", 0);
+        for (int percent = 70; percent <= 90; percent += 5)
+            m_autoCompact->addItem(QString::number(percent) + "%", percent);
+        m_autoCompact->setMinimumWidth(170);
+        addRow(card, 2, "Auto-compact", "Summarize older messages when you send at this threshold.",
+               m_autoCompact);
+        addCardHint(2, "Compacting summarizes older context for the model. Your original messages stay "
+                       "visible in the chat.");
+        card = addSection(2, "History");
+        auto* manage = button("Open");
+        manage->setAccessibleName("Open Storage & privacy");
+        addRow(card, 2, "Export or delete chats",
+               "Save every conversation to JSON, or remove them all, from Storage & privacy.", manage);
+        connect(manage, &QPushButton::clicked, this, [this] { selectCategory(4); });
+    }
+
+    // ── Runtime ─────────────────────────────────────────────────────────────
+    {
+        auto* card = addSection(3, "Inference");
+        m_engineOverride = new ComboBox;
+        m_engineOverride->setAccessibleName("Default inference engine");
+        m_engineOverride->addItems({"Auto (detect hardware)", "Local (vLLM)", "Local (llama.cpp)"});
+        m_engineOverride->setMinimumWidth(200);
+        addRow(card, 3, "Default inference engine",
+               "Auto chooses a compatible engine for your model and hardware.", m_engineOverride);
+        addCardHint(3, "Applies to the next model you load. Your current model keeps its engine. "
+                       "Per-model overrides, including torch and Ollama, live in Conversation → Model "
+                       "settings.");
+        card = addSection(3, "Local runtime");
+        auto* details = button("View diagnostics");
+        addRow(card, 3, "Runtime details",
+               "Check backend connectivity, installed engines and detected hardware.", details);
+        connect(details, &QPushButton::clicked, this, [this] { selectCategory(6); });
+        auto* packages = button("Manage packages");
+        addRow(card, 3, "Optional runtime packages",
+               "Install llama.cpp, PyTorch and other engines into Magnite Space's own packages folder.",
+               packages);
+        connect(packages, &QPushButton::clicked, this, [this] { selectCategory(6); });
+    }
+
+    // ── Storage & privacy: three tabs, each a column of sections ──────────────
+    {
+        auto* page = m_columns[4];
         m_storageTabs = new SegmentedTabBar(this);
         m_storageTabs->setObjectName("storageTabs");
         m_storageTabs->setAccessibleName("Storage & privacy sections");
@@ -395,28 +549,36 @@ void SettingsPanel::setupUi() {
         for (const auto& name : kStorageTabs)
             m_storageTabs->addTab(QString(name).replace("&", "&&"));   // "&" would mark a shortcut key
         page->addWidget(m_storageTabs, 0, Qt::AlignLeft);
-        page->addSpacing(8);
+        page->addSpacing(18);
         for (int i = 0; i < kStorageTabs.size(); ++i) {
             auto* pane = new QWidget;
             auto* paneBody = new QVBoxLayout(pane);
             paneBody->setContentsMargins(0, 0, 0, 0);
-            paneBody->setSpacing(14);
-            pane->setVisible(i == 0);
+            paneBody->setSpacing(0);
+            pane->setVisible(i == 0);   // hidden panes take no space
             page->addWidget(pane);
             m_storagePanes << pane;
         }
         connect(m_storageTabs, &QTabBar::currentChanged, this, [this](int index) { selectStorageTab(index); });
-    }
-    auto* storage = qobject_cast<QVBoxLayout*>(m_storagePanes[0]->layout());
-    m_storageInfo = new StorageSummary;
-    storage->addWidget(m_storageInfo);
-    {
-        auto* folder = group(storage, "Data folder",
-                             "Chats, datasets, adapters and settings live here.");
+        // Each tab's sections are built by pointing the page's column at that tab's pane.
+        auto into = [this](int tab) { m_columns[4] = qobject_cast<QVBoxLayout*>(m_storagePanes[tab]->layout()); };
+
+        into(0);
+        auto* column = m_columns[4];
+        auto* heading = label("Storage", "settingsSectionTitle");
+        column->addWidget(heading);
+        column->addSpacing(10);
+        m_searchIndex.append({4, "Storage", "disk space usage free", heading});
+        m_storageInfo = new StorageSummary;
+        column->addWidget(m_storageInfo);
+        auto* card = addSection(4, "Data folder");
+        auto* data = addBlock(card, 4, "Active data folder",
+                              "Chats, datasets, adapters and settings live here. A new folder takes effect "
+                              "after a restart; existing data is not moved. MAGNITE_HOME, when set, takes "
+                              "precedence.");
         m_effectivePath = label("", "settingsPath");
         m_effectivePath->setTextInteractionFlags(Qt::TextSelectableByMouse);
-        folder->addWidget(m_effectivePath);
-        folder->addSpacing(6);
+        data->addWidget(m_effectivePath);
         m_dataDir = new QLineEdit;
         m_dataDir->setObjectName("settingsDataDirectory");
         m_dataDir->setAccessibleName("Data directory");
@@ -433,23 +595,27 @@ void SettingsPanel::setupUi() {
         paths->addWidget(m_storageSave);
         paths->addSpacing(8);
         paths->addWidget(open);
-        folder->addLayout(paths);
-        folder->addWidget(label("Takes effect after a restart; existing data is not moved. MAGNITE_HOME, when set, "
-                                "takes precedence.", "settingsHint"));
-        folder->addSpacing(8);
+        data->addLayout(paths);
         connect(browse, &QPushButton::clicked, this, &SettingsPanel::onBrowseDataDir);
-        connect(m_storageSave, &QPushButton::clicked, this, &SettingsPanel::onSave);
         connect(open, &QPushButton::clicked, this, [this] {
             if (!m_activeDataPath.isEmpty() &&
                 !QDesktopServices::openUrl(QUrl::fromLocalFile(m_activeDataPath)))
                 setStatus("Could not open the data directory.");
         });
-    }
-    {
-        auto* files = group(storage, "Model files");
+        connect(m_storageSave, &QPushButton::clicked, this, &SettingsPanel::onSave);
+
+        card = addSection(4, "Model files");
+        auto* cacheBlock = addBlock(card, 4, "Hugging Face model cache",
+                                    "Shared with other apps; it may be outside the data folder.");
+        auto* cacheRow = new QHBoxLayout;
+        cacheRow->setSpacing(12);
+        m_cachePath = label("Connect to the local service to resolve the shared model cache.", "settingsPath");
+        m_cachePath->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        cacheRow->addWidget(m_cachePath, 1);
         auto* cache = button("Open folder");
-        m_cachePath = groupRow(files, "Hugging Face model cache",
-                               "Connect to the local service to resolve the shared model cache.", cache);
+        cache->setAccessibleName("Open cache folder");
+        cacheRow->addWidget(cache, 0, Qt::AlignVCenter);
+        cacheBlock->addLayout(cacheRow);
         connect(cache, &QPushButton::clicked, this, [this] {
             if (m_cacheDirectory.isEmpty()) {
                 setStatus("The cache path is not available yet.");
@@ -459,35 +625,37 @@ void SettingsPanel::setupUi() {
                 setStatus("Could not open the cache folder.");
         });
         auto* models = button("Manage models");
-        groupRow(files, "Downloaded models", "Review and remove model files one by one in the Library.", models);
+        addRow(card, 4, "Downloaded models", "Review and remove model files one by one in the Library.",
+               models);
         connect(models, &QPushButton::clicked, this, &SettingsPanel::modelsRequested);
         auto* review = button("Review files");
         review->setObjectName("deviceFilesOpen");
-        groupRow(files, "Files on this device",
-                 "Models and datasets found elsewhere on this computer, and cache leftovers you can delete.", review);
+        addRow(card, 4, "Files on this device",
+               "Models and datasets found elsewhere on this computer, and cache leftovers you can delete.",
+               review);
         connect(review, &QPushButton::clicked, this, [this] { selectStorageTab(kFilesTab); });
-    }
 
-    m_deviceFiles = new DeviceFilesView(m_client, this);
-    qobject_cast<QVBoxLayout*>(m_storagePanes[kFilesTab]->layout())->addWidget(m_deviceFiles);
-    connect(m_deviceFiles, &DeviceFilesView::setupRequested, this, [this](const QString& path) {
-        auto* dialog = new DatasetImportDialog(m_client, nullptr, this);
-        dialog->setAttribute(Qt::WA_DeleteOnClose);
-        connect(dialog, &DatasetImportDialog::imported, this, [this] { m_deviceFiles->refresh(); });
-        dialog->openLink(path);
-    });
+        into(kFilesTab);
+        m_columns[4]->addWidget(label("Files on this device", "settingsSectionTitle"));
+        m_columns[4]->addSpacing(10);
+        m_deviceFiles = new DeviceFilesView(m_client, this);
+        m_columns[4]->addWidget(m_deviceFiles);
+        m_searchIndex.append({4, "Files on this device",
+                              "scan leftovers partial downloads linked models datasets folders", m_deviceFiles});
+        connect(m_deviceFiles, &DeviceFilesView::setupRequested, this, [this](const QString& path) {
+            auto* dialog = new DatasetImportDialog(m_client, nullptr, this);
+            dialog->setAttribute(Qt::WA_DeleteOnClose);
+            connect(dialog, &DatasetImportDialog::imported, this, [this] { m_deviceFiles->refresh(); });
+            dialog->openLink(path);
+        });
 
-    auto* privacy = qobject_cast<QVBoxLayout*>(m_storagePanes[2]->layout());
-    {
-        auto* account = group(privacy, "Hugging Face account",
-                              "Signing in raises download rate limits and allows gated models once you accept "
-                              "their license on huggingface.co. A read-only token is enough. It is kept in " +
-                                  HubCredentials::storeName() + ", never in Magnite Space's files.");
+        into(2);
+        card = addSection(4, "Hugging Face account");
+        auto* hub = addBlock(card, 4);
         m_hubStatus = label("Connect to the local service to check your Hugging Face account.", "settingsRowTitle");
         m_hubStatus->setObjectName("hubAccountStatus");
         m_hubStatus->setAccessibleName("Hugging Face account status");
-        account->addSpacing(4);
-        account->addWidget(m_hubStatus);
+        hub->addWidget(m_hubStatus);
         m_hubEntry = new QWidget;
         {
             auto* entry = new QHBoxLayout(m_hubEntry);
@@ -510,35 +678,41 @@ void SettingsPanel::setupUi() {
             });
             entry->addWidget(m_hubCreate);
         }
-        account->addWidget(m_hubEntry);
+        hub->addWidget(m_hubEntry);
         connect(m_hubSignIn, &QPushButton::clicked, this, &SettingsPanel::hubSignIn);
         connect(m_hubToken, &QLineEdit::returnPressed, this, &SettingsPanel::hubSignIn);
         m_hubSignOut = button("Sign out");
         m_hubSignOut->setObjectName("hubAccountSignOut");
         m_hubSignOut->hide();
         connect(m_hubSignOut, &QPushButton::clicked, this, &SettingsPanel::hubSignOut);
-        account->addWidget(m_hubSignOut, 0, Qt::AlignLeft);
-        account->addSpacing(10);
-    }
-    {
-        auto* chats = group(privacy, "Chats");
-        m_chatCount = label("", "settingsHint");
-        chats->insertWidget(1, m_chatCount);
+        hub->addWidget(m_hubSignOut, 0, Qt::AlignLeft);
+        addCardHint(4, "Signing in raises download rate limits and allows gated models once you accept "
+                       "their license on huggingface.co. A read-only token is enough. It is kept in " +
+                           HubCredentials::storeName() + ", never in Magnite Space's files.");
+
+        card = addSection(4, "Chats");
         auto* exportButton = button("Export JSON");
         exportButton->setObjectName("exportAllChats");
-        groupRow(chats, "Export chats", "Save messages, branches and chat metadata to one JSON file.", exportButton);
+        auto* exportRow = addRow(card, 4, "Export chats",
+                                 "Save messages, branches and chat metadata to one JSON file.", exportButton);
+        m_chatCount = label("", "settingsValue");
+        m_chatCount->setWordWrap(false);
+        qobject_cast<QHBoxLayout*>(exportRow->layout())->insertWidget(1, m_chatCount, 0, Qt::AlignVCenter);
         connect(exportButton, &QPushButton::clicked, this, &SettingsPanel::exportChats);
         m_deleteChats = button("Delete chats…", "destructiveBtn");
         m_deleteChats->setObjectName("deleteAllChats");
-        groupRow(chats, "Delete all chats",
-                 "Permanently remove saved conversations. Other workspace data stays in place.", m_deleteChats);
+        addRow(card, 4, "Delete all chats",
+               "Permanently remove saved conversations. Other workspace data stays in place.",
+               m_deleteChats);
         connect(m_deleteChats, &QPushButton::clicked, this, &SettingsPanel::deleteChats);
+        addCardHint(4, "Local by default: inference and training run on this computer. Hub search, "
+                       "downloads and update checks use the internet.");
+        m_columns[4] = page;
     }
-    note(privacy, "Local by default",
-         "Hub search, downloads and update checks use the internet. Inference and training run "
-         "locally. The shared model cache can also be used by other applications.");
-    auto* profile = columns[kProfilePage];
+
+    // ── Profile ─────────────────────────────────────────────────────────────
     {
+        auto* profile = m_columns[kProfilePage];
         auto* card = new QFrame;
         card->setObjectName("settingsStorageOverview");
         auto* body = new QHBoxLayout(card);
@@ -574,10 +748,9 @@ void SettingsPanel::setupUi() {
         copy->addLayout(actions);
         body->addLayout(copy, 1);
         profile->addWidget(card);
-    }
-    profile->addSpacing(6);
-    profile->addWidget(label("YOUR WORK", "settingsSectionEyebrow"));
-    {
+        profile->addSpacing(22);
+        profile->addWidget(label("Your work", "settingsSectionTitle"));
+        profile->addSpacing(10);
         struct Stat { const char *key, *title, *icon; };
         const Stat stats[] = {{"models", "Models", "box"},           {"adapters", "Adapters", "layers"},
                               {"training", "Training runs", "graduation-cap"}, {"datasets", "Datasets", "file-text"},
@@ -620,80 +793,125 @@ void SettingsPanel::setupUi() {
         grid->setColumnStretch(0, 1);
         grid->setColumnStretch(1, 1);
         profile->addLayout(grid);
+        profile->addSpacing(10);
+        m_profileStatus = label("Counts come from data stored on this computer. Nothing leaves your device.",
+                                "settingsCardHint");
+        profile->addWidget(m_profileStatus);
     }
-    m_profileStatus = label("Counts come from data stored on this computer. Nothing leaves your device.",
-                            "settingsHint");
-    profile->addWidget(m_profileStatus);
-    auto* notifications = columns[5];
-    note(notifications, "Keep working while Magnite Space runs",
-         "Desktop notifications appear when Magnite Space is in the background and your system supports "
-         "them. Your system controls notification permissions.");
-    m_trainingNotice = new ToggleSwitch("", this);
-    m_trainingNotice->setAccessibleName("Training notifications");
-    row(notifications, "Training finished or failed",
-        "Know when a run completes or needs attention.", m_trainingNotice);
-    m_downloadNotice = new ToggleSwitch("", this);
-    m_downloadNotice->setAccessibleName("Download notifications");
-    row(notifications, "Download finished or failed",
-        "Know when a model is ready or a download needs attention.", m_downloadNotice);
-    m_sound = new ToggleSwitch("", this);
-    m_sound->setAccessibleName("Notification sound");
-    row(notifications, "Notification sound", "Allow an alert sound with completion notifications.",
-        m_sound);
-    auto* test = button("Test notification");
-    notifications->addWidget(test, 0, Qt::AlignLeft);
-    connect(test, &QPushButton::clicked, this, &SettingsPanel::notificationPreviewRequested);
-    notifications->addWidget(
-        label("Notifications contain no prompts, responses or document content.", "settingsHint"));
-    auto* diagnostics = columns[6];
-    m_diagnostics = new DiagnosticsSummary;
-    m_diagnostics->setInstallHandlers([this](const QJsonObject& package) { installPackage(package); },
-                                      [this] { cancelInstall(); });
-    m_installPoll = new QTimer(this);
-    m_installPoll->setInterval(1500);
-    connect(m_installPoll, &QTimer::timeout, this, &SettingsPanel::pollInstall);
-    diagnostics->addWidget(m_diagnostics);
-    auto* refresh = button("Refresh details");
-    diagnostics->addWidget(refresh, 0, Qt::AlignLeft);
-    connect(refresh, &QPushButton::clicked, this, &SettingsPanel::refreshDetails);
-    auto* report = button("Review report");
-    row(diagnostics, "Diagnostic summary",
-        "Review app and runtime details before saving a report. Personal paths and credentials are "
-        "omitted.",
-        report);
-    connect(report, &QPushButton::clicked, this, &SettingsPanel::reviewReport);
-    auto* logs = button("View logs");
-    row(diagnostics, "Local logs",
-        "Inspect backend messages locally. Logs may contain model names and personal file paths.",
-        logs);
-    connect(logs, &QPushButton::clicked, this, &SettingsPanel::viewLogs);
-    auto* updates = columns[7];
-    updates->addWidget(signature(true));
-    updates->addWidget(label("Preview channel", "settingsHint"));
-    m_updateStatus = label("Check for a new preview release.", "updateStatus");
-    updates->addWidget(m_updateStatus);
-    m_updateCheck = button("Check for updates");
-    m_updateDownload = button("Download update", "primaryBtn");
-    m_updateInstall = button("Restart to install", "primaryBtn");
-    m_updateCancel = button("Cancel download");
-    for (auto* control : {m_updateCheck, m_updateDownload, m_updateInstall, m_updateCancel}) {
-        updates->addWidget(control, 0, Qt::AlignLeft);
-        control->setEnabled(false);
+
+    // ── Notifications ───────────────────────────────────────────────────────
+    {
+        auto* card = addSection(5, "Desktop notifications");
+        m_trainingNotice = new ToggleSwitch("", this);
+        m_trainingNotice->setAccessibleName("Training notifications");
+        addRow(card, 5, "Training finished or failed", "Know when a run completes or needs attention.",
+               m_trainingNotice);
+        m_downloadNotice = new ToggleSwitch("", this);
+        m_downloadNotice->setAccessibleName("Download notifications");
+        addRow(card, 5, "Download finished or failed",
+               "Know when a model is ready or a download needs attention.", m_downloadNotice);
+        m_sound = new ToggleSwitch("", this);
+        m_sound->setAccessibleName("Notification sound");
+        addRow(card, 5, "Notification sound", "Allow an alert sound with completion notifications.", m_sound);
+        auto* test = button("Send test");
+        test->setAccessibleName("Test notification");
+        addRow(card, 5, "Test notification", "Check that your system shows Magnite Space notifications.",
+               test);
+        connect(test, &QPushButton::clicked, this, &SettingsPanel::notificationPreviewRequested);
+        addCardHint(5, "Desktop notifications appear while Magnite Space is in the background and your "
+                       "system allows them. They contain no prompts, responses or document content.");
+        card = addSection(5, "In-app notifications");
+        m_inAppNotice = new ToggleSwitch("", this);
+        m_inAppNotice->setObjectName("inAppNoticeToggle");
+        m_inAppNotice->setAccessibleName("In-app notifications");
+        addRow(card, 5, "Completion toasts",
+               "Show a toast when a model loads or a download finishes while Magnite Space is in front. "
+               "Problems are always shown.",
+               m_inAppNotice);
     }
-    auto* notes = button("Release notes");
-    updates->addWidget(notes, 0, Qt::AlignLeft);
-    connect(notes, &QPushButton::clicked, this, [this] {
-        QDesktopServices::openUrl(
-            QUrl("https://github.com/" + QStringLiteral(MAGNITE_RELEASE_REPOSITORY) + "/releases"));
-    });
-    m_automatic = new ToggleSwitch("", this);
-    m_automatic->setAccessibleName("Check for updates on startup");
-    row(updates, "Check on startup", "Look for new preview releases when Magnite Space opens.",
-        m_automatic);
-    note(updates, "Restart when your work is finished",
-         "Updates replace the app and bundled runtime. Your models and application data stay in "
-         "place. Installation is postponed while the backend has active work.");
-    for (auto* column : columns)
+
+    // ── Diagnostics ─────────────────────────────────────────────────────────
+    {
+        auto* card = addSection(6, "System");
+        auto* block = addBlock(card, 6);
+        m_diagnostics = new DiagnosticsSummary;
+        m_diagnostics->setInstallHandlers([this](const QJsonObject& package) { installPackage(package); },
+                                          [this] { cancelInstall(); });
+        m_installPoll = new QTimer(this);
+        m_installPoll->setInterval(1500);
+        connect(m_installPoll, &QTimer::timeout, this, &SettingsPanel::pollInstall);
+        block->addWidget(m_diagnostics);
+        auto* refresh = button("Refresh details");
+        block->addWidget(refresh, 0, Qt::AlignLeft);
+        connect(refresh, &QPushButton::clicked, this, &SettingsPanel::refreshDetails);
+        m_searchIndex.append({6, "Runtime packages", "install llama.cpp vLLM torch PEFT engines", block->parentWidget()});
+        card = addSection(6, "Troubleshooting");
+        auto* report = button("Review report");
+        addRow(card, 6, "Diagnostic summary",
+               "Review app and runtime details before saving a report. Personal paths and credentials "
+               "are omitted.",
+               report);
+        connect(report, &QPushButton::clicked, this, &SettingsPanel::reviewReport);
+        auto* logs = button("View logs");
+        addRow(card, 6, "Local logs",
+               "Inspect backend messages locally. Logs may contain model names and personal file paths.",
+               logs);
+        connect(logs, &QPushButton::clicked, this, &SettingsPanel::viewLogs);
+        auto* copyVersion = button("Copy");
+        copyVersion->setObjectName("copyVersionDetails");
+        copyVersion->setAccessibleName("Copy version details");
+        addRow(card, 6, "Version details",
+               "Copy the app, backend, system and Qt versions to paste into a bug report.", copyVersion);
+        connect(copyVersion, &QPushButton::clicked, this, &SettingsPanel::copyVersionDetails);
+    }
+
+    // ── Updates ─────────────────────────────────────────────────────────────
+    {
+        auto* card = addSection(7, "Magnite Space");
+        auto* block = addBlock(card, 7);
+        block->setSpacing(12);
+        block->addWidget(signature(true));
+        auto* channel = label("Preview channel", "settingsValue");
+        block->addWidget(channel);
+        m_updateStatus = label("Check for a new preview release.", "updateStatus");
+        block->addWidget(m_updateStatus);
+        auto* buttons = new QHBoxLayout;
+        buttons->setSpacing(8);
+        m_updateCheck = button("Check for updates");
+        m_updateDownload = button("Download update", "primaryBtn");
+        m_updateInstall = button("Restart to install", "primaryBtn");
+        m_updateCancel = button("Cancel download");
+        for (auto* control : {m_updateCheck, m_updateDownload, m_updateInstall, m_updateCancel}) {
+            buttons->addWidget(control);
+            control->setEnabled(false);
+            // Only the action for the current update state shows (see setUpdateManager).
+            control->setVisible(control == m_updateCheck);
+        }
+        buttons->addStretch();
+        block->addLayout(buttons);
+        m_searchIndex.append({7, "Check for updates", "version release download install", block->parentWidget()});
+        addCardHint(7, "Updates replace the app and bundled runtime. Your models and application data stay "
+                       "in place. Installation waits while the backend has active work.");
+        card = addSection(7, "Preferences");
+        m_automatic = new ToggleSwitch("", this);
+        m_automatic->setAccessibleName("Check for updates on startup");
+        addRow(card, 7, "Check on startup", "Look for new preview releases when Magnite Space opens.",
+               m_automatic);
+        card = addSection(7, "Links");
+        const QString repository = "https://github.com/" + QStringLiteral(MAGNITE_RELEASE_REPOSITORY);
+        auto* notes = button("Open");
+        notes->setAccessibleName("Release notes");
+        addRow(card, 7, "Release notes", "See what changed in each preview release.", notes);
+        connect(notes, &QPushButton::clicked, this,
+                [repository] { QDesktopServices::openUrl(QUrl(repository + "/releases")); });
+        auto* issue = button("Open");
+        issue->setAccessibleName("Report an issue");
+        addRow(card, 7, "Report an issue",
+               "Open a new issue on GitHub. Copy version details from Diagnostics to include them.", issue);
+        connect(issue, &QPushButton::clicked, this,
+                [repository] { QDesktopServices::openUrl(QUrl(repository + "/issues/new")); });
+    }
+    for (auto* column : m_columns)
         column->addStretch();
     m_pageEffect = new QGraphicsOpacityEffect(m_pages);
     m_pages->setGraphicsEffect(m_pageEffect);
@@ -701,25 +919,122 @@ void SettingsPanel::setupUi() {
     m_pageMotion = new MotionValue(this, [this](qreal value) { m_pageEffect->setOpacity(value); });
     m_pageMotion->snap(1);
     loadFromSettings();
-    for (auto* combo : {m_theme, m_scale, m_sendKey, m_meterStyle, m_autoCompact})
+    for (auto* combo : {m_theme, m_scale, m_sendKey, m_meterStyle, m_autoCompact, m_engineOverride})
         connect(combo, qOverload<int>(&QComboBox::currentIndexChanged), this,
                 [this] { saveImmediate(); });
-    for (auto* control :
-         {m_grid, m_reducedMotion, m_startMaximized, m_trainingNotice, m_downloadNotice, m_sound, m_automatic})
+    for (auto* control : {m_grid, m_reducedMotion, m_startMaximized, m_trainingNotice, m_downloadNotice,
+                          m_sound, m_automatic, m_inAppNotice, m_confirmChatDelete})
         connect(control, &QCheckBox::toggled, this, [this] { saveImmediate(); });
     connect(m_profileName, &QLineEdit::editingFinished, this, [this] {
         Greeting::setUserName(m_profileName->text());
         m_profileName->setText(Greeting::userName());
         emit settingsChanged();
     });
-    auto dirty = [this] {
-        m_saveButton->setEnabled(true);
+    connect(m_dataDir, &QLineEdit::textChanged, this, [this] {
+        if (m_loading)
+            return;
         m_storageSave->setEnabled(true);
-        setStatus("You have unsaved runtime or storage changes.");
-    };
-    connect(m_dataDir, &QLineEdit::textChanged, this, dirty);
-    connect(m_engineOverride, qOverload<int>(&QComboBox::currentIndexChanged), this, dirty);
+        setStatus("You have an unsaved data directory change.");
+    });
     selectCategory(0);
+}
+void SettingsPanel::runSearch(const QString& query) {
+    m_resultButtons.clear();
+    while (auto* item = m_resultsBody->takeAt(0)) {
+        if (auto* widget = item->widget()) {
+            widget->hide();
+            widget->deleteLater();
+        }
+        delete item;
+    }
+    const QStringList words = query.simplified().split(' ', Qt::SkipEmptyParts);
+    m_categoryList->setVisible(words.isEmpty());
+    m_results->setVisible(!words.isEmpty());
+    if (words.isEmpty())
+        return;
+    int lastPage = -1;
+    // Page names match too, so "storage" finds the page as well as its rows.
+    QList<SearchEntry> entries;
+    for (int page : kNavigation)
+        if (page >= 0) {
+            for (const auto& entry : m_searchIndex)
+                if (entry.page == page)
+                    entries << entry;
+        }
+    for (const auto& entry : entries) {
+        const QString haystack = entry.title + ' ' + entry.text + ' ' + titles[entry.page];
+        bool all = true;
+        for (const auto& word : words)
+            all = all && haystack.contains(word, Qt::CaseInsensitive);
+        if (!all || m_resultButtons.size() >= 14)
+            continue;
+        if (entry.page != lastPage) {
+            if (lastPage >= 0)
+                m_resultsBody->addSpacing(10);
+            m_resultsBody->addWidget(label(titles[entry.page], "settingsNavGroup"));
+            m_resultsBody->addSpacing(2);
+            lastPage = entry.page;
+        }
+        auto* item = button(QString(entry.title).replace("&", "&&"), "settingsSearchResult");
+        item->setFlat(true);
+        item->setProperty("leftAligned", true);
+        item->setAccessibleName(entry.title + ", " + titles[entry.page]);
+        item->setToolTip(entry.text);
+        m_resultsBody->addWidget(item);
+        m_resultButtons << item;
+        connect(item, &QPushButton::clicked, this, [this, entry] { openSearchResult(entry); });
+    }
+    if (m_resultButtons.isEmpty())
+        m_resultsBody->addWidget(label("No settings match “" + query.simplified() + "”.", "settingsHint"));
+}
+void SettingsPanel::openSearchResult(const SearchEntry& entry) {
+    selectCategory(entry.page);
+    for (int i = 0; i < m_storagePanes.size(); ++i)
+        if (entry.target && m_storagePanes[i]->isAncestorOf(entry.target))
+            selectStorageTab(i);
+    QPointer<QWidget> target(entry.target);
+    auto* scroll = qobject_cast<QScrollArea*>(m_pages->widget(entry.page));
+    QTimer::singleShot(0, this, [target, scroll] {
+        if (!target)
+            return;
+        if (scroll)
+            scroll->ensureWidgetVisible(target, 0, 48);
+        target->setProperty("searchHit", true);
+        repolish(target);
+        QTimer::singleShot(1400, target, [target] {
+            if (!target)
+                return;
+            target->setProperty("searchHit", false);
+            repolish(target);
+        });
+    });
+}
+bool SettingsPanel::eventFilter(QObject* watched, QEvent* event) {
+    if (watched == m_search && event->type() == QEvent::KeyPress) {
+        auto* key = static_cast<QKeyEvent*>(event);
+        if (key->key() == Qt::Key_Escape && !m_search->text().isEmpty()) {
+            m_search->clear();
+            return true;   // the first Escape clears the search; the next one closes Settings
+        }
+        if (key->key() == Qt::Key_Down && !m_resultButtons.isEmpty()) {
+            m_resultButtons.first()->setFocus(Qt::TabFocusReason);
+            return true;
+        }
+    }
+    return BasePanel::eventFilter(watched, event);
+}
+void SettingsPanel::copyVersionDetails() {
+    QStringList lines{"Magnite Space " + QCoreApplication::applicationVersion(),
+                      "Qt " + QString::fromLatin1(qVersion()),
+                      "OS " + QSysInfo::prettyProductName() + " (" + QSysInfo::currentCpuArchitecture() + ")"};
+    if (!m_info.isEmpty()) {
+        lines << "Backend " + m_info["version"].toString();
+        if (!m_info["python"].toString().isEmpty())
+            lines << "Python " + m_info["python"].toString();
+    } else
+        lines << "Backend not connected";
+    QApplication::clipboard()->setText(lines.join('\n'));
+    setStatus("Version details copied to the clipboard.");
 }
 
 void SettingsPanel::loadFromSettings() {
@@ -747,8 +1062,9 @@ void SettingsPanel::loadFromSettings() {
     m_downloadNotice->setChecked(s.value("notifications/downloads", true).toBool());
     m_sound->setChecked(s.value("notifications/sound", false).toBool());
     m_automatic->setChecked(s.value("updates/checkOnStartup", true).toBool());
+    m_inAppNotice->setChecked(s.value("notifications/inApp", true).toBool());
+    m_confirmChatDelete->setChecked(s.value("chat/confirmDelete", true).toBool());
     m_loading = false;
-    m_saveButton->setEnabled(false);
     m_storageSave->setEnabled(false);
 }
 void SettingsPanel::saveImmediate() {
@@ -767,6 +1083,9 @@ void SettingsPanel::saveImmediate() {
     s.setValue("notifications/downloads", m_downloadNotice->isChecked());
     s.setValue("notifications/sound", m_sound->isChecked());
     s.setValue("updates/checkOnStartup", m_automatic->isChecked());
+    s.setValue("notifications/inApp", m_inAppNotice->isChecked());
+    s.setValue("chat/confirmDelete", m_confirmChatDelete->isChecked());
+    s.setValue("engine/override", m_engineOverride->currentIndex());
     s.sync();
     if (MotionValue::reduced())
         m_pageMotion->snap(1);
@@ -786,14 +1105,12 @@ void SettingsPanel::onSave() {
         return;
     }
     QSettings s;
-    s.setValue("engine/override", m_engineOverride->currentIndex());
     s.setValue("storage/dataDir", path);
     s.sync();
     if (s.status() != QSettings::NoError) {
-        setStatus("Could not save runtime and storage preferences.");
+        setStatus("Could not save the data directory.");
         return;
     }
-    m_saveButton->setEnabled(false);
     m_storageSave->setEnabled(false);
     setStatus("Saved. Storage changes apply after restart; existing data is not moved.");
     emit settingsChanged();
@@ -825,6 +1142,7 @@ void SettingsPanel::selectCategory(int index) {
     const bool change = index != m_pages->currentIndex();
     m_pages->setCurrentIndex(index);
     m_title->setText(titles[index]);
+    m_pages->setAccessibleName(titles[index]);
     refreshNavigation();
     if (change && isVisible()) {
         m_pageMotion->snap(.86);
@@ -832,7 +1150,6 @@ void SettingsPanel::selectCategory(int index) {
     }
     if (index == 4 || index == 6)
         refreshDetails();
-
     if (index == kProfilePage)
         refreshProfile();
 }
@@ -842,12 +1159,18 @@ void SettingsPanel::refreshNavigation() {
             choice->setChecked(i == m_theme->currentIndex());
     for (int i = 0; i < m_navigation.size(); ++i) {
         auto* item = m_navigation[i];
+        if (!item)
+            continue;
         item->setChecked(i == m_pages->currentIndex());
         item->setIcon(Theme::coloredIcon(
             icons[i],
             QColor(i == m_pages->currentIndex() ? Theme::accentLabel() : Theme::textSecondary()),
-            17));
+            16));
     }
+    if (auto* reset = findChild<QPushButton*>("resetPreferencesButton"))
+        reset->setIcon(Theme::coloredIcon("rotate-ccw", QColor(Theme::textSecondary()), 14));
+    if (auto* search = dynamic_cast<SearchField*>(m_search))
+        search->refreshIcon();
 }
 void SettingsPanel::showEvent(QShowEvent* event) {
     BasePanel::showEvent(event);
@@ -911,7 +1234,7 @@ void SettingsPanel::refreshDetails() {
         }
         const auto o = doc.object();
         m_cacheDirectory = o["model_cache"].toString();
-        m_cachePath->setText(m_cacheDirectory + "\nShared with other apps; it may be outside the data folder.");
+        m_cachePath->setText(m_cacheDirectory);
         m_activeDataPath = o["data_directory"].toString();
         m_effectivePath->setText(m_activeDataPath);
         m_storageInfo->setMeasurements(o);
@@ -1180,8 +1503,8 @@ void SettingsPanel::pollInstall() {
 void SettingsPanel::resetPreferences() {
     if (!Ui::confirmRemoval(
             this, "Reset preferences?",
-            "Restore appearance, chat, notifications, runtime and startup-update preferences? Your "
-            "name, data directory and saved content stay in place.",
+            "Restore appearance, chat, notifications, confirmations, runtime and startup-update "
+            "preferences? Your name, data directory and saved content stay in place.",
             "Reset preferences"))
         return;
     QSettings s;
@@ -1189,7 +1512,8 @@ void SettingsPanel::resetPreferences() {
          {"appearance/themeMode", "appearance/interfaceSize", "appearance/studio3Ambient",
           "appearance/studio3ReducedMotion", "appearance/startMaximized", "chat/sendKey", "chat/meterStyle",
           "chat/autoCompactPercent", "notifications/training", "notifications/downloads",
-          "notifications/sound", "engine/override", "updates/checkOnStartup"})
+          "notifications/sound", "notifications/inApp", "chat/confirmDelete", "engine/override",
+          "updates/checkOnStartup"})
         s.remove(key);
     s.setValue("appearance/themeMode", "dark");
     s.sync();

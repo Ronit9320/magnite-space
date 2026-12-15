@@ -941,6 +941,8 @@ void MainWindow::showToast(const QString &message, const QString &tone, const QS
                            std::function<void()> onAction) {
     // With the Downloads window open the outcome is already in front of the user, in its list.
     if (m_downloadsWindow && m_downloadsWindow->isVisible()) return;
+    // Settings > Notifications can turn off completion toasts; problems always show.
+    if (tone != "error" && !QSettings().value("notifications/inApp", true).toBool()) return;
     if (!m_toast) {
         // A direct child of the window: a stacked page would raise itself above it on every switch.
         m_toast = new FloatingPanel(this);

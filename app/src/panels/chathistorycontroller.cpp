@@ -6,6 +6,7 @@
 #include "widgets/librarydialog.h"
 #include <QLineEdit>
 #include <QMetaObject>
+#include <QSettings>
 
 ChatHistoryController::ChatHistoryController(ChatStore *store, ChatPanel *panel, ChatHistoryList *list, QWidget *dialogParent, QObject *parent)
     : QObject(parent)
@@ -56,7 +57,9 @@ ChatHistoryController::ChatHistoryController(ChatStore *store, ChatPanel *panel,
     });
     connect(list, &ChatHistoryList::pinRequested, this, [this](const QString &id, bool pinned) { m_panel->pinChat(id, pinned); });
     connect(list, &ChatHistoryList::deleteRequested, this, [this](const QString &id) {
-        if (confirmDelete(titleOf(id))) m_panel->deleteChat(id);
+        // Settings > General > Confirmations can skip the question.
+        if (!QSettings().value("chat/confirmDelete", true).toBool() || confirmDelete(titleOf(id)))
+            m_panel->deleteChat(id);
     });
     list->setBusy(panel->isBusy());
     refresh();

@@ -442,15 +442,39 @@ QWidget:focus { outline: 0; }
 /* Settings utility window; the workspace remains underneath. */
 QDialog#settingsWindow { background: @surfaceFill; border: 1px solid transparent; border-radius: 14px; }
 QWidget#settingsPanel { background: transparent; }
-QWidget#settingsContent { background: @surfaceFill; border-top-right-radius: 13px; border-bottom-right-radius: 13px; }
-QWidget#settingsNavigation { background: @canvasBackground; border-right: 1px solid @divider; border-top-left-radius: 13px; border-bottom-left-radius: 13px; }
-QPushButton#settingsCategory { padding: 9px 12px; min-height: 22px; text-align: left; border: none; font-size: 12px; }
+/* Sidebar (search + grouped categories) on the raised surface; pages on the canvas with raised cards. */
+QWidget#settingsContent { background: @canvasBackground; border-top-right-radius: 13px; border-bottom-right-radius: 13px; }
+QWidget#settingsNavigation { background: @surfaceFill; border: none; border-top-left-radius: 13px; border-bottom-left-radius: 13px; }
+QPushButton#settingsCategory, QPushButton#settingsSearchResult { padding: 7px 10px; min-height: 20px; text-align: left; border: none; border-radius: 7px; font-size: 12px; color: @textSecondary; background: transparent; }
+QPushButton#settingsCategory:hover, QPushButton#settingsSearchResult:hover, QPushButton#settingsSearchResult:focus { background: @surfaceFillHover; color: @textPrimary; }
+QPushButton#settingsCategory:checked { background: @surfaceFillActive; color: @textPrimary; }
+QLabel#settingsNavGroup { color: @textMuted; font-size: 11px; font-weight: 500; padding: 0 10px; }
+QLineEdit#settingsSearch { font-size: 12px; padding: 6px 6px; border-radius: 7px; }
+/* No accent focus ring inside Settings: the field keeps a quiet neutral outline instead. */
+QWidget#settingsPanel QLineEdit:focus, QWidget#settingsPanel QComboBox:focus { border-color: transparent; }
+QLabel#settingsSearchKey, QLabel#settingsKeycapSmall { color: @textMuted; background: @surfaceFillActive; border: none; border-radius: 4px; font-size: 11px; padding: 1px 5px; }
+QWidget#settingsHeader { background: @canvasBackground; border: none; border-top-right-radius: 13px; }
+QLabel#settingsCrumb, QLabel#settingsCrumbSeparator { color: @textMuted; font-size: 12px; }
+QWidget#settingsHeader QLabel#settingsTitle { font-family: @bodyFont; font-size: 12px; font-weight: 500; color: @textPrimary; }
+QPushButton[settingsHeaderAction="true"] { background: transparent; border: none; color: @textSecondary; font-size: 12px; padding: 5px 9px; min-height: 18px; border-radius: 7px; }
+QPushButton[settingsHeaderAction="true"]:hover { background: @surfaceFillHover; color: @textPrimary; }
+QLabel#settingsSectionTitle { font-family: @headingFont; font-size: 14px; font-weight: 600; color: @textPrimary; padding-left: 2px; }
+QLabel#settingsSectionTitle[searchHit="true"] { color: @accentLabel; }
+QFrame#settingsCard { background: @surfaceFill; border: none; border-radius: 10px; }
+QFrame#settingsCard QFrame#settingsRule { background: @surfaceFillActive; }
+QWidget#settingsRow { background: transparent; border-radius: 9px; }
+QWidget#settingsRow[searchHit="true"], QFrame#settingsCard[searchHit="true"] { background: @accentSurface; }
+QLabel#settingsCardHint { color: @textMuted; font-size: 11px; padding: 0 4px; }
+QWidget#settingsRow QLabel#settingsRowTitle { font-size: 12px; }
+QWidget#settingsRow QLabel#settingsHint { font-size: 11px; }
+QLabel#settingsValue { color: @textSecondary; font-size: 11px; }
+QLabel#settingsPath { color: @textSecondary; font-family: @monoFont; font-size: 11px; }
 QLabel#settingsNavTitle { font-family: @headingFont; font-size: 24px; padding: 0 10px 6px 10px; }
 QLabel#settingsEyebrow { color: @textMuted; font-size: 11px; letter-spacing: 2px; }
 QLabel#settingsTitle { font-family: @headingFont; font-size: 28px; }
 QLabel#settingsHint { color: @textMuted; font-size: 12px; }
 QLabel#settingsRowTitle { font-size: 13px; font-weight: 500; }
-QLabel#settingsFooter { color: @textMuted; font-size: 11px; padding: 16px 0; }
+QLabel#settingsFooter { color: @textMuted; font-size: 11px; padding: 9px 22px; border: none; }
 QFrame#settingsRule { background: @divider; border: none; }
 QFrame#settingsNote { background: @canvasBackground; border: 1px solid transparent; border-radius: 8px; }
 QPushButton#settingsClose { padding: 0; min-height: 0; font-size: 20px; }
@@ -461,29 +485,30 @@ QPushButton[themeChoice="true"] { min-height: 143px; max-height: 143px; min-widt
 
 /* Structured settings summaries and matching utility dialogs. */
 QDialog#settingsDetailDialog { background: @surfaceFill; border: 1px solid transparent; border-radius: 14px; }
-QFrame#settingsStorageOverview { background: @canvasBackground; border: 1px solid transparent; border-radius: 10px; }
+QFrame#settingsStorageOverview { background: @surfaceFill; border: none; border-radius: 10px; }
 QLabel#settingsStorageTotal { font-family: @headingFont; font-size: 28px; }
 QLabel#settingsStorageFree { font-weight: 500; font-size: 12px; }
-QFrame#settingsMetric { background: @canvasBackground; border: 1px solid transparent; border-radius: 8px; }
-QFrame#settingsStorageOverview QFrame#settingsMetric { background: @surfaceFill; }
+QFrame#settingsMetric { background: @surfaceFill; border: none; border-radius: 8px; }
+QFrame#settingsStorageOverview QFrame#settingsMetric, QFrame#settingsCard QFrame#settingsMetric { background: @canvasBackground; border-color: transparent; }
 QLabel#settingsMetricValue { font-family: @headingFont; font-size: 16px; }
 QLabel#settingsProfileValue { font-family: @headingFont; font-size: 28px; color: @textPrimary; }
 QLabel#settingsProfileAvatar { background: @surfaceFillActive; border-radius: 26px; }
 QLabel#settingsSectionEyebrow { color: @textMuted; font-size: 11px; font-weight: 500; letter-spacing: 1px; padding-top: 6px; }
 QFrame[metricTone="models"] QLabel#settingsHint { color: @accentLabel; }
 QFrame[metricTone="workspace"] QLabel#settingsHint { color: @comparisonSeries; }
-/* Settings cards that group related rows (Storage & privacy). */
-QFrame#settingsGroup { background: @canvasBackground; border: 1px solid transparent; border-radius: 10px; }
-QLabel#settingsGroupTitle { font-family: @headingFont; font-size: 16px; }
-QLabel#settingsPath { color: @textSecondary; font-size: 12px; }
 
 /* Settings → Files on this device: an overview card, then one card per section. */
-QFrame#deviceFilesOverview { background: @canvasBackground; border: 1px solid transparent; border-radius: 10px; }
-QFrame#deviceFilesOverview QFrame#settingsMetric { background: @surfaceFill; }
-QFrame#deviceFilesSection { background: @canvasBackground; border: 1px solid transparent; border-radius: 10px; }
+/* Same borderless cards as the rest of Settings: raised fill on the canvas, soft row separators. */
+QFrame#deviceFilesOverview { background: @surfaceFill; border: none; border-radius: 10px; }
+QFrame#deviceFilesOverview QFrame#settingsMetric { background: @canvasBackground; }
+QFrame#deviceFilesSection { background: @surfaceFill; border: none; border-radius: 10px; }
+QFrame#deviceFilesSection QFrame#settingsRule { background: @surfaceFillActive; }
+QFrame#deviceFilesSection > QLabel#settingsRowTitle { font-family: @headingFont; font-size: 14px; font-weight: 600; }
+QWidget#deviceFiles QLabel#settingsHint { font-size: 11px; }
+QWidget#deviceFilesRow QLabel#settingsRowTitle { font-size: 12px; }
 QLabel#deviceFilesCount { color: @textSecondary; background: @insetBackground; border-radius: 9px; padding: 1px 8px; font-size: 11px; font-weight: 500; }
-QLabel#deviceFilesFacts { color: @textMuted; font-size: 12px; }
-QLabel#deviceFilesSize { color: @textSecondary; font-size: 12px; font-weight: 500; }
+QLabel#deviceFilesFacts { color: @textMuted; font-size: 11px; }
+QLabel#deviceFilesSize { color: @textSecondary; font-size: 11px; font-weight: 500; }
 QPushButton#deviceFilesShowAll { color: @accentLabel; background: transparent; border: none; padding: 6px 0; font-size: 12px; }
 QPushButton#deviceFilesShowAll:hover { text-decoration: underline; }
 QLabel#settingsRuntimeStatus { color: @textMuted; background: @canvasBackground; padding: 6px 10px; border-radius: 10px; font-size: 11px; }

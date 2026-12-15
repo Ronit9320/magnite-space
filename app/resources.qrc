@@ -87,6 +87,12 @@
         <file alias="icons/square.svg">resources/icons/square.svg</file>
         <file alias="icons/trash.svg">resources/icons/trash.svg</file>
         <file alias="icons/info.svg">resources/icons/info.svg</file>
+        <file alias="icons/sliders-horizontal.svg">resources/icons/sliders-horizontal.svg</file>
+        <file alias="icons/palette.svg">resources/icons/palette.svg</file>
+        <file alias="icons/hard-drive.svg">resources/icons/hard-drive.svg</file>
+        <file alias="icons/bell.svg">resources/icons/bell.svg</file>
+        <file alias="icons/activity.svg">resources/icons/activity.svg</file>
+        <file alias="icons/rotate-ccw.svg">resources/icons/rotate-ccw.svg</file>
         <file alias="icons/ellipsis.svg">resources/icons/ellipsis.svg</file>
         <file alias="icons/expand.svg">resources/icons/expand.svg</file>
         <file alias="icons/shrink.svg">resources/icons/shrink.svg</file>

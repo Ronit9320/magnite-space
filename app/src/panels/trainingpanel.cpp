@@ -34,6 +34,7 @@
 #include <QSaveFile>
 #include "widgets/trainingchart.h"
 #include <cmath>
+#include <algorithm>
 #include <QTabWidget>
 #include "panels/trainingpanel.h"
 #include "modellabels.h"
@@ -60,6 +61,60 @@
 
 #include "widgets/toggleswitch.h"
 #include "widgets/combobox.h"
+
+namespace {
+// Buttons left to right at their natural width, wrapping onto another row only when the width runs
+// out (narrow columns and large text). Unlike FlowLayout it never stretches items into a grid.
+class WrapRowLayout : public QLayout {
+public:
+    explicit WrapRowLayout(int spacing) : m_spacing(spacing) { setContentsMargins(0, 0, 0, 0); }
+    ~WrapRowLayout() override { while (auto *item = takeAt(0)) delete item; }
+    void addItem(QLayoutItem *item) override { m_items << item; }
+    int count() const override { return int(m_items.size()); }
+    QLayoutItem *itemAt(int index) const override { return m_items.value(index); }
+    QLayoutItem *takeAt(int index) override { return index >= 0 && index < m_items.size() ? m_items.takeAt(index) : nullptr; }
+    Qt::Orientations expandingDirections() const override { return {}; }
+    bool hasHeightForWidth() const override { return true; }
+    int heightForWidth(int width) const override { return arrange(QRect(0, 0, width, 0), true); }
+    void setGeometry(const QRect &rect) override { QLayout::setGeometry(rect); arrange(rect, false); }
+    QSize sizeHint() const override {
+        // One row when there is room.
+        int width = 0, height = 0;
+        for (auto *item : m_items) {
+            if (item->isEmpty()) continue;
+            width += (width ? m_spacing : 0) + item->sizeHint().width();
+            height = std::max(height, item->sizeHint().height());
+        }
+        return {width, height};
+    }
+    QSize minimumSize() const override {
+        // The widest single button: anything narrower wraps.
+        QSize size;
+        for (auto *item : m_items) size = size.expandedTo(item->minimumSize().expandedTo(item->sizeHint()));
+        return size;
+    }
+
+private:
+    int arrange(const QRect &rect, bool testOnly) const {
+        int x = rect.x(), y = rect.y(), rowHeight = 0;
+        for (auto *item : m_items) {
+            if (item->isEmpty()) continue;
+            const QSize hint = item->sizeHint();
+            if (x > rect.x() && x + hint.width() > rect.right() + 1) {
+                x = rect.x();
+                y += rowHeight + m_spacing;
+                rowHeight = 0;
+            }
+            if (!testOnly) item->setGeometry(QRect(QPoint(x, y), hint));
+            x += hint.width() + m_spacing;
+            rowHeight = std::max(rowHeight, hint.height());
+        }
+        return y + rowHeight - rect.y();
+    }
+    QList<QLayoutItem *> m_items;
+    int m_spacing;
+};
+} // namespace
 #include <QDoubleSpinBox>
 #include <QFileDialog>
 #include <QFormLayout>
@@ -1969,14 +2024,14 @@ void TrainingPanel::openRunDialog() {
     datasetBox->addWidget(datasetEmpty);
     auto *datasetPreview=text({},"trainingDatasetPreview"); datasetPreview->hide(); datasetBox->addWidget(datasetPreview);
     auto *datasetWarnings=text({},"trainingDatasetWarnings"); datasetWarnings->hide(); datasetBox->addWidget(datasetWarnings);
-    auto *datasetSources=new QHBoxLayout(); datasetSources->setSpacing(8);
+    auto *datasetSources=new WrapRowLayout(8);   // wraps in a narrow column instead of forcing it wider
     auto *importDataset=new Button("From file…",datasetCard); importDataset->setObjectName("trainingDraftImport");
     importDataset->setToolTip("Import JSONL, JSON, CSV, Parquet or plain text");
     auto *hubDataset=new Button("From Hugging Face…",datasetCard); hubDataset->setObjectName("trainingDraftHub");
     hubDataset->setToolTip("Search and download a dataset from Hugging Face");
     auto *pasteDataset=new Button("Paste text…",datasetCard); pasteDataset->setObjectName("trainingDraftPaste");
     for (auto *button : {importDataset,hubDataset,pasteDataset}) { button->setAutoDefault(false); datasetSources->addWidget(button); }
-    datasetSources->addStretch(); datasetBox->addLayout(datasetSources);
+    datasetBox->addLayout(datasetSources);
     form->addWidget(datasetCard);
     connect(qobject_cast<QComboBox *>(m_dialogEditors.value("dataset")),&QComboBox::currentTextChanged,this,&TrainingPanel::requestDatasetPreview);
     connect(folder,&QPushButton::clicked,this,&TrainingPanel::onBrowseBaseModel); connect(importDataset,&QPushButton::clicked,this,&TrainingPanel::onBrowseDataset);
