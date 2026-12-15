@@ -31,7 +31,7 @@ from pathlib import Path
 from huggingface_hub import HfApi, get_token, snapshot_download
 from tqdm import tqdm
 
-from backend.models.hubsize import DEFAULT_TIMEOUT
+from backend.models.hubsize import DEFAULT_TIMEOUT, downloaded_siblings, ignored_patterns
 
 _PARENT_POLL_SECONDS = 1.0
 _null_sink = None
@@ -155,6 +155,8 @@ def _expected_bytes(repo_id: str, cache_dir: str, file: str | None = None) -> tu
         return 0, 0
     siblings = [s for s in (info.siblings or [])
                 if file is None or getattr(s, "rfilename", None) == file]
+    if file is None:
+        siblings = downloaded_siblings(siblings)
     blobs = Path(cache_dir) / ("models--" + repo_id.replace("/", "--")) / "blobs"
     total = cached = 0
     for sibling in siblings:
@@ -167,6 +169,15 @@ def _expected_bytes(repo_id: str, cache_dir: str, file: str | None = None) -> tu
         except OSError:
             pass
     return total, cached
+
+
+def _ignore_for(repo_id: str) -> list[str]:
+    """Patterns a whole-repo download skips (see hubsize.ignored_patterns); none if unknown."""
+    try:
+        info = HfApi().model_info(repo_id, files_metadata=False, timeout=DEFAULT_TIMEOUT)
+    except Exception:  # noqa: BLE001 -- without metadata the whole repo is fetched, as before
+        return []
+    return ignored_patterns([getattr(s, "rfilename", "") or "" for s in (info.siblings or [])])
 
 
 def _retryable(exc: BaseException) -> bool:
@@ -290,7 +301,8 @@ def main(argv: list[str] | None = None, out=None) -> int:
             reporter.expect(total)
         if cached:
             reporter.resume_from(cached)
-        options = {"allow_patterns": [file, *_VARIANT_EXTRAS]} if file else {}
+        options = ({"allow_patterns": [file, *_VARIANT_EXTRAS]} if file else
+                   {"ignore_patterns": ignore} if (ignore := _ignore_for(repo_id)) else {})
         path = snapshot_download(
             repo_id=repo_id, cache_dir=cache_dir,
             tqdm_class=_progress_bar_class(reporter), local_files_only=False, **options)
