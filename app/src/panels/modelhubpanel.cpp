@@ -244,6 +244,7 @@ ModelHubPanel::ModelHubPanel(QWidget *parent)
         auto *tab = new QPushButton(name, this);
         tab->setObjectName("hubViewTab");
         tab->setCheckable(true);
+        tab->setFocusPolicy(Qt::TabFocus);   // a click switches the view without leaving a focus mark
         tab->setAccessibleName("Show " + name.toLower());
         tab->setCursor(Qt::PointingHandCursor);
         m_viewTabs->addButton(tab, m_viewTabs->buttons().size());

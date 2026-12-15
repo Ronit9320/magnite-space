@@ -661,6 +661,23 @@ _SYSTEM_NAMES = ("system", "system_prompt")
 _CHAT_NAMES = ("messages", "conversations", "conversation", "chat", "dialog", "dialogue", "turns")
 
 
+def column_format(columns: list[str]) -> str:
+    """What a dataset trains as, judged from its column names alone: "chat" (a list of messages),
+    "instruction" (a prompt column and a reply column), "text" (one text column) or "other";
+    empty when the columns are not known."""
+    if not columns:
+        return ""
+    lower = {c.lower() for c in columns}
+    if lower & set(_CHAT_NAMES):
+        return "chat"
+    prompts, replies = lower & set(_PROMPT_NAMES), lower & set(_RESPONSE_NAMES)
+    if prompts and replies and (len(prompts | replies) > 1):
+        return "instruction"
+    if lower & {"text", "content", "document", "story", "article", "body"}:
+        return "text"
+    return "other"
+
+
 def suggest_mapping(columns: list[str], rows: list) -> DatasetMapping:
     """A best guess for a file whose columns are not a known shape, to pre-fill the mapping form."""
     lower = {c.lower(): c for c in columns}

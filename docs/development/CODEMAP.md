@@ -322,8 +322,9 @@ and ui-check suites in `app/src/testing/`.
 | `backend.tooling.actions` | `test_blueprint_files.py`, `test_blueprint_learning.py`, `test_hub_account.py`, `test_tool_approvals.py`, `test_tool_write.py` |
 | `backend.tooling.approvals` | `test_blueprint_files.py`, `test_tool_approvals.py` |
 | `backend.tooling.pi_bridge` | `test_tool_approvals.py`, `test_tool_context.py`, `test_tool_write.py` |
-| `backend.training` | `test_quantization_support.py`, `test_runtime_packages.py`, `test_training_device_telemetry.py`, `test_training_worker.py` |
-| `backend.training.datasets` | `test_dataset_mapping.py`, `test_dataset_preview.py`, `test_dataset_prompt_response.py`, `test_datasets.py`, `test_hub_datasets.py`, `test_inference_requests.py`, `test_regressions.py`, `test_startup_and_shutdown.py`, `test_training_worker.py` |
+| `backend.training` | `test_cardtext.py`, `test_quantization_support.py`, `test_runtime_packages.py`, `test_training_device_telemetry.py`, `test_training_worker.py` |
+| `backend.training.cardtext` | `test_cardtext.py` |
+| `backend.training.datasets` | `test_cardtext.py`, `test_dataset_mapping.py`, `test_dataset_preview.py`, `test_dataset_prompt_response.py`, `test_datasets.py`, `test_hub_datasets.py`, `test_inference_requests.py`, `test_regressions.py`, `test_startup_and_shutdown.py`, `test_training_worker.py` |
 | `backend.training.estimates` | `test_training_device_telemetry.py`, `test_training_estimates.py` |
 | `backend.training.hubdatasets` | `test_hub_datasets.py` |
 | `backend.training.jobs` | `test_datasets.py`, `test_quantization_support.py`, `test_regressions.py`, `test_startup_and_shutdown.py`, `test_trainability.py`, `test_training_persistence.py`, `test_training_telemetry.py`, `test_training_worker.py` |

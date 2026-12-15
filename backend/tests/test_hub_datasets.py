@@ -183,6 +183,37 @@ class HubDatasetTests(unittest.TestCase):
         self.assertEqual(found[0]["summary"], "Short questions with answers, written by hand.")
         self.assertEqual(found[0]["last_modified"], "2024-05-01T00:00:00")
 
+    def test_suggestions_leave_out_pretraining_corpora_but_a_search_finds_them(self):
+        def info(repo, size):
+            return SimpleNamespace(id=repo, author="org", downloads=1, likes=0, gated=False, last_modified=None,
+                                   card_data={}, description="", tags=[f"size_categories:{size}"])
+        listed = [info("big/web", "1B<n<10B"), info("org/chat", "10K<n<100K"), info("huge/crawl", "n>1T")]
+        api = SimpleNamespace(list_datasets=lambda **kw: iter(listed))
+        hub = HubDatasets(self.store, str(self.work), api_factory=lambda: api)
+        self.assertEqual([d["repo"] for d in hub.search("")], ["org/chat"])
+        self.assertEqual([d["repo"] for d in hub.search("web")], ["big/web", "org/chat", "huge/crawl"])
+
+    def test_card_numbers_come_from_the_default_subset_only(self):
+        def described(card):
+            info = SimpleNamespace(id="org/x", author="org", downloads=1, likes=0, gated=False, last_modified=None,
+                                   card_data=card, description="", tags=[])
+            api = SimpleNamespace(list_datasets=lambda **kw: iter([info]))
+            return HubDatasets(self.store, str(self.work), api_factory=lambda: api).search("x")[0]
+        chat = {"config_name": "default", "download_size": 2048,
+                "features": [{"name": "messages", "list": [{"name": "role", "dtype": "string"}]}],
+                "splits": [{"name": "train", "num_examples": 900}, {"name": "test", "num_examples": 100}]}
+        found = described({"dataset_info": chat})
+        self.assertEqual({k: found[k] for k in ("row_count", "row_count_split", "download_bytes", "format")},
+                         {"row_count": 900, "row_count_split": "train", "download_bytes": 2048, "format": "chat"})
+        # One subset per language and none marked default: no single subset's numbers stand for it.
+        languages = [{"config_name": code, "download_size": 10, "features": [{"name": "text"}],
+                      "splits": [{"name": "train", "num_examples": 5}]} for code in ("ab", "en")]
+        unmarked = described({"dataset_info": languages})
+        self.assertEqual((unmarked["row_count"], unmarked["download_bytes"], unmarked["format"]), (0, 0, "text"))
+        marked = described({"dataset_info": languages, "configs": [{"config_name": "en", "default": True}]})
+        self.assertEqual((marked["row_count"], marked["format"]), (5, "text"))
+        self.assertEqual(described({"pretty_name": "🥂 FineWeb 2"})["pretty_name"], "FineWeb 2")
+
     def api(self, missing=False):
         def dataset_info(repo):
             if missing:
@@ -213,6 +244,12 @@ class HubDatasetTests(unittest.TestCase):
         self.assertTrue(detail["needs_mapping"])
         self.assertEqual(detail["suggested"]["response"], "answer")
         self.assertEqual(detail["preview_split"], {"config": "default", "split": "train"})
+        # Exact numbers from the viewer, the format from the columns, and what the suggested columns make.
+        self.assertEqual((detail["row_count"], detail["row_count_split"], detail["format"]), (8, "train", "instruction"))
+        self.assertEqual(detail["samples"], [{"messages": [{"role": "user", "content": "Q0"},
+                                                           {"role": "assistant", "content": "A0"}]}])
+        self.assertEqual(detail["examples"][0], [{"name": "question", "kind": "text", "text": "Q0"},
+                                                 {"name": "answer", "kind": "text", "text": "A0"}])
 
     def test_detail_without_viewer_still_describes_the_card(self):
         self.fake.splits = False
