@@ -20,13 +20,18 @@ from typing import Callable, Optional
 
 import httpx
 
-from backend.training.datasets import PARQUET_PACKAGES, DatasetStore, describe_rows
+from backend.training import cardtext
+from backend.training.datasets import PARQUET_PACKAGES, DatasetStore, column_format, describe_rows
 from backend.training.schemas import DatasetMapping
 
 VIEWER = "https://datasets-server.huggingface.co"
 HUB = "https://huggingface.co"
 DONE_STATES = ("done", "failed", "cancelled")
 SEARCH_FIELDS = ["author", "cardData", "description", "downloads", "gated", "lastModified", "likes", "tags"]
+# The suggestions shown before a search leave out web-scale pre-training corpora: they are far
+# larger than anything a local fine-tune uses. A search still finds them.
+PRETRAINING_SIZES = {"100M<n<1B", "1B<n<10B", "10B<n<100B", "100B<n<1T", "n>1T"}
+EXAMPLE_ROWS = 5
 README_LIMIT = 40_000
 PREVIEW_ROWS = 8
 DETAIL_TTL = 600.0   # seconds a dataset page is served from memory
@@ -117,16 +122,58 @@ def _type_name(kind) -> str:
     return "struct"
 
 
+def _number(value) -> int:
+    try:
+        return max(0, int(value or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _card_numbers(card: dict) -> dict:
+    """Exact counts from the card's own dataset_info, when the publisher wrote one: the train
+    split's rows (or every split's), the download size and the column names of the default
+    subset (or the first)."""
+    info = card.get("dataset_info")
+    configs = [c for c in (info if isinstance(info, list) else [info]) if isinstance(c, dict)]
+    # Several subsets with none marked default (one per language, say): no one subset's numbers
+    # stand for the dataset, so the card shows the Hub's size band instead.
+    marked = {c.get("config_name") for c in card.get("configs") or [] if isinstance(c, dict) and c.get("default")}
+    chosen = next((c for c in configs if c.get("config_name", "default") in marked | {"default"}),
+                  configs[0] if len(configs) == 1 else {})
+    splits = [s for s in chosen.get("splits") or [] if isinstance(s, dict)]
+    train = next((s for s in splits if s.get("name") == "train"), None)
+    rows = _number(train.get("num_examples")) if train else sum(_number(s.get("num_examples")) for s in splits)
+    def names(config: dict) -> tuple:
+        features = config.get("features")
+        if isinstance(features, list):
+            return tuple(f["name"] for f in features if isinstance(f, dict) and isinstance(f.get("name"), str))
+        return tuple(n for n in features if isinstance(n, str)) if isinstance(features, dict) else ()
+    # The format holds for the dataset when its subsets share their columns.
+    columns = {names(c) for c in configs}
+    shared = list(next(iter(columns))) if len(columns) == 1 else list(names(chosen)) if chosen else []
+    return {"row_count": rows, "row_count_split": ("train" if train else "all") if rows else "",
+            "download_bytes": _number(chosen.get("download_size")), "format": column_format(shared),
+            "subsets": len(configs)}
+
+
+def _strings(value) -> list[str]:
+    if isinstance(value, str):
+        return [value] if value else []
+    return [v for v in value if isinstance(v, str) and v] if isinstance(value, list) else []
+
+
 def _describe(info) -> dict:
     tags = list(getattr(info, "tags", None) or [])
     card = _card(info)
     repo = info.id
-    pretty = card.get("pretty_name") if isinstance(card.get("pretty_name"), str) else ""
-    return {
+    pretty = cardtext.strip_emoji(card.get("pretty_name")) if isinstance(card.get("pretty_name"), str) else ""
+    if pretty == repo:
+        pretty = ""
+    result = {
         "repo": repo,
         "author": getattr(info, "author", None) or repo.split("/")[0],
-        "pretty_name": pretty or "",
-        "summary": _summary(getattr(info, "description", None) or "", pretty or repo.rsplit("/", 1)[-1]),
+        "pretty_name": pretty,
+        "summary": cardtext.summary(getattr(info, "description", None) or "", pretty, repo),
         "downloads": getattr(info, "downloads", 0) or 0,
         "likes": getattr(info, "likes", 0) or 0,
         "gated": bool(getattr(info, "gated", False)),
@@ -136,8 +183,14 @@ def _describe(info) -> dict:
         "languages": [t[len("language:"):] for t in tags if t.startswith("language:")],
         "modalities": [t[len("modality:"):] for t in tags if t.startswith("modality:")],
         "formats": [t[len("format:"):] for t in tags if t.startswith("format:")],
+        "papers": [t[len("arxiv:"):] for t in tags if t.startswith("arxiv:")][:3],
+        "annotations": _strings(card.get("annotations_creators")),
+        "sources": [s for s in _strings(card.get("source_datasets")) if s != "original"][:4],
+        "original": "original" in _strings(card.get("source_datasets")),
         "last_modified": _iso(getattr(info, "last_modified", None)),
     }
+    result.update(_card_numbers(card))
+    return result
 
 
 def default_name(repo: str, config: str, split: str) -> str:
@@ -201,12 +254,15 @@ class HubDatasets:
 
     def search(self, q: str, limit: int = 20, offset: int = 0) -> list[dict]:
         kwargs = {"search": q} if q else {"filter": "task_categories:text-generation"}
+        fetch = offset + limit if q else (offset + limit) * 3   # room for the corpora left out
         try:
-            found = list(self._api().list_datasets(sort="downloads", limit=offset + limit, expand=SEARCH_FIELDS,
-                                                   **kwargs))[offset:]
+            found = [_describe(info) for info in self._api().list_datasets(sort="downloads", limit=fetch,
+                                                                            expand=SEARCH_FIELDS, **kwargs)]
         except (httpx.HTTPError, OSError) as exc:
             raise HubDatasetError("network", f"Could not reach the Hugging Face Hub: {exc}") from exc
-        return [_describe(info) for info in found]
+        if not q:
+            found = [d for d in found if d["size_category"] not in PRETRAINING_SIZES]
+        return found[offset:offset + limit]
 
     def detail(self, repo: str) -> dict:
         """Everything the dataset page shows: the card's facts and text, splits with sizes, the
@@ -237,11 +293,13 @@ class HubDatasets:
                     raise HubDatasetError("not_found", f"No dataset '{repo}' on Hugging Face.", _page(repo)) from exc
                 raise HubDatasetError("network", f"Could not reach the Hugging Face Hub: {exc}") from exc
             result = _describe(info)
-            result.update({"page": _page(repo), "readme": readme_call.result(),
+            readme = readme_call.result()
+            result.update(cardtext.sections(readme))
+            result.update({"page": _page(repo), "readme": cardtext.readable_readme(readme),
                            "file_count": len(getattr(info, "siblings", None) or []),
                            "storage_bytes": getattr(info, "used_storage", None) or 0,
                            "created": _iso(getattr(info, "created_at", None)),
-                           "splits": [], "columns": [], "rows": [], "viewer_error": ""})
+                           "splits": [], "columns": [], "rows": [], "examples": [], "viewer_error": ""})
             try:
                 result["splits"] = splits_call.result()["splits"]
             except HubDatasetError as exc:
@@ -249,6 +307,11 @@ class HubDatasets:
                 return result
         first = next((s for s in result["splits"] if s["split"] == "train"), result["splits"][0])
         result["preview_split"] = {"config": first["config"], "split": first["split"]}
+        # The viewer's counts are exact: they replace the card's own for the split the page previews.
+        if first["rows"]:
+            result.update(row_count=first["rows"], row_count_split=first["split"],
+                          download_bytes=first["bytes"] or result["download_bytes"])
+        result["subsets"] = len({s["config"] for s in result["splits"]})
         try:
             data = self._viewer("/first-rows", repo, config=first["config"], split=first["split"])
         except HubDatasetError as exc:
@@ -262,6 +325,12 @@ class HubDatasets:
         result["samples"] = described["samples"][:3]
         for key in ("detected", "suggested", "needs_mapping"):
             result[key] = described[key]
+        if described["needs_mapping"] and not result["samples"]:   # show what the suggested columns make
+            suggested = DatasetMapping(**described["suggested"])
+            result["samples"] = describe_rows(rows, [f["name"] for f in features], "parquet", suggested,
+                                              limit=PREVIEW_ROWS)["samples"][:3]
+        result["format"] = column_format([f["name"] for f in features]) or result["format"]
+        result["examples"] = cardtext.example_rows(rows, [f["name"] for f in features], limit=EXAMPLE_ROWS)
         return result
 
     def _readme(self, repo: str) -> str:
