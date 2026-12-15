@@ -44,7 +44,8 @@
 using namespace HubUi;
 
 namespace {
-constexpr int NarrowPage = 900;   // below this the page's side panel moves under the tabs
+constexpr int NarrowPage = 900;
+constexpr int PageSize = 24;      // datasets per search page; Load more asks for the next   // below this the page's side panel moves under the tabs
 
 void clear(QLayout *layout) {
     while (auto *item = layout->takeAt(0)) {
@@ -320,8 +321,8 @@ DatasetHubView::DatasetHubView(QWidget *parent) : QWidget(parent) {
     searchRow->addWidget(searchButton);
     searchRow->addWidget(importFile);
     discover->addLayout(searchRow);
-    connect(searchButton, &QPushButton::clicked, this, &DatasetHubView::search);
-    connect(m_search, &QLineEdit::returnPressed, this, &DatasetHubView::search);
+    connect(searchButton, &QPushButton::clicked, this, [this] { search(); });
+    connect(m_search, &QLineEdit::returnPressed, this, [this] { search(); });
     connect(importFile, &QPushButton::clicked, this, [this] {
         auto *dialog = new DatasetImportDialog(m_client, m_downloads, window());
         connect(dialog, &DatasetImportDialog::imported, this, [this] { refreshLocal(); emit datasetsChanged(); });
@@ -338,6 +339,12 @@ DatasetHubView::DatasetHubView(QWidget *parent) : QWidget(parent) {
     m_flow->setColumnMinimumWidth(380);
     m_flow->setContentsMargins(0, 0, 0, 0);
     discover->addWidget(m_cardHost);
+    m_loadMore = new Button("Load more datasets", m_discover);
+    m_loadMore->setObjectName("hubLoadMore");
+    m_loadMore->setAccessibleName("Load more datasets");
+    m_loadMore->hide();
+    connect(m_loadMore, &QPushButton::clicked, this, [this] { search(true); });
+    discover->addWidget(m_loadMore, 0, Qt::AlignHCenter);
     layout->addWidget(m_discover);
 
     // ---- Your datasets
@@ -407,39 +414,56 @@ void DatasetHubView::status(const QString &message, const QString &state) {
     m_status->setVisible(!message.isEmpty());
 }
 
-void DatasetHubView::search() {
+void DatasetHubView::search(bool append) {
     if (!m_client || !m_client->isReady()) { status("Connect to the backend to search datasets.", "warn"); return; }
-    m_query = m_search->text().trimmed();
+    if (!append) m_query = m_search->text().trimmed();
     const int generation = ++m_searchGeneration;
+    const int offset = append ? m_results.size() : 0;
     m_searching = true;
-    m_resultCount->setText("Searching Hugging Face…");
+    if (append) {
+        m_loadMore->setEnabled(false);
+        m_loadMore->setText("Loading…");
+    } else {
+        m_resultCount->setText("Searching Hugging Face…");
+    }
     status({});
     QUrlQuery params;
     params.addQueryItem("q", m_query);
-    params.addQueryItem("limit", "24");
+    params.addQueryItem("limit", QString::number(PageSize));
+    if (offset > 0) params.addQueryItem("offset", QString::number(offset));
     QPointer<DatasetHubView> self(this);
-    m_client->get("/datasets/hub/search?" + params.toString(QUrl::FullyEncoded), [self, generation](int code, const QJsonDocument &doc) {
+    m_client->get("/datasets/hub/search?" + params.toString(QUrl::FullyEncoded), [self, generation, append](int code, const QJsonDocument &doc) {
         if (!self || generation != self->m_searchGeneration) return;
         self->m_searching = false;
+        self->m_loadMore->setEnabled(true);
+        self->m_loadMore->setText("Load more datasets");
         if (code != 200 || !doc.isArray()) {
-            self->m_resultCount->clear();
+            if (!append) self->m_resultCount->clear();
             self->status(DatasetDownloads::errorText(code, doc), "error");
             return;
         }
-        self->m_results = doc.array();
-        self->renderResults();
+        const auto page = doc.array();
+        if (!append) self->m_results = {};
+        const int from = self->m_results.size();
+        QSet<QString> shown;
+        for (const auto &value : std::as_const(self->m_results)) shown.insert(value.toObject().value("repo").toString());
+        for (const auto &value : page)
+            if (!shown.contains(value.toObject().value("repo").toString())) self->m_results.append(value);
+        // A full page may have more behind it; the Hub serves the first 1,000 of a search.
+        self->m_hasMore = page.size() == PageSize && self->m_results.size() + PageSize <= 1000;
+        self->renderResults(from);
     });
 }
 
-void DatasetHubView::renderResults() {
-    clear(m_flow);
+void DatasetHubView::renderResults(int from) {
+    if (from == 0) clear(m_flow);
     const int count = m_results.size();
     if (!m_searching)
         m_resultCount->setText(count == 0 ? (m_query.isEmpty() ? QStringLiteral("No datasets found.") : "No datasets match “" + m_query + "”. Try other words, or an exact org/name.")
-                               : countOf(count, "dataset") + (m_query.isEmpty() ? QStringLiteral(" · Popular for fine-tuning; web-scale pre-training corpora are left out until you search")
+                               : countOf(count, "dataset") + (m_hasMore ? QStringLiteral(" shown") : QString()) + (m_query.isEmpty() ? QStringLiteral(" · Popular for fine-tuning; web-scale pre-training corpora are left out until you search")
                                                                                  : " · “" + m_query + "”"));
-    for (const auto &value : m_results) {
-        const auto item = value.toObject();
+    for (int index = from; index < count; ++index) {
+        const auto item = m_results[index].toObject();
         const auto repo = item.value("repo").toString();
         auto *card = new QFrame(m_cardHost);
         card->setObjectName("datasetHubCard");
@@ -527,6 +551,7 @@ void DatasetHubView::renderResults() {
         body->addLayout(footer);
         m_flow->addWidget(card);
     }
+    m_loadMore->setVisible(m_hasMore && count > 0);
 }
 
 void DatasetHubView::openDetails(const QString &repo) {
@@ -642,6 +667,33 @@ void DatasetHubView::renderDetails() {
     if (license.contains("-nc")) tags << "Non-commercial";
     if (data.value("gated").toBool()) tags << "Needs access";
     addPills(identity, tags);
+    // The card's own links, as one small line of text links under the tags.
+    QList<QPair<QString, QString>> links;
+    for (const auto &value : data.value("links").toArray())
+        links << qMakePair(value.toObject().value("label").toString(), value.toObject().value("url").toString());
+    for (const auto &paper : data.value("papers").toArray()) {
+        const auto url = "https://arxiv.org/abs/" + paper.toString();
+        if (std::none_of(links.cbegin(), links.cend(), [&url](const auto &link) { return link.second == url; }))
+            links << qMakePair("Paper, arXiv " + paper.toString(), url);
+    }
+    if (!links.isEmpty()) {
+        QStringList anchors;
+        for (const auto &link : links)
+            anchors << QString("<a href=\"%1\" style=\"color:%2;\">%3</a>")
+                           .arg(link.second.toHtmlEscaped(), Theme::textSecondary(), link.first.toHtmlEscaped());
+        auto *linkRow = new QLabel(anchors.join(QString("&nbsp;&nbsp;·&nbsp;&nbsp;")), identityBody);
+        linkRow->setObjectName("datasetLinks");
+        linkRow->setTextFormat(Qt::RichText);
+        linkRow->setWordWrap(true);
+        linkRow->setTextInteractionFlags(Qt::LinksAccessibleByMouse | Qt::LinksAccessibleByKeyboard);
+        linkRow->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        linkRow->setAccessibleName("Links from the dataset card");
+        connect(linkRow, &QLabel::linkActivated, this, [](const QString &url) {
+            const QUrl target(url);
+            if (target.scheme() == "https" || target.scheme() == "http") QDesktopServices::openUrl(target);
+        });
+        identity->addWidget(linkRow);
+    }
     heading->addWidget(identityBody, 1);
     auto *actions = new QVBoxLayout;
     actions->setSpacing(8);
@@ -736,31 +788,6 @@ void DatasetHubView::renderDetails() {
         body->parentWidget()->setProperty("datasetTopic", section.value("topic").toString());
         for (const auto &text : section.value("paragraphs").toArray()) body->addWidget(paragraph(text.toString(), body->parentWidget()));
         overview->addWidget(body->parentWidget());
-    }
-    QList<QPair<QString, QString>> links;
-    for (const auto &value : data.value("links").toArray())
-        links << qMakePair(value.toObject().value("label").toString(), value.toObject().value("url").toString());
-    for (const auto &paper : data.value("papers").toArray()) {
-        const auto url = "https://arxiv.org/abs/" + paper.toString();
-        if (std::none_of(links.cbegin(), links.cend(), [&url](const auto &link) { return link.second == url; }))
-            links << qMakePair("Paper, arXiv " + paper.toString(), url);
-    }
-    if (!links.isEmpty()) {
-        auto *linkBody = surface(overview->parentWidget(), "Links");
-        auto *host = new QWidget(linkBody->parentWidget());
-        auto *flow = new FlowLayout(host, 6, 6);
-        flow->setContentsMargins(0, 0, 0, 0);
-        for (const auto &link : links) {
-            auto *button = new Button(link.first, host);
-            button->setObjectName("datasetLink");
-            button->setToolTip(link.second);
-            button->setAccessibleName("Open " + link.first);
-            const auto url = link.second;
-            connect(button, &QPushButton::clicked, this, [url] { QDesktopServices::openUrl(QUrl(url)); });
-            flow->addWidget(button);
-        }
-        linkBody->addWidget(host);
-        overview->addWidget(linkBody->parentWidget());
     }
     overview->addStretch();
 

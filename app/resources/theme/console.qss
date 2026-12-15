@@ -668,7 +668,7 @@ QLabel#datasetFieldName { font-family: @monoFont; font-size: 11px; color: @textM
 QLabel#datasetFieldCode { font-family: @monoFont; font-size: 12px; color: @textSecondary; }
 QFrame#datasetTurn { background: transparent; border: none; border-left: 2px solid @divider; }
 QLabel#datasetTurnRole { font-size: 11px; font-weight: 500; color: @textSecondary; }
-QPushButton#datasetLink { font-size: 12px; padding: 4px 10px; min-height: 0; }
+QLabel#datasetLinks { font-size: 12px; color: @textMuted; }
 QFrame#datasetHubCard:hover, QFrame#datasetLocalRow:hover { background: @surfaceFillHover; }
 QDialog#datasetImportDialog QFrame#datasetLocalRow, QDialog#datasetImportDialog QFrame#datasetLocalRow:hover { background: @insetBackground; }
 QLabel#datasetFitStatus { font-family: @headingFont; font-size: 14px; font-weight: 600; color: @textPrimary; }

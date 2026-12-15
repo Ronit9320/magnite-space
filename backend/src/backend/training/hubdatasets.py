@@ -254,7 +254,7 @@ class HubDatasets:
 
     def search(self, q: str, limit: int = 20, offset: int = 0) -> list[dict]:
         kwargs = {"search": q} if q else {"filter": "task_categories:text-generation"}
-        fetch = offset + limit if q else (offset + limit) * 3   # room for the corpora left out
+        fetch = offset + limit if q else (offset + limit) * 3 + 24   # room for the corpora left out
         try:
             found = [_describe(info) for info in self._api().list_datasets(sort="downloads", limit=fetch,
                                                                             expand=SEARCH_FIELDS, **kwargs)]

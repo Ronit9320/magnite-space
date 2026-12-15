@@ -15,6 +15,7 @@ class QBoxLayout;
 class QButtonGroup;
 class QLabel;
 class QLineEdit;
+class QPushButton;
 class QVBoxLayout;
 class TabWidget;
 
@@ -44,8 +45,8 @@ protected:
     void resizeEvent(QResizeEvent *event) override;
 
 private:
-    void search();
-    void renderResults();
+    void search(bool append = false);   // append: the next page of the same search
+    void renderResults(int from = 0);   // from: the first result without a card yet
     void renderDetails();
     void refreshLocal();
     void renderLocal();
@@ -77,6 +78,8 @@ private:
     EmptyState *m_localEmpty = nullptr;
     QVBoxLayout *m_localList = nullptr;
     QJsonArray m_results;
+    QPushButton *m_loadMore = nullptr;
+    bool m_hasMore = false;
     QJsonArray m_localDatasets;
     QSet<QString> m_localRepos;   // Hub repositories already imported (lower case)
     QHash<QString, QJsonObject> m_detailCache;

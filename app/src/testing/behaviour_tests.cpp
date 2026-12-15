@@ -1470,6 +1470,38 @@ void datasetCardChecks() {
     if (dialog) dialog->reject();
 }
 
+// Discover shows a page of datasets at a time; Load more asks for the next and adds its cards.
+void datasetLoadMoreChecks() {
+    auto page = [](int first, int count) {
+        QJsonArray items;
+        for (int i = first; i < first + count; ++i) items.append(QJsonObject{{"repo", QString("org/set-%1").arg(i)}, {"author", "org"}});
+        return json(items);
+    };
+    RouteFixture fixture;
+    if (!fixture.listen(QHostAddress::LocalHost)) { check(false, "fixture listens"); return; }
+    fixture.routes["/datasets/hub/search"] = page(0, 24);
+    fixture.routes["/datasets"] = "[]";
+    BackendClient client;
+    client.setBaseUrl(QString("http://127.0.0.1:%1").arg(fixture.serverPort()));
+    ModelHubPanel hub;
+    hub.resize(1200, 860);
+    hub.setBackendClient(&client);
+    hub.show();
+    for (auto *button : hub.findChildren<QPushButton *>("hubViewTab")) if (button->text() == "Datasets") button->click();
+    auto *view = hub.datasetView();
+    check(waitFor([&hub] { return hub.findChildren<QFrame *>("datasetHubCard").size() == 24; }), "the first page shows 24 datasets");
+    auto *more = view->findChild<QPushButton *>("hubLoadMore");
+    check(more && waitFor([more] { return more->isVisible(); }), "a full page offers Load more");
+    if (!more) return;
+    QPointer<QFrame> firstCard = hub.findChildren<QFrame *>("datasetHubCard").value(0);
+    fixture.routes["/datasets/hub/search"] = page(24, 10);
+    more->click();
+    check(waitFor([&hub] { return hub.findChildren<QFrame *>("datasetHubCard").size() == 34; }), "Load more adds the next page's cards");
+    check(!fixture.targets.filter("/datasets/hub/search?").filter("offset=24").isEmpty(), "Load more asks for the results after the shown ones");
+    check(firstCard && firstCard->isVisible(), "the cards already shown stay where they are");
+    check(waitFor([more] { return !more->isVisible(); }), "a short page is the last: Load more goes away");
+}
+
 void datasetHubViewChecks() {
     RouteFixture fixture;
     if (!fixture.listen(QHostAddress::LocalHost)) { check(false, "fixture listens"); return; }
@@ -1575,12 +1607,15 @@ void datasetHubViewChecks() {
           "the page gives the train split's exact rows and marks a downloaded dataset: " + pageTexts.join(" | "));
     for (const auto &wanted : {"Instruction pairs", "A prompt and a reply in each row", "MIT", "Commercial use allowed", "About this dataset",
                                "Short questions with answers, written by hand for a quiz night.", "How it was made",
-                               "Two volunteers wrote and checked every pair.", "Limitations and risks", "Links", "English",
+                               "Two volunteers wrote and checked every pair.", "Limitations and risks", "English",
                                "Expert generated", "Original data", "With the suggested columns, the first rows become"})
         check(pageTexts.contains(wanted), QString("the page shows ") + wanted + ": " + pageTexts.join(" | "));
-    QStringList linkNames;
-    for (auto *button : view->findChildren<QPushButton *>("datasetLink")) linkNames << button->text();
-    check(linkNames == QStringList{"Homepage", "Paper, arXiv 2110.14168"}, "the page links the card's homepage and paper: " + linkNames.join(" | "));
+    auto *linkRow = view->findChild<QLabel *>("datasetLinks");
+    auto *heading = view->findChild<QLabel *>("hubDetailTitle");
+    check(linkRow && heading && linkRow->parentWidget() == heading->parentWidget() && linkRow->height() <= 30
+          && linkRow->text().contains("href=\"https://example.org/qa\"") && linkRow->text().contains(">Homepage<")
+          && linkRow->text().contains(">Paper, arXiv 2110.14168<"),
+          "the card's links are one small line under the page's title: " + (linkRow ? linkRow->text() : QString()));
     check(pageTexts.contains("Choose columns when downloading") && pageTexts.join("\n").contains("“question” as the prompt"),
           "the page says which columns training would use: " + pageTexts.join(" | "));
     auto *splits = view->findChild<QTableWidget *>("datasetSplitTable");
@@ -1733,6 +1768,7 @@ int runBehaviourChecks() {
     datasetImportHubChecks();
     datasetCardChecks();
     datasetHubViewChecks();
+    datasetLoadMoreChecks();
     datasetLiveChecks();
     fprintf(stderr, "[behaviour] %s (%d failures)\n", failures ? "FAIL" : "PASS", failures);
     return failures;
