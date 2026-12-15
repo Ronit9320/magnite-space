@@ -22,3 +22,4 @@ class AdapterRecord(BaseModel):
     trained_at: str = ""
     meta: dict = Field(default_factory=dict)
     status: str = "ready"
+    missing: bool = False   # a linked adapter's files are gone (computed, not stored)

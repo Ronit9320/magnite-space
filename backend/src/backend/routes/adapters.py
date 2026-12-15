@@ -92,9 +92,22 @@ def _prune_exports(exports: str, max_age_s: float = 86400.0, now: float | None =
     return removed
 
 
+def _with_status(rec: AdapterRecord) -> AdapterRecord:
+    """Linked adapters: whether their files are still there and their base model is in the library."""
+    if not rec.meta.get("linked"):
+        return rec
+    missing = not os.path.isdir(rec.path) or not any(
+        os.path.isfile(os.path.join(rec.path, n)) for n in ("adapter_model.safetensors", "adapter_model.bin"))
+    from backend.routes.models import _registry
+    base = rec.base_model.lower()
+    available = _registry is not None and any(
+        base in (m.id.lower(), m.ref.lower()) for m in _registry.list_models())
+    return rec.model_copy(update={"missing": missing, "meta": {**rec.meta, "base_available": available}})
+
+
 @router.get("", response_model=list[AdapterRecord])
 def list_adapters(q: str = "", base_model: str = ""):
-    recs = _get_store().list()
+    recs = [_with_status(r) for r in _get_store().list()]
     if q:
         recs = [r for r in recs if q.lower() in r.name.lower()]
     if base_model:
@@ -237,7 +250,7 @@ def get_adapter(adapter_id: str):
     rec = _get_store().get(adapter_id)
     if rec is None:
         raise HTTPException(status_code=404, detail=f"No adapter '{adapter_id}'")
-    return rec
+    return _with_status(rec)
 
 
 def _remove_local(rec: AdapterRecord) -> None:
@@ -262,7 +275,8 @@ def delete_adapter(adapter_id: str):
         with sup.operation():
             if sup.active_adapter is not None and sup.active_adapter.id == adapter_id:
                 sup._unload()
-            _remove_local(rec)
+            if not rec.meta.get("linked"):   # a linked adapter's folder is the user's: only the link goes
+                _remove_local(rec)
             store.delete(adapter_id)
     except RuntimeError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc

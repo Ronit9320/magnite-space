@@ -98,7 +98,7 @@ class StartRefusalTests(_Cache, unittest.TestCase):
     def setUp(self):
         super().setUp()
         datasets = MagicMock()
-        datasets.get.return_value = MagicMock(rows=10)
+        datasets.get.return_value = MagicMock(rows=10, missing=False)
         self.manager = TrainingJobManager(str(self.root), MagicMock(), datasets)
         worker_queue, self.manager._queue = self.manager._queue, MagicMock()
         self.addCleanup(worker_queue.put, None)   # an accepted job is never actually trained here
