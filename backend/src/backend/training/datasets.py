@@ -4,16 +4,17 @@ import csv
 import io
 import json
 import os
+import re
 import sqlite3
-
-from backend.database import connection, open_or_quarantine
-from backend.textcheck import ensure_utf8
 import threading
 import time
 import uuid
-from typing import Optional
+from itertools import islice
+from typing import Iterable, Iterator, Optional
 
-from backend.training.schemas import DatasetRecord
+from backend.database import connection, open_or_quarantine
+from backend.textcheck import ensure_utf8
+from backend.training.schemas import DatasetMapping, DatasetRecord
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS datasets (
@@ -28,6 +29,9 @@ CREATE TABLE IF NOT EXISTS datasets (
 );
 """
 
+FORMATS = ("jsonl", "csv", "text", "parquet")
+PARQUET_PACKAGES = "Install the training packages to read Parquet datasets."
+
 
 class RowError(ValueError):
     """A row that cannot become a training sample, with its position in the appended rows."""
@@ -38,13 +42,33 @@ class RowError(ValueError):
 
 APPEND_LIMIT = 5000
 
+# Preview warnings look at the first rows only, so they stay instant for large datasets.
+WARNING_SCAN = 2000
+LONG_ROW_CHARS = 8000     # ~2,000 tokens: longer rows are cut at the training sequence length
+FEW_ROWS = 20
+
+
+def _warnings(total: int, scanned: int, duplicates: int, long_rows: int, unanswered: int) -> list[str]:
+    where = "" if scanned >= total else f" in the first {scanned:,}"
+    notes = []
+    if total < FEW_ROWS:
+        notes.append(f"Only {total} row{'s' if total != 1 else ''}: training may barely change the model.")
+    if duplicates:
+        notes.append(f"{duplicates:,} duplicate row{'s' if duplicates != 1 else ''}{where}.")
+    if long_rows:
+        notes.append(f"{long_rows:,} very long row{'s' if long_rows != 1 else ''}{where}; "
+                     "text past the sequence length is cut off.")
+    if unanswered:
+        notes.append(f"{unanswered:,} chat row{'s' if unanswered != 1 else ''}{where} with no assistant reply.")
+    return notes
+
 
 def _now() -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
 
 class DatasetStore:
-    """Ingests JSONL/CSV/plain-text datasets and normalizes them to JSONL."""
+    """Ingests JSONL/JSON/CSV/Parquet/plain-text datasets and normalizes them to JSONL."""
 
     def __init__(self, data_dir: str, db_path: str):
         self._data_dir = data_dir
@@ -64,49 +88,58 @@ class DatasetStore:
 
     # ---- ingestion ------------------------------------------------------
 
-    def ingest_path(self, path: str, name: str = "", fmt: str = "") -> DatasetRecord:
+    def ingest_path(self, path: str, name: str = "", fmt: str = "",
+                    mapping: DatasetMapping | None = None, max_rows: int | None = None) -> DatasetRecord:
         path = os.path.abspath(path)
         if not os.path.isfile(path):
             raise ValueError(f"Dataset file not found: {path}")
-        fmt = fmt or _detect_format(path)
-        try:
-            with open(path, "r", encoding="utf-8-sig") as f:
-                content = f.read()
-        except UnicodeDecodeError as exc:
-            raise ValueError("Dataset file must be UTF-8 encoded text "
-                             "(JSONL/CSV/plain text)") from exc
-        return self.ingest_content(name=name or os.path.splitext(os.path.basename(path))[0],
-                                   content=content, fmt=fmt, source=path)
+        fmt = _check_format(fmt or _detect_format(path))
+        return self._ingest(read_rows(path, fmt), fmt=fmt, mapping=mapping, max_rows=max_rows, source=path,
+                            name=name or os.path.splitext(os.path.basename(path))[0])
 
-    def ingest_content(self, name: str, content: str, fmt: str = "text",
-                       source: str = "") -> DatasetRecord:
-        content = content.removeprefix("\ufeff")
+    def ingest_files(self, paths: list[str], name: str, fmt: str, source: str,
+                     mapping: DatasetMapping | None = None, max_rows: int | None = None) -> DatasetRecord:
+        """One dataset from several files of one format, read in order (a split's Parquet shards)."""
+        fmt = _check_format(fmt)
+        return self._ingest(_chain_rows(paths, fmt), fmt=fmt, mapping=mapping, max_rows=max_rows,
+                            source=source, name=name)
+
+    def ingest_content(self, name: str, content: str, fmt: str = "text", source: str = "",
+                       mapping: DatasetMapping | None = None, max_rows: int | None = None) -> DatasetRecord:
+        content = content.removeprefix("﻿")
         ensure_utf8(content, "Dataset")
-        fmt = fmt.lower()
-        if fmt not in ("jsonl", "csv", "text"):
-            raise ValueError(f"Unsupported dataset format '{fmt}'")
+        fmt = _check_format(fmt.lower())
+        if fmt == "parquet":
+            raise ValueError("Parquet datasets must be imported from a file")
+        return self._ingest(_rows_from_handle(io.StringIO(content), fmt), fmt=fmt, mapping=mapping,
+                            max_rows=max_rows, source=source, name=name)
 
-        # Normalize to a list of {"text": ...} / {"messages": [...]} dicts.
-        if fmt == "jsonl":
-            samples = _normalize_jsonl(content)
-        elif fmt == "csv":
-            samples = _normalize_csv(content)
-        else:
-            samples = _normalize_text(content)
-
-        if not samples:
-            raise ValueError("Dataset contains no usable samples")
-
+    def _ingest(self, rows: Iterable[tuple[int, object]], *, fmt: str, name: str, source: str,
+                mapping: DatasetMapping | None, max_rows: int | None) -> DatasetRecord:
         dataset_id = uuid.uuid4().hex[:12]
         out_path = os.path.join(self._data_dir, f"{dataset_id}.jsonl")
-        # Encode everything before creating a file: a JSON \\ud800 escape inside a JSONL sample only
-        # becomes a lone surrogate after parsing, and must not leave a half-written orphan behind.
-        payload = "".join(json.dumps(s, ensure_ascii=False) + "\n" for s in samples)
-        ensure_utf8(payload, "Dataset")
+        explicit = mapping is not None and mapping.kind != "auto"
+        count = skipped = 0
         tmp_path = out_path + ".tmp"
         try:
-            with open(tmp_path, "w", encoding="utf-8") as f:
-                f.write(payload)
+            # Samples are written as they are read, so a large file never sits in memory whole.
+            # Everything goes to a temporary file first: a bad row must not leave a half-written orphan.
+            with open(tmp_path, "w", encoding="utf-8") as out:
+                for row_num, obj in rows:
+                    if max_rows and count >= max_rows:
+                        break
+                    sample = normalize_row(obj, mapping if fmt != "text" else None, row_num)
+                    if sample is None:
+                        if explicit:
+                            skipped += 1
+                            continue
+                        raise ValueError(f"Row {row_num}: unsupported or empty training sample")
+                    line = json.dumps(sample, ensure_ascii=False) + "\n"
+                    ensure_utf8(line, "Dataset")
+                    out.write(line)
+                    count += 1
+            if not count:
+                raise ValueError("Dataset contains no usable samples")
             os.replace(tmp_path, out_path)
         finally:
             if os.path.exists(tmp_path):
@@ -117,13 +150,32 @@ class DatasetStore:
             name=name or f"dataset-{dataset_id[:6]}",
             format=fmt,
             path=out_path,
-            rows=len(samples),
+            rows=count,
             size_kb=round(os.path.getsize(out_path) / 1024.0, 1),
             source=source,
             created_at=_now(),
         )
         self._upsert(rec)
-        return rec
+        return rec.model_copy(update={"skipped": skipped})
+
+    def inspect(self, path: str, mapping: DatasetMapping | None = None, limit: int = 3) -> dict:
+        """The first rows of a local file before it is imported: its format, columns, whether the
+        known shapes cover it, and the samples a mapping (or auto-detection) would make."""
+        path = os.path.abspath(path)
+        if not os.path.isfile(path):
+            raise ValueError(f"Dataset file not found: {path}")
+        fmt = _detect_format(path)
+        rows: list = []
+        columns: list[str] = []
+        error = ""
+        try:
+            rows = list(islice(read_rows(path, fmt), 20))
+            columns = _parquet_columns(path) if fmt == "parquet" else _columns(path, fmt, rows)
+        except ValueError as exc:
+            error = str(exc)
+        return describe_rows([obj for _, obj in rows], columns, fmt, mapping, limit, error)
+
+    # ---- appending ------------------------------------------------------
 
     def append_rows(self, rows: list, *, dataset_id: str | None = None,
                     name: str | None = None) -> tuple[DatasetRecord, int]:
@@ -186,27 +238,37 @@ class DatasetStore:
 
     def preview(self, dataset_id: str, limit: int = 3) -> Optional[dict]:
         """What training will read: the samples' kind ("chat", "text" or "mixed"), the first
-        rows (1-10, long text shortened) and the total row count. None for an unknown dataset."""
+        rows (1-10, long text shortened), the total row count and warnings about the data.
+        None for an unknown dataset."""
         rec = self.get(dataset_id)
         if rec is None:
             return None
         limit = max(1, min(int(limit), 10))
         kinds: set[str] = set()
         rows: list[dict] = []
+        seen: set[int] = set()
+        scanned = duplicates = long_rows = unanswered = 0
         with open(rec.path, encoding="utf-8") as f:
-            for index, line in enumerate(f):
-                if index >= 200:   # enough to tell the kind; large files are not read through
+            for line in f:
+                if scanned >= WARNING_SCAN:   # enough to judge; large files are not read through
                     break
                 if not line.strip():
                     continue
+                scanned += 1
                 sample = json.loads(line)
                 kinds.add("chat" if "messages" in sample else "text")
                 if len(rows) < limit:
-                    rows.append({"messages": [{"role": m["role"], "content": _shorten(m["content"])}
-                                              for m in sample["messages"]]}
-                                if "messages" in sample else {"text": _shorten(sample.get("text", ""))})
+                    rows.append(preview_sample(sample))
+                key = hash(line)
+                duplicates += key in seen
+                seen.add(key)
+                long_rows += len(line) > LONG_ROW_CHARS
+                if "messages" in sample:
+                    unanswered += not any(m.get("role") == "assistant" and m.get("content", "").strip()
+                                          for m in sample["messages"])
         kind = kinds.pop() if len(kinds) == 1 else "mixed"
-        return {"kind": kind, "rows": rows, "total": rec.rows}
+        return {"kind": kind, "rows": rows, "total": rec.rows,
+                "warnings": _warnings(rec.rows, scanned, duplicates, long_rows, unanswered)}
 
     def list(self) -> list[DatasetRecord]:
         with self._lock, self._conn() as conn:
@@ -284,6 +346,7 @@ class DatasetStore:
         )
 
 
+
 def _shorten(text: str, limit: int = 240) -> str:
     text = " ".join(text.split())
     return text if len(text) <= limit else text[:limit].rstrip() + "…"
@@ -295,7 +358,172 @@ def _detect_format(path: str) -> str:
         return "jsonl"
     if ext == ".csv":
         return "csv"
+    if ext in (".parquet", ".pq"):
+        return "parquet"
     return "text"
+
+
+def _check_format(fmt: str) -> str:
+    fmt = fmt.lower()
+    if fmt == "json":
+        fmt = "jsonl"
+    if fmt not in FORMATS:
+        raise ValueError(f"Unsupported dataset format '{fmt}'")
+    return fmt
+
+
+# ---- reading rows ----------------------------------------------------------
+# Readers yield (row number, raw row) pairs; row numbers are what the person sees in their file
+# (JSONL line, CSV line with the header as 1, Parquet/JSON-array position from 1).
+
+
+def read_rows(path: str, fmt: str) -> Iterator[tuple[int, object]]:
+    if fmt == "parquet":
+        return _parquet_rows(path)
+    return _file_rows(path, fmt)
+
+
+def _file_rows(path: str, fmt: str) -> Iterator[tuple[int, object]]:
+    try:
+        with open(path, "r", encoding="utf-8-sig", newline="" if fmt == "csv" else None) as handle:
+            yield from _rows_from_handle(handle, fmt)
+    except UnicodeDecodeError as exc:
+        raise ValueError("Dataset file must be UTF-8 encoded text "
+                         "(JSONL/CSV/plain text)") from exc
+
+
+def _chain_rows(paths: list[str], fmt: str) -> Iterator[tuple[int, object]]:
+    offset = 0
+    for path in paths:
+        last = 0
+        for row_num, obj in read_rows(path, fmt):
+            last = row_num
+            yield offset + row_num, obj
+        offset += last
+
+
+def _rows_from_handle(handle, fmt: str) -> Iterator[tuple[int, object]]:
+    if fmt == "jsonl":
+        head = handle.read(4096)
+        handle.seek(0)
+        if head.lstrip().startswith("["):
+            yield from _json_array_rows(handle.read())
+        else:
+            yield from _jsonl_rows(handle)
+    elif fmt == "csv":
+        yield from _csv_rows(handle)
+    else:
+        for index, sample in enumerate(_normalize_text(handle.read()), 1):
+            yield index, sample
+
+
+def _jsonl_rows(handle) -> Iterator[tuple[int, object]]:
+    # Lines end at "\n" only, as the trainer reads them: U+2028 and similar may appear raw inside strings.
+    for i, line in enumerate(handle, 1):
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            yield i, json.loads(line)
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"Row {i}: invalid JSON: {exc.msg}") from exc
+
+
+def _json_array_rows(content: str) -> Iterator[tuple[int, object]]:
+    try:
+        data = json.loads(content)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"Invalid JSON: {exc.msg} (line {exc.lineno})") from exc
+    if not isinstance(data, list):
+        raise ValueError("A JSON dataset must be a list of rows or one JSON object per line")
+    yield from enumerate(data, 1)
+
+
+# Explicit per-field limit in characters; parser failures are user input errors.
+CSV_FIELD_LIMIT = 128 * 1024
+csv.field_size_limit(CSV_FIELD_LIMIT)
+
+
+def _csv_rows(handle) -> Iterator[tuple[int, object]]:
+    reader = csv.DictReader(handle, strict=True)
+    try:
+        if not reader.fieldnames:
+            return
+        for row_num, row in enumerate(reader, 2):
+            if None in row or any(value is None for value in row.values()):
+                raise ValueError(f"Row {row_num}: missing or extra CSV fields")
+            yield row_num, row
+    except csv.Error as exc:
+        raise ValueError(f"Row {reader.line_num}: invalid CSV ({exc}); "
+                         f"maximum field size is {CSV_FIELD_LIMIT} characters") from exc
+
+
+def _pyarrow_parquet():
+    try:
+        import pyarrow.parquet as pq
+    except ImportError as exc:
+        raise ValueError(PARQUET_PACKAGES) from exc
+    return pq
+
+
+def _parquet_rows(path: str) -> Iterator[tuple[int, object]]:
+    pq = _pyarrow_parquet()
+    try:
+        source = pq.ParquetFile(path)
+    except Exception as exc:  # pyarrow raises its own error types for unreadable files
+        raise ValueError(f"Not a readable Parquet file: {exc}") from exc
+    row_num = 0
+    for batch in source.iter_batches(batch_size=512):
+        for row in batch.to_pylist():
+            row_num += 1
+            yield row_num, row
+
+
+def _parquet_columns(path: str) -> list[str]:
+    try:
+        return list(_pyarrow_parquet().ParquetFile(path).schema_arrow.names)
+    except ValueError:
+        raise
+    except Exception as exc:
+        raise ValueError(f"Not a readable Parquet file: {exc}") from exc
+
+
+def _columns(path: str, fmt: str, rows: list) -> list[str]:
+    if fmt == "csv":
+        with open(path, "r", encoding="utf-8-sig", newline="") as handle:
+            return list(csv.DictReader(handle).fieldnames or [])
+    return _row_columns([obj for _, obj in rows])
+
+
+def _row_columns(rows: list) -> list[str]:
+    columns: list[str] = []
+    for obj in rows:
+        if isinstance(obj, dict):
+            columns += [key for key in obj if key not in columns]
+    return columns
+
+
+# ---- turning rows into samples -----------------------------------------------
+
+_ROLES = {"system": "system", "user": "user", "human": "user", "assistant": "assistant",
+          "gpt": "assistant", "bot": "assistant", "model": "assistant", "chatgpt": "assistant"}
+
+
+def _chat(turns, row_num: int) -> list[dict]:
+    """A chat from a list of {role, content} or ShareGPT {from, value} turns."""
+    if not isinstance(turns, list) or not turns:
+        raise ValueError(f"Row {row_num}: invalid chat messages")
+    messages = []
+    for turn in turns:
+        if not isinstance(turn, dict):
+            raise ValueError(f"Row {row_num}: invalid chat messages")
+        role = turn.get("role", turn.get("from"))
+        content = turn.get("content", turn.get("value"))
+        role = _ROLES.get(role.lower()) if isinstance(role, str) else None
+        if role is None or not isinstance(content, str):
+            raise ValueError(f"Row {row_num}: invalid chat messages")
+        messages.append({"role": role, "content": content})
+    return messages
 
 
 def _normalize_sample(obj: dict, row_num: int) -> Optional[dict]:
@@ -307,6 +535,8 @@ def _normalize_sample(obj: dict, row_num: int) -> Optional[dict]:
                 for m in obj["messages"]):
             raise ValueError(f"Row {row_num}: invalid chat messages")
         return {"messages": obj["messages"]}
+    if "conversations" in obj and isinstance(obj["conversations"], list):
+        return {"messages": _chat(obj["conversations"], row_num)}
     if "instruction" in obj and "output" in obj:
         if not all(isinstance(obj.get(k, ""), str) for k in ("instruction", "input", "output")):
             raise ValueError(f"Row {row_num}: instruction fields must be strings")
@@ -337,50 +567,65 @@ def _normalize_sample(obj: dict, row_num: int) -> Optional[dict]:
     return None
 
 
+def _field(obj: dict, column: str, row_num: int) -> str:
+    if column not in obj:
+        raise ValueError(f"Row {row_num}: there is no column '{column}'")
+    value = obj[column]
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, (list, dict)):
+        return json.dumps(value, ensure_ascii=False)
+    return str(value)
+
+
+def normalize_row(obj, mapping: DatasetMapping | None, row_num: int) -> Optional[dict]:
+    """One training sample from one raw row. Auto mode recognises the known shapes and raises
+    for a malformed one; an explicit mapping returns None for a row whose mapped fields are empty."""
+    if mapping is None or mapping.kind == "auto":
+        return _normalize_sample(obj, row_num)
+    if not isinstance(obj, dict):
+        raise ValueError(f"Row {row_num}: expected an object with columns")
+    if mapping.kind == "text":
+        if not mapping.text:
+            raise ValueError("Choose the column that holds the text")
+        text = _field(obj, mapping.text, row_num)
+        return {"text": text} if text.strip() else None
+    if mapping.kind == "messages":
+        if not mapping.messages:
+            raise ValueError("Choose the column that holds the chat")
+        if mapping.messages not in obj:
+            raise ValueError(f"Row {row_num}: there is no column '{mapping.messages}'")
+        turns = obj[mapping.messages]
+        return {"messages": _chat(turns, row_num)} if turns else None
+    if not mapping.prompt or not mapping.response:
+        raise ValueError("Choose the prompt and response columns")
+    prompt = _field(obj, mapping.prompt, row_num)
+    response = _field(obj, mapping.response, row_num)
+    system = _field(obj, mapping.system, row_num) if mapping.system else ""
+    if not prompt.strip() or not response.strip():
+        return None
+    messages = [{"role": "system", "content": system}] if system.strip() else []
+    return {"messages": messages + [{"role": "user", "content": prompt},
+                                    {"role": "assistant", "content": response}]}
+
+
 def _normalize_jsonl(content: str) -> list[dict]:
-    samples = []
-    # Lines end at "\n" only, as the trainer reads them: U+2028 and similar may appear raw inside strings.
-    for i, line in enumerate(content.split("\n"), 1):
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            obj = json.loads(line)
-        except json.JSONDecodeError as exc:
-            raise ValueError(f"Row {i}: invalid JSON: {exc.msg}") from exc
-        s = _normalize_sample(obj, i)
-        if s is not None:
-            samples.append(s)
-        else:
-            raise ValueError(f"Row {i}: unsupported or empty training sample")
-    return samples
-
-
-# Explicit per-field limit in characters; parser failures are user input errors.
-CSV_FIELD_LIMIT = 128 * 1024
-csv.field_size_limit(CSV_FIELD_LIMIT)
+    return _normalized(_rows_from_handle(io.StringIO(content), "jsonl"))
 
 
 def _normalize_csv(content: str) -> list[dict]:
+    return _normalized(_rows_from_handle(io.StringIO(content), "csv"))
+
+
+def _normalized(rows: Iterable[tuple[int, object]]) -> list[dict]:
     samples = []
-    reader = csv.DictReader(io.StringIO(content), strict=True)
-    try:
-        cols = reader.fieldnames
-        if not cols:
-            return samples
-        for row_num, row in enumerate(reader, 2):
-            if None in row or any(value is None for value in row.values()):
-                raise ValueError(f"Row {row_num}: missing or extra CSV fields")
-            if any(key in cols for key in ("text", "instruction", "prompt", "content", "input")):
-                sample = _normalize_sample(row, row_num)
-            else:
-                text = next((row[c] for c in cols if row[c].strip()), "")
-                sample = {"text": text} if text else None
-            if sample is None:
-                raise ValueError(f"Row {row_num}: unsupported or empty training sample")
-            samples.append(sample)
-    except csv.Error as exc:
-        raise ValueError(f"Row {reader.line_num}: invalid CSV ({exc}); maximum field size is {CSV_FIELD_LIMIT} characters") from exc
+    for row_num, obj in rows:
+        sample = _normalize_sample(obj, row_num)
+        if sample is None:
+            raise ValueError(f"Row {row_num}: unsupported or empty training sample")
+        samples.append(sample)
     return samples
 
 
@@ -405,6 +650,80 @@ def _normalize_text(content: str) -> list[dict]:
 
 
 def _sentences(paragraph: str) -> list[str]:
-    import re
-
     return [s.strip() for s in re.split(r"(?<=[.!?])\s+", paragraph) if s.strip()]
+
+
+# ---- describing rows before import ---------------------------------------------
+
+_PROMPT_NAMES = ("prompt", "question", "query", "instruction", "input", "user", "q", "source", "context")
+_RESPONSE_NAMES = ("response", "answer", "output", "completion", "assistant", "target", "a", "reply", "label")
+_SYSTEM_NAMES = ("system", "system_prompt")
+_CHAT_NAMES = ("messages", "conversations", "conversation", "chat", "dialog", "dialogue", "turns")
+
+
+def suggest_mapping(columns: list[str], rows: list) -> DatasetMapping:
+    """A best guess for a file whose columns are not a known shape, to pre-fill the mapping form."""
+    lower = {c.lower(): c for c in columns}
+    pick = lambda names: next((lower[n] for n in names if n in lower), "")  # noqa: E731
+    chat = pick(_CHAT_NAMES)
+    if not chat:
+        chat = next((c for c in columns if rows and isinstance(rows[0], dict)
+                     and isinstance(rows[0].get(c), list) and rows[0][c] and isinstance(rows[0][c][0], dict)), "")
+    if chat:
+        return DatasetMapping(kind="messages", messages=chat)
+    prompt, response = pick(_PROMPT_NAMES), pick(_RESPONSE_NAMES)
+    if prompt and response and prompt != response:
+        return DatasetMapping(kind="prompt_response", prompt=prompt, response=response, system=pick(_SYSTEM_NAMES))
+    text_columns = [c for c in columns if rows and isinstance(rows[0], dict) and isinstance(rows[0].get(c), str)]
+    longest = max(text_columns, key=lambda c: len(rows[0][c]), default=columns[0] if columns else "")
+    return DatasetMapping(kind="text", text=longest)
+
+
+def preview_sample(sample: dict) -> dict:
+    if "messages" in sample:
+        return {"messages": [{"role": m["role"], "content": _shorten(m["content"])} for m in sample["messages"]]}
+    return {"text": _shorten(sample.get("text", ""))}
+
+
+def _raw_preview(obj) -> object:
+    if not isinstance(obj, dict):
+        return _shorten(json.dumps(obj, ensure_ascii=False), 160)
+    return {key: _shorten(value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str), 160)
+            for key, value in obj.items()}
+
+
+def describe_rows(rows: list, columns: list[str], fmt: str, mapping: DatasetMapping | None,
+                  limit: int = 3, error: str = "") -> dict:
+    """What the import form shows for the first rows of a file or a Hub split."""
+    detected: DatasetMapping | None = DatasetMapping(kind="auto")
+    if fmt != "text" and rows:
+        try:
+            if any(_normalize_sample(obj, i) is None for i, obj in enumerate(rows[:5], 1)):
+                detected = None
+        except ValueError:
+            detected = None
+    suggested = detected or suggest_mapping(columns, rows)
+    use = mapping or detected
+    samples: list[dict] = []
+    skipped = 0
+    if use is not None and not error:
+        try:
+            for index, obj in enumerate(rows, 1):
+                sample = normalize_row(obj, use if fmt != "text" else None, index)
+                if sample is None:
+                    skipped += 1
+                elif len(samples) < limit:
+                    samples.append(preview_sample(sample))
+        except ValueError as exc:
+            error = str(exc)
+    return {
+        "format": fmt,
+        "columns": columns,
+        "detected": detected.model_dump() if detected else None,
+        "suggested": suggested.model_dump(),
+        "needs_mapping": detected is None,
+        "rows": [_raw_preview(obj) for obj in rows[:limit]],
+        "samples": samples,
+        "skipped": skipped,
+        "error": error,
+    }
