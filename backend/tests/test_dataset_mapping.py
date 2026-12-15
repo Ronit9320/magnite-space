@@ -1,4 +1,5 @@
 """Dataset import: Parquet, JSON arrays, ShareGPT, column mapping, row caps, inspect and warnings."""
+import importlib.util
 import json
 import tempfile
 import unittest
@@ -10,6 +11,9 @@ from fastapi import HTTPException
 from backend.routes import training as training_routes
 from backend.training.datasets import DatasetStore
 from backend.training.schemas import DatasetInspectRequest, DatasetMapping
+
+
+needs_pyarrow = unittest.skipUnless(importlib.util.find_spec("pyarrow"), "pyarrow is not installed (ml extra)")
 
 
 def _read(path):
@@ -36,6 +40,7 @@ class DatasetMappingTests(unittest.TestCase):
         pq.write_table(pa.table(columns), str(path))
         return str(path)
 
+    @needs_pyarrow
     def test_parquet_ingest(self):
         path = self.parquet("alpaca.parquet", {"instruction": ["a", "b", "c"], "input": ["", "", ""],
                                                "output": ["x", "y", "z"]})

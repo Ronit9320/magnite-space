@@ -665,7 +665,8 @@ QLabel#hubDialogTitle { font-family: @headingFont; font-size: 24px; font-weight:
 QPushButton#datasetSourceTab, QPushButton#hubViewTab { background: transparent; color: @textMuted; border: none; border-radius: 8px; padding: 6px 12px; min-height: 16px; font-size: 12px; font-weight: 500; }
 QPushButton#datasetSourceTab:hover, QPushButton#hubViewTab:hover { color: @textPrimary; }
 QPushButton#datasetSourceTab:checked, QPushButton#hubViewTab:checked { background: @surfaceFillActive; color: @textPrimary; }
-QPushButton#datasetSourceTab:focus, QPushButton#hubViewTab:focus { border: 1px solid @accentLabel; }
+QPushButton#datasetSourceTab:focus, QPushButton#hubViewTab:focus { border: none; background: @surfaceFillHover; }
+QPushButton#datasetSourceTab:checked:focus, QPushButton#hubViewTab:checked:focus { background: @surfaceFillActive; }
 QListWidget#datasetHubResults { background: @insetBackground; border: 1px solid transparent; border-radius: 8px; outline: 0; padding: 4px; }
 QListWidget#datasetHubResults::item { color: @textPrimary; padding: 6px 8px; border-radius: 6px; }
 QListWidget#datasetHubResults::item:hover { background: @surfaceFillHover; }
@@ -674,6 +675,14 @@ QLabel#datasetImportPreview, QLabel#trainingDatasetSamples { background: @insetB
 QLabel#trainingDatasetWarnings { color: @statusWarning; font-size: 11px; }
 QFrame#datasetHubCard, QFrame#datasetLocalRow { background: @surfaceFill; border: 1px solid transparent; border-radius: 10px; }
 QTextBrowser#datasetReadme, QTextBrowser#datasetReadme:focus { background: transparent; border: none; padding: 0; }
+QLabel#datasetProse { font-size: 13px; color: @textPrimary; }
+QLabel#datasetProse[unknown="true"], QLabel#datasetFieldCode[unknown="true"] { color: @textMuted; font-style: italic; }
+QLabel#hubCardDescription[unknown="true"] { color: @textMuted; }
+QLabel#datasetFieldName { font-family: @monoFont; font-size: 11px; color: @textMuted; }
+QLabel#datasetFieldCode { font-family: @monoFont; font-size: 12px; color: @textSecondary; }
+QFrame#datasetTurn { background: transparent; border: none; border-left: 2px solid @divider; }
+QLabel#datasetTurnRole { font-size: 11px; font-weight: 500; color: @textSecondary; }
+QLabel#datasetLinks { font-size: 12px; color: @textMuted; }
 QFrame#datasetHubCard:hover, QFrame#datasetLocalRow:hover { background: @surfaceFillHover; }
 QDialog#datasetImportDialog QFrame#datasetLocalRow, QDialog#datasetImportDialog QFrame#datasetLocalRow:hover { background: @insetBackground; }
 QLabel#datasetFitStatus { font-family: @headingFont; font-size: 14px; font-weight: 600; color: @textPrimary; }
