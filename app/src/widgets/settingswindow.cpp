@@ -91,6 +91,7 @@ SettingsWindow::SettingsWindow(SettingsPanel* panel, QWidget* parent)
       m_fade(new QPropertyAnimation(this, "windowOpacity", this)) {
     setObjectName("settingsWindow");
     setWindowTitle("Settings — Magnite Space");
+    m_preferred = QSize(1180, 820);   // long lists (Files on this device) need the room
     setUp(panel);
     connect(panel, &SettingsPanel::closeRequested, this, &QDialog::reject);
     connect(panel, &SettingsPanel::settingsChanged, this, [this] {
@@ -117,7 +118,7 @@ void SettingsWindow::setUp(QWidget* panel) {
     setAttribute(Qt::WA_TranslucentBackground);
     setWindowModality(Qt::WindowModal);
     setMinimumSize(760, 560);
-    resize(960, 662);
+    resize(m_preferred.width(), m_preferred.height() - 58);
     auto* body = new QVBoxLayout(this);
     body->setContentsMargins(1, 1, 1, 1);
     body->addWidget(panel);
@@ -134,10 +135,8 @@ void SettingsWindow::setUp(QWidget* panel) {
 void SettingsWindow::positionWindow() {
     const auto parent = parentWidget();
     const auto available = parent->screen()->availableGeometry();
-    // Settings gets a roomier window (sidebar plus a readable column); other utility windows stay compact.
-    const bool settings = objectName() == "settingsWindow";
-    const QSize wanted(qMin(settings ? 1180 : 960, qMin(parent->width() - 40, available.width() - 32)),
-                       qMin(settings ? 820 : 720, qMin(parent->height() - 40, available.height() - 32)));
+    const QSize wanted(qMin(m_preferred.width(), qMin(parent->width() - 40, available.width() - 32)),
+                       qMin(m_preferred.height(), qMin(parent->height() - 40, available.height() - 32)));
     resize(wanted.expandedTo(minimumSize()).boundedTo(available.size()));
     move(parent->frameGeometry().center() - rect().center());
 }

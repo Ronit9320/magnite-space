@@ -1,4 +1,5 @@
 #include "widgets/confirmation.h"
+#include "linkedlabel.h"
 #include "widgets/librarydialog.h"
 #include <QFileInfo>
 #include "panels/adapterspanel.h"
@@ -125,6 +126,7 @@ void AdaptersPanel::refresh() {
             if (!value.isObject()) continue;
             const QJsonObject adapter = value.toObject();
             auto *card = new AdapterCard(adapter, m_cardHost, m_embedded);
+            connect(card, &AdapterCard::findBaseRequested, this, &AdaptersPanel::openModelRequested);
             connect(card, &AdapterCard::runDetailsRequested, this, &AdaptersPanel::runDetailsRequested);
             connect(card, &AdapterCard::activateRequested, this, &AdaptersPanel::onActivate);
             connect(card, &AdapterCard::exportRequested, this, &AdaptersPanel::onExportAdapter);
@@ -191,7 +193,11 @@ void AdaptersPanel::onActivate(AdapterCard *card) {
 void AdaptersPanel::onDeleteAdapter(AdapterCard *card) {
     const QString id = card ? card->id() : QString();
     if (id.isEmpty() || !m_client || !m_client->isReady()) return;
-    if (!Ui::confirmRemoval(this,"Delete adapter?","Delete “"+id+"” and its local weights? Export a copy first if you want to keep it.")) return;
+    if (Linked::isLinked(card->data())) {
+        const QString folder = Linked::shortPath(Linked::folderOf(card->data()));
+        if (!Ui::confirmRemoval(this, "Remove adapter?", "Remove “" + id + "” from your adapters?\n\nIts folder stays in "
+                                + folder + ", and later scans leave it out.", "Remove")) return;
+    } else if (!Ui::confirmRemoval(this,"Delete adapter?","Delete “"+id+"” and its local weights? Export a copy first if you want to keep it.")) return;
     m_client->remove("/adapters/" + id, [this, id](int status, const QJsonDocument &) {
         if (status == 204 || status == 404) {
             if (status == 204) emit adapterActivity(id, "Removal", "Completed");

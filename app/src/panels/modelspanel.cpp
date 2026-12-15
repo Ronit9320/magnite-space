@@ -1,4 +1,5 @@
 #include "widgets/librarydialog.h"
+#include "linkedlabel.h"
 #include "textformat.h"
 #include "widgets/confirmation.h"
 #include "panels/modelspanel.h"
@@ -703,6 +704,9 @@ void ModelsPanel::confirmAndDelete(const QJsonObject &model, int dependentAdapte
     message += size == "-" ? "." : QString(" and frees about %1.").arg(size);
     if (source == "local")
         message = QString("Remove “%1” from Library? The original GGUF file stays in place.").arg(model.value("name").toString());
+    if (Linked::isLinked(model))
+        message = QString("Remove “%1” from your library?\n\nThe files stay in %2, and later scans leave them out.")
+                      .arg(model.value("name").toString(), Linked::shortPath(Linked::folderOf(model)));
     if (source == "huggingface")
         message += "\n\nIt is stored in the shared Hugging Face cache, so other tools that use that cache will lose it too.";
     else if (source == "ollama")

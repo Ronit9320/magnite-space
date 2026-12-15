@@ -294,7 +294,7 @@ with TestClient(app) as client:
 print('PASS')
 '''
         with tempfile.TemporaryDirectory() as root:
-            env = {**os.environ, 'MAGNITE_HOME': root, 'HF_HUB_CACHE': str(Path(root) / 'hub'),
+            env = {**os.environ, 'MAGNITE_HOME': root, 'HF_HUB_CACHE': str(Path(root) / 'hub'), 'MAGNITE_STARTUP_SCAN': '0',
                    'PYTHONPATH': str(Path(__file__).resolve().parents[1] / 'src')}
             result = subprocess.run([sys.executable, '-c', code], env=env,
                                     text=True, capture_output=True, timeout=30)

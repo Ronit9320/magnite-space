@@ -7,6 +7,7 @@
 class QTimer;
 class StorageSummary;
 class DiagnosticsSummary;
+class DeviceFilesView;
 class QComboBox;
 class QCheckBox;
 class QLineEdit;
@@ -33,6 +34,7 @@ class SettingsPanel : public BasePanel {
     void setChatContext(ChatStore* store, ChatPanel* chat);
     void setRuntimeLogs(std::function<QString()> logs) { m_runtimeLogs = std::move(logs); }
     void selectCategory(int index);
+    void selectStorageTab(int index);   // Storage & privacy: 0 Storage, 1 Files on this device, 2 Account & privacy
     void refreshDetails();
   signals:
     void settingsChanged();
@@ -102,6 +104,8 @@ class SettingsPanel : public BasePanel {
     QCheckBox* m_confirmChatDelete = nullptr;
     QCheckBox* m_automatic = nullptr;
     QPushButton* m_storageSave = nullptr;
+    class SegmentedTabBar* m_storageTabs = nullptr;
+    QList<QWidget*> m_storagePanes;
     QPushButton* m_deleteChats = nullptr;
     QLabel* m_statusLabel = nullptr;
     QLabel* m_updateStatus = nullptr;
@@ -116,19 +120,13 @@ class SettingsPanel : public BasePanel {
     QLabel* m_effectivePath = nullptr;
     DiagnosticsSummary* m_diagnostics = nullptr;
     QLabel* m_chatCount = nullptr;
-    QWidget* m_partialHost = nullptr;
+    DeviceFilesView* m_deviceFiles = nullptr;
     QLabel* m_profileAvatar = nullptr;
     QLabel* m_profileTitle = nullptr;
     QLabel* m_profileSince = nullptr;
     QLabel* m_profileStatus = nullptr;
     QMap<QString, QLabel*> m_statValues, m_statDetails;
     bool m_profileBusy = false;
-    QLabel* m_partialSummary = nullptr;
-    QPushButton* m_partialScan = nullptr;
-    QPushButton* m_partialDeleteAll = nullptr;
-    QList<QJsonObject> m_partials;
-    bool m_partialBusy = false;
-    bool m_partialLoaded = false;
     QList<QPushButton*> m_navigation;
     MotionValue* m_pageMotion = nullptr;
     QGraphicsOpacityEffect* m_pageEffect = nullptr;
@@ -142,10 +140,7 @@ class SettingsPanel : public BasePanel {
     std::function<QString()> m_runtimeLogs;
     bool m_loading = false;
     void refreshPackages();
-    void refreshPartials();
     void refreshProfile();
-    void renderPartials();
-    void deletePartials(const QStringList& repos);
     void installPackage(const QJsonObject& package);
     void cancelInstall();
     void pollInstall();

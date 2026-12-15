@@ -254,6 +254,21 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         (model_dir/'model.gguf').unlink()
         self.assertEqual(self.sup._resolve_engine(None,record.id)[0],'torch')
 
+    async def test_linked_local_folder_uses_folder_engine(self):
+        folder = self.root/'linked-model'
+        folder.mkdir()
+        (folder/'config.json').write_text('{"architectures":["LlamaForCausalLM"]}')
+        (folder/'model.safetensors').write_bytes(b'w'*64)
+        record = ModelRecord(id='local:linkedfolder',name='linked',ref='linked',source='local',path=str(folder),
+                             meta={'linked':True,'found_in':'downloads'})
+        models._get_registry()._store.upsert(record)
+        self.assertEqual(self.sup._resolve_engine(None,record.id),('torch',str(folder)))
+        gguf_file = self.root/'linked.gguf'
+        gguf_file.write_bytes(b'GGUF')
+        record = ModelRecord(id='local:linkedfile',name='f',ref='linked.gguf',source='local',path=str(gguf_file))
+        models._get_registry()._store.upsert(record)
+        self.assertEqual(self.sup._resolve_engine(None,record.id),('llamacpp',str(gguf_file)))
+
     async def test_lifecycle_rejects_concurrent_changes(self):
         stream=self.sup.chat_stream([ChatMessage(role='user',content='hi')])
         await anext(stream)

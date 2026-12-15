@@ -1,4 +1,5 @@
 #include "panels/modelcard.h"
+#include "linkedlabel.h"
 #include "textformat.h"
 
 #include "theme.h"
@@ -89,6 +90,14 @@ ModelCard::ModelCard(const QJsonObject &data, bool isHub, QWidget *parent, bool 
         auto *size = new QLabel(formatSizeMb(data.value("size_mb").toDouble()), this);
         size->setObjectName(QStringLiteral("cardMeta"));
         metaRow->addWidget(size);
+        const QString linked = Linked::label(data);
+        if (!linked.isEmpty()) {
+            auto *where = new QLabel(QStringLiteral("· ") + linked, this);
+            where->setObjectName(QStringLiteral("cardMeta"));
+            where->setProperty("linkedLabel", true);
+            where->setToolTip(data.value("path").toString());
+            metaRow->addWidget(where);
+        }
     }
     metaRow->addStretch(1);
     layout->addLayout(metaRow);
@@ -127,6 +136,10 @@ ModelCard::ModelCard(const QJsonObject &data, bool isHub, QWidget *parent, bool 
     action->setObjectName("primaryBtn");
     action->setProperty("libraryPrimaryAction", true);   // the Library places Pin right after it
     m_actionButton = action;
+    if (loads && data.value("missing").toBool()) {   // a linked model whose files are gone
+        action->setEnabled(false);
+        action->setToolTip("The linked files are missing: " + data.value("path").toString());
+    }
     if (isHub) {
         actions->addWidget(state,1);
     } else {
@@ -134,10 +147,11 @@ ModelCard::ModelCard(const QJsonObject &data, bool isHub, QWidget *parent, bool 
         // narrow card never has to squeeze three things into one row.
         layout->addWidget(state);
         actions->addStretch(1);
-        m_deleteButton = new Button("Delete",this);
+        const bool linkedModel = Linked::isLinked(data);
+        m_deleteButton = new Button(linkedModel ? "Remove" : "Delete",this);
         m_deleteButton->setObjectName("cardDanger");
         m_deleteButton->setCursor(Qt::PointingHandCursor);
-        m_deleteButton->setAccessibleName("Delete model "+m_id);
+        m_deleteButton->setAccessibleName((linkedModel ? "Remove model " : "Delete model ")+m_id);
         actions->addWidget(m_deleteButton);
     }
     actions->addWidget(action);
