@@ -89,6 +89,8 @@ def remove_folder(path: str = Query(min_length=1, max_length=4096)):
         return {"links_removed": _require().remove_folder(path)}
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=f"Not a scanned folder: {path}") from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 @router.post("/ignored/restore")
@@ -114,6 +116,8 @@ def _deleting(action):
         raise HTTPException(status_code=404, detail="Nothing with that id; scan again") from exc
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except OSError as exc:   # a locked or vanished file: nothing was removed from the library
+        raise HTTPException(status_code=409, detail=f"Could not delete it: {exc}") from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except RuntimeError as exc:
@@ -121,10 +125,10 @@ def _deleting(action):
 
 
 @router.delete("/leftovers")
-def delete_leftovers(id: str = Query(default="", max_length=64), all: bool = False):
+def delete_leftovers(id: str = Query(default="", max_length=64), all: bool = False, generation: int = -1):
     scanner = _require()
     if all:
-        return _deleting(scanner.delete_all_leftovers)
+        return _deleting(lambda: scanner.delete_all_leftovers(generation))
     return _deleting(lambda: scanner.delete_leftover(id))
 
 
@@ -138,5 +142,31 @@ def delete_other(id: str = Query(min_length=1, max_length=512)):
 def delete_linked_file(kind: Literal["model", "adapter", "dataset"],
                        id: str = Query(min_length=1, max_length=200)):
     scanner = _require()
+    try:
+        record = scanner.linked_record(kind, id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Nothing with that id; scan again") from exc
+    problem = _in_use(kind, id, record)
+    if problem:
+        raise HTTPException(status_code=409, detail=problem)
     return _deleting(lambda: scanner.delete_linked_file(kind, id))
+
+
+def _in_use(kind: str, item_id: str, record) -> str:
+    """Why the item's files cannot be deleted now (loaded, training, active), or ""."""
+    from backend.inference.supervisor import get_supervisor
+    from backend.routes.training import _manager
+    sup = get_supervisor()
+    if kind == "model":
+        references = {item_id, record.path, record.ref}
+        if sup._engine is not None and sup.model_ref in references:
+            return "Unload this model before deleting its files."
+        if _manager and any(j.status in ("queued", "running") and j.base_model in references for j in _manager.list()):
+            return "Cancel training jobs using this model before deleting its files."
+    elif kind == "adapter":
+        if sup.active_adapter is not None and sup.active_adapter.id == item_id:
+            return "Switch off this adapter before deleting its files."
+    elif record.id in _require().datasets._users:
+        return "A training job is reading this dataset; delete it when the job ends."
+    return ""
 

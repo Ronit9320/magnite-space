@@ -379,7 +379,10 @@ void DeviceFilesView::deleteLeftovers(const QString &id, qint64 bytes, const QSt
     m_busy = true;
     setResults(m_results);
     QPointer<DeviceFilesView> self(this);
-    const QString path = id.isEmpty() ? "/storage/leftovers?all=true" : "/storage/leftovers?" + query({{"id", id}});
+    // "all" names the scan the user confirmed: a newer scan's items are never deleted unseen.
+    const QString path = id.isEmpty()
+        ? "/storage/leftovers?" + query({{"all", "true"}, {"generation", QString::number(m_results.value("generation").toInt())}})
+        : "/storage/leftovers?" + query({{"id", id}});
     m_client->remove(path, [self](int status, const QJsonDocument &doc) {
         if (!self) return;
         self->m_busy = false;

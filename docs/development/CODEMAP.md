@@ -297,7 +297,7 @@ and ui-check suites in `app/src/testing/`.
 | `backend.inference.engines.torch` | `live_blueprint_benchmark.py`, `test_inference_requests.py`, `test_regressions.py` |
 | `backend.inference.engines.vllm` | `test_regressions.py` |
 | `backend.inference.schemas` | `test_context_window.py`, `test_rag_context_packing.py`, `test_regressions.py` |
-| `backend.inference.supervisor` | `test_model_delete.py`, `test_regressions.py` |
+| `backend.inference.supervisor` | `test_device_scan_routes.py`, `test_model_delete.py`, `test_regressions.py` |
 | `backend.local_access` | `live_blueprint_support.py`, `test_blueprint_files.py`, `test_blueprint_workflows.py`, `test_blueprints.py`, `test_local_access.py`, `test_runtime_packages.py`, `test_system_settings.py`, `test_tool_approvals.py` |
 | `backend.main` | `test_parent_watch.py` |
 | `backend.maintenance` | `test_local_access.py`, `test_system_settings.py`, `test_updates.py` |

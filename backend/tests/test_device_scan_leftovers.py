@@ -38,8 +38,9 @@ class Leftovers(unittest.TestCase):
     def repo(self, repo_id: str) -> Path:
         return self.hub / ("models--" + repo_id.replace("/", "--"))
 
-    def find(self, library=(), active=(), partials=()):
-        return find_leftovers(self.hub, self.datasets, set(library), set(active), list(partials))
+    def find(self, library=(), active=(), partials=(), recent_guard=False):
+        return find_leftovers(self.hub, self.datasets, set(library), set(active), list(partials),
+                              recent_seconds=3600 if recent_guard else 0)
 
     def test_no_weights_folder(self):
         folder = self.repo("Qwen/Qwen3.5-2B")
@@ -84,7 +85,7 @@ class Leftovers(unittest.TestCase):
         os.utime(shared / "66bd", (old, old))
         self.assertEqual([i for i in self.find() if i.kind == "unused_file"], [])
         (shared / "66bd.refs").write_bytes(b"models--org--gone/blobs/abc\n")   # fresh mtime: may be arriving
-        self.assertEqual([i for i in self.find() if i.kind == "unused_file"], [])
+        self.assertEqual([i for i in self.find(recent_guard=True) if i.kind == "unused_file"], [])
 
     def test_unused_repo_blob(self):
         folder = self.repo("org/m")
@@ -121,6 +122,27 @@ class Leftovers(unittest.TestCase):
         pth = write(folder / "blobs" / "p", b"p")
         link(folder / "snapshots" / "r1", "original/consolidated.00.pth", pth)
         self.assertNotIn("original_weights", [i.kind for i in self.find()])
+
+    def test_full_models_in_other_layouts_are_not_leftovers(self):
+        for repo, files in {"org/diffusers": ["transformer/diffusion_pytorch_model.safetensors", "model_index.json"],
+                            "org/whisper": ["ggml-base.bin"], "org/onnx": ["onnx/model.onnx", "config.json"],
+                            "org/big": ["weights.data"]}.items():
+            folder = self.repo(repo)
+            for name in files:
+                size = 60_000_000 if name == "weights.data" else 64
+                blob = write(folder / "blobs" / name.replace("/", "_"), b"w" * size)
+                link(folder / "snapshots" / "r1", name, blob)
+        self.assertEqual([i for i in self.find() if i.kind == "no_weights"], [])
+
+    def test_recently_changed_repo_folders_are_not_leftovers(self):
+        folder = self.repo("org/arriving")
+        link(folder / "snapshots" / "r1", "config.json", write(folder / "blobs" / "c"))
+        write(folder / "blobs" / "unused", b"u")
+        self.assertEqual(self.find(recent_guard=True), [])
+
+    def test_datasets_downloads_folder_is_not_a_dataset(self):
+        write(self.datasets / "downloads" / "extracted" / "abc" / "train.jsonl", b"{}")
+        self.assertEqual(self.find(), [])
 
     def test_unfinished_dataset(self):
         top = self.datasets / "HuggingFaceH4___ultrachat_200k"

@@ -13,7 +13,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
-RECENT_SECONDS = 3600   # a root blob touched this recently may still be arriving from another tool
+RECENT_SECONDS = 3600   # anything touched this recently may still be arriving from another tool
+# A snapshot holding any of these, or any file this large, has model weights in some layout
+# (Transformers, diffusers, ONNX, CoreML, whisper.cpp, single-file checkpoints, GGUF, …).
+WEIGHT_SUFFIXES = {".safetensors", ".bin", ".pt", ".pth", ".ckpt", ".onnx", ".gguf", ".mlmodel", ".msgpack", ".h5",
+                   ".tflite", ".npz"}
+LARGE_FILE = 50_000_000
 
 
 @dataclass(frozen=True)
@@ -71,10 +76,40 @@ def _snapshot_links(hub: Path) -> dict[Path, list[Path]]:
 
 def _has_weights(snapshot: Path) -> bool:
     from backend.models.registry import ModelRegistry
-    return ModelRegistry._has_model_weights(snapshot)
+    if ModelRegistry._has_model_weights(snapshot):
+        return True
+    for root, dirs, files in os.walk(snapshot):
+        if any(d.endswith((".mlmodelc", ".mlpackage")) for d in dirs):
+            return True
+        for name in files:
+            entry = Path(root) / name
+            try:
+                if entry.suffix.lower() in WEIGHT_SUFFIXES or entry.stat().st_size >= LARGE_FILE:
+                    return True
+            except OSError:
+                continue
+    return False
 
 
-def _hub_leftovers(hub: Path, library: set[Path], active: set[str], partials: list[dict]) -> list[Leftover]:
+def _recent(path: Path, seconds: float) -> bool:
+    """Whether anything in `path` (links themselves, not their targets) changed in the last `seconds`."""
+    if seconds <= 0:
+        return False
+    cutoff = time.time() - seconds
+    try:
+        if path.lstat().st_mtime >= cutoff:
+            return True
+        for root, dirs, files in os.walk(path):
+            for name in dirs + files:
+                if (Path(root) / name).lstat().st_mtime >= cutoff:
+                    return True
+    except OSError:
+        return True   # changing under us: leave it alone
+    return False
+
+
+def _hub_leftovers(hub: Path, library: set[Path], active: set[str], partials: list[dict],
+                   recent_seconds: float) -> list[Leftover]:
     found: list[Leftover] = []
     partial_repos = {p["repo"].lower() for p in partials}
     for partial in partials:
@@ -88,7 +123,7 @@ def _hub_leftovers(hub: Path, library: set[Path], active: set[str], partials: li
         if not folder.is_dir() or folder.is_symlink():
             continue
         repo = _repo_id(folder)
-        if repo.lower() in active:
+        if repo.lower() in active or _recent(folder, recent_seconds):
             continue
         snapshots = [s for s in (folder / "snapshots").glob("*") if s.is_dir()]
         in_library = any(Path(p).is_relative_to(folder) for p in library)
@@ -114,7 +149,7 @@ def _hub_leftovers(hub: Path, library: set[Path], active: set[str], partials: li
         if (not blob.is_file() or blob.name.startswith(".") or blob.suffix in (".lock", ".refs")
                 or blob.resolve() in links):
             continue
-        if not _root_blob_unused(blob, hub):
+        if not _root_blob_unused(blob, hub, recent_seconds):
             continue
         found.append(_make("unused_file", blob, blob.stat().st_size, "", "Unused shared file"))
     return found
@@ -132,10 +167,9 @@ def _original_only_blobs(original: Path, links: dict[Path, list[Path]]) -> dict[
     return blobs
 
 
-def _root_blob_unused(blob: Path, hub: Path) -> bool:
+def _root_blob_unused(blob: Path, hub: Path, recent_seconds: float) -> bool:
     siblings = [blob, blob.with_name(blob.name + ".lock"), blob.with_name(blob.name + ".refs")]
-    newest = max(p.stat().st_mtime for p in siblings if p.exists())
-    if time.time() - newest < RECENT_SECONDS:
+    if any(_recent(p, recent_seconds) for p in siblings if p.exists()):
         return False
     refs = blob.with_name(blob.name + ".refs")
     try:
@@ -145,9 +179,11 @@ def _root_blob_unused(blob: Path, hub: Path) -> bool:
     return not any((hub / line).exists() for line in lines if ".." not in Path(line).parts)
 
 
-def _dataset_leftovers(datasets: Path) -> list[Leftover]:
+def _dataset_leftovers(datasets: Path, recent_seconds: float) -> list[Leftover]:
     found = []
     for top in sorted(p for p in datasets.iterdir() if p.is_dir() and not p.name.startswith(("_", "."))):
+        if top.name == "downloads" or _recent(top, recent_seconds):   # downloads/: raw files, not an entry
+            continue
         entries = [e for e in top.glob("*/*/*") if e.is_dir()]
         unfinished = [e for e in entries if not (e / "dataset_info.json").is_file()]
         name = top.name.split("___")[-1]
@@ -162,13 +198,14 @@ def _dataset_leftovers(datasets: Path) -> list[Leftover]:
 
 
 def find_leftovers(hub_cache: Path, datasets_cache: Optional[Path], library_paths: set[Path],
-                   active_repos: set[str], partials: list[dict]) -> list[Leftover]:
+                   active_repos: set[str], partials: list[dict],
+                   recent_seconds: float = RECENT_SECONDS) -> list[Leftover]:
     found: list[Leftover] = []
     if hub_cache.is_dir():
         found += _hub_leftovers(hub_cache, {Path(p) for p in library_paths},
-                                {r.lower() for r in active_repos}, partials)
+                                {r.lower() for r in active_repos}, partials, recent_seconds)
     if datasets_cache is not None and datasets_cache.is_dir():
-        found += _dataset_leftovers(datasets_cache)
+        found += _dataset_leftovers(datasets_cache, recent_seconds)
     return found
 
 

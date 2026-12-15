@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from backend.adapters.linking import link_adapter
-from backend.storage.leftovers import Leftover, _size, delete_leftover, find_leftovers
+from backend.storage.leftovers import RECENT_SECONDS, Leftover, _size, delete_leftover, find_leftovers
 from backend.storage.places import Place, known_places, user_place
 from backend.storage.scanstate import ScanState
 from backend.storage.walker import Find, walk
@@ -37,7 +37,8 @@ def _under(path: str | Path, root: str | Path) -> bool:
 class DeviceScanner:
     def __init__(self, registry, datasets, adapters, state: ScanState,
                  places: Callable[[], list[Place]] = known_places, hub_cache: Optional[str] = None,
-                 datasets_cache: Optional[str] = None, app_home: Optional[str] = None):
+                 datasets_cache: Optional[str] = None, app_home: Optional[str] = None,
+                 recent_seconds: float = RECENT_SECONDS):
         from huggingface_hub.constants import HF_HOME, HF_HUB_CACHE
         from backend.paths import app_home as default_home
         self.registry, self.datasets, self.adapters, self.state = registry, datasets, adapters, state
@@ -45,7 +46,11 @@ class DeviceScanner:
         self.hub = Path(hub_cache or HF_HUB_CACHE)
         self.hf_datasets = Path(datasets_cache or os.environ.get("HF_DATASETS_CACHE")
                                 or Path(HF_HOME) / "datasets")
-        self.home = Path(app_home or default_home())
+        self.home = Path(app_home or default_home()).resolve()
+        self.hub = self.hub.resolve()
+        self.hf_datasets = self.hf_datasets.resolve()
+        self._recent_seconds = recent_seconds
+        self._generation = 0   # bumped by every scan: deletes of "all" must name the list the user saw
         self._lock = threading.RLock()
         self._running = False
         self._stop = threading.Event()
@@ -97,11 +102,15 @@ class DeviceScanner:
             with self._lock:
                 self._running = False
 
+    def _resolved_places(self) -> list[Place]:
+        """Known places with symlinks resolved, so every path comparison below is like for like."""
+        return [Place(p.key, p.path.resolve(), p.owner, p.read_only, p.label) for p in self._places()]
+
     def _scan(self, include_user: bool) -> None:
-        known = self._places()
+        known = self._resolved_places()
         places = list(known)
         if include_user:
-            places += [user_place(f) for f in self.state.folders()]
+            places += [user_place(str(Path(f).resolve())) for f in self.state.folders()]
         ignored = set(self.state.ignored())
         owned = self._owned_paths()
         info: dict[str, dict] = {}
@@ -118,8 +127,8 @@ class DeviceScanner:
                 entry["bytes"] = _size(place.path)
                 continue
             # Every other known place, the app home and the hub cache are their own (or no) place.
-            skip = [self.home, self.hub] + [p.path for p in known if p.path != place.path
-                                            and _under(p.path, place.path)]
+            skip = [self.home, self.hub, self.hf_datasets / "downloads"] + [
+                p.path for p in known if p.path != place.path and _under(p.path, place.path)]
             finds, hit = walk(place, skip=skip, stop=self._stop.is_set)
             if hit:
                 limit_hit.append(place.key)
@@ -138,7 +147,8 @@ class DeviceScanner:
                 entry["bytes"] = _size(place.path)
             self.state.set_last_scan(place.key, _now())
         leftovers = find_leftovers(self.hub, self.hf_datasets, self._library_paths(),
-                                   self.registry._active_hf_repos(), self.registry.list_partial_downloads())
+                                   self.registry._active_hf_repos(), self.registry.list_partial_downloads(),
+                                   self._recent_seconds)
         other = self._other_data(known, leftovers)
         with self._lock:
             if include_user or not self._scanned_places:
@@ -151,6 +161,7 @@ class DeviceScanner:
             self._leftovers = leftovers
             self._other = other
             self._limit_hit = limit_hit
+            self._generation += 1
 
     def _link(self, find: Find, needs_setup: list[dict], place: Place) -> bool:
         try:
@@ -177,7 +188,9 @@ class DeviceScanner:
         """Paths already in the library without being links (downloaded, imported, copied in)."""
         paths = {m.path for m in self.registry.list_models() if not m.meta.get("linked")}
         paths |= {a.path for a in self.adapters.list() if not a.meta.get("linked")}
-        paths |= {d.source for d in self.datasets.list() if not self.datasets.is_linked(d)}
+        for d in self.datasets.list():
+            if not self.datasets.is_linked(d):
+                paths |= {d.source, d.path}   # the file it was imported from, and the app's own copy
         return paths
 
     def _library_paths(self) -> set[Path]:
@@ -205,7 +218,7 @@ class DeviceScanner:
         with self._lock:
             info, needs, leftovers = dict(self._place_info), list(self._needs_setup), list(self._leftovers)
             other, limit_hit, running = list(self._other), list(self._limit_hit), self._running
-        return {"running": running, "last_scan": self.state.last_scan(), "places": list(info.values()),
+        return {"running": running, "generation": self._generation, "last_scan": self.state.last_scan(), "places": list(info.values()),
                 "linked": self.linked(), "needs_setup": needs, "leftovers": [lf.as_dict() for lf in leftovers],
                 "other": other, "ignored": self.state.ignored(), "limit_hit": limit_hit,
                 "folders": self.state.folders()}
@@ -240,11 +253,19 @@ class DeviceScanner:
         self.state.restore(path)
 
     def add_folder(self, path: str) -> str:
+        if path and os.path.isabs(path):
+            resolved = Path(path).resolve()
+            for root, what in ((self.home, "Magnite's own data folder"), (self.hub, "the Hugging Face model cache")):
+                if _under(resolved, root):
+                    raise ValueError(f"That folder is inside {what}, which is not scanned for links.")
         return self.state.add_folder(path)
 
     def remove_folder(self, path: str) -> int:
         if path not in self.state.folders():
             raise KeyError(path)
+        with self._lock:
+            if self._running:
+                raise RuntimeError("A scan is running; remove the folder when it finishes.")
         key = f"user:{path}"
         known = [p.path for p in self._places()]
         removed = 0
@@ -282,13 +303,18 @@ class DeviceScanner:
                 raise KeyError(leftover_id)
             if self._running:
                 raise RuntimeError("A scan is running; try again when it finishes.")
-        freed = delete_leftover(item, self.hub, self.hf_datasets, registry=self.registry)
+        with self.registry._sync_lock:   # a download started since the scan owns its folder now
+            if item.repo and item.repo.lower() in self.registry._active_hf_repos():
+                raise RuntimeError(f"{item.repo} is downloading now; it is no longer a leftover.")
+            freed = delete_leftover(item, self.hub, self.hf_datasets, registry=self.registry)
         with self._lock:
             self._leftovers = [lf for lf in self._leftovers if lf.id != leftover_id]
         return freed
 
-    def delete_all_leftovers(self) -> int:
+    def delete_all_leftovers(self, generation: int) -> int:
         with self._lock:
+            if generation != self._generation:
+                raise RuntimeError("The list of leftovers changed since you looked; review it and try again.")
             ids = [lf.id for lf in self._leftovers]
         return sum(self.delete_leftover(i) for i in ids)
 
@@ -306,30 +332,41 @@ class DeviceScanner:
             self._other = [o for o in self._other if o["id"] != other_id]
         return size
 
-    def delete_linked_file(self, kind: str, item_id: str) -> int:
-        """Delete the file or folder behind a linked item (after the user confirmed), and its record."""
+    def linked_record(self, kind: str, item_id: str):
         record = {"model": self.registry.get_model, "adapter": self.adapters.get,
                   "dataset": self.datasets.get}[kind](item_id)
         if record is None or not (record.meta.get("linked") if kind != "dataset"
                                   else self.datasets.is_linked(record)):
             raise KeyError(item_id)
-        path = Path(parse_linked(record.source).path if kind == "dataset" else record.path)
-        if _under(path, self.hub) or any(p.read_only and _under(path, p.path) for p in self._places()):
+        return record
+
+    def delete_linked_file(self, kind: str, item_id: str) -> int:
+        """Delete the file or folder behind a linked item (after the user confirmed), then its record.
+        The caller checks the item is not in use."""
+        record = self.linked_record(kind, item_id)
+        path = Path(parse_linked(record.source).path if kind == "dataset" else record.path).resolve()
+        if _under(path, self.hub) or any(p.read_only and _under(path, p.path) for p in self._resolved_places()):
             raise PermissionError("These files belong to another app and are not deleted from here.")
-        if kind == "dataset" and _under(path, self.hf_datasets):
+        whole_dataset = (kind == "dataset" and record.format == "arrow" and len(path.parents) > 3
+                         and path.parents[2].parent == self.hf_datasets)
+        if whole_dataset:
             path = path.parents[2]   # a datasets-cache split: the whole downloaded dataset goes
+        protected = (self.hub, self.hf_datasets, self.home, Path.home().resolve())
+        if any(path == root or _under(root, path) for root in protected):
+            raise PermissionError(f"Refusing to delete {path}: it holds other data.")
         size = _size(path) if path.exists() else 0
+        if path.is_dir():
+            shutil.rmtree(path)
+        elif path.exists():
+            path.unlink()
         if kind == "model":
             self.registry._store.delete(item_id)
         elif kind == "adapter":
             self.adapters.delete(item_id)
         else:
             self.datasets.delete(item_id)
-            for other in self.datasets.list():   # the other splits of a removed datasets-cache folder
-                if self.datasets.is_linked(other) and _under(other.path, path):
-                    self.datasets.delete(other.id)
-        if path.is_dir():
-            shutil.rmtree(path)
-        elif path.exists():
-            path.unlink()
+            if whole_dataset:   # the other splits of the removed dataset folder
+                for other in self.datasets.list():
+                    if self.datasets.is_linked(other) and _under(other.path, path):
+                        self.datasets.delete(other.id)
         return size

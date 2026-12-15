@@ -65,7 +65,7 @@ class Scan(unittest.TestCase):
         self.scanner = DeviceScanner(
             self.registry, self.datasets, self.adapters, ScanState(str(self.home / "device_scan.json")),
             places=lambda: self.places(), hub_cache=str(self.hub), datasets_cache=str(self.hf_datasets),
-            app_home=str(self.home))
+            app_home=str(self.home), recent_seconds=0)
         patches = [patch.object(model_routes, "_registry", self.registry),
                    patch.object(adapter_routes, "_store", self.adapters),
                    patch.object(training_routes, "_datasets", self.datasets),
@@ -249,6 +249,98 @@ class Scan(unittest.TestCase):
             self.assertLess(time.time() - started, 1.0)
         self.assertFalse(self.results()["running"])
         self.assertLess(len([m for m in self.registry.list_models() if m.source == "local"]), 40)
+
+    def test_delete_plain_file_in_datasets_cache_deletes_only_that_file(self):
+        loose = pairs_jsonl(self.hf_datasets / "loose.jsonl")
+        keep = write(self.hf_datasets / "org___set" / "default" / "0.0.0" / "abc" / "dataset_info.json", b"{}")
+        hub_file = write(self.hub / "keep.txt", b"k")
+        self.scanner.run(include_user=False)
+        item = next(i for i in self.results()["linked"] if i["path"] == str(loose))
+        response = self.client.delete("/storage/file", params={"kind": "dataset", "id": item["id"]})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertFalse(loose.exists())
+        self.assertTrue(keep.exists() and hub_file.exists() and self.hf_datasets.exists())
+
+    def test_datasets_cache_downloads_folder_is_not_walked(self):
+        pairs_jsonl(self.hf_datasets / "downloads" / "extracted" / "h" / "train.jsonl")
+        self.scanner.run(include_user=False)
+        self.assertEqual(self.results()["linked"], [])
+
+    def test_leftover_delete_refused_once_its_repo_is_downloading(self):
+        folder = self.hub / "models--org--stub"
+        write(folder / "snapshots" / "r" / "config.json", b"{}")
+        self.scanner.run(include_user=False)
+        leftover = self.results()["leftovers"][0]
+        self.registry._jobs["j"] = PullJob(id="j", ref="org/stub", source="huggingface", status="running")
+        response = self.client.delete("/storage/leftovers", params={"id": leftover["id"]})
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertTrue(folder.exists())
+
+    def test_delete_file_refused_while_the_model_is_loaded(self):
+        gguf = write(self.downloads / "tiny.gguf", b"GGUF" + b"\0" * 64)
+        self.scanner.run(include_user=False)
+        item = next(i for i in self.results()["linked"] if i["path"] == str(gguf))
+        from backend.inference.supervisor import get_supervisor
+        sup = get_supervisor()
+        with patch.object(sup, "_engine", object()), patch.object(sup, "model_ref", item["id"]):
+            response = self.client.delete("/storage/file", params={"kind": "model", "id": item["id"]})
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertTrue(gguf.exists())
+        self.assertIsNotNone(self.registry.get_model(item["id"]))
+
+    def test_delete_file_keeps_the_record_when_files_cannot_be_removed(self):
+        gguf = write(self.downloads / "tiny.gguf", b"GGUF" + b"\0" * 64)
+        self.scanner.run(include_user=False)
+        item = next(i for i in self.results()["linked"] if i["path"] == str(gguf))
+        with patch("pathlib.Path.unlink", side_effect=OSError("locked")):
+            response = self.client.delete("/storage/file", params={"kind": "model", "id": item["id"]})
+        self.assertNotEqual(response.status_code, 200)
+        self.assertIsNotNone(self.registry.get_model(item["id"]))
+
+    def test_symlinked_downloads_and_its_target_link_once(self):
+        real = self.root / "mnt" / "Downloads"
+        pairs_jsonl(real / "pairs.jsonl")
+        os.rmdir(self.downloads)
+        os.symlink(real, self.downloads)
+        self.scanner.state.add_folder(str(self.root / "mnt"))
+        self.scanner.run(include_user=True)
+        self.assertEqual(len([d for d in self.client.get("/datasets").json()]), 1)
+
+    def test_folder_inside_the_app_home_or_hub_is_refused(self):
+        (self.home / "datasets").mkdir(exist_ok=True)
+        for folder in (self.home / "datasets", self.hub):
+            response = self.client.post("/storage/folders", json={"path": str(folder)})
+            self.assertEqual(response.status_code, 400, response.text)
+
+    def test_app_datasets_are_never_linked(self):
+        source = pairs_jsonl(self.root / "elsewhere" / "pairs.jsonl")
+        owned = self.datasets.ingest_path(str(source))
+        self.scanner.state.add_folder(str(Path(owned.path).parent.parent.parent))   # contains the app home
+        self.scanner.run(include_user=True)
+        linked = [i["path"] for i in self.results()["linked"]]
+        self.assertNotIn(owned.path, linked)
+
+    def test_remove_folder_refused_while_scanning(self):
+        projects = self.root / "Projects"
+        projects.mkdir()
+        self.scanner.state.add_folder(str(projects))
+        with patch.object(self.scanner, "_running", True):
+            response = self.client.delete("/storage/folders", params={"path": str(projects)})
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(self.scanner.state.folders(), [str(projects)])
+
+    def test_delete_all_needs_the_scan_the_user_saw(self):
+        folder = self.hub / "models--org--stub"
+        write(folder / "snapshots" / "r" / "config.json", b"{}")
+        self.scanner.run(include_user=False)
+        seen = self.results()["generation"]
+        self.scanner.run(include_user=False)
+        stale = self.client.delete("/storage/leftovers", params={"all": "true", "generation": seen})
+        self.assertEqual(stale.status_code, 409, stale.text)
+        self.assertTrue(folder.exists())
+        current = self.client.delete("/storage/leftovers", params={"all": "true", "generation": self.results()["generation"]})
+        self.assertEqual(current.status_code, 200, current.text)
+        self.assertFalse(folder.exists())
 
 
 class StartupScan(unittest.TestCase):
