@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
 import json
 import os
@@ -10,7 +11,8 @@ import threading
 import time
 import uuid
 from itertools import islice
-from typing import Iterable, Iterator, Optional
+from typing import Iterable, Iterator, NamedTuple, Optional
+from urllib.parse import parse_qs, urlencode
 
 from backend.database import connection, open_or_quarantine
 from backend.textcheck import ensure_utf8
@@ -29,7 +31,10 @@ CREATE TABLE IF NOT EXISTS datasets (
 );
 """
 
-FORMATS = ("jsonl", "csv", "text", "parquet")
+FORMATS = ("jsonl", "csv", "text", "parquet", "arrow")
+LINKED_PREFIX = "linked:"
+LINKED_READ_ONLY = "Linked datasets are read-only — choose or create an app dataset"
+COUNT_CAP = 2_000_000   # rows counted for a linked text file before the count stops
 PARQUET_PACKAGES = "Install the training packages to read Parquet datasets."
 
 
@@ -118,32 +123,7 @@ class DatasetStore:
                 mapping: DatasetMapping | None, max_rows: int | None) -> DatasetRecord:
         dataset_id = uuid.uuid4().hex[:12]
         out_path = os.path.join(self._data_dir, f"{dataset_id}.jsonl")
-        explicit = mapping is not None and mapping.kind != "auto"
-        count = skipped = 0
-        tmp_path = out_path + ".tmp"
-        try:
-            # Samples are written as they are read, so a large file never sits in memory whole.
-            # Everything goes to a temporary file first: a bad row must not leave a half-written orphan.
-            with open(tmp_path, "w", encoding="utf-8") as out:
-                for row_num, obj in rows:
-                    if max_rows and count >= max_rows:
-                        break
-                    sample = normalize_row(obj, mapping if fmt != "text" else None, row_num)
-                    if sample is None:
-                        if explicit:
-                            skipped += 1
-                            continue
-                        raise ValueError(f"Row {row_num}: unsupported or empty training sample")
-                    line = json.dumps(sample, ensure_ascii=False) + "\n"
-                    ensure_utf8(line, "Dataset")
-                    out.write(line)
-                    count += 1
-            if not count:
-                raise ValueError("Dataset contains no usable samples")
-            os.replace(tmp_path, out_path)
-        finally:
-            if os.path.exists(tmp_path):
-                os.unlink(tmp_path)
+        count, skipped = _write_samples(rows, out_path, fmt=fmt, mapping=mapping, max_rows=max_rows)
 
         rec = DatasetRecord(
             id=dataset_id,
@@ -202,8 +182,10 @@ class DatasetStore:
                 record = self.get(dataset_id)
                 if record is None:
                     raise ValueError(f"Training dataset '{dataset_id}' does not exist")
+                if self.is_linked(record):
+                    raise RowError(0, LINKED_READ_ONLY)
             else:
-                record = next((r for r in self.list() if r.name == name), None)
+                record = next((r for r in self.list() if r.name == name and not self.is_linked(r)), None)
                 if record is None:
                     return self.ingest_content(name, payload, fmt="jsonl", source="blueprint"), len(samples)
             if self._users.get(record.id):
@@ -234,7 +216,7 @@ class DatasetStore:
             row = conn.execute(
                 "SELECT * FROM datasets WHERE id = ?", (dataset_id,)
             ).fetchone()
-        return self._from_row(row) if row else None
+        return self._flag(self._from_row(row)) if row else None
 
     def preview(self, dataset_id: str, limit: int = 3) -> Optional[dict]:
         """What training will read: the samples' kind ("chat", "text" or "mixed"), the first
@@ -248,24 +230,20 @@ class DatasetStore:
         rows: list[dict] = []
         seen: set[int] = set()
         scanned = duplicates = long_rows = unanswered = 0
-        with open(rec.path, encoding="utf-8") as f:
-            for line in f:
-                if scanned >= WARNING_SCAN:   # enough to judge; large files are not read through
-                    break
-                if not line.strip():
-                    continue
-                scanned += 1
-                sample = json.loads(line)
-                kinds.add("chat" if "messages" in sample else "text")
-                if len(rows) < limit:
-                    rows.append(preview_sample(sample))
-                key = hash(line)
-                duplicates += key in seen
-                seen.add(key)
-                long_rows += len(line) > LONG_ROW_CHARS
-                if "messages" in sample:
-                    unanswered += not any(m.get("role") == "assistant" and m.get("content", "").strip()
-                                          for m in sample["messages"])
+        for line, sample in self._samples(rec):
+            if scanned >= WARNING_SCAN:   # enough to judge; large files are not read through
+                break
+            scanned += 1
+            kinds.add("chat" if "messages" in sample else "text")
+            if len(rows) < limit:
+                rows.append(preview_sample(sample))
+            key = hash(line)
+            duplicates += key in seen
+            seen.add(key)
+            long_rows += len(line) > LONG_ROW_CHARS
+            if "messages" in sample:
+                unanswered += not any(m.get("role") == "assistant" and m.get("content", "").strip()
+                                      for m in sample["messages"])
         kind = kinds.pop() if len(kinds) == 1 else "mixed"
         return {"kind": kind, "rows": rows, "total": rec.rows,
                 "warnings": _warnings(rec.rows, scanned, duplicates, long_rows, unanswered)}
@@ -275,7 +253,7 @@ class DatasetStore:
             rows = conn.execute(
                 "SELECT * FROM datasets ORDER BY created_at DESC"
             ).fetchall()
-        return [self._from_row(r) for r in rows]
+        return [self._flag(self._from_row(r)) for r in rows]
 
     def acquire(self, dataset_id: str) -> DatasetRecord:
         with self._lock:
@@ -300,9 +278,93 @@ class DatasetStore:
             rec = self.get(dataset_id)
             with self._conn() as conn:
                 cur = conn.execute("DELETE FROM datasets WHERE id = ?", (dataset_id,))
-            if cur.rowcount > 0 and rec and rec.path and os.path.isfile(rec.path):
+            if cur.rowcount > 0 and rec and not self.is_linked(rec) and rec.path and os.path.isfile(rec.path):
                 os.remove(rec.path)
             return cur.rowcount > 0
+
+    # ---- linked datasets --------------------------------------------------
+    # A linked dataset is read from the user's own file (or a Hugging Face datasets-cache split)
+    # where it is. Nothing ever writes to that file; training gets a temporary converted copy.
+
+    @property
+    def linked_dir(self) -> str:
+        return os.path.join(self._data_dir, ".linked")
+
+    @staticmethod
+    def is_linked(rec: DatasetRecord) -> bool:
+        return rec.source.startswith(LINKED_PREFIX)
+
+    def link(self, path: str, *, fmt: str, name: str, split: str = "",
+             mapping: DatasetMapping | None = None) -> DatasetRecord:
+        """Add a file (or an Arrow split folder) to the list in place. Raises ValueError when the
+        rows are not a known training shape and no mapping was given."""
+        path = os.path.abspath(path)
+        fmt = _check_format(fmt)
+        files = arrow_split_files(path, split) if fmt == "arrow" else [path]
+        if not files or not all(os.path.isfile(f) for f in files):
+            raise ValueError(f"Dataset file not found: {path}")
+        first = list(islice(_chain_rows(files, fmt), 20))
+        if not first:
+            raise ValueError("Dataset contains no rows")
+        explicit = mapping is not None and mapping.kind != "auto"
+        for row_num, obj in first:
+            sample = normalize_row(obj, mapping, row_num)
+            if sample is None and not explicit:
+                raise ValueError(f"Row {row_num}: unsupported or empty training sample")
+        source = linked_source(path, split, mapping if explicit else None)
+        dataset_id = "lnk" + hashlib.sha256(f"{path}\0{split}".encode()).hexdigest()[:9]
+        existing = self.get(dataset_id)
+        rec = DatasetRecord(
+            id=dataset_id, name=name or os.path.splitext(os.path.basename(path))[0], format=fmt,
+            path=path, rows=_count_rows(files, fmt),
+            size_kb=round(sum(os.path.getsize(f) for f in files) / 1024.0, 1),
+            source=source, created_at=existing.created_at if existing else _now())
+        self._upsert(rec)
+        return rec
+
+    def _linked_files(self, rec: DatasetRecord) -> tuple[list[str], LinkedSource]:
+        linked = parse_linked(rec.source)
+        files = arrow_split_files(linked.path, linked.split) if rec.format == "arrow" else [linked.path]
+        if not files or not all(os.path.isfile(f) for f in files):
+            raise ValueError(f"Linked dataset file is missing: {linked.path}")
+        return files, linked
+
+    def rows_of(self, rec: DatasetRecord) -> Iterator[tuple[int, object]]:
+        """The raw rows of a dataset: the original file's for a linked one, the stored JSONL's otherwise."""
+        if not self.is_linked(rec):
+            return read_rows(rec.path, "jsonl")
+        files, _ = self._linked_files(rec)
+        return _chain_rows(files, rec.format)
+
+    def _samples(self, rec: DatasetRecord) -> Iterator[tuple[str, dict]]:
+        """(JSONL line, sample) pairs as training reads them."""
+        if not self.is_linked(rec):
+            with open(rec.path, encoding="utf-8") as handle:
+                for line in handle:
+                    if line.strip():
+                        yield line, json.loads(line)
+            return
+        mapping = parse_linked(rec.source).mapping
+        for row_num, obj in self.rows_of(rec):
+            sample = normalize_row(obj, mapping, row_num)
+            if sample is not None:
+                yield json.dumps(sample, ensure_ascii=False) + "\n", sample
+
+    def materialize(self, rec: DatasetRecord, out_path: str) -> str:
+        """Write a linked dataset as the normalized JSONL training reads; returns out_path."""
+        files, linked = self._linked_files(rec)
+        os.makedirs(os.path.dirname(out_path) or ".", exist_ok=True)
+        _write_samples(_chain_rows(files, rec.format), out_path, fmt=rec.format,
+                       mapping=linked.mapping, max_rows=None)
+        return out_path
+
+    def _flag(self, rec: DatasetRecord) -> DatasetRecord:
+        if self.is_linked(rec):
+            try:
+                self._linked_files(rec)
+            except ValueError:
+                return rec.model_copy(update={"missing": True})
+        return rec
 
     # ---- internals ------------------------------------------------------
 
@@ -360,6 +422,8 @@ def _detect_format(path: str) -> str:
         return "csv"
     if ext in (".parquet", ".pq"):
         return "parquet"
+    if ext == ".arrow":
+        return "arrow"
     return "text"
 
 
@@ -372,6 +436,90 @@ def _check_format(fmt: str) -> str:
     return fmt
 
 
+class LinkedSource(NamedTuple):
+    path: str
+    split: str
+    mapping: Optional[DatasetMapping]
+
+
+def linked_source(path: str, split: str = "", mapping: DatasetMapping | None = None) -> str:
+    query = {}
+    if split:
+        query["split"] = split
+    if mapping is not None:
+        query["mapping"] = mapping.model_dump_json()
+    return LINKED_PREFIX + path + ("?" + urlencode(query) if query else "")
+
+
+def parse_linked(source: str) -> Optional[LinkedSource]:
+    if not source.startswith(LINKED_PREFIX):
+        return None
+    rest = source[len(LINKED_PREFIX):]
+    path, _, query = rest.rpartition("?")
+    if not path or not query.startswith(("split=", "mapping=")):
+        path, query = rest, ""
+    values = parse_qs(query)
+    mapping = values.get("mapping", [""])[0]
+    return LinkedSource(path=path, split=values.get("split", [""])[0],
+                        mapping=DatasetMapping.model_validate_json(mapping) if mapping else None)
+
+
+def arrow_split_files(entry: str, split: str) -> list[str]:
+    """A Hugging Face datasets-cache split's Arrow files, in order (`<name>-<split>[-NNNNN-of-NNNNN].arrow`)."""
+    try:
+        names = sorted(os.listdir(entry))
+    except OSError:
+        return []
+    return [os.path.join(entry, n) for n in names
+            if n.endswith(".arrow") and (f"-{split}-" in n or n.endswith(f"-{split}.arrow"))]
+
+
+def _write_samples(rows: Iterable[tuple[int, object]], out_path: str, *, fmt: str,
+                   mapping: DatasetMapping | None, max_rows: int | None) -> tuple[int, int]:
+    """Normalize rows into a JSONL file; returns (samples written, rows skipped by an explicit mapping)."""
+    explicit = mapping is not None and mapping.kind != "auto"
+    count = skipped = 0
+    tmp_path = out_path + ".tmp"
+    try:
+        # Samples are written as they are read, so a large file never sits in memory whole.
+        # Everything goes to a temporary file first: a bad row must not leave a half-written orphan.
+        with open(tmp_path, "w", encoding="utf-8") as out:
+            for row_num, obj in rows:
+                if max_rows and count >= max_rows:
+                    break
+                sample = normalize_row(obj, mapping if fmt != "text" else None, row_num)
+                if sample is None:
+                    if explicit:
+                        skipped += 1
+                        continue
+                    raise ValueError(f"Row {row_num}: unsupported or empty training sample")
+                line = json.dumps(sample, ensure_ascii=False) + "\n"
+                ensure_utf8(line, "Dataset")
+                out.write(line)
+                count += 1
+        if not count:
+            raise ValueError("Dataset contains no usable samples")
+        os.replace(tmp_path, out_path)
+    finally:
+        if os.path.exists(tmp_path):
+            os.unlink(tmp_path)
+    return count, skipped
+
+
+def _count_rows(files: list[str], fmt: str) -> int:
+    if fmt == "parquet":
+        pq = _pyarrow_parquet()
+        return sum(pq.ParquetFile(f).metadata.num_rows for f in files)
+    if fmt == "arrow":
+        return sum(_arrow_reader(f).read_all().num_rows for f in files)
+    count = 0
+    for _ in _chain_rows(files, fmt):
+        count += 1
+        if count >= COUNT_CAP:
+            break
+    return count
+
+
 # ---- reading rows ----------------------------------------------------------
 # Readers yield (row number, raw row) pairs; row numbers are what the person sees in their file
 # (JSONL line, CSV line with the header as 1, Parquet/JSON-array position from 1).
@@ -380,6 +528,8 @@ def _check_format(fmt: str) -> str:
 def read_rows(path: str, fmt: str) -> Iterator[tuple[int, object]]:
     if fmt == "parquet":
         return _parquet_rows(path)
+    if fmt == "arrow":
+        return _arrow_rows(path)
     return _file_rows(path, fmt)
 
 
@@ -456,6 +606,29 @@ def _csv_rows(handle) -> Iterator[tuple[int, object]]:
     except csv.Error as exc:
         raise ValueError(f"Row {reader.line_num}: invalid CSV ({exc}); "
                          f"maximum field size is {CSV_FIELD_LIMIT} characters") from exc
+
+
+def _arrow_reader(path: str):
+    """An Arrow IPC reader for a Hugging Face datasets-cache file (stream format, or file format)."""
+    try:
+        import pyarrow as pa
+    except ImportError as exc:
+        raise ValueError(PARQUET_PACKAGES) from exc
+    source = pa.memory_map(path, "r")
+    try:
+        return pa.ipc.open_stream(source)
+    except pa.ArrowInvalid:
+        return pa.ipc.open_file(source)
+
+
+def _arrow_rows(path: str) -> Iterator[tuple[int, object]]:
+    reader = _arrow_reader(path)
+    batches = reader if hasattr(reader, "__iter__") else (reader.get_batch(i) for i in range(reader.num_record_batches))
+    index = 0
+    for batch in batches:
+        for row in batch.to_pylist():
+            index += 1
+            yield index, row
 
 
 def _pyarrow_parquet():

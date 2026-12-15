@@ -20,6 +20,8 @@ class DatasetRecord(BaseModel):
     # Rows an explicit column mapping left out because a mapped field was empty; only the import
     # response fills it.
     skipped: int = 0
+    # True when a linked dataset's file is gone (computed when listing, never stored).
+    missing: bool = False
 
 
 class DatasetMapping(BaseModel):

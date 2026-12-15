@@ -59,6 +59,7 @@ def _training_setup() -> None:
     _manager = TrainingJobManager(home, adapter_store, _datasets)
     downloads = os.path.join(home, "datasets", ".downloads")
     shutil.rmtree(downloads, ignore_errors=True)   # shards an earlier run left behind
+    shutil.rmtree(_datasets.linked_dir, ignore_errors=True)   # training copies of linked datasets
     _hub_datasets = HubDatasets(_datasets, downloads)
 
 

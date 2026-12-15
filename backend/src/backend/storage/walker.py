@@ -10,6 +10,7 @@ from typing import Iterable
 
 from backend.models.resolution import has_transformer_weights
 from backend.storage.places import Place
+from backend.training.datasets import arrow_split_files
 
 DATASET_MIN_BYTES = 1_000_000
 DATASET_FORMATS = {".jsonl": "jsonl", ".ndjson": "jsonl", ".json": "jsonl", ".csv": "csv",
@@ -65,10 +66,9 @@ def hf_dataset_splits(entry: Path, place: str) -> list[Find]:
         info = json.loads((entry / "dataset_info.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return []
-    arrows = sorted(p for p in entry.glob("*.arrow") if p.is_file())
     finds = []
     for split in sorted((info.get("splits") or {}) if isinstance(info, dict) else {}):
-        files = [p for p in arrows if f"-{split}-" in p.name or p.name.endswith(f"-{split}.arrow")]
+        files = [Path(f) for f in arrow_split_files(str(entry), split)]
         if not files:
             continue
         finds.append(Find(kind="hf_dataset_split", path=entry, place=place,
