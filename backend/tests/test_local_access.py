@@ -114,20 +114,24 @@ class DataDirLockTests(unittest.TestCase):
 
 class BackendProcessTests(unittest.TestCase):
     def test_launched_backend_enforces_the_secret_and_the_lock(self):
-        with tempfile.TemporaryDirectory() as home:
+        with tempfile.TemporaryDirectory() as home, tempfile.TemporaryFile() as output:
             env = dict(os.environ, MAGNITE_API_TOKEN=TOKEN)
             port = 50000 + os.getpid() % 10000
             backend = subprocess.Popen([sys.executable, "-m", "backend.main", "--port", str(port), "--home", home],
-                                       env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                                       env=env, stdout=output, stderr=subprocess.STDOUT)
             try:
                 base = f"http://127.0.0.1:{port}"
                 deadline = time.monotonic() + 60
-                while time.monotonic() < deadline:
+                ready = False
+                while not ready and time.monotonic() < deadline and backend.poll() is None:
                     try:
-                        if httpx.get(base + "/health", timeout=1).status_code == 200:
-                            break
+                        ready = httpx.get(base + "/health", timeout=1).status_code == 200
                     except httpx.HTTPError:
                         time.sleep(0.3)
+                if not ready:   # say why: the backend's own output, not a refused connection
+                    output.seek(0)
+                    self.fail(f"backend on port {port} never answered /health (exit code {backend.poll()}):\n"
+                              + output.read().decode(errors="replace")[-3000:])
                 self.assertEqual(httpx.get(base + "/datasets", timeout=5).status_code, 401)
                 self.assertEqual(httpx.get(base + "/datasets", timeout=5,
                                            headers={"Authorization": f"Bearer {TOKEN}"}).status_code, 200)

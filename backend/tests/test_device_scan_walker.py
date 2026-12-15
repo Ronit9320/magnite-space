@@ -5,6 +5,7 @@ Every tree is built in a temp directory; nothing outside it is read.
 import json
 import os
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 
@@ -40,12 +41,14 @@ class KnownPlaces(TempCase):
     def test_known_places_only_existing(self):
         home = self.root / "home"
         (home / ".ollama" / "models").mkdir(parents=True)
-        (home / "Dl").mkdir()
+        # Only Linux reads XDG_DOWNLOAD_DIR; macOS and Windows use ~/Downloads.
+        downloads = home / ("Dl" if sys.platform.startswith("linux") else "Downloads")
+        downloads.mkdir()
         write(home / ".config" / "user-dirs.dirs", b'XDG_DOWNLOAD_DIR="$HOME/Dl"\n')
         env = {"HF_HOME": str(home / ".cache" / "huggingface")}
         places = {p.key: p for p in known_places(home=home, env=env)}
         self.assertEqual(set(places), {"ollama", "downloads"})
-        self.assertEqual(places["downloads"].path, home / "Dl")
+        self.assertEqual(places["downloads"].path, downloads)
         self.assertTrue(places["ollama"].read_only)
         self.assertFalse(places["downloads"].read_only)
 
