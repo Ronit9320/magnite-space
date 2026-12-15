@@ -840,9 +840,13 @@ class ModelRegistry:
             else:
                 architecture, size_mb = self._inspect_hf(str(path))
             meta = {"linked": True, "found_in": place, **({"projector": projector} if projector else {})}
+            name, ref = (path.stem if path.is_file() else path.name), path.name
+            if path.parent.name == "snapshots" and path.parent.parent.name.startswith("models--"):
+                ref = path.parent.parent.name[len("models--"):].replace("--", "/", 1)   # another Hub cache
+                name = ref.rsplit("/", 1)[-1]
             record = ModelRecord(
-                id=identifier, name=existing.name if existing else path.stem if path.is_file() else path.name,
-                source="local", ref=path.name, path=str(path), architecture=architecture, size_mb=size_mb,
+                id=identifier, name=existing.name if existing else name,
+                source="local", ref=ref, path=str(path), architecture=architecture, size_mb=size_mb,
                 meta=meta, downloaded_at=existing.downloaded_at if existing else
                 datetime.now(timezone.utc).isoformat())
             if record != existing:

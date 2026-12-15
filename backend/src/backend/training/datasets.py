@@ -34,7 +34,9 @@ CREATE TABLE IF NOT EXISTS datasets (
 FORMATS = ("jsonl", "csv", "text", "parquet", "arrow")
 LINKED_PREFIX = "linked:"
 LINKED_READ_ONLY = "Linked datasets are read-only — choose or create an app dataset"
-COUNT_CAP = 2_000_000   # rows counted for a linked text file before the count stops
+COUNT_CAP = 2_000_000
+# File names that say nothing on their own: a linked file named like this is shown with its folder.
+GENERIC_NAMES = {"train", "test", "valid", "validation", "eval", "dev", "data", "dataset", "samples"}   # rows counted for a linked text file before the count stops
 PARQUET_PACKAGES = "Install the training packages to read Parquet datasets."
 
 
@@ -314,8 +316,12 @@ class DatasetStore:
         source = linked_source(path, split, mapping if explicit else None)
         dataset_id = "lnk" + hashlib.sha256(f"{path}\0{split}".encode()).hexdigest()[:9]
         existing = self.get(dataset_id)
+        if not name:
+            stem = os.path.splitext(os.path.basename(path))[0]
+            generic = stem.lower() in GENERIC_NAMES
+            name = f"{os.path.basename(os.path.dirname(path))} · {stem}" if generic else stem
         rec = DatasetRecord(
-            id=dataset_id, name=name or os.path.splitext(os.path.basename(path))[0], format=fmt,
+            id=dataset_id, name=name, format=fmt,
             path=path, rows=_count_rows(files, fmt),
             size_kb=round(sum(os.path.getsize(f) for f in files) / 1024.0, 1),
             source=source, created_at=existing.created_at if existing else _now())

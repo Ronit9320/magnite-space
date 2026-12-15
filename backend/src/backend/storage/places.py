@@ -38,7 +38,10 @@ def _downloads(home: Path) -> Path:
             text = ""
         match = re.search(r'^XDG_DOWNLOAD_DIR="([^"]+)"', text, re.MULTILINE)
         if match:
-            return Path(match.group(1).replace("$HOME", str(home)))
+            named = Path(match.group(1).replace("$HOME", str(home)))
+            # Some desktops point it at home itself; that is not a downloads folder.
+            if named.resolve() != home.resolve():
+                return named
     return home / "Downloads"
 
 

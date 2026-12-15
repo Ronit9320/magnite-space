@@ -46,6 +46,14 @@ class LinkedDatasets(unittest.TestCase):
         self.assertEqual(len(self.store.list()), 1)
         self.assertTrue(self.store.is_linked(rec))
 
+    def test_generic_file_names_get_their_folder(self):
+        folder = self.outside / "Robin_LoRA"
+        folder.mkdir()
+        rec = self.store.link(str(jsonl(folder / "train.jsonl", PAIRS)), fmt="jsonl", name="")
+        self.assertEqual(rec.name, "Robin_LoRA · train")
+        named = self.store.link(str(jsonl(folder / "recipes.jsonl", PAIRS)), fmt="jsonl", name="")
+        self.assertEqual(named.name, "recipes")
+
     def test_link_unrecognised_raises(self):
         source = self.outside / "bank.csv"
         source.write_text("a,b\nhello,world\nfoo,bar\n", encoding="utf-8")

@@ -56,6 +56,21 @@ class KnownPlaces(TempCase):
         self.assertIn("hf_datasets", keys)
 
 
+class DownloadsPointingAtHome(TempCase):
+    def test_xdg_download_dir_set_to_home_falls_back_to_downloads(self):
+        home = self.root / "home"
+        (home / "Downloads").mkdir(parents=True)
+        write(home / ".config" / "user-dirs.dirs", b'XDG_DOWNLOAD_DIR="$HOME/"\n')
+        places = {p.key: p for p in known_places(home=home, env={})}
+        self.assertEqual(places["downloads"].path, home / "Downloads")
+
+    def test_no_downloads_place_when_only_home_is_named(self):
+        home = self.root / "home"
+        home.mkdir()
+        write(home / ".config" / "user-dirs.dirs", b'XDG_DOWNLOAD_DIR="$HOME"\n')
+        self.assertNotIn("downloads", {p.key for p in known_places(home=home, env={})})
+
+
 class State(TempCase):
     def test_scan_state_roundtrip_and_corrupt(self):
         path = self.root / "device_scan.json"

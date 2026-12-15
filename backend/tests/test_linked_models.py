@@ -68,6 +68,11 @@ class LinkedModels(unittest.TestCase):
         self.assertTrue(dir_rec.meta["linked"])
         self.assertEqual(self.registry.link_local(folder, "user:/x").id, dir_rec.id)
 
+    def test_link_names_a_hub_snapshot_after_its_repo(self):
+        snapshot = transformers_dir(self.outside / "cache" / "models--HuggingFaceTB--SmolLM2-135M" / "snapshots" / "12fd25f7")
+        rec = self.registry.link_local(snapshot, "user:/x")
+        self.assertEqual((rec.name, rec.ref), ("SmolLM2-135M", "HuggingFaceTB/SmolLM2-135M"))
+
     def test_link_keeps_projector(self):
         rec = self.registry.link_local(gguf(self.outside / "v.gguf"), "downloads",
                                        projector=str(self.outside / "mmproj-v.gguf"))

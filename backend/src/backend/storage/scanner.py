@@ -160,7 +160,7 @@ class DeviceScanner:
                 link_adapter(self.adapters, find.path, place.key, find.extra.get("base_model", ""))
             elif find.kind == "dataset_file":
                 try:
-                    self.datasets.link(str(find.path), fmt=find.extra["format"], name=find.path.stem)
+                    self.datasets.link(str(find.path), fmt=find.extra["format"], name="")
                 except ValueError as exc:
                     needs_setup.append({"id": str(find.path), "path": str(find.path), "place": place.key,
                                         "format": find.extra["format"], "bytes": find.size, "reason": str(exc)})
