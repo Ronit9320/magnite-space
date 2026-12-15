@@ -407,6 +407,15 @@ void DatasetImportDialog::setSource(Source source) {
     refit();
 }
 
+void DatasetImportDialog::openLink(const QString &path) {
+    m_link = true;
+    openFile(path);
+    for (auto *tab : m_tabs->buttons()) tab->hide();   // one file, one way
+    m_title->setText("Link a dataset");
+    m_limitRow->hide();
+    m_action->setText("Link dataset");
+}
+
 void DatasetImportDialog::openFile(const QString &path) {
     setSource(Source::File);
     if (path.isEmpty()) { show(); browse(); return; }
@@ -743,6 +752,23 @@ void DatasetImportDialog::submit() {
             self->m_close->setText("Close");
             self->m_close->setToolTip("The download keeps running; the dataset appears in your list when it is ready");
             self->watchJob();
+        });
+        return;
+    }
+    if (m_link) {
+        const QJsonObject link{{"path", m_path->text().trimmed()},
+                               {"mapping", map.isEmpty() ? QJsonObject{{"kind", "auto"}} : map}};
+        showStatus("Linking…");
+        m_client->post("/storage/link", link, [self](int status, const QJsonDocument &doc) {
+            if (!self) return;
+            self->m_busy = false;
+            if (status != 201 || !doc.isObject()) {
+                self->showStatus("Could not link it: " + DatasetDownloads::errorText(status, doc), "error");
+                self->updateAction();
+                return;
+            }
+            emit self->imported(doc.object().value("id").toString(), doc.object().value("name").toString());
+            self->accept();
         });
         return;
     }

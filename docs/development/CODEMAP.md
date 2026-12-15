@@ -114,15 +114,15 @@ Source: `backend/src/backend/routes/models.py`
 | GET | `/models/discover` | `discover_hub` | `panels/modelhubpanel.cpp`, `testing/behaviour_tests.cpp`, `testing/modelhub_tests.cpp` |
 | GET | `/models/hub-detail` | `hub_detail` | `panels/modelhubpanel.cpp`, `testing/behaviour_tests.cpp`, `testing/modelhub_tests.cpp` |
 | POST | `/models/import` | `import_local_model` | `panels/modelspanel.cpp` |
-| DELETE | `/models/partials` | `delete_partial_download` | `download_manager.cpp`, `panels/settingspanel.cpp`, `testing/modelhub_tests.cpp` |
-| GET | `/models/partials` | `list_partial_downloads` | `download_manager.cpp`, `panels/settingspanel.cpp`, `testing/modelhub_tests.cpp` |
+| DELETE | `/models/partials` | `delete_partial_download` | `download_manager.cpp`, `testing/modelhub_tests.cpp` |
+| GET | `/models/partials` | `list_partial_downloads` | `download_manager.cpp`, `testing/modelhub_tests.cpp` |
 | POST | `/models/pull` | `pull_model` | `download_manager.cpp`, `mainwindow_selftest.cpp`, `panels/modelspanel.cpp`, `testing/behaviour_tests.cpp`, `testing/modelhub_tests.cpp`, `testing/uicheck.cpp` |
 | GET | `/models/pull/{job_id}` | `pull_status` | `download_manager.cpp`, `mainwindow_selftest.cpp`, `panels/modelspanel.cpp`, `testing/behaviour_tests.cpp`, `testing/modelhub_tests.cpp`, `testing/uicheck.cpp` |
 | POST | `/models/pull/{job_id}/cancel` | `cancel_pull` | `download_manager.cpp`, `panels/modelspanel.cpp`, `testing/modelhub_tests.cpp`, `testing/uicheck.cpp` |
 | GET | `/models/search` | `search_hub` | `panels/modelspanel.cpp`, `testing/uicheck.cpp` |
 | GET | `/models/sizes` | `hub_sizes` | `panels/modelhubpanel.cpp`, `panels/modelspanel.cpp`, `testing/behaviour_tests.cpp`, `testing/modelhub_tests.cpp`, `testing/uicheck.cpp` |
-| DELETE | `/models/{model_id}` | `delete_model` | `download_manager.cpp`, `panels/modelhubpanel.cpp`, `panels/modelspanel.cpp`, `panels/settingspanel.cpp`, `testing/behaviour_tests.cpp`, `testing/modelhub_tests.cpp`, `testing/uicheck.cpp` |
-| GET | `/models/{model_id}` | `get_model` | `download_manager.cpp`, `panels/modelhubpanel.cpp`, `panels/modelspanel.cpp`, `panels/settingspanel.cpp`, `testing/behaviour_tests.cpp`, `testing/modelhub_tests.cpp`, `testing/uicheck.cpp` |
+| DELETE | `/models/{model_id}` | `delete_model` | `download_manager.cpp`, `panels/modelhubpanel.cpp`, `panels/modelspanel.cpp`, `testing/behaviour_tests.cpp`, `testing/modelhub_tests.cpp`, `testing/uicheck.cpp` |
+| GET | `/models/{model_id}` | `get_model` | `download_manager.cpp`, `panels/modelhubpanel.cpp`, `panels/modelspanel.cpp`, `testing/behaviour_tests.cpp`, `testing/modelhub_tests.cpp`, `testing/uicheck.cpp` |
 
 ### `backend.routes.rag`
 
@@ -149,15 +149,15 @@ Source: `backend/src/backend/routes/storage.py`
 | Method | Path | Handler | Desktop callers |
 | --- | --- | --- | --- |
 | DELETE | `/storage/file` | `delete_linked_file` | — |
-| DELETE | `/storage/folders` | `remove_folder` | — |
+| DELETE | `/storage/folders` | `remove_folder` | `panels/devicefilesview.cpp` |
 | GET | `/storage/folders` | `list_folders` | — |
-| POST | `/storage/folders` | `add_folder` | — |
-| POST | `/storage/ignored/restore` | `restore_ignored` | — |
-| DELETE | `/storage/leftovers` | `delete_leftovers` | — |
-| POST | `/storage/link` | `link_dataset` | — |
-| DELETE | `/storage/other` | `delete_other` | — |
-| GET | `/storage/scan` | `scan_results` | — |
-| POST | `/storage/scan` | `start_scan` | — |
+| POST | `/storage/folders` | `add_folder` | `panels/devicefilesview.cpp` |
+| POST | `/storage/ignored/restore` | `restore_ignored` | `panels/devicefilesview.cpp` |
+| DELETE | `/storage/leftovers` | `delete_leftovers` | `panels/devicefilesview.cpp` |
+| POST | `/storage/link` | `link_dataset` | `panels/datasetimportdialog.cpp` |
+| DELETE | `/storage/other` | `delete_other` | `panels/devicefilesview.cpp` |
+| GET | `/storage/scan` | `scan_results` | `panels/devicefilesview.cpp` |
+| POST | `/storage/scan` | `start_scan` | `panels/devicefilesview.cpp` |
 
 ### `backend.routes.system`
 
@@ -231,12 +231,13 @@ Source: `backend/src/backend/routes/training.py`
 | `panels/blueprintpreview.cpp` | `POST /blueprints/examples` |
 | `panels/chatpanel.cpp` | `POST /attachments/extract`<br>`POST /inference/adapter`<br>`POST /inference/chat`<br>`POST /inference/compact`<br>`POST /inference/context-usage`<br>`POST /inference/load`<br>`GET /inference/status`<br>`POST /inference/unload`<br>`GET /models`<br>`GET /training/telemetry` |
 | `panels/datasethubview.cpp` | `GET /datasets`<br>`GET /datasets/hub/detail`<br>`GET /datasets/hub/search`<br>`DELETE /datasets/{dataset_id}` |
-| `panels/datasetimportdialog.cpp` | `GET /datasets/hub/info`<br>`GET /datasets/hub/preview`<br>`GET /datasets/hub/search`<br>`POST /datasets/ingest`<br>`POST /datasets/inspect`<br>`GET /datasets/{dataset_id}/preview` |
+| `panels/datasetimportdialog.cpp` | `GET /datasets/hub/info`<br>`GET /datasets/hub/preview`<br>`GET /datasets/hub/search`<br>`POST /datasets/ingest`<br>`POST /datasets/inspect`<br>`GET /datasets/{dataset_id}/preview`<br>`POST /storage/link` |
+| `panels/devicefilesview.cpp` | `DELETE /storage/folders`<br>`POST /storage/folders`<br>`POST /storage/ignored/restore`<br>`DELETE /storage/leftovers`<br>`DELETE /storage/other`<br>`GET /storage/scan`<br>`POST /storage/scan` |
 | `panels/librarypanel.cpp` | `GET /system/storage` |
 | `panels/modelhubpanel.cpp` | `GET /adapters`<br>`GET /models`<br>`GET /models/discover`<br>`GET /models/hub-detail`<br>`GET /models/sizes`<br>`DELETE /models/{model_id}`<br>`GET /models/{model_id}`<br>`GET /training/telemetry` |
 | `panels/modelspanel.cpp` | `GET /adapters`<br>`GET /inference/status`<br>`GET /models`<br>`POST /models/import`<br>`POST /models/pull`<br>`GET /models/pull/{job_id}`<br>`POST /models/pull/{job_id}/cancel`<br>`GET /models/search`<br>`GET /models/sizes`<br>`DELETE /models/{model_id}`<br>`GET /models/{model_id}`<br>`GET /rag/documents`<br>`POST /rag/documents`<br>`GET /training/jobs` |
 | `panels/ragpanel.cpp` | `GET /rag/activity`<br>`POST /rag/clear`<br>`POST /rag/config`<br>`GET /rag/documents`<br>`POST /rag/documents`<br>`DELETE /rag/documents/{doc_id}`<br>`GET /rag/embedders`<br>`POST /rag/query`<br>`POST /rag/reindex`<br>`GET /rag/status` |
-| `panels/settingspanel.cpp` | `DELETE /models/partials`<br>`GET /models/partials`<br>`DELETE /models/{model_id}`<br>`GET /models/{model_id}`<br>`GET /system/huggingface`<br>`DELETE /system/huggingface/token`<br>`PUT /system/huggingface/token`<br>`GET /system/info`<br>`GET /system/logs`<br>`GET /system/packages`<br>`GET /system/packages/install`<br>`POST /system/packages/install/cancel`<br>`POST /system/packages/{package_id}/install`<br>`GET /system/stats`<br>`GET /system/storage` |
+| `panels/settingspanel.cpp` | `GET /system/huggingface`<br>`DELETE /system/huggingface/token`<br>`PUT /system/huggingface/token`<br>`GET /system/info`<br>`GET /system/logs`<br>`GET /system/packages`<br>`GET /system/packages/install`<br>`POST /system/packages/install/cancel`<br>`POST /system/packages/{package_id}/install`<br>`GET /system/stats`<br>`GET /system/storage` |
 | `panels/trainingpanel.cpp` | `GET /datasets`<br>`GET /datasets/{dataset_id}/preview`<br>`GET /models`<br>`POST /training/cancel/{job_id}`<br>`GET /training/capabilities`<br>`POST /training/estimate`<br>`GET /training/jobs`<br>`POST /training/start`<br>`GET /training/status/{job_id}`<br>`GET /training/telemetry` |
 | `panels/trainingrunpanel.cpp` | `GET /datasets`<br>`GET /models`<br>`GET /training/status/{job_id}` |
 | `testing/attachment_tests.cpp` | `POST /attachments/extract`<br>`POST /inference/chat`<br>`POST /inference/context-usage`<br>`GET /inference/status`<br>`POST /inference/unload`<br>`GET /models` |

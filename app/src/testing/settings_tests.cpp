@@ -2,6 +2,8 @@
 #include "testing/settings_tests.h"
 #include "testing/textfit.h"
 #include "backend_client.h"
+#include "linkedlabel.h"
+#include "panels/devicefilesview.h"
 #include "panels/chatpanel.h"
 #include "panels/chatstore.h"
 #include "panels/settingspanel.h"
@@ -136,6 +138,65 @@ int runSettingsChecks(BackendClient* client, const QString& captures) {
               "a failed install shows the reason and offers Retry");
         summary.setUnavailable("offline");
         check(!summary.installButton("torch") && !summary.cancelButton(), "no package actions without a backend");
+    }
+    {
+        // Files on this device: linked items say where they live; the scan view lists places,
+        // leftovers with their total, and only user folders can be removed from scanning.
+        const QString home = "/home/u";
+        const QJsonObject gguf{{"source", "local"}, {"path", "/home/u/Downloads/x.gguf"},
+                               {"meta", QJsonObject{{"linked", true}, {"found_in", "downloads"}}}};
+        check(Linked::label(gguf, home) == "Linked · ~/Downloads", "a linked GGUF names its folder with ~ for home");
+        const QJsonObject folderModel{{"source", "local"}, {"path", "/home/u/models/Qwen2.5-1.5B"},
+                                      {"meta", QJsonObject{{"linked", true}}}};
+        check(Linked::label(folderModel, home) == "Linked · ~/models/Qwen2.5-1.5B",
+              "a linked model folder with dots in its name is shown as the folder itself");
+        const QJsonObject adapter{{"path", "/home/u/Projects/Robin_LoRA/general_adapter"}, {"missing", true},
+                                  {"meta", QJsonObject{{"linked", true}}}};
+        check(Linked::label(adapter, home) == "Missing · ~/Projects/Robin_LoRA/general_adapter",
+              "a linked adapter whose files are gone says Missing");
+        const QJsonObject dataset{{"source", "linked:/data/a.jsonl?split=x"}, {"format", "jsonl"}, {"path", "/data/a.jsonl"}};
+        check(Linked::label(dataset, home) == "Linked · /data", "a linked dataset file names its folder");
+        const QJsonObject split{{"source", "linked:/home/u/.cache/huggingface/datasets/o___s/default/0.0.0/abc?split=train"},
+                                {"format", "arrow"}};
+        check(Linked::label(split, home) == "Linked · ~/.cache/huggingface/datasets/o___s/default/0.0.0/abc",
+              "a linked Hugging Face split names its cache folder");
+        check(Linked::label(QJsonObject{{"source", "upload"}, {"path", "/x/y.jsonl"}}, home).isEmpty() &&
+                  Linked::label(QJsonObject{{"source", "huggingface"}, {"path", "/h"}, {"meta", QJsonObject{}}}, home).isEmpty(),
+              "items the app owns get no linked label");
+
+        DeviceFilesView view(nullptr);
+        const QJsonObject results{
+            {"running", false},
+            {"last_scan", QJsonObject{{"downloads", "2026-12-15T10:00:00Z"}}},
+            {"places", QJsonArray{
+                QJsonObject{{"key", "ollama"}, {"label", "Ollama"}, {"path", "/home/u/.ollama/models"}, {"owner", "ollama"},
+                            {"read_only", true}, {"bytes", 1000}, {"linked", 0}},
+                QJsonObject{{"key", "user:/home/u/Projects"}, {"label", "/home/u/Projects"}, {"path", "/home/u/Projects"},
+                            {"owner", "user"}, {"read_only", false}, {"bytes", 50}, {"linked", 1}}}},
+            {"linked", QJsonArray{QJsonObject{{"kind", "adapter"}, {"id", "lnk-1"}, {"place", "user:/home/u/Projects"}}}},
+            {"needs_setup", QJsonArray{}},
+            {"leftovers", QJsonArray{
+                QJsonObject{{"id", "a"}, {"kind", "no_weights"}, {"label", "org/a"}, {"bytes", 1000000}},
+                QJsonObject{{"id", "b"}, {"kind", "unused_file"}, {"label", "blob"}, {"bytes", 2000000}}}},
+            {"other", QJsonArray{}}, {"ignored", QJsonArray{}}, {"limit_hit", QJsonArray{}}};
+        view.setResults(results);
+        const QString total = QLocale().formattedDataSize(3000000, 1, QLocale::DataSizeTraditionalFormat);
+        check(view.deleteAllButton() && !view.deleteAllButton()->isHidden() &&
+                  view.deleteAllButton()->text().contains(total),
+              "Delete all names the total size of the leftovers");
+        check(view.removeFolderButton("/home/u/Projects") && !view.removeFolderButton("/home/u/.ollama/models"),
+              "only folders the user added can be removed from scanning");
+        check(view.sectionShown("places") && view.sectionShown("leftovers") && !view.sectionShown("needs") &&
+                  !view.sectionShown("other") && !view.sectionShown("ignored"),
+              "empty scan sections stay hidden");
+        check(view.summaryText().contains("1 item linked") && view.summaryText().contains(total),
+              "the summary counts linked items and the space leftovers use");
+        QJsonObject one = results;
+        one["leftovers"] = QJsonArray{results["leftovers"].toArray().first()};
+        one["running"] = true;
+        view.setResults(one);
+        check(view.deleteAllButton()->isHidden() && view.summaryText().startsWith("Scanning"),
+              "a single leftover needs no Delete all, and a running scan says so");
     }
     QSettings preferences;
     QMap<QString, QVariant> saved;

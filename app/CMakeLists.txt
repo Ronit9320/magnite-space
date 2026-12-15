@@ -76,6 +76,7 @@ set(MAGNITE_SOURCES
     src/trainingduration.h
     src/modelfacts.h
     src/modellabels.h
+    src/linkedlabel.h
     src/trainingformat.h
     src/update_manager.cpp
     src/update_manager.h
@@ -139,6 +140,8 @@ set(MAGNITE_SOURCES
     src/panels/datasethubview.h
     src/panels/datasetimportdialog.cpp
     src/panels/datasetimportdialog.h
+    src/panels/devicefilesview.cpp
+    src/panels/devicefilesview.h
     src/panels/hubui.h
     src/panels/downloadspanel.cpp
     src/panels/downloadspanel.h

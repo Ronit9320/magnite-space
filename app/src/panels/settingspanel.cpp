@@ -23,6 +23,8 @@
 #include <QButtonGroup>
 #include <QClipboard>
 #include <QCoreApplication>
+#include "panels/datasetimportdialog.h"
+#include "panels/devicefilesview.h"
 #include <QDate>
 #include <QDateTime>
 #include <QDesktopServices>
@@ -429,35 +431,14 @@ void SettingsPanel::setupUi() {
     row(storage, "Downloaded models", "Review and remove model files individually in the Library.",
         models);
     connect(models, &QPushButton::clicked, this, &SettingsPanel::modelsRequested);
-    auto* partialHeader = new QHBoxLayout;
-    partialHeader->setContentsMargins(0, 17, 0, 0);
-    partialHeader->setSpacing(10);
-    auto* partialCopy = new QVBoxLayout;
-    partialCopy->setSpacing(6);
-    partialCopy->addWidget(label("Partial downloads", "settingsRowTitle"));
-    m_partialSummary = label("Connect to the local service to check for unfinished downloads.",
-                             "settingsHint");
-    partialCopy->addWidget(m_partialSummary);
-    partialHeader->addLayout(partialCopy, 1);
-    m_partialScan = button("Scan again");
-    m_partialScan->setObjectName("partialScan");
-    m_partialDeleteAll = button("Delete all…", "destructiveBtn");
-    m_partialDeleteAll->hide();
-    partialHeader->addWidget(m_partialScan, 0, Qt::AlignVCenter);
-    partialHeader->addWidget(m_partialDeleteAll, 0, Qt::AlignVCenter);
-    storage->addLayout(partialHeader);
-    m_partialHost = new QWidget;
-    m_partialHost->setObjectName("partialDownloads");
-    auto* partialBody = new QVBoxLayout(m_partialHost);
-    partialBody->setContentsMargins(0, 0, 0, 0);
-    partialBody->setSpacing(0);
-    storage->addWidget(m_partialHost);
+    m_deviceFiles = new DeviceFilesView(m_client, this);
+    storage->addWidget(m_deviceFiles);
     line(storage);
-    connect(m_partialScan, &QPushButton::clicked, this, &SettingsPanel::refreshPartials);
-    connect(m_partialDeleteAll, &QPushButton::clicked, this, [this] {
-        QStringList repos;
-        for (const auto& partial : m_partials) repos << partial["repo"].toString();
-        deletePartials(repos);
+    connect(m_deviceFiles, &DeviceFilesView::setupRequested, this, [this](const QString& path) {
+        auto* dialog = new DatasetImportDialog(m_client, nullptr, this);
+        dialog->setAttribute(Qt::WA_DeleteOnClose);
+        connect(dialog, &DatasetImportDialog::imported, this, [this] { m_deviceFiles->refresh(); });
+        dialog->openLink(path);
     });
     auto* exportButton = button("Export JSON");
     exportButton->setObjectName("exportAllChats");
@@ -791,6 +772,7 @@ void SettingsPanel::showEvent(QShowEvent* event) {
 }
 void SettingsPanel::setBackendClient(BackendClient* client) {
     m_client = client;
+    m_deviceFiles->setClient(client);
 }
 void SettingsPanel::setChatContext(ChatStore* store, ChatPanel* chat) {
     m_store = store;
@@ -826,7 +808,7 @@ void SettingsPanel::refreshDetails() {
         m_diagnostics->setDetails(m_info);
     });
     refreshPackages();
-    refreshPartials();
+    m_deviceFiles->refresh();
     refreshHubAccount();
     m_client->get("/system/storage", [this](int status, const QJsonDocument& doc) {
         m_detailsPending = false;
@@ -1037,143 +1019,6 @@ void SettingsPanel::hubSignOut() {
                                  HubCredentials::storeName() + " (" + removed.error + ").";
         guard->renderHubAccount();
     });
-}
-void SettingsPanel::refreshPartials() {
-    if (!m_client || !m_client->isReady() || m_partialBusy)
-        return;
-    m_partialBusy = true;
-    m_partialScan->setEnabled(false);
-    m_partialSummary->setText("Scanning the model cache…");
-    QPointer<SettingsPanel> guard(this);
-    m_client->get("/models/partials", [guard](int status, const QJsonDocument& doc) {
-        if (!guard)
-            return;
-        guard->m_partialBusy = false;
-        guard->m_partialScan->setEnabled(true);
-        guard->m_partials.clear();
-        if (status != 200 || !doc.isArray()) {
-            guard->m_partialLoaded = false;
-            const QString detail = doc.object()["detail"].toString();
-            guard->m_partialSummary->setText(detail.isEmpty()
-                ? QString("Could not scan for partial downloads (HTTP %1).").arg(status)
-                : "Could not scan for partial downloads: " + detail);
-            guard->renderPartials();
-            return;
-        }
-        guard->m_partialLoaded = true;
-        for (const auto& entry : doc.array())
-            guard->m_partials << entry.toObject();
-        guard->renderPartials();
-    });
-}
-void SettingsPanel::renderPartials() {
-    auto* body = qobject_cast<QVBoxLayout*>(m_partialHost->layout());
-    while (auto* item = body->takeAt(0)) {
-        if (auto* widget = item->widget())
-            widget->deleteLater();
-        delete item;
-    }
-    m_partialDeleteAll->setVisible(m_partials.size() > 1);
-    m_partialDeleteAll->setEnabled(!m_partialBusy);
-    if (!m_partialLoaded)
-        return;
-    qint64 total = 0;
-    for (const auto& partial : m_partials)
-        total += partial["bytes"].toVariant().toLongLong();
-    const QLocale locale;
-    if (m_partials.isEmpty()) {
-        m_partialSummary->setText(
-            "No unfinished downloads. Interrupted or failed Hub downloads appear here.");
-        return;
-    }
-    m_partialSummary->setText(
-        QString("%1 unfinished download%2 using %3. A retry from the Hub resumes from these "
-                "files; delete them to free the space.")
-            .arg(m_partials.size())
-            .arg(m_partials.size() == 1 ? "" : "s")
-            .arg(locale.formattedDataSize(total, 1, QLocale::DataSizeTraditionalFormat)));
-    for (const auto& partial : m_partials) {
-        const QString repo = partial["repo"].toString();
-        auto* host = new QWidget(m_partialHost);
-        host->setObjectName("settingsRow");
-        auto* rowBody = new QHBoxLayout(host);
-        rowBody->setContentsMargins(0, 10, 0, 10);
-        rowBody->setSpacing(16);
-        auto* copy = new QVBoxLayout;
-        copy->setSpacing(4);
-        auto* title = label(repo, "settingsRowTitle", host);
-        title->setTextInteractionFlags(Qt::TextSelectableByMouse);
-        copy->addWidget(title);
-        QStringList facts{
-            locale.formattedDataSize(partial["bytes"].toVariant().toLongLong(), 1,
-                                     QLocale::DataSizeTraditionalFormat),
-            QString("%1 unfinished file%2").arg(partial["files"].toInt())
-                .arg(partial["files"].toInt() == 1 ? "" : "s")};
-        const auto modified =
-            QDateTime::fromString(partial["modified"].toString(), Qt::ISODate).toLocalTime();
-        if (modified.isValid())
-            facts << "last written " + locale.toString(modified, QLocale::ShortFormat);
-        if (partial["has_complete_files"].toBool())
-            facts << "finished files are kept";
-        copy->addWidget(label(facts.join(" · "), "settingsHint", host));
-        rowBody->addLayout(copy, 1);
-        auto* remove = button("Delete", "destructiveBtn");
-        remove->setParent(host);
-        remove->setAccessibleName("Delete partial download " + repo);
-        remove->setEnabled(!m_partialBusy);
-        connect(remove, &QPushButton::clicked, this, [this, repo] { deletePartials({repo}); });
-        rowBody->addWidget(remove, 0, Qt::AlignVCenter);
-        body->addWidget(host);
-    }
-}
-void SettingsPanel::deletePartials(const QStringList& repos) {
-    if (repos.isEmpty() || m_partialBusy || !m_client || !m_client->isReady())
-        return;
-    qint64 total = 0;
-    for (const auto& partial : m_partials)
-        if (repos.contains(partial["repo"].toString()))
-            total += partial["bytes"].toVariant().toLongLong();
-    const QString size =
-        QLocale().formattedDataSize(total, 1, QLocale::DataSizeTraditionalFormat);
-    const QString message = repos.size() == 1
-        ? QString("Delete the unfinished download of “%1”?\n\nThis frees about %2. Finished "
-                  "files from earlier downloads stay. Downloading it again starts from the "
-                  "beginning.").arg(repos.first(), size)
-        : QString("Delete %1 unfinished downloads?\n\nThis frees about %2. Finished files from "
-                  "earlier downloads stay.").arg(repos.size()).arg(size);
-    if (!Ui::confirmRemoval(this, "Delete partial downloads?", message))
-        return;
-    m_partialBusy = true;
-    m_partialScan->setEnabled(false);
-    renderPartials();
-    setStatus("Deleting partial downloads…");
-    auto remaining = std::make_shared<int>(repos.size());
-    auto failures = std::make_shared<QStringList>();
-    auto freed = std::make_shared<qint64>(0);
-    QPointer<SettingsPanel> guard(this);
-    for (const QString& repo : repos) {
-        m_client->remove("/models/partials?repo=" + QString::fromUtf8(QUrl::toPercentEncoding(repo)),
-                         [guard, repo, remaining, failures, freed](int status, const QJsonDocument& doc) {
-            if (!guard)
-                return;
-            if (status == 200)
-                *freed += doc.object()["bytes_freed"].toVariant().toLongLong();
-            else if (status != 404) {
-                const QString detail = doc.object()["detail"].toString();
-                *failures << repo + (detail.isEmpty() ? QString(" (HTTP %1)").arg(status) : ": " + detail);
-            }
-            if (--*remaining > 0)
-                return;
-            guard->m_partialBusy = false;
-            const QString size =
-                QLocale().formattedDataSize(*freed, 1, QLocale::DataSizeTraditionalFormat);
-            guard->setStatus(failures->isEmpty()
-                ? QString("Partial downloads deleted. Freed about %1.").arg(size)
-                : "Some partial downloads could not be deleted: " + failures->join("; "));
-            guard->refreshPartials();
-            guard->refreshDetails();   // storage totals changed
-        });
-    }
 }
 void SettingsPanel::refreshPackages() {
     if (!m_client || !m_client->isReady())
