@@ -1527,11 +1527,13 @@ void datasetHubViewChecks() {
         {"links", QJsonArray{QJsonObject{{"label", "Homepage"}, {"url", "https://example.org/qa"}}}}, {"papers", QJsonArray{"2110.14168"}},
         {"format", "instruction"}, {"row_count", 900}, {"row_count_split", "train"}, {"download_bytes", 2048}, {"subsets", 1},
         {"annotations", QJsonArray{"expert-generated"}}, {"original", true}, {"languages", QJsonArray{"en"}},
-        {"examples", QJsonArray{QJsonArray{QJsonObject{{"name", "question"}, {"kind", "text"}, {"text", "Capital of France?"}},
+        // One row: QJsonValue keeps the outer braces a list of one row. Clang and MSVC read a bare
+        // QJsonArray{QJsonArray{...}} as a copy of the inner array, so each field became a row.
+        {"examples", QJsonArray{QJsonValue(QJsonArray{QJsonObject{{"name", "question"}, {"kind", "text"}, {"text", "Capital of France?"}},
                                            QJsonObject{{"name", "answer"}, {"kind", "text"}, {"text", "Paris"}},
                                            QJsonObject{{"name", "chat"}, {"kind", "chat"}, {"more", 2}, {"turns", QJsonArray{
                                                QJsonObject{{"role", "user"}, {"content", "And of Italy?"}},
-                                               QJsonObject{{"role", "assistant"}, {"content", "Rome"}}}}}}}},
+                                               QJsonObject{{"role", "assistant"}, {"content", "Rome"}}}}}})}},
         {"file_count", 3}, {"storage_bytes", 4096},
         {"splits", QJsonArray{QJsonObject{{"config", "default"}, {"split", "train"}, {"rows", 900}, {"bytes", 2048}},
                               QJsonObject{{"config", "default"}, {"split", "test"}, {"rows", 100}, {"bytes", 512}}}},
