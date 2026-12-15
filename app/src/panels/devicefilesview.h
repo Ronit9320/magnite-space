@@ -23,7 +23,9 @@ public:
     // For checks.
     QPushButton *deleteAllButton() const { return m_deleteAll; }
     QPushButton *removeFolderButton(const QString &path) const;
-    bool sectionShown(const QString &name) const;   // places | needs | leftovers | other | ignored
+    bool sectionShown(const QString &name) const;   // places | linked | needs | leftovers | other | ignored
+    QPushButton *deleteFileButton(const QString &id) const;
+    QString deleteFileMessage(const QJsonObject &item) const;   // the confirmation for Delete file…
     QString summaryText() const;
 
 signals:
@@ -39,6 +41,7 @@ private:
     void deleteLeftovers(const QString &id, qint64 bytes, const QString &what);
     void deleteOther(const QString &id, const QString &label, qint64 bytes);
     void restore(const QString &path);
+    void deleteFile(const QJsonObject &item);
     void showError(const QString &what, int status, const QJsonObject &body);
 
     QPointer<BackendClient> m_client;

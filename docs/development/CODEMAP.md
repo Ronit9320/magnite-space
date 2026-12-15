@@ -148,7 +148,7 @@ Source: `backend/src/backend/routes/storage.py`
 
 | Method | Path | Handler | Desktop callers |
 | --- | --- | --- | --- |
-| DELETE | `/storage/file` | `delete_linked_file` | — |
+| DELETE | `/storage/file` | `delete_linked_file` | `panels/devicefilesview.cpp` |
 | DELETE | `/storage/folders` | `remove_folder` | `panels/devicefilesview.cpp` |
 | GET | `/storage/folders` | `list_folders` | — |
 | POST | `/storage/folders` | `add_folder` | `panels/devicefilesview.cpp` |
@@ -232,7 +232,7 @@ Source: `backend/src/backend/routes/training.py`
 | `panels/chatpanel.cpp` | `POST /attachments/extract`<br>`POST /inference/adapter`<br>`POST /inference/chat`<br>`POST /inference/compact`<br>`POST /inference/context-usage`<br>`POST /inference/load`<br>`GET /inference/status`<br>`POST /inference/unload`<br>`GET /models`<br>`GET /training/telemetry` |
 | `panels/datasethubview.cpp` | `GET /datasets`<br>`GET /datasets/hub/detail`<br>`GET /datasets/hub/search`<br>`DELETE /datasets/{dataset_id}` |
 | `panels/datasetimportdialog.cpp` | `GET /datasets/hub/info`<br>`GET /datasets/hub/preview`<br>`GET /datasets/hub/search`<br>`POST /datasets/ingest`<br>`POST /datasets/inspect`<br>`GET /datasets/{dataset_id}/preview`<br>`POST /storage/link` |
-| `panels/devicefilesview.cpp` | `DELETE /storage/folders`<br>`POST /storage/folders`<br>`POST /storage/ignored/restore`<br>`DELETE /storage/leftovers`<br>`DELETE /storage/other`<br>`GET /storage/scan`<br>`POST /storage/scan` |
+| `panels/devicefilesview.cpp` | `DELETE /storage/file`<br>`DELETE /storage/folders`<br>`POST /storage/folders`<br>`POST /storage/ignored/restore`<br>`DELETE /storage/leftovers`<br>`DELETE /storage/other`<br>`GET /storage/scan`<br>`POST /storage/scan` |
 | `panels/librarypanel.cpp` | `GET /system/storage` |
 | `panels/modelhubpanel.cpp` | `GET /adapters`<br>`GET /models`<br>`GET /models/discover`<br>`GET /models/hub-detail`<br>`GET /models/sizes`<br>`DELETE /models/{model_id}`<br>`GET /models/{model_id}`<br>`GET /training/telemetry` |
 | `panels/modelspanel.cpp` | `GET /adapters`<br>`GET /inference/status`<br>`GET /models`<br>`POST /models/import`<br>`POST /models/pull`<br>`GET /models/pull/{job_id}`<br>`POST /models/pull/{job_id}/cancel`<br>`GET /models/search`<br>`GET /models/sizes`<br>`DELETE /models/{model_id}`<br>`GET /models/{model_id}`<br>`GET /rag/documents`<br>`POST /rag/documents`<br>`GET /training/jobs` |

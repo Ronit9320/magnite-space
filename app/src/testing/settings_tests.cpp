@@ -3,7 +3,9 @@
 #include "testing/textfit.h"
 #include "backend_client.h"
 #include "linkedlabel.h"
+#include "panels/adaptercard.h"
 #include "panels/devicefilesview.h"
+#include "panels/modelcard.h"
 #include "panels/chatpanel.h"
 #include "panels/chatstore.h"
 #include "panels/settingspanel.h"
@@ -164,6 +166,24 @@ int runSettingsChecks(BackendClient* client, const QString& captures) {
                   Linked::label(QJsonObject{{"source", "huggingface"}, {"path", "/h"}, {"meta", QJsonObject{}}}, home).isEmpty(),
               "items the app owns get no linked label");
 
+        AdapterCard linkedAdapter(QJsonObject{{"id", "lnk-1"}, {"base_model", "org/llama"},
+                                              {"path", "/home/u/Projects/Robin_LoRA/a"},
+                                              {"meta", QJsonObject{{"linked", true}, {"base_available", false}}}});
+        AdapterCard ownAdapter(QJsonObject{{"id", "own"}, {"base_model", "org/llama"}, {"path", "/x"}});
+        QString wanted;
+        QObject::connect(&linkedAdapter, &AdapterCard::findBaseRequested, [&](const QString& repo) { wanted = repo; });
+        if (linkedAdapter.findBaseButton()) linkedAdapter.findBaseButton()->click();
+        check(wanted == "org/llama" && !ownAdapter.findBaseButton(),
+              "a linked adapter without its base model offers Find base model for that repo");
+        ModelCard missingModel(QJsonObject{{"id", "local:x"}, {"name", "x"}, {"source", "local"}, {"path", "/gone/x.gguf"},
+                                           {"missing", true}, {"meta", QJsonObject{{"linked", true}}}}, false);
+        bool loadDisabled = false, removeWording = false;
+        for (auto* button : missingModel.findChildren<QPushButton*>()) {
+            if (button->text() == "Load model") loadDisabled = !button->isEnabled();
+            if (button->accessibleName() == "Remove model local:x") removeWording = true;
+        }
+        check(loadDisabled && removeWording, "a missing linked model cannot be loaded and is removed, not deleted");
+
         DeviceFilesView view(nullptr);
         const QJsonObject results{
             {"running", false},
@@ -191,6 +211,25 @@ int runSettingsChecks(BackendClient* client, const QString& captures) {
               "empty scan sections stay hidden");
         check(view.summaryText().contains("1 item linked") && view.summaryText().contains(total),
               "the summary counts linked items and the space leftovers use");
+        QJsonObject withLinks = results;
+        withLinks["linked"] = QJsonArray{
+            QJsonObject{{"kind", "model"}, {"id", "local:a"}, {"name", "tiny"}, {"path", "/home/u/Downloads/tiny.gguf"},
+                        {"place", "downloads"}},
+            QJsonObject{{"kind", "model"}, {"id", "local:b"}, {"name", "studio"}, {"path", "/home/u/.lmstudio/models/s.gguf"},
+                        {"place", "lmstudio"}},
+            QJsonObject{{"kind", "dataset"}, {"id", "lnk1"}, {"name", "ultrachat_200k · train_sft"},
+                        {"path", "/home/u/.cache/huggingface/datasets/x___ultrachat_200k/default/0.0.0/abc"},
+                        {"place", "hf_datasets"}}};
+        QJsonArray placesWithStudio = results["places"].toArray();
+        placesWithStudio.append(QJsonObject{{"key", "lmstudio"}, {"label", "LM Studio"}, {"path", "/home/u/.lmstudio/models"},
+                                            {"read_only", true}, {"bytes", 10}, {"linked", 1}});
+        withLinks["places"] = placesWithStudio;
+        view.setResults(withLinks);
+        check(view.sectionShown("linked") && view.deleteFileButton("local:a") && !view.deleteFileButton("local:b") &&
+                  view.deleteFileButton("lnk1"),
+              "linked files can be deleted from disk except those another app owns");
+        check(view.deleteFileMessage(withLinks["linked"].toArray()[2].toObject()).contains("every split"),
+              "deleting a Hugging Face dataset split says the whole downloaded dataset goes");
         QJsonObject one = results;
         one["leftovers"] = QJsonArray{results["leftovers"].toArray().first()};
         one["running"] = true;

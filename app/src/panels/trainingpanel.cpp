@@ -1,4 +1,5 @@
 #include "widgets/settingswindow.h"
+#include "linkedlabel.h"
 #include "textformat.h"
 #include "widgets/spinbox.h"
 #include "widgets/tabwidget.h"
@@ -2073,6 +2074,7 @@ void TrainingPanel::requestDatasetPreview() {
                 QStringList facts;
                 if (kb>0) facts << QLocale().formattedDataSize(qint64(kb*1024),1,QLocale::DataSizeTraditionalFormat);
                 if (source.startsWith("hf:")) facts << "from Hugging Face " + source.mid(3).section('/',0,1);
+                if (Linked::isLinked(record)) facts << Linked::label(record);
                 if (!facts.isEmpty()) summary.replace(summary.indexOf('\n')<0?summary.size():summary.indexOf('\n'),0," · "+facts.join(" · "));
                 break;
             }

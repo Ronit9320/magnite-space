@@ -14,6 +14,7 @@
 #include <QLabel>
 #include <QLocale>
 #include <QPushButton>
+#include <QSet>
 #include <QTimer>
 #include <QUrl>
 #include <QUrlQuery>
@@ -77,6 +78,7 @@ DeviceFilesView::DeviceFilesView(BackendClient *client, QWidget *parent) : QWidg
     connect(m_addFolder, &QPushButton::clicked, this, &DeviceFilesView::addFolder);
 
     body->addWidget(section("places", "Places scanned"));
+    body->addWidget(section("linked", "Linked from other folders"));
     body->addWidget(section("needs", "Needs setup"));
     body->addWidget(section("leftovers", "Leftovers"));
     m_deleteAll = action("Delete all…", "destructiveBtn", this);
@@ -134,6 +136,22 @@ QPushButton *DeviceFilesView::removeFolderButton(const QString &path) const {
     for (auto *button : findChildren<QPushButton *>())
         if (button->accessibleName() == "Stop scanning " + path) return button;
     return nullptr;
+}
+
+QPushButton *DeviceFilesView::deleteFileButton(const QString &id) const {
+    for (auto *button : findChildren<QPushButton *>())
+        if (button->property("deleteFileId").toString() == id && !button->property("deleteFileId").isNull()) return button;
+    return nullptr;
+}
+
+QString DeviceFilesView::deleteFileMessage(const QJsonObject &item) const {
+    const QString name = item.value("name").toString(), path = item.value("path").toString();
+    if (item.value("place").toString() == "hf_datasets")
+        return QString("Delete “%1” from this computer?\n\nThis deletes the whole downloaded dataset, every split, from "
+                       "the Hugging Face datasets cache, and removes its splits from your datasets. It cannot be undone.")
+            .arg(name.section(" · ", 0, 0));
+    return QString("Delete “%1” from this computer?\n\nThis deletes %2 and removes it from your library. "
+                   "It cannot be undone.").arg(name, Linked::shortPath(path));
 }
 
 bool DeviceFilesView::sectionShown(const QString &name) const {
@@ -208,6 +226,31 @@ void DeviceFilesView::setResults(const QJsonObject &results) {
         rows->addWidget(row);
     }
     m_sections["places"]->setVisible(!places.isEmpty());
+
+    // Linked from other folders
+    QSet<QString> readOnly;
+    for (const auto &value : places)
+        if (value.toObject().value("read_only").toBool()) readOnly << value.toObject().value("key").toString();
+    rows = m_rows["linked"];
+    clear(rows);
+    static const QHash<QString, QString> kinds = {{"model", "Model"}, {"adapter", "Adapter"}, {"dataset", "Dataset"}};
+    for (const auto &value : linked) {
+        const auto item = value.toObject();
+        const QString id = item.value("id").toString(), place = item.value("place").toString();
+        QStringList facts{kinds.value(item.value("kind").toString()), Linked::shortPath(item.value("path").toString())};
+        if (item.value("missing").toBool()) facts << "missing";
+        auto *row = rowWidget(item.value("name").toString(), facts.join(" · "), m_sections["linked"]);
+        if (!readOnly.contains(place) && place != "hf_hub" && !item.value("missing").toBool()) {
+            auto *remove = action("Delete file…", "destructiveBtn", row);
+            remove->setProperty("deleteFileId", id);
+            remove->setAccessibleName("Delete the file of " + item.value("name").toString());
+            remove->setEnabled(!running && !m_busy);
+            connect(remove, &QPushButton::clicked, this, [this, item] { deleteFile(item); });
+            row->layout()->addWidget(remove);
+        }
+        rows->addWidget(row);
+    }
+    m_sections["linked"]->setVisible(!linked.isEmpty());
 
     // Needs setup
     rows = m_rows["needs"];
@@ -356,6 +399,21 @@ void DeviceFilesView::deleteOther(const QString &id, const QString &label, qint6
         if (!self) return;
         self->m_busy = false;
         if (status != 200) self->showError("delete that data", status, doc.object());
+        self->refresh();
+    });
+}
+
+void DeviceFilesView::deleteFile(const QJsonObject &item) {
+    if (m_busy || !m_client || !m_client->isReady()) return;
+    if (!Ui::confirmRemoval(this, "Delete from this computer?", deleteFileMessage(item))) return;
+    m_busy = true;
+    QPointer<DeviceFilesView> self(this);
+    m_client->remove("/storage/file?" + query({{"kind", item.value("kind").toString()}, {"id", item.value("id").toString()}}),
+                     [self](int status, const QJsonDocument &doc) {
+        if (!self) return;
+        self->m_busy = false;
+        if (status != 200) self->showError("delete that file", status, doc.object());
+        emit self->librariesChanged();
         self->refresh();
     });
 }

@@ -50,7 +50,7 @@ private:
     void refreshLocal();
     void renderLocal();
     void renderDownloads();
-    void deleteDataset(const QString &id, const QString &name);
+    void deleteDataset(const QString &id, const QString &name, const QString &linkedFolder = {});
     void status(const QString &message, const QString &state = {});
     bool downloaded(const QString &repo) const;
     void updateColumns();

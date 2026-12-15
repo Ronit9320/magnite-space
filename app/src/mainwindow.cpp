@@ -456,6 +456,10 @@ void MainWindow::setupUi() {
         switchPanel(PanelHub);
         m_modelHubPanel->revealRepositoryFrom(repo, "Library");
     });
+    connect(m_adaptersPanel, &AdaptersPanel::openModelRequested, this, [this](const QString &repo) {
+        switchPanel(PanelHub);
+        m_modelHubPanel->revealRepositoryFrom(repo, "Adapters");
+    });
     connect(m_modelHubPanel, &ModelHubPanel::returnRequested, this, [this] { switchPanel(PanelModels); });
     connect(m_libraryPanel, &LibraryPanel::retryDownload, this, [this](const QString &repo) {
         switchPanel(PanelHub);
