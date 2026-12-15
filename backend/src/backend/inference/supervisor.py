@@ -146,7 +146,7 @@ class InferenceSupervisor:
                 return "ollama", record.ref
             from backend.models.resolution import local_model_path
             ref = local_model_path(record)
-            if record.source == "local":
+            if record.source == "local" and not os.path.isdir(ref):   # a linked folder picks like any folder
                 if requested and requested != "llamacpp":
                     raise ValueError("Local GGUF models require Auto or llama.cpp")
                 return "llamacpp", ref

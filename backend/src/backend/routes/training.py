@@ -59,6 +59,7 @@ def _training_setup() -> None:
     _manager = TrainingJobManager(home, adapter_store, _datasets)
     downloads = os.path.join(home, "datasets", ".downloads")
     shutil.rmtree(downloads, ignore_errors=True)   # shards an earlier run left behind
+    shutil.rmtree(_datasets.linked_dir, ignore_errors=True)   # training copies of linked datasets
     _hub_datasets = HubDatasets(_datasets, downloads)
 
 
@@ -295,9 +296,14 @@ def dataset_preview(dataset_id: str, limit: Annotated[int, Query(ge=1, le=10)] =
 
 @datasets_router.delete("/{dataset_id}", status_code=204)
 def delete_dataset(dataset_id: str):
+    store = _get_datasets()
+    record = store.get(dataset_id)
     try:
-        deleted = _get_datasets().delete(dataset_id)
+        deleted = store.delete(dataset_id)
     except RuntimeError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     if not deleted:
         raise HTTPException(status_code=404, detail=f"No dataset '{dataset_id}'")
+    if record is not None and store.is_linked(record):
+        from backend.routes.storage import forget_linked
+        forget_linked(record.path)   # removed from the list: later scans leave the file alone

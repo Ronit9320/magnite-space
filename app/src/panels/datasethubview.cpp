@@ -1,4 +1,5 @@
 #include "panels/datasethubview.h"
+#include "linkedlabel.h"
 
 #include "backend_client.h"
 #include "dataset_downloads.h"
@@ -1073,7 +1074,8 @@ void DatasetHubView::renderLocal() {
         texts->setSpacing(3);
         texts->addWidget(label(name, "hubSmallTitle", row));
         QString origin = "Imported file";
-        if (source.startsWith("hf:")) origin = "Hugging Face · " + source.mid(3);
+        if (Linked::isLinked(record)) origin = Linked::label(record);
+        else if (source.startsWith("hf:")) origin = "Hugging Face · " + source.mid(3);
         else if (source == "upload") origin = "Pasted text";
         else if (source == "blueprint") origin = "Saved by a Blueprint";
         else if (!source.isEmpty()) origin = source.section('/', -1).section('\\', -1);
@@ -1096,18 +1098,24 @@ void DatasetHubView::renderLocal() {
             connect(view, &QPushButton::clicked, this, [this, repo] { openDetails(repo); });
             line->addWidget(view);
         }
-        auto *remove = new Button("Delete", row);
+        const QString linkedFolder = Linked::isLinked(record) ? Linked::shortPath(Linked::folderOf(record)) : QString();
+        auto *remove = new Button(linkedFolder.isEmpty() ? "Delete" : "Remove", row);
         remove->setObjectName("datasetDelete");
-        remove->setAccessibleName("Delete " + name);
-        connect(remove, &QPushButton::clicked, this, [this, id, name] { deleteDataset(id, name); });
+        remove->setAccessibleName((linkedFolder.isEmpty() ? "Delete " : "Remove ") + name);
+        connect(remove, &QPushButton::clicked, this, [this, id, name, linkedFolder] { deleteDataset(id, name, linkedFolder); });
         line->addWidget(remove);
         m_localList->addWidget(row);
     }
 }
 
-void DatasetHubView::deleteDataset(const QString &id, const QString &name) {
+void DatasetHubView::deleteDataset(const QString &id, const QString &name, const QString &linkedFolder) {
     if (!m_client) return;
-    if (!Ui::confirmRemoval(window(), "Delete dataset",
+    if (!linkedFolder.isEmpty()) {
+        if (!Ui::confirmRemoval(window(), "Remove dataset",
+                                QString("Remove “%1” from your datasets?\n\nThe file stays in %2, and later scans "
+                                        "leave it out.").arg(name, linkedFolder), "Remove"))
+            return;
+    } else if (!Ui::confirmRemoval(window(), "Delete dataset",
                             QString("Delete “%1”? Runs that used it keep their results, but it can no longer be "
                                     "chosen for training. This cannot be undone.").arg(name)))
         return;

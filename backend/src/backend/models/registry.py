@@ -826,6 +826,33 @@ class ModelRegistry:
             self._store.upsert(record)
             return record
 
+    def link_local(self, path: Path, place: str, projector: str = "") -> ModelRecord:
+        """Add a GGUF file or a Transformers folder found on the device, used where it is.
+        A model already added by hand keeps its record. Removing a link never deletes files."""
+        path = Path(path).resolve(strict=True)
+        identifier = "local:" + hashlib.sha256(os.fsencode(os.path.normcase(path))).hexdigest()
+        with self._sync_lock:
+            existing = self._store.get(identifier)
+            if existing is not None and not existing.meta.get("linked"):
+                return existing
+            if path.is_file():
+                architecture, size_mb = "GGUF", path.stat().st_size / 1e6
+            else:
+                architecture, size_mb = self._inspect_hf(str(path))
+            meta = {"linked": True, "found_in": place, **({"projector": projector} if projector else {})}
+            name, ref = (path.stem if path.is_file() else path.name), path.name
+            if path.parent.name == "snapshots" and path.parent.parent.name.startswith("models--"):
+                ref = path.parent.parent.name[len("models--"):].replace("--", "/", 1)   # another Hub cache
+                name = ref.rsplit("/", 1)[-1]
+            record = ModelRecord(
+                id=identifier, name=existing.name if existing else name,
+                source="local", ref=ref, path=str(path), architecture=architecture, size_mb=size_mb,
+                meta=meta, downloaded_at=existing.downloaded_at if existing else
+                datetime.now(timezone.utc).isoformat())
+            if record != existing:
+                self._store.upsert(record)
+            return record
+
     def list_synced(self, source: Optional[str] = None, q: str = "") -> list[ModelRecord]:
         """Refresh local HF snapshots and Ollama before applying list filters."""
         if source in (None, "huggingface"):
@@ -840,7 +867,9 @@ class ModelRegistry:
         records = []
         for record in self._store.list(source=source, q=q):
             trainable, reason = record_trainability(record)
-            records.append(record.model_copy(update={"trainable": trainable, "trainable_reason": reason}))
+            missing = bool(record.meta.get("linked")) and not os.path.exists(record.path)
+            records.append(record.model_copy(update={"trainable": trainable, "trainable_reason": reason,
+                                                     "missing": missing}))
         return records
 
     # ---- Partial downloads ---------------------------------------------

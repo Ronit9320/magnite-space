@@ -36,6 +36,10 @@ public:
     void openFile(const QString &path);          // inspects the file; an empty path opens the file picker
     void openHub(const QString &repo = {});      // popular datasets, or that repository's splits
     void openPaste();
+    // A file the device scan found but could not read on its own: choose its columns, then link it
+    // where it is (POST /storage/link) instead of importing a copy.
+    void openLink(const QString &path);
+    bool linkMode() const { return m_link; }
     Source source() const { return m_source; }
 
     // The text shown for a preview's samples: "“prompt” → “reply”" or "“text”" lines.
@@ -121,6 +125,7 @@ private:
     bool m_nameEdited = false;
     bool m_mappingChosen = false; // the person changed the mapping: a new preview keeps it
     bool m_busy = false;
+    bool m_link = false;
     int m_previewGeneration = 0;
     int m_searchGeneration = 0;
 };

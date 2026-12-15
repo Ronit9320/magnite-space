@@ -23,6 +23,8 @@
 #include <QButtonGroup>
 #include <QClipboard>
 #include <QCoreApplication>
+#include "panels/datasetimportdialog.h"
+#include "panels/devicefilesview.h"
 #include <QDate>
 #include <QDateTime>
 #include <QDesktopServices>
@@ -35,6 +37,7 @@
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QJsonArray>
+#include "widgets/tabwidget.h"
 #include <QJsonDocument>
 #include <QLabel>
 #include <QLineEdit>
@@ -60,6 +63,11 @@ const QStringList titles = {"General",           "Appearance",    "Chat",       
 const QStringList icons = {"settings", "layers", "message-circle", "cpu",
                            "database", "box",    "file-text",      "refresh-cw", "user"};
 constexpr int kProfilePage = 8;
+// The menu's order: Profile first, Updates apart (-1: a rule).
+const QList<int> kMenuOrder = {kProfilePage, 0, 1, 2, 3, 4, 5, 6, -1, 7};
+// Storage & privacy's tabs.
+const QStringList kStorageTabs = {"Storage", "Files on this device", "Account & privacy"};
+constexpr int kFilesTab = 1;
 // A one-line label that keeps its own font's line height as an explicit minimum, so a
 // layout that measured it before its stylesheet font applied can never squeeze it.
 class LineLabel : public QLabel {
@@ -118,6 +126,43 @@ void note(QVBoxLayout* layout, const QString& title, const QString& text) {
     body->addWidget(label(text, "settingsHint"));
     layout->addWidget(host);
 }
+// A card that groups related settings: a title, an optional line about it, then its rows.
+QVBoxLayout* group(QVBoxLayout* layout, const QString& title, const QString& about = {}) {
+    auto* host = new QFrame;
+    host->setObjectName("settingsGroup");
+    auto* body = new QVBoxLayout(host);
+    body->setContentsMargins(18, 16, 18, 8);
+    body->setSpacing(6);
+    body->addWidget(label(title, "settingsGroupTitle"));
+    if (!about.isEmpty())
+        body->addWidget(label(about, "settingsHint"));
+    body->addSpacing(4);
+    layout->addWidget(host);
+    return body;
+}
+// A row inside a group: a rule above it, title and description on the left, a control on the right.
+QLabel* groupRow(QVBoxLayout* group, const QString& title, const QString& description,
+                 QWidget* control = nullptr) {
+    auto* rule = new QFrame;
+    rule->setObjectName("settingsRule");
+    rule->setFixedHeight(1);
+    group->addWidget(rule);
+    auto* host = new QWidget;
+    host->setObjectName("settingsRow");
+    auto* body = new QHBoxLayout(host);
+    body->setContentsMargins(0, 12, 0, 12);
+    body->setSpacing(20);
+    auto* copy = new QVBoxLayout;
+    copy->setSpacing(4);
+    copy->addWidget(label(title, "settingsRowTitle"));
+    auto* hint = label(description, "settingsHint");
+    copy->addWidget(hint);
+    body->addLayout(copy, 1);
+    if (control)
+        body->addWidget(control, 0, Qt::AlignVCenter);
+    group->addWidget(host);
+    return hint;
+}
 QWidget* signature(bool large) {
     auto* host = new QWidget;
     host->setObjectName(large ? "settingsUpdateBrand" : "settingsSidebarBrand");
@@ -163,11 +208,6 @@ void SettingsPanel::setupUi() {
     navBody->addWidget(label("Settings", "settingsNavTitle"));
     navBody->addSpacing(22);
     for (int i = 0; i < titles.size(); ++i) {
-        if (i == 7) {
-            navBody->addSpacing(10);
-            line(navBody);
-            navBody->addSpacing(10);
-        }
         auto* item = button(QString(titles[i]).replace("&", "&&"), "settingsCategory");
         item->setCheckable(true);
         item->setFlat(true);
@@ -176,12 +216,18 @@ void SettingsPanel::setupUi() {
         item->setAccessibleName(titles[i]);
         item->setIconSize(QSize(17, 17));
         m_navigation.append(item);
-        if (i == kProfilePage) {
-            navBody->insertWidget(2, item);   // above General: your workspace comes first
-            navBody->insertSpacing(3, 8);
-        } else
-            navBody->addWidget(item);
         connect(item, &QPushButton::clicked, this, [this, i] { selectCategory(i); });
+    }
+    for (int i : kMenuOrder) {
+        if (i < 0) {
+            navBody->addSpacing(10);
+            line(navBody);
+            navBody->addSpacing(10);
+            continue;
+        }
+        navBody->addWidget(m_navigation[i]);
+        if (i == kProfilePage)
+            navBody->addSpacing(8);   // your workspace comes first, a little apart
     }
     navBody->addStretch();
     navBody->addWidget(signature(false));
@@ -338,141 +384,157 @@ void SettingsPanel::setupUi() {
     row(runtime, "Local runtime",
         "Check backend connectivity, installed engines and detected hardware.", details);
     connect(details, &QPushButton::clicked, this, [this] { selectCategory(6); });
-    auto* storage = columns[4];
+    {
+        // Storage & privacy: three tabs, each a column of cards. Hidden panes take no space.
+        auto* page = columns[4];
+        m_storageTabs = new SegmentedTabBar(this);
+        m_storageTabs->setObjectName("storageTabs");
+        m_storageTabs->setAccessibleName("Storage & privacy sections");
+        m_storageTabs->setProperty("compact", true);
+        m_storageTabs->setFixedHeight(30);
+        for (const auto& name : kStorageTabs)
+            m_storageTabs->addTab(QString(name).replace("&", "&&"));   // "&" would mark a shortcut key
+        page->addWidget(m_storageTabs, 0, Qt::AlignLeft);
+        page->addSpacing(8);
+        for (int i = 0; i < kStorageTabs.size(); ++i) {
+            auto* pane = new QWidget;
+            auto* paneBody = new QVBoxLayout(pane);
+            paneBody->setContentsMargins(0, 0, 0, 0);
+            paneBody->setSpacing(14);
+            pane->setVisible(i == 0);
+            page->addWidget(pane);
+            m_storagePanes << pane;
+        }
+        connect(m_storageTabs, &QTabBar::currentChanged, this, [this](int index) { selectStorageTab(index); });
+    }
+    auto* storage = qobject_cast<QVBoxLayout*>(m_storagePanes[0]->layout());
     m_storageInfo = new StorageSummary;
     storage->addWidget(m_storageInfo);
-    m_effectivePath = label("", "settingsHint");
-    storage->addWidget(label("Active data directory", "settingsRowTitle"));
-    storage->addWidget(m_effectivePath);
-    m_dataDir = new QLineEdit;
-    m_dataDir->setObjectName("settingsDataDirectory");
-    m_dataDir->setAccessibleName("Data directory");
-    m_dataDir->setPlaceholderText("Default data directory");
-    auto* paths = new QHBoxLayout;
-    paths->addWidget(m_dataDir, 1);
-    auto* browse = button("Browse…");
-    auto* open = button("Open");
-    paths->addWidget(browse);
-    paths->addWidget(open);
-    storage->addLayout(paths);
-    connect(browse, &QPushButton::clicked, this, &SettingsPanel::onBrowseDataDir);
-    connect(open, &QPushButton::clicked, this, [this] {
-        if (!m_activeDataPath.isEmpty() &&
-            !QDesktopServices::openUrl(QUrl::fromLocalFile(m_activeDataPath)))
-            setStatus("Could not open the data directory.");
-    });
-    storage->addWidget(label(
-        "Changes apply after restart; existing data is not moved. MAGNITE_HOME takes precedence.",
-        "settingsHint"));
-    m_storageSave = button("Save changes", "primaryBtn");
-    storage->addWidget(m_storageSave, 0, Qt::AlignLeft);
-    connect(m_storageSave, &QPushButton::clicked, this, &SettingsPanel::onSave);
-    m_cachePath =
-        label("Connect to the local service to resolve the shared model cache.", "settingsHint");
-    storage->addWidget(label("Hugging Face model cache", "settingsRowTitle"));
-    storage->addWidget(m_cachePath);
-    auto* cache = button("Open cache folder");
-    storage->addWidget(cache, 0, Qt::AlignLeft);
-    connect(cache, &QPushButton::clicked, this, [this] {
-        if (m_cacheDirectory.isEmpty()) {
-            setStatus("The cache path is not available yet.");
-            return;
-        }
-        if (!QDesktopServices::openUrl(QUrl::fromLocalFile(m_cacheDirectory)))
-            setStatus("Could not open the cache folder.");
-    });
-    line(storage);
-    storage->addWidget(label("Hugging Face account", "settingsRowTitle"));
-    m_hubStatus = label("Connect to the local service to check your Hugging Face account.", "settingsHint");
-    m_hubStatus->setObjectName("hubAccountStatus");
-    m_hubStatus->setAccessibleName("Hugging Face account status");
-    storage->addWidget(m_hubStatus);
-    m_hubEntry = new QWidget;
     {
-        auto* entry = new QHBoxLayout(m_hubEntry);
-        entry->setContentsMargins(0, 0, 0, 0);
-        m_hubToken = new QLineEdit;
-        m_hubToken->setObjectName("hubAccountToken");
-        m_hubToken->setAccessibleName("Hugging Face access token");
-        m_hubToken->setPlaceholderText("Paste an access token (hf_…)");
-        m_hubToken->setEchoMode(QLineEdit::Password);
-        m_hubToken->setMaxLength(512);
-        entry->addWidget(m_hubToken, 1);
-        m_hubSignIn = button("Sign in", "primaryBtn");
-        m_hubSignIn->setObjectName("hubAccountSignIn");
-        entry->addWidget(m_hubSignIn);
-    }
-    storage->addWidget(m_hubEntry);
-    connect(m_hubSignIn, &QPushButton::clicked, this, &SettingsPanel::hubSignIn);
-    connect(m_hubToken, &QLineEdit::returnPressed, this, &SettingsPanel::hubSignIn);
-    {
-        auto* actions = new QHBoxLayout;
-        auto* create = m_hubCreate = button("Create a token");
-        create->setObjectName("hubAccountCreateToken");
-        connect(create, &QPushButton::clicked, this, [] {
-            QDesktopServices::openUrl(QUrl("https://huggingface.co/settings/tokens"));
+        auto* folder = group(storage, "Data folder",
+                             "Chats, datasets, adapters and settings live here.");
+        m_effectivePath = label("", "settingsPath");
+        m_effectivePath->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        folder->addWidget(m_effectivePath);
+        folder->addSpacing(6);
+        m_dataDir = new QLineEdit;
+        m_dataDir->setObjectName("settingsDataDirectory");
+        m_dataDir->setAccessibleName("Data directory");
+        m_dataDir->setPlaceholderText("Move to another folder…");
+        auto* paths = new QHBoxLayout;
+        paths->setSpacing(8);
+        paths->addWidget(m_dataDir, 1);
+        auto* browse = button("Browse…");
+        auto* open = button("Open");
+        m_storageSave = button("Save", "primaryBtn");
+        m_storageSave->setObjectName("settingsStorageSave");
+        m_storageSave->setProperty("primary", true);
+        paths->addWidget(browse);
+        paths->addWidget(m_storageSave);
+        paths->addSpacing(8);
+        paths->addWidget(open);
+        folder->addLayout(paths);
+        folder->addWidget(label("Takes effect after a restart; existing data is not moved. MAGNITE_HOME, when set, "
+                                "takes precedence.", "settingsHint"));
+        folder->addSpacing(8);
+        connect(browse, &QPushButton::clicked, this, &SettingsPanel::onBrowseDataDir);
+        connect(m_storageSave, &QPushButton::clicked, this, &SettingsPanel::onSave);
+        connect(open, &QPushButton::clicked, this, [this] {
+            if (!m_activeDataPath.isEmpty() &&
+                !QDesktopServices::openUrl(QUrl::fromLocalFile(m_activeDataPath)))
+                setStatus("Could not open the data directory.");
         });
-        actions->addWidget(create);
+    }
+    {
+        auto* files = group(storage, "Model files");
+        auto* cache = button("Open folder");
+        m_cachePath = groupRow(files, "Hugging Face model cache",
+                               "Connect to the local service to resolve the shared model cache.", cache);
+        connect(cache, &QPushButton::clicked, this, [this] {
+            if (m_cacheDirectory.isEmpty()) {
+                setStatus("The cache path is not available yet.");
+                return;
+            }
+            if (!QDesktopServices::openUrl(QUrl::fromLocalFile(m_cacheDirectory)))
+                setStatus("Could not open the cache folder.");
+        });
+        auto* models = button("Manage models");
+        groupRow(files, "Downloaded models", "Review and remove model files one by one in the Library.", models);
+        connect(models, &QPushButton::clicked, this, &SettingsPanel::modelsRequested);
+        auto* review = button("Review files");
+        review->setObjectName("deviceFilesOpen");
+        groupRow(files, "Files on this device",
+                 "Models and datasets found elsewhere on this computer, and cache leftovers you can delete.", review);
+        connect(review, &QPushButton::clicked, this, [this] { selectStorageTab(kFilesTab); });
+    }
+
+    m_deviceFiles = new DeviceFilesView(m_client, this);
+    qobject_cast<QVBoxLayout*>(m_storagePanes[kFilesTab]->layout())->addWidget(m_deviceFiles);
+    connect(m_deviceFiles, &DeviceFilesView::setupRequested, this, [this](const QString& path) {
+        auto* dialog = new DatasetImportDialog(m_client, nullptr, this);
+        dialog->setAttribute(Qt::WA_DeleteOnClose);
+        connect(dialog, &DatasetImportDialog::imported, this, [this] { m_deviceFiles->refresh(); });
+        dialog->openLink(path);
+    });
+
+    auto* privacy = qobject_cast<QVBoxLayout*>(m_storagePanes[2]->layout());
+    {
+        auto* account = group(privacy, "Hugging Face account",
+                              "Signing in raises download rate limits and allows gated models once you accept "
+                              "their license on huggingface.co. A read-only token is enough. It is kept in " +
+                                  HubCredentials::storeName() + ", never in Magnite Space's files.");
+        m_hubStatus = label("Connect to the local service to check your Hugging Face account.", "settingsRowTitle");
+        m_hubStatus->setObjectName("hubAccountStatus");
+        m_hubStatus->setAccessibleName("Hugging Face account status");
+        account->addSpacing(4);
+        account->addWidget(m_hubStatus);
+        m_hubEntry = new QWidget;
+        {
+            auto* entry = new QHBoxLayout(m_hubEntry);
+            entry->setContentsMargins(0, 0, 0, 0);
+            entry->setSpacing(8);
+            m_hubToken = new QLineEdit;
+            m_hubToken->setObjectName("hubAccountToken");
+            m_hubToken->setAccessibleName("Hugging Face access token");
+            m_hubToken->setPlaceholderText("Paste an access token (hf_…)");
+            m_hubToken->setEchoMode(QLineEdit::Password);
+            m_hubToken->setMaxLength(512);
+            entry->addWidget(m_hubToken, 1);
+            m_hubSignIn = button("Sign in", "primaryBtn");
+            m_hubSignIn->setObjectName("hubAccountSignIn");
+            entry->addWidget(m_hubSignIn);
+            m_hubCreate = button("Create a token");
+            m_hubCreate->setObjectName("hubAccountCreateToken");
+            connect(m_hubCreate, &QPushButton::clicked, this, [] {
+                QDesktopServices::openUrl(QUrl("https://huggingface.co/settings/tokens"));
+            });
+            entry->addWidget(m_hubCreate);
+        }
+        account->addWidget(m_hubEntry);
+        connect(m_hubSignIn, &QPushButton::clicked, this, &SettingsPanel::hubSignIn);
+        connect(m_hubToken, &QLineEdit::returnPressed, this, &SettingsPanel::hubSignIn);
         m_hubSignOut = button("Sign out");
         m_hubSignOut->setObjectName("hubAccountSignOut");
         m_hubSignOut->hide();
         connect(m_hubSignOut, &QPushButton::clicked, this, &SettingsPanel::hubSignOut);
-        actions->addWidget(m_hubSignOut);
-        actions->addStretch();
-        storage->addLayout(actions);
+        account->addWidget(m_hubSignOut, 0, Qt::AlignLeft);
+        account->addSpacing(10);
     }
-    storage->addWidget(label("Signing in raises download rate limits and allows gated models once you "
-                             "accept their license on huggingface.co. A read-only token is enough. It is "
-                             "kept in " + HubCredentials::storeName() + ", never in Magnite Space's files.",
-                             "settingsHint"));
-    auto* models = button("Manage models");
-    row(storage, "Downloaded models", "Review and remove model files individually in the Library.",
-        models);
-    connect(models, &QPushButton::clicked, this, &SettingsPanel::modelsRequested);
-    auto* partialHeader = new QHBoxLayout;
-    partialHeader->setContentsMargins(0, 17, 0, 0);
-    partialHeader->setSpacing(10);
-    auto* partialCopy = new QVBoxLayout;
-    partialCopy->setSpacing(6);
-    partialCopy->addWidget(label("Partial downloads", "settingsRowTitle"));
-    m_partialSummary = label("Connect to the local service to check for unfinished downloads.",
-                             "settingsHint");
-    partialCopy->addWidget(m_partialSummary);
-    partialHeader->addLayout(partialCopy, 1);
-    m_partialScan = button("Scan again");
-    m_partialScan->setObjectName("partialScan");
-    m_partialDeleteAll = button("Delete all…", "destructiveBtn");
-    m_partialDeleteAll->hide();
-    partialHeader->addWidget(m_partialScan, 0, Qt::AlignVCenter);
-    partialHeader->addWidget(m_partialDeleteAll, 0, Qt::AlignVCenter);
-    storage->addLayout(partialHeader);
-    m_partialHost = new QWidget;
-    m_partialHost->setObjectName("partialDownloads");
-    auto* partialBody = new QVBoxLayout(m_partialHost);
-    partialBody->setContentsMargins(0, 0, 0, 0);
-    partialBody->setSpacing(0);
-    storage->addWidget(m_partialHost);
-    line(storage);
-    connect(m_partialScan, &QPushButton::clicked, this, &SettingsPanel::refreshPartials);
-    connect(m_partialDeleteAll, &QPushButton::clicked, this, [this] {
-        QStringList repos;
-        for (const auto& partial : m_partials) repos << partial["repo"].toString();
-        deletePartials(repos);
-    });
-    auto* exportButton = button("Export JSON");
-    exportButton->setObjectName("exportAllChats");
-    m_chatCount = label("", "settingsHint");
-    storage->addWidget(m_chatCount);
-    row(storage, "Export chats", "Save messages, branches and chat metadata to one JSON file.",
-        exportButton);
-    connect(exportButton, &QPushButton::clicked, this, &SettingsPanel::exportChats);
-    m_deleteChats = button("Delete chats…", "destructiveBtn");
-    m_deleteChats->setObjectName("deleteAllChats");
-    row(storage, "Delete all chats",
-        "Permanently remove saved conversations. Other workspace data stays in place.",
-        m_deleteChats);
-    connect(m_deleteChats, &QPushButton::clicked, this, &SettingsPanel::deleteChats);
-    note(storage, "Local by default",
+    {
+        auto* chats = group(privacy, "Chats");
+        m_chatCount = label("", "settingsHint");
+        chats->insertWidget(1, m_chatCount);
+        auto* exportButton = button("Export JSON");
+        exportButton->setObjectName("exportAllChats");
+        groupRow(chats, "Export chats", "Save messages, branches and chat metadata to one JSON file.", exportButton);
+        connect(exportButton, &QPushButton::clicked, this, &SettingsPanel::exportChats);
+        m_deleteChats = button("Delete chats…", "destructiveBtn");
+        m_deleteChats->setObjectName("deleteAllChats");
+        groupRow(chats, "Delete all chats",
+                 "Permanently remove saved conversations. Other workspace data stays in place.", m_deleteChats);
+        connect(m_deleteChats, &QPushButton::clicked, this, &SettingsPanel::deleteChats);
+    }
+    note(privacy, "Local by default",
          "Hub search, downloads and update checks use the internet. Inference and training run "
          "locally. The shared model cache can also be used by other applications.");
     auto* profile = columns[kProfilePage];
@@ -747,6 +809,16 @@ void SettingsPanel::setStatus(const QString& text) {
     m_statusLabel->setText(text);
     m_statusLabel->setAccessibleDescription(text);
 }
+void SettingsPanel::selectStorageTab(int index) {
+    if (index < 0 || index >= m_storagePanes.size())
+        return;
+    if (m_storageTabs->currentIndex() != index)
+        m_storageTabs->setCurrentIndex(index);   // its currentChanged comes back here and finds nothing to do
+    for (int i = 0; i < m_storagePanes.size(); ++i)
+        m_storagePanes[i]->setVisible(i == index);
+    if (index == kFilesTab)
+        m_deviceFiles->refresh();
+}
 void SettingsPanel::selectCategory(int index) {
     if (index < 0 || index >= titles.size())
         return;
@@ -760,6 +832,7 @@ void SettingsPanel::selectCategory(int index) {
     }
     if (index == 4 || index == 6)
         refreshDetails();
+
     if (index == kProfilePage)
         refreshProfile();
 }
@@ -791,6 +864,7 @@ void SettingsPanel::showEvent(QShowEvent* event) {
 }
 void SettingsPanel::setBackendClient(BackendClient* client) {
     m_client = client;
+    m_deviceFiles->setClient(client);
 }
 void SettingsPanel::setChatContext(ChatStore* store, ChatPanel* chat) {
     m_store = store;
@@ -826,7 +900,7 @@ void SettingsPanel::refreshDetails() {
         m_diagnostics->setDetails(m_info);
     });
     refreshPackages();
-    refreshPartials();
+    m_deviceFiles->refresh();
     refreshHubAccount();
     m_client->get("/system/storage", [this](int status, const QJsonDocument& doc) {
         m_detailsPending = false;
@@ -837,8 +911,7 @@ void SettingsPanel::refreshDetails() {
         }
         const auto o = doc.object();
         m_cacheDirectory = o["model_cache"].toString();
-        m_cachePath->setText(m_cacheDirectory +
-                             "\nShared with other apps; may be outside Magnite Space's data directory.");
+        m_cachePath->setText(m_cacheDirectory + "\nShared with other apps; it may be outside the data folder.");
         m_activeDataPath = o["data_directory"].toString();
         m_effectivePath->setText(m_activeDataPath);
         m_storageInfo->setMeasurements(o);
@@ -1037,143 +1110,6 @@ void SettingsPanel::hubSignOut() {
                                  HubCredentials::storeName() + " (" + removed.error + ").";
         guard->renderHubAccount();
     });
-}
-void SettingsPanel::refreshPartials() {
-    if (!m_client || !m_client->isReady() || m_partialBusy)
-        return;
-    m_partialBusy = true;
-    m_partialScan->setEnabled(false);
-    m_partialSummary->setText("Scanning the model cache…");
-    QPointer<SettingsPanel> guard(this);
-    m_client->get("/models/partials", [guard](int status, const QJsonDocument& doc) {
-        if (!guard)
-            return;
-        guard->m_partialBusy = false;
-        guard->m_partialScan->setEnabled(true);
-        guard->m_partials.clear();
-        if (status != 200 || !doc.isArray()) {
-            guard->m_partialLoaded = false;
-            const QString detail = doc.object()["detail"].toString();
-            guard->m_partialSummary->setText(detail.isEmpty()
-                ? QString("Could not scan for partial downloads (HTTP %1).").arg(status)
-                : "Could not scan for partial downloads: " + detail);
-            guard->renderPartials();
-            return;
-        }
-        guard->m_partialLoaded = true;
-        for (const auto& entry : doc.array())
-            guard->m_partials << entry.toObject();
-        guard->renderPartials();
-    });
-}
-void SettingsPanel::renderPartials() {
-    auto* body = qobject_cast<QVBoxLayout*>(m_partialHost->layout());
-    while (auto* item = body->takeAt(0)) {
-        if (auto* widget = item->widget())
-            widget->deleteLater();
-        delete item;
-    }
-    m_partialDeleteAll->setVisible(m_partials.size() > 1);
-    m_partialDeleteAll->setEnabled(!m_partialBusy);
-    if (!m_partialLoaded)
-        return;
-    qint64 total = 0;
-    for (const auto& partial : m_partials)
-        total += partial["bytes"].toVariant().toLongLong();
-    const QLocale locale;
-    if (m_partials.isEmpty()) {
-        m_partialSummary->setText(
-            "No unfinished downloads. Interrupted or failed Hub downloads appear here.");
-        return;
-    }
-    m_partialSummary->setText(
-        QString("%1 unfinished download%2 using %3. A retry from the Hub resumes from these "
-                "files; delete them to free the space.")
-            .arg(m_partials.size())
-            .arg(m_partials.size() == 1 ? "" : "s")
-            .arg(locale.formattedDataSize(total, 1, QLocale::DataSizeTraditionalFormat)));
-    for (const auto& partial : m_partials) {
-        const QString repo = partial["repo"].toString();
-        auto* host = new QWidget(m_partialHost);
-        host->setObjectName("settingsRow");
-        auto* rowBody = new QHBoxLayout(host);
-        rowBody->setContentsMargins(0, 10, 0, 10);
-        rowBody->setSpacing(16);
-        auto* copy = new QVBoxLayout;
-        copy->setSpacing(4);
-        auto* title = label(repo, "settingsRowTitle", host);
-        title->setTextInteractionFlags(Qt::TextSelectableByMouse);
-        copy->addWidget(title);
-        QStringList facts{
-            locale.formattedDataSize(partial["bytes"].toVariant().toLongLong(), 1,
-                                     QLocale::DataSizeTraditionalFormat),
-            QString("%1 unfinished file%2").arg(partial["files"].toInt())
-                .arg(partial["files"].toInt() == 1 ? "" : "s")};
-        const auto modified =
-            QDateTime::fromString(partial["modified"].toString(), Qt::ISODate).toLocalTime();
-        if (modified.isValid())
-            facts << "last written " + locale.toString(modified, QLocale::ShortFormat);
-        if (partial["has_complete_files"].toBool())
-            facts << "finished files are kept";
-        copy->addWidget(label(facts.join(" · "), "settingsHint", host));
-        rowBody->addLayout(copy, 1);
-        auto* remove = button("Delete", "destructiveBtn");
-        remove->setParent(host);
-        remove->setAccessibleName("Delete partial download " + repo);
-        remove->setEnabled(!m_partialBusy);
-        connect(remove, &QPushButton::clicked, this, [this, repo] { deletePartials({repo}); });
-        rowBody->addWidget(remove, 0, Qt::AlignVCenter);
-        body->addWidget(host);
-    }
-}
-void SettingsPanel::deletePartials(const QStringList& repos) {
-    if (repos.isEmpty() || m_partialBusy || !m_client || !m_client->isReady())
-        return;
-    qint64 total = 0;
-    for (const auto& partial : m_partials)
-        if (repos.contains(partial["repo"].toString()))
-            total += partial["bytes"].toVariant().toLongLong();
-    const QString size =
-        QLocale().formattedDataSize(total, 1, QLocale::DataSizeTraditionalFormat);
-    const QString message = repos.size() == 1
-        ? QString("Delete the unfinished download of “%1”?\n\nThis frees about %2. Finished "
-                  "files from earlier downloads stay. Downloading it again starts from the "
-                  "beginning.").arg(repos.first(), size)
-        : QString("Delete %1 unfinished downloads?\n\nThis frees about %2. Finished files from "
-                  "earlier downloads stay.").arg(repos.size()).arg(size);
-    if (!Ui::confirmRemoval(this, "Delete partial downloads?", message))
-        return;
-    m_partialBusy = true;
-    m_partialScan->setEnabled(false);
-    renderPartials();
-    setStatus("Deleting partial downloads…");
-    auto remaining = std::make_shared<int>(repos.size());
-    auto failures = std::make_shared<QStringList>();
-    auto freed = std::make_shared<qint64>(0);
-    QPointer<SettingsPanel> guard(this);
-    for (const QString& repo : repos) {
-        m_client->remove("/models/partials?repo=" + QString::fromUtf8(QUrl::toPercentEncoding(repo)),
-                         [guard, repo, remaining, failures, freed](int status, const QJsonDocument& doc) {
-            if (!guard)
-                return;
-            if (status == 200)
-                *freed += doc.object()["bytes_freed"].toVariant().toLongLong();
-            else if (status != 404) {
-                const QString detail = doc.object()["detail"].toString();
-                *failures << repo + (detail.isEmpty() ? QString(" (HTTP %1)").arg(status) : ": " + detail);
-            }
-            if (--*remaining > 0)
-                return;
-            guard->m_partialBusy = false;
-            const QString size =
-                QLocale().formattedDataSize(*freed, 1, QLocale::DataSizeTraditionalFormat);
-            guard->setStatus(failures->isEmpty()
-                ? QString("Partial downloads deleted. Freed about %1.").arg(size)
-                : "Some partial downloads could not be deleted: " + failures->join("; "));
-            guard->refreshPartials();
-            guard->refreshDetails();   // storage totals changed
-        });
-    }
 }
 void SettingsPanel::refreshPackages() {
     if (!m_client || !m_client->isReady())

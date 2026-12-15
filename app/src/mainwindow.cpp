@@ -456,6 +456,10 @@ void MainWindow::setupUi() {
         switchPanel(PanelHub);
         m_modelHubPanel->revealRepositoryFrom(repo, "Library");
     });
+    connect(m_adaptersPanel, &AdaptersPanel::openModelRequested, this, [this](const QString &repo) {
+        switchPanel(PanelHub);
+        m_modelHubPanel->revealRepositoryFrom(repo, "Adapters");
+    });
     connect(m_modelHubPanel, &ModelHubPanel::returnRequested, this, [this] { switchPanel(PanelModels); });
     connect(m_libraryPanel, &LibraryPanel::retryDownload, this, [this](const QString &repo) {
         switchPanel(PanelHub);
@@ -799,6 +803,9 @@ void MainWindow::captureNextPanel(int index) {
     // MAGNITE_SCREENSHOT_SETTINGS_CATEGORY picks which Settings page is captured.
     if (index == PanelSettings && qEnvironmentVariableIsSet("MAGNITE_SCREENSHOT_SETTINGS_CATEGORY"))
         m_settingsPanel->selectCategory(qEnvironmentVariableIntValue("MAGNITE_SCREENSHOT_SETTINGS_CATEGORY"));
+    // MAGNITE_SCREENSHOT_STORAGE_TAB picks the Storage & privacy tab (0 Storage, 1 Files, 2 Account & privacy).
+    if (index == PanelSettings && qEnvironmentVariableIsSet("MAGNITE_SCREENSHOT_STORAGE_TAB"))
+        m_settingsPanel->selectStorageTab(qEnvironmentVariableIntValue("MAGNITE_SCREENSHOT_STORAGE_TAB"));
     // MAGNITE_SCREENSHOT_SETTINGS_FOCUS scrolls that Settings widget (by object name) into view.
     if (index == PanelSettings && qEnvironmentVariableIsSet("MAGNITE_SCREENSHOT_SETTINGS_FOCUS")) {
         const QString name = qEnvironmentVariable("MAGNITE_SCREENSHOT_SETTINGS_FOCUS");
@@ -1014,7 +1021,8 @@ void MainWindow::updateDownloadIndicator() {
 }
 
 void MainWindow::openHubSignIn() {
-    m_settingsPanel->selectCategory(4);   // Storage & privacy holds the Hugging Face account
+    m_settingsPanel->selectCategory(4);   // Storage & privacy → Account & privacy holds the Hugging Face account
+    m_settingsPanel->selectStorageTab(2);
     m_settingsWindow->openSettings();
 }
 
