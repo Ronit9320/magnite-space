@@ -58,10 +58,14 @@
 namespace {
 // Page indexes are stable (other code selects them by number); Profile is listed first in the menu.
 const QStringList titles = {"General",           "Appearance",    "Chat",        "Runtime",
-                            "Storage & privacy", "Notifications", "Diagnostics", "Updates", "Profile"};
+                            "Storage & privacy", "Notifications", "Diagnostics", "Updates", "Profile",
+                            "Files on this device"};
 const QStringList icons = {"settings", "layers", "message-circle", "cpu",
-                           "database", "box",    "file-text",      "refresh-cw", "user"};
+                           "database", "box",    "file-text",      "refresh-cw", "user", "folder"};
 constexpr int kProfilePage = 8;
+constexpr int kDeviceFilesPage = 9;
+// The menu's order: Profile first, Files on this device under Storage & privacy, Updates apart (-1: a rule).
+const QList<int> kMenuOrder = {kProfilePage, 0, 1, 2, 3, 4, kDeviceFilesPage, 5, 6, -1, 7};
 // A one-line label that keeps its own font's line height as an explicit minimum, so a
 // layout that measured it before its stylesheet font applied can never squeeze it.
 class LineLabel : public QLabel {
@@ -165,11 +169,6 @@ void SettingsPanel::setupUi() {
     navBody->addWidget(label("Settings", "settingsNavTitle"));
     navBody->addSpacing(22);
     for (int i = 0; i < titles.size(); ++i) {
-        if (i == 7) {
-            navBody->addSpacing(10);
-            line(navBody);
-            navBody->addSpacing(10);
-        }
         auto* item = button(QString(titles[i]).replace("&", "&&"), "settingsCategory");
         item->setCheckable(true);
         item->setFlat(true);
@@ -178,12 +177,18 @@ void SettingsPanel::setupUi() {
         item->setAccessibleName(titles[i]);
         item->setIconSize(QSize(17, 17));
         m_navigation.append(item);
-        if (i == kProfilePage) {
-            navBody->insertWidget(2, item);   // above General: your workspace comes first
-            navBody->insertSpacing(3, 8);
-        } else
-            navBody->addWidget(item);
         connect(item, &QPushButton::clicked, this, [this, i] { selectCategory(i); });
+    }
+    for (int i : kMenuOrder) {
+        if (i < 0) {
+            navBody->addSpacing(10);
+            line(navBody);
+            navBody->addSpacing(10);
+            continue;
+        }
+        navBody->addWidget(m_navigation[i]);
+        if (i == kProfilePage)
+            navBody->addSpacing(8);   // your workspace comes first, a little apart
     }
     navBody->addStretch();
     navBody->addWidget(signature(false));
@@ -431,9 +436,14 @@ void SettingsPanel::setupUi() {
     row(storage, "Downloaded models", "Review and remove model files individually in the Library.",
         models);
     connect(models, &QPushButton::clicked, this, &SettingsPanel::modelsRequested);
+    auto* reviewFiles = button("Review files");
+    reviewFiles->setObjectName("deviceFilesOpen");
+    row(storage, "Files on this device",
+        "Models, adapters and datasets found on this computer, and Hugging Face cache leftovers you can delete.",
+        reviewFiles);
+    connect(reviewFiles, &QPushButton::clicked, this, [this] { selectCategory(kDeviceFilesPage); });
     m_deviceFiles = new DeviceFilesView(m_client, this);
-    storage->addWidget(m_deviceFiles);
-    line(storage);
+    columns[kDeviceFilesPage]->addWidget(m_deviceFiles);
     connect(m_deviceFiles, &DeviceFilesView::setupRequested, this, [this](const QString& path) {
         auto* dialog = new DatasetImportDialog(m_client, nullptr, this);
         dialog->setAttribute(Qt::WA_DeleteOnClose);
@@ -741,6 +751,8 @@ void SettingsPanel::selectCategory(int index) {
     }
     if (index == 4 || index == 6)
         refreshDetails();
+    if (index == kDeviceFilesPage)
+        m_deviceFiles->refresh();
     if (index == kProfilePage)
         refreshProfile();
 }

@@ -1,6 +1,7 @@
 #pragma once
 #include <QJsonObject>
 #include <QPointer>
+#include <QSet>
 #include <QWidget>
 
 class BackendClient;
@@ -9,8 +10,9 @@ class QPushButton;
 class QTimer;
 class QVBoxLayout;
 
-// Settings → Storage → Files on this device: the places the scan looks in, what it linked, files
-// that need setup, Hugging Face cache leftovers to delete, and other data with its size.
+// Settings → Files on this device: an overview, then one card per section, from what to act on
+// (leftovers to delete, files that need setup) to reference (what it linked, places scanned, other
+// data, items you removed). Long sections fold after five rows behind "Show all".
 class DeviceFilesView : public QWidget {
     Q_OBJECT
 public:
@@ -27,14 +29,20 @@ public:
     QPushButton *deleteFileButton(const QString &id) const;
     QString deleteFileMessage(const QJsonObject &item) const;   // the confirmation for Delete file…
     QString summaryText() const;
+    QStringList sectionOrder() const;               // section names, top to bottom
+    int visibleRows(const QString &section) const;  // rows shown (a long section folds after five)
+    QPushButton *showAllButton(const QString &section) const;
 
 signals:
     void librariesChanged();                     // links were added or removed
     void setupRequested(const QString &path);    // a dataset that needs its columns chosen
 
 private:
-    QWidget *section(const QString &name, const QString &title);
-    QWidget *rowWidget(const QString &title, const QString &facts, QWidget *parent);
+    QWidget *section(const QString &name, const QString &title, const QString &about);
+    QWidget *rowWidget(const QString &title, const QString &facts, const QString &size, const QString &tooltip,
+                       QWidget *parent);
+    void finishSection(const QString &name, int count, const QString &countText);
+    QWidget *metric(const QString &name, const QString &caption);
     void scan(bool all);
     void addFolder();
     void removeFolder(const QString &path, int links);
@@ -54,4 +62,9 @@ private:
     bool m_busy = false;
     QHash<QString, QWidget *> m_sections;
     QHash<QString, QVBoxLayout *> m_rows;
+    QHash<QString, QLabel *> m_counts;          // "17 · 2.6 GB" beside each section's title
+    QHash<QString, QPushButton *> m_showAll;    // folds a long section
+    QHash<QString, QLabel *> m_metrics;         // overview figures: linked, leftovers, places
+    QSet<QString> m_expanded;                   // sections the user unfolded (kept across refreshes)
+    QStringList m_order;
 };

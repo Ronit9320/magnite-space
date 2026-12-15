@@ -7,6 +7,9 @@
 
 #include <QDateTime>
 #include <QDesktopServices>
+#include <QDir>
+#include <QFileInfo>
+#include <QFrame>
 #include <QFileDialog>
 #include <QHBoxLayout>
 #include <QJsonArray>
@@ -48,6 +51,7 @@ QString query(std::initializer_list<std::pair<QString, QString>> items) {
     for (const auto &[key, value] : items) q.addQueryItem(key, QString::fromUtf8(QUrl::toPercentEncoding(value)));
     return q.toString(QUrl::FullyEncoded);
 }
+constexpr int kFoldAfter = 5;   // rows a section shows before "Show all"
 const QHash<QString, QString> kLeftoverKinds = {
     {"unfinished", "Unfinished download"}, {"no_weights", "Details only, no model weights"},
     {"unused_file", "File no model uses"}, {"original_weights", "Duplicate original/ weights"},
@@ -57,30 +61,39 @@ const QHash<QString, QString> kLeftoverKinds = {
 DeviceFilesView::DeviceFilesView(BackendClient *client, QWidget *parent) : QWidget(parent), m_client(client) {
     setObjectName("deviceFiles");
     auto *body = new QVBoxLayout(this);
-    body->setContentsMargins(0, 17, 0, 0);
-    body->setSpacing(10);
+    body->setContentsMargins(0, 0, 0, 0);
+    body->setSpacing(14);
+
+    // Overview: what the last scan found, and the two ways to start one.
+    auto *overview = new QFrame(this);
+    overview->setObjectName("deviceFilesOverview");
+    auto *overviewBody = new QVBoxLayout(overview);
+    overviewBody->setContentsMargins(18, 16, 18, 18);
+    overviewBody->setSpacing(14);
     auto *header = new QHBoxLayout;
     header->setSpacing(10);
-    auto *copy = new QVBoxLayout;
-    copy->setSpacing(6);
-    copy->addWidget(text("Files on this device", "settingsRowTitle", this));
     m_summary = text("Connect to the local service to look for models and datasets on this computer.",
-                     "settingsHint", this);
-    copy->addWidget(m_summary);
-    header->addLayout(copy, 1);
-    m_scan = action("Scan now", "secondaryBtn", this);
+                     "settingsHint", overview);
+    header->addWidget(m_summary, 1);
+    m_scan = action("Scan now", "secondaryBtn", overview);
     m_scan->setAccessibleName("Scan this computer for models and datasets");
-    m_addFolder = action("Scan folder…", "secondaryBtn", this);
+    m_addFolder = action("Scan folder…", "secondaryBtn", overview);
     header->addWidget(m_scan, 0, Qt::AlignVCenter);
     header->addWidget(m_addFolder, 0, Qt::AlignVCenter);
-    body->addLayout(header);
+    overviewBody->addLayout(header);
+    auto *metrics = new QHBoxLayout;
+    metrics->setSpacing(10);
+    metrics->addWidget(metric("linked", "Linked from other folders"), 1);
+    metrics->addWidget(metric("leftovers", "Leftovers you can delete"), 1);
+    metrics->addWidget(metric("places", "Places scanned"), 1);
+    overviewBody->addLayout(metrics);
+    body->addWidget(overview);
     connect(m_scan, &QPushButton::clicked, this, [this] { scan(true); });
     connect(m_addFolder, &QPushButton::clicked, this, &DeviceFilesView::addFolder);
 
-    body->addWidget(section("places", "Places scanned"));
-    body->addWidget(section("linked", "Linked from other folders"));
-    body->addWidget(section("needs", "Needs setup"));
-    body->addWidget(section("leftovers", "Leftovers"));
+    body->addWidget(section("leftovers", "Leftovers",
+                            "Hugging Face cache files no model in your library needs. Deleting them frees space; "
+                            "nothing you use is affected."));
     m_deleteAll = action("Delete all…", "destructiveBtn", this);
     if (auto *title = m_sections["leftovers"]->findChild<QHBoxLayout *>("deviceFilesSectionHeader"))
         title->addWidget(m_deleteAll, 0, Qt::AlignVCenter);
@@ -89,47 +102,119 @@ DeviceFilesView::DeviceFilesView(BackendClient *client, QWidget *parent) : QWidg
         for (const auto &row : m_results.value("leftovers").toArray()) total += bytesOf(row.toObject());
         deleteLeftovers({}, total, QString("all %1 leftovers").arg(m_results.value("leftovers").toArray().size()));
     });
-    body->addWidget(section("other", "Other data"));
-    body->addWidget(section("ignored", "Removed from your library"));
+    body->addWidget(section("needs", "Needs setup",
+                            "Datasets whose columns were not recognised. Set one up to choose what to train on."));
+    body->addWidget(section("linked", "Linked from other folders",
+                            "Used where they are, never copied. Removing one from a library keeps its file."));
+    body->addWidget(section("places", "Places scanned",
+                            "Where the scan looks. Add your own with Scan folder…; hover a place for its path."));
+    body->addWidget(section("other", "Other data", "Data other tools keep on this computer."));
+    body->addWidget(section("ignored", "Removed from your library",
+                            "Scans skip these. Restore one to link it again."));
 
     m_poll = new QTimer(this);
     m_poll->setInterval(1000);
     connect(m_poll, &QTimer::timeout, this, &DeviceFilesView::refresh);
 }
 
-QWidget *DeviceFilesView::section(const QString &name, const QString &title) {
-    auto *host = new QWidget(this);
+QWidget *DeviceFilesView::metric(const QString &name, const QString &caption) {
+    auto *tile = new QFrame(this);
+    tile->setObjectName("settingsMetric");
+    auto *layout = new QVBoxLayout(tile);
+    layout->setContentsMargins(14, 10, 14, 12);
+    layout->setSpacing(2);
+    auto *value = text("–", "settingsMetricValue", tile);
+    layout->addWidget(value);
+    layout->addWidget(text(caption, "settingsHint", tile));
+    m_metrics.insert(name, value);
+    return tile;
+}
+
+QWidget *DeviceFilesView::section(const QString &name, const QString &title, const QString &about) {
+    auto *host = new QFrame(this);
     host->setObjectName("deviceFilesSection");
     auto *layout = new QVBoxLayout(host);
-    layout->setContentsMargins(0, 8, 0, 0);
-    layout->setSpacing(0);
+    layout->setContentsMargins(18, 14, 18, 8);
+    layout->setSpacing(4);
     auto *head = new QHBoxLayout;
     head->setObjectName("deviceFilesSectionHeader");
-    head->addWidget(text(title, "settingsHint", host), 1);
+    head->setSpacing(10);
+    auto *heading = text(title, "settingsRowTitle", host);
+    heading->setWordWrap(false);   // a section title stays on one line beside its count
+    head->addWidget(heading);
+    auto *count = text("", "deviceFilesCount", host);
+    count->setWordWrap(false);
+    head->addWidget(count);
+    head->addStretch(1);
     layout->addLayout(head);
+    layout->addWidget(text(about, "settingsHint", host));
+    layout->addSpacing(4);
     auto *rows = new QVBoxLayout;
     rows->setSpacing(0);
     layout->addLayout(rows);
+    auto *more = action("", "deviceFilesShowAll", host);
+    more->setFlat(true);
+    more->hide();
+    connect(more, &QPushButton::clicked, this, [this, name] {
+        if (m_expanded.contains(name)) m_expanded.remove(name); else m_expanded.insert(name);
+        setResults(m_results);
+    });
+    layout->addWidget(more, 0, Qt::AlignLeft);
     host->hide();
     m_sections.insert(name, host);
     m_rows.insert(name, rows);
+    m_counts.insert(name, count);
+    m_showAll.insert(name, more);
+    m_order << name;
     return host;
 }
 
-QWidget *DeviceFilesView::rowWidget(const QString &title, const QString &facts, QWidget *parent) {
+QWidget *DeviceFilesView::rowWidget(const QString &title, const QString &facts, const QString &size,
+                                    const QString &tooltip, QWidget *parent) {
     auto *host = new QWidget(parent);
-    host->setObjectName("settingsRow");
-    auto *row = new QHBoxLayout(host);
-    row->setContentsMargins(0, 10, 0, 10);
+    host->setObjectName("deviceFilesRow");
+    host->setToolTip(tooltip);
+    auto *outer = new QVBoxLayout(host);
+    outer->setContentsMargins(0, 0, 0, 0);
+    outer->setSpacing(0);
+    auto *rule = new QFrame(host);
+    rule->setObjectName("settingsRule");
+    rule->setFixedHeight(1);
+    outer->addWidget(rule);
+    auto *row = new QHBoxLayout;
+    row->setContentsMargins(0, 9, 0, 9);
     row->setSpacing(12);
     auto *copy = new QVBoxLayout;
-    copy->setSpacing(4);
+    copy->setSpacing(2);
     auto *name = text(title, "settingsRowTitle", host);
     name->setTextInteractionFlags(Qt::TextSelectableByMouse);
     copy->addWidget(name);
-    if (!facts.isEmpty()) copy->addWidget(text(facts, "settingsHint", host));
+    if (!facts.isEmpty()) copy->addWidget(text(facts, "deviceFilesFacts", host));
     row->addLayout(copy, 1);
+    if (!size.isEmpty()) {
+        auto *bytes = text(size, "deviceFilesSize", host);
+        bytes->setWordWrap(false);
+        bytes->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        row->addWidget(bytes, 0, Qt::AlignVCenter);
+    }
+    outer->addLayout(row);
     return host;
+}
+
+void DeviceFilesView::finishSection(const QString &name, int count, const QString &countText) {
+    auto *rows = m_rows[name];
+    const bool expanded = m_expanded.contains(name);
+    for (int i = 0; i < rows->count(); ++i)
+        if (auto *row = rows->itemAt(i)->widget()) {
+            row->setVisible(expanded || i < kFoldAfter);
+            if (i == 0)   // the first row needs no rule above it
+                if (auto *rule = row->findChild<QFrame *>("settingsRule")) rule->hide();
+        }
+    auto *more = m_showAll[name];
+    more->setVisible(count > kFoldAfter);
+    more->setText(expanded ? QString("Show fewer") : QString("Show all (%1)").arg(count));
+    m_counts[name]->setText(countText);
+    m_sections[name]->setVisible(count > 0);
 }
 
 QPushButton *DeviceFilesView::removeFolderButton(const QString &path) const {
@@ -187,6 +272,7 @@ void DeviceFilesView::setResults(const QJsonObject &results) {
 
     const auto linked = results.value("linked").toArray();
     const auto leftovers = results.value("leftovers").toArray();
+    const auto places = results.value("places").toArray();
     qint64 leftoverBytes = 0;
     for (const auto &row : leftovers) leftoverBytes += bytesOf(row.toObject());
     QStringList when;
@@ -201,56 +287,47 @@ void DeviceFilesView::setResults(const QJsonObject &results) {
     summary += QString(" %1 item%2 linked from other folders").arg(linked.size()).arg(linked.size() == 1 ? "" : "s");
     summary += leftovers.isEmpty() ? "." : QString("; %1 of leftovers can be deleted.").arg(bytesText(leftoverBytes));
     m_summary->setText(summary);
+    m_metrics["linked"]->setText(QString::number(linked.size()));
+    m_metrics["leftovers"]->setText(leftovers.isEmpty() ? QString("None") : bytesText(leftoverBytes));
+    m_metrics["places"]->setText(QString::number(places.size()));
 
-    // Places
-    auto *rows = m_rows["places"];
-    clear(rows);
-    const auto places = results.value("places").toArray();
+    QHash<QString, QString> placeLabels;
+    QSet<QString> readOnly;
     for (const auto &value : places) {
         const auto place = value.toObject();
-        const QString key = place.value("key").toString(), path = place.value("path").toString();
-        QStringList facts{Linked::shortPath(path), bytesText(bytesOf(place))};
-        if (place.value("linked").toInt()) facts << QString("%1 linked").arg(place.value("linked").toInt());
-        if (place.value("read_only").toBool()) facts << "read only";
-        if (results.value("limit_hit").toArray().contains(key)) facts << "too large to scan fully";
-        auto *row = rowWidget(place.value("label").toString(), facts.join(" · "), m_sections["places"]);
-        if (key.startsWith("user:")) {
-            auto *remove = action("Remove", "secondaryBtn", row);
-            remove->setAccessibleName("Stop scanning " + path);
-            int links = 0;
-            for (const auto &item : linked)
-                if (item.toObject().value("place").toString() == key) ++links;
-            connect(remove, &QPushButton::clicked, this, [this, path, links] { removeFolder(path, links); });
-            row->layout()->addWidget(remove);
-        }
-        rows->addWidget(row);
+        const QString key = place.value("key").toString();
+        placeLabels.insert(key, key.startsWith("user:") ? Linked::shortPath(place.value("path").toString())
+                                                        : place.value("label").toString());
+        if (place.value("read_only").toBool()) readOnly << key;
     }
-    m_sections["places"]->setVisible(!places.isEmpty());
+    // "in …" names a known place, or the folder's own name (a user folder; a place this scan did not list).
+    auto placeOf = [&](const QString &key, const QString &path = {}) {
+        if (key.startsWith("user:")) return QFileInfo(key.mid(5)).fileName();
+        if (placeLabels.contains(key)) return placeLabels.value(key);
+        return path.isEmpty() ? QString("another folder") : QFileInfo(path).dir().dirName();
+    };
 
-    // Linked from other folders
-    QSet<QString> readOnly;
-    for (const auto &value : places)
-        if (value.toObject().value("read_only").toBool()) readOnly << value.toObject().value("key").toString();
-    rows = m_rows["linked"];
+    // Leftovers
+    auto *rows = m_rows["leftovers"];
     clear(rows);
-    static const QHash<QString, QString> kinds = {{"model", "Model"}, {"adapter", "Adapter"}, {"dataset", "Dataset"}};
-    for (const auto &value : linked) {
+    for (const auto &value : leftovers) {
         const auto item = value.toObject();
-        const QString id = item.value("id").toString(), place = item.value("place").toString();
-        QStringList facts{kinds.value(item.value("kind").toString()), Linked::shortPath(item.value("path").toString())};
-        if (item.value("missing").toBool()) facts << "missing";
-        auto *row = rowWidget(item.value("name").toString(), facts.join(" · "), m_sections["linked"]);
-        if (!readOnly.contains(place) && place != "hf_hub" && !item.value("missing").toBool()) {
-            auto *remove = action("Delete file…", "destructiveBtn", row);
-            remove->setProperty("deleteFileId", id);
-            remove->setAccessibleName("Delete the file of " + item.value("name").toString());
-            remove->setEnabled(!running && !m_busy);
-            connect(remove, &QPushButton::clicked, this, [this, item] { deleteFile(item); });
-            row->layout()->addWidget(remove);
-        }
+        const QString id = item.value("id").toString(), label = item.value("label").toString();
+        const QString repo = item.value("repo").toString();
+        const qint64 bytes = bytesOf(item);
+        auto *row = rowWidget(repo.isEmpty() ? label : repo, kLeftoverKinds.value(item.value("kind").toString()), bytesText(bytes),
+                              item.value("path").toString(), m_sections["leftovers"]);
+        auto *remove = action("Delete", "destructiveBtn", row);
+        remove->setAccessibleName("Delete " + label);
+        remove->setEnabled(!running && !m_busy);
+        connect(remove, &QPushButton::clicked, this, [this, id, bytes, label] { deleteLeftovers(id, bytes, label); });
+        row->findChild<QHBoxLayout *>()->addWidget(remove);
         rows->addWidget(row);
     }
-    m_sections["linked"]->setVisible(!linked.isEmpty());
+    m_deleteAll->setVisible(leftovers.size() > 1);
+    m_deleteAll->setEnabled(!running && !m_busy);
+    m_deleteAll->setText(QString("Delete all (%1)…").arg(bytesText(leftoverBytes)));
+    finishSection("leftovers", leftovers.size(), QString("%1 · %2").arg(leftovers.size()).arg(bytesText(leftoverBytes)));
 
     // Needs setup
     rows = m_rows["needs"];
@@ -259,38 +336,64 @@ void DeviceFilesView::setResults(const QJsonObject &results) {
     for (const auto &value : needs) {
         const auto item = value.toObject();
         const QString path = item.value("path").toString();
-        auto *row = rowWidget(QFileInfo(path).fileName(),
-                              Linked::shortPath(QFileInfo(path).path()) + " · " + bytesText(bytesOf(item)) +
-                                  " · choose which columns to train on",
-                              m_sections["needs"]);
+        auto *row = rowWidget(QFileInfo(path).fileName(), "In " + placeOf(item.value("place").toString(), path),
+                              bytesText(bytesOf(item)), path, m_sections["needs"]);
         auto *setup = action("Set up…", "secondaryBtn", row);
         setup->setAccessibleName("Set up " + path);
         connect(setup, &QPushButton::clicked, this, [this, path] { emit setupRequested(path); });
-        row->layout()->addWidget(setup);
+        row->findChild<QHBoxLayout *>()->addWidget(setup);
         rows->addWidget(row);
     }
-    m_sections["needs"]->setVisible(!needs.isEmpty());
+    finishSection("needs", needs.size(), QString::number(needs.size()));
 
-    // Leftovers
-    rows = m_rows["leftovers"];
+    // Linked from other folders
+    rows = m_rows["linked"];
     clear(rows);
-    for (const auto &value : leftovers) {
+    static const QHash<QString, QString> kinds = {{"model", "Model"}, {"adapter", "Adapter"}, {"dataset", "Dataset"}};
+    for (const auto &value : linked) {
         const auto item = value.toObject();
-        const QString id = item.value("id").toString(), label = item.value("label").toString();
-        auto *row = rowWidget(label, kLeftoverKinds.value(item.value("kind").toString()) + " · " +
-                                         bytesText(bytesOf(item)), m_sections["leftovers"]);
-        auto *remove = action("Delete", "destructiveBtn", row);
-        remove->setAccessibleName("Delete " + label);
-        remove->setEnabled(!running && !m_busy);
-        const qint64 bytes = bytesOf(item);
-        connect(remove, &QPushButton::clicked, this, [this, id, bytes, label] { deleteLeftovers(id, bytes, label); });
-        row->layout()->addWidget(remove);
+        const QString id = item.value("id").toString(), place = item.value("place").toString();
+        QStringList facts{kinds.value(item.value("kind").toString()), "in " + placeOf(place, item.value("path").toString())};
+        if (item.value("missing").toBool()) facts << "missing";
+        auto *row = rowWidget(item.value("name").toString(), facts.join(" · "), {}, item.value("path").toString(),
+                              m_sections["linked"]);
+        if (!readOnly.contains(place) && place != "hf_hub" && !item.value("missing").toBool()) {
+            auto *remove = action("Delete file…", "destructiveBtn", row);
+            remove->setProperty("deleteFileId", id);
+            remove->setAccessibleName("Delete the file of " + item.value("name").toString());
+            remove->setEnabled(!running && !m_busy);
+            connect(remove, &QPushButton::clicked, this, [this, item] { deleteFile(item); });
+            row->findChild<QHBoxLayout *>()->addWidget(remove);
+        }
         rows->addWidget(row);
     }
-    m_deleteAll->setVisible(leftovers.size() > 1);
-    m_deleteAll->setEnabled(!running && !m_busy);
-    m_deleteAll->setText(QString("Delete all (%1)…").arg(bytesText(leftoverBytes)));
-    m_sections["leftovers"]->setVisible(!leftovers.isEmpty());
+    finishSection("linked", linked.size(), QString::number(linked.size()));
+
+    // Places
+    rows = m_rows["places"];
+    clear(rows);
+    for (const auto &value : places) {
+        const auto place = value.toObject();
+        const QString key = place.value("key").toString(), path = place.value("path").toString();
+        QStringList facts;
+        if (place.value("linked").toInt()) facts << QString("%1 linked").arg(place.value("linked").toInt());
+        if (place.value("read_only").toBool()) facts << "read only";
+        if (results.value("limit_hit").toArray().contains(key)) facts << "too large to scan fully";
+        if (key.startsWith("user:")) facts.prepend("Added by you");
+        auto *row = rowWidget(placeLabels.value(key), facts.join(" · "), bytesText(bytesOf(place)), path,
+                              m_sections["places"]);
+        if (key.startsWith("user:")) {
+            auto *remove = action("Remove", "secondaryBtn", row);
+            remove->setAccessibleName("Stop scanning " + path);
+            int links = 0;
+            for (const auto &item : linked)
+                if (item.toObject().value("place").toString() == key) ++links;
+            connect(remove, &QPushButton::clicked, this, [this, path, links] { removeFolder(path, links); });
+            row->findChild<QHBoxLayout *>()->addWidget(remove);
+        }
+        rows->addWidget(row);
+    }
+    finishSection("places", places.size(), QString::number(places.size()));
 
     // Other data
     rows = m_rows["other"];
@@ -300,20 +403,20 @@ void DeviceFilesView::setResults(const QJsonObject &results) {
         const auto item = value.toObject();
         const QString id = item.value("id").toString(), label = item.value("label").toString(),
                       path = item.value("path").toString();
-        auto *row = rowWidget(label, Linked::shortPath(path) + " · " + bytesText(bytesOf(item)), m_sections["other"]);
+        auto *row = rowWidget(label, {}, bytesText(bytesOf(item)), path, m_sections["other"]);
         auto *show = action("Show in folder", "secondaryBtn", row);
         connect(show, &QPushButton::clicked, this, [path] { QDesktopServices::openUrl(QUrl::fromLocalFile(path)); });
-        row->layout()->addWidget(show);
+        row->findChild<QHBoxLayout *>()->addWidget(show);
         if (item.value("deletable").toBool()) {
             auto *remove = action("Delete…", "destructiveBtn", row);
             remove->setAccessibleName("Delete " + label);
             const qint64 bytes = bytesOf(item);
             connect(remove, &QPushButton::clicked, this, [this, id, label, bytes] { deleteOther(id, label, bytes); });
-            row->layout()->addWidget(remove);
+            row->findChild<QHBoxLayout *>()->addWidget(remove);
         }
         rows->addWidget(row);
     }
-    m_sections["other"]->setVisible(!other.isEmpty());
+    finishSection("other", other.size(), QString::number(other.size()));
 
     // Removed links
     rows = m_rows["ignored"];
@@ -321,15 +424,30 @@ void DeviceFilesView::setResults(const QJsonObject &results) {
     const auto ignored = results.value("ignored").toArray();
     for (const auto &value : ignored) {
         const QString path = value.toString();
-        auto *row = rowWidget(QFileInfo(path).fileName(), Linked::shortPath(QFileInfo(path).path()),
+        auto *row = rowWidget(QFileInfo(path).fileName(), "in " + QFileInfo(path).dir().dirName(), {}, path,
                               m_sections["ignored"]);
         auto *restoreButton = action("Restore", "secondaryBtn", row);
         restoreButton->setAccessibleName("Restore " + path);
         connect(restoreButton, &QPushButton::clicked, this, [this, path] { restore(path); });
-        row->layout()->addWidget(restoreButton);
+        row->findChild<QHBoxLayout *>()->addWidget(restoreButton);
         rows->addWidget(row);
     }
-    m_sections["ignored"]->setVisible(!ignored.isEmpty());
+    finishSection("ignored", ignored.size(), QString::number(ignored.size()));
+}
+
+QStringList DeviceFilesView::sectionOrder() const { return m_order; }
+
+int DeviceFilesView::visibleRows(const QString &section) const {
+    int shown = 0;
+    if (auto *rows = m_rows.value(section))
+        for (int i = 0; i < rows->count(); ++i)
+            if (auto *row = rows->itemAt(i)->widget(); row && !row->isHidden()) ++shown;
+    return shown;
+}
+
+QPushButton *DeviceFilesView::showAllButton(const QString &section) const {
+    auto *more = m_showAll.value(section);
+    return more && !more->isHidden() ? more : nullptr;
 }
 
 void DeviceFilesView::scan(bool all) {
@@ -434,3 +552,4 @@ void DeviceFilesView::showError(const QString &what, int status, const QJsonObje
     const QString detail = body.value("detail").toString();
     m_summary->setText(QString("Could not %1: %2").arg(what, detail.isEmpty() ? QString("HTTP %1").arg(status) : detail));
 }
+

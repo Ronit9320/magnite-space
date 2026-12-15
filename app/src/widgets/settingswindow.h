@@ -48,4 +48,5 @@ class SettingsWindow : public QDialog {
     QPropertyAnimation* m_fade;
     bool m_finishing = false;
     int m_finishResult = Rejected;
+    QSize m_preferred{960, 720};   // the size it opens at when the screen and the workspace allow
 };

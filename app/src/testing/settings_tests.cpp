@@ -14,6 +14,7 @@
 #include "widgets/settingswindow.h"
 #include "widgets/shortcuts.h"
 #include <QApplication>
+#include <algorithm>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
@@ -230,6 +231,43 @@ int runSettingsChecks(BackendClient* client, const QString& captures) {
               "linked files can be deleted from disk except those another app owns");
         check(view.deleteFileMessage(withLinks["linked"].toArray()[2].toObject()).contains("every split"),
               "deleting a Hugging Face dataset split says the whole downloaded dataset goes");
+        {
+            QStringList facts;
+            for (auto* label : view.findChildren<QLabel*>("deviceFilesFacts")) facts << label->text();
+            bool tooltip = false;
+            for (auto* row : view.findChildren<QWidget*>("deviceFilesRow"))
+                tooltip = tooltip || row->toolTip().contains("/home/u/Downloads/tiny.gguf");
+            check(!facts.join("\n").contains("/home/u/") && facts.join("\n").contains("Downloads") && tooltip,
+                  "linked rows name the place in one short line; the full path is in the tooltip");
+        }
+        {
+            QJsonObject named = results;
+            named["leftovers"] = QJsonArray{QJsonObject{{"id", "c"}, {"kind", "no_weights"}, {"repo", "org/c"},
+                                                        {"label", "org/c — details only, no model weights"}, {"bytes", 10}}};
+            view.setResults(named);
+            QStringList titles;
+            for (auto* label : view.findChildren<QLabel*>("settingsRowTitle")) titles << label->text();
+            check(titles.contains("org/c") && !titles.join("\n").contains("— details only"),
+                  "a leftover's title is its repo; its kind is said once, below it");
+            view.setResults(withLinks);
+        }
+        check(view.sectionOrder().indexOf("leftovers") < view.sectionOrder().indexOf("linked") &&
+                  view.sectionOrder().indexOf("linked") < view.sectionOrder().indexOf("places"),
+              "sections run from what to act on (leftovers) to reference (places scanned)");
+        QJsonArray many;
+        for (int i = 0; i < 8; ++i)
+            many.append(QJsonObject{{"kind", "adapter"}, {"id", QString("lnk-%1").arg(i)}, {"name", QString("a%1").arg(i)},
+                                    {"path", QString("/home/u/Projects/a%1").arg(i)}, {"place", "user:/home/u/Projects"}});
+        QJsonObject long_ = results;
+        long_["linked"] = many;
+        view.setResults(long_);
+        check(view.visibleRows("linked") == 5 && view.showAllButton("linked") &&
+                  view.showAllButton("linked")->text().contains("8"),
+              "a long section shows five rows and a Show all (8) button");
+        view.showAllButton("linked")->click();
+        check(view.visibleRows("linked") == 8, "Show all lists every row");
+        view.setResults(long_);
+        check(view.visibleRows("linked") == 8, "an expanded section stays expanded when results refresh");
         QJsonObject one = results;
         one["leftovers"] = QJsonArray{results["leftovers"].toArray().first()};
         one["running"] = true;
@@ -280,8 +318,32 @@ int runSettingsChecks(BackendClient* client, const QString& captures) {
     pump();
     check(window.isModal() && window.isVisible() && panel.isVisible(),
           "settings opens as a modal native utility window");
+    check(window.width() >= 1100 && window.height() >= 760,
+          "settings opens large enough for long lists (wider than the old 960 × 720)");
     auto* pages = panel.findChild<QStackedWidget*>("settingsPages");
-    check(pages && pages->count() == 9, "all nine categories exist, including Profile");
+    check(pages && pages->count() == 10, "all ten categories exist, including Profile and Files on this device");
+    {
+        auto* files = panel.findChild<DeviceFilesView*>("deviceFiles");
+        auto* filesPage = files ? pages->widget(9) : nullptr;
+        check(filesPage && filesPage->isAncestorOf(files) && !pages->widget(4)->isAncestorOf(files),
+              "Files on this device has its own Settings page, not a block inside Storage & privacy");
+        auto* open = panel.findChild<QPushButton*>("deviceFilesOpen");
+        panel.selectCategory(4);
+        if (open) open->click();
+        check(open && pages->currentIndex() == 9, "Storage & privacy links to the Files on this device page");
+        QStringList order;
+        for (auto* item : panel.findChildren<QPushButton*>("settingsCategory"))
+            if (item->isVisibleTo(&panel)) order << item->accessibleName();
+        QList<QPushButton*> nav = panel.findChildren<QPushButton*>("settingsCategory");
+        std::sort(nav.begin(), nav.end(), [](QPushButton* a, QPushButton* b) { return a->mapTo(a->window(), QPoint()).y() < b->mapTo(b->window(), QPoint()).y(); });
+        int storageAt = -1, filesAt = -1;
+        for (int i = 0; i < nav.size(); ++i) {
+            if (nav[i]->accessibleName() == "Storage & privacy") storageAt = i;
+            if (nav[i]->accessibleName() == "Files on this device") filesAt = i;
+        }
+        check(storageAt >= 0 && filesAt == storageAt + 1, "Files on this device is listed right after Storage & privacy");
+        panel.selectCategory(0);
+    }
     {
         // Text-fit guard: every Settings category at every interface size, in both themes.
         QSettings guardSettings;
