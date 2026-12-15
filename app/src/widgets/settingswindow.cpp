@@ -134,8 +134,10 @@ void SettingsWindow::setUp(QWidget* panel) {
 void SettingsWindow::positionWindow() {
     const auto parent = parentWidget();
     const auto available = parent->screen()->availableGeometry();
-    const QSize wanted(qMin(960, qMin(parent->width() - 40, available.width() - 32)),
-                       qMin(720, qMin(parent->height() - 40, available.height() - 32)));
+    // Settings gets a roomier window (sidebar plus a readable column); other utility windows stay compact.
+    const bool settings = objectName() == "settingsWindow";
+    const QSize wanted(qMin(settings ? 1180 : 960, qMin(parent->width() - 40, available.width() - 32)),
+                       qMin(settings ? 820 : 720, qMin(parent->height() - 40, available.height() - 32)));
     resize(wanted.expandedTo(minimumSize()).boundedTo(available.size()));
     move(parent->frameGeometry().center() - rect().center());
 }

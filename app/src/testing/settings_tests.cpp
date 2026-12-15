@@ -295,6 +295,59 @@ int runSettingsChecks(BackendClient* client, const QString& captures) {
         check(valuesKeepLineHeight, "Profile numbers keep their full line height as a minimum");
         panel.selectCategory(0);
     }
+    {
+        // Sidebar search: results replace the categories, a result opens its page, Escape clears.
+        auto* search = panel.findChild<QLineEdit*>("settingsSearch");
+        check(search != nullptr, "the sidebar has a settings search field");
+        if (search) {
+            search->setText("auto-compact");
+            pump(60);
+            QList<QPushButton*> results;
+            for (auto* item : panel.findChildren<QPushButton*>("settingsSearchResult"))
+                if (item->isVisibleTo(&panel)) results << item;
+            check(results.size() == 1 && results.first()->text() == "Auto-compact",
+                  "search finds a setting by its title");
+            bool categoriesHidden = true;
+            for (auto* item : panel.findChildren<QPushButton*>("settingsCategory"))
+                categoriesHidden &= !item->isVisibleTo(&panel);
+            check(categoriesHidden, "search results replace the category list");
+            if (!results.isEmpty()) results.first()->click();
+            pump(60);
+            check(pages->currentIndex() == 2, "a search result opens its category");
+            search->setText("greeting");
+            pump(60);
+            bool byDescription = false;
+            for (auto* item : panel.findChildren<QPushButton*>("settingsSearchResult"))
+                byDescription |= item->isVisibleTo(&panel) && item->text() == "What should we call you?";
+            check(byDescription, "search matches words in a setting's description");
+            search->setText("no such setting anywhere");
+            pump(60);
+            int visible = 0;
+            for (auto* item : panel.findChildren<QPushButton*>("settingsSearchResult"))
+                visible += item->isVisibleTo(&panel);
+            check(visible == 0, "an unmatched search shows no results");
+            search->setFocus();
+            key(search, Qt::Key_Escape);
+            pump(60);
+            check(search->text().isEmpty() && window.isVisible(),
+                  "the first Escape clears the search and keeps Settings open");
+            panel.selectCategory(0);
+        }
+        // Preferences added with the redesign persist like the others.
+        auto* inApp = panel.findChild<QCheckBox*>("inAppNoticeToggle");
+        auto* confirm = panel.findChild<QCheckBox*>("confirmChatDeleteToggle");
+        check(inApp && inApp->isChecked() && confirm && confirm->isChecked(),
+              "in-app notifications and delete confirmation are on by default");
+        if (inApp && confirm) {
+            inApp->setChecked(false);
+            confirm->setChecked(false);
+            check(!preferences.value("notifications/inApp", true).toBool() &&
+                      !preferences.value("chat/confirmDelete", true).toBool(),
+                  "in-app notifications and delete confirmation persist when turned off");
+            inApp->setChecked(true);
+            confirm->setChecked(true);
+        }
+    }
     for (bool dark : {false, true}) {
         panel.findChild<QComboBox*>("settingsTheme")->setCurrentIndex(dark ? 1 : 0);
         Theme::setDark(dark);
