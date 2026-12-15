@@ -2,6 +2,10 @@
 #include "testing/settings_tests.h"
 #include "testing/textfit.h"
 #include "backend_client.h"
+#include "linkedlabel.h"
+#include "panels/adaptercard.h"
+#include "panels/devicefilesview.h"
+#include "panels/modelcard.h"
 #include "panels/chatpanel.h"
 #include "panels/chatstore.h"
 #include "panels/settingspanel.h"
@@ -10,6 +14,7 @@
 #include "widgets/settingswindow.h"
 #include "widgets/shortcuts.h"
 #include <QApplication>
+#include <algorithm>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
@@ -28,9 +33,11 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QScreen>
 #include <QScrollBar>
 #include <QSettings>
 #include <QStackedWidget>
+#include <QTabBar>
 #include <QTemporaryDir>
 #include <QThread>
 #include <QTimer>
@@ -137,6 +144,141 @@ int runSettingsChecks(BackendClient* client, const QString& captures) {
         summary.setUnavailable("offline");
         check(!summary.installButton("torch") && !summary.cancelButton(), "no package actions without a backend");
     }
+    {
+        // Files on this device: linked items say where they live; the scan view lists places,
+        // leftovers with their total, and only user folders can be removed from scanning.
+        const QString home = "/home/u";
+        // Labels show the platform's separators: Windows reads ~\Downloads.
+        auto shown = [](const char* text) { return QDir::toNativeSeparators(QString::fromUtf8(text)); };
+        const QJsonObject gguf{{"source", "local"}, {"path", "/home/u/Downloads/x.gguf"},
+                               {"meta", QJsonObject{{"linked", true}, {"found_in", "downloads"}}}};
+        check(Linked::label(gguf, home) == shown("Linked · ~/Downloads"), "a linked GGUF names its folder with ~ for home");
+        const QJsonObject folderModel{{"source", "local"}, {"path", "/home/u/models/Qwen2.5-1.5B"},
+                                      {"meta", QJsonObject{{"linked", true}}}};
+        check(Linked::label(folderModel, home) == shown("Linked · ~/models/Qwen2.5-1.5B"),
+              "a linked model folder with dots in its name is shown as the folder itself");
+        const QJsonObject adapter{{"path", "/home/u/Projects/Robin_LoRA/general_adapter"}, {"missing", true},
+                                  {"meta", QJsonObject{{"linked", true}}}};
+        check(Linked::label(adapter, home) == shown("Missing · ~/Projects/Robin_LoRA/general_adapter"),
+              "a linked adapter whose files are gone says Missing");
+        const QJsonObject dataset{{"source", "linked:/data/a.jsonl?split=x"}, {"format", "jsonl"}, {"path", "/data/a.jsonl"}};
+        check(Linked::label(dataset, home) == shown("Linked · /data"), "a linked dataset file names its folder");
+        const QJsonObject split{{"source", "linked:/home/u/.cache/huggingface/datasets/o___s/default/0.0.0/abc?split=train"},
+                                {"format", "arrow"}};
+        check(Linked::label(split, home) == shown("Linked · ~/.cache/huggingface/datasets/o___s/default/0.0.0/abc"),
+              "a linked Hugging Face split names its cache folder");
+        check(Linked::label(QJsonObject{{"source", "upload"}, {"path", "/x/y.jsonl"}}, home).isEmpty() &&
+                  Linked::label(QJsonObject{{"source", "huggingface"}, {"path", "/h"}, {"meta", QJsonObject{}}}, home).isEmpty(),
+              "items the app owns get no linked label");
+
+        AdapterCard linkedAdapter(QJsonObject{{"id", "lnk-1"}, {"base_model", "org/llama"},
+                                              {"path", "/home/u/Projects/Robin_LoRA/a"},
+                                              {"meta", QJsonObject{{"linked", true}, {"base_available", false}}}});
+        AdapterCard ownAdapter(QJsonObject{{"id", "own"}, {"base_model", "org/llama"}, {"path", "/x"}});
+        QString wanted;
+        QObject::connect(&linkedAdapter, &AdapterCard::findBaseRequested, [&](const QString& repo) { wanted = repo; });
+        if (linkedAdapter.findBaseButton()) linkedAdapter.findBaseButton()->click();
+        check(wanted == "org/llama" && !ownAdapter.findBaseButton(),
+              "a linked adapter without its base model offers Find base model for that repo");
+        ModelCard missingModel(QJsonObject{{"id", "local:x"}, {"name", "x"}, {"source", "local"}, {"path", "/gone/x.gguf"},
+                                           {"missing", true}, {"meta", QJsonObject{{"linked", true}}}}, false);
+        bool loadDisabled = false, removeWording = false;
+        for (auto* button : missingModel.findChildren<QPushButton*>()) {
+            if (button->text() == "Load model") loadDisabled = !button->isEnabled();
+            if (button->accessibleName() == "Remove model local:x") removeWording = true;
+        }
+        check(loadDisabled && removeWording, "a missing linked model cannot be loaded and is removed, not deleted");
+
+        DeviceFilesView view(nullptr);
+        const QJsonObject results{
+            {"running", false},
+            {"last_scan", QJsonObject{{"downloads", "2026-12-15T10:00:00Z"}}},
+            {"places", QJsonArray{
+                QJsonObject{{"key", "ollama"}, {"label", "Ollama"}, {"path", "/home/u/.ollama/models"}, {"owner", "ollama"},
+                            {"read_only", true}, {"bytes", 1000}, {"linked", 0}},
+                QJsonObject{{"key", "user:/home/u/Projects"}, {"label", "/home/u/Projects"}, {"path", "/home/u/Projects"},
+                            {"owner", "user"}, {"read_only", false}, {"bytes", 50}, {"linked", 1}}}},
+            {"linked", QJsonArray{QJsonObject{{"kind", "adapter"}, {"id", "lnk-1"}, {"place", "user:/home/u/Projects"}}}},
+            {"needs_setup", QJsonArray{}},
+            {"leftovers", QJsonArray{
+                QJsonObject{{"id", "a"}, {"kind", "no_weights"}, {"label", "org/a"}, {"bytes", 1000000}},
+                QJsonObject{{"id", "b"}, {"kind", "unused_file"}, {"label", "blob"}, {"bytes", 2000000}}}},
+            {"other", QJsonArray{}}, {"ignored", QJsonArray{}}, {"limit_hit", QJsonArray{}}};
+        view.setResults(results);
+        const QString total = QLocale().formattedDataSize(3000000, 1, QLocale::DataSizeTraditionalFormat);
+        check(view.deleteAllButton() && !view.deleteAllButton()->isHidden() &&
+                  view.deleteAllButton()->text().contains(total),
+              "Delete all names the total size of the leftovers");
+        check(view.removeFolderButton("/home/u/Projects") && !view.removeFolderButton("/home/u/.ollama/models"),
+              "only folders the user added can be removed from scanning");
+        check(view.sectionShown("places") && view.sectionShown("leftovers") && !view.sectionShown("needs") &&
+                  !view.sectionShown("other") && !view.sectionShown("ignored"),
+              "empty scan sections stay hidden");
+        check(view.summaryText().contains("1 item linked") && view.summaryText().contains(total),
+              "the summary counts linked items and the space leftovers use");
+        QJsonObject withLinks = results;
+        withLinks["linked"] = QJsonArray{
+            QJsonObject{{"kind", "model"}, {"id", "local:a"}, {"name", "tiny"}, {"path", "/home/u/Downloads/tiny.gguf"},
+                        {"place", "downloads"}},
+            QJsonObject{{"kind", "model"}, {"id", "local:b"}, {"name", "studio"}, {"path", "/home/u/.lmstudio/models/s.gguf"},
+                        {"place", "lmstudio"}},
+            QJsonObject{{"kind", "dataset"}, {"id", "lnk1"}, {"name", "ultrachat_200k · train_sft"},
+                        {"path", "/home/u/.cache/huggingface/datasets/x___ultrachat_200k/default/0.0.0/abc"},
+                        {"place", "hf_datasets"}}};
+        QJsonArray placesWithStudio = results["places"].toArray();
+        placesWithStudio.append(QJsonObject{{"key", "lmstudio"}, {"label", "LM Studio"}, {"path", "/home/u/.lmstudio/models"},
+                                            {"read_only", true}, {"bytes", 10}, {"linked", 1}});
+        withLinks["places"] = placesWithStudio;
+        view.setResults(withLinks);
+        check(view.sectionShown("linked") && view.deleteFileButton("local:a") && !view.deleteFileButton("local:b") &&
+                  view.deleteFileButton("lnk1"),
+              "linked files can be deleted from disk except those another app owns");
+        check(view.deleteFileMessage(withLinks["linked"].toArray()[2].toObject()).contains("every split"),
+              "deleting a Hugging Face dataset split says the whole downloaded dataset goes");
+        {
+            QStringList facts;
+            for (auto* label : view.findChildren<QLabel*>("deviceFilesFacts")) facts << label->text();
+            bool tooltip = false;
+            for (auto* row : view.findChildren<QWidget*>("deviceFilesRow"))
+                tooltip = tooltip || row->toolTip().contains("/home/u/Downloads/tiny.gguf");
+            check(!facts.join("\n").contains("/home/u/") && facts.join("\n").contains("Downloads") && tooltip,
+                  "linked rows name the place in one short line; the full path is in the tooltip");
+        }
+        {
+            QJsonObject named = results;
+            named["leftovers"] = QJsonArray{QJsonObject{{"id", "c"}, {"kind", "no_weights"}, {"repo", "org/c"},
+                                                        {"label", "org/c — details only, no model weights"}, {"bytes", 10}}};
+            view.setResults(named);
+            QStringList titles;
+            for (auto* label : view.findChildren<QLabel*>("settingsRowTitle")) titles << label->text();
+            check(titles.contains("org/c") && !titles.join("\n").contains("— details only"),
+                  "a leftover's title is its repo; its kind is said once, below it");
+            view.setResults(withLinks);
+        }
+        check(view.sectionOrder().indexOf("leftovers") < view.sectionOrder().indexOf("linked") &&
+                  view.sectionOrder().indexOf("linked") < view.sectionOrder().indexOf("places"),
+              "sections run from what to act on (leftovers) to reference (places scanned)");
+        QJsonArray many;
+        for (int i = 0; i < 8; ++i)
+            many.append(QJsonObject{{"kind", "adapter"}, {"id", QString("lnk-%1").arg(i)}, {"name", QString("a%1").arg(i)},
+                                    {"path", QString("/home/u/Projects/a%1").arg(i)}, {"place", "user:/home/u/Projects"}});
+        QJsonObject long_ = results;
+        long_["linked"] = many;
+        view.setResults(long_);
+        check(view.visibleRows("linked") == 5 && view.showAllButton("linked") &&
+                  view.showAllButton("linked")->text().contains("8"),
+              "a long section shows five rows and a Show all (8) button");
+        view.showAllButton("linked")->click();
+        check(view.visibleRows("linked") == 8, "Show all lists every row");
+        view.setResults(long_);
+        check(view.visibleRows("linked") == 8, "an expanded section stays expanded when results refresh");
+        QJsonObject one = results;
+        one["leftovers"] = QJsonArray{results["leftovers"].toArray().first()};
+        one["running"] = true;
+        view.setResults(one);
+        check(view.deleteAllButton()->isHidden() && view.summaryText().startsWith("Scanning"),
+              "a single leftover needs no Delete all, and a running scan says so");
+    }
     QSettings preferences;
     QMap<QString, QVariant> saved;
     for (const auto& key : preferences.allKeys())
@@ -180,8 +322,54 @@ int runSettingsChecks(BackendClient* client, const QString& captures) {
     pump();
     check(window.isModal() && window.isVisible() && panel.isVisible(),
           "settings opens as a modal native utility window");
+    {
+        // 1180 × 820 for long lists (the old size was 960 × 720), or as much of it as the
+        // workspace and the screen leave, never below its minimum size: the offscreen screen CI
+        // runs on is only 800 × 800.
+        const QRect screen = workspace.screen()->availableGeometry();
+        const QSize room(qMin(workspace.width() - 40, screen.width() - 32), qMin(workspace.height() - 40, screen.height() - 32));
+        const QSize wanted = QSize(1180, 820).boundedTo(room).expandedTo(window.minimumSize());
+        auto text = [](const QSize& size) { return QString("%1 × %2").arg(size.width()).arg(size.height()); };
+        check(window.size() == wanted, ("settings opens at 1180 × 820, or the room the workspace and screen leave: " +
+                                        text(window.size()) + " on a " + text(screen.size()) + " screen, wanted " + text(wanted))
+                                           .toUtf8().constData());
+    }
     auto* pages = panel.findChild<QStackedWidget*>("settingsPages");
     check(pages && pages->count() == 9, "all nine categories exist, including Profile");
+    {
+        // Storage & privacy holds three tabs; Files on this device is one of them, not a menu entry.
+        auto* files = panel.findChild<DeviceFilesView*>("deviceFiles");
+        auto* tabs = panel.findChild<QTabBar*>("storageTabs");
+        check(files && pages->widget(4)->isAncestorOf(files) && tabs && tabs->count() == 3 &&
+                  tabs->tabText(1) == "Files on this device",
+              "Files on this device is a tab inside Storage & privacy");
+        bool listed = false;
+        for (auto* item : panel.findChildren<QPushButton*>("settingsCategory"))
+            listed = listed || item->accessibleName() == "Files on this device";
+        check(!listed, "Files on this device is not a separate Settings menu entry");
+        panel.selectCategory(4);
+        panel.selectStorageTab(1);
+        pump();
+        if (!captures.isEmpty())
+            window.grab().save(captures + "/settings-storage-files.png");
+        check(tabs->tabText(2) == "Account && privacy" &&
+                  tabs->tabRect(2).width() >= tabs->fontMetrics().horizontalAdvance("Account & privacy"),
+              "the Account & privacy tab shows its whole name, with a literal &");
+        check(tabs->currentIndex() == 1 && files->isVisibleTo(&panel) &&
+                  !panel.findChild<QLineEdit*>("settingsDataDirectory")->isVisibleTo(&panel),
+              "the Files tab shows the scan and hides the storage controls");
+        panel.selectStorageTab(0);
+        pump();
+        auto* save = panel.findChild<QPushButton*>("settingsStorageSave");
+        auto* dir = panel.findChild<QLineEdit*>("settingsDataDirectory");
+        check(save && dir && save->isVisibleTo(&panel) && qAbs(save->mapTo(&panel, QPoint()).y() - dir->mapTo(&panel, QPoint()).y()) < 12,
+              "the data folder field, Browse and Save sit on one line");
+        int groups = 0;
+        for (auto* group : pages->widget(4)->findChildren<QFrame*>("settingsCard"))
+            if (group->isVisibleTo(&panel)) ++groups;
+        check(groups >= 2, "storage controls are grouped into cards (data folder, model files)");
+        panel.selectCategory(0);
+    }
     {
         // Text-fit guard: every Settings category at every interface size, in both themes.
         QSettings guardSettings;
@@ -295,6 +483,59 @@ int runSettingsChecks(BackendClient* client, const QString& captures) {
         check(valuesKeepLineHeight, "Profile numbers keep their full line height as a minimum");
         panel.selectCategory(0);
     }
+    {
+        // Sidebar search: results replace the categories, a result opens its page, Escape clears.
+        auto* search = panel.findChild<QLineEdit*>("settingsSearch");
+        check(search != nullptr, "the sidebar has a settings search field");
+        if (search) {
+            search->setText("auto-compact");
+            pump(60);
+            QList<QPushButton*> results;
+            for (auto* item : panel.findChildren<QPushButton*>("settingsSearchResult"))
+                if (item->isVisibleTo(&panel)) results << item;
+            check(results.size() == 1 && results.first()->text() == "Auto-compact",
+                  "search finds a setting by its title");
+            bool categoriesHidden = true;
+            for (auto* item : panel.findChildren<QPushButton*>("settingsCategory"))
+                categoriesHidden &= !item->isVisibleTo(&panel);
+            check(categoriesHidden, "search results replace the category list");
+            if (!results.isEmpty()) results.first()->click();
+            pump(60);
+            check(pages->currentIndex() == 2, "a search result opens its category");
+            search->setText("greeting");
+            pump(60);
+            bool byDescription = false;
+            for (auto* item : panel.findChildren<QPushButton*>("settingsSearchResult"))
+                byDescription |= item->isVisibleTo(&panel) && item->text() == "What should we call you?";
+            check(byDescription, "search matches words in a setting's description");
+            search->setText("no such setting anywhere");
+            pump(60);
+            int visible = 0;
+            for (auto* item : panel.findChildren<QPushButton*>("settingsSearchResult"))
+                visible += item->isVisibleTo(&panel);
+            check(visible == 0, "an unmatched search shows no results");
+            search->setFocus();
+            key(search, Qt::Key_Escape);
+            pump(60);
+            check(search->text().isEmpty() && window.isVisible(),
+                  "the first Escape clears the search and keeps Settings open");
+            panel.selectCategory(0);
+        }
+        // Preferences added with the redesign persist like the others.
+        auto* inApp = panel.findChild<QCheckBox*>("inAppNoticeToggle");
+        auto* confirm = panel.findChild<QCheckBox*>("confirmChatDeleteToggle");
+        check(inApp && inApp->isChecked() && confirm && confirm->isChecked(),
+              "in-app notifications and delete confirmation are on by default");
+        if (inApp && confirm) {
+            inApp->setChecked(false);
+            confirm->setChecked(false);
+            check(!preferences.value("notifications/inApp", true).toBool() &&
+                      !preferences.value("chat/confirmDelete", true).toBool(),
+                  "in-app notifications and delete confirmation persist when turned off");
+            inApp->setChecked(true);
+            confirm->setChecked(true);
+        }
+    }
     for (bool dark : {false, true}) {
         panel.findChild<QComboBox*>("settingsTheme")->setCurrentIndex(dark ? 1 : 0);
         Theme::setDark(dark);
@@ -394,6 +635,7 @@ int runSettingsChecks(BackendClient* client, const QString& captures) {
     key(input, Qt::Key_Return, Qt::ControlModifier);
     check(!input->toPlainText().contains('\n'), "Ctrl/Command+Enter is consumed as a send action");
     panel.selectCategory(4);
+    panel.selectStorageTab(2);   // Account & privacy
     {
         // Hugging Face sign-in: the token field is offered only while signed out.
         const QByteArray store = qgetenv("MAGNITE_CREDENTIAL_STORE");

@@ -51,7 +51,7 @@ class WorkflowTestCase(unittest.TestCase):
         resources = ExitStack()
         self.addCleanup(resources.close)
         self.home = Path(resources.enter_context(tempfile.TemporaryDirectory())).resolve()
-        resources.enter_context(patch.dict(os.environ, {"MAGNITE_HOME": str(self.home)}))
+        resources.enter_context(patch.dict(os.environ, {"MAGNITE_HOME": str(self.home), "MAGNITE_STARTUP_SCAN": "0"}))
         resources.enter_context(patch("backend.runtime_packages.activate"))
         self.client = resources.enter_context(TestClient(
             LocalAccessMiddleware(app, TOKEN), base_url="http://127.0.0.1",

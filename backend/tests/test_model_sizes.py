@@ -57,6 +57,11 @@ class RepoSizeBytesTests(unittest.TestCase):
     def test_sums_every_file_the_download_would_fetch(self):
         self.assertEqual(hubsize.repo_size_bytes(FakeApi({"a/b": info(600, 400, 5)}), "a/b"), 1005)
 
+    def test_size_leaves_out_duplicate_original_weights(self):
+        files = SimpleNamespace(siblings=[SimpleNamespace(rfilename="model.safetensors", size=100),
+                                          SimpleNamespace(rfilename="original/consolidated.00.pth", size=100)])
+        self.assertEqual(hubsize.repo_size_bytes(FakeApi({"a/b": files}), "a/b"), 100)
+
     def test_files_without_a_size_count_as_zero(self):
         self.assertEqual(hubsize.repo_size_bytes(FakeApi({"a/b": info(None, 7)}), "a/b"), 7)
 

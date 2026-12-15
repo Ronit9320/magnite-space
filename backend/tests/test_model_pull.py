@@ -752,6 +752,26 @@ class PullWorkerTests(unittest.TestCase):
         self.assertNotIn("*.gguf", calls[0]["allow_patterns"])
         self.assertEqual(lines[0], {"total": 400})
 
+    def test_ignored_patterns(self):
+        self.assertEqual(pull_worker.ignored_patterns(["model.safetensors", "original/consolidated.00.pth"]),
+                         ["original/*"])
+        self.assertEqual(pull_worker.ignored_patterns(["original/consolidated.00.pth", "params.json"]), [])
+        self.assertEqual(pull_worker.ignored_patterns(["original/x.safetensors", "original/y.pth"]), [])
+
+    def test_whole_repo_pull_skips_duplicate_original_weights(self):
+        calls = []
+        def download(repo_id, cache_dir, tqdm_class, **kw):
+            calls.append(kw)
+            return "/cache/snap"
+        info = lambda *a, **k: SimpleNamespace(siblings=[
+            SimpleNamespace(rfilename="model.safetensors", size=2400),
+            SimpleNamespace(rfilename="original/consolidated.00.pth", size=2400),
+            SimpleNamespace(rfilename="config.json", size=2)])
+        code, lines = self.run_worker(download, info=info)
+        self.assertEqual(code, 0)
+        self.assertEqual(calls[0]["ignore_patterns"], ["original/*"])
+        self.assertEqual(lines[0], {"total": 2402})
+
     def test_reports_total_from_metadata_then_progress_then_result(self):
         def download(repo_id, cache_dir, tqdm_class, **kw):
             bar = tqdm_class(total=1000, unit="B", desc="Downloading bytes")

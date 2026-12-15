@@ -82,11 +82,17 @@ class TrainingJobManager:
             item = self._queue.get()
             if item is None:
                 return
-            job, cfg, dataset_path, event = item
+            job, cfg, dataset, event = item
             saver, stop_saving = None, threading.Event()
+            linked_copy = None
             try:
                 if event.is_set():
                     continue
+                dataset_path = dataset.path
+                if self._datasets.is_linked(dataset):
+                    # Training reads normalized JSONL: convert the user's file into a temporary copy.
+                    linked_copy = os.path.join(self._datasets.linked_dir, f"{job.id}.jsonl")
+                    dataset_path = self._datasets.materialize(dataset, linked_copy)
                 saver = threading.Thread(target=self._save_progress, args=(job, stop_saving),
                                          daemon=True, name="training-progress-save")
                 saver.start()
@@ -101,6 +107,8 @@ class TrainingJobManager:
                 if saver is not None:
                     saver.join(timeout=5)   # no stale "running" snapshot may land after the final one
                 self._datasets.release(cfg.dataset_id)
+                if linked_copy and os.path.exists(linked_copy):
+                    os.unlink(linked_copy)
                 self._persist(job)
 
     def _save_progress(self, job, stop: threading.Event) -> None:
@@ -129,6 +137,8 @@ class TrainingJobManager:
         dataset = self._datasets.get(cfg.dataset_id)
         if dataset is None:
             raise ValueError(f"Unknown dataset '{cfg.dataset_id}' — ingest a dataset first")
+        if dataset.missing:
+            raise ValueError(f"Linked dataset file is missing: {dataset.path}")
         if cfg.validation_split > 0 and dataset.rows < 2:
             raise ValueError("Validation requires at least two dataset rows")
         if not cfg.base_model.strip():
@@ -179,7 +189,7 @@ class TrainingJobManager:
 
             try:
                 self._persist(job)
-                self._queue.put((job, job_cfg, dataset.path, event))
+                self._queue.put((job, job_cfg, dataset, event))
             except Exception:
                 self._datasets.release(cfg.dataset_id)
                 self._jobs.pop(job_id, None)

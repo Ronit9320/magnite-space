@@ -221,6 +221,9 @@ def delete_model(model_id: str):
                                 for j in _manager.list()):
                 raise HTTPException(status_code=409, detail="Cancel training jobs using this model before deleting it")
             registry.delete_model(model_id)
+        if record.meta.get("linked"):
+            from backend.routes.storage import forget_linked
+            forget_linked(record.path)   # removed from the library: later scans leave the file alone
     except RuntimeError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:

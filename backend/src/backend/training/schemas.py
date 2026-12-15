@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Optional
+from typing import Literal, Optional
 
 from pydantic import BaseModel, Field
 
@@ -11,12 +11,28 @@ MAX_TOTAL_STEPS = 100_000
 class DatasetRecord(BaseModel):
     id: str
     name: str
-    format: str = Field(description="jsonl|csv|text")
+    format: str = Field(description="jsonl|csv|text|parquet")
     path: str = Field(description="Normalized JSONL file on disk")
     rows: int = 0
     size_kb: float = 0.0
     source: str = Field(default="", description="Original local path or 'upload'")
     created_at: str = ""
+    # Rows an explicit column mapping left out because a mapped field was empty; only the import
+    # response fills it.
+    skipped: int = 0
+    # True when a linked dataset's file is gone (computed when listing, never stored).
+    missing: bool = False
+
+
+class DatasetMapping(BaseModel):
+    """Which columns become a training sample. "auto" recognises the known shapes (messages,
+    ShareGPT conversations, instruction/output, prompt/response, prompt/completion, text)."""
+    kind: Literal["auto", "prompt_response", "text", "messages"] = "auto"
+    prompt: str = Field(default="", max_length=200)
+    response: str = Field(default="", max_length=200)
+    system: str = Field(default="", max_length=200, description="Optional system-prompt column")
+    text: str = Field(default="", max_length=200)
+    messages: str = Field(default="", max_length=200, description="A column holding a chat as a list of turns")
 
 
 class TrainingOptions(BaseModel):
@@ -80,4 +96,20 @@ class DatasetIngestRequest(BaseModel):
     name: str = Field(default="", description="Display name; default from filename")
     path: str = Field(default="", description="Local file path to ingest")
     content: str = Field(default="", description="Raw content (requires 'name')")
-    format: str = Field(default="", description="jsonl|csv|text; auto by extension")
+    format: str = Field(default="", description="jsonl|csv|text|parquet; auto by extension")
+    mapping: Optional[DatasetMapping] = None
+    max_rows: Optional[int] = Field(default=None, ge=1, le=10_000_000, description="Keep at most this many rows")
+
+
+class DatasetHubPullRequest(BaseModel):
+    repo: str = Field(min_length=3, max_length=200)
+    config: str = Field(min_length=1, max_length=200)
+    split: str = Field(min_length=1, max_length=200)
+    mapping: Optional[DatasetMapping] = None
+    max_rows: Optional[int] = Field(default=None, ge=1, le=10_000_000)
+    name: str = Field(default="", max_length=200)
+
+
+class DatasetInspectRequest(BaseModel):
+    path: str = Field(min_length=1, max_length=4096)
+    mapping: Optional[DatasetMapping] = None

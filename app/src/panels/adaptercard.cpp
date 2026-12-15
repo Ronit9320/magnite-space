@@ -1,4 +1,5 @@
 #include "panels/adaptercard.h"
+#include "linkedlabel.h"
 #include "textformat.h"
 
 
@@ -55,6 +56,34 @@ AdapterCard::AdapterCard(const QJsonObject &data, QWidget *parent, bool compact)
         badge->setWordWrap(true);
         badge->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
         layout->addWidget(badge);
+    }
+    const QString linked = Linked::label(data);
+    if (!linked.isEmpty()) {
+        auto *where = new QLabel(linked, this);
+        where->setObjectName(QStringLiteral("cardMeta"));
+        where->setProperty("linkedLabel", true);
+        where->setToolTip(data.value("path").toString());
+        where->setWordWrap(true);
+        where->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
+        layout->addWidget(where);
+    }
+    const QJsonObject meta = data.value("meta").toObject();
+    if (meta.value("linked").toBool() && meta.contains("base_available") && !meta.value("base_available").toBool()
+            && !baseModel.isEmpty()) {
+        auto *missingBase = new QHBoxLayout();
+        missingBase->setSpacing(8);
+        auto *note = new QLabel("Base model " + baseModel + " isn’t on this device", this);
+        note->setObjectName(QStringLiteral("cardMeta"));
+        note->setWordWrap(true);
+        note->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
+        auto *find = new Button(QStringLiteral("Find base model"), this);
+        find->setObjectName(QStringLiteral("cardBtn"));
+        find->setAccessibleName("Find base model " + baseModel);
+        m_findBaseButton = find;
+        connect(find, &QPushButton::clicked, this, [this, baseModel] { emit findBaseRequested(baseModel); });
+        missingBase->addWidget(note, 1);
+        missingBase->addWidget(find, 0, Qt::AlignVCenter);
+        layout->addLayout(missingBase);
     }
 
     // Row 2: rank, method pill, size, trained date.
@@ -153,7 +182,12 @@ AdapterCard::AdapterCard(const QJsonObject &data, QWidget *parent, bool compact)
     for (auto *label : findChildren<QLabel *>()) label->setTextFormat(Qt::PlainText);
     m_activateButton->setAccessibleName("Activate adapter "+m_id);
     exportButton->setAccessibleName("Export adapter "+m_id);
-    deleteButton->setAccessibleName("Delete adapter "+m_id);
+    deleteButton->setAccessibleName((Linked::isLinked(data) ? "Remove adapter " : "Delete adapter ")+m_id);
+    if (Linked::isLinked(data)) {
+        if (!deleteButton->text().isEmpty()) deleteButton->setText(QStringLiteral("Remove"));
+        deleteButton->setToolTip(QStringLiteral("Remove from your adapters; the folder stays"));
+        if (data.value("missing").toBool()) m_activateButton->setEnabled(false);
+    }
 }
 
 void AdapterCard::resizeEvent(QResizeEvent *event) {

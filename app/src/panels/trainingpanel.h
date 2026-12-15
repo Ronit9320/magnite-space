@@ -30,6 +30,7 @@ class QVBoxLayout;
 class QDialog;
 class QFrame;
 class UtilizationMeter;
+class DatasetDownloads;
 
 // Training panel: configure and monitor LoRA/QLoRA fine-tuning jobs.
 // Talks to the backend training/datasets API and polls live job status.
@@ -42,6 +43,12 @@ public:
     explicit TrainingPanel(QWidget *parent = nullptr);
 
     void setBackendClient(BackendClient *client);
+    // Shares the app-wide Hugging Face dataset downloads; until then the panel uses its own.
+    void setDatasetDownloads(DatasetDownloads *downloads);
+    DatasetDownloads *datasetDownloads() const { return m_datasetDownloads; }
+    // Opens the dataset import dialog: 0 a file (empty path: choose one), 1 Hugging Face (a repo, or
+    // popular datasets), 2 pasted text. Over the run popup while it is open.
+    void openDatasetImport(int source, const QString &argument = {});
 
     QString settingsJson() const override;
     void applySettingsJson(const QString &json) override;
@@ -189,6 +196,7 @@ private:
     QLabel *m_runMeta = nullptr;
     QJsonObject m_displayedJob;
     BackendClient *m_client;
+    DatasetDownloads *m_datasetDownloads = nullptr;
     QTimer *m_pollTimer;
     QString m_jobId;
     QString m_lastMessage;

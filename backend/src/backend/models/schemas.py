@@ -21,6 +21,7 @@ class ModelRecord(BaseModel):
     status: str = "ready"
     trainable: bool = Field(default=True, description="Can be LoRA fine-tuned (computed, not stored)")
     trainable_reason: str = Field(default="", description="Why not, when trainable is false")
+    missing: bool = Field(default=False, description="A linked model's files are gone (computed, not stored)")
 
 
 class HubSearchResult(BaseModel):

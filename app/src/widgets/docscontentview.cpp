@@ -51,6 +51,13 @@ DocsTextView::DocsTextView(QWidget *parent, bool expand) : QTextBrowser(parent),
     document()->setDefaultTextOption(option);
     connect(document()->documentLayout(), &QAbstractTextDocumentLayout::documentSizeChanged, this,
             [this] { reflow(); });
+    // A reader that grows to its text never scrolls itself. The text edit sets its bar's range when
+    // the text changes, before reflow() makes the view tall enough, and a range left over from that
+    // would let the wheel scroll the text inside its box instead of the page around it.
+    if (expand)
+        connect(verticalScrollBar(), &QScrollBar::rangeChanged, this, [this](int, int maximum) {
+            if (maximum > 0) verticalScrollBar()->setRange(0, 0);
+        });
 }
 void DocsTextView::applyTextTheme() {
     const int size = qBound(0, QSettings().value("appearance/interfaceSize", 1).toInt(), 2);
