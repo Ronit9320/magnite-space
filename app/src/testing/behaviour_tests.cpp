@@ -1556,9 +1556,12 @@ void datasetHubViewChecks() {
     check(waitFor([&hub] {
         for (auto *button : hub.findChildren<QPushButton *>("datasetDelete")) if (button->accessibleName() == "Delete notes") return true;
         return false; }), "imported datasets are listed with Delete");
-    bool gatedPill = false;
-    for (auto *label : hub.findChildren<QLabel *>("hubPill")) gatedPill |= label->text() == "Needs access" && label->isVisible();
-    check(gatedPill, "a gated dataset says it needs access");
+    // Cards added to a shown page become visible one event later: wait for the pill itself, since
+    // the waits above may end before that event runs.
+    check(waitFor([&hub] {
+        for (auto *label : hub.findChildren<QLabel *>("hubPill"))
+            if (label->text() == "Needs access" && label->isVisible()) return true;
+        return false; }), "a gated dataset says it needs access");
     QStringList cardTexts;
     for (auto *frame : hub.findChildren<QFrame *>("datasetHubCard"))
         if (frame->property("repo").toString() == "org/qa")
