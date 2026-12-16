@@ -11,7 +11,10 @@
 #include <functional>
 
 class BackendClient;
+class DatasetDownloads;
+class DatasetHubView;
 class DownloadManager;
+class QButtonGroup;
 class Button;
 class ComboBox;
 class FlowLayout;
@@ -36,6 +39,9 @@ public:
     // Shares the app-wide download queue; until then the panel uses its own.
     void setDownloadManager(DownloadManager *manager);
     DownloadManager *downloads() const { return m_downloads; }
+    // Hugging Face dataset downloads, shared with Training.
+    void setDatasetDownloads(DatasetDownloads *downloads);
+    DatasetHubView *datasetView() const { return m_datasetView; }
     QString settingsJson() const override;
     void applySettingsJson(const QString &json) override;
 
@@ -50,6 +56,8 @@ signals:
     void downloadsRequested();
     // Back on a model page opened by revealRepositoryFrom: return to that workspace.
     void returnRequested();
+    // A dataset was downloaded, imported or deleted from the Datasets view.
+    void datasetsChanged();
 
 public slots:
     void refresh();
@@ -57,6 +65,9 @@ public slots:
     // Opens a model page whose Back button returns to another workspace ("Library").
     void revealRepositoryFrom(const QString &repo, const QString &returnTo) { m_returnTo = returnTo; openDetails(repo); }
     void refreshLocalState();
+    // The Datasets view instead of models; with a repository, its download dialog too.
+    void showDatasets(const QString &repo = {});
+    void showModels();
 
 protected:
     void showEvent(QShowEvent *event) override;
@@ -98,6 +109,9 @@ private:
 
     BackendClient *m_client = nullptr;
     QStackedWidget *m_pages = nullptr;
+    QButtonGroup *m_viewTabs = nullptr;    // Models | Datasets
+    DatasetHubView *m_datasetView = nullptr;
+    int m_modelsPage = 0;                  // the models page to return to (discovery or details)
     QWidget *m_discovery = nullptr;
     QWidget *m_details = nullptr;
     QVBoxLayout *m_detailLayout = nullptr;

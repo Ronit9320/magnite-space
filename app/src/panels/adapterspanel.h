@@ -26,6 +26,7 @@ signals:
     void registryRefreshed();
     void adapterActivity(const QString &name, const QString &action, const QString &status);
     void runDetailsRequested(const QString &jobId);
+    void openModelRequested(const QString &repo);
 
 public slots:
     void refresh();

@@ -77,6 +77,9 @@ build-windows/
 
 # Brainstorming mockups and local executor scratch (superpowers workflow)
 .superpowers/
+# Superpowers design specs and plans stay local
+docs/superpowers/
+*-design.md
 
 # Local test reports and probes
 docs/testing/

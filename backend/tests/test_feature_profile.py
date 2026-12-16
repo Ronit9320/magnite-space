@@ -30,7 +30,7 @@ class FeatureProfileTests(unittest.TestCase):
     @unittest.skipIf(_features.BLUEPRINTS_AND_TOOLS, "only meaningful when the features are switched off")
     def test_switched_off_build_creates_no_blueprint_storage(self):
         with tempfile.TemporaryDirectory() as home, \
-                patch.dict(os.environ, {"MAGNITE_HOME": home}), \
+                patch.dict(os.environ, {"MAGNITE_HOME": home, "MAGNITE_STARTUP_SCAN": "0"}), \
                 patch("backend.runtime_packages.activate"):
             with TestClient(app) as client:
                 self.assertEqual(client.get("/blueprints").status_code, 404)

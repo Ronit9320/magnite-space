@@ -62,6 +62,8 @@ set(MAGNITE_SOURCES
     src/attachments.h
     src/backend_client.cpp
     src/backend_manager.cpp
+    src/dataset_downloads.cpp
+    src/dataset_downloads.h
     src/download_manager.cpp
     src/hub_credentials.cpp
     src/download_manager.h
@@ -75,6 +77,7 @@ set(MAGNITE_SOURCES
     src/trainingduration.h
     src/modelfacts.h
     src/modellabels.h
+    src/linkedlabel.h
     src/trainingformat.h
     src/update_manager.cpp
     src/update_manager.h
@@ -134,6 +137,13 @@ set(MAGNITE_SOURCES
     src/panels/docslibrary.h
     src/panels/docspanel.cpp
     src/panels/docspanel.h
+    src/panels/datasethubview.cpp
+    src/panels/datasethubview.h
+    src/panels/datasetimportdialog.cpp
+    src/panels/datasetimportdialog.h
+    src/panels/devicefilesview.cpp
+    src/panels/devicefilesview.h
+    src/panels/hubui.h
     src/panels/downloadspanel.cpp
     src/panels/downloadspanel.h
     src/panels/greeting.cpp

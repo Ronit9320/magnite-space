@@ -14,6 +14,7 @@ from backend.routes.health import router as health_router
 from backend.routes.system import router as system_router
 from backend.routes.inference import router as inference_router
 from backend.routes.models import router as models_router, _registry_setup
+from backend.routes.storage import router as storage_router, _storage_setup
 from backend.rag.store import StoreBusy
 from backend.routes.rag import _rag_setup, rag_router
 from backend.routes.attachments import router as attachments_router
@@ -63,6 +64,9 @@ async def shutdown():
     from backend.routes.training import _get_manager
     await asyncio.to_thread(shutdown_blueprints)
     await asyncio.to_thread(_get_manager().shutdown)
+    from backend.routes import storage as storage_routes
+    if storage_routes._scanner is not None:
+        await asyncio.to_thread(storage_routes._scanner.stop)
     from backend.routes import models as model_routes
     if model_routes._registry is not None:
         await asyncio.to_thread(model_routes._registry.shutdown)
@@ -76,6 +80,7 @@ async def startup():
     _registry_setup()
     _training_setup()
     store = _adapter_setup()
+    _storage_setup()   # scans the known places in the background
     _rag_setup()
     if BLUEPRINTS_AND_TOOLS:   # switched-off releases never create blueprints.db
         blueprint_setup()
@@ -93,6 +98,7 @@ app.include_router(datasets_router)
 app.include_router(adapters_router)
 app.include_router(rag_router)
 app.include_router(attachments_router)
+app.include_router(storage_router)
 if BLUEPRINTS_AND_TOOLS:
     app.include_router(blueprints_router)
     app.include_router(tooling_router)

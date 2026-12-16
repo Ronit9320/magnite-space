@@ -324,6 +324,9 @@ void MainWindow::setupUi() {
     m_modelHubPanel->setDownloadManager(m_downloads);
     m_downloadsPanel = new DownloadsPanel(m_downloads);
     m_trainingPanel = new TrainingPanel();
+    // One list of Hugging Face dataset downloads: started from Training's import or the Hub's Datasets view.
+    m_modelHubPanel->setDatasetDownloads(m_trainingPanel->datasetDownloads());
+    connect(m_modelHubPanel, &ModelHubPanel::datasetsChanged, m_trainingPanel, &TrainingPanel::refreshOptions);
     m_ragPanel = new RagPanel();
     m_adaptersPanel = new AdaptersPanel();
     m_adaptersPanel->useLibraryWorkspace();
@@ -454,6 +457,10 @@ void MainWindow::setupUi() {
     connect(m_libraryPanel, &LibraryPanel::openModelRequested, this, [this](const QString &repo) {
         switchPanel(PanelHub);
         m_modelHubPanel->revealRepositoryFrom(repo, "Library");
+    });
+    connect(m_adaptersPanel, &AdaptersPanel::openModelRequested, this, [this](const QString &repo) {
+        switchPanel(PanelHub);
+        m_modelHubPanel->revealRepositoryFrom(repo, "Adapters");
     });
     connect(m_modelHubPanel, &ModelHubPanel::returnRequested, this, [this] { switchPanel(PanelModels); });
     connect(m_libraryPanel, &LibraryPanel::retryDownload, this, [this](const QString &repo) {
@@ -798,6 +805,9 @@ void MainWindow::captureNextPanel(int index) {
     // MAGNITE_SCREENSHOT_SETTINGS_CATEGORY picks which Settings page is captured.
     if (index == PanelSettings && qEnvironmentVariableIsSet("MAGNITE_SCREENSHOT_SETTINGS_CATEGORY"))
         m_settingsPanel->selectCategory(qEnvironmentVariableIntValue("MAGNITE_SCREENSHOT_SETTINGS_CATEGORY"));
+    // MAGNITE_SCREENSHOT_STORAGE_TAB picks the Storage & privacy tab (0 Storage, 1 Files, 2 Account & privacy).
+    if (index == PanelSettings && qEnvironmentVariableIsSet("MAGNITE_SCREENSHOT_STORAGE_TAB"))
+        m_settingsPanel->selectStorageTab(qEnvironmentVariableIntValue("MAGNITE_SCREENSHOT_STORAGE_TAB"));
     // MAGNITE_SCREENSHOT_SETTINGS_FOCUS scrolls that Settings widget (by object name) into view.
     if (index == PanelSettings && qEnvironmentVariableIsSet("MAGNITE_SCREENSHOT_SETTINGS_FOCUS")) {
         const QString name = qEnvironmentVariable("MAGNITE_SCREENSHOT_SETTINGS_FOCUS");
@@ -933,6 +943,8 @@ void MainWindow::showToast(const QString &message, const QString &tone, const QS
                            std::function<void()> onAction) {
     // With the Downloads window open the outcome is already in front of the user, in its list.
     if (m_downloadsWindow && m_downloadsWindow->isVisible()) return;
+    // Settings > Notifications can turn off completion toasts; problems always show.
+    if (tone != "error" && !QSettings().value("notifications/inApp", true).toBool()) return;
     if (!m_toast) {
         // A direct child of the window: a stacked page would raise itself above it on every switch.
         m_toast = new FloatingPanel(this);
@@ -1013,7 +1025,8 @@ void MainWindow::updateDownloadIndicator() {
 }
 
 void MainWindow::openHubSignIn() {
-    m_settingsPanel->selectCategory(4);   // Storage & privacy holds the Hugging Face account
+    m_settingsPanel->selectCategory(4);   // Storage & privacy → Account & privacy holds the Hugging Face account
+    m_settingsPanel->selectStorageTab(2);
     m_settingsWindow->openSettings();
 }
 
