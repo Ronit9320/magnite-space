@@ -43,6 +43,9 @@ inline QString dangerHover()   { return isDark() ? QStringLiteral("#3D1E24") : Q
 inline QString surfaceFill()         { return isDark() ? QStringLiteral("#111113") : QStringLiteral("#FFFEF8"); }
 inline QString surfaceFillHover()    { return isDark() ? QStringLiteral("#1A1A1D") : QStringLiteral("#E5E8D5"); }
 inline QString surfaceFillActive()   { return isDark() ? QStringLiteral("#222225") : QStringLiteral("#E5E8D5"); }
+// The open chat in the Conversations list. Light mode's hover and active fills are one colour, so the open
+// row lifts to the paper white instead; a hovered neighbour then never looks selected too.
+inline QString listSelectedFill()     { return isDark() ? surfaceFillActive() : surfaceFill(); }
 inline QString surfaceBorder()       { return isDark() ? QStringLiteral("#36363C") : QStringLiteral("#C4C8B9"); }
 // Fields and buttons have no outline: their fill sets them apart, and focus draws an accent ring.
 inline QString fieldFill()           { return isDark() ? QStringLiteral("#1A1A1D") : QStringLiteral("#E8E6DB"); }
