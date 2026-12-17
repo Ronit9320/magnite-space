@@ -57,6 +57,8 @@ public:
     void setSelfTestMode(bool enabled);
     void runSelfTest();
     void captureScreenshots(const QString &dir);
+    // --film: plays a script against this window and records it (mainwindow_film.cpp).
+    void runFilm(const QString &scriptPath, const QString &outDir);
 
 protected:
     void changeEvent(QEvent *event) override;

@@ -127,7 +127,8 @@ private:
 // Runs that must never touch the user's real chats or ask questions.
 bool verificationRun() {
     const auto args = QCoreApplication::arguments();
-    return args.contains("--selftest") || args.contains("--screenshot") || args.contains("--ui-check");
+    return args.contains("--selftest") || args.contains("--screenshot") || args.contains("--ui-check")
+        || args.contains("--film");
 }
 }  // namespace
 
@@ -233,7 +234,8 @@ MainWindow::MainWindow(QWidget *parent)
         }
     });
     const auto args = QCoreApplication::arguments();
-    const bool verification = m_selfTest || args.contains("--ui-check") || args.contains("--screenshot");
+    const bool verification = m_selfTest || args.contains("--ui-check") || args.contains("--screenshot")
+        || args.contains("--film");
     if (!verification && QSettings().value("updates/checkOnStartup", true).toBool())
         QTimer::singleShot(5000, m_updater, &UpdateManager::check);
 }

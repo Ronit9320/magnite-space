@@ -981,8 +981,8 @@ void BlueprintPreview::loadRun(const QString &id, Result done) {
         const auto raw = doc.object();
         const auto nodes = raw["snapshot"].toObject()["blueprint"].toObject()["nodes"].toArray();
         for (const auto &value : nodes) {
-            // Tool and Files steps ask for approvals; a Workflow step's children can too.
-            static const QStringList asking{"tool", "files", "workflow"};
+            // Tool, Files and Train steps ask for approvals; a Workflow step's children can too.
+            static const QStringList asking{"tool", "files", "training", "workflow"};
             if (!asking.contains(value.toObject()["kind"].toString()) || raw["mode"] != "local") continue;
             request("GET", runPath(id) + "/approvals", {}, [raw, finish](int status, const QJsonDocument &doc) {
                 if (status != 200) {

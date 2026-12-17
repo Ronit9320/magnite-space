@@ -30,6 +30,7 @@ import threading
 
 from backend.models.pull_worker import _start_parent_watch
 from backend.training.schemas import TrainingConfig
+from backend.training import trainer
 from backend.training.trainer import _Cancelled, train_lora
 
 
@@ -81,6 +82,12 @@ def main(argv: list[str] | None = None, out=None, stdin=None) -> int:
         write({"error": f"bad training spec: {exc}"})
         return 2
 
+    # Import the ML stack before any thread blocks reading stdin: on Windows, importing numpy
+    # while another thread waits in a read on the stdin pipe deadlocks, and training never starts.
+    try:
+        trainer._require_ml()
+    except Exception:  # noqa: BLE001
+        pass   # train_lora reports the missing ML extras
     _start_parent_watch()
     cancel = threading.Event()
     _watch_for_cancel(stdin if stdin is not None else sys.stdin, cancel)
