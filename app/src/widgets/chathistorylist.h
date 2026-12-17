@@ -2,6 +2,7 @@
 
 #include "panels/chatstore.h"
 
+#include <QDateTime>
 #include <QList>
 #include <QSet>
 #include <functional>
@@ -13,6 +14,7 @@ class QLineEdit;
 class QListWidget;
 class QMenu;
 class QPushButton;
+class QTimer;
 
 // The saved chats under "Playground" in the left menu: a "New chat" row and a list that shows about
 // five chats and scrolls for the rest. It only asks (signals); the controller does the work.
@@ -23,6 +25,18 @@ public:
     static constexpr int kVisibleRows = 5;
     static constexpr int kRowHeight = 30;
     static constexpr int kSectionKeyRole = Qt::UserRole + 1;   // set on heading rows only
+    // The Conversations workspace paints its own rows (ConversationRowDelegate) from these roles.
+    static constexpr int kKindRole = Qt::UserRole + 2;      // RowKind
+    static constexpr int kNestedRole = Qt::UserRole + 3;    // a chat listed under a project
+    static constexpr int kUpdatedRole = Qt::UserRole + 4;   // a chat's last change, for its age
+    static constexpr int kCountRole = Qt::UserRole + 5;     // a project's chat count
+    static constexpr int kFoldedRole = Qt::UserRole + 6;    // a heading whose group is folded
+    static constexpr int kWorkspaceRowHeight = 28;
+    static constexpr int kWorkspaceSectionHeight = 34;   // a section label sits low, with air above it
+    enum RowKind { ChatRow = 0, SectionRow = 1, ProjectRow = 2 };
+
+    // How long ago, in the few characters a row has room for: "now", "5m", "2h", "3d", "Dec 12", "Dec 2025".
+    static QString relativeAge(const QDateTime &when, const QDateTime &now);
 
     explicit ChatHistoryList(QWidget *parent = nullptr);
 
@@ -63,6 +77,7 @@ private:
     void toggleSection(const QString &key);
     QIcon sectionIcon(const QString &key, bool project) const;
     void showMenuAt(const QPoint &viewportPos);
+    void showMenuFor(const QString &id, const QPoint &globalPos);
     void updateHeights();
     void rebuild();
 
@@ -73,6 +88,7 @@ private:
     QPushButton *m_new = nullptr;
     QListWidget *m_list = nullptr;
     QLabel *m_notice = nullptr;
+    QTimer *m_ageTimer = nullptr;   // repaints the ages once a minute
     QString m_openId;
     QSet<QString> m_collapsed;   // section keys the user folded: "pinned", "projects", "recents", "project:<name>"
     bool m_busy = false;

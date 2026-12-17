@@ -743,17 +743,21 @@ QFrame#modelCard[libraryRow="true"][lastRow="true"], QFrame#adapterCard[libraryR
 }
 
 QPushButton#historyNew[conversationAction="true"] {
-    background: @accentSurface;
+    background: transparent;
+    border: none;
+    border-radius: 6px;
+    padding: 5px 8px;
     color: @accentLabel;
 }
 QPushButton#historyNew[conversationAction="true"]:hover {
     background: @surfaceFillHover;
 }
+QLabel#historyNewShortcut { background: transparent; color: @textMuted; font-family: @bodyFont; font-size: 11px; }
 QPushButton#historyNew[conversationAction="true"]:pressed {
     background: @surfaceFillActive;
 }
 QPushButton#historyNew[conversationAction="true"]:disabled {
-    background: @insetBackground;
+    background: transparent;
     color: @textMuted;
 }
 

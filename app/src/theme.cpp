@@ -427,6 +427,8 @@ int Theme::selfCheck() {
     check("insetBackground", Theme::insetBackground() == "#E9E6DC");
     check("accentSurface", QColor(Theme::accentSurface()).isValid() && Theme::accentSurface() != Theme::surfaceFill());
     check("accentLabel", QColor(Theme::accentLabel()).isValid());
+    check("listSelectedFill differs from the hover fill and keeps text readable",
+          Theme::listSelectedFill() != Theme::surfaceFillHover() && contrastRatio(Theme::textPrimary(), Theme::listSelectedFill()) >= 4.5);
     check("warningSurface keeps warning text readable", contrastRatio(Theme::statusWarning(), Theme::warningSurface()) >= 4.5 && contrastRatio(Theme::textPrimary(), Theme::warningSurface()) >= 4.5);
     check("accentPrimary", Theme::accentPrimary() == "#FF5C28");
     check("accentHover", Theme::accentHover() == "#FF784E");
