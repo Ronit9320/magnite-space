@@ -2,6 +2,9 @@
 // Split from mainwindow.cpp, which keeps the window, panel wiring and notifications.
 #include "mainwindow.h"
 #include "panels/librarypanel.h"
+#include "panels/homepanel.h"
+#include <QDialog>
+#include <QPlainTextEdit>
 #include "widgets/clickfeedback.h"
 #include "widgets/brandmark.h"
 #include "backend_manager.h"
@@ -97,6 +100,36 @@ void MainWindow::runSelfTest() {
 #endif
         // Title bar: no theme toggle (theme lives in Settings › Appearance and the profile menu), no tagline.
         checkC(!findChild<QWidget *>("themeToggle"), "the title bar has no theme toggle");
+        {
+            // Startup lands on Home; Home's actions and Enter in its prompt open the right places.
+            auto *home = qobject_cast<HomePanel *>(m_stack->widget(PanelHome));
+            checkC(home && m_stack->currentIndex() == PanelHome && m_workspacePages->currentWidget() == m_stack,
+                   "the app starts on Home");
+            if (home) {
+                emit home->findModelRequested();
+                checkC(m_stack->currentIndex() == PanelModels && m_modelsWorkspace->currentTab() == ModelsTab::Discover,
+                       "Home's Find a model opens Models › Discover");
+                emit home->openDownloadsRequested();
+                checkC(m_stack->currentIndex() == PanelModels && m_modelsWorkspace->currentTab() == ModelsTab::Downloads,
+                       "Home's download card opens Models › Downloads");
+                emit home->newRunRequested();
+                auto *runDialog = m_trainingPanel->findChild<QDialog *>("trainingRunDialog");
+                checkC(m_stack->currentIndex() == PanelTraining && runDialog && runDialog->isVisible(),
+                       "Home's New training run opens Training with the new run dialog");
+                if (runDialog) runDialog->reject();
+                emit home->newBlueprintRequested();
+                auto *createPage = m_blueprintPanel ? m_blueprintPanel->findChild<QWidget *>("blueprintCreatePage") : nullptr;
+                checkC(m_stack->currentIndex() == PanelBlueprints && createPage && createPage->isVisibleTo(m_blueprintPanel),
+                       "Home's New blueprint opens the Blueprints create page");
+                switchPanel(PanelHome);
+                emit home->promptSubmitted("Hello from Home");
+                auto *input = m_chatPanel->findChild<QPlainTextEdit *>("chatInput");
+                checkC(m_stack->currentIndex() == PanelChat && m_chatPanel->currentChatId().isEmpty() && input &&
+                       input->toPlainText() == "Hello from Home",
+                       "Enter in Home's prompt opens a new chat with that text (sent once a model is loaded)");
+                if (input) input->clear();
+            }
+        }
         {
             // Help and docs (profile menu) and F1 open Docs; the sidebar has no Docs or Settings item.
             switchPanel(PanelChat);

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "panels/activityentry.h"
 #include "panels/basepanel.h"
 #include <QJsonArray>
 #include <QJsonObject>
@@ -26,6 +27,8 @@ public:
     void setBackendClient(BackendClient *client);
     void recordActivity(const QString &name, const QString &action, const QString &status,
                         const QString &detail = {});
+    // The newest `limit` entries of that record, newest first (Home's Recent activity).
+    QList<ActivityEntry> recentActivity(int limit) const;
 signals:
     void organizationChanged();
     void openChatRequested(const QString &id);

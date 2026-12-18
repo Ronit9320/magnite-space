@@ -82,6 +82,11 @@ public:
     bool pinChat(const QString &id, bool pinned);
     // False for an unknown chat, or the open chat while busy. Deleting the open chat leaves a blank one.
     bool deleteChat(const QString &id);
+    // The picker's model (registry id and readable name), offered on Home when nothing is loaded.
+    QString chosenModelId() const { return selectedModelId(); }
+    QString chosenModelLabel() const;
+    // A new blank chat with `text` in the composer, sent at once when a model is loaded. False while busy.
+    bool startChatWith(const QString &text);
 
 private:
     // The picker shows readable names; these map between them and backend model IDs.

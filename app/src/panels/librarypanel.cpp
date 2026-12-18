@@ -779,6 +779,17 @@ void LibraryPanel::recordActivity(const QString &name, const QString &action, co
     if (m_tabs->currentIndex() == History) renderHistory();
 }
 
+QList<ActivityEntry> LibraryPanel::recentActivity(int limit) const {
+    QList<ActivityEntry> entries;
+    for (const auto &value : m_events) {
+        if (entries.size() >= limit) break;
+        const auto entry = value.toObject();
+        entries.append({entry["name"].toString(), entry["action"].toString(), entry["status"].toString(),
+                        entry["detail"].toString(), QDateTime::fromString(entry["time"].toString(), Qt::ISODate).toLocalTime()});
+    }
+    return entries;
+}
+
 void LibraryPanel::renderHistory() {
     clear(m_history);
     const auto query = m_search->text().trimmed();

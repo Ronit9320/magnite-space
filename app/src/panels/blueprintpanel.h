@@ -37,6 +37,8 @@ public:
     explicit BlueprintPanel(BlueprintPreview *preview, QWidget *parent = nullptr);
     void openRun(const QString &id);
     void showLibrary();
+    // The page that names a new Blueprint (Home's "New blueprint" and the library's Create).
+    void showCreatePage();
 
 signals:
     void chatRequested();
@@ -55,7 +57,6 @@ private:
     void showBlueprint(const QJsonObject &graph);
     void showRun(const QString &id, const QJsonObject &run);
     void setupCreatePage();
-    void showCreatePage();
     void createBlueprint();
     void editDetails();
     void deleteBlueprint(const QString &id);

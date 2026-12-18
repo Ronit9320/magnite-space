@@ -55,6 +55,8 @@ public:
 
     // Renders one /training/telemetry payload; also the seam the UI checks drive with fixtures.
     void applyTelemetry(const QJsonObject &data);
+    // Home's "New training run": the same dialog as the panel's own New run button.
+    void openNewRun() { openRunDialog(); }
     QString computeText(const QString &key) const;
     int litUtilizationSegments() const;
 

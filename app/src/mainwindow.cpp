@@ -31,6 +31,7 @@
 #include "widgets/attachmenttray.h"
 #include "panels/blueprintpanel.h"
 #include "panels/blueprintpreview.h"
+#include "panels/homepanel.h"
 #include "panels/chathistorycontroller.h"
 #include "panels/chatstore.h"
 #include "panels/greeting.h"
@@ -294,6 +295,7 @@ void MainWindow::setupUi() {
             self->m_telemetryPending = false;
             self->m_statusBar->applyTelemetry(status == 200 ? doc.object() : QJsonObject{});
             self->m_sidebar->setHardware(status == 200 ? doc.object() : QJsonObject{});
+            self->m_homePanel->setTelemetry(status == 200 ? doc.object() : QJsonObject{});
         });
     });
     telemetry->start();
@@ -379,10 +381,37 @@ void MainWindow::setupUi() {
         switchPanel(PanelChat);
         m_chatPanel->loadModel(id);
     });
-    // Slots in Panel order. Home is a placeholder until its panel arrives.
-    auto *home = new QWidget;
-    home->setObjectName("homePlaceholder");
-    m_stack->addWidget(home);
+    // Slots in Panel order.
+    m_homePanel = new HomePanel(m_backendClient, m_appState);
+    m_homePanel->setChatStore(m_chatStore);
+    connect(m_appState, &AppState::changed, this, &MainWindow::refreshHome);
+    connect(m_libraryPanel, &LibraryPanel::organizationChanged, this, &MainWindow::refreshHome);
+    if (m_blueprintPreview) connect(m_blueprintPreview, &BlueprintPreview::runChanged, this, &MainWindow::refreshHome);
+    connect(m_homePanel, &HomePanel::promptSubmitted, this, [this](const QString &text) {
+        if (m_chatPanel->isBusy()) return;
+        switchPanel(PanelChat);
+        m_chatPanel->startChatWith(text);
+    });
+    connect(m_homePanel, &HomePanel::newRunRequested, this, [this] { switchPanel(PanelTraining); m_trainingPanel->openNewRun(); });
+    connect(m_homePanel, &HomePanel::findModelRequested, this, [this] { openModels(ModelsTab::Discover); });
+    connect(m_homePanel, &HomePanel::openDownloadsRequested, this, [this] { openModels(ModelsTab::Downloads); });
+    connect(m_homePanel, &HomePanel::newBlueprintRequested, this, [this] {
+        switchPanel(PanelBlueprints);
+        if (m_blueprintPanel) m_blueprintPanel->showCreatePage();
+    });
+    connect(m_homePanel, &HomePanel::openBlueprintRunRequested, this, [this](const QString &id) {
+        if (!m_blueprintPanel) return;
+        m_blueprintPanel->openRun(id);
+        switchPanel(PanelBlueprints);
+    });
+    connect(m_homePanel, &HomePanel::openChatRequested, this, [this](const QString &id) {
+        if (m_chatPanel->openChat(id)) switchPanel(PanelChat);
+    });
+    connect(m_homePanel, &HomePanel::loadModelRequested, this, [this](const QString &id) {
+        if (id.isEmpty()) { switchPanel(PanelChat); m_chatPanel->openModelPicker(); }
+        else m_chatPanel->loadModel(id);   // Home shows the loading state on its prompt
+    });
+    m_stack->addWidget(m_homePanel);
     m_stack->addWidget(m_chatPanel);
     m_downloadsPanel->useAsTab();
     m_modelsWorkspace = new ModelsWorkspace(m_libraryPanel, m_modelHubPanel, m_downloadsPanel);
@@ -570,6 +599,7 @@ void MainWindow::setupUi() {
         m_workspacePages->setCurrentWidget(m_runPanel); m_runPanel->openRun(id);
     };
     connect(m_trainingPanel,&TrainingPanel::runDetailsRequested,this,openRun);
+    connect(m_homePanel,&HomePanel::openRunRequested,this,openRun);
     connect(m_adaptersPanel,&AdaptersPanel::runDetailsRequested,this,openRun);
     connect(m_runPanel,&TrainingRunPanel::backRequested,this,[this] { switchPanel(m_runReturnPanel); });
     canvasLayout->addWidget(m_workspacePages);
@@ -638,6 +668,7 @@ void MainWindow::setupUi() {
     }
     new ClickFeedback(this);
 
+    refreshHome();
     m_stack->setCurrentIndex(PanelHome);
     m_panelHistory.visit(PanelHome);
     m_sidebar->setCurrentPanel(m_stack->currentIndex());
@@ -645,6 +676,7 @@ void MainWindow::setupUi() {
 
 void MainWindow::setUpBlueprints() {
     auto *blueprintPreview = new BlueprintPreview(*m_backendClient, this);
+    m_blueprintPreview = blueprintPreview;
     m_blueprintPanel = new BlueprintPanel(blueprintPreview);
     auto *toolMode = new ConversationRunPanel(blueprintPreview, ConversationRunPanel::Mode::Tool);
     auto *blueprintMode = new ConversationRunPanel(blueprintPreview, ConversationRunPanel::Mode::Blueprint);
@@ -685,6 +717,11 @@ void MainWindow::switchPanel(int index) {
         if (m_panelFade) delete m_panelFade.data();   // a quick second switch fades from what is on screen now
         outgoing = m_stack->grab();
     }
+    if (index == PanelHome) {
+        refreshHome();
+        // Runs can start elsewhere while Home is closed; the reply updates the Continue card.
+        if (m_blueprintPreview) m_blueprintPreview->refreshHistory({});
+    }
     m_workspacePages->setCurrentWidget(m_stack);
     m_stack->setCurrentIndex(index);
     if (!m_walkingHistory) m_panelHistory.visit(index);
@@ -693,6 +730,14 @@ void MainWindow::switchPanel(int index) {
     m_sidebar->setCurrentPanel(index);
     startPanelFade(outgoing);
     savePanelSettings();
+}
+
+void MainWindow::refreshHome() {
+    if (!m_homePanel) return;
+    m_homePanel->setLastModel(m_chatPanel->chosenModelId(), m_chatPanel->chosenModelLabel());
+    m_homePanel->setRecentActivity(m_libraryPanel->recentActivity(6));
+    const auto runs = m_blueprintPreview ? m_blueprintPreview->recentRuns() : QJsonArray{};
+    m_homePanel->setLastBlueprintRun(runs.isEmpty() ? QJsonObject{} : runs.first().toObject());
 }
 
 void MainWindow::openModels(ModelsTab tab, const QString &focusId) {
@@ -920,6 +965,7 @@ void MainWindow::onBackendStarted() {
     m_adaptersPanel->setBackendClient(m_backendClient);
     m_chatPanel->setBackendClient(m_backendClient);
     m_chatPanel->setAppState(m_appState);
+    m_homePanel->refreshMachine();
     if(m_settingsWindow->isVisible())m_settingsPanel->refreshDetails();
     // A corrupt data file is set aside by the backend rather than stopping it; say so once.
     m_backendClient->get("/health", [this](int status, const QJsonDocument &doc) {

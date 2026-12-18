@@ -1200,6 +1200,19 @@ void ChatPanel::stopActivity() {
     if (m_streaming) onStop();
 }
 
+QString ChatPanel::chosenModelLabel() const {
+    const QString id = selectedModelId();
+    return id.isEmpty() ? QString() : modelLabel(id);
+}
+
+bool ChatPanel::startChatWith(const QString &text) {
+    if (isBusy()) return false;
+    onClearChat();
+    m_input->setPlainText(text);
+    if (m_modelLoaded) onSend();
+    return true;
+}
+
 void ChatPanel::onClearChat() {
     showOrdinaryChat();
     // "New chat": the chat on screen stays saved, a blank one takes its place.
