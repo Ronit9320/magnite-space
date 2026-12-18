@@ -684,22 +684,12 @@ void MainWindow::setUpBlueprints() {
     m_blueprintPanel = new BlueprintPanel(blueprintPreview);
     auto *toolMode = new ConversationRunPanel(blueprintPreview, ConversationRunPanel::Mode::Tool);
     auto *blueprintMode = new ConversationRunPanel(blueprintPreview, ConversationRunPanel::Mode::Blueprint);
-    m_chatPanel->setRunPanels(toolMode, blueprintMode);
+    m_chatPanel->setRunPanels(toolMode);
+    m_blueprintPanel->setConversationPanel(blueprintMode);   // "Run a workflow" lives in Blueprints
     connect(m_modelsPanel, &ModelsPanel::modelsChanged, blueprintPreview, &BlueprintPreview::refreshOptions);
-    connect(m_blueprintPanel, &BlueprintPanel::chatRequested, this, [this] { switchPanel(PanelChat); });
-    for (auto *mode : {toolMode, blueprintMode}) {
-        connect(mode, &ConversationRunPanel::runRequested, this, [this](const QString &id) {
-            m_blueprintPanel->openRun(id);
-            switchPanel(PanelBlueprints);
-        });
-    }
-    connect(blueprintMode, &ConversationRunPanel::libraryRequested, this, [this] {
-        m_blueprintPanel->showLibrary();
+    connect(toolMode, &ConversationRunPanel::runRequested, this, [this](const QString &id) {
+        m_blueprintPanel->openRun(id);
         switchPanel(PanelBlueprints);
-    });
-    connect(m_blueprintPanel, &BlueprintPanel::conversationRequested, this, [this](const QString &id) {
-        switchPanel(PanelChat);
-        m_chatPanel->showBlueprint(id);
     });
 }
 
@@ -850,6 +840,10 @@ void MainWindow::openSearchItem(const SearchItem &item) {
             m_sidebar->refreshIcons();
         } else if (id == "open-help") {
             switchPanel(PanelDocs);
+        } else if (id == "run-workflow") {
+            if (!m_blueprintPanel) return;
+            switchPanel(PanelBlueprints);
+            m_blueprintPanel->showConversation();
         }
     }
 }

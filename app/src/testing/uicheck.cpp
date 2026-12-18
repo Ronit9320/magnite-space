@@ -1038,7 +1038,81 @@ int runSearchPaletteChecks(const QString &captures) {
     return failures;
 }
 
+// Chat: one header row, no second chat list, no logo on the empty chat (Phase 4).
+int runChatHeaderChecks(const QString &captures) {
+    int failures=0;
+    auto check = [&failures](bool pass,const QString &message) {
+        if (!pass) ++failures;
+        fprintf(stderr,"[ui-check] %s %s\n",pass?"ok:":"FAIL:",qUtf8Printable(message));
+    };
+    QTemporaryDir data; ChatStore store(data.path()+"/chats");
+    ChatPanel chat; chat.setChatStore(&store); chat.setKnowledgePanel(new RagPanel);
+    QStringList renamed, deleted; int adapters=0;
+    QObject::connect(&chat,&ChatPanel::renameRequested,&chat,[&renamed](const QString &id){ renamed<<id; });
+    QObject::connect(&chat,&ChatPanel::deleteRequested,&chat,[&deleted](const QString &id){ deleted<<id; });
+    QObject::connect(&chat,&ChatPanel::adaptersRequested,&chat,[&adapters]{ ++adapters; });
+    chat.resize(1100,760); chat.show(); pump(80);
+
+    int starters=0; for (auto *b : chat.findChildren<QPushButton *>("promptSuggestion")) starters+=b->isVisible();
+    auto *greeting=chat.findChild<QLabel *>("emptyConversation");
+    auto *logo=chat.findChild<QWidget *>("conversationLogo"); auto *eyebrow=chat.findChild<QWidget *>("chatEyebrow");
+    check(greeting && greeting->isVisible() && starters>=2 && starters<=3 && !(logo && logo->isVisible()) && !(eyebrow && eyebrow->isVisible()),
+          QString("an empty chat shows the greeting and %1 starter prompts, without the logo or eyebrow").arg(starters));
+    check(!chat.findChild<QListWidget *>("historyList") && !chat.findChild<QWidget *>("historyNew"),
+          "Chat has no chat list of its own (the sidebar's Recents is the list)");
+    check(!chat.findChild<QLabel *>("conversationUtilization"),"Chat leaves GPU use to the sidebar and status bar");
+
+    auto *header=chat.findChild<QWidget *>("chatHeader");
+    auto *title=chat.findChild<QPushButton *>("chatTitleMenu");
+    auto *adapter=chat.findChild<QPushButton *>("chatAdapterChip");
+    auto *ring=chat.findChild<QWidget *>("contextRing");
+    auto *settings=chat.findChild<QPushButton *>("chatSettingsButton");
+    auto *knowledge=chat.findChild<QPushButton *>("conversationKnowledgeToggle");
+    bool ordered=false;
+    if (header && title && adapter && ring && settings && knowledge) {
+        // The ring shows once the chat's context use is known; it sits in the header, in its place, when it does.
+        QList<QWidget *> row{title,adapter,ring,settings,knowledge};
+        if (!ring->isVisible() && header->isAncestorOf(ring)) row.removeOne(ring);
+        ordered=true; int x=-1;
+        for (auto *w : row) {
+            const QRect box(w->mapTo(header,QPoint(0,0)),w->size());
+            if (!header->isAncestorOf(w) || !w->isVisible() || box.left()<=x || qAbs(box.center().y()-header->height()/2)>3) ordered=false;
+            x=box.right();
+        }
+    }
+    check(ordered,"the chat header holds the title, adapter, context (once known), settings and knowledge, in that order on one row");
+    check(title && title->text()=="New chat" && !title->isEnabled(),"a new, unsaved chat is titled New chat with nothing to rename");
+    check(adapter && adapter->text()=="No adapter","the adapter chip says when no adapter is in use");
+    if (adapter) adapter->click();
+    check(adapters==1,"the adapter chip opens the adapters");
+
+    ChatTree tree; tree.addChild(ChatTree::kRoot,"user","Summarise the release notes");
+    const QString id=store.create(); store.save(id,tree); pump(20);
+    chat.openChat(id); pump(40);
+    QStringList actions; QMenu *menu=title ? title->menu() : nullptr;
+    if (menu) for (auto *a : menu->actions()) if (!a->isSeparator()) actions<<a->text();
+    check(title && title->isEnabled() && title->text()=="Summarise the release notes" && actions==QStringList{"Rename…","Pin","Delete…"},
+          "a saved chat's title opens Rename, Pin and Delete: "+actions.join(", "));
+    auto action=[&](const QString &text)->QAction * { if (menu) for (auto *a : menu->actions()) if (a->text()==text) return a; return nullptr; };
+    if (auto *a=action("Rename…")) a->trigger();
+    if (auto *a=action("Pin")) a->trigger();
+    pump(20);
+    bool pinned=false; for (const auto &row : store.list()) if (row.id==id) pinned=row.pinned;
+    check(renamed==QStringList{id} && pinned && action("Unpin"),"Rename asks for a name and Pin pins the chat (then offers Unpin)");
+    if (auto *a=action("Delete…")) a->trigger();
+    check(deleted==QStringList{id},"Delete asks before deleting the chat");
+    const QString longTitle="An extremely long conversation title that goes on and on well past seventy characters";
+    store.rename(id,longTitle); chat.openChat(id); pump(40);
+    chat.resize(760,760); pump(40);
+    check(title && title->toolTip()==longTitle && title->text()!=longTitle && title->text().endsWith(QChar(0x2026)) &&
+          TextFit::clippedText(header).isEmpty(),
+          "a long chat title elides in the header and keeps the full title in its tooltip: "+(title?title->text():QString()));
+    if (!captures.isEmpty()) { chat.resize(1100,760); pump(40); chat.grab().save(captures+"/chat-header.png"); }
+    return failures;
+}
+
 int runUiCheck(const QString &captures) {
+    if (qEnvironmentVariableIsSet("MAGNITE_CHAT_CHECK")) return runChatHeaderChecks(captures) ? 1 : 0;
     if (qEnvironmentVariableIsSet("MAGNITE_SEARCH_CHECK")) return (runSearchIndexChecks() + runSearchPaletteChecks(captures)) ? 1 : 0;
     if (qEnvironmentVariableIsSet("MAGNITE_HOMEPANEL_CHECK")) return runHomeChecks(captures) ? 1 : 0;
     if (qEnvironmentVariableIsSet("MAGNITE_THEMEFADE_CHECK")) return runThemeFadeChecks() ? 1 : 0;
@@ -1222,6 +1296,7 @@ int runUiCheck(const QString &captures) {
     failures+=runHomeChecks(captures);
     failures+=runSearchIndexChecks();
     failures+=runSearchPaletteChecks(captures);
+    failures+=runChatHeaderChecks(captures);
     {
         // Models: one workspace, three tabs over the existing Library, Model hub and Downloads pages.
         auto *library=new QLabel("library"), *discover=new QLabel("discover"), *downloads=new QLabel("downloads");
@@ -3144,9 +3219,8 @@ int runUiCheck(const QString &captures) {
         check(unload && unload->isVisible(), "picker: Unload shows while a model is loaded");
         alone->hidePopup();
     }
-    auto *utilization = chat.findChild<QLabel *>("conversationUtilization");
-    check(utilization && waitUntil([&] { return utilization->text() == "GPU 94%"; }),
-          "Conversation shows the same device telemetry as Training");
+    // Rewritten (Phase 4): GPU use moved to the sidebar and status bar; Chat no longer repeats it.
+    check(!chat.findChild<QLabel *>("conversationUtilization"), "Chat leaves device telemetry to the sidebar and status bar");
     QWidget host; host.resize(350,700);
     ChatBubble token(ChatBubble::Assistant,QString(600,'x'),&host); host.show(); pump();
     check(token.width()<=350 && token.height()>150,"long unbroken responses wrap without clipping height");
@@ -3238,7 +3312,7 @@ int runUiCheck(const QString &captures) {
         header.setBackendClient(&client);
         header.resize(800, 628);
         header.show();
-        auto *settingsIcon = header.findChild<QPushButton *>("chatSettingsToggle");
+        auto *settingsIcon = header.findChild<QPushButton *>("chatSettingsButton");
         auto *knowledgeIcon = header.findChild<QPushButton *>("conversationKnowledgeToggle");
         const bool wasDark = Theme::isDark();
         for (bool dark : {false, true}) {

@@ -39,7 +39,7 @@ class ChatStore;
 class RagPanel;
 class QNetworkReply;
 class QShowEvent;
-class UtilizationMeter;
+class QMenu;
 class AttachmentTray;
 
 // Chat / Inference panel: converse with the active model.
@@ -61,8 +61,8 @@ public:
     void refreshModels();
     void setKnowledgePanel(RagPanel *panel);
     void showKnowledge();
-    void setRunPanels(ConversationRunPanel *tool, ConversationRunPanel *blueprint);
-    void showBlueprint(const QString &id);
+    // Tool mode is Chat's second mode; saved workflows run from Blueprints.
+    void setRunPanels(ConversationRunPanel *tool);
 
     QString settingsJson() const override;
 
@@ -118,6 +118,9 @@ signals:
     void currentChatChanged(const QString &id);   // "" when a blank chat is shown
     void busyChanged(bool busy);
     void adaptersRequested();
+    // The header's title menu: the window asks for the new name / confirms (ChatHistoryController).
+    void renameRequested(const QString &id);
+    void deleteRequested(const QString &id);
     // A model finished loading; `name` is the short name shown in the picker. The window shows a toast.
     void modelLoaded(const QString &name);
 
@@ -145,14 +148,14 @@ private:
 
     void setupUi();
     void showOrdinaryChat();
-    void showMode(int mode, const QString &blueprint = {});
+    void showMode(int mode);
+    // The header title and its menu follow the open chat (and its pinned state).
+    void refreshTitle();
     void placeModeBar(QWidget *footer);
     void placeModelPicker(int mode);
     QVBoxLayout *addDrawer(const QString &title, const QString &name, QPushButton *toggle);
     void requestEngineStatus(const QString &error = {});
     void applyEngineStatus(const QJsonObject &status);
-    void refreshUtilization();
-    void applyUtilization(const QJsonObject &data);
     void updateKnowledgeContext();
     void restoreKnowledge();
     void addCitations(MessageRow *row, const QJsonArray &sources);
@@ -236,15 +239,15 @@ private:
     QLabel *m_toolModelStatus = nullptr;
     QLabel *m_chatAdapter = nullptr;
     ConversationRunPanel *m_toolMode = nullptr;
-    ConversationRunPanel *m_blueprintMode = nullptr;
     QPlainTextEdit *m_input;
     AttachmentTray *m_attachments = nullptr;   // the "+" and file chips of the Chat composer
     QString m_attachWarning;                    // the tray's warning while it is in the status line
     QPushButton *m_sendButton;
     QHBoxLayout *m_chatActions = nullptr;   // the Chat composer's action row (the picker sits before Stop)
-    UtilizationMeter *m_utilization = nullptr;
-    QLabel *m_utilizationLabel = nullptr;
-    bool m_utilizationPending = false;
+    QHBoxLayout *m_headerLayout = nullptr;
+    QPushButton *m_titleButton = nullptr;
+    QMenu *m_titleMenu = nullptr;
+    QPushButton *m_adapterChip = nullptr;
     enum class ModelOperation { Idle, Loading, Unloading };
     ModelOperation m_modelOperation = ModelOperation::Idle;
     quint64 m_engineStatusRequest = 0;

@@ -214,7 +214,7 @@ Source: `backend/src/backend/routes/training.py`
 | GET | `/training/jobs` | `training_jobs` | `mainwindow.cpp`, `panels/blueprintbackend.cpp`, `panels/homepanel.cpp`, `panels/modelspanel.cpp`, `panels/trainingpanel.cpp`, `testing/behaviour_tests.cpp`, `testing/uicheck.cpp` |
 | POST | `/training/start` | `start_training` | `mainwindow_selftest.cpp`, `panels/trainingpanel.cpp`, `testing/uicheck.cpp` |
 | GET | `/training/status/{job_id}` | `training_status` | `mainwindow_selftest.cpp`, `panels/trainingpanel.cpp`, `panels/trainingrunpanel.cpp`, `testing/behaviour_tests.cpp`, `testing/uicheck.cpp` |
-| GET | `/training/telemetry` | `training_telemetry` | `mainwindow.cpp`, `panels/chatpanel.cpp`, `panels/modelhubpanel.cpp`, `panels/trainingpanel.cpp`, `testing/behaviour_tests.cpp`, `testing/modelhub_tests.cpp`, `testing/uicheck.cpp` |
+| GET | `/training/telemetry` | `training_telemetry` | `mainwindow.cpp`, `panels/modelhubpanel.cpp`, `panels/trainingpanel.cpp`, `testing/behaviour_tests.cpp`, `testing/modelhub_tests.cpp`, `testing/uicheck.cpp` |
 
 ## Desktop files and the routes they call
 
@@ -229,7 +229,7 @@ Source: `backend/src/backend/routes/training.py`
 | `panels/blueprintbackend.cpp` | `GET /adapters`<br>`POST /attachments/extract`<br>`GET /blueprints`<br>`POST /blueprints/capabilities`<br>`GET /blueprints/checkpoints`<br>`GET /blueprints/checkpoints/{model_id}`<br>`GET /blueprints/runs`<br>`GET /blueprints/runs/{run_id}`<br>`GET /blueprints/runs/{run_id}/approvals`<br>`POST /blueprints/runs/{run_id}/approvals/{approval_id}/decision`<br>`POST /blueprints/runs/{run_id}/cancel`<br>`GET /blueprints/runs/{run_id}/events`<br>`DELETE /blueprints/{blueprint_id}`<br>`GET /blueprints/{blueprint_id}`<br>`PUT /blueprints/{blueprint_id}`<br>`POST /blueprints/{blueprint_id}/node-tests`<br>`PUT /blueprints/{blueprint_id}/nodes/{node_id}/adapter`<br>`POST /blueprints/{blueprint_id}/nodes/{node_id}/training`<br>`POST /blueprints/{blueprint_id}/runs`<br>`GET /datasets`<br>`POST /inference/tool-runs`<br>`GET /inference/tool-runs/capabilities`<br>`GET /training/jobs` |
 | `panels/blueprintconnections.cpp` | `GET /blueprints/connections`<br>`GET /blueprints/{blueprint_id}`<br>`PUT /blueprints/{blueprint_id}/nodes/{node_id}/child` |
 | `panels/blueprintpreview.cpp` | `POST /blueprints/examples` |
-| `panels/chatpanel.cpp` | `POST /attachments/extract`<br>`POST /inference/adapter`<br>`POST /inference/chat`<br>`POST /inference/compact`<br>`POST /inference/context-usage`<br>`POST /inference/load`<br>`GET /inference/status`<br>`POST /inference/unload`<br>`GET /models`<br>`GET /training/telemetry` |
+| `panels/chatpanel.cpp` | `POST /attachments/extract`<br>`POST /inference/adapter`<br>`POST /inference/chat`<br>`POST /inference/compact`<br>`POST /inference/context-usage`<br>`POST /inference/load`<br>`GET /inference/status`<br>`POST /inference/unload`<br>`GET /models` |
 | `panels/datasethubview.cpp` | `GET /datasets`<br>`GET /datasets/hub/detail`<br>`GET /datasets/hub/search`<br>`DELETE /datasets/{dataset_id}` |
 | `panels/datasetimportdialog.cpp` | `GET /datasets/hub/info`<br>`GET /datasets/hub/preview`<br>`GET /datasets/hub/search`<br>`POST /datasets/ingest`<br>`POST /datasets/inspect`<br>`GET /datasets/{dataset_id}/preview`<br>`POST /storage/link` |
 | `panels/devicefilesview.cpp` | `DELETE /storage/file`<br>`DELETE /storage/folders`<br>`POST /storage/folders`<br>`POST /storage/ignored/restore`<br>`DELETE /storage/leftovers`<br>`DELETE /storage/other`<br>`GET /storage/scan`<br>`POST /storage/scan` |

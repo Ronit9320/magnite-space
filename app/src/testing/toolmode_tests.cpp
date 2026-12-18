@@ -608,20 +608,19 @@ void filesFillAWorkflowInput(const Check &check) {
     check(chips().isEmpty(), "choosing another workflow drops chips that belonged to the previous one");
 }
 
-// Chat, Tool mode and Blueprint switch from a row under the composer of whichever mode is shown.
+// Chat and Tool mode switch from a row under the composer of whichever mode is shown. Rewritten (Phase 4):
+// the Blueprint mode moved to the Blueprints workspace, so Chat shows two modes, never a Blueprint button.
 void modeButtonsSitUnderTheComposer(const Check &check) {
     BackendClient client;
     BlueprintPreview preview(client, nullptr);
     ChatPanel chat;
     auto *tool = new ConversationRunPanel(&preview, ConversationRunPanel::Mode::Tool);
-    auto *blueprint = new ConversationRunPanel(&preview, ConversationRunPanel::Mode::Blueprint);
-    chat.setRunPanels(tool, blueprint);
+    chat.setRunPanels(tool);
     chat.resize(1100, 760);
     chat.show();
     pump(200);
     const struct { const char *button; const char *composer; const char *what; } modes[] = {
         {"Tool mode", "toolTaskComposer", "Tool mode's buttons sit right under its composer"},
-        {"Blueprint", "workflowComposer", "Blueprint's buttons sit right under its composer"},
         {"Chat", "chatComposer", "Chat's buttons sit right under its composer"},
     };
     for (const auto &mode : modes) {
@@ -639,23 +638,20 @@ void modeButtonsSitUnderTheComposer(const Check &check) {
             below = pill.top() >= box.bottom() && pill.top() - box.bottom() < 60 &&
                     pill.left() >= box.left() - 1 && pill.right() <= box.right() + 1;
         }
-        int rows = 0;
-        for (const char *name : {"Chat", "Tool mode", "Blueprint"}) rows += visibleButton(chat, name) != nullptr;
-        check(below && rows == 3, mode.what);
-        // The model picker follows the composer too: in it, left of Send, for Chat and Tool mode;
-        // Blueprint chooses models per step, so it has none.
+        QStringList shown;
+        for (auto *button : chat.findChildren<QPushButton *>("conversationMode")) if (button->isVisible()) shown << button->text();
+        check(below && shown == QStringList{"Chat", "Tool mode"}, (QString(mode.what) + ": " + shown.join(", ")).toUtf8().constData());
+        // The model picker follows the composer too: in it, left of Send.
         auto *picker = chat.findChild<ModelPicker *>("conversationModelPicker");
-        const bool blueprintMode = QString(mode.composer) == "workflowComposer";
         bool placed = false;
-        if (picker && composer && !blueprintMode) {
+        if (picker && composer) {
             QPushButton *send = nullptr;
             for (auto *button : composer->findChildren<QPushButton *>())
                 if (button->isVisible() && button->text().startsWith("Send")) send = button;
             placed = picker->isVisible() && composer->isAncestorOf(picker) && send
                      && picker->mapTo(&chat, QPoint()).x() < send->mapTo(&chat, QPoint()).x();
         }
-        check(blueprintMode ? picker && !picker->isVisible() : placed,
-              blueprintMode ? "Blueprint shows no model picker" : (QString(mode.button) + ": the model picker sits in the composer, left of Send").toUtf8().constData());
+        check(placed, (QString(mode.button) + ": the model picker sits in the composer, left of Send").toUtf8().constData());
         if (const auto folder = qEnvironmentVariable("MAGNITE_TOOLMODE_CAPTURE"); !folder.isEmpty())
             chat.grab().save(folder + "/modes-" + QString(mode.composer) + ".png");
     }

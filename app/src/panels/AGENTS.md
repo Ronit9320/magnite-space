@@ -17,7 +17,7 @@ panels, hands them the shared `BackendClient`, and wires the signals between the
 | Workflow-to-workflow connections | `blueprintconnections.*` |
 | Canvas drawing (scene, items, minimap, style) | `../widgets/blueprint*.*` |
 | Shared builders (labels, buttons, status, approval view, run traces) | `blueprintui.h/.cpp` (namespace `BlueprintUi`) |
-| Tool and Blueprint conversation modes in Chat | `conversationrunpanel.cpp` (`ConversationRunPanel`, declared in `blueprintpanel.h`) |
+| Tool mode (in Chat) and Run a workflow (a Blueprints page, `BlueprintPanel::showConversation`) | `conversationrunpanel.cpp` (`ConversationRunPanel`, declared in `blueprintpanel.h`) |
 
 `BlueprintPreview` is declared in one header and implemented in two `.cpp` files. Look in both
 before you add a method.

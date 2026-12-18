@@ -130,6 +130,7 @@ QList<SearchItem> commands() {
         {"command", "open-settings", "Open settings", "Ctrl ,", "preferences"},
         {"command", "toggle-theme", "Toggle theme", {}, "dark light appearance"},
         {"command", "open-help", "Open help", "F1", "docs documentation"},
+        {"command", "run-workflow", "Run workflow…", "Blueprints", "blueprint saved run conversation"},
     };
 }
 
