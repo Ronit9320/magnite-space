@@ -3,9 +3,17 @@
 #include "theme.h"
 #include "widgets/button.h"
 
+#include "widgets/shortcuts.h"
+
 #include <QAction>
 #include <algorithm>
+#include <QHash>
 #include <QKeyEvent>
+#include <QLocale>
+#include <QMouseEvent>
+#include <QPainter>
+#include <QStyledItemDelegate>
+#include <QTimer>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
@@ -17,6 +25,154 @@
 #include <QScrollBar>
 #include <QSettings>
 #include <QVBoxLayout>
+
+namespace {
+constexpr int kPad = 8;          // a row's inner left and right padding
+constexpr int kChevron = 12;
+constexpr int kFolder = 14;
+constexpr int kGuideX = kPad + kChevron + 6 + kFolder / 2;   // the nesting line runs under the folder icon
+constexpr int kNestedLeft = 40;  // a nested chat's title lines up with its project's name
+constexpr int kMoreWidth = 24;
+constexpr int kRadius = 6;
+
+QRect pillRect(const QRect &row, bool nested) {
+    return row.adjusted(nested ? kNestedLeft : 0, 1, 0, -1);
+}
+
+// The ⋯ a hovered chat row shows in place of its age; a click there opens the row's menu.
+QRect moreRect(const QRect &row, bool nested) {
+    const QRect pill = pillRect(row, nested);
+    return QRect(pill.right() - kMoreWidth - 2, pill.top(), kMoreWidth, pill.height());
+}
+
+// Paints the Conversations rows: small capital section labels with a fold chevron, projects with a
+// chevron, folder and chat count, chats with their age (or ⋯ while hovered), and a guide line down the
+// left of a project's chats.
+class ConversationRowDelegate : public QStyledItemDelegate {
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+
+    QSize sizeHint(const QStyleOptionViewItem &, const QModelIndex &index) const override {
+        const bool section = index.data(ChatHistoryList::kKindRole).toInt() == ChatHistoryList::SectionRow;
+        return {0, section ? ChatHistoryList::kWorkspaceSectionHeight : ChatHistoryList::kWorkspaceRowHeight};
+    }
+
+    void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override {
+        painter->save();
+        painter->setRenderHint(QPainter::Antialiasing);
+        const int kind = index.data(ChatHistoryList::kKindRole).toInt();
+        const bool hover = option.state & QStyle::State_MouseOver;
+        const bool selected = option.state & QStyle::State_Selected;
+        const QString text = index.data(Qt::DisplayRole).toString();
+        const QRect row = option.rect;
+        QFont small = option.font;
+        small.setPixelSize(11);
+
+        if (kind == ChatHistoryList::SectionRow) {
+            QFont label = small;
+            label.setWeight(QFont::Medium);
+            label.setCapitalization(QFont::AllUppercase);
+            label.setLetterSpacing(QFont::AbsoluteSpacing, 0.8);
+            const QFontMetrics metrics(label);
+            const QRect area = row.adjusted(kPad, 0, -kPad, -5);
+            const int midY = area.bottom() - metrics.height() / 2;
+            const QColor ink(selected || hover ? Theme::textPrimary() : Theme::textMuted());
+            painter->setFont(label);
+            painter->setPen(ink);
+            painter->drawText(area.adjusted(0, 0, -kChevron - 6, 0), Qt::AlignLeft | Qt::AlignBottom,
+                              metrics.elidedText(text, Qt::ElideRight, area.width() - kChevron - 6));
+            const bool folded = index.data(ChatHistoryList::kFoldedRole).toBool();
+            icon(folded ? "chevron-right" : "chevron-down", ink, kChevron)
+                .paint(painter, QRect(area.right() - kChevron + 1, midY - kChevron / 2, kChevron, kChevron));
+            painter->restore();
+            return;
+        }
+
+        const bool nested = index.data(ChatHistoryList::kNestedRole).toBool();
+        if (nested) {
+            painter->setPen(QPen(QColor(Theme::divider()), 1));
+            const qreal x = row.left() + kGuideX + 0.5;
+            painter->drawLine(QPointF(x, row.top()), QPointF(x, row.bottom() + 1));
+        }
+        const QRect pill = pillRect(row, nested);
+        if (selected || hover) {
+            painter->setPen(Qt::NoPen);
+            painter->setBrush(QColor(selected ? Theme::listSelectedFill() : Theme::surfaceFillHover()));
+            painter->drawRoundedRect(QRectF(pill), kRadius, kRadius);
+        }
+        const QFontMetrics titleMetrics(option.font);
+        const QFontMetrics smallMetrics(small);
+        int left = pill.left() + kPad;
+        int right = pill.right() - kPad;
+
+        if (kind == ChatHistoryList::ProjectRow) {
+            const bool folded = index.data(ChatHistoryList::kFoldedRole).toBool();
+            icon(folded ? "chevron-right" : "chevron-down", QColor(Theme::textMuted()), kChevron)
+                .paint(painter, QRect(left, pill.center().y() - kChevron / 2 + 1, kChevron, kChevron));
+            left += kChevron + 6;
+            icon("folder", QColor(Theme::textSecondary()), kFolder)
+                .paint(painter, QRect(left, pill.center().y() - kFolder / 2 + 1, kFolder, kFolder));
+            left += kFolder + 8;
+            const QString count = QString::number(index.data(ChatHistoryList::kCountRole).toInt());
+            painter->setFont(small);
+            painter->setPen(QColor(Theme::textMuted()));
+            painter->drawText(QRect(left, pill.top(), right - left + 1, pill.height()), Qt::AlignRight | Qt::AlignVCenter, count);
+            right -= smallMetrics.horizontalAdvance(count) + 8;
+            painter->setFont(option.font);
+            painter->setPen(QColor(Theme::textPrimary()));
+            painter->drawText(QRect(left, pill.top(), right - left + 1, pill.height()), Qt::AlignLeft | Qt::AlignVCenter,
+                              titleMetrics.elidedText(text, Qt::ElideRight, right - left + 1));
+            painter->restore();
+            return;
+        }
+
+        // A chat: its age at the right, or ⋯ while the pointer is over it.
+        if (hover) {
+            const QRect more = moreRect(row, nested);
+            icon("ellipsis", QColor(Theme::textSecondary()), 14)
+                .paint(painter, QRect(more.center().x() - 6, more.center().y() - 6, 14, 14));
+            right = more.left() - 2;
+        } else {
+            const QString age = ChatHistoryList::relativeAge(index.data(ChatHistoryList::kUpdatedRole).toDateTime(),
+                                                             QDateTime::currentDateTimeUtc());
+            if (!age.isEmpty()) {
+                painter->setFont(small);
+                painter->setPen(QColor(Theme::textMuted()));
+                painter->drawText(QRect(left, pill.top(), right - left + 1, pill.height()), Qt::AlignRight | Qt::AlignVCenter, age);
+                right -= smallMetrics.horizontalAdvance(age) + 8;
+            }
+        }
+        painter->setFont(option.font);
+        painter->setPen(QColor(selected || hover ? Theme::textPrimary() : Theme::textSecondary()));
+        painter->drawText(QRect(left, pill.top(), right - left + 1, pill.height()), Qt::AlignLeft | Qt::AlignVCenter,
+                          titleMetrics.elidedText(text, Qt::ElideRight, right - left + 1));
+        painter->restore();
+    }
+
+private:
+    // Icons are cached by name, colour and size: a theme switch changes the colour and so the key.
+    QIcon icon(const QString &name, const QColor &color, int size) const {
+        const QString key = name + color.name(QColor::HexArgb) + QString::number(size);
+        auto it = m_icons.find(key);
+        if (it == m_icons.end()) it = m_icons.insert(key, Theme::coloredIcon(name, color, size));
+        return it.value();
+    }
+    mutable QHash<QString, QIcon> m_icons;
+};
+}   // namespace
+
+QString ChatHistoryList::relativeAge(const QDateTime &when, const QDateTime &now) {
+    if (!when.isValid()) return {};
+    const qint64 seconds = qMax<qint64>(0, when.secsTo(now));
+    if (seconds < 60) return QStringLiteral("now");
+    if (seconds < 3600) return QStringLiteral("%1m").arg(seconds / 60);
+    if (seconds < 86400) return QStringLiteral("%1h").arg(seconds / 3600);
+    if (seconds < 7 * 86400) return QStringLiteral("%1d").arg(seconds / 86400);
+    const QDate date = when.toLocalTime().date();
+    const QLocale english(QLocale::English);   // the rest of the UI is English; keep month names in step
+    return date.year() == now.toLocalTime().date().year() ? english.toString(date, QStringLiteral("MMM d"))
+                                                          : english.toString(date, QStringLiteral("MMM yyyy"));
+}
 
 ChatHistoryList::ChatHistoryList(QWidget *parent)
     : QWidget(parent) {
@@ -73,6 +229,10 @@ void ChatHistoryList::refreshIcons() {
     if (m_searchToggle)
         m_searchToggle->setIcon(Theme::coloredIcon("search", QColor(Theme::textSecondary()), 16));
     m_new->setIcon(Theme::coloredIcon("plus", QColor(m_new->isEnabled() ? Theme::accentLabel() : Theme::textMuted()), 14));
+    if (m_search) {   // the Conversations rows draw their own icons in the current theme
+        if (m_list) m_list->viewport()->update();
+        return;
+    }
     for (int row = 0; m_list && row < m_list->count(); ++row) {
         auto *item = m_list->item(row);
         const QString key = item->data(kSectionKeyRole).toString();
@@ -112,6 +272,7 @@ void ChatHistoryList::useConversationWorkspace() {
     auto *heading = new QLabel("Conversations", this);
     heading->setObjectName("hubSectionTitle");
     auto *header = new QHBoxLayout;
+    header->setContentsMargins(kPad, 0, 0, 4);   // the title lines up with the rows' text
     header->addWidget(heading, 1);
     m_searchToggle = new Button(this);
     m_searchToggle->setObjectName("conversationSearchToggle");
@@ -126,6 +287,25 @@ void ChatHistoryList::useConversationWorkspace() {
     m_new->setProperty("conversationAction", true);
     m_new->setText("New conversation");
     m_new->setAccessibleName("New conversation");
+    m_new->setFixedHeight(32);
+    {   // the shortcut, quiet at the right edge of the button
+        auto *row = new QHBoxLayout(m_new);
+        row->setContentsMargins(0, 0, 10, 0);
+        row->addStretch(1);
+        auto *keys = new QLabel(Shortcuts::label(Shortcuts::newChat()), m_new);
+        keys->setObjectName("historyNewShortcut");
+        keys->setAttribute(Qt::WA_TransparentForMouseEvents);
+        row->addWidget(keys);
+    }
+    m_list->setItemDelegate(new ConversationRowDelegate(m_list));
+    m_list->setMouseTracking(true);
+    m_list->viewport()->setAttribute(Qt::WA_Hover);
+    m_list->viewport()->installEventFilter(this);
+    m_list->setCursor(Qt::PointingHandCursor);
+    m_ageTimer = new QTimer(this);
+    m_ageTimer->setInterval(60 * 1000);
+    connect(m_ageTimer, &QTimer::timeout, this, [this] { if (m_list->isVisible()) m_list->viewport()->update(); });
+    m_ageTimer->start();
     m_search = new QLineEdit(this);
     m_search->setPlaceholderText("Search conversations");
     m_search->setAccessibleName("Search conversations");
@@ -156,11 +336,18 @@ void ChatHistoryList::setProjectLookup(std::function<QStringList(const QString &
 void ChatHistoryList::rebuild() {
     const int scroll = m_list->verticalScrollBar()->value();
     m_list->clear();
-    const auto addChat = [this](const ChatSummary &chat, bool nested = false) {
+    const bool sections = m_search != nullptr;   // the Conversations workspace; the older flat list has no headings
+    const auto addChat = [this, sections](const ChatSummary &chat, bool nested = false) {
         auto *item = new QListWidgetItem(chat.title, m_list);
         item->setData(Qt::UserRole, chat.id);
         item->setToolTip(chat.title);
         item->setSizeHint(QSize(0, kRowHeight));
+        if (sections) {   // painted by ConversationRowDelegate
+            item->setData(kKindRole, ChatRow);
+            item->setData(kNestedRole, nested);
+            item->setData(kUpdatedRole, chat.updated);
+            return;
+        }
         if (nested) {   // a blank icon indents the title under its project heading
             QPixmap blank(14, 14);
             blank.fill(Qt::transparent);
@@ -168,9 +355,12 @@ void ChatHistoryList::rebuild() {
         }
     };
     // A heading row folds and unfolds its group when clicked (or on Enter / Space from the keyboard).
-    const auto addHeading = [this](const QString &key, const QString &title, bool project) {
+    const auto addHeading = [this](const QString &key, const QString &title, bool project, int count = 0) {
         auto *item = new QListWidgetItem(title, m_list);
         item->setData(kSectionKeyRole, key);
+        item->setData(kKindRole, project ? ProjectRow : SectionRow);
+        item->setData(kCountRole, count);
+        item->setData(kFoldedRole, m_collapsed.contains(key) && (m_search == nullptr || m_search->text().trimmed().isEmpty()));
         item->setIcon(sectionIcon(key, project));
         item->setForeground(QColor(project ? Theme::textPrimary() : Theme::textSecondary()));
         auto font = m_list->font();
@@ -180,7 +370,6 @@ void ChatHistoryList::rebuild() {
         item->setSizeHint(QSize(0, kRowHeight));
     };
     const QString query = m_search ? m_search->text().trimmed() : QString();
-    const bool sections = m_search != nullptr;   // the Conversations workspace; the older flat list has no headings
     // While searching, every group opens so a match is never hidden inside a folded one.
     const auto open = [this, &query](const QString &key) { return !query.isEmpty() || !m_collapsed.contains(key); };
     QList<ChatSummary> pinned, other;
@@ -228,7 +417,7 @@ void ChatHistoryList::rebuild() {
             if (open("projects")) {
                 for (auto it = projects.cbegin(); it != projects.cend(); ++it) {
                     const QString key = "project:" + it.key();
-                    addHeading(key, it.key(), true);
+                    addHeading(key, it.key(), true, it.value().size());
                     if (open(key))
                         for (const auto &chat : it.value()) addChat(chat, true);
                 }
@@ -317,13 +506,31 @@ void ChatHistoryList::showMenuAt(const QPoint &viewportPos) {
     // From the keyboard's menu key the position is not on a row: use the current row then.
     QListWidgetItem *item = m_list->itemAt(viewportPos);
     if (!item) item = m_list->currentItem();
-    if (!item || item->data(Qt::UserRole).toString().isEmpty()) return;
-    QMenu *menu = contextMenuFor(item->data(Qt::UserRole).toString());
+    if (!item) return;
+    showMenuFor(item->data(Qt::UserRole).toString(), m_list->viewport()->mapToGlobal(viewportPos));
+}
+
+void ChatHistoryList::showMenuFor(const QString &id, const QPoint &globalPos) {
+    if (id.isEmpty()) return;
+    QMenu *menu = contextMenuFor(id);
     menu->setAttribute(Qt::WA_DeleteOnClose);
-    menu->popup(m_list->viewport()->mapToGlobal(viewportPos));
+    menu->popup(globalPos);
 }
 
 bool ChatHistoryList::eventFilter(QObject *watched, QEvent *event) {
+    // The ⋯ on a hovered chat row opens its menu, just under the ⋯, without opening the chat.
+    if (m_search && watched == m_list->viewport() && event->type() == QEvent::MouseButtonPress) {
+        const auto *mouse = static_cast<QMouseEvent *>(event);
+        const QPoint pos = mouse->position().toPoint();
+        QListWidgetItem *item = m_list->itemAt(pos);
+        if (mouse->button() == Qt::LeftButton && item && item->data(kKindRole).toInt() == ChatRow) {
+            const QRect more = moreRect(m_list->visualItemRect(item), item->data(kNestedRole).toBool());
+            if (more.contains(pos)) {
+                showMenuFor(item->data(Qt::UserRole).toString(), m_list->viewport()->mapToGlobal(more.bottomLeft()));
+                return true;
+            }
+        }
+    }
     if (watched == m_search && event->type() == QEvent::KeyPress &&
         static_cast<QKeyEvent *>(event)->key() == Qt::Key_Escape) {
         m_searchToggle->setChecked(false);

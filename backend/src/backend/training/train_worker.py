@@ -30,6 +30,7 @@ import threading
 
 from backend.models.pull_worker import _start_parent_watch
 from backend.training.schemas import TrainingConfig
+from backend.training import trainer
 from backend.training.trainer import _Cancelled, train_lora
 
 
@@ -81,7 +82,16 @@ def main(argv: list[str] | None = None, out=None, stdin=None) -> int:
         write({"error": f"bad training spec: {exc}"})
         return 2
 
+    # Watch the backend before the slow ML import (many seconds on a cold start): a backend killed
+    # meanwhile must still end this worker, and once orphaned the parent PID it would record is
+    # the new reaper's. The watch never reads stdin, so it is safe during the import.
     _start_parent_watch()
+    # Import the ML stack before any thread blocks reading stdin: on Windows, importing numpy
+    # while another thread waits in a read on the stdin pipe deadlocks, and training never starts.
+    try:
+        trainer._require_ml()
+    except Exception:  # noqa: BLE001
+        pass   # train_lora reports the missing ML extras
     cancel = threading.Event()
     _watch_for_cancel(stdin if stdin is not None else sys.stdin, cancel)
     try:

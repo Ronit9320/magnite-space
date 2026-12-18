@@ -70,6 +70,7 @@ set(MAGNITE_SOURCES
     src/main.cpp
     src/mainwindow.cpp
     src/mainwindow_selftest.cpp
+    src/mainwindow_film.cpp
     src/reasoning.h
     src/systemappearance.cpp
     src/theme.cpp

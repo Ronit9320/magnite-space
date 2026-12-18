@@ -77,6 +77,7 @@
 #include <QHBoxLayout>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QLocale>
 #include <QMenu>
 #include <QMessageBox>
 #include <QPainter>
@@ -869,6 +870,38 @@ int runUiCheck(const QString &captures) {
                 const auto texts=[rows]{ QStringList t; for(int i=0;rows && i<rows->count();++i) t<<rows->item(i)->text(); return t; };
                 check(texts()==QStringList({"Pinned","Alpha","Gamma","Projects","Atlas","Alpha","Beta","Recents","Delta"}),
                       "Conversations: a pinned project chat also stays under its project; a pinned chat outside projects is listed once; Recents hold the rest");
+                if(rows){
+                    const auto kind=[rows](int r){ return rows->item(r)->data(ChatHistoryList::kKindRole).toInt(); };
+                    check(kind(0)==ChatHistoryList::SectionRow && kind(1)==ChatHistoryList::ChatRow && kind(4)==ChatHistoryList::ProjectRow &&
+                          rows->item(4)->data(ChatHistoryList::kCountRole).toInt()==2 &&
+                          rows->item(5)->data(ChatHistoryList::kNestedRole).toBool() && !rows->item(1)->data(ChatHistoryList::kNestedRole).toBool() &&
+                          rows->item(8)->data(ChatHistoryList::kUpdatedRole).toDateTime()==now,
+                          "Conversations: rows carry their kind, a project's chat count, nesting and each chat's last change");
+                    check(rows->visualItemRect(rows->item(0)).height()==ChatHistoryList::kWorkspaceSectionHeight &&
+                          rows->visualItemRect(rows->item(1)).height()==ChatHistoryList::kWorkspaceRowHeight,
+                          "Conversations: section labels are taller than rows, for air above them");
+                }
+                {
+                    const QDateTime t0=QDateTime::currentDateTimeUtc();
+                    const QString lastYear=QLocale(QLocale::English).toString(t0.addYears(-1).toLocalTime().date(),"MMM yyyy");
+                    check(ChatHistoryList::relativeAge(t0.addSecs(-20),t0)=="now" && ChatHistoryList::relativeAge(t0.addSecs(-5*60),t0)=="5m" &&
+                          ChatHistoryList::relativeAge(t0.addSecs(-3*3600),t0)=="3h" && ChatHistoryList::relativeAge(t0.addDays(-2),t0)=="2d" &&
+                          ChatHistoryList::relativeAge(t0.addYears(-1),t0)==lastYear && ChatHistoryList::relativeAge(QDateTime(),t0).isEmpty() &&
+                          ChatHistoryList::relativeAge(t0.addSecs(120),t0)=="now",
+                          "Conversations: ages read now, 5m, 3h, 2d, then a month; a missing or future time is blank or now");
+                }
+                if(rows){   // the ⋯ at a chat row's right edge opens its menu and does not open the chat
+                    QStringList opened; QObject::connect(&sectioned,&ChatHistoryList::openRequested,&sectioned,[&](const QString &id){ opened<<id; });
+                    sectioned.resize(260,500); sectioned.show(); pump();
+                    const QRect r=rows->visualItemRect(rows->item(8));
+                    const QPoint at(r.right()-14,r.center().y());
+                    QMouseEvent press(QEvent::MouseButtonPress,QPointF(at),rows->viewport()->mapToGlobal(QPointF(at)),Qt::LeftButton,Qt::LeftButton,Qt::NoModifier);
+                    QApplication::sendEvent(rows->viewport(),&press); pump();
+                    QMenu *menu=nullptr; for(auto *w:QApplication::topLevelWidgets()) if(auto *m=qobject_cast<QMenu *>(w); m && m->isVisible() && m->objectName()=="conversationOptions") menu=m;
+                    check(menu && opened.isEmpty(),"Conversations: the row's ⋯ opens the options menu without opening the chat");
+                    if(menu) menu->close();
+                    sectioned.hide(); pump();
+                }
                 if(rows){
                     emit rows->itemClicked(rows->item(0));
                     check(texts()==QStringList({"Pinned","Projects","Atlas","Alpha","Beta","Recents","Delta"}),"Conversations: clicking a section heading folds it");

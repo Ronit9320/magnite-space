@@ -115,6 +115,10 @@ def _build_model_kwargs(cfg: TrainingConfig, torch, BitsAndBytesConfig):
         )
     elif cfg.quantization == "8bit":
         kwargs["quantization_config"] = BitsAndBytesConfig(load_in_8bit=True)
+    elif not torch.cuda.is_available():
+        # Checkpoints saved in bfloat16 would otherwise load as bfloat16, which most CPUs run
+        # hundreds of times slower than float32 (one Qwen3-0.6B step: ~25 min against ~3.5 s).
+        kwargs["dtype"] = torch.float32
     return kwargs
 
 
