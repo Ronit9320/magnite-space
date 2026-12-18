@@ -23,6 +23,8 @@
 #include <QPushButton>
 #include "widgets/button.h"
 #include <QScrollArea>
+#include <QStyle>
+#include <QPointer>
 #include <QTimer>
 #include <QUrl>
 #include <QUrlQuery>
@@ -367,6 +369,7 @@ void ModelsPanel::addCards(const QJsonArray &items, bool isHub, bool append) {
 void ModelsPanel::showLocalModels(const QJsonArray &models) {
     clearCards();
     addCards(models, false);
+    applyReveal();
     // The list header counts the models and the empty state explains an empty
     // library, so the status line only keeps a note from the last refresh.
     setStatus(m_afterRefreshNote);
@@ -784,4 +787,20 @@ void ModelsPanel::refreshOverview() {
         m_overviewTiles[3]->setState(model.isEmpty() ? "standby" : "model loaded",
                                    model.isEmpty() ? "Load a local model →" : model);
     });
+}
+
+void ModelsPanel::reveal(const QString &id) {
+    m_revealId = id;
+    applyReveal();
+}
+
+void ModelsPanel::applyReveal() {
+    if (m_revealId.isEmpty()) return;
+    for (auto *card : m_cards) {
+        if (card->id() != m_revealId) continue;
+        onCardClicked(card);
+        QPointer<QWidget> target(card);
+        QTimer::singleShot(0, this, [this, target] { if (target) m_scrollArea->ensureWidgetVisible(target, 0, 24); });
+        return;
+    }
 }

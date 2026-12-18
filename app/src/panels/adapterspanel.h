@@ -28,6 +28,11 @@ signals:
     void runDetailsRequested(const QString &jobId);
     void openModelRequested(const QString &repo);
 
+public:
+    // Selects the card with this id and scrolls to it (now, or once the list has loaded).
+    void reveal(const QString &id);
+    QString revealedId() const { return m_revealId; }
+
 public slots:
     void refresh();
     void onImportAdapter();
@@ -49,6 +54,8 @@ private:
     bool m_embedded = false;
     BackendClient *m_client;
     QScrollArea *m_scrollArea;
+    QString m_revealId;
+    void applyReveal();
     QVBoxLayout *m_cardLayout;
     QWidget *m_cardHost;
     QWidget *m_emptyState;

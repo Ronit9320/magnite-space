@@ -63,6 +63,10 @@ set(MAGNITE_SOURCES
     src/backend_client.cpp
     src/appstate.cpp
     src/appstate.h
+    src/searchindex.cpp
+    src/searchindex.h
+    src/searchitems.cpp
+    src/searchitems.h
     src/panelhistory.h
     src/backend_manager.cpp
     src/dataset_downloads.cpp
@@ -131,6 +135,8 @@ set(MAGNITE_SOURCES
     src/widgets/modelchip.h
     src/widgets/searchfield.cpp
     src/widgets/searchfield.h
+    src/widgets/searchpalette.cpp
+    src/widgets/searchpalette.h
 
     # Workspaces and their parts
     src/panels/adaptercard.cpp

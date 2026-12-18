@@ -28,6 +28,9 @@ Downloads `downloadspanel`; Library `librarypanel`; Training `trainingpanel`, `t
 Knowledge (RAG) `ragpanel`, `ragdoccard`, `ragparams`; Adapters `adapterspanel`, `adaptercard`;
 Docs `docspanel`, `docslibrary`, `widgets/docscontentview`; Settings `settingspanel`,
 `widgets/settingswindow`; Blueprints `blueprint*` — see `src/panels/AGENTS.md`.
+Title-bar search (Ctrl K): `searchindex` (ranking), `searchitems` (backend lists → items),
+`widgets/searchfield` + `widgets/searchpalette`; providers and routing in `MainWindow::refreshSearchItems` /
+`openSearchItem`. A new searchable kind needs an item list there and a route in `openSearchItem`.
 
 ## Talking to the backend
 

@@ -18,6 +18,9 @@
 #include <QPushButton>
 #include "widgets/button.h"
 #include <QScrollArea>
+#include <QStyle>
+#include <QTimer>
+#include <QPointer>
 #include <QVBoxLayout>
 
 AdaptersPanel::AdaptersPanel(QWidget *parent)
@@ -137,6 +140,7 @@ void AdaptersPanel::refresh() {
         }
         m_cardLayout->invalidate();
         m_cardHost->updateGeometry();
+        applyReveal();
 
         const bool hasAdapter = !arr.isEmpty();
         m_scrollArea->setVisible(hasAdapter);
@@ -281,4 +285,20 @@ void AdaptersPanel::clearCards() {
 void AdaptersPanel::setStatus(const QString &text, const QString &tone) {
     m_statusLabel->setText(text);
     applyStatusTone(m_statusLabel, tone);
+}
+
+void AdaptersPanel::reveal(const QString &id) {
+    m_revealId = id;
+    applyReveal();
+}
+
+void AdaptersPanel::applyReveal() {
+    if (m_revealId.isEmpty()) return;
+    for (auto *card : m_cards) {
+        if (card->id() != m_revealId) continue;
+        for (auto *other : m_cards) { other->setProperty("searchHit", other == card); other->style()->unpolish(other); other->style()->polish(other); }
+        QPointer<QWidget> target(card);
+        QTimer::singleShot(0, this, [this, target] { if (target) m_scrollArea->ensureWidgetVisible(target, 0, 24); });
+        return;
+    }
 }

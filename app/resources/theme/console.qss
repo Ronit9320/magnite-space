@@ -954,3 +954,21 @@ QLabel#homeMeterValue { font-size: 12px; color: @textPrimary; }
 QFrame#homeFolderRow { background: transparent; border: none; border-top: 1px solid @divider; }
 QLabel#homeFolder { font-family: @monoFont; font-size: 11px; color: @textSecondary; }
 QLabel#homeDevice { font-size: 11px; color: @textSecondary; }
+
+/* ── Search palette (title-bar search, open) ───────────────────────────── */
+QFrame#searchPalette { background: @surfaceFill; border: 1px solid transparent; border-radius: 12px; }
+QWidget#searchPaletteInputRow, QWidget#searchPaletteKinds, QWidget#searchPaletteFooter, QWidget#searchPaletteResults, QScrollArea#searchPaletteScroll { background: transparent; }
+QWidget#searchPaletteKinds { border-top: 1px solid @divider; border-bottom: 1px solid @divider; }
+QWidget#searchPaletteFooter { border-top: 1px solid @divider; }
+QLineEdit#searchPaletteInput { background: transparent; border: none; padding: 0; font-size: 14px; color: @textPrimary; }
+QPushButton#searchPaletteKind { background: transparent; border: none; border-radius: 6px; padding: 3px 7px; min-height: 0; font-size: 12px; color: @textMuted; }
+QPushButton#searchPaletteKind:hover { color: @textPrimary; }
+QPushButton#searchPaletteKind:checked { background: @surfaceFillActive; color: @textPrimary; }
+QLabel#searchPaletteGroup { background: transparent; color: @textMuted; font-size: 11px; font-weight: 500; }
+QPushButton#searchPaletteRow { background: transparent; border: none; border-radius: 7px; padding: 0; min-height: 36px; max-height: 36px; text-align: left; }
+QPushButton#searchPaletteRow[current="true"] { background: @surfaceFillActive; }
+QLabel#searchPaletteRowIcon { background: @surfaceFillHover; border-radius: 6px; }
+QLabel#searchPaletteTitle { background: transparent; color: @textPrimary; font-size: 13px; }
+QLabel#searchPaletteMeta, QLabel#searchPaletteKindLabel, QLabel#searchPaletteHint, QLabel#searchPaletteEmpty { background: transparent; color: @textMuted; font-size: 12px; }
+QLabel#searchPaletteKey { background: @surfaceFillHover; color: @textSecondary; border-radius: 4px; padding: 1px 5px; font-family: @monoFont; font-size: 11px; }
+QFrame#adapterCard[searchHit="true"] { background: @surfaceFillHover; }

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "searchindex.h"
 #include <QPointer>
 #include <QPixmap>
 
@@ -54,6 +55,7 @@ class AppState;
 class ModelChip;
 class AppStatusBar;
 class SearchField;
+class SearchPalette;
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
@@ -85,6 +87,11 @@ private slots:
     void openModels(ModelsTab tab, const QString &focusId = {});
     // Knowledge lives in Chat's drawer until Models › Library gains its Knowledge section.
     void openKnowledge();
+    // The title-bar search: opens the palette (built on first use, over the window) and routes what is chosen.
+    void openSearch();
+    void openSearchItem(const SearchItem &item);
+    void refreshSearchItems();
+    void openTrainingRun(const QString &id);
     void savePanelSettings();
 
 private:
@@ -172,6 +179,8 @@ private:
     Sidebar *m_sidebar = nullptr;
     ModelChip *m_modelChip = nullptr;
     SearchField *m_searchField = nullptr;
+    SearchIndex m_searchIndex;
+    SearchPalette *m_searchPalette = nullptr;
     QPushButton *m_navBack = nullptr;
     QPushButton *m_navForward = nullptr;
     PanelHistory m_panelHistory;

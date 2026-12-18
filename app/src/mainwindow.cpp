@@ -41,6 +41,7 @@
 #include "widgets/namedialog.h"
 #include "panels/settingspanel.h"
 #include "panels/docspanel.h"
+#include "panels/datasethubview.h"
 #include "widgets/settingswindow.h"
 #include "widgets/windowchrome.h"
 #include "widgets/shortcuts.h"
@@ -86,6 +87,8 @@
 #include "widgets/appstatusbar.h"
 #include "widgets/profilemenu.h"
 #include "widgets/searchfield.h"
+#include "widgets/searchpalette.h"
+#include "searchitems.h"
 #include <QVariant>
 #include <QSaveFile>
 
@@ -583,6 +586,7 @@ void MainWindow::setupUi() {
     barLayout->addStretch(1);
     auto *searchKey = new QShortcut(QKeySequence("Ctrl+K"), this);
     connect(searchKey, &QShortcut::activated, m_searchField, &SearchField::activated);
+    connect(m_searchField, &SearchField::activated, this, &MainWindow::openSearch);
     m_modelChip = new ModelChip(m_appState, bar);
     barLayout->addWidget(m_modelChip);
     connect(m_modelChip, &ModelChip::pickRequested, this, [this] { switchPanel(PanelChat); m_chatPanel->openModelPicker(); });
@@ -597,10 +601,7 @@ void MainWindow::setupUi() {
     m_workspacePages=new QStackedWidget(this);
     m_runPanel=new TrainingRunPanel();
     m_workspacePages->addWidget(m_stack); m_workspacePages->addWidget(m_runPanel);
-    auto openRun=[this](const QString &id) {
-        m_runReturnPanel=m_stack->currentIndex();
-        m_workspacePages->setCurrentWidget(m_runPanel); m_runPanel->openRun(id);
-    };
+    auto openRun=[this](const QString &id) { openTrainingRun(id); };
     connect(m_trainingPanel,&TrainingPanel::runDetailsRequested,this,openRun);
     connect(m_homePanel,&HomePanel::openRunRequested,this,openRun);
     connect(m_adaptersPanel,&AdaptersPanel::runDetailsRequested,this,openRun);
@@ -749,6 +750,108 @@ void MainWindow::openModels(ModelsTab tab, const QString &focusId) {
     if (tab == ModelsTab::Library && focusId == "adapters") m_libraryPanel->showAdapters();
     switchPanel(PanelModels);
     if (tab == ModelsTab::Discover && !focusId.isEmpty()) m_modelHubPanel->revealRepository(focusId);
+}
+
+void MainWindow::openTrainingRun(const QString &id) {
+    m_runReturnPanel = m_stack->currentIndex();
+    m_workspacePages->setCurrentWidget(m_runPanel);
+    m_runPanel->openRun(id);
+}
+
+void MainWindow::openSearch() {
+    if (m_startupPage) return;
+    if (!m_searchPalette) {
+        m_searchPalette = new SearchPalette(&m_searchIndex, m_searchField);
+        connect(m_searchPalette, &SearchPalette::aboutToOpen, this, &MainWindow::refreshSearchItems);
+        connect(m_searchPalette, &SearchPalette::chosen, this, &MainWindow::openSearchItem);
+    }
+    m_searchPalette->open();
+}
+
+void MainWindow::refreshSearchItems() {
+    // Local lists at once; the backend's lists replace theirs as they arrive (the palette re-runs the query).
+    m_searchIndex.setItems("command", SearchItems::commands());
+    if (m_chatStore) m_searchIndex.setItems("chat", m_chatStore->searchItems());
+    m_searchIndex.setItems("setting", m_settingsPanel->searchItems());
+    QList<SearchItem> help;
+    for (const auto &article : m_docsPanel->library().articles())
+        help.append({"help", article.id, article.title, article.group, article.description});
+    m_searchIndex.setItems("help", help);
+    if (m_appState->backend() != AppState::Backend::Ready) return;
+    const QList<QPair<QString, std::function<QList<SearchItem>(const QJsonArray &)>>> lists = {
+        {"/models", SearchItems::models}, {"/adapters", SearchItems::adapters}, {"/datasets", SearchItems::datasets},
+        {"/rag/documents", SearchItems::knowledge}, {"/training/jobs", SearchItems::runs}, {"/blueprints", SearchItems::blueprints}};
+    const QStringList kinds = {"model", "adapter", "dataset", "knowledge", "run", "blueprint"};
+    for (int i = 0; i < lists.size(); ++i) {
+        if (kinds[i] == "blueprint" && !Features::blueprintsAndTools) continue;
+        const QString kind = kinds[i];
+        const auto convert = lists[i].second;
+        m_backendClient->get(lists[i].first, [this, kind, convert](int status, const QJsonDocument &doc) {
+            if (status != 200) return;
+            m_searchIndex.setItems(kind, convert(doc.array()));
+            if (m_searchPalette) m_searchPalette->refresh();
+        });
+    }
+}
+
+void MainWindow::openSearchItem(const SearchItem &item) {
+    const QString &kind = item.kind, &id = item.id;
+    if (kind == "chat") {
+        if (m_chatPanel->openChat(id)) switchPanel(PanelChat);
+    } else if (kind == "model") {
+        openModels(ModelsTab::Library);
+        m_libraryPanel->showModels();
+        m_modelsPanel->reveal(id);
+    } else if (kind == "adapter") {
+        openModels(ModelsTab::Library, "adapters");
+        m_adaptersPanel->reveal(id);
+    } else if (kind == "dataset") {
+        openModels(ModelsTab::Discover);
+        m_modelHubPanel->showDatasets();
+        if (auto *view = m_modelHubPanel->datasetView()) view->showLocal(true);
+    } else if (kind == "knowledge") {
+        openKnowledge();
+    } else if (kind == "run") {
+        switchPanel(PanelTraining);
+        openTrainingRun(id);
+    } else if (kind == "blueprint") {
+        if (!m_blueprintPanel) return;
+        switchPanel(PanelBlueprints);
+        m_blueprintPanel->openBlueprint(id);
+    } else if (kind == "setting") {
+        switchPanel(PanelSettings);
+        m_settingsPanel->openSearchItem(id);
+    } else if (kind == "help") {
+        switchPanel(PanelDocs);
+        m_docsPanel->openArticle(id);
+    } else if (kind == "command") {
+        if (id == "new-chat") {
+            if (!m_chatPanel->isBusy()) { switchPanel(PanelChat); QMetaObject::invokeMethod(m_chatPanel, "onClearChat"); }
+        } else if (id == "new-run") {
+            switchPanel(PanelTraining);
+            m_trainingPanel->openNewRun();
+        } else if (id == "load-model") {
+            switchPanel(PanelChat);
+            m_chatPanel->openModelPicker();
+        } else if (id == "unload-model") {
+            m_chatPanel->unloadModel();
+        } else if (id == "find-model") {
+            openModels(ModelsTab::Discover);
+        } else if (id == "import-model") {
+            openModels(ModelsTab::Library);
+            m_libraryPanel->showModels();
+            m_modelsPanel->importModel();
+        } else if (id == "open-settings") {
+            switchPanel(PanelSettings);
+        } else if (id == "toggle-theme") {
+            QSettings().setValue("appearance/themeMode", Theme::isDark() ? "light" : "dark");
+            Theme::applyPreferences(true);
+            m_settingsPanel->loadFromSettings();
+            m_sidebar->refreshIcons();
+        } else if (id == "open-help") {
+            switchPanel(PanelDocs);
+        }
+    }
 }
 
 void MainWindow::openKnowledge() {

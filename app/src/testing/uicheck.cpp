@@ -28,6 +28,10 @@
 #include "panels/chattree.h"
 #include "panels/chatstore.h"
 #include "panels/greeting.h"
+#include "searchindex.h"
+#include "searchitems.h"
+#include "widgets/searchpalette.h"
+#include "widgets/searchfield.h"
 #include "widgets/namedialog.h"
 #include "widgets/chathistorylist.h"
 #include "widgets/sidebarstate.h"
@@ -889,7 +893,153 @@ int runHomeChecks(const QString &captures) {
     return failures;
 }
 
+// Search: the ranked, grouped index behind the title-bar search (no widgets).
+int runSearchIndexChecks() {
+    int failures=0;
+    auto check = [&failures](bool pass,const QString &message) {
+        if (!pass) ++failures;
+        fprintf(stderr,"[ui-check] %s %s\n",pass?"ok:":"FAIL:",qUtf8Printable(message));
+    };
+    SearchIndex index;
+    index.setItems("adapter",{{"adapter","a1","support-tone-v1","Active · Qwen3-0.6B",{}}});
+    index.setItems("chat",{{"chat","c1","Angry customer replies","Qwen3-0.6B","Please keep the tone calm and short."},
+                           {"chat","c2","Compare v1 and v2 tone","Qwen3-0.6B",{}},
+                           {"chat","c3","Shopping list",{},"eggs, milk"}});
+    index.setItems("run",{{"run","r1","support-tone-v2","Training 42%",{}}});
+    index.setItems("dataset",{{"dataset","d1","tone-examples.jsonl","860 rows",{}}});
+    index.setItems("command",{{"command","activate","Activate adapter…",{},{}},{"command","new-chat","New chat",{},{}}});
+    const auto hits=index.query("tone");
+    QStringList kinds,titles; for (const auto &h : hits) { if (kinds.isEmpty() || kinds.last()!=h.item.kind) kinds<<h.item.kind; titles<<h.item.title; }
+    check(SearchIndex::kindOrder()==QStringList{"command","chat","model","adapter","dataset","run","blueprint","knowledge","setting","help"},
+          "search kinds come in a fixed order: "+SearchIndex::kindOrder().join(","));
+    check(kinds==QStringList{"chat","adapter","dataset","run"},"search results come grouped in kind order: "+kinds.join(","));
+    const SearchHit *bodyHit=nullptr, *lastChat=nullptr;
+    for (const auto &h : hits) if (h.item.kind=="chat") { lastChat=&h; if (h.item.id=="c1") bodyHit=&h; }
+    check(bodyHit && bodyHit==lastChat && bodyHit->inBody && bodyHit->matchStart==-1,
+          "a chat that only mentions the text in its messages comes last among chats, marked as a body match: "+titles.join(" | "));
+    check(!titles.contains("Shopping list"),"items without the text are left out");
+    const SearchHit *adapter=nullptr; for (const auto &h : hits) if (h.item.id=="a1") adapter=&h;
+    check(adapter && adapter->matchStart==8 && adapter->matchLength==4 && !adapter->inBody,
+          QString("a hit points at the matched text in its title: %1+%2").arg(adapter?adapter->matchStart:-9).arg(adapter?adapter->matchLength:-9));
+    const auto adapters=index.query("tone","adapter");
+    check(adapters.size()==1 && adapters.first().item.kind=="adapter","a kind filter keeps only that kind");
+    const auto commands=index.query(">act");
+    check(commands.size()==1 && commands.first().item.id=="activate","a leading > searches commands only");
+    check(index.query("").isEmpty() && index.query("   ").isEmpty() && index.query(">").size()==2,
+          "an empty search shows nothing; a lone > lists the commands");
+    QList<SearchItem> many; for (int i=0;i<9;++i) many.append({"model",QString::number(i),QString("tone-%1").arg(i),{},{}});
+    index.setItems("model",many);
+    int models=0; for (const auto &h : index.query("tone")) models+=h.item.kind=="model";
+    check(models==5 && index.query("tone","model",20).size()==9,"each kind shows its best five unless asked for more");
+    index.setItems("dataset",{{"dataset","d2","Speech set","about tone",{}},{"dataset","d3","Atone",{},{}},{"dataset","d4","Mixed tone",{},{}},{"dataset","d1","Tone-examples",{},{}}});
+    QStringList order; for (const auto &h : index.query("TONE","dataset")) order<<QString("%1:%2").arg(h.item.title).arg(h.score);
+    check(order==QStringList{"Tone-examples:100","Mixed tone:80","Atone:60","Speech set:30"},
+          "search ranks title start, word start, inside the title, then the details: "+order.join(", "));
+    return failures;
+}
+
+// Search: the palette over a fixture index (standalone; the window wiring is in --selftest).
+int runSearchPaletteChecks(const QString &captures) {
+    int failures=0;
+    auto check = [&failures](bool pass,const QString &message) {
+        if (!pass) ++failures;
+        fprintf(stderr,"[ui-check] %s %s\n",pass?"ok:":"FAIL:",qUtf8Printable(message));
+    };
+    {
+        // Chats are found by what was said in them, and a changed chat is read again.
+        QTemporaryDir data; ChatStore store(data.path()+"/chats");
+        ChatTree tree; auto at=tree.addChild(ChatTree::kRoot,"user","Angry customer replies");
+        tree.addChild(at,"assistant","Please keep the tone calm and short.");
+        const QString id=store.create(); store.save(id,tree);
+        auto items=store.searchItems();
+        check(items.size()==1 && items.first().kind=="chat" && items.first().id==id && items.first().title=="Angry customer replies" &&
+              items.first().body.contains("keep the tone calm") && !items.first().meta.isEmpty(),
+              "saved chats are searchable by title and by their messages");
+        tree.addChild(tree.lastOnPath(),"user","Now in French, please"); store.save(id,tree);
+        items=store.searchItems();
+        check(items.size()==1 && items.first().body.contains("in French"),"a chat that changed is read again for search");
+        store.remove(id);
+        check(store.searchItems().isEmpty(),"a deleted chat leaves search");
+    }
+    QWidget window; window.resize(1180,760);
+    auto *bar=new QHBoxLayout(&window); bar->setContentsMargins(0,0,0,0);
+    auto *before=new QLineEdit(&window); before->setObjectName("beforeSearch");
+    auto *field=new SearchField(&window);
+    bar->addWidget(before); bar->addWidget(field); bar->setAlignment(Qt::AlignTop);
+    SearchIndex index;
+    index.setItems("command",SearchItems::commands());
+    index.setItems("chat",{{"chat","c1","Angry customer replies","Qwen3-0.6B","Please keep the tone calm and short."},
+                           {"chat","c2","Compare v1 and v2 tone","Qwen3-0.6B",{}},
+                           {"chat","long",QString("A very long conversation title about tone that keeps going and going on, past the end of any row in the search"),"Qwen3-0.6B",{}}});
+    index.setItems("adapter",SearchItems::adapters(QJsonArray{QJsonObject{{"id","a1"},{"name","support-tone-v1"},{"base_model","Qwen/Qwen3-0.6B"},{"size_mb",42}}}));
+    index.setItems("run",SearchItems::runs(QJsonArray{QJsonObject{{"id","r1"},{"name","support-tone-v2"},{"status","running"},{"current_step",42},{"total_steps",100},{"base_model","Qwen/Qwen3-0.6B"}}}));
+    index.setItems("dataset",SearchItems::datasets(QJsonArray{QJsonObject{{"id","d1"},{"name","tone-examples.jsonl"},{"rows",860}}}));
+    index.setItems("setting",{{"setting","3","Tone of the status sounds","Notifications",{}}});
+    index.setItems("help",{{"help","train-adapter","Train an adapter on your tone of voice","Training",{}}});
+    SearchPalette palette(&index,field);
+    QList<SearchItem> chosen;
+    QObject::connect(&palette,&SearchPalette::chosen,&window,[&chosen](const SearchItem &item){ chosen<<item; });
+    int opened=0; QObject::connect(&palette,&SearchPalette::aboutToOpen,&window,[&opened]{ ++opened; });
+    QObject::connect(field,&SearchField::activated,&palette,&SearchPalette::open);
+    window.show(); pump(40);
+    before->setFocus(); pump(10);
+    emit field->activated(); pump(30);
+    auto *input=palette.findChild<QLineEdit *>("searchPaletteInput");
+    const int fieldX=field->mapTo(&window,QPoint(0,0)).x(), paletteX=palette.mapTo(&window,QPoint(0,0)).x();
+    check(palette.isVisible() && opened==1 && input && input->hasFocus() && palette.width()==640 &&
+          paletteX==qMin(fieldX,window.width()-640-8) && palette.geometry().right()<window.width() &&
+          palette.geometry().top()<=field->mapTo(&window,QPoint(0,0)).y(),
+          "Ctrl K opens a 640 px search over the title-bar field with the caret in it");
+    check(palette.shownHits().isEmpty() && palette.findChild<QLabel *>("searchPaletteEmpty")->isVisible(),
+          "an empty search shows a hint and no rows");
+    input->insert("tone"); pump(30);
+    QStringList groups; for (auto *g : palette.findChildren<QLabel *>("searchPaletteGroup")) if (g->isVisibleTo(&palette)) groups<<g->text();
+    check(groups==QStringList{"Chats","Adapters","Datasets","Training runs","Settings","Help"},"typing shows results grouped by kind: "+groups.join(", "));
+    {
+        QStringList broken;
+        for (auto *c : palette.findChildren<QPushButton *>("searchPaletteKind")) if (c->height()<22 || c->width()<c->sizeHint().width()) broken<<QString("%1 %2x%3").arg(c->text()).arg(c->width()).arg(c->height());
+        int shownRows=0; auto *scroll=palette.findChild<QScrollArea *>("searchPaletteScroll");
+        for (auto *row : palette.findChildren<QPushButton *>("searchPaletteRow"))
+            if (row->isVisibleTo(&palette) && scroll && row->height()==36 && scroll->viewport()->rect().contains(QRect(row->mapTo(scroll->viewport(),QPoint(0,0)),row->size()))) ++shownRows;
+        check(broken.isEmpty() && shownRows==palette.shownHits().size(),
+              QString("the kind chips keep their size and every result row shows without scrolling: %1 of %2 rows; %3")
+                  .arg(shownRows).arg(palette.shownHits().size()).arg(broken.join(", ")));
+    }
+    QStringList chips; for (auto *c : palette.findChildren<QPushButton *>("searchPaletteKind")) chips<<c->text();
+    check(chips==QStringList{"All","Chats","Models","Adapters","Datasets","Runs","Blueprints","Knowledge","Settings","Help"},
+          "the kind filter lists every kind: "+chips.join(", "));
+    QString bodyMeta; for (auto *row : palette.findChildren<QPushButton *>("searchPaletteRow"))
+        if (row->accessibleName()=="Chat: Angry customer replies") for (auto *m : row->findChildren<QLabel *>("searchPaletteMeta")) bodyMeta=m->text();
+    check(bodyMeta.contains("keep the tone calm"),"a chat found by its messages quotes them: "+bodyMeta);
+    QString emphasised; for (auto *t : palette.findChildren<QLabel *>("searchPaletteTitle")) if (t->toolTip()=="support-tone-v1") emphasised=t->text();
+    check(emphasised.contains(">tone</span>"),"the match is emphasised in the row title: "+emphasised);
+    int adapterRow=-1; for (int i=0;i<palette.shownHits().size();++i) if (palette.shownHits()[i].item.id=="a1") adapterRow=i;
+    for (int i=0;i<adapterRow;++i) key(input,Qt::Key_Down);
+    key(input,Qt::Key_Return); pump(20);
+    check(chosen.size()==1 && chosen.first().kind=="adapter" && chosen.first().id=="a1" && !palette.isVisible() && before->hasFocus(),
+          "Down and Enter open the adapter row and give focus back");
+    emit field->activated(); pump(20);
+    check(input->text()=="tone" && input->hasFocus(),"reopening keeps the last search, selected");
+    key(input,Qt::Key_Tab); pump(20);
+    QStringList kinds; for (const auto &h : palette.shownHits()) kinds<<h.item.kind; kinds.removeDuplicates();
+    check(palette.kindFilter()=="chat" && kinds==QStringList{"chat"} && input->hasFocus(),"Tab filters to the next kind: "+kinds.join(","));
+    key(input,Qt::Key_Backtab); key(input,Qt::Key_Backtab); pump(20);
+    check(palette.kindFilter()=="help","Shift Tab steps back through the kinds, wrapping: "+palette.kindFilter());
+    key(input,Qt::Key_Tab); pump(10);
+    input->setText(">"); pump(20);
+    check(palette.shownHits().size()==SearchItems::commands().size(),"a lone > lists every command");
+    input->setText("going and going"); pump(20);
+    QString longShown; for (auto *t : palette.findChildren<QLabel *>("searchPaletteTitle")) if (t->toolTip().startsWith("A very long")) longShown=t->text();
+    check(longShown.contains(QChar(0x2026)) && TextFit::clippedText(&palette).isEmpty(),
+          "a long chat title elides with … and keeps its full name in the tooltip: "+longShown);
+    if (!captures.isEmpty()) { input->setText("tone"); pump(30); window.grab().save(captures+"/search-palette.png"); }
+    key(input,Qt::Key_Escape); pump(20);
+    check(!palette.isVisible() && before->hasFocus() && chosen.size()==1,"Esc closes the search and focus goes back");
+    return failures;
+}
+
 int runUiCheck(const QString &captures) {
+    if (qEnvironmentVariableIsSet("MAGNITE_SEARCH_CHECK")) return (runSearchIndexChecks() + runSearchPaletteChecks(captures)) ? 1 : 0;
     if (qEnvironmentVariableIsSet("MAGNITE_HOMEPANEL_CHECK")) return runHomeChecks(captures) ? 1 : 0;
     if (qEnvironmentVariableIsSet("MAGNITE_THEMEFADE_CHECK")) return runThemeFadeChecks() ? 1 : 0;
     if (qEnvironmentVariableIsSet("MAGNITE_SMOOTHWHEEL_CHECK")) return runSmoothWheelChecks() ? 1 : 0;
@@ -1070,6 +1220,8 @@ int runUiCheck(const QString &captures) {
         check(TextFit::clippedText(&bar).isEmpty(),"status bar text fits: "+TextFit::clippedText(&bar).join("; "));
     }
     failures+=runHomeChecks(captures);
+    failures+=runSearchIndexChecks();
+    failures+=runSearchPaletteChecks(captures);
     {
         // Models: one workspace, three tabs over the existing Library, Model hub and Downloads pages.
         auto *library=new QLabel("library"), *discover=new QLabel("discover"), *downloads=new QLabel("downloads");

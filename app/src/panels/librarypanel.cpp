@@ -272,6 +272,7 @@ void LibraryPanel::setChatStore(ChatStore *store) {
 }
 
 void LibraryPanel::showAdapters() { m_tabs->setCurrentIndex(Adapters); }
+void LibraryPanel::showModels() { m_tabs->setCurrentIndex(Models); }
 
 void LibraryPanel::updateView() {
     const int page = m_tabs->currentIndex();
