@@ -27,6 +27,8 @@ class BackendClient;
 class LibraryPanel;
 class BasePanel;
 class BlueprintPanel;
+class BlueprintPreview;
+class HomePanel;
 class ModelsPanel;
 class ModelHubPanel;
 class TrainingPanel;
@@ -147,6 +149,8 @@ private:
     AdaptersPanel *m_adaptersPanel;
     ChatPanel *m_chatPanel;
     BlueprintPanel *m_blueprintPanel = nullptr;
+    BlueprintPreview *m_blueprintPreview = nullptr;
+    HomePanel *m_homePanel = nullptr;
     DocsPanel *m_docsPanel = nullptr;
     DownloadManager *m_downloads = nullptr;
     DownloadsPanel *m_downloadsPanel = nullptr;
@@ -173,6 +177,8 @@ private:
     PanelHistory m_panelHistory;
     bool m_walkingHistory = false;
     void syncNavButtons();
+    // What Home shows from other panels: the chat picker's model, the last Blueprint run, library activity.
+    void refreshHome();
     AppStatusBar *m_statusBar = nullptr;
     bool m_telemetryPending = false;
     QPointer<QWidget> m_panelFade;

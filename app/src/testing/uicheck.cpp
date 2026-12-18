@@ -118,6 +118,7 @@
 #include "widgets/focusring.h"
 #include "widgets/busydots.h"
 #include "appstate.h"
+#include "panels/homepanel.h"
 #include "panelhistory.h"
 #include "widgets/modelchip.h"
 #include "widgets/appstatusbar.h"
@@ -623,7 +624,273 @@ int runThemeFadeChecks() {
 }
 }
 
+// Home on its own, with a fixture AppState: what it shows for each model state and for the work that applies.
+int runHomeChecks(const QString &captures) {
+    int failures=0;
+    auto check = [&failures](bool pass,const QString &message) {
+        if (!pass) ++failures;
+        fprintf(stderr,"[ui-check] %s %s\n",pass?"ok:":"FAIL:",qUtf8Printable(message));
+    };
+    {
+        // Home: greeting, prompt by model state, Continue cards only where they apply, this machine, activity.
+        AppState state; state.setBackend(AppState::Backend::Ready);
+        QTemporaryDir homeData; ChatStore homeChats(homeData.path()+"/chats");
+        HomePanel home(nullptr,&state); home.setChatStore(&homeChats);
+        home.setHourProviderForTest([] { return 14; });
+        home.resize(1180,820); home.show(); pump(40);
+        auto *continueSection=home.findChild<QWidget *>("homeContinue");
+        auto *activitySection=home.findChild<QWidget *>("homeActivity");
+        check(home.objectName()=="homePanel" && home.continueCards().isEmpty() && continueSection && !continueSection->isVisibleTo(&home) &&
+              activitySection && !activitySection->isVisibleTo(&home),
+              "with no chats, runs or downloads Home shows no Continue cards and no activity: "+home.continueCards().join(","));
+        if (!captures.isEmpty()) { QDir().mkpath(captures); home.grab().save(QDir(captures).filePath("home-empty.png")); }
+        const QString name=Greeting::userName();
+        check(home.greetingText()==Greeting::variants(14,name).first() && home.findChild<QLabel *>("homeGreeting") &&
+              home.findChild<QLabel *>("homeGreeting")->text()==home.greetingText(),
+              "Home greets by the time of day and the profile name: "+home.greetingText());
+        check(home.summaryText()=="No model is loaded.","an idle Home says no model is loaded: "+home.summaryText());
+
+        auto *prompt=home.findChild<QLineEdit *>("homePrompt");
+        auto *load=home.findChild<QPushButton *>("homeLoadModel");
+        QStringList loads; QObject::connect(&home,&HomePanel::loadModelRequested,[&loads](const QString &id) { loads << id; });
+        if (load) load->click();
+        check(prompt && prompt->placeholderText()=="Choose a model to start" && !prompt->isEnabled() && load && load->isVisibleTo(&home) &&
+              load->text()=="Choose a model" && loads==QStringList{""} && home.findChild<QPushButton *>("homeSend") &&
+              home.findChild<QPushButton *>("homeSend")->isVisibleTo(&home) && !home.findChild<QPushButton *>("homeSend")->isEnabled(),
+              "with no model loaded the prompt asks to choose one and offers the picker");
+        home.setLastModel("qwen3-0.6b-gguf","Qwen3-0.6B"); pump(20);
+        loads.clear(); if (load) load->click();
+        check(load && load->text()=="Load Qwen3-0.6B" && loads==QStringList{"qwen3-0.6b-gguf"},"with a remembered model Home offers to load it");
+
+        state.modelLoading("Qwen3-0.6B"); pump(20);
+        auto *loading=home.findChild<BusyMessage *>("homeLoading");
+        check(loading && loading->isVisibleTo(&home) && loading->text()=="Loading Qwen3-0.6B…" && prompt && !prompt->isVisibleTo(&home) &&
+              load && !load->isVisibleTo(&home),
+              "while a model loads the prompt shows the busy dots and names the model");
+
+        state.modelLoaded({"Qwen3-0.6B","llama.cpp","",943718400}); pump(20);
+        QStringList sent; QObject::connect(&home,&HomePanel::promptSubmitted,[&sent](const QString &text,bool tool) { sent << (tool ? "tool:"+text : text); });
+        if (prompt) { prompt->setFocus(); prompt->setText("hello"); key(prompt,Qt::Key_Return); }
+        check(prompt && prompt->isVisibleTo(&home) && prompt->isEnabled() && prompt->placeholderText()=="Ask Qwen3-0.6B anything. Enter starts a new chat." &&
+              sent==QStringList{"hello"} && prompt->text().isEmpty(),
+              "with a model loaded Enter in the prompt starts a chat with that text: "+sent.join("|"));
+        if (prompt) key(prompt,Qt::Key_Return);
+        check(sent.size()==1,"an empty prompt starts nothing");
+        {
+            QPushButton *chatMode=nullptr,*toolMode=nullptr;
+            for (auto *b : home.findChildren<QPushButton *>("homeMode")) (b->text()=="Tool mode" ? toolMode : chatMode)=b;
+            const bool chatFirst=chatMode && chatMode->isChecked() && toolMode && !toolMode->isChecked();
+            if (toolMode) toolMode->click();
+            if (prompt) { prompt->setText("list my files"); key(prompt,Qt::Key_Return); }
+            if (chatMode) chatMode->click();
+            check(chatFirst && sent.size()==2 && sent.last()=="tool:list my files",
+                  "the prompt starts a chat, or a Tool mode task when Tool mode is chosen: "+sent.join("|"));
+        }
+        check(home.summaryText()=="Qwen3-0.6B is loaded.","Home's summary names the loaded model: "+home.summaryText());
+
+        state.modelFailed("Qwen2.5-7B","not enough GPU memory"); pump(20);
+        loads.clear(); if (load) load->click();
+        check(prompt && !prompt->isEnabled() && prompt->placeholderText().contains("Qwen2.5-7B") && load && load->text()=="Choose another model" &&
+              loads==QStringList{""} && home.findChild<QLabel *>("homePromptError") && home.findChild<QLabel *>("homePromptError")->text().contains("not enough GPU memory"),
+              "a failed load explains itself on Home and offers another model");
+        state.modelLoaded({"Qwen3-0.6B","llama.cpp","",943718400});
+
+        // Continue: each card only when its work exists, in a fixed order.
+        state.upsertActivity({"training:r1","training","support-tone-v2","step 42/100",42}); pump(20);
+        check(home.continueCards()==QStringList{"training"} && continueSection && continueSection->isVisibleTo(&home),
+              "an active training run is the only Continue card: "+home.continueCards().join(","));
+        ChatTree tree; auto at=tree.addChild(ChatTree::kRoot,"user","Summarise the release notes");
+        tree.addChild(at,"assistant","Here is a shorter version that keeps the three breaking changes at the top.");
+        const QString chatId=homeChats.create(); homeChats.save(chatId,tree); pump(20);
+        state.upsertActivity({"dl:x","download","Llama-3.2-3B-Instruct","Running",61}); pump(20);
+        home.setBlueprintRuns(QJsonArray{QJsonObject{{"id","run-29"},{"name","Invoice sorter"},{"status","completed"},{"created",QDateTime::currentMSecsSinceEpoch()}}}); pump(20);
+        check(home.continueCards()==QStringList{"training","chat","download","blueprint"},
+              "Continue lists training, the last chat, the download and the last blueprint run: "+home.continueCards().join(","));
+        pump(40);
+        QStringList squeezed;
+        for (auto *card : home.findChildren<QPushButton *>("homeCard")) {
+            auto *title=card->findChild<QLabel *>("homeCardTitle");
+            if (!card->isVisibleTo(&home) || !title || !title->isVisibleTo(card) || card->height()<card->layout()->minimumSize().height())
+                squeezed << card->property("card").toString()+QString(" %1px").arg(card->height());
+        }
+        check(squeezed.isEmpty(),"every Continue card shows its whole content, a card added later too: "+squeezed.join(", "));
+        check(home.summaryText()=="Qwen3-0.6B is loaded. 1 run is training and 1 model is downloading.",
+              "Home's summary counts the work under way: "+home.summaryText());
+        QString openedRun,openedChat,openedBlueprint; int downloadsOpened=0;
+        QObject::connect(&home,&HomePanel::openRunRequested,[&openedRun](const QString &id) { openedRun=id; });
+        QObject::connect(&home,&HomePanel::openChatRequested,[&openedChat](const QString &id) { openedChat=id; });
+        QObject::connect(&home,&HomePanel::openBlueprintRunRequested,[&openedBlueprint](const QString &id) { openedBlueprint=id; });
+        QObject::connect(&home,&HomePanel::openDownloadsRequested,[&downloadsOpened] { ++downloadsOpened; });
+        for (auto *card : home.findChildren<QPushButton *>("homeCard")) card->click();
+        check(openedRun=="r1" && openedChat==chatId && openedBlueprint=="run-29" && downloadsOpened==1,
+              "each Continue card opens its own place");
+        {
+            home.setTrainingJob(QJsonObject{{"id","r1"},{"loss",1.26},{"current_step",42},{"total_steps",100},{"config",QJsonObject{{"rank",8}}},
+                {"history",QJsonArray{QJsonObject{{"step",10},{"loss",2.1}},QJsonObject{{"step",42},{"loss",1.26}}}}});
+            home.setDownloadDetail(QJsonObject{{"id","dl:x"},{"bytes_done",1.2e9},{"bytes_total",2.0e9},{"bytes_per_second",4e6},{"file","Llama-3.2-3B-Instruct-Q4_K_M.gguf"},{"eta_seconds",180}});
+            pump(20);
+            QString trainingFooter,downloadFooter,downloadMeta; bool chart=false;
+            for (auto *card : home.findChildren<QPushButton *>("homeCard")) {
+                const auto footer=card->findChild<QLabel *>("homeCardFooter");
+                if (card->property("card")=="training") { trainingFooter=footer->text(); chart=card->findChild<QWidget *>("homeLossChart") && card->findChild<QWidget *>("homeLossChart")->isVisibleTo(card); }
+                if (card->property("card")=="download") { downloadFooter=footer->text(); downloadMeta=card->findChild<QLabel *>("homeCardMeta")->text(); }
+            }
+            check(chart && trainingFooter=="Loss 1.26 · Step 42/100 · LoRA r8","the training card draws its loss and reads loss, step and rank: "+trainingFooter);
+            check(downloadFooter=="1.2 GB / 2.0 GB · Q4_K_M · ~3 min" && downloadMeta=="4.0 MB/s",
+                  "the download card reads bytes, variant and time left, with its speed: "+downloadFooter+" | "+downloadMeta);
+        }
+        bool cardsReadable=true;
+        for (auto *card : home.findChildren<QPushButton *>("homeCard"))
+            cardsReadable=cardsReadable && card->focusPolicy()!=Qt::NoFocus && !card->accessibleName().isEmpty();
+        check(cardsReadable,"Continue cards are keyboard buttons with accessible names");
+        const QString longRun="a-very-long-training-run-name-for-the-support-tone-adapter-v2-final-final";
+        state.upsertActivity({"training:r1","training",longRun,"step 42/100",42}); pump(40);
+        QLabel *runTitle=nullptr;
+        for (auto *card : home.findChildren<QPushButton *>("homeCard"))
+            if (card->property("card")=="training") runTitle=card->findChild<QLabel *>("homeCardTitle");
+        check(runTitle && runTitle->text().contains(QChar(0x2026)) && runTitle->toolTip()==longRun && TextFit::clippedText(&home).isEmpty(),
+              "a long run name elides on its card and keeps the full name in the tooltip: "+TextFit::clippedText(&home).join("; "));
+        state.removeActivity("training:r1"); state.removeActivity("dl:x"); home.setBlueprintRuns({}); pump(20);
+        check(home.continueCards()==QStringList{"chat"},"finished work leaves Continue: "+home.continueCards().join(","));
+        state.upsertActivity({"dl:x","download","Llama-3.2-3B-Instruct","Running",61}); pump(40);
+        {
+            QList<int> widths; for (auto *card : home.findChildren<QPushButton *>("homeCard")) widths << card->width();
+            const int row=continueSection ? continueSection->width() : 0;
+            check(widths.size()==2 && widths[0]>row*0.4 && widths[1]>row*0.4,
+                  QString("two Continue cards share the row instead of leaving a column empty: %1 of %2px").arg(widths.value(0)).arg(row));
+        }
+        state.removeActivity("dl:x"); pump(20);
+
+        // Actions.
+        int runs=0,finds=0,blueprints=0;
+        QObject::connect(&home,&HomePanel::newRunRequested,[&runs] { ++runs; });
+        QObject::connect(&home,&HomePanel::findModelRequested,[&finds] { ++finds; });
+        QObject::connect(&home,&HomePanel::newBlueprintRequested,[&blueprints] { ++blueprints; });
+        QStringList actionLabels;
+        if (auto *actions=home.findChild<QWidget *>("homeActions"))
+            for (auto *button : actions->findChildren<QPushButton *>()) { actionLabels << button->text(); button->click(); }
+        check(actionLabels==QStringList{"New training run","Find a model","New blueprint"} && runs==1 && finds==1 && blueprints==1,
+              "Home offers New training run, Find a model and New blueprint: "+actionLabels.join(", "));
+
+        // This machine and recent activity.
+        auto *machine=home.findChild<QWidget *>("homeMachine");
+        const bool machineHiddenFirst=machine && !machine->isVisibleTo(&home);
+        home.applyStats(QJsonObject{{"models",QJsonObject{{"total",6}}},{"adapters",QJsonObject{{"total",3}}},{"knowledge",QJsonObject{{"documents",2}}}});
+        home.applyStorage(QJsonObject{{"models",QJsonObject{{"bytes",18.4e9}}},{"free_bytes",412e9},{"disk_total_bytes",1000e9},{"data_directory","/home/ada/.magnite"}});
+        home.setTelemetry(QJsonObject{{"used_bytes",7.3e9},{"total_bytes",12e9},{"kind","VRAM"}}); pump(20);
+        QStringList machineText; if (machine) for (auto *label : machine->findChildren<QLabel *>()) if (label->isVisibleTo(machine)) machineText << label->text();
+        const QString joined=machineText.join("|");
+        check(machineHiddenFirst && machine && machine->isVisibleTo(&home) && joined.contains("6|Models") && joined.contains("3|Adapters") &&
+              joined.contains("2|Knowledge") && joined.contains("7.3 GB of 12.0 GB") && joined.contains("18.4 GB · 412.0 GB free") &&
+              joined.contains(".magnite"),
+              "This machine shows counts, VRAM, model storage and the data folder: "+joined);
+        QList<ActivityEntry> entries;
+        for (int i=0;i<8;++i) entries.append({QString("model-%1").arg(i),"Download","Completed",{},QDateTime::currentDateTime().addSecs(-60*(i+2))});
+        home.setRecentActivity(entries);
+        home.applyTrainingJobs(QJsonArray{QJsonObject{{"id","r9"},{"name","support-tone-v1"},{"status","done"},{"base_model","Qwen/Qwen3-0.6B"},
+                                                      {"created_at",QDateTime::currentDateTimeUtc().addSecs(-30).toString(Qt::ISODate)}}});
+        home.setBlueprintRuns(QJsonArray{QJsonObject{{"id","run-30"},{"name","Rename scans"},{"status","failed"},{"created",QDateTime::currentMSecsSinceEpoch()-45000}}});
+        pump(20);
+        const auto rowKinds=[&home] { QStringList kinds; for (auto *row : home.findChildren<QPushButton *>("homeActivityRow")) if (row->isVisible()) kinds << row->property("kind").toString(); return kinds; };
+        QStringList allKinds=rowKinds();
+        check(activitySection && activitySection->isVisibleTo(&home) && allKinds.mid(0,4)==QStringList{"chat","run","blueprint","model"},
+              "Recent activity mixes chats, training runs, blueprint runs and model events, newest first: "+allKinds.join(","));
+        QStringList headers; if (activitySection) for (auto *label : activitySection->findChildren<QLabel *>("homeActivityHeader")) headers << label->text();
+        auto *heading=activitySection ? activitySection->findChild<QLabel *>("homeCardHeading") : nullptr;
+        check(headers==QStringList{"Name","Kind","Model","When"} && heading && heading->mapTo(activitySection,QPoint(0,0)).x()>=12,
+              "Recent activity has padded heading and Name, Kind, Model and When columns: "+headers.join(","));
+        QStringList filterKinds;
+        for (auto *filter : home.findChildren<QPushButton *>("homeActivityFilter")) {
+            filter->click(); pump(10);
+            QStringList kinds=rowKinds(); kinds.removeDuplicates(); filterKinds << filter->text()+"="+kinds.join("+");
+        }
+        for (auto *filter : home.findChildren<QPushButton *>("homeActivityFilter")) if (filter->text()=="All") filter->click();
+        check(filterKinds==QStringList{"All=chat+run+blueprint+model","Chats=chat","Runs=run+blueprint","Models=model"},
+              "the activity filters show chats, runs or models: "+filterKinds.join(" "));
+        QString openedFromRow;
+        QObject::connect(&home,&HomePanel::openRunRequested,[&openedFromRow](const QString &id) { openedFromRow=id; });
+        for (auto *row : home.findChildren<QPushButton *>("homeActivityRow")) if (row->property("kind")=="run") { row->click(); break; }
+        check(openedFromRow=="r9","an activity row opens what it names");
+        QList<ActivityEntry> many;
+        for (int i=0;i<30;++i) many.append({QString("model-%1").arg(i),"Download","Completed",{},QDateTime::currentDateTime().addSecs(-60*(i+2))});
+        home.setRecentActivity(many);
+        home.resize(1180,820); pump(40); const int shortRows=rowKinds().size();
+        home.resize(1180,1400); pump(40); const int tallRows=rowKinds().size();
+        check(shortRows>=6 && tallRows>shortRows,QString("a taller window shows more activity rows: %1 then %2").arg(shortRows).arg(tallRows));
+        {
+            // Each row is a full-height row with its columns in order under their headings.
+            QStringList broken;
+            for (auto *row : home.findChildren<QPushButton *>("homeActivityRow")) {
+                if (!row->isVisible()) continue;
+                const auto metas=row->findChildren<QLabel *>("homeActivityMeta");
+                auto *name=row->findChild<QLabel *>("homeActivityName"); auto *when=row->findChild<QLabel *>("homeActivityWhen");
+                const bool ordered=name && when && metas.size()==2 && name->geometry().right()<metas[0]->x() &&
+                                   metas[0]->geometry().right()<metas[1]->x() && metas[1]->geometry().right()<when->x() && when->geometry().right()<=row->width();
+                if (row->height()!=40 || !ordered) {
+                    QStringList at; for (QWidget *w : {static_cast<QWidget *>(name),static_cast<QWidget *>(metas.value(0)),static_cast<QWidget *>(metas.value(1)),static_cast<QWidget *>(when)})
+                        if (w) at << QString("%1+%2").arg(w->x()).arg(w->width());
+                    broken << QString("%1 (%2px; %3 in %4)").arg(name ? name->text() : "?").arg(row->height()).arg(at.join(" ")).arg(row->width());
+                }
+            }
+            check(broken.isEmpty(),"activity rows are 40px with Name, Kind, Model and When in order: "+broken.mid(0,3).join(", "));
+            QList<int> headerX, rowX;
+            if (activitySection) for (auto *h : activitySection->findChildren<QLabel *>("homeActivityHeader")) headerX << h->mapTo(activitySection,QPoint(0,0)).x();
+            for (auto *row : home.findChildren<QPushButton *>("homeActivityRow")) if (row->isVisible()) {
+                for (auto *l : {row->findChild<QLabel *>("homeActivityName")}) rowX << l->mapTo(activitySection,QPoint(0,0)).x();
+                for (auto *l : row->findChildren<QLabel *>("homeActivityMeta")) rowX << l->mapTo(activitySection,QPoint(0,0)).x();
+                break;
+            }
+            check(headerX.size()==4 && rowX.size()==3 && headerX.mid(0,3)==rowX,
+                  [&] { QStringList h,r; for (int x : headerX) h << QString::number(x); for (int x : rowX) r << QString::number(x);
+                      return "activity column headings line up with the rows: "+h.join(",")+" vs "+r.join(","); }());
+        }
+        home.resize(1920,1000); pump(40);
+        auto *column=home.findChild<QWidget *>("homeColumn");
+        check(column && column->width()>=1550,QString("on a wide window Home's content grows with it: %1px of %2px").arg(column ? column->width() : 0).arg(home.width()));
+        home.resize(1180,820); home.setRecentActivity(entries); pump(40);
+        {
+            // A download's progress tick updates Home in place: no rebuilt rows, no chat file read per tick.
+            auto rows=home.findChildren<QWidget *>("homeActivityRow");
+            QPointer<QWidget> firstRow=rows.isEmpty() ? nullptr : rows.first();
+            QString preview;
+            for (auto *card : home.findChildren<QPushButton *>("homeCard"))
+                if (card->property("card")=="chat") preview=card->findChild<QLabel *>("homeCardBody")->text();
+            QFile::remove(homeData.path()+"/chats/"+chatId+".json");   // the store does not notice; only a re-read would
+            for (int tick=0;tick<3;++tick) { state.upsertActivity({"dl:y","download","Llama-3.2-3B-Instruct","Running",10+tick}); pump(5); }
+            QString after;
+            for (auto *card : home.findChildren<QPushButton *>("homeCard"))
+                if (card->property("card")=="chat") after=card->findChild<QLabel *>("homeCardBody")->text();
+            check(firstRow && home.findChildren<QWidget *>("homeActivityRow").first()==firstRow.data() && !preview.isEmpty() && after==preview,
+                  "a download tick updates Home in place without rebuilding activity rows or re-reading the chat");
+            state.removeActivity("dl:y"); pump(20);
+        }
+        if (!captures.isEmpty()) {
+            // Everything at once, as in the mockup's "Shell + Home" artboard.
+            state.upsertActivity({"training:r1","training","support-tone-v2","step 42/100",42});
+            state.upsertActivity({"dl:x","download","Llama-3.2-3B-Instruct","Running",61});
+            home.setBlueprintRuns(QJsonArray{QJsonObject{{"id","run-29"},{"name","Invoice sorter"},{"status","completed"},{"created",QDateTime::currentMSecsSinceEpoch()-3600000}}});
+            home.setTrainingJob(QJsonObject{{"id","r1"},{"loss",1.26},{"current_step",42},{"total_steps",100},{"config",QJsonObject{{"rank",8}}},
+                {"history",QJsonArray{QJsonObject{{"step",10},{"loss",2.1}},QJsonObject{{"step",20},{"loss",1.7}},QJsonObject{{"step",30},{"loss",1.4}},QJsonObject{{"step",42},{"loss",1.26}}}}});
+            home.setDownloadDetail(QJsonObject{{"id","dl:x"},{"bytes_done",1.2e9},{"bytes_total",2.0e9},{"bytes_per_second",4e6},{"file","Llama-3.2-3B-Instruct-Q4_K_M.gguf"},{"eta_seconds",180}});
+            home.setTelemetry(QJsonObject{{"used_bytes",7.3e9},{"total_bytes",12e9},{"kind","VRAM"},{"device","NVIDIA GeForce RTX 3060"}});
+            pump(60);
+            home.grab().save(QDir(captures).filePath("home-populated.png"));
+            home.resize(1700,970); pump(60);   // the panel of a maximized 1920x1080 window
+            home.grab().save(QDir(captures).filePath("home-populated-wide.png"));
+            home.resize(1180,820); pump(40);
+            state.removeActivity("training:r1"); state.removeActivity("dl:x"); home.setBlueprintRuns({}); pump(20);
+        }
+        home.resize(900,700); pump(40);
+        check(TextFit::clippedText(&home).isEmpty(),"Home text fits at 900px: "+TextFit::clippedText(&home).join("; "));
+        state.setBackend(AppState::Backend::Reconnecting); pump(20);
+        check(prompt && !prompt->isEnabled() && home.summaryText().startsWith("No model is loaded"),
+              "a lost backend leaves Home's prompt disabled, never stuck on the old model");
+    }
+    return failures;
+}
+
 int runUiCheck(const QString &captures) {
+    if (qEnvironmentVariableIsSet("MAGNITE_HOMEPANEL_CHECK")) return runHomeChecks(captures) ? 1 : 0;
     if (qEnvironmentVariableIsSet("MAGNITE_THEMEFADE_CHECK")) return runThemeFadeChecks() ? 1 : 0;
     if (qEnvironmentVariableIsSet("MAGNITE_SMOOTHWHEEL_CHECK")) return runSmoothWheelChecks() ? 1 : 0;
     if (qEnvironmentVariableIsSet("MAGNITE_BLUEPRINTS_LIVE_CHECK")) {
@@ -802,6 +1069,7 @@ int runUiCheck(const QString &captures) {
               "a stopped service offers Restart in the status bar");
         check(TextFit::clippedText(&bar).isEmpty(),"status bar text fits: "+TextFit::clippedText(&bar).join("; "));
     }
+    failures+=runHomeChecks(captures);
     {
         // Models: one workspace, three tabs over the existing Library, Model hub and Downloads pages.
         auto *library=new QLabel("library"), *discover=new QLabel("discover"), *downloads=new QLabel("downloads");

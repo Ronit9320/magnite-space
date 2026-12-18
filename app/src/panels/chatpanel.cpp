@@ -1200,6 +1200,29 @@ void ChatPanel::stopActivity() {
     if (m_streaming) onStop();
 }
 
+QString ChatPanel::chosenModelLabel() const {
+    const QString id = selectedModelId();
+    return id.isEmpty() ? QString() : modelLabel(id);
+}
+
+bool ChatPanel::startChatWith(const QString &text, bool toolMode) {
+    if (isBusy()) return false;
+    if (toolMode && m_toolMode) {
+        if (m_toolMode->hasActiveTask()) return false;
+        showMode(1);
+        if (auto *task = m_toolMode->findChild<QPlainTextEdit *>("toolTaskInput")) {
+            task->setPlainText(text);
+            task->moveCursor(QTextCursor::End);
+            task->setFocus();
+        }
+        return true;
+    }
+    onClearChat();
+    m_input->setPlainText(text);
+    if (m_modelLoaded) onSend();
+    return true;
+}
+
 void ChatPanel::onClearChat() {
     showOrdinaryChat();
     // "New chat": the chat on screen stays saved, a blank one takes its place.

@@ -159,6 +159,9 @@ set(MAGNITE_SOURCES
     src/panels/downloadspanel.h
     src/panels/greeting.cpp
     src/panels/greeting.h
+    src/panels/homepanel.cpp
+    src/panels/homepanel.h
+    src/panels/activityentry.h
     src/panels/librarypanel.cpp
     src/panels/messagerow.cpp
     src/panels/messagerow.h
