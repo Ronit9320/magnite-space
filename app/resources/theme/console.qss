@@ -972,3 +972,10 @@ QLabel#searchPaletteTitle { background: transparent; color: @textPrimary; font-s
 QLabel#searchPaletteMeta, QLabel#searchPaletteKindLabel, QLabel#searchPaletteHint, QLabel#searchPaletteEmpty { background: transparent; color: @textMuted; font-size: 12px; }
 QLabel#searchPaletteKey { background: @surfaceFillHover; color: @textSecondary; border-radius: 4px; padding: 1px 5px; font-family: @monoFont; font-size: 11px; }
 QFrame#adapterCard[searchHit="true"] { background: @surfaceFillHover; }
+
+/* ── Chat header ───────────────────────────────────────────────────────── */
+QPushButton#chatTitleMenu { background: transparent; border: none; border-radius: 6px; padding: 0; min-height: 0; color: @textPrimary; font-family: @headingFont; font-size: 14px; font-weight: 600; }
+QPushButton#chatTitleMenu:hover, QPushButton#chatTitleMenu:focus { background: @surfaceFillHover; }
+QPushButton#chatTitleMenu:disabled { color: @textPrimary; background: transparent; }
+QPushButton#chatAdapterChip { background: @surfaceFillHover; border: none; border-radius: 6px; padding: 4px 9px; min-height: 0; font-size: 12px; color: @textSecondary; }
+QPushButton#chatAdapterChip:hover, QPushButton#chatAdapterChip:focus { background: @surfaceFillActive; color: @textPrimary; }

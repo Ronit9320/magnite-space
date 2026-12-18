@@ -104,7 +104,7 @@ QString modelId(QString repo) {
 }
 
 
-bool runModelBlueprintAcceptance(BlueprintPreview &session, BlueprintPanel &panel, ChatPanel &chat,
+bool runModelBlueprintAcceptance(BlueprintPreview &session, BlueprintPanel &panel,
     const QString &model, const QString &reasoningModel, const QString &captures) {
     const auto check = [](bool passed, const char *step) {
         fprintf(stderr, "[blueprints-model] %s %s\n", passed ? "ok:" : "FAIL:", step);
@@ -278,11 +278,11 @@ bool runModelBlueprintAcceptance(BlueprintPreview &session, BlueprintPanel &pane
     if (!captures.isEmpty()) panel.grab().save(QDir(captures).filePath("trained-blueprint-run.png"));
     back();
     if (!check(open() && visibleText(panel, "Revision 2"), "the trained revision reopens from the native library")) return false;
-    chat.showBlueprint(id);
-    if (!check(waitFor([&] { return visibleNamed<QPlainTextEdit>(chat, "Workflow inputs"); }),
+    panel.showConversation(id);   // "Run a workflow" lives in Blueprints (Phase 4)
+    if (!check(waitFor([&] { return visibleNamed<QPlainTextEdit>(panel, "Workflow inputs"); }),
                "Conversation loads inputs from the saved trained revision")) return false;
-    visibleNamed<QPlainTextEdit>(chat, "Workflow inputs")->setPlainText(question);
-    const auto send = [&] { return visibleButton(chat, "Run workflow"); };
+    visibleNamed<QPlainTextEdit>(panel, "Workflow inputs")->setPlainText(question);
+    const auto send = [&] { return visibleButton(panel, "Run workflow"); };
     if (waitFor([&] { return send() && send()->isEnabled(); })) send()->click();
     const bool chatFinished = waitFor([&] {
         const auto run = latest();
@@ -290,7 +290,7 @@ bool runModelBlueprintAcceptance(BlueprintPreview &session, BlueprintPanel &pane
     }, 35000);
     if (!check(chatFinished && latest()["status"] == "passed" && latest()["revision"].toInt() == 2 &&
                latest()["result"] == editorRun["result"], "chat runs the same saved revision and returns the same result")) return false;
-    if (!captures.isEmpty()) chat.grab().save(QDir(captures).filePath("trained-blueprint-chat.png"));
+    if (!captures.isEmpty()) panel.grab().save(QDir(captures).filePath("trained-blueprint-chat.png"));
 
     auto linked = trained;
     auto linkedNodes = linked["nodes"].toArray();
@@ -834,9 +834,14 @@ int runLiveBlueprintChecks(const QString &captures) {
     ChatPanel chat;
     auto *tasks = new ConversationRunPanel(&session, ConversationRunPanel::Mode::Tool);
     auto *workflows = new ConversationRunPanel(&session, ConversationRunPanel::Mode::Blueprint);
-    chat.setRunPanels(tasks, workflows);
-    QObject::connect(workflows, &ConversationRunPanel::runRequested, &panel, &BlueprintPanel::openRun);
-    QObject::connect(&panel, &BlueprintPanel::conversationRequested, &chat, &ChatPanel::showBlueprint);
+    chat.setRunPanels(tasks);
+    panel.setConversationPanel(workflows);   // Phase 4: "Run a workflow" is a Blueprints page, not a Chat mode
+    // The workflow conversation's widgets, shown or not (the page is behind the editor while it publishes).
+    const auto workflowNamed = [workflows](const QString &name) -> QWidget * {
+        for (auto *widget : workflows->findChildren<QWidget *>())
+            if (widget->accessibleName() == name) return widget;
+        return nullptr;
+    };
     Theme::setDark(true);
     panel.resize(1000, 680);
     panel.show();
@@ -874,10 +879,11 @@ int runLiveBlueprintChecks(const QString &captures) {
     check(visibleNamed<ModelPicker>(chat, "Model") && visibleNamed<QPlainTextEdit>(chat, "Chat message"),
           "Chat opens with the local model controls and model test composer");
     capture(chat, "live-conversation-chat-dark");
-    if (auto *mode = visibleButton(chat, "Blueprint")) mode->click();
-    check(visibleText(chat, "Open your draft in Blueprints") &&
-          visibleButton(chat, "Open Blueprints") && !visibleNamed<ModelPicker>(chat, "Model"),
-          "the Workflow view explains unpublished drafts and links to the library");
+    panel.showConversation();
+    check(panel.showingConversation() && visibleText(panel, "Open your draft in Blueprints") &&
+          visibleButton(panel, "Open Blueprints") && !visibleNamed<ModelPicker>(panel, "Model"),
+          "Blueprints' Run a workflow page explains unpublished drafts and links to the library");
+    panel.showLibrary();
 
     pump();
     if (auto *open = visibleButton(panel, "Open")) open->click();
@@ -1000,12 +1006,14 @@ int runLiveBlueprintChecks(const QString &captures) {
     if (!check(until([&] { return !session.published().isEmpty() && visibleText(panel, "Revision 1"); }),
                "saving publishes a backend revision from the native editor")) return failures;
     // The bundled examples are listed too, so the picker keeps its choice; the new revision joins the list.
+    // Rewritten (Phase 4): the workflow page sits behind the editor in the same workspace, so its picker
+    // is checked without being on screen.
     check(until([&] {
-        auto *picker = visibleNamed<QComboBox>(chat, "Saved blueprint");
+        auto *picker = qobject_cast<QComboBox *>(workflowNamed("Saved blueprint"));
         if (!picker || picker->findData(graphId) < 0) return false;
         if (picker->currentData().toString() != graphId) picker->setCurrentIndex(picker->findData(graphId));
-        return picker->currentData().toString() == graphId && visibleNamed<QPlainTextEdit>(chat, "Workflow inputs");
-    }), "the open Conversation picker updates when the draft is published");
+        return picker->currentData().toString() == graphId && workflowNamed("Workflow inputs");
+    }), "the Run a workflow picker updates when the draft is published");
     if (auto *mode = visibleButton(chat, "Tool mode")) mode->click();
     auto *taskSend = visibleButton(chat, "Send ↑");
     if (auto *message = visibleNamed<QPlainTextEdit>(chat, "Task message")) message->setPlainText("Help with a task.");
@@ -1014,19 +1022,19 @@ int runLiveBlueprintChecks(const QString &captures) {
           "Tool mode offers a model picker and disables sending without a loaded model");
     capture(chat, "live-conversation-tool-light");
     if (auto *open = visibleButton(panel, "Open in Conversation")) open->click();
-    auto *picker = visibleNamed<QComboBox>(chat, "Saved blueprint");
-    auto *send = visibleButton(chat, "Run workflow");
+    auto *picker = visibleNamed<QComboBox>(panel, "Saved blueprint");
+    auto *send = visibleButton(panel, "Run workflow");
     check(picker && picker->currentData().toString() == graphId && picker->currentText().contains("Rev 1") &&
-          until([&] { return visibleNamed<QPlainTextEdit>(chat, "Workflow inputs"); }) &&
-          !visibleNamed<QPlainTextEdit>(chat, "Task message"),
-          "opening in Conversation selects the saved revision and its Workflow inputs");
+          until([&] { return visibleNamed<QPlainTextEdit>(panel, "Workflow inputs"); }) &&
+          panel.showingConversation(),
+          "Open in Conversation shows Run a workflow with the saved revision and its Workflow inputs");
     // Dirty edits to the editor must not change what runs from chat.
     auto changed = draft;
     changed["revision"] = 1;
     changed["name"] = "Unpublished edits";
     session.saveBlueprint(changed);
     const auto openRequest = QString::fromUtf8(R"({"request":{"action":"open","target":"https://example.com/blueprint-check"}})");
-    if (auto *message = visibleNamed<QPlainTextEdit>(chat, "Workflow inputs")) message->setPlainText(openRequest);
+    if (auto *message = visibleNamed<QPlainTextEdit>(panel, "Workflow inputs")) message->setPlainText(openRequest);
     if (until([&] { return send && send->isEnabled(); })) {
         send->setFocus();
         QKeyEvent press(QEvent::KeyPress, Qt::Key_Space, Qt::NoModifier);
@@ -1034,20 +1042,20 @@ int runLiveBlueprintChecks(const QString &captures) {
         QCoreApplication::sendEvent(send, &press);
         QCoreApplication::sendEvent(send, &release);
     }
-    if (!check(until([&] { return visibleButton(chat, "Deny") && visibleText(chat, "Check an action"); }),
+    if (!check(until([&] { return visibleButton(panel, "Deny") && visibleText(panel, "Check an action"); }),
                "keyboard send runs the saved graph and pauses at the exact approval")) return failures;
     const auto runId = session.chatRuns().last().toObject()["id"].toString();
     const auto record = session.run(runId);
     check(record["revision"] == 1 && record["blueprintId"] == graphId &&
-          visibleText(chat, "https://example.com/blueprint-check") && !visibleText(chat, "\"messages\": null"),
+          visibleText(panel, "https://example.com/blueprint-check") && !visibleText(panel, "\"messages\": null"),
           "chat shows the persisted revision, submitted inputs, and exact target");
-    capture(chat, "live-chat-approval-light");
+    capture(panel, "live-chat-approval-light");
 
-    auto *openRun = visibleButton(chat, "Open full run");
+    auto *openRun = visibleButton(panel, "Open full run");
     if (openRun) openRun->click();
     // The run page loads its record from the backend; a slow runner needs more than one pump.
     if (!check(until([&] { return visibleText(panel, runId) && visibleButton(panel, "Deny"); }),
-               "chat links to the same pending run in Blueprints"))
+               "Run a workflow links to the same pending run"))
         std::fprintf(stderr, "[blueprints-live]   Open full run %s; run id shown: %s; Deny shown: %s\n",
                      openRun ? "clicked" : "button not found", visibleText(panel, runId) ? "yes" : "no",
                      visibleButton(panel, "Deny") ? "yes" : "no");
@@ -1061,11 +1069,16 @@ int runLiveBlueprintChecks(const QString &captures) {
     check(until([&] { return visibleButton(panel, "Deny") && visibleButton(panel, "Deny")->isEnabled(); }),
           "the pending decision is restored on reconnect");
     if (auto *deny = visibleButton(panel, "Deny")) deny->click();
-    check(waitForState(session, runId, "failed") && visibleText(chat, "Denied") && visibleText(panel, "Tool action ended"),
-          "denial updates the same durable run on both surfaces");
-    if (auto *details = visibleButton(chat, "Show action details")) details->click();
-    check(visibleText(chat, "https://example.com/blueprint-check"),
+    // Rewritten (Phase 4): run and conversation are pages of one workspace, so the denial is checked on the
+    // run, then on the conversation it came from.
+    check(waitForState(session, runId, "failed") && until([&] { return visibleText(panel, "Tool action ended"); }),
+          "denial ends the durable run");
+    panel.showConversation();
+    check(until([&] { return visibleText(panel, "Denied"); }), "the conversation the run came from shows the denial");
+    if (auto *details = visibleButton(panel, "Show action details")) details->click();
+    check(visibleText(panel, "https://example.com/blueprint-check"),
           "a settled activity block can reopen the action details reviewed in this session");
+    panel.openRun(runId);   // back to the run page for the checks below
     Theme::setDark(true);
     pump();
     capture(panel, "live-run-failure-dark");
@@ -1925,7 +1938,7 @@ int runLiveBlueprintChecks(const QString &captures) {
     const auto testModel = qEnvironmentVariable("MAGNITE_BLUEPRINTS_LIVE_MODEL");
     const auto adapterModel = qEnvironmentVariable("MAGNITE_BLUEPRINTS_ACCEPTANCE_MODEL");
     if (!adapterModel.isEmpty())
-        check(runModelBlueprintAcceptance(session, panel, chat, adapterModel, testModel, captures),
+        check(runModelBlueprintAcceptance(session, panel, adapterModel, testModel, captures),
               "clean-profile model and adapter acceptance");
     {
         // GGUF models run in Model and Reasoning nodes; the picker names their format.
@@ -2045,9 +2058,9 @@ int runLiveBlueprintChecks(const QString &captures) {
                     if (auto *history = visibleButton(panel, "Run history")) history->click();
                     pump(300);
                     capture(panel, "live-run-history");
-                    if (auto *mode = visibleButton(chat, "Blueprint")) mode->click();
+                    panel.showConversation();
                     pump(500);
-                    capture(chat, "live-conversation-blueprint");
+                    capture(panel, "live-conversation-blueprint");
                 }
             }
         }

@@ -38,6 +38,7 @@
 #include "widgets/namedialog.h"
 #include "panels/settingspanel.h"
 #include "panels/docspanel.h"
+#include <QMenu>
 #include <QLineEdit>
 #include <QElapsedTimer>
 #include "widgets/searchpalette.h"
@@ -190,6 +191,35 @@ void MainWindow::runSelfTest() {
             switchPanel(PanelHome);
         }
         {
+            // Chat header: the title's Rename and Delete use the same questions as Recents.
+            ChatTree tree; tree.addChild(ChatTree::kRoot, "user", "Header menu check");
+            const QString id = m_chatStore->create(); m_chatStore->save(id, tree);
+            const auto askTitle = m_historyController->askTitle; const auto confirmDelete = m_historyController->confirmDelete;
+            QString asked;
+            m_historyController->askTitle = [&asked](const QString &current) { asked = current; return QStringLiteral("Renamed from the header"); };
+            m_historyController->confirmDelete = [](const QString &) { return true; };
+            switchPanel(PanelChat);
+            m_chatPanel->openChat(id);
+            auto *title = m_chatPanel->findChild<QPushButton *>("chatTitleMenu");
+            auto trigger = [title](const QString &text) { if (title && title->menu()) for (auto *a : title->menu()->actions()) if (a->text() == text) { a->trigger(); return; } };
+            trigger("Rename…");
+            QString now; for (const auto &row : m_chatStore->list()) if (row.id == id) now = row.title;
+            checkC(asked == "Header menu check" && now == "Renamed from the header" && title && title->toolTip() == now,
+                   "the chat header's Rename asks for a name and renames the chat");
+            trigger("Delete…");
+            bool gone = true; for (const auto &row : m_chatStore->list()) gone = gone && row.id != id;
+            checkC(gone && m_chatPanel->currentChatId().isEmpty(), "the chat header's Delete deletes the chat and leaves a blank one");
+            m_historyController->askTitle = askTitle; m_historyController->confirmDelete = confirmDelete;
+            if (m_blueprintPanel) {
+                openSearchItem({"command", "run-workflow", "Run workflow…", {}, {}});
+                checkC(m_stack->currentIndex() == PanelBlueprints && m_blueprintPanel->showingConversation(),
+                       "the Run workflow… command opens Run a workflow in Blueprints");
+                QStringList modes; for (auto *b : m_chatPanel->findChildren<QPushButton *>("conversationMode")) modes << b->text();
+                checkC(modes == QStringList{"Chat", "Tool mode"}, "Chat offers Chat and Tool mode; workflows run from Blueprints");
+                m_blueprintPanel->showLibrary();
+            }
+        }
+        {
             // Help and docs (profile menu) and F1 open Docs; the sidebar has no Docs or Settings item.
             switchPanel(PanelChat);
             emit m_sidebar->profile()->helpRequested();
@@ -276,7 +306,7 @@ void MainWindow::runSelfTest() {
         QApplication::sendEvent(composer, &send);
         checkC(composer->toPlainText().isEmpty(), "Enter does not insert composer newline");
         auto *chatSettings = m_chatPanel->findChild<QWidget *>("chatSettings");
-        auto *settingsToggle = m_chatPanel->findChild<QPushButton *>("chatSettingsToggle");
+        auto *settingsToggle = m_chatPanel->findChild<QPushButton *>("chatSettingsButton");
         checkC(chatSettings->isHidden(), "chat model settings collapsed by default");
         settingsToggle->click();
         checkC(!chatSettings->isHidden(), "chat model settings expand");
@@ -376,8 +406,10 @@ void MainWindow::runSelfTest() {
                "Knowledge replaces the Model settings drawer");
         if (knowledgeToggle) knowledgeToggle->click();
         checkC(drawer && !drawer->isVisibleTo(m_chatPanel), "Knowledge can be closed while keeping Conversation open");
-        checkC(m_chatPanel->findChild<QWidget *>("conversationLogo") && emptyChat && emptyChat->isVisibleTo(m_chatPanel),
-               "New conversation shows the static logo and greeting");
+        // Rewritten (Phase 4): Home carries the welcome; an empty chat keeps its greeting, without the logo.
+        auto *logo = m_chatPanel->findChild<QWidget *>("conversationLogo");
+        checkC(!(logo && logo->isVisibleTo(m_chatPanel)) && emptyChat && emptyChat->isVisibleTo(m_chatPanel),
+               "a new chat shows its greeting without the logo");
         switchPanel(PanelSettings);
 
         // Settings round-trips.

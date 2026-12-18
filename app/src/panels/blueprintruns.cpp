@@ -481,8 +481,11 @@ void BlueprintPanel::openRun(const QString &id) {
 void BlueprintPanel::showRun(const QString &id, const QJsonObject &run) {
     if (run.isEmpty()) return;
     const auto graphId = run["blueprintId"].toString();
-    if (m_preview->live() && m_pages->currentWidget() == m_workspace && !graphId.isEmpty() && m_graph["id"] == graphId) {
-        // The current editor stays available; the trace always uses its frozen snapshot.
+    if (m_preview->live() && (m_pages->currentWidget() == m_workspace || showingConversation()) && !graphId.isEmpty() &&
+        m_graph["id"] == graphId) {
+        // The current editor stays available (also when the run was opened from Run a workflow, which sits in
+        // front of it); the trace always uses its frozen snapshot.
+        m_pages->setCurrentWidget(m_workspace);
     } else if (!m_preview->live() && !graphId.isEmpty() && !m_preview->blueprint(graphId).isEmpty()) {
         openBlueprint(graphId);
         m_target->setCurrentIndex(qMax(0, m_target->findData(run["target"].toString())));

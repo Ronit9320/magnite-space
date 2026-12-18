@@ -126,11 +126,11 @@ BlueprintPanel::BlueprintPanel(BlueprintPreview *preview, QWidget *parent)
     connect(m_bar, &BlueprintTopBar::reloadClicked, this, [this, outOfFullscreen] { outOfFullscreen(); reloadRevision(); });
     connect(m_bar, &BlueprintTopBar::openInConversationClicked, this, [this, outOfFullscreen] {
         outOfFullscreen();
-        emit conversationRequested(m_graph["id"].toString());
+        showConversation(m_graph["id"].toString());
     });
     connect(m_bar, &BlueprintTopBar::backToConversationClicked, this, [this, outOfFullscreen] {
         outOfFullscreen();
-        emit chatRequested();
+        showConversation();
     });
     connect(m_bar, &BlueprintTopBar::runClicked, this, [this] {
         // In Test cases, Run starts the case shown (as Start run does); elsewhere it runs on the canvas.
@@ -284,6 +284,10 @@ void BlueprintPanel::setupLibrary(QVBoxLayout *page) {
             if (!id.isEmpty()) openBlueprint(id);
         });
     }
+    auto *runWorkflow = headerAction("Run a workflow", "message-circle");
+    runWorkflow->setObjectName("blueprintRunWorkflow");
+    runWorkflow->setToolTip("Run a saved Blueprint as a conversation");
+    connect(runWorkflow, &Button::clicked, this, [this] { showConversation(); });
     auto *recent = headerAction("Recent runs", "play");
     connect(recent, &Button::clicked, this, &BlueprintPanel::showRecentRuns);
     auto *create = action("Create new", true);
@@ -1656,4 +1660,40 @@ void BlueprintPanel::changeEvent(QEvent *event) {
         refreshRun();
         if (m_bar->view() == BlueprintTopBar::View::RunHistory) refreshHistory();
     });
+}
+
+void BlueprintPanel::setConversationPanel(ConversationRunPanel *panel) {
+    if (m_conversation || !panel) return;
+    m_conversation = panel;
+    m_conversationPage = new QWidget;
+    m_conversationPage->setObjectName("blueprintConversationPage");
+    auto *column = new QVBoxLayout(m_conversationPage);
+    column->setContentsMargins(12, 0, 12, 0);
+    column->setSpacing(10);
+    auto *header = new QHBoxLayout;
+    header->setSpacing(10);
+    auto *back = new Button("Blueprints", m_conversationPage);
+    back->setObjectName("blueprintConversationBack");
+    back->setProperty("themeIcon", "chevron-left");
+    back->setIcon(Theme::coloredIcon("chevron-left", QColor(Theme::textSecondary()), 16));
+    back->setToolTip("Back to the Blueprints library");
+    connect(back, &Button::clicked, this, &BlueprintPanel::showLibrary);
+    header->addWidget(back);
+    header->addWidget(label("Run a workflow", "hubPageTitle"));
+    header->addStretch(1);
+    column->addLayout(header);
+    column->addWidget(panel, 1);
+    m_pages->addWidget(m_conversationPage);
+    connect(panel, &ConversationRunPanel::runRequested, this, &BlueprintPanel::openRun);
+    connect(panel, &ConversationRunPanel::libraryRequested, this, &BlueprintPanel::showLibrary);
+}
+
+void BlueprintPanel::showConversation(const QString &blueprint) {
+    if (!m_conversation) return;
+    m_pages->setCurrentWidget(m_conversationPage);
+    m_conversation->activate(blueprint);
+}
+
+bool BlueprintPanel::showingConversation() const {
+    return m_conversationPage && m_pages->currentWidget() == m_conversationPage;
 }

@@ -35,7 +35,6 @@
 #include "widgets/toggleswitch.h"
 #include "widgets/combobox.h"
 #include "widgets/modelpicker.h"
-#include "widgets/utilizationmeter.h"
 #include <QApplication>
 #include <QButtonGroup>
 #include <QDoubleSpinBox>
@@ -46,6 +45,10 @@
 #include <QLabel>
 #include <QNetworkReply>
 #include <QLineEdit>
+#include <QMenu>
+#include <QPainter>
+#include <QStyle>
+#include <QStyleOptionButton>
 #include <QPushButton>
 #include "widgets/button.h"
 #include <QScrollArea>
@@ -58,15 +61,60 @@
 #include <QVBoxLayout>
 
 namespace {
-class ConversationLogo : public QWidget {
+// The header's chat title: shows as much of the title as fits (… and a tooltip otherwise), with a
+// chevron, and opens the chat's menu. Painted here so its width is exactly padding + title + chevron.
+class TitleButton : public QPushButton {
 public:
-    using QWidget::QWidget;
+    static constexpr int kPad = 8, kGap = 6, kChevron = 12;
+    explicit TitleButton(QWidget *parent) : QPushButton(parent) {
+        setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+        setCursor(Qt::PointingHandCursor);
+        setFixedHeight(30);
+    }
+    void setTitle(const QString &title) {
+        m_title = title;
+        setToolTip(title);
+        setAccessibleName("Chat: " + title);
+        fit();
+        updateGeometry();
+        update();
+    }
+    QSize sizeHint() const override {
+        // +2: elidedText measures a pixel or two wider than horizontalAdvance for the same string.
+        return {2 * kPad + fontMetrics().horizontalAdvance(m_title) + 2 + kGap + kChevron, 30};
+    }
+    QSize minimumSizeHint() const override { return {qMin(sizeHint().width(), 96), 30}; }
+
 protected:
+    void resizeEvent(QResizeEvent *event) override { QPushButton::resizeEvent(event); fit(); }
+    void changeEvent(QEvent *event) override {
+        QPushButton::changeEvent(event);
+        if (event->type() == QEvent::FontChange) { fit(); updateGeometry(); }
+    }
     void paintEvent(QPaintEvent *) override {
         QPainter painter(this);
-        painter.setRenderHint(QPainter::Antialiasing);
-        BrandMark::paint(painter, rect(), QColor(Theme::accentPrimary()));
+        QStyleOptionButton option;
+        initStyleOption(&option);
+        option.text.clear();
+        option.features &= ~QStyleOptionButton::HasMenu;
+        style()->drawControl(QStyle::CE_PushButtonBevel, &option, &painter, this);
+        const QColor ink = palette().color(isEnabled() ? QPalette::Active : QPalette::Disabled, QPalette::ButtonText);
+        painter.setPen(ink);
+        painter.setFont(font());
+        const QRect textBox(kPad, 0, width() - 2 * kPad - kGap - kChevron, height());
+        painter.drawText(textBox, Qt::AlignVCenter | Qt::AlignLeft, text());
+        if (isEnabled()) {
+            const QRect chevron(width() - kPad - kChevron, (height() - kChevron) / 2, kChevron, kChevron);
+            Theme::coloredIcon("chevron-down", QColor(Theme::textMuted()), kChevron).paint(&painter, chevron);
+        }
     }
+
+private:
+    void fit() {
+        const QString shown = fontMetrics().elidedText(m_title, Qt::ElideRight, qMax(0, width() - 2 * kPad - kGap - kChevron));
+        if (shown != text()) setText(shown);
+    }
+    QString m_title;
 };
 
 QPushButton *toolbarIcon(QWidget *parent, const QString &label, const QString &icon) {
@@ -122,9 +170,10 @@ void ChatPanel::setupUi() {
     modeBar->setContentsMargins(0, 0, 0, 0);
     modeBar->setSpacing(4);
     m_modes = new QButtonGroup(m_modeBar);
-    const QStringList names{"Chat", "Tool mode", "Blueprint"};
+    // Running a saved workflow lives in Blueprints (its "Run a workflow" page); Chat is for chatting.
+    const QStringList names{"Chat", "Tool mode"};
     const QStringList descriptions{"Test messages with a local model or adapter",
-        "Give a task to the local model through Pi", "Run a saved workflow"};
+        "Give a task to the local model through Pi"};
     for (int index = 0; index < names.size(); ++index) {
         auto *button = new Button(names.at(index), m_modeBar);
         button->setObjectName("conversationMode");
@@ -138,10 +187,25 @@ void ChatPanel::setupUi() {
     modeBar->addStretch();
     m_modeBar->hide();   // placed under the active composer by placeModeBar() once the run panels exist
 
+    // One header row: the chat's title (rename, pin, delete), its adapter, context use, model
+    // settings and Knowledge. The ring joins once the context meter exists (below).
     m_modelToolbar = new QWidget(this);
+    m_modelToolbar->setObjectName("chatHeader");
     auto *toolbar = new QHBoxLayout(m_modelToolbar);
+    m_headerLayout = toolbar;
     toolbar->setContentsMargins(0, 0, 0, 0);
     toolbar->setSpacing(6);
+    m_titleButton = new TitleButton(m_modelToolbar);
+    m_titleButton->setObjectName("chatTitleMenu");
+    m_titleMenu = new QMenu(m_titleButton);
+    m_titleMenu->setObjectName("chatTitleActions");
+    m_titleButton->setMenu(m_titleMenu);
+    toolbar->addWidget(m_titleButton);
+    m_adapterChip = new Button("No adapter", m_modelToolbar);
+    m_adapterChip->setObjectName("chatAdapterChip");
+    m_adapterChip->setToolTip("Adapters for this model");
+    m_adapterChip->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    connect(m_adapterChip, &QPushButton::clicked, this, &ChatPanel::adaptersRequested);
     // The model choice lives in the composer, beside Send (placeModelPicker); picking a model loads it.
     m_modelPicker = new ModelPicker(this);
     connect(m_modelPicker, &ModelPicker::chosen, this, [this](const QString &id) {
@@ -150,19 +214,10 @@ void ChatPanel::setupUi() {
         loadModelRef(id);
     });
     connect(m_modelPicker, &ModelPicker::unloadRequested, this, &ChatPanel::onUnloadModel);
-    toolbar->addStretch();
-    m_utilization = new UtilizationMeter(12, 2, this);
-    m_utilization->setFixedWidth(106);
-    m_utilizationLabel = new QLabel(this);
-    m_utilizationLabel->setObjectName("conversationUtilization");
-    m_utilizationLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-    m_utilizationLabel->setMinimumWidth(75);
-    applyUtilization({});
-    toolbar->addWidget(m_utilizationLabel);
-    toolbar->addWidget(m_utilization);
-    toolbar->addSpacing(6);
+    toolbar->addStretch(1);
+    toolbar->addWidget(m_adapterChip);
     m_settingsToggle = toolbarIcon(this, "Model settings", "settings");
-    m_settingsToggle->setObjectName("chatSettingsToggle");
+    m_settingsToggle->setObjectName("chatSettingsButton");
     m_settingsToggle->setCheckable(true);
     toolbar->addWidget(m_settingsToggle);
     m_knowledgeToggle = toolbarIcon(this, "Knowledge", "database");
@@ -232,9 +287,6 @@ void ChatPanel::setupUi() {
     controls->addWidget(refreshBtn, 0, Qt::AlignLeft);
     controls->addStretch();
     connect(refreshBtn, &QPushButton::clicked, this, [this]() { refreshModels(); refreshEngineStatus(); });
-    auto *telemetryTimer = new QTimer(this);
-    connect(telemetryTimer, &QTimer::timeout, this, &ChatPanel::refreshUtilization);
-    telemetryTimer->start(3000);
 
     // A readable, centered conversation column, without a permanent inspector.
     auto *centerRow = new QHBoxLayout();
@@ -264,15 +316,7 @@ void ChatPanel::setupUi() {
     welcome->setSpacing(8);
     welcome->setContentsMargins(0,4,0,4);
     welcome->addStretch();
-    auto *seal = new ConversationLogo(m_welcome);
-    seal->setObjectName("conversationLogo");
-    seal->setFixedSize(64, 64);
-    seal->setAccessibleName("Magnite Space logo");
-    welcome->addWidget(seal, 0, Qt::AlignHCenter);
-    auto *eyebrow = new QLabel("THE MAGNITE WORKSPACE", m_welcome);
-    eyebrow->setObjectName("chatEyebrow");
-    eyebrow->setAlignment(Qt::AlignCenter);
-    welcome->addWidget(eyebrow);
+    // Home carries the welcome; an empty chat keeps its greeting and starter prompts.
     m_emptyConversation = new QLabel("Your model. Your way.", m_welcome);
     m_emptyConversation->setObjectName("emptyConversation");
     m_emptyConversation->setAlignment(Qt::AlignCenter);
@@ -376,7 +420,7 @@ void ChatPanel::setupUi() {
     actions->addWidget(m_activity);
     actions->addStretch();
     m_meter = new ContextMeter(this);
-    actions->addWidget(m_meter->ring());
+    m_headerLayout->insertWidget(m_headerLayout->indexOf(m_settingsToggle), m_meter->ring());
     m_stopButton = new Button("Stop", this);
     m_stopButton->setEnabled(false);
     m_stopButton->hide();   // only shown while there is something to stop (see eventFilter)
@@ -529,7 +573,6 @@ void ChatPanel::setEngineName(const QString &engine) {
 
 void ChatPanel::setBackendClient(BackendClient *client) {
     m_client = client;
-    refreshUtilization();
     applyEngineStatus({});
     setStatus(client && client->isReady()
                   ? "Backend connected. Loading model list..."
@@ -559,38 +602,12 @@ void ChatPanel::refreshModels() {
 }
 
 void ChatPanel::refreshEngineStatus() {
-    if (!m_client || !m_client->isReady()) applyUtilization({});
     requestEngineStatus();
 }
 
 void ChatPanel::showEvent(QShowEvent *event) {
     BasePanel::showEvent(event);
-    refreshUtilization();
-}
-
-void ChatPanel::refreshUtilization() {
-    if (!isVisible() || m_utilizationPending) return;
-    if (!m_client || !m_client->isReady()) {
-        applyUtilization({});
-        return;
-    }
-    m_utilizationPending = true;
-    m_client->get("/training/telemetry", [panel = QPointer<ChatPanel>(this)](int status, const QJsonDocument &doc) {
-        if (!panel) return;
-        panel->m_utilizationPending = false;
-        panel->applyUtilization(status == 200 ? doc.object() : QJsonObject{});
-    });
-}
-
-void ChatPanel::applyUtilization(const QJsonObject &data) {
-    m_utilization->applyTelemetry(data);
-    const QString title = m_utilization->label();
-    const QString reading = m_utilization->reading();
-    m_utilizationLabel->setText(title.section(' ', 0, 0) + " " + reading);
-    const QString description = title + (reading == "—" ? " unavailable" : " " + reading);
-    m_utilizationLabel->setAccessibleName(description);
-    m_utilizationLabel->setToolTip(description);
-    m_utilization->setToolTip(description);
+    refreshTitle();
 }
 
 void ChatPanel::requestEngineStatus(const QString &error) {
@@ -635,7 +652,7 @@ void ChatPanel::applyEngineStatus(const QJsonObject &status) {
     m_adapterPill->setText("adapter: " + adapter);
     m_adapterPill->setVisible(m_modelLoaded && !adapter.isEmpty());
     m_chatAdapter->setText(adapter.isEmpty() ? QString{} : "Active adapter · " + adapter);
-    m_chatAdapter->setVisible(m_chatContents->currentIndex() == 0 && m_modelLoaded && !adapter.isEmpty());
+    m_adapterChip->setText(m_modelLoaded && !adapter.isEmpty() ? adapter : QStringLiteral("No adapter"));
     if (m_toolMode) m_toolMode->modelChanged(false);
     refreshContextUsage();
     updateActions();
@@ -1233,6 +1250,7 @@ void ChatPanel::onClearChat() {
     restoreKnowledge();
     setStatus("New conversation.");
     refreshContextUsage();
+    refreshTitle();
     emit currentChatChanged(QString());
 }
 
@@ -1428,34 +1446,28 @@ void ChatPanel::restoreKnowledge() {
     m_restoringKnowledge = false;
 }
 
-void ChatPanel::setRunPanels(ConversationRunPanel *tool, ConversationRunPanel *blueprint) {
+void ChatPanel::setRunPanels(ConversationRunPanel *tool) {
     m_toolMode = tool;
-    m_blueprintMode = blueprint;
     m_chatContents->addWidget(tool);
-    m_chatContents->addWidget(blueprint);
     placeModeBar(m_chatFooter);
     connect(m_modes, &QButtonGroup::idClicked, this, [this](int mode) { showMode(mode); });
     connect(tool, &ConversationRunPanel::activityChanged, this, &ChatPanel::updateActions);
 }
 
-void ChatPanel::showMode(int mode, const QString &blueprint) {
+void ChatPanel::showMode(int mode) {
     if (mode >= m_chatContents->count()) return;
     m_modes->button(mode)->setChecked(true);
     m_chatContents->setCurrentIndex(mode);
-    placeModeBar(mode == 1 ? m_toolMode->composerFooter() : mode == 2 ? m_blueprintMode->composerFooter() : m_chatFooter);
+    placeModeBar(mode == 1 ? m_toolMode->composerFooter() : m_chatFooter);
     placeModelPicker(mode);
     m_toolModelStatus->setVisible(mode == 1 && !m_toolModelStatus->text().isEmpty());
-    m_chatAdapter->setVisible(mode == 0 && m_modelLoaded && !m_chatAdapter->text().isEmpty());
     m_knowledgeToggle->setVisible(mode == 0 && m_knowledge);
     if (mode != 0) m_knowledgeToggle->setChecked(false);
-    if (mode == 2) m_settingsToggle->setChecked(false);
-    if (mode == 1) {
-        m_toolMode->activate();
-    } else if (mode == 2) {
-        m_blueprintMode->activate(blueprint);
-    } else {
-        m_input->setFocus();
-    }
+    // The title and adapter belong to the chat; Tool mode keeps the model settings.
+    m_adapterChip->setVisible(mode == 0);
+    refreshTitle();
+    if (mode == 1) m_toolMode->activate();
+    else m_input->setFocus();
 }
 
 // One row of mode buttons follows the visible mode, sitting right under that mode's composer.
@@ -1475,9 +1487,7 @@ void ChatPanel::placeModeBar(QWidget *footer) {
 }
 
 // The model picker sits in the visible composer's action row, just before Stop and Send.
-// Blueprint runs choose their models per step, so that mode has none.
 void ChatPanel::placeModelPicker(int mode) {
-    if (mode == 2) { m_modelPicker->hidePopup(); m_modelPicker->hide(); return; }
     if (mode == 1) { m_toolMode->placeModelPicker(m_modelPicker); return; }
     if (m_modelPicker->parentWidget() && m_modelPicker->parentWidget()->layout())
         m_modelPicker->parentWidget()->layout()->removeWidget(m_modelPicker);
@@ -1487,8 +1497,6 @@ void ChatPanel::placeModelPicker(int mode) {
 }
 
 void ChatPanel::showOrdinaryChat() { showMode(0); }
-
-void ChatPanel::showBlueprint(const QString &id) { showMode(2, id); }
 
 void ChatPanel::showKnowledge() {
     showOrdinaryChat();
@@ -1504,6 +1512,9 @@ void ChatPanel::setChatStore(ChatStore *store) {
     m_saveDirty = false;
     m_saveTimer->stop();
     m_chatId.clear();
+    // A rename or pin from anywhere (Recents too) shows in the header.
+    if (m_store) connect(m_store, &ChatStore::changed, this, &ChatPanel::refreshTitle);
+    refreshTitle();
 }
 
 bool ChatPanel::isBusy() const { return m_streaming || m_preparing || m_modelOperation != ModelOperation::Idle || anyEditing(); }
@@ -1515,6 +1526,7 @@ void ChatPanel::markDirty() {
         // The first change of a new chat is written at once, so a crash never loses the first message.
         m_chatId = m_store->create();
         flushSave();
+        refreshTitle();
         emit currentChatChanged(m_chatId);
         return;
     }
@@ -1555,6 +1567,7 @@ bool ChatPanel::openChat(const QString &id) {
     updateActions();
     setStatus("Ready.");
     refreshContextUsage();
+    refreshTitle();
     emit currentChatChanged(m_chatId);
     return true;
 }
@@ -1589,6 +1602,7 @@ bool ChatPanel::deleteChat(const QString &id) {
     restoreKnowledge();
     setStatus("Conversation deleted.");
     refreshContextUsage();
+    refreshTitle();
     emit currentChatChanged(QString());
     return true;
 }
@@ -1754,4 +1768,24 @@ void ChatPanel::loadModel(const QString &id) {
     if (m_chatContents->currentIndex() == 2) showOrdinaryChat();
     selectModelId(id);
     loadModelRef(id);   // the picker may still be refreshing; load what was asked for
+}
+
+void ChatPanel::refreshTitle() {
+    if (!m_titleButton) return;
+    auto *title = static_cast<TitleButton *>(m_titleButton);
+    const bool toolMode = m_chatContents && m_chatContents->currentIndex() == 1;
+    QString name;
+    bool pinned = false;
+    if (m_store && !m_chatId.isEmpty())
+        for (const ChatSummary &row : m_store->list())
+            if (row.id == m_chatId) { name = row.title; pinned = row.pinned; }
+    const bool saved = !toolMode && !name.isEmpty();
+    title->setTitle(toolMode ? QStringLiteral("Tool mode") : saved ? name : QStringLiteral("New chat"));
+    title->setEnabled(saved);
+    m_titleMenu->clear();
+    if (!saved) return;
+    const QString id = m_chatId;
+    m_titleMenu->addAction("Rename…", this, [this, id] { emit renameRequested(id); });
+    m_titleMenu->addAction(pinned ? "Unpin" : "Pin", this, [this, id, pinned] { pinChat(id, !pinned); refreshTitle(); });
+    m_titleMenu->addAction("Delete…", this, [this, id] { emit deleteRequested(id); });
 }
