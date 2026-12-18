@@ -214,7 +214,7 @@ Source: `backend/src/backend/routes/training.py`
 | GET | `/training/jobs` | `training_jobs` | `panels/blueprintbackend.cpp`, `panels/modelspanel.cpp`, `panels/trainingpanel.cpp`, `testing/behaviour_tests.cpp`, `testing/uicheck.cpp` |
 | POST | `/training/start` | `start_training` | `mainwindow_selftest.cpp`, `panels/trainingpanel.cpp`, `testing/uicheck.cpp` |
 | GET | `/training/status/{job_id}` | `training_status` | `mainwindow_selftest.cpp`, `panels/trainingpanel.cpp`, `panels/trainingrunpanel.cpp`, `testing/behaviour_tests.cpp`, `testing/uicheck.cpp` |
-| GET | `/training/telemetry` | `training_telemetry` | `panels/chatpanel.cpp`, `panels/modelhubpanel.cpp`, `panels/trainingpanel.cpp`, `testing/behaviour_tests.cpp`, `testing/modelhub_tests.cpp`, `testing/uicheck.cpp` |
+| GET | `/training/telemetry` | `training_telemetry` | `mainwindow.cpp`, `panels/chatpanel.cpp`, `panels/modelhubpanel.cpp`, `panels/trainingpanel.cpp`, `testing/behaviour_tests.cpp`, `testing/modelhub_tests.cpp`, `testing/uicheck.cpp` |
 
 ## Desktop files and the routes they call
 
@@ -222,7 +222,7 @@ Source: `backend/src/backend/routes/training.py`
 | --- | --- |
 | `dataset_downloads.cpp` | `POST /datasets/hub/pull`<br>`GET /datasets/hub/pull/{job_id}`<br>`POST /datasets/hub/pull/{job_id}/cancel` |
 | `download_manager.cpp` | `DELETE /models/partials`<br>`GET /models/partials`<br>`POST /models/pull`<br>`GET /models/pull/{job_id}`<br>`POST /models/pull/{job_id}/cancel`<br>`DELETE /models/{model_id}`<br>`GET /models/{model_id}` |
-| `mainwindow.cpp` | `GET /health`<br>`POST /inference/settings`<br>`POST /updates/quiesce`<br>`POST /updates/resume` |
+| `mainwindow.cpp` | `GET /health`<br>`POST /inference/settings`<br>`GET /training/telemetry`<br>`POST /updates/quiesce`<br>`POST /updates/resume` |
 | `mainwindow_selftest.cpp` | `GET /adapters`<br>`POST /datasets/ingest`<br>`POST /inference/adapter`<br>`POST /inference/chat`<br>`POST /inference/load`<br>`GET /inference/status`<br>`POST /inference/unload`<br>`GET /models`<br>`POST /models/pull`<br>`GET /models/pull/{job_id}`<br>`GET /rag/documents`<br>`POST /rag/documents`<br>`DELETE /rag/documents/{doc_id}`<br>`POST /rag/query`<br>`GET /training/capabilities`<br>`POST /training/start`<br>`GET /training/status/{job_id}` |
 | `panels/adapterspanel.cpp` | `GET /adapters`<br>`POST /adapters/export/{adapter_id}`<br>`POST /adapters/import`<br>`DELETE /adapters/{adapter_id}`<br>`POST /inference/adapter`<br>`GET /inference/status` |
 | `panels/blueprintautomation.cpp` | `GET /blueprints/evaluations/{evaluation_id}`<br>`GET /blueprints/{blueprint_id}/evaluation-cases`<br>`PUT /blueprints/{blueprint_id}/evaluation-cases`<br>`GET /blueprints/{blueprint_id}/evaluations`<br>`POST /blueprints/{blueprint_id}/evaluations`<br>`DELETE /blueprints/{blueprint_id}/trigger`<br>`GET /blueprints/{blueprint_id}/trigger`<br>`PUT /blueprints/{blueprint_id}/trigger` |

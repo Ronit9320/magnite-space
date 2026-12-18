@@ -124,6 +124,8 @@ set(MAGNITE_SOURCES
     src/widgets/blueprintview.cpp
     src/widgets/blueprintview.h
     src/widgets/busydots.cpp
+    src/widgets/appstatusbar.cpp
+    src/widgets/appstatusbar.h
     src/widgets/busydots.h
     src/widgets/modelchip.cpp
     src/widgets/modelchip.h
@@ -210,6 +212,8 @@ set(MAGNITE_SOURCES
     src/widgets/namedialog.h
     src/widgets/overviewtile.cpp
     src/widgets/overviewtile.h
+    src/widgets/profilemenu.cpp
+    src/widgets/profilemenu.h
     src/widgets/progressbar.cpp
     src/widgets/progressbar.h
     src/widgets/settingssummary.cpp

@@ -30,6 +30,7 @@ namespace {
 constexpr int kPad = 8;          // a row's inner left and right padding
 constexpr int kChevron = 12;
 constexpr int kFolder = 14;
+constexpr int kKindIcon = 13;
 constexpr int kGuideX = kPad + kChevron + 6 + kFolder / 2;   // the nesting line runs under the folder icon
 constexpr int kNestedLeft = 40;  // a nested chat's title lines up with its project's name
 constexpr int kMoreWidth = 24;
@@ -142,6 +143,13 @@ public:
                 right -= smallMetrics.horizontalAdvance(age) + 8;
             }
         }
+        // The kind icon: Recents will also hold training runs and blueprint projects.
+        static const QHash<QString, QString> kindIcons{{"chat", "message-circle"}, {"run", "graduation-cap"}, {"blueprint", "layers"}};
+        const QString recentKind = index.data(ChatHistoryList::kRecentKindRole).toString();
+        icon(kindIcons.value(recentKind.isEmpty() ? QStringLiteral("chat") : recentKind, QStringLiteral("message-circle")),
+             QColor(Theme::textMuted()), kKindIcon)
+            .paint(painter, QRect(left, pill.center().y() - kKindIcon / 2, kKindIcon, kKindIcon));
+        left += kKindIcon + 8;
         painter->setFont(option.font);
         painter->setPen(QColor(selected || hover ? Theme::textPrimary() : Theme::textSecondary()));
         painter->drawText(QRect(left, pill.top(), right - left + 1, pill.height()), Qt::AlignLeft | Qt::AlignVCenter,
@@ -269,7 +277,7 @@ void ChatHistoryList::setChats(const QList<ChatSummary> &chats, const QString &o
 
 void ChatHistoryList::useConversationWorkspace() {
     auto *box = qobject_cast<QVBoxLayout *>(layout());
-    auto *heading = new QLabel("Conversations", this);
+    auto *heading = new QLabel("Recents", this);
     heading->setObjectName("hubSectionTitle");
     auto *header = new QHBoxLayout;
     header->setContentsMargins(kPad, 0, 0, 4);   // the title lines up with the rows' text
@@ -346,6 +354,7 @@ void ChatHistoryList::rebuild() {
             item->setData(kKindRole, ChatRow);
             item->setData(kNestedRole, nested);
             item->setData(kUpdatedRole, chat.updated);
+            item->setData(kRecentKindRole, QStringLiteral("chat"));
             return;
         }
         if (nested) {   // a blank icon indents the title under its project heading
@@ -424,7 +433,7 @@ void ChatHistoryList::rebuild() {
             }
         }
         if (!other.isEmpty()) {
-            addHeading("recents", "Recents", false);
+            addHeading("recents", "Chats", false);
             if (open("recents"))
                 for (const auto &chat : other) addChat(chat);
         }

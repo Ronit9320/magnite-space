@@ -49,6 +49,7 @@ class ChatHistoryController;
 class QTemporaryDir;
 class AppState;
 class ModelChip;
+class AppStatusBar;
 class SearchField;
 
 class MainWindow : public QMainWindow {
@@ -89,13 +90,12 @@ private:
     void showToast(const QString &message, const QString &tone = {}, const QString &action = {},
                    std::function<void()> onAction = {});
     void placeToast();
-    void updateDownloadIndicator();
     // First launch only: asks what to call the user (for the greeting). Never during verification runs.
     void askForNameIfNeeded();
     void loadPanelSettings();
     bool panelFadeWanted() const;
     void startPanelFade(const QPixmap &outgoing);
-    void setPillState(const char *state, const QString &text);
+    void setBackendState(const char *state, const QString &text);
     void captureNextPanel(int index);
     void pullModelSelfTest(std::shared_ptr<int> failCount, std::function<void()> finish);
     void pollPullSelfTest(const QString &jobId, int attempts,
@@ -145,7 +145,6 @@ private:
     DownloadManager *m_downloads = nullptr;
     DownloadsPanel *m_downloadsPanel = nullptr;
     FloatingPanel *m_toast = nullptr;
-    QPushButton *m_downloadIndicator = nullptr;
     QLabel *m_toastIcon = nullptr;
     QLabel *m_toastText = nullptr;
     QPushButton *m_toastAction = nullptr;
@@ -168,8 +167,8 @@ private:
     PanelHistory m_panelHistory;
     bool m_walkingHistory = false;
     void syncNavButtons();
-    QLabel *m_statusPill;
-    QLabel *m_connectionDot = nullptr;
+    AppStatusBar *m_statusBar = nullptr;
+    bool m_telemetryPending = false;
     QPointer<QWidget> m_panelFade;
     bool m_skipFade;
     bool m_selfTest;

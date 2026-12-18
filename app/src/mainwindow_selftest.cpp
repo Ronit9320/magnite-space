@@ -59,6 +59,9 @@
 #include "widgets/confirmation.h"
 #include <QPushButton>
 #include <QSettings>
+#include "widgets/profilemenu.h"
+#include "widgets/sidebar.h"
+#include <QShortcut>
 #include <QTimer>
 #include <QTcpServer>
 #include <QTcpSocket>
@@ -94,6 +97,22 @@ void MainWindow::runSelfTest() {
 #endif
         // Title bar: no theme toggle (theme lives in Settings › Appearance and the profile menu), no tagline.
         checkC(!findChild<QWidget *>("themeToggle"), "the title bar has no theme toggle");
+        {
+            // Help and docs (profile menu) and F1 open Docs; the sidebar has no Docs or Settings item.
+            switchPanel(PanelChat);
+            emit m_sidebar->profile()->helpRequested();
+            const bool viaMenu = m_stack->currentIndex() == PanelDocs;
+            switchPanel(PanelChat);
+            QShortcut *f1 = nullptr;
+            for (auto *shortcut : findChildren<QShortcut *>()) if (shortcut->key() == QKeySequence(Qt::Key_F1)) f1 = shortcut;
+            if (f1) emit f1->activated();
+            QStringList nav; for (auto *b : m_sidebar->findChildren<QPushButton *>("navBtn")) nav << b->property("label").toString();
+            checkC(viaMenu && f1 && m_stack->currentIndex() == PanelDocs && !nav.contains("Docs") && !nav.contains("Settings"),
+                   "Help and docs and F1 open Docs; the sidebar lists no Docs or Settings item");
+        }
+        checkC(findChild<QWidget *>("appStatusBar") && findChild<QWidget *>("appStatusBar")->isVisible() &&
+               !findChild<QWidget *>("statusPill") && !findChild<QWidget *>("connectionStatus"),
+               "the status bar replaces the connection pill");
         {
             QStringList titleText;
             auto *titleBar = findChild<QWidget *>("workspaceBar");

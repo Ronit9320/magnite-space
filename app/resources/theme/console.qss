@@ -17,17 +17,13 @@ QWidget#startupPage { background: @canvasBackground; }
 QLabel#startupStatus { color: @textSecondary; }
 QLabel { background: transparent; border: none; }
 QWidget#sidebar { background: @insetBackground; border: none; border-right: 1px solid @divider; }
-QFrame#connectionStatus { background: transparent; border: none; }
-QLabel#statusPill { padding: 0; background: transparent; color: @textSecondary; font-size: 12px; }
-QLabel#connectionDot { background: @textMuted; border-radius: 3px; }
-QLabel#connectionDot[state="ok"] { background: @statusSuccess; }
-QLabel#connectionDot[state="err"] { background: @statusError; }
-QFrame#headerDivider { background: @divider; border: none; }
 QPushButton#globalSearch { padding: 0; }
 QLabel#globalSearchPlaceholder { background: transparent; color: @textMuted; font-size: 13px; }
 QLabel#globalSearchHint { background: transparent; color: @textMuted; font-size: 11px; }
 QPushButton#modelChip { padding: 0 12px; font-size: 13px; }
-QLabel#statusPill[state="err"] { color: @statusError; }
+QWidget#appStatusBar { background: @canvasBackground; border-top: 1px solid @divider; }
+QPushButton#statusItem { padding: 0 6px; font-size: 12px; color: @textSecondary; }
+QPushButton#statusRestart { padding: 0 10px; font-size: 12px; }
 QLabel#studioTag { font-size: 11px; font-weight: 500; letter-spacing: 1px; font-family: @bodyFont; color: @textMuted; }
 QLabel#heroKicker { font-size: 12px; font-weight: 500; letter-spacing: 1px; }
 QPushButton { background: @fieldFill; border: 1px solid transparent; border-radius: 8px; padding: 7px 12px; min-height: 20px; font-weight: 500; }
@@ -372,9 +368,10 @@ QWidget#trainingPage QFrame#trainingDeviceFrame { border: none; border-bottom: 1
 QWidget#trainingPage QLabel#trainingRecipeMark { background: @insetBackground; border: 1px solid transparent; border-radius: 5px; }
 /* Shared shell proportions from the approved preview; collapse motion is unchanged. */
 QWidget#sidebar { background: @canvasBackground; }
-QFrame#sidebarLocalCard { background: @insetBackground; border: 1px solid transparent; border-radius: 7px; }
-QLabel#sidebarLocalName { font-size: 11px; }
-QLabel#sidebarLocalDetail { font-size: 11px; color: @textMuted; }
+QLabel#profileAvatar { background: @accentSelectedFill; color: @accentLabel; border-radius: 14px; font-size: 13px; font-weight: 500; }
+QLabel#profileButtonName { background: transparent; font-size: 13px; color: @textPrimary; }
+QLabel#profileButtonHint { background: transparent; font-size: 11px; color: @textMuted; }
+QLabel#sidebarHardwareText { background: transparent; font-size: 11px; color: @textSecondary; }
 QWidget#trainingPage QLabel#trainingStatValue[compact="true"], QWidget#trainingPage QLabel#trainingStatAccent[compact="true"] { font-size: 24px; }
 QDialog#trainingRunDialog QLabel#trainingDialogTitle { font-family: @headingFont; font-size: 24px; font-weight: 500; }
 QDialog#trainingRunDialog QLabel#trainingEyebrow { font-size: 11px; letter-spacing: 1px; color: @textMuted; }
@@ -653,8 +650,6 @@ QLabel#hubLocalPill { background: @insetBackground; border: 1px solid transparen
 QLabel#downloadErrorPill { background: @insetBackground; border: 1px solid transparent; border-radius: 10px; padding: 2px 8px; font-size: 11px; font-weight: 500; color: @statusError; }
 QLabel#downloadActivePill { background: @insetBackground; border: 1px solid transparent; border-radius: 10px; padding: 2px 8px; font-size: 11px; font-weight: 500; color: @accentLabel; }
 QWidget#downloadsPanel { background: transparent; }
-QPushButton#downloadIndicator { background: transparent; border: none; border-radius: 6px; padding: 4px 8px; color: @accentLabel; font-size: 12px; }
-QPushButton#downloadIndicator:hover { background: @surfaceFillHover; }
 /* Inside the Downloads window (a surface-filled popup), section cards sit on the canvas tone, as in Settings. */
 QWidget#downloadsPanel QFrame#hubSurface { background: @canvasBackground; }
 QFrame#downloadRow { background: transparent; border: none; border-top: 1px solid @divider; border-radius: 0; }

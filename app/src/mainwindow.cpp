@@ -82,6 +82,8 @@
 #include "widgets/busydots.h"
 #include "appstate.h"
 #include "widgets/modelchip.h"
+#include "widgets/appstatusbar.h"
+#include "widgets/profilemenu.h"
 #include "widgets/searchfield.h"
 #include <QVariant>
 #include <QSaveFile>
@@ -111,7 +113,6 @@ MainWindow::MainWindow(QWidget *parent)
     , m_adaptersPanel(nullptr)
     , m_chatPanel(nullptr)
     , m_settingsPanel(nullptr)
-    , m_statusPill(nullptr)
     , m_skipFade(false)
     , m_selfTest(QCoreApplication::arguments().contains("--selftest"))
 {
@@ -152,7 +153,7 @@ MainWindow::MainWindow(QWidget *parent)
         m_backendClient->setBaseUrl(QString());
         m_backendClient->setAuthToken(QString());
         m_chatPanel->refreshEngineStatus();
-        setPillState("starting", "Reconnecting");
+        setBackendState("starting", "Reconnecting");
     });
 
     loadPanelSettings();
@@ -230,38 +231,80 @@ void MainWindow::setupUi() {
     mainLayout->setSpacing(0);
 
     // ---- Left menu ----
-    QList<Sidebar::NavItem> workspaces{{"Model hub", "search", PanelHub},
+    // Docs is reached from Help and F1; Settings from the profile menu.
+    QList<Sidebar::NavItem> workspaces{{"Chat", "message-circle", PanelChat},
+                                    {"Model hub", "search", PanelHub},
                                     {"Library", "box", PanelModels},
                                     {"Training", "graduation-cap", PanelTraining}};
     if (Features::blueprintsAndTools) workspaces.append({"Blueprints", "layers", PanelBlueprints});
-    workspaces.append({"Docs", "file-text", PanelDocs});
-    m_sidebar = new Sidebar(workspaces, {"Settings", "settings", PanelSettings}, PanelChat);
+    m_sidebar = new Sidebar(workspaces, PanelChat);
+    m_sidebar->profile()->setProfileName(Greeting::userName());
+    connect(m_sidebar, &Sidebar::hardwareRequested, this, [this] { switchPanel(PanelHub); });
+    auto *profile = m_sidebar->profile();
+    connect(profile, &ProfileMenu::settingsRequested, this, [this] { switchPanel(PanelSettings); });
+    connect(profile, &ProfileMenu::themeRequested, this, [this](const QString &mode) {
+        QSettings().setValue("appearance/themeMode", mode);
+        Theme::applyPreferences(true);
+        m_settingsPanel->loadFromSettings();
+        m_sidebar->refreshIcons();
+    });
+    connect(profile, &ProfileMenu::shortcutsRequested, this, [this] { m_settingsPanel->showShortcuts(); });
+    connect(profile, &ProfileMenu::helpRequested, this, [this] { switchPanel(PanelDocs); });
+    connect(profile, &ProfileMenu::whatsNewRequested, this, [this] { switchPanel(PanelDocs); m_docsPanel->openArticle("install-updates"); });
+    connect(profile, &ProfileMenu::updatesRequested, this, [this] {
+        m_settingsPanel->selectCategory(7);   // Updates
+        switchPanel(PanelSettings);
+        m_updater->check();
+    });
+    connect(profile, &ProfileMenu::aboutRequested, this, [this] {
+        Ui::showNotice(this, "About Magnite",
+                       QString("Magnite Space %1\nLocal models, training, adapters and knowledge on your own computer.")
+                           .arg(QCoreApplication::applicationVersion()));
+    });
+    auto *helpKey = new QShortcut(QKeySequence(Qt::Key_F1), this);
+    connect(helpKey, &QShortcut::activated, this, [this] { if (!m_startupPage) switchPanel(PanelDocs); });
     m_history = m_sidebar->history();
     connect(m_sidebar, &Sidebar::panelRequested, this, &MainWindow::switchPanel);
 
-    // Quiet, non-interactive service status; details are available on hover.
-    auto *connection = new QFrame(central);
-    connection->setObjectName("connectionStatus");
-    connection->setFixedHeight(28);
-    connection->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
-    auto *connectionLayout = new QHBoxLayout(connection);
-    connectionLayout->setContentsMargins(10, 0, 10, 0);
-    connectionLayout->setSpacing(7);
-    m_connectionDot = new QLabel(connection);
-    m_connectionDot->setObjectName("connectionDot");
-    m_connectionDot->setFixedSize(6, 6);
-    m_statusPill = new QLabel(connection);
-    m_statusPill->setObjectName("statusPill");
-    connectionLayout->addWidget(m_connectionDot);
-    connectionLayout->addWidget(m_statusPill);
-    setPillState("starting", "Connecting");
+    m_statusBar = new AppStatusBar(m_appState, central);
+    connect(m_statusBar, &AppStatusBar::restartRequested, this, [this] {
+        if (m_backend->isRunning()) return;
+        setBackendState("starting", "Connecting");
+        startBackend();
+    });
+    connect(m_statusBar, &AppStatusBar::itemActivated, this, [this](const QString &kind, const QString &) {
+        if (kind == "download") switchPanel(PanelDownloads);
+        else if (kind == "training") switchPanel(PanelTraining);
+        else if (kind == "blueprint") switchPanel(PanelBlueprints);
+        else if (kind == "indexing") switchPanel(PanelRag);
+        else if (kind == "model") { switchPanel(PanelChat); if (m_appState->model() == AppState::Model::None) m_chatPanel->openModelPicker(); }
+        else if (kind == "gpu" || kind == "backend" || kind == "version") {
+            m_settingsPanel->selectCategory(kind == "version" ? 7 : 6);   // Updates, or Diagnostics
+            switchPanel(PanelSettings);
+        }
+    });
+    // Hardware readings for the status bar, every few seconds while the service runs.
+    auto *telemetry = new QTimer(this);
+    telemetry->setInterval(3000);
+    connect(telemetry, &QTimer::timeout, this, [this] {
+        if (!m_backendClient->isReady() || m_telemetryPending) return;
+        m_telemetryPending = true;
+        m_backendClient->get("/training/telemetry", [self = QPointer<MainWindow>(this)](int status, const QJsonDocument &doc) {
+            if (!self) return;
+            self->m_telemetryPending = false;
+            self->m_statusBar->applyTelemetry(status == 200 ? doc.object() : QJsonObject{});
+            self->m_sidebar->setHardware(status == 200 ? doc.object() : QJsonObject{});
+        });
+    });
+    telemetry->start();
+    setBackendState("starting", "Connecting");
 
     connect(m_backend, &BackendManager::started, this, [this]() {
-        setPillState("ok", "Connected");
+        setBackendState("ok", "Connected");
     });
     connect(m_backend, &BackendManager::errorOccurred, this,
             [this](QProcess::ProcessError) {
-        setPillState("err", "Unavailable");
+        setBackendState("err", "Unavailable");
     });
 
     mainLayout->addWidget(m_sidebar);
@@ -383,7 +426,6 @@ void MainWindow::setupUi() {
     connect(m_downloads, &DownloadManager::changed, this, [this] {
         const int count = m_downloads->pendingCount();
         m_libraryPanel->setDownloadBadge(count > 0 ? QString::number(count) : QString());
-        updateDownloadIndicator();
     });
     connect(m_modelHubPanel, &ModelHubPanel::loadRequested, this, [this](const QString &id) {
         switchPanel(PanelChat);
@@ -455,7 +497,10 @@ void MainWindow::setupUi() {
     connect(m_trainingPanel,&TrainingPanel::runFinished,this,[this](bool success){notifyCompletion("training",success);});
     connect(m_settingsPanel,&SettingsPanel::notificationPreviewRequested,this,[this]{notifyCompletion("training",true,true);});
 
-    connect(m_settingsPanel,&SettingsPanel::settingsChanged,this,[this]{ m_sidebar->refreshIcons(); });
+    connect(m_settingsPanel,&SettingsPanel::settingsChanged,this,[this]{
+        m_sidebar->refreshIcons();
+        m_sidebar->profile()->setProfileName(Greeting::userName());
+    });
     connect(m_settingsPanel, &SettingsPanel::settingsChanged, this, &MainWindow::savePanelSettings);
     connect(m_settingsPanel, &SettingsPanel::settingsChanged, m_chatPanel, &ChatPanel::reloadContextSettings);
     connect(m_settingsPanel, &SettingsPanel::settingsChanged, this, [this]() {
@@ -502,18 +547,6 @@ void MainWindow::setupUi() {
     barLayout->addStretch(1);
     auto *searchKey = new QShortcut(QKeySequence("Ctrl+K"), this);
     connect(searchKey, &QShortcut::activated, m_searchField, &SearchField::activated);
-    // Shown only while a model downloads or waits: progress at a glance, and the Downloads window.
-    m_downloadIndicator = new Button(bar);
-    m_downloadIndicator->setObjectName("downloadIndicator");
-    m_downloadIndicator->setFlat(true);
-    m_downloadIndicator->setProperty("themeIcon", "download");
-    m_downloadIndicator->setIcon(Theme::coloredIcon("download", QColor(Theme::textSecondary()), 16));
-    m_downloadIndicator->setIconSize(QSize(16, 16));
-    m_downloadIndicator->setCursor(Qt::PointingHandCursor);
-    m_downloadIndicator->hide();
-    connect(m_downloadIndicator, &QPushButton::clicked, this, [this] { switchPanel(PanelDownloads); });
-    barLayout->addWidget(m_downloadIndicator);
-    barLayout->addWidget(connection);
     m_modelChip = new ModelChip(m_appState, bar);
     barLayout->addWidget(m_modelChip);
     connect(m_modelChip, &ModelChip::pickRequested, this, [this] { switchPanel(PanelChat); m_chatPanel->openModelPicker(); });
@@ -537,6 +570,7 @@ void MainWindow::setupUi() {
     connect(m_runPanel,&TrainingRunPanel::backRequested,this,[this] { switchPanel(m_runReturnPanel); });
     canvasLayout->addWidget(m_workspacePages);
     workspaceLayout->addWidget(m_background,1);
+    workspaceLayout->addWidget(m_statusBar);
     mainLayout->addWidget(workspace, 1);
     auto applyAppearance = [this]() {
         QSettings settings;
@@ -700,6 +734,7 @@ void MainWindow::askForNameIfNeeded() {
     NameDialog dialog(Greeting::accountNameSuggestion(), this);
     if (dialog.exec() == QDialog::Accepted) Greeting::setUserName(dialog.name());
     Greeting::setNameAsked(true);   // Save and Skip both end the question for good
+    m_sidebar->profile()->setProfileName(Greeting::userName());
     m_chatPanel->reloadContextSettings();   // a blank chat picks up the name at once
 }
 
@@ -751,29 +786,18 @@ void MainWindow::startPanelFade(const QPixmap &outgoing) {
     m_panelFade = new PanelFade(m_stack, outgoing);
 }
 
-void MainWindow::setPillState(const char *state, const QString &text) {
+void MainWindow::setBackendState(const char *state, const QString &text) {
     const QString tone = QString::fromLatin1(state);
     m_appState->setBackend(tone == "ok" ? AppState::Backend::Ready
                            : tone == "starting" ? (text == "Reconnecting" ? AppState::Backend::Reconnecting
                                                                           : AppState::Backend::Starting)
                                                 : AppState::Backend::Stopped);
-    m_statusPill->setText(text);
-    const QString detail = QString::fromLatin1(state) == "ok"
-        ? "Magnite Space’s local service is connected.\n" + m_backend->baseUrl()
-        : QString::fromLatin1(state) == "err"
-            ? "Magnite Space’s local service is unavailable. Check the backend error for details."
-            : text == "Reconnecting"
-                ? "Magnite Space’s local service stopped unexpectedly. Reconnecting…"
-                : "Starting Magnite Space’s local service…";
-    m_statusPill->parentWidget()->setToolTip(detail);
-    m_statusPill->setAccessibleName("Local service: " + text);
-    m_connectionDot->setProperty("state", state);
-    m_connectionDot->style()->unpolish(m_connectionDot);
-    m_connectionDot->style()->polish(m_connectionDot);
-    m_connectionDot->update();
-    m_statusPill->setProperty("state", state);
-    m_statusPill->style()->unpolish(m_statusPill);
-    m_statusPill->style()->polish(m_statusPill);
+    // The status bar names the state; the reason (and where the service runs) is its tooltip.
+    m_statusBar->setBackendDetail(tone == "ok" ? "Magnite Space’s local service is connected.\n" + m_backend->baseUrl()
+                                  : tone == "starting" ? (text == "Reconnecting"
+                                                              ? "Magnite Space’s local service stopped unexpectedly. Reconnecting…"
+                                                              : "Starting Magnite Space’s local service…")
+                                                       : text);
 }
 
 void MainWindow::captureScreenshots(const QString &dir) {
@@ -929,7 +953,7 @@ void MainWindow::onBackendDataDirInUse() {
     m_backendClient->setBaseUrl(QString());
     m_backendClient->setAuthToken(QString());
     showWorkspace();
-    setPillState("error", "Already running");
+    setBackendState("error", "Already running");
     if (m_selfTest) fprintf(stderr, "[selftest] backend error: %s\n", qUtf8Printable(msg));
     else Ui::showNotice(this, "Magnite Space is already running", msg);
 }
@@ -951,7 +975,7 @@ void MainWindow::onBackendError(QProcess::ProcessError error) {
     m_backendClient->setAuthToken(QString());
     showWorkspace();
     m_chatPanel->refreshEngineStatus();
-    setPillState("error", msg);
+    setBackendState("error", msg);
     m_settingsPanel->refreshDetails();
     if (m_selfTest) fprintf(stderr, "[selftest] backend error: %s\n", qUtf8Printable(msg));
     else Ui::showNotice(this, "Backend Error", msg);
@@ -1018,28 +1042,6 @@ void MainWindow::showToast(const QString &message, const QString &tone, const QS
     m_toast->raise();
     // Errors stay longer so they can be read; hovering is not needed to keep them.
     m_toastTimer->start(error ? 12000 : 6000);
-}
-
-void MainWindow::updateDownloadIndicator() {
-    if (!m_downloadIndicator) return;
-    const auto *active = m_downloads->activeItem();
-    const int count = m_downloads->pendingCount();
-    m_downloadIndicator->setVisible(count > 0);
-    if (!count) return;
-    QString text = active ? (active->state == DownloadManager::State::Running
-                                 ? QString("Downloading %1%").arg(qBound(0, int(active->progress), 100))
-                                 : DownloadManager::stateLabel(active->state) + "…")
-                          : QString("%1 queued").arg(count);
-    if (active && count > 1) text += QString(" · %1 queued").arg(count - 1);
-    m_downloadIndicator->setText(text);
-    // As wide as the label at 100%, so the header does not shift while the percentage counts up.
-    QString widest = text;
-    widest.replace(QRegularExpression("\\d+%"), "100%");
-    const QFontMetrics metrics(m_downloadIndicator->font());
-    m_downloadIndicator->setMinimumWidth(m_downloadIndicator->sizeHint().width() - metrics.horizontalAdvance(text) + metrics.horizontalAdvance(widest));
-    const QString detail = active ? active->repo : QString();
-    m_downloadIndicator->setToolTip(detail.isEmpty() ? "Open Downloads" : detail + " — open Downloads");
-    m_downloadIndicator->setAccessibleName(text + (detail.isEmpty() ? QString() : ", " + detail));
 }
 
 void MainWindow::openHubSignIn() {
