@@ -85,8 +85,9 @@ public:
     // The picker's model (registry id and readable name), offered on Home when nothing is loaded.
     QString chosenModelId() const { return selectedModelId(); }
     QString chosenModelLabel() const;
-    // A new blank chat with `text` in the composer, sent at once when a model is loaded. False while busy.
-    bool startChatWith(const QString &text);
+    // A new blank chat with `text` in the composer, sent at once when a model is loaded. With `toolMode`
+    // the text goes to Tool mode's task box instead, for the user to start. False while busy.
+    bool startChatWith(const QString &text, bool toolMode = false);
 
 private:
     // The picker shows readable names; these map between them and backend model IDs.

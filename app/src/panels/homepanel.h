@@ -5,6 +5,7 @@
 
 #include <QElapsedTimer>
 #include <QHash>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QList>
 #include <QPointer>
@@ -36,8 +37,14 @@ public:
     void setChatStore(ChatStore *store);
     // The model the chat picker remembers, offered as "Load <label>" when no model is loaded.
     void setLastModel(const QString &id, const QString &label);
-    // The newest Blueprint run (empty object: none).
-    void setLastBlueprintRun(const QJsonObject &run);
+    // Blueprint runs, newest first: the first is the Continue card, all appear in Recent activity.
+    void setBlueprintRuns(const QJsonArray &runs);
+    // The active training job as Training reports it (history, loss, config); empty when none runs.
+    void setTrainingJob(const QJsonObject &job);
+    // The active download's bytes, speed, file and time left (id matches its AppState activity).
+    void setDownloadDetail(const QJsonObject &detail);
+    // /training/jobs, for Recent activity; refreshMachine() asks for it.
+    void applyTrainingJobs(const QJsonArray &jobs);
     void setRecentActivity(const QList<ActivityEntry> &entries);
     // The /training/telemetry reading MainWindow already polls.
     void setTelemetry(const QJsonObject &telemetry);
@@ -54,7 +61,7 @@ public:
     QString summaryText() const;
 
 signals:
-    void promptSubmitted(const QString &text);
+    void promptSubmitted(const QString &text, bool toolMode);
     void newRunRequested();
     void findModelRequested();
     void newBlueprintRequested();
@@ -67,6 +74,7 @@ signals:
 
 protected:
     void showEvent(QShowEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
     void changeEvent(QEvent *event) override;
 
 private:
@@ -74,7 +82,17 @@ private:
         QString kind, tone, meta, title, body;
         int percent = -1;   // a determinate bar only where a real percentage exists
         QString footer, target;
+        QJsonArray history;   // the training card's loss curve
     };
+    // One Recent activity row: a chat, a training or Blueprint run, or a model event from the library record.
+    struct Row {
+        QString category;   // "chat", "run", "blueprint", "model"
+        QString name, kind, model, tone, target;
+        QDateTime time;
+    };
+    QList<Row> activityRows() const;
+    void scheduleRowFit();
+    void fitActivityRows();
     void render();
     // AppState changed (progress ticks included): only what depends on it, updated in place.
     void renderState();
@@ -91,7 +109,12 @@ private:
     QPointer<ChatStore> m_store;
     std::function<int()> m_hour;
     QString m_lastModelId, m_lastModelLabel;
-    QJsonObject m_lastRun, m_telemetry, m_stats, m_storage;
+    QJsonObject m_lastRun, m_telemetry, m_stats, m_storage, m_job, m_download;
+    QJsonArray m_runs, m_jobs;
+    QString m_filter = "all";
+    int m_rowLimit = 6;
+    bool m_rowFitPending = false, m_jobsPending = false;
+    QStringList m_shownRows;   // identity of the rows on screen, so unchanged data rebuilds nothing
     QList<ActivityEntry> m_activity;
     QStringList m_cards;
     QHash<QString, QPushButton *> m_cardWidgets;
@@ -109,7 +132,8 @@ private:
     Button *m_loadModel = nullptr;
     BusyMessage *m_loading = nullptr;
     QLabel *m_promptError = nullptr;
-    QLabel *m_promptHint = nullptr;
+    QPushButton *m_chatMode = nullptr;
+    QPushButton *m_toolMode = nullptr;
     QWidget *m_continue = nullptr;
     QGridLayout *m_continueGrid = nullptr;
     QWidget *m_machine = nullptr;

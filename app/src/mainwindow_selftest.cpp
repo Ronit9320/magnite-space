@@ -122,12 +122,19 @@ void MainWindow::runSelfTest() {
                 checkC(m_stack->currentIndex() == PanelBlueprints && createPage && createPage->isVisibleTo(m_blueprintPanel),
                        "Home's New blueprint opens the Blueprints create page");
                 switchPanel(PanelHome);
-                emit home->promptSubmitted("Hello from Home");
+                emit home->promptSubmitted("Hello from Home", false);
                 auto *input = m_chatPanel->findChild<QPlainTextEdit *>("chatInput");
                 checkC(m_stack->currentIndex() == PanelChat && m_chatPanel->currentChatId().isEmpty() && input &&
                        input->toPlainText() == "Hello from Home",
                        "Enter in Home's prompt opens a new chat with that text (sent once a model is loaded)");
                 if (input) input->clear();
+                switchPanel(PanelHome);
+                emit home->promptSubmitted("List the files in my inbox", true);
+                auto *task = m_chatPanel->findChild<QPlainTextEdit *>("toolTaskInput");
+                checkC(m_stack->currentIndex() == PanelChat && task && task->isVisible() && task->toPlainText() == "List the files in my inbox",
+                       "Tool mode in Home's prompt opens Chat's Tool mode with the task written in");
+                if (task) task->clear();
+                QMetaObject::invokeMethod(m_chatPanel, "onClearChat", Qt::DirectConnection);   // back to ordinary Chat
             }
         }
         {

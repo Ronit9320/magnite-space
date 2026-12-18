@@ -211,7 +211,7 @@ Source: `backend/src/backend/routes/training.py`
 | POST | `/training/cancel/{job_id}` | `cancel_training` | `panels/trainingpanel.cpp`, `testing/behaviour_tests.cpp`, `testing/uicheck.cpp` |
 | GET | `/training/capabilities` | `training_capabilities` | `mainwindow_selftest.cpp`, `panels/trainingpanel.cpp`, `testing/behaviour_tests.cpp` |
 | POST | `/training/estimate` | `training_estimate` | `panels/trainingpanel.cpp`, `testing/behaviour_tests.cpp`, `testing/uicheck.cpp` |
-| GET | `/training/jobs` | `training_jobs` | `panels/blueprintbackend.cpp`, `panels/modelspanel.cpp`, `panels/trainingpanel.cpp`, `testing/behaviour_tests.cpp`, `testing/uicheck.cpp` |
+| GET | `/training/jobs` | `training_jobs` | `panels/blueprintbackend.cpp`, `panels/homepanel.cpp`, `panels/modelspanel.cpp`, `panels/trainingpanel.cpp`, `testing/behaviour_tests.cpp`, `testing/uicheck.cpp` |
 | POST | `/training/start` | `start_training` | `mainwindow_selftest.cpp`, `panels/trainingpanel.cpp`, `testing/uicheck.cpp` |
 | GET | `/training/status/{job_id}` | `training_status` | `mainwindow_selftest.cpp`, `panels/trainingpanel.cpp`, `panels/trainingrunpanel.cpp`, `testing/behaviour_tests.cpp`, `testing/uicheck.cpp` |
 | GET | `/training/telemetry` | `training_telemetry` | `mainwindow.cpp`, `panels/chatpanel.cpp`, `panels/modelhubpanel.cpp`, `panels/trainingpanel.cpp`, `testing/behaviour_tests.cpp`, `testing/modelhub_tests.cpp`, `testing/uicheck.cpp` |
@@ -233,7 +233,7 @@ Source: `backend/src/backend/routes/training.py`
 | `panels/datasethubview.cpp` | `GET /datasets`<br>`GET /datasets/hub/detail`<br>`GET /datasets/hub/search`<br>`DELETE /datasets/{dataset_id}` |
 | `panels/datasetimportdialog.cpp` | `GET /datasets/hub/info`<br>`GET /datasets/hub/preview`<br>`GET /datasets/hub/search`<br>`POST /datasets/ingest`<br>`POST /datasets/inspect`<br>`GET /datasets/{dataset_id}/preview`<br>`POST /storage/link` |
 | `panels/devicefilesview.cpp` | `DELETE /storage/file`<br>`DELETE /storage/folders`<br>`POST /storage/folders`<br>`POST /storage/ignored/restore`<br>`DELETE /storage/leftovers`<br>`DELETE /storage/other`<br>`GET /storage/scan`<br>`POST /storage/scan` |
-| `panels/homepanel.cpp` | `GET /system/stats`<br>`GET /system/storage` |
+| `panels/homepanel.cpp` | `GET /system/stats`<br>`GET /system/storage`<br>`GET /training/jobs` |
 | `panels/librarypanel.cpp` | `GET /system/storage` |
 | `panels/modelhubpanel.cpp` | `GET /adapters`<br>`GET /models`<br>`GET /models/discover`<br>`GET /models/hub-detail`<br>`GET /models/sizes`<br>`DELETE /models/{model_id}`<br>`GET /models/{model_id}`<br>`GET /training/telemetry` |
 | `panels/modelspanel.cpp` | `GET /adapters`<br>`GET /inference/status`<br>`GET /models`<br>`POST /models/import`<br>`POST /models/pull`<br>`GET /models/pull/{job_id}`<br>`POST /models/pull/{job_id}/cancel`<br>`GET /models/search`<br>`GET /models/sizes`<br>`DELETE /models/{model_id}`<br>`GET /models/{model_id}`<br>`GET /rag/documents`<br>`POST /rag/documents`<br>`GET /training/jobs` |

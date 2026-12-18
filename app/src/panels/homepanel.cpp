@@ -15,7 +15,16 @@
 #include <QDir>
 #include <QFrame>
 #include <QStyle>
+#include <QButtonGroup>
 #include <QGridLayout>
+#include <QPainter>
+#include <QPainterPath>
+#include <QRegularExpression>
+#include <QScrollArea>
+#include <QTimer>
+#include <algorithm>
+#include <cmath>
+#include <utility>
 #include <QHBoxLayout>
 #include <QIcon>
 #include <QJsonDocument>
@@ -29,10 +38,12 @@
 
 namespace {
 
-constexpr int kColumnWidth = 1080;   // Home's content column, centred in wider windows
+constexpr int kColumnWidth = 1600;   // Home grows with the window up to this, then centres
 constexpr int kMachineWidth = 300;
-constexpr int kActivityRows = 6;
-constexpr int kCardColumns = 3;
+constexpr int kActivityRows = 6;      // at least this many rows; a taller window shows more
+constexpr int kActivityKept = 30;     // rows kept to fill a tall window
+constexpr int kRowHeight = 40;
+constexpr int kCardColumns = 4;       // Continue cards share one row, up to four
 
 // A one-line label that shows as much of its text as fits, ending in "…", with the whole text as its tooltip.
 class ElideLabel : public QLabel {
@@ -133,6 +144,76 @@ QWidget *meterRow(const QString &caption, QLabel **value, ProgressBar **bar, QWi
     return row;
 }
 
+// The training card's loss curve: a quiet line, no axes. Reduced motion changes nothing (it does not animate).
+class LossSparkline : public QWidget {
+public:
+    explicit LossSparkline(QWidget *parent) : QWidget(parent) {
+        setObjectName("homeLossChart");
+        setFixedHeight(30);
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        setAttribute(Qt::WA_TransparentForMouseEvents);
+    }
+    void setHistory(const QJsonArray &history) {
+        m_points.clear();
+        for (const auto &value : history) {
+            const auto row = value.toObject();
+            if (row["step"].isDouble() && row["loss"].isDouble()) m_points.append({row["step"].toDouble(), row["loss"].toDouble()});
+        }
+        update();
+    }
+    int count() const { return int(m_points.size()); }
+
+protected:
+    void paintEvent(QPaintEvent *) override {
+        if (m_points.size() < 2) return;
+        double minX = m_points.first().x(), maxX = minX, minY = m_points.first().y(), maxY = minY;
+        for (const auto &point : m_points) {
+            minX = qMin(minX, point.x()); maxX = qMax(maxX, point.x());
+            minY = qMin(minY, point.y()); maxY = qMax(maxY, point.y());
+        }
+        const QRectF area = QRectF(rect()).adjusted(1, 3, -1, -3);
+        QPainterPath path;
+        for (int i = 0; i < m_points.size(); ++i) {
+            const double x = area.left() + (maxX > minX ? (m_points[i].x() - minX) / (maxX - minX) : 0) * area.width();
+            const double y = area.top() + (maxY > minY ? (maxY - m_points[i].y()) / (maxY - minY) : 0.5) * area.height();
+            i ? path.lineTo(x, y) : path.moveTo(x, y);
+        }
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(QPen(QColor(Theme::accentPrimary()), 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        painter.drawPath(path);
+    }
+
+private:
+    QList<QPointF> m_points;
+};
+
+// "Q4_K_M" from "Llama-3.2-3B-Instruct-Q4_K_M.gguf"; empty when the file names no quantization.
+QString variantOf(const QString &file) {
+    static const QRegularExpression variant(QStringLiteral("(?:^|[-_.])((?:I?Q\\d[A-Z0-9_]*?)|BF16|F16|F32)(?:\\.gguf)?$"),
+                                            QRegularExpression::CaseInsensitiveOption);
+    const auto match = variant.match(file);
+    return match.hasMatch() ? match.captured(1).toUpper() : QString();
+}
+
+QString minutesLeft(double seconds) {
+    if (seconds < 0) return {};
+    return QString("~%1 min").arg(qMax(1, int(std::ceil(seconds / 60.0))));
+}
+
+QString shortModel(const QString &ref) {
+    const QString name = ref.section('/', -1);
+    return name.isEmpty() ? ref : name;
+}
+
+QString toneOf(const QString &status) {
+    const QString s = status.toLower();
+    if (s == "done" || s == "completed" || s == "succeeded") return "ok";
+    if (s == "error" || s == "failed" || s == "cancelled") return "error";
+    if (s == "running" || s == "queued" || s == "starting") return "live";
+    return {};
+}
+
 }  // namespace
 
 HomePanel::HomePanel(BackendClient *client, AppState *state, QWidget *parent)
@@ -207,8 +288,19 @@ HomePanel::HomePanel(BackendClient *client, AppState *state, QWidget *parent)
     m_loadModel->setObjectName("homeLoadModel");
     m_loadModel->setProperty("homeIcon", "box");
     promptActions->addWidget(m_loadModel);
-    m_promptHint = label("Enter starts a new chat", "homePromptHint", m_promptBox);
-    promptActions->addWidget(m_promptHint);
+    // Chat or Tool mode, as in Chat's own composer; the choice decides what Enter starts.
+    auto *modes = new QButtonGroup(m_promptBox);
+    for (const QString &text : {QString("Chat"), QString("Tool mode")}) {
+        auto *mode = new QPushButton(text, m_promptBox);
+        mode->setObjectName("homeMode");
+        mode->setCheckable(true);
+        mode->setCursor(Qt::PointingHandCursor);
+        modes->addButton(mode);
+        promptActions->addWidget(mode);
+        (text == "Chat" ? m_chatMode : m_toolMode) = mode;
+    }
+    m_chatMode->setChecked(true);
+    m_toolMode->setToolTip("Let the model use tools, asking before each action");
     promptActions->addStretch();
     m_send = new Button(m_promptBox);
     m_send->setObjectName("homeSend");
@@ -221,7 +313,7 @@ HomePanel::HomePanel(BackendClient *client, AppState *state, QWidget *parent)
         const QString text = m_prompt->text().trimmed();
         if (text.isEmpty() || !m_prompt->isEnabled()) return;
         m_prompt->clear();
-        emit promptSubmitted(text);
+        emit promptSubmitted(text, m_toolMode->isChecked());
     };
     connect(m_prompt, &QLineEdit::returnPressed, this, submit);
     connect(m_send, &QPushButton::clicked, this, submit);
@@ -252,9 +344,50 @@ HomePanel::HomePanel(BackendClient *client, AppState *state, QWidget *parent)
     auto *activity = new QVBoxLayout(m_activitySection);
     activity->setContentsMargins(0, 0, 0, 6);
     activity->setSpacing(0);
-    auto *activityHead = label("Recent activity", "homeCardHeading", m_activitySection);
-    activityHead->setContentsMargins(14, 12, 14, 10);
-    activity->addWidget(activityHead);
+    auto *activityHead = new QHBoxLayout;
+    activityHead->setContentsMargins(14, 0, 10, 0);
+    activityHead->setSpacing(2);
+    auto *headWidget = new QWidget(m_activitySection);
+    headWidget->setFixedHeight(40);
+    headWidget->setLayout(activityHead);
+    activityHead->addWidget(label("Recent activity", "homeCardHeading", headWidget));
+    activityHead->addStretch();
+    auto *filters = new QButtonGroup(headWidget);
+    for (const auto &[text, key] : {std::pair{"All", "all"}, {"Chats", "chat"}, {"Runs", "run"}, {"Models", "model"}}) {
+        auto *filter = new QPushButton(text, headWidget);
+        filter->setObjectName("homeActivityFilter");
+        filter->setCheckable(true);
+        filter->setChecked(QString(key) == m_filter);
+        filter->setCursor(Qt::PointingHandCursor);
+        filters->addButton(filter);
+        activityHead->addWidget(filter);
+        connect(filter, &QPushButton::clicked, this, [this, key = QString(key)] {
+            m_filter = key;
+            renderActivity();
+        });
+    }
+    activity->addWidget(headWidget);
+    // Column headings, on the same grid as the rows.
+    auto *columns = new QWidget(m_activitySection);
+    columns->setObjectName("homeActivityColumns");
+    columns->setFixedHeight(28);
+    auto *columnLayout = new QHBoxLayout(columns);
+    columnLayout->setContentsMargins(14, 0, 14, 0);
+    columnLayout->setSpacing(12);
+    auto *dotSpace = new QWidget(columns);   // the rows' status dot (a spacer item would get no spacing after it)
+    dotSpace->setFixedSize(8, 8);
+    columnLayout->addWidget(dotSpace);
+    const auto heading = [&](const QString &text, int width, Qt::Alignment align) {
+        auto *title = label(text, "homeActivityHeader", columns);
+        title->setAlignment(align | Qt::AlignVCenter);
+        if (width > 0) title->setFixedWidth(width);
+        columnLayout->addWidget(title, width > 0 ? 0 : 1);
+    };
+    heading("Name", 0, Qt::AlignLeft);
+    heading("Kind", 110, Qt::AlignLeft);
+    heading("Model", 130, Qt::AlignLeft);
+    heading("When", 80, Qt::AlignRight);
+    activity->addWidget(columns);
     m_activityRows = new QVBoxLayout;
     m_activityRows->setSpacing(0);
     activity->addLayout(m_activityRows);
@@ -332,8 +465,9 @@ void HomePanel::changeEvent(QEvent *event) {
 void HomePanel::setChatStore(ChatStore *store) {
     if (m_store) disconnect(m_store, nullptr, this, nullptr);
     m_store = store;
-    if (store) connect(store, &ChatStore::changed, this, &HomePanel::renderContinue);
+    if (store) connect(store, &ChatStore::changed, this, [this] { renderContinue(); renderActivity(); });
     renderContinue();
+    renderActivity();
 }
 
 void HomePanel::setLastModel(const QString &id, const QString &label) {
@@ -343,14 +477,36 @@ void HomePanel::setLastModel(const QString &id, const QString &label) {
     renderPrompt();
 }
 
-void HomePanel::setLastBlueprintRun(const QJsonObject &run) {
-    if (run == m_lastRun) return;
-    m_lastRun = run;
+void HomePanel::setBlueprintRuns(const QJsonArray &runs) {
+    if (runs == m_runs) return;
+    m_runs = runs;
+    const QJsonObject run = runs.isEmpty() ? QJsonObject{} : runs.first().toObject();
+    if (run != m_lastRun) {
+        m_lastRun = run;
+        renderContinue();
+    }
+    renderActivity();
+}
+void HomePanel::setTrainingJob(const QJsonObject &job) {
+    if (job == m_job) return;
+    m_job = job;
     renderContinue();
 }
 
+void HomePanel::setDownloadDetail(const QJsonObject &detail) {
+    if (detail == m_download) return;
+    m_download = detail;
+    renderContinue();
+}
+
+void HomePanel::applyTrainingJobs(const QJsonArray &jobs) {
+    if (jobs == m_jobs) return;
+    m_jobs = jobs;
+    renderActivity();
+}
+
 void HomePanel::setRecentActivity(const QList<ActivityEntry> &entries) {
-    const auto shown = entries.mid(0, kActivityRows);
+    const auto shown = entries.mid(0, kActivityKept);
     if (shown == m_activity) return;
     m_activity = shown;
     renderActivity();
@@ -380,6 +536,14 @@ void HomePanel::refreshMachine() {
             if (!guard) return;
             guard->m_statsPending = false;
             if (status == 200 && doc.isObject()) guard->applyStats(doc.object());
+        });
+    }
+    if (!m_jobsPending) {
+        m_jobsPending = true;
+        m_client->get("/training/jobs", [guard](int status, const QJsonDocument &doc) {
+            if (!guard) return;
+            guard->m_jobsPending = false;
+            if (status == 200 && doc.isArray()) guard->applyTrainingJobs(doc.array());
         });
     }
     if (!m_storagePending && !(m_storageAge.isValid() && m_storageAge.elapsed() < 30000)) {
@@ -430,6 +594,32 @@ void HomePanel::showEvent(QShowEvent *event) {
     BasePanel::showEvent(event);
     render();
     refreshMachine();
+    scheduleRowFit();
+}
+
+void HomePanel::resizeEvent(QResizeEvent *event) {
+    BasePanel::resizeEvent(event);
+    scheduleRowFit();
+}
+
+void HomePanel::scheduleRowFit() {
+    if (m_rowFitPending) return;
+    m_rowFitPending = true;
+    QTimer::singleShot(0, this, [this] { m_rowFitPending = false; fitActivityRows(); });
+}
+
+// As many activity rows as the window has room for below the cards (never fewer than kActivityRows).
+void HomePanel::fitActivityRows() {
+    int limit = kActivityRows;
+    auto *scroll = findChild<QScrollArea *>("cardScroll");
+    if (scroll && scroll->widget() && m_activitySection->isVisible()) {
+        const int top = m_activitySection->mapTo(scroll->widget(), QPoint(0, 0)).y();
+        const int chrome = 40 + 28 + 6 + 28;   // heading, column titles, bottom padding, page margin
+        limit = qMax(kActivityRows, (scroll->viewport()->height() - top - chrome) / kRowHeight);
+    }
+    if (limit == m_rowLimit) return;
+    m_rowLimit = limit;
+    renderActivity();
 }
 
 void HomePanel::render() {
@@ -463,7 +653,7 @@ void HomePanel::renderPrompt() {
             loadText = m_lastModelId.isEmpty() ? "Choose a model" : "Load " + (m_lastModelLabel.isEmpty() ? m_lastModelId : m_lastModelLabel);
             break;
         case Model::Loading: loading = true; break;
-        case Model::Loaded: placeholder = QString("Ask %1 anything").arg(name); enabled = true; break;
+        case Model::Loaded: placeholder = QString("Ask %1 anything. Enter starts a new chat.").arg(name); enabled = true; break;
         case Model::Generating: placeholder = QString("%1 is responding…").arg(name); break;
         case Model::Failed:
             placeholder = QString("%1 could not be loaded").arg(name);
@@ -486,8 +676,9 @@ void HomePanel::renderPrompt() {
     m_promptError->setVisible(!error.isEmpty());
     m_loadModel->setText(loadText);
     m_loadModel->setVisible(!loadText.isEmpty());
-    m_promptHint->setVisible(enabled);
-    m_send->setVisible(ready && (model == Model::Loaded || model == Model::Generating));
+    m_chatMode->setEnabled(enabled);
+    m_toolMode->setEnabled(enabled);
+    m_send->setVisible(!loading);
     m_send->setEnabled(enabled && !m_prompt->text().trimmed().isEmpty());
 }
 
@@ -504,16 +695,19 @@ QPushButton *HomePanel::makeCard(const QString &key) {
     layout->setSpacing(8);
     auto *head = new QHBoxLayout;
     head->setSpacing(8);
-    auto *kind = label({}, "homeCardKind", card);
-    head->addWidget(kind);
+    auto *icon = new QLabel(card);
+    icon->setObjectName("homeCardIcon");
+    icon->setFixedSize(14, 14);
+    head->addWidget(icon);
+    head->addWidget(label({}, "homeCardKind", card));
     head->addStretch();
-    auto *meta = label({}, "homeCardMeta", card);
-    head->addWidget(meta);
+    head->addWidget(label({}, "homeCardMeta", card));
     layout->addLayout(head);
     layout->addWidget(new ElideLabel("homeCardTitle", card));
     auto *body = label({}, "homeCardBody", card);
     body->setWordWrap(true);
     layout->addWidget(body);
+    layout->addWidget(new LossSparkline(card));
     auto *bar = new ProgressBar(card);
     bar->setObjectName("homeCardProgress");
     bar->setTextVisible(false);
@@ -536,6 +730,10 @@ QPushButton *HomePanel::makeCard(const QString &key) {
 
 void HomePanel::fillCard(QPushButton *card, const Card &content) {
     card->setProperty("target", content.target);
+    const QString key = card->property("card").toString();
+    const QString iconName = key == "training" ? "activity" : key == "chat" ? "message-circle" : key == "download" ? "download" : "layers";
+    auto *icon = card->findChild<QLabel *>("homeCardIcon");
+    icon->setPixmap(Theme::coloredIcon(iconName, QColor(content.tone == "live" ? Theme::statusSuccess() : Theme::textSecondary()), 14).pixmap(14, 14));
     auto *kind = card->findChild<QLabel *>("homeCardKind");
     kind->setText(content.kind);
     setTone(kind, content.tone);
@@ -544,8 +742,11 @@ void HomePanel::fillCard(QPushButton *card, const Card &content) {
     auto *body = card->findChild<QLabel *>("homeCardBody");
     body->setText(content.body);
     body->setVisible(!content.body.isEmpty());
+    auto *chart = static_cast<LossSparkline *>(card->findChild<QWidget *>("homeLossChart"));
+    chart->setHistory(content.history);
+    chart->setVisible(chart->count() >= 2);
     auto *bar = card->findChild<ProgressBar *>("homeCardProgress");
-    bar->setVisible(content.percent >= 0);
+    bar->setVisible(content.percent >= 0 && chart->isHidden());
     if (content.percent >= 0) bar->setValue(content.percent);
     auto *footer = static_cast<ElideLabel *>(card->findChild<QLabel *>("homeCardFooter"));
     footer->setFullText(content.footer);
@@ -564,9 +765,20 @@ void HomePanel::renderContinue() {
     if (m_state)
         for (const auto &activity : m_state->activities()) {
             if (activity.kind != "training") continue;
+            const QString id = activity.id.mid(QString("training:").size());
             Card card{"Training", "live", activity.percent >= 0 ? QString("%1%").arg(activity.percent) : QString(), activity.title, {},
-                      activity.percent, activity.detail.isEmpty() ? QString() : activity.detail.left(1).toUpper() + activity.detail.mid(1),
-                      activity.id.mid(QString("training:").size())};
+                      activity.percent, activity.detail.isEmpty() ? QString() : activity.detail.left(1).toUpper() + activity.detail.mid(1), id, {}};
+            if (m_job["id"].toString() == id) {
+                // Training's own reading of the job: loss curve, loss, step and LoRA rank.
+                QStringList footer;
+                if (m_job["loss"].isDouble()) footer << "Loss " + QString::number(m_job["loss"].toDouble(), 'f', 2);
+                if (m_job["total_steps"].toInt() > 0)
+                    footer << QString("Step %1/%2").arg(m_job["current_step"].toInt()).arg(m_job["total_steps"].toInt());
+                const auto rank = m_job["config"].toObject()["rank"];
+                if (rank.isDouble()) footer << QString("LoRA r%1").arg(rank.toInt());
+                if (!footer.isEmpty()) card.footer = footer.join(" · ");
+                card.history = m_job["history"].toArray();
+            }
             wanted.append({"training", card});
             break;
         }
@@ -587,15 +799,25 @@ void HomePanel::renderContinue() {
             if (m_chatPreview.size() > 140) m_chatPreview = m_chatPreview.left(139).trimmed() + QChar(0x2026);
         }
         wanted.append({"chat", Card{"Conversation", {}, ageText(chat.updated), chat.title.isEmpty() ? QString("New chat") : chat.title,
-                                    m_chatPreview, -1, m_chatMessages ? countOf(m_chatMessages, "message") : QString(), chat.id}});
+                                    m_chatPreview, -1, m_chatMessages ? countOf(m_chatMessages, "message") : QString(), chat.id, {}}});
     }
     if (!downloads.isEmpty()) {
         const auto &download = downloads.first();
         QStringList footer;
-        if (!download.detail.isEmpty()) footer << download.detail;
+        QString meta = download.percent >= 0 ? QString("%1%").arg(download.percent) : QString();
+        if (m_download["id"].toString() == download.id) {
+            const double done = m_download["bytes_done"].toDouble(), total = m_download["bytes_total"].toDouble();
+            const double rate = m_download["bytes_per_second"].toDouble();
+            if (total > 0) footer << QString("%1 / %2").arg(formatBytes(qint64(done)), formatBytes(qint64(total)));
+            const QString variant = variantOf(m_download["file"].toString());
+            if (!variant.isEmpty()) footer << variant;
+            const QString left = minutesLeft(m_download["eta_seconds"].toDouble(-1));
+            if (!left.isEmpty()) footer << left;
+            if (rate > 0) meta = formatBytes(qint64(rate)) + "/s";
+        }
+        if (footer.isEmpty() && !download.detail.isEmpty()) footer << download.detail;
         if (downloads.size() > 1) footer << countOf(downloads.size() - 1, "more queued", "more queued");
-        wanted.append({"download", Card{"Downloading", {}, download.percent >= 0 ? QString("%1%").arg(download.percent) : QString(),
-                                        download.title, {}, download.percent, footer.join(" · "), download.id}});
+        wanted.append({"download", Card{"Downloading", {}, meta, download.title, {}, download.percent, footer.join(" · "), download.id, {}}});
     }
     if (!m_lastRun.isEmpty() && !m_lastRun["id"].toString().isEmpty()) {
         const QString status = m_lastRun["status"].toString();
@@ -603,7 +825,7 @@ void HomePanel::renderContinue() {
         wanted.append({"blueprint", Card{"Blueprint run", status == "running" ? "live" : QString(),
                                          created > 0 ? ageText(QDateTime::fromMSecsSinceEpoch(created)) : QString(),
                                          m_lastRun["name"].toString("Blueprint run"), {}, -1,
-                                         BlueprintPreview::statusLabel(status), m_lastRun["id"].toString()}});
+                                         BlueprintPreview::statusLabel(status), m_lastRun["id"].toString(), {}}});
     }
 
     QStringList keys;
@@ -614,6 +836,9 @@ void HomePanel::renderContinue() {
         else ++it;
     }
     for (auto *card : std::as_const(m_cardWidgets)) m_continueGrid->removeWidget(card);
+    // The cards share the row between them: two cards take half each, never a third with an empty column.
+    const int columns = qBound(1, int(wanted.size()), kCardColumns);
+    for (int i = 0; i < kCardColumns; ++i) m_continueGrid->setColumnStretch(i, i < columns ? 1 : 0);
     for (int i = 0; i < wanted.size(); ++i) {
         const auto &[key, content] = wanted[i];
         QPushButton *&card = m_cardWidgets[key];
@@ -621,8 +846,10 @@ void HomePanel::renderContinue() {
         fillCard(card, content);
         m_continueGrid->addWidget(card, i / kCardColumns, i % kCardColumns);
     }
+    const bool changed = keys != m_cards;
     m_cards = keys;
     m_continue->setVisible(!m_cards.isEmpty());
+    if (changed) scheduleRowFit();
 }
 
 void HomePanel::renderMachine() {
@@ -668,41 +895,92 @@ void HomePanel::renderMachine() {
     m_machine->setVisible(hasStats || hasMemory || hasStorage || !folder.isEmpty());
 }
 
+QList<HomePanel::Row> HomePanel::activityRows() const {
+    QList<Row> rows;
+    if (m_store)
+        for (const auto &chat : m_store->list().mid(0, kActivityKept))
+            rows.append({"chat", chat.title.isEmpty() ? QString("New chat") : chat.title, "Chat", QString(QChar(0x2014)), {}, chat.id,
+                         chat.updated});
+    for (const auto &value : m_jobs) {
+        const auto job = value.toObject();
+        QDateTime when = QDateTime::fromString(job["created_at"].toString(), Qt::ISODateWithMs);
+        if (!when.isValid()) when = QDateTime::fromString(job["created_at"].toString(), Qt::ISODate);
+        rows.append({"run", job["name"].toString("Training run"), "Training run", shortModel(job["base_model"].toString()),
+                     toneOf(job["status"].toString()), job["id"].toString(), when.toLocalTime()});
+    }
+    for (const auto &value : m_runs) {
+        const auto run = value.toObject();
+        const auto created = run["created"].toVariant().toLongLong();
+        rows.append({"blueprint", run["name"].toString("Blueprint run"), "Blueprint run", QString(QChar(0x2014)),
+                     toneOf(run["status"].toString()), run["id"].toString(),
+                     created > 0 ? QDateTime::fromMSecsSinceEpoch(created) : QDateTime()});
+    }
+    for (const auto &entry : m_activity)
+        rows.append({"model", entry.name, entry.action, QString(QChar(0x2014)), toneOf(entry.status), entry.name, entry.time});
+    std::stable_sort(rows.begin(), rows.end(), [](const Row &a, const Row &b) { return a.time > b.time; });
+    return rows;
+}
+
 void HomePanel::renderActivity() {
+    QList<Row> rows;
+    for (const auto &row : activityRows()) {
+        const bool wanted = m_filter == "all" || row.category == m_filter || (m_filter == "run" && row.category == "blueprint");
+        if (wanted) rows.append(row);
+    }
+    const bool any = !activityRows().isEmpty();
+    rows = rows.mid(0, m_rowLimit);
+    QStringList identity;
+    for (const auto &row : std::as_const(rows))
+        identity << row.category + '|' + row.target + '|' + row.name + '|' + row.kind + '|' + row.tone + '|' + ageText(row.time);
+    m_activitySection->setVisible(any);
+    // Alone, this machine spans the column; beside the activity list it keeps a fixed width.
+    m_machine->setMinimumWidth(any ? kMachineWidth : 0);
+    m_machine->setMaximumWidth(any ? kMachineWidth : QWIDGETSIZE_MAX);
+    if (identity == m_shownRows && m_activityRows->count() == rows.size()) return;
+    m_shownRows = identity;
     while (auto *item = m_activityRows->takeAt(0)) {
         delete item->widget();
         delete item;
     }
-    for (const auto &entry : std::as_const(m_activity)) {
-        auto *row = new QFrame(m_activitySection);
+    for (const auto &entry : std::as_const(rows)) {
+        auto *row = new QPushButton(m_activitySection);
         row->setObjectName("homeActivityRow");
+        row->setProperty("kind", entry.category);
+        row->setCursor(Qt::PointingHandCursor);
+        row->setFixedHeight(kRowHeight);
+        row->setAccessibleName(QString("%1, %2, %3").arg(entry.name, entry.kind, ageText(entry.time)));
         auto *layout = new QHBoxLayout(row);
         layout->setContentsMargins(14, 0, 14, 0);
         layout->setSpacing(12);
-        row->setFixedHeight(40);
         auto *dot = new QLabel(row);
         dot->setObjectName("homeActivityDot");
         dot->setFixedSize(8, 8);
-        dot->setProperty("tone", entry.status == "Completed" ? "ok" : entry.status == "Failed" ? "error" : QString());
+        dot->setProperty("tone", entry.tone);
         layout->addWidget(dot);
         auto *name = new ElideLabel("homeActivityName", row);
         name->setFullText(entry.name);
-        if (!entry.detail.isEmpty()) name->setToolTip(entry.name + "\n" + entry.detail);
         layout->addWidget(name, 1);
-        auto *what = label(entry.action, "homeActivityMeta", row);
-        what->setFixedWidth(90);
-        layout->addWidget(what);
-        auto *status = label(entry.status, "homeActivityMeta", row);
-        status->setFixedWidth(90);
-        layout->addWidget(status);
+        auto *kind = new ElideLabel("homeActivityMeta", row);
+        kind->setFullText(entry.kind);
+        kind->setFixedWidth(110);
+        kind->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Preferred);   // an Ignored width would hint 0 and be squeezed
+        layout->addWidget(kind);
+        auto *model = new ElideLabel("homeActivityMeta", row);
+        model->setFullText(entry.model);
+        model->setFixedWidth(130);
+        model->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Preferred);   // an Ignored width would hint 0 and be squeezed
+        layout->addWidget(model);
         auto *when = label(ageText(entry.time), "homeActivityWhen", row);
         when->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-        when->setMinimumWidth(64);
+        when->setFixedWidth(80);
         layout->addWidget(when);
+        for (auto *child : row->findChildren<QWidget *>()) child->setAttribute(Qt::WA_TransparentForMouseEvents);
+        connect(row, &QPushButton::clicked, this, [this, category = entry.category, target = entry.target] {
+            if (category == "chat") emit openChatRequested(target);
+            else if (category == "run") emit openRunRequested(target);
+            else if (category == "blueprint") emit openBlueprintRunRequested(target);
+            else emit openDownloadsRequested();
+        });
         m_activityRows->addWidget(row);
     }
-    m_activitySection->setVisible(!m_activity.isEmpty());
-    // Alone, this machine spans the column; beside the activity list it keeps a fixed width.
-    m_machine->setMinimumWidth(m_activity.isEmpty() ? 0 : kMachineWidth);
-    m_machine->setMaximumWidth(m_activity.isEmpty() ? QWIDGETSIZE_MAX : kMachineWidth);
 }

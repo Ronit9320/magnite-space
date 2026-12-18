@@ -331,6 +331,9 @@ void MainWindow::setupUi() {
     });
     connect(m_trainingPanel, &TrainingPanel::activeJobEnded, this,
             [this](const QString &id) { m_appState->removeActivity("training:" + id); });
+    // Home's training card shows the job's loss curve, loss, step and rank.
+    connect(m_trainingPanel, &TrainingPanel::activeJobProgress, this, [this](const QJsonObject &job) { if (m_homePanel) m_homePanel->setTrainingJob(job); });
+    connect(m_trainingPanel, &TrainingPanel::activeJobEnded, this, [this] { if (m_homePanel) m_homePanel->setTrainingJob({}); });
     m_ragPanel = new RagPanel();
     m_adaptersPanel = new AdaptersPanel();
     m_adaptersPanel->useLibraryWorkspace();
@@ -387,10 +390,10 @@ void MainWindow::setupUi() {
     connect(m_appState, &AppState::changed, this, &MainWindow::refreshHome);
     connect(m_libraryPanel, &LibraryPanel::organizationChanged, this, &MainWindow::refreshHome);
     if (m_blueprintPreview) connect(m_blueprintPreview, &BlueprintPreview::runChanged, this, &MainWindow::refreshHome);
-    connect(m_homePanel, &HomePanel::promptSubmitted, this, [this](const QString &text) {
+    connect(m_homePanel, &HomePanel::promptSubmitted, this, [this](const QString &text, bool toolMode) {
         if (m_chatPanel->isBusy()) return;
         switchPanel(PanelChat);
-        m_chatPanel->startChatWith(text);
+        m_chatPanel->startChatWith(text, toolMode);
     });
     connect(m_homePanel, &HomePanel::newRunRequested, this, [this] { switchPanel(PanelTraining); m_trainingPanel->openNewRun(); });
     connect(m_homePanel, &HomePanel::findModelRequested, this, [this] { openModels(ModelsTab::Discover); });
@@ -735,9 +738,9 @@ void MainWindow::switchPanel(int index) {
 void MainWindow::refreshHome() {
     if (!m_homePanel) return;
     m_homePanel->setLastModel(m_chatPanel->chosenModelId(), m_chatPanel->chosenModelLabel());
-    m_homePanel->setRecentActivity(m_libraryPanel->recentActivity(6));
+    m_homePanel->setRecentActivity(m_libraryPanel->recentActivity(30));
     const auto runs = m_blueprintPreview ? m_blueprintPreview->recentRuns() : QJsonArray{};
-    m_homePanel->setLastBlueprintRun(runs.isEmpty() ? QJsonObject{} : runs.first().toObject());
+    m_homePanel->setBlueprintRuns(runs);
 }
 
 void MainWindow::openModels(ModelsTab tab, const QString &focusId) {
@@ -1000,6 +1003,15 @@ void MainWindow::syncDownloadActivities() {
     }
     for (const auto &activity : m_appState->activities())
         if (activity.kind == "download" && !pendingIds.contains(activity.id)) m_appState->removeActivity(activity.id);
+    // Home's download card reads bytes, speed, the variant and time left of the active one.
+    QJsonObject detail;
+    if (const auto *item = m_downloads->activeItem()) {
+        const double left = item->lastEtaSeconds >= 0 ? item->lastEtaSeconds
+            : item->bytesPerSecond > 0 && item->bytesTotal > item->bytesDone ? (item->bytesTotal - item->bytesDone) / item->bytesPerSecond : -1;
+        detail = {{"id", "download:" + item->repo}, {"bytes_done", double(item->bytesDone)}, {"bytes_total", double(item->bytesTotal)},
+                  {"bytes_per_second", item->bytesPerSecond}, {"file", item->file}, {"eta_seconds", left}};
+    }
+    if (m_homePanel) m_homePanel->setDownloadDetail(detail);
 }
 
 void MainWindow::onBackendDataDirInUse() {
