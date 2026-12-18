@@ -118,6 +118,9 @@
 #include "widgets/focusring.h"
 #include "widgets/busydots.h"
 #include "appstate.h"
+#include "panelhistory.h"
+#include "widgets/modelchip.h"
+#include "widgets/searchfield.h"
 #ifdef Q_OS_WIN
 #include <qt_windows.h>
 #endif
@@ -710,6 +713,58 @@ int runUiCheck(const QString &captures) {
         state.removeActivity("dl:x");
         check(one && afterFirst==1 && afterSecond==2 && afterSame==2 && changes==3 && state.activities().isEmpty(),
               "activities upsert by id, and each real change is announced once");
+    }
+    {
+        // Title bar: model chip text per state, long names, menu; search field; panel history.
+        AppState state; QWidget bar; auto *row=new QHBoxLayout(&bar);
+        auto *chip=new ModelChip(&state,&bar); row->addWidget(chip); bar.resize(900,52); bar.show(); pump(20);
+        QStringList seen;
+        seen << chip->displayText();
+        state.modelLoading("Qwen3-0.6B"); pump(20);
+        seen << chip->displayText();
+        auto *dots=chip->findChild<BusyDots *>();
+        const bool dotsWhileLoading=dots && dots->isVisibleTo(chip) && dots->isRunning();
+        state.modelLoaded({"Qwen3-0.6B","llama.cpp","",-1}); seen << chip->displayText();
+        state.modelLoaded({"Qwen3-0.6B","llama.cpp","support-tone-v2",-1}); seen << chip->displayText();
+        state.modelGenerating(true); seen << chip->displayText();
+        const bool activity=chip->property("generating").toBool();
+        state.modelGenerating(false);
+        state.modelFailed("Qwen2.5-7B","not enough GPU memory"); seen << chip->displayText();
+        const QStringList expected{"No model loaded","Loading Qwen3-0.6B…","Qwen3-0.6B · llama.cpp",
+                                   "Qwen3-0.6B · llama.cpp · support-tone-v2","Qwen3-0.6B · llama.cpp · support-tone-v2","Load failed"};
+        check(seen==expected && dotsWhileLoading && activity && !(dots && dots->isVisibleTo(chip)),
+              "model chip names each model state: "+seen.join(" | "));
+        check(chip->toolTip().contains("not enough GPU memory"),"a failed load explains itself on the chip");
+        const QString longId="organisation-with-a-long-name/Some-Model-Instruct-v3.1-70B-GGUF-Q4_K_M-long";
+        state.modelLoaded({longId,"llama.cpp","",-1}); pump(20);
+        check(chip->width()<=chip->maximumWidth() && TextFit::clippedText(&bar).isEmpty() && chip->toolTip().contains(longId) &&
+              chip->text().contains(QChar(0x2026)),
+              "model chip elides long names and keeps them in the tooltip");
+        QStringList actions; for (auto *action : chip->menuForState()->actions()) if (!action->isSeparator()) actions << action->text();
+        check(actions==QStringList{"Switch model…","Adapter…","Engine","Unload"},"loaded model chip menu: "+actions.join(", "));
+        int picks=0; QObject::connect(chip,&ModelChip::pickRequested,[&picks] { ++picks; });
+        state.modelUnloaded(); chip->click(); pump(20);
+        check(picks==1,"with no model loaded the chip opens the model picker");
+
+        auto *search=new SearchField(&bar); row->addWidget(search); pump(20);
+        int activated=0; QObject::connect(search,&SearchField::activated,[&activated] { ++activated; });
+        search->click(); key(search,Qt::Key_Return);
+        check(search->objectName()=="globalSearch" && search->placeholderText()=="Search chats, models, adapters, runs, blueprints…" &&
+              search->accessibleName().contains("Ctrl+K") && activated==2,
+              "search field names what it finds, its shortcut, and activates by click or keyboard");
+
+        PanelHistory history;
+        const bool emptyAtStart=!history.canGoBack() && !history.canGoForward();
+        history.visit(1); history.visit(1); history.visit(3);
+        const int back=history.goBack(); const bool forwardNow=history.canGoForward();
+        const int forward=history.goForward();
+        history.goBack(); history.visit(2);
+        check(emptyAtStart && back==1 && forwardNow && forward==3 && !history.canGoForward() && history.current()==2 &&
+              history.goBack()==1 && !history.canGoBack(),
+              "back and forward walk the panel history, collapsing repeats");
+        PanelHistory capped; for (int i=0;i<80;++i) capped.visit(i%2 ? 1 : 2);
+        int steps=0; while (capped.canGoBack()) { capped.goBack(); ++steps; }
+        check(steps==49,"panel history keeps the last 50 places");
     }
     check(TrainingTime::duration(0)=="0s" && TrainingTime::duration(59)=="59s" &&
           TrainingTime::duration(60)=="1m 0s" && TrainingTime::duration(3599)=="59m 59s",

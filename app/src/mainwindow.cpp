@@ -81,10 +81,13 @@
 #include <QSet>
 #include "widgets/busydots.h"
 #include "appstate.h"
+#include "widgets/modelchip.h"
+#include "widgets/searchfield.h"
 #include <QVariant>
 #include <QSaveFile>
 
 #include <memory>
+#include <tuple>
 
 namespace {
 // Runs that must never touch the user's real chats or ask questions.
@@ -235,23 +238,6 @@ void MainWindow::setupUi() {
     m_sidebar = new Sidebar(workspaces, {"Settings", "settings", PanelSettings}, PanelChat);
     m_history = m_sidebar->history();
     connect(m_sidebar, &Sidebar::panelRequested, this, &MainWindow::switchPanel);
-
-    auto *mode = new QPushButton(central);
-    m_themeButton=mode;
-    mode->setObjectName("themeToggle");
-    mode->setCheckable(true);
-    mode->setChecked(Theme::isDark());
-    mode->setFixedSize(32, 32);
-    mode->setIconSize(QSize(16, 16));
-    mode->setCursor(Qt::PointingHandCursor);
-    syncThemeButton();
-    connect(mode, &QPushButton::toggled, this, [this, mode](bool dark) {
-        Theme::setDark(dark, true);
-        QSettings().setValue("appearance/studio3Dark", dark);
-        QSettings().setValue("appearance/themeMode", dark?"dark":"light");
-        syncThemeButton();
-        m_sidebar->refreshIcons();
-    });
 
     // Quiet, non-interactive service status; details are available on hover.
     auto *connection = new QFrame(central);
@@ -469,9 +455,7 @@ void MainWindow::setupUi() {
     connect(m_trainingPanel,&TrainingPanel::runFinished,this,[this](bool success){notifyCompletion("training",success);});
     connect(m_settingsPanel,&SettingsPanel::notificationPreviewRequested,this,[this]{notifyCompletion("training",true,true);});
 
-    connect(m_settingsPanel,&SettingsPanel::settingsChanged,this,[this,mode]{
-        QSignalBlocker block(mode);mode->setChecked(Theme::isDark());syncThemeButton();m_sidebar->refreshIcons();
-    });
+    connect(m_settingsPanel,&SettingsPanel::settingsChanged,this,[this]{ m_sidebar->refreshIcons(); });
     connect(m_settingsPanel, &SettingsPanel::settingsChanged, this, &MainWindow::savePanelSettings);
     connect(m_settingsPanel, &SettingsPanel::settingsChanged, m_chatPanel, &ChatPanel::reloadContextSettings);
     connect(m_settingsPanel, &SettingsPanel::settingsChanged, this, [this]() {
@@ -493,12 +477,31 @@ void MainWindow::setupUi() {
     bar->setFixedHeight(52);
     auto *barLayout = new QHBoxLayout(bar);
     barLayout->setContentsMargins(16,0,16,0);
-    auto *breadcrumb = new QLabel("LOCAL WORKSPACE   /   Intelligence, on your terms.",bar);
-    breadcrumb->setObjectName("cardMeta");
-    breadcrumb->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    breadcrumb->setToolTip(breadcrumb->text());
-    barLayout->addWidget(breadcrumb, 1);
-    barLayout->setSpacing(12);
+    barLayout->setSpacing(8);
+    // Back / Forward over the panels visited; search in the middle; the model chip at the right.
+    for (const auto &[name, icon, tip] : {std::tuple{"navBack", "chevron-left", "Back"},
+                                          std::tuple{"navForward", "chevron-right", "Forward"}}) {
+        auto *nav = new Button(bar);
+        nav->setObjectName(name);
+        nav->setFlat(true);
+        nav->setProperty("themeIcon", icon);
+        nav->setFixedSize(32, 32);
+        nav->setIconSize(QSize(16, 16));
+        nav->setToolTip(tip);
+        nav->setAccessibleName(tip);
+        nav->setEnabled(false);
+        barLayout->addWidget(nav);
+        (QString(name) == "navBack" ? m_navBack : m_navForward) = nav;
+    }
+    connect(m_navBack, &QPushButton::clicked, this, &MainWindow::goBack);
+    connect(m_navForward, &QPushButton::clicked, this, &MainWindow::goForward);
+    syncNavButtons();
+    barLayout->addStretch(1);
+    m_searchField = new SearchField(bar);
+    barLayout->addWidget(m_searchField, 3);
+    barLayout->addStretch(1);
+    auto *searchKey = new QShortcut(QKeySequence("Ctrl+K"), this);
+    connect(searchKey, &QShortcut::activated, m_searchField, &SearchField::activated);
     // Shown only while a model downloads or waits: progress at a glance, and the Downloads window.
     m_downloadIndicator = new Button(bar);
     m_downloadIndicator->setObjectName("downloadIndicator");
@@ -511,11 +514,12 @@ void MainWindow::setupUi() {
     connect(m_downloadIndicator, &QPushButton::clicked, this, [this] { switchPanel(PanelDownloads); });
     barLayout->addWidget(m_downloadIndicator);
     barLayout->addWidget(connection);
-    auto *separator = new QFrame(bar);
-    separator->setObjectName("headerDivider");
-    separator->setFixedSize(1, 16);
-    barLayout->addWidget(separator);
-    barLayout->addWidget(mode);
+    m_modelChip = new ModelChip(m_appState, bar);
+    barLayout->addWidget(m_modelChip);
+    connect(m_modelChip, &ModelChip::pickRequested, this, [this] { switchPanel(PanelChat); m_chatPanel->openModelPicker(); });
+    connect(m_modelChip, &ModelChip::unloadRequested, m_chatPanel, &ChatPanel::unloadModel);
+    connect(m_modelChip, &ModelChip::adapterRequested, this, [this] { switchPanel(PanelAdapters); });
+    connect(m_modelChip, &ModelChip::engineRequested, m_chatPanel, &ChatPanel::setEngineName);
     WindowChrome::attachMainWindow(this, bar);
     workspaceLayout->addWidget(bar);
     m_background = new StudioCanvas(workspace);
@@ -659,10 +663,36 @@ void MainWindow::switchPanel(int index) {
     }
     m_workspacePages->setCurrentWidget(m_stack);
     m_stack->setCurrentIndex(index);
+    if (!m_walkingHistory) m_panelHistory.visit(index);
+    syncNavButtons();
     m_sidebar->setVisible(!(index==PanelDocs && m_docsPanel->focusMode()));
     m_sidebar->setCurrentPanel(index);
     startPanelFade(outgoing);
     savePanelSettings();
+}
+
+void MainWindow::goBack() {
+    if (!m_panelHistory.canGoBack()) return;
+    m_walkingHistory = true;
+    switchPanel(m_panelHistory.goBack());
+    m_walkingHistory = false;
+}
+
+void MainWindow::goForward() {
+    if (!m_panelHistory.canGoForward()) return;
+    m_walkingHistory = true;
+    switchPanel(m_panelHistory.goForward());
+    m_walkingHistory = false;
+}
+
+void MainWindow::syncNavButtons() {
+    for (auto *nav : {m_navBack, m_navForward}) {
+        if (!nav) continue;
+        const bool can = nav == m_navBack ? m_panelHistory.canGoBack() : m_panelHistory.canGoForward();
+        nav->setEnabled(can);
+        nav->setIcon(Theme::coloredIcon(nav->property("themeIcon").toString(),
+                                        QColor(can ? Theme::textSecondary() : Theme::textMuted()), 16));
+    }
 }
 
 void MainWindow::askForNameIfNeeded() {
@@ -761,11 +791,6 @@ void MainWindow::captureScreenshots(const QString &dir) {
     // MAGNITE_SCREENSHOT_THEME=dark shows the dark theme without storing it.
     if (qEnvironmentVariable("MAGNITE_SCREENSHOT_THEME") == "dark") {
         Theme::setDark(true);
-        if(m_themeButton) {
-            QSignalBlocker block(m_themeButton);
-            m_themeButton->setChecked(true);
-        }
-        syncThemeButton();
         m_sidebar->refreshIcons();
     }
     m_skipFade = true;
@@ -1067,23 +1092,10 @@ void MainWindow::notifyCompletion(const QString &kind,bool success,bool preview)
     if(sound)QApplication::beep();
 }
 
-// The theme button shows only an icon: the sun while dark (click for light), the moon while light.
-// The words live in the tooltip and accessible name.
-void MainWindow::syncThemeButton() {
-    if(!m_themeButton) return;
-    const bool dark=Theme::isDark();
-    const QString action=dark ? "Switch to light mode" : "Switch to dark mode";
-    m_themeButton->setIcon(Theme::coloredIcon(dark ? "sun" : "moon", QColor(Theme::textSecondary()), 16));
-    m_themeButton->setToolTip(action);
-    m_themeButton->setAccessibleName(action);
-}
-
 void MainWindow::changeEvent(QEvent *event) {
     QMainWindow::changeEvent(event);
-    if(event->type()==QEvent::ApplicationPaletteChange && m_themeButton && m_sidebar) {
-        QSignalBlocker block(m_themeButton);
-        m_themeButton->setChecked(Theme::isDark());
-        syncThemeButton();
+    if(event->type()==QEvent::ApplicationPaletteChange && m_sidebar) {
         m_sidebar->refreshIcons();
+        syncNavButtons();
     }
 }

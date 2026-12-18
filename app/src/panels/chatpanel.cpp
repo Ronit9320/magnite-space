@@ -516,6 +516,17 @@ void ChatPanel::setAppState(AppState *state) {
     m_appState = state;
 }
 
+void ChatPanel::openModelPicker() {
+    if (!m_modelPicker->isEnabled()) return;
+    m_modelPicker->showPopup();
+}
+
+void ChatPanel::setEngineName(const QString &engine) {
+    static const QStringList engines{"", "vllm", "llamacpp", "torch", "ollama"};
+    const int index = engines.indexOf(engine);
+    if (index >= 0 && m_engineCombo->isEnabled()) m_engineCombo->setCurrentIndex(index);
+}
+
 void ChatPanel::setBackendClient(BackendClient *client) {
     m_client = client;
     refreshUtilization();

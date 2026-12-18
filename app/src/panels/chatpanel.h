@@ -54,6 +54,10 @@ public:
     void setBackendClient(BackendClient *client);
     // Reports load, unload, failure and generation to the shared app state (may be null).
     void setAppState(AppState *state);
+    // The title bar's model chip drives these.
+    void openModelPicker();
+    void unloadModel() { onUnloadModel(); }
+    void setEngineName(const QString &engine);   // "", "vllm", "llamacpp", "torch", "ollama"
     void refreshModels();
     void setKnowledgePanel(RagPanel *panel);
     void showKnowledge();

@@ -64,6 +64,7 @@
 #include <QTcpSocket>
 #include <QHostAddress>
 #include <memory>
+#include <algorithm>
 
 void MainWindow::runSelfTest() {
     auto failCount = std::make_shared<int>(0);
@@ -91,19 +92,47 @@ void MainWindow::runSelfTest() {
                findChild<QPushButton *>("windowClose") && findChild<QPushButton *>("windowMinimize") &&
                findChild<QPushButton *>("windowMaximize"), "main window uses app-owned window controls");
 #endif
-        auto *mode = findChild<QPushButton *>("themeToggle");
-        const bool initialDark = Theme::isDark();
-        checkC(mode->text().isEmpty() && !mode->icon().isNull() && !mode->accessibleName().isEmpty() &&
-               mode->toolTip() == mode->accessibleName(), "theme button is icon-only with a spoken name");
-        mode->click();
-        checkC(mode->text().isEmpty() && !mode->icon().isNull() &&
-               mode->accessibleName() == (Theme::isDark() ? "Switch to light mode" : "Switch to dark mode"),
-               "theme button icon and name follow the mode");
-        checkC(Theme::isDark() != initialDark &&
-               QSettings().value("appearance/studio3Dark").toBool() == Theme::isDark(),
-               "theme switch applies and persists");
-        mode->click();
-        checkC(Theme::isDark() == initialDark, "theme switch restores original mode");
+        // Title bar: no theme toggle (theme lives in Settings › Appearance and the profile menu), no tagline.
+        checkC(!findChild<QWidget *>("themeToggle"), "the title bar has no theme toggle");
+        {
+            QStringList titleText;
+            auto *titleBar = findChild<QWidget *>("workspaceBar");
+            for (auto *label : titleBar ? titleBar->findChildren<QLabel *>() : QList<QLabel *>()) titleText << label->text();
+            checkC(!titleText.join(" ").contains("Intelligence, on your terms") && !titleText.join(" ").contains("LOCAL WORKSPACE") && titleBar,
+                   "the title bar shows no tagline");
+        }
+        {
+            // Back and forward walk the panels visited; both are off at the ends.
+            auto *backButton = findChild<QPushButton *>("navBack");
+            auto *forwardButton = findChild<QPushButton *>("navForward");
+            switchPanel(PanelChat);
+            switchPanel(PanelTraining);
+            goBack();
+            const bool backed = m_stack->currentIndex() == PanelChat && forwardButton && forwardButton->isEnabled();
+            goForward();
+            checkC(backButton && forwardButton && backed && m_stack->currentIndex() == PanelTraining && !forwardButton->isEnabled() &&
+                   backButton->isEnabled(), "back and forward walk the panel history");
+        }
+        {
+            // Tab from the search field reaches the model chip, then the window controls.
+            auto *titleBar = findChild<QWidget *>("workspaceBar");
+            auto *search = findChild<QWidget *>("globalSearch");
+            auto *chip = findChild<QWidget *>("modelChip");
+            QStringList order;
+            for (QWidget *w = search; w && order.size() < 12; w = w->nextInFocusChain()) {
+                if (w->focusPolicy() & Qt::TabFocus && !w->objectName().isEmpty() && titleBar && titleBar->isAncestorOf(w)) order << w->objectName();
+                if (w->objectName() == "windowClose" || w->objectName() == "windowMaximize") break;
+            }
+            const int searchAt = order.indexOf("globalSearch"), chipAt = order.indexOf("modelChip");
+            const int controlsAt = std::max(order.indexOf("windowMinimize"), order.indexOf("windowClose"));
+#ifdef Q_OS_MACOS
+            const bool controlsOk = true;
+#else
+            const bool controlsOk = controlsAt > chipAt;
+#endif
+            checkC(search && chip && searchAt == 0 && chipAt > searchAt && controlsOk,
+                   qUtf8Printable("title bar is reachable by keyboard: " + order.join(" > ")));
+        }
 
         // Overview shortcuts are native buttons: keyboard activation must navigate.
         const auto tiles = m_modelsPanel->findChildren<OverviewTile *>();

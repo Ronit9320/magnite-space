@@ -16,6 +16,7 @@
 #include <functional>
 
 #include "notice_tracker.h"
+#include "panelhistory.h"
 
 class SettingsWindow;
 class QSystemTrayIcon;
@@ -47,6 +48,8 @@ class Sidebar;
 class ChatHistoryController;
 class QTemporaryDir;
 class AppState;
+class ModelChip;
+class SearchField;
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
@@ -71,6 +74,8 @@ private slots:
     void onBackendDataDirInUse();
     void setUpBlueprints();
     void switchPanel(int index);
+    void goBack();
+    void goForward();
     void savePanelSettings();
 
 private:
@@ -156,8 +161,13 @@ private:
     QSystemTrayIcon *m_notificationTray=nullptr;
 
     Sidebar *m_sidebar = nullptr;
-    QPushButton *m_themeButton=nullptr;
-    void syncThemeButton();
+    ModelChip *m_modelChip = nullptr;
+    SearchField *m_searchField = nullptr;
+    QPushButton *m_navBack = nullptr;
+    QPushButton *m_navForward = nullptr;
+    PanelHistory m_panelHistory;
+    bool m_walkingHistory = false;
+    void syncNavButtons();
     QLabel *m_statusPill;
     QLabel *m_connectionDot = nullptr;
     QPointer<QWidget> m_panelFade;
