@@ -64,6 +64,9 @@ signals:
     void runDetailsRequested(const QString &jobId);
     // "Try in Conversation" on a finished run with a saved adapter.
     void adapterTryRequested(const QString &adapterId, const QString &name);
+    // The run this panel follows: each status poll while it runs, and once when it ends.
+    void activeJobProgress(const QJsonObject &job);
+    void activeJobEnded(const QString &jobId);
 
 public slots:
     // Re-syncs the base-model and dataset lists from the backend.

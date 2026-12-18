@@ -13,6 +13,7 @@
 #include <QJsonObject>
 
 class StudioCanvas;
+class AppState;
 class ConversationRunPanel;
 class QButtonGroup;
 class QStackedWidget;
@@ -51,6 +52,12 @@ public:
     explicit ChatPanel(QWidget *parent = nullptr);
 
     void setBackendClient(BackendClient *client);
+    // Reports load, unload, failure and generation to the shared app state (may be null).
+    void setAppState(AppState *state);
+    // The title bar's model chip drives these.
+    void openModelPicker();
+    void unloadModel() { onUnloadModel(); }
+    void setEngineName(const QString &engine);   // "", "vllm", "llamacpp", "torch", "ollama"
     void refreshModels();
     void setKnowledgePanel(RagPanel *panel);
     void showKnowledge();
@@ -184,6 +191,7 @@ private:
     // its notes (compaction dividers), then `trailingNotes`. The streaming reply row is added by the caller.
     void renderTranscript(int pathCount = -1, const QStringList &trailingNotes = QStringList());
 
+    QPointer<AppState> m_appState;
     BackendClient *m_client;
     ModelPicker *m_modelPicker = nullptr;
     QComboBox *m_engineCombo;

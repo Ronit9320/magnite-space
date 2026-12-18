@@ -2,14 +2,18 @@
 #include "widgets/shortcuts.h"
 
 #include "theme.h"
+#include "widgets/appstatusbar.h"
 #include "widgets/brandmark.h"
 #include "widgets/button.h"
 #include "widgets/chathistorylist.h"
+#include "widgets/profilemenu.h"
+#include "widgets/progressbar.h"
 #include "widgets/sidebarstate.h"
 
 #include <QBoxLayout>
 #include <QLabel>
 #include <QFrame>
+#include <QJsonObject>
 #include <QPushButton>
 #include <QShortcut>
 #include <QSpacerItem>
@@ -18,8 +22,8 @@
 #include <QVariantAnimation>
 #include <QVBoxLayout>
 
-Sidebar::Sidebar(const QList<NavItem> &workspaces, const NavItem &settings, int historyPanel, QWidget *parent)
-    : QWidget(parent), m_state(SidebarState::load()), m_historyPanel(historyPanel) {
+Sidebar::Sidebar(const QList<NavItem> &workspaces, int chatPanel, QWidget *parent)
+    : QWidget(parent), m_state(SidebarState::load()), m_chatPanel(chatPanel) {
     setObjectName("sidebar");
     setAttribute(Qt::WA_StyledBackground, true);   // a QWidget subclass needs this for the QSS background
     setFixedWidth(SidebarState::kExpandedWidth);
@@ -54,16 +58,9 @@ Sidebar::Sidebar(const QList<NavItem> &workspaces, const NavItem &settings, int 
     m_wordmark->setFixedHeight(35);
     m_wordmark->setToolTip(brandTooltip);
     m_top->insertWidget(1,m_wordmark);
-    auto *edition = new QLabel("LOCAL STUDIO", this);
-    edition->setObjectName("studioTag");
-    edition->hide();
 
     m_gap = new QSpacerItem(0, 24, QSizePolicy::Minimum, QSizePolicy::Fixed);
     layout->addSpacerItem(m_gap);
-    auto *workspaceLabel = new QLabel("WORKSPACE", this);
-    workspaceLabel->setObjectName("studioTag");
-    layout->addWidget(workspaceLabel);
-    m_tags = {workspaceLabel};
     auto *navigation = new QVBoxLayout();
     m_navigation = navigation;
     navigation->setSpacing(kExpandedNavSpacing);
@@ -72,70 +69,63 @@ Sidebar::Sidebar(const QList<NavItem> &workspaces, const NavItem &settings, int 
     for (const NavItem &item : workspaces) {
         auto *button = makeNavButton(item);
         navigation->addWidget(button);
-        if (item.panel == m_historyPanel) {
-            m_playground = button;
-            // Collapsed, a small + stands in for the chat list's New chat row.
-            m_newChat = new Button(this);
-            m_newChat->setObjectName("sidebarNewChat");
-            m_newChat->setFlat(true);   // an icon like the workspace items: no box until hovered
-            m_newChat->setProperty("quietFocus", true);
-            m_newChat->setFixedSize(kExpandedNewChat, kExpandedNewChat);
-            m_newChat->setToolTip("New chat");
-            m_newChat->setAccessibleName("New chat");
-            m_newChat->setCursor(Qt::PointingHandCursor);
-            m_newChat->hide();
-            connect(m_newChat, &QPushButton::clicked, this, &Sidebar::newChatRequested);
-            navigation->addWidget(m_newChat, 0, Qt::AlignHCenter);
-            // Saved chats nest under their workspace and only show while it is the open one.
-            m_history = new ChatHistoryList(this);
-            m_history->setContentsMargins(10, 0, 0, 0);
-            m_history->hide();
-            navigation->addWidget(m_history);
-        }
+        if (item.panel == m_chatPanel) m_chatButton = button;
     }
-    if (!m_history) {
-        // A hairline between the workspace items and the conversations, kept in the collapsed strip too.
-        auto *divider = new QFrame(this);
-        divider->setObjectName("sidebarDivider");
-        divider->setFixedHeight(1);
-        navigation->addSpacing(kDividerGap);
-        navigation->addWidget(divider);
-        navigation->addSpacing(kDividerGap);
-        m_newChat = new Button(this);
-        m_newChat->setObjectName("sidebarNewChat");
-        m_newChat->setFlat(true);   // an icon like the workspace items: no box until hovered
-        m_newChat->setProperty("quietFocus", true);
-        m_newChat->setFixedSize(kExpandedNewChat, kExpandedNewChat);
-        m_newChat->setToolTip("New conversation");
-        m_newChat->setAccessibleName("New conversation");
-        m_newChat->setCursor(Qt::PointingHandCursor);
-        connect(m_newChat, &QPushButton::clicked, this, &Sidebar::newChatRequested);
-        navigation->addWidget(m_newChat, 0, Qt::AlignHCenter);
-        m_history = new ChatHistoryList(this);
-        m_history->useConversationWorkspace();
-        navigation->addWidget(m_history, 1);
-        navigation->addStretch();   // collapsed, the hidden list leaves its height here so the icons stay at the top
-        auto *open = new QShortcut(Shortcuts::workspace(m_historyPanel), this);
-        connect(open, &QShortcut::activated, this, [this] { emit panelRequested(m_historyPanel); });
-    }
-    if (m_playground) navigation->addStretch();
+    // A hairline between the workspaces and Recents, kept in the collapsed strip too.
+    auto *divider = new QFrame(this);
+    divider->setObjectName("sidebarDivider");
+    divider->setFixedHeight(1);
+    navigation->addSpacing(kDividerGap);
+    navigation->addWidget(divider);
+    navigation->addSpacing(kDividerGap);
+    // Collapsed, a small + stands in for Recents' New chat row.
+    m_newChat = new Button(this);
+    m_newChat->setObjectName("sidebarNewChat");
+    m_newChat->setFlat(true);   // an icon like the workspace items: no box until hovered
+    m_newChat->setProperty("quietFocus", true);
+    m_newChat->setFixedSize(kExpandedNewChat, kExpandedNewChat);
+    m_newChat->setToolTip("New chat");
+    m_newChat->setAccessibleName("New chat");
+    m_newChat->setCursor(Qt::PointingHandCursor);
+    connect(m_newChat, &QPushButton::clicked, this, &Sidebar::newChatRequested);
+    navigation->addWidget(m_newChat, 0, Qt::AlignHCenter);
+    m_history = new ChatHistoryList(this);
+    m_history->useConversationWorkspace();
+    navigation->addWidget(m_history, 1);
+    navigation->addStretch();   // collapsed, the hidden list leaves its height here so the icons stay at the top
     // The + turns accent while a new, unsaved conversation is the open one.
-    if (m_history) connect(m_history, &ChatHistoryList::openChanged, this, &Sidebar::refreshIcons);
-    auto *local=new QFrame(this); local->setObjectName("sidebarLocalCard");
-    auto *localBody=new QVBoxLayout(local); localBody->setContentsMargins(12,12,12,12); localBody->setSpacing(6);
-    // An icon, not a status dot: this card states where work runs; live status is in the title bar.
-    auto *localRow=new QHBoxLayout; localRow->setSpacing(6);
-    auto *localIcon=new QLabel(local); localIcon->setProperty("themeIcon","cpu");
-    localIcon->setPixmap(Theme::iconPixmap("cpu",QColor(Theme::textSecondary()),14,devicePixelRatioF())); localIcon->setFixedSize(14,14);
-    localRow->addWidget(localIcon);
-    auto *localName=new QLabel("Local workspace",local); localName->setObjectName("sidebarLocalName"); localRow->addWidget(localName,1);
-    localBody->addLayout(localRow);
-    auto *localDetail=new QLabel("Your machine. Your models.",local); localDetail->setObjectName("sidebarLocalDetail"); localDetail->setWordWrap(true); localBody->addWidget(localDetail);
+    connect(m_history, &ChatHistoryList::openChanged, this, &Sidebar::refreshIcons);
+
+    // Footer: this computer's GPU (or CPU) and memory at a glance, then the profile menu.
+    m_hardware = new Button(this);
+    m_hardware->setObjectName("sidebarHardware");
+    m_hardware->setFlat(true);
+    m_hardware->setProperty("leftAligned", true);
+    m_hardware->setCursor(Qt::PointingHandCursor);
+    m_hardware->setFixedHeight(40);
+    connect(m_hardware, &QPushButton::clicked, this, &Sidebar::hardwareRequested);
+    auto *hardwareBody = new QVBoxLayout(m_hardware);
+    hardwareBody->setContentsMargins(8, 4, 8, 6);
+    hardwareBody->setSpacing(4);
+    auto *hardwareText = new QLabel(m_hardware);
+    hardwareText->setObjectName("sidebarHardwareText");
+    hardwareText->setAttribute(Qt::WA_TransparentForMouseEvents);
+    hardwareText->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    hardwareBody->addWidget(hardwareText);
+    m_hardwareMeter = new ProgressBar(m_hardware);
+    m_hardwareMeter->setObjectName("sidebarHardwareMeter");
+    m_hardwareMeter->setTextVisible(false);
+    m_hardwareMeter->setFixedHeight(4);
+    m_hardwareMeter->setRange(0, 100);
+    m_hardwareMeter->setAttribute(Qt::WA_TransparentForMouseEvents);
+    hardwareBody->addWidget(m_hardwareMeter);
+    m_profile = new ProfileMenu(this);
     auto *footer = new QVBoxLayout;
-    footer->setSpacing(6);
-    footer->addWidget(local);
-    footer->addWidget(makeNavButton(settings));
+    footer->setSpacing(4);
+    footer->addWidget(m_hardware);
+    footer->addWidget(m_profile);
     layout->addLayout(footer);
+    setHardware(QJsonObject{});
 
     auto *collapseKey = new QShortcut(Shortcuts::collapseSidebar(), this);
     collapseKey->setContext(Qt::WindowShortcut);
@@ -181,11 +171,11 @@ void Sidebar::setCurrentPanel(int panel) {
 
 void Sidebar::setCollapsed(bool collapsed, bool animate) {
     if (m_state.collapsed() == collapsed) return;
-    // Focus inside a list that is about to disappear moves to the Playground button.
+    // Focus inside a list that is about to disappear moves to the Chat button.
     // (window()->focusWidget() is where focus really is; this widget's own focusWidget() can be a stale memory.)
     QWidget *focused = window()->focusWidget();
     if (collapsed && m_history && focused && m_history->isAncestorOf(focused))
-        (m_playground ? m_playground : m_toggle)->setFocus();
+        (m_chatButton ? m_chatButton : m_toggle)->setFocus();
     m_state.setCollapsed(collapsed);
     applyToggle();
     if (!animate) {
@@ -232,9 +222,21 @@ void Sidebar::applyToggle() {
 }
 
 void Sidebar::updateExtras() {
-    const bool playgroundOpen = m_current == m_historyPanel;
-    if (m_history) m_history->setVisible(m_state.showHistory(playgroundOpen || !m_playground));
-    if (m_newChat) m_newChat->setVisible(m_state.showNewChatButton(playgroundOpen || !m_playground));
+    // Recents shows under the workspaces whichever one is open; collapsed, the + stands in for it.
+    if (m_history) m_history->setVisible(m_state.showHistory(true));
+    if (m_newChat) m_newChat->setVisible(m_state.showNewChatButton(true));
+}
+
+void Sidebar::setHardware(const QJsonObject &telemetry) {
+    const QString text = AppStatusBar::hardwareText(telemetry);
+    const double used = telemetry["used_bytes"].toDouble(-1), total = telemetry["total_bytes"].toDouble(-1);
+    m_hardware->findChild<QLabel *>("sidebarHardwareText")->setText(text);
+    // Memory in use is a real share of the total, so it is a determinate bar.
+    m_hardwareMeter->setValue(used >= 0 && total > 0 ? qBound(0, qRound(used * 100 / total), 100) : 0);
+    m_hardwareMeter->setVisible(used >= 0 && total > 0);
+    const QString detail = telemetry["device"].toString();
+    m_hardware->setToolTip((detail.isEmpty() ? text : detail + " · " + text) + "\nShow hardware details");
+    m_hardware->setAccessibleName(text + ", show hardware details");
 }
 
 void Sidebar::applyPresentation() {
@@ -251,8 +253,8 @@ void Sidebar::applyPresentation() {
     m_top->setAlignment(m_toggle, collapsed ? Qt::AlignHCenter : Qt::AlignTop);
     m_seal->setVisible(collapsed);
     m_wordmark->setVisible(m_state.showLabels());
-    findChild<QWidget *>("sidebarLocalCard")->setVisible(m_state.showLabels());
-    for (auto *tag : m_tags) tag->setVisible(m_state.showLabels());
+    m_hardware->setVisible(m_state.showLabels());
+    m_profile->setCompact(collapsed);
     for (auto *button : m_buttons) {
         const QString label = button->property("label").toString();
         button->setText(m_state.showLabels() ? label : QString());
@@ -290,7 +292,7 @@ void Sidebar::refreshIcons() {
     if (m_newChat) {
         const int plus = m_state.collapsed() ? kCollapsedPlus : kExpandedPlus;
         // Tinted like the workspace icons: secondary when idle, accent while a new conversation is open.
-        const bool selected = m_current == m_historyPanel && m_history && !m_history->hasOpenChat();
+        const bool selected = m_current == m_chatPanel && m_history && !m_history->hasOpenChat();
         const QColor tone(!m_newChat->isEnabled() ? Theme::textMuted() : selected ? Theme::accentPrimary() : Theme::textSecondary());
         m_newChat->setProperty("selected", selected);
         m_newChat->setIcon(Theme::coloredIcon("plus", tone, plus));

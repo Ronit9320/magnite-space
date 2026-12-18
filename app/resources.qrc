@@ -52,6 +52,7 @@
         <file alias="icons/arrow-up.svg">resources/icons/arrow-up.svg</file>
         <file alias="icons/bookmark.svg">resources/icons/bookmark.svg</file>
         <file alias="icons/box.svg">resources/icons/box.svg</file>
+        <file alias="icons/house.svg">resources/icons/house.svg</file>
         <file alias="icons/check.svg">resources/icons/check.svg</file>
         <file alias="icons/check-white.svg">resources/icons/check-white.svg</file>
         <file alias="icons/circle-stop.svg">resources/icons/circle-stop.svg</file>

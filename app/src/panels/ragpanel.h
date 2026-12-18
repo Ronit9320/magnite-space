@@ -21,6 +21,7 @@ class QVBoxLayout;
 class QWidget;
 class BackendClient;
 class RagDocCard;
+class BusyDots;
 
 // RAG panel: ingest documents, embed them locally, configure retrieval, and
 // test queries against the vector store (Phase 6). The card grid, empty state
@@ -80,6 +81,7 @@ private:
     void endOperation();
     void pollActivity();
     void showActivity(const QJsonObject &activity);
+    void showProgressTotal(int done, int total);
     void cancelOperations();
 
     BackendClient *m_client;
@@ -101,6 +103,7 @@ private:
     QWidget *m_progressBox = nullptr;
     QLabel *m_progressLabel = nullptr;
     QProgressBar *m_progressBar = nullptr;
+    BusyDots *m_progressDots = nullptr;
     QPushButton *m_cancelButton = nullptr;
     QTimer *m_activityTimer = nullptr;
     QList<QPointer<QNetworkReply>> m_operations;  // in-flight ingest/reindex requests (abort = cancel)

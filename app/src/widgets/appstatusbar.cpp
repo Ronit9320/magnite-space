@@ -1,0 +1,198 @@
+#include "widgets/appstatusbar.h"
+#include "appstate.h"
+#include "theme.h"
+#include "widgets/busydots.h"
+#include "widgets/button.h"
+
+#include <QCoreApplication>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QLocale>
+#include <QSet>
+#include <QStyle>
+#include <cmath>
+
+AppStatusBar::AppStatusBar(AppState *state, QWidget *parent)
+    : QWidget(parent), m_state(state) {
+    setObjectName("appStatusBar");
+    setAttribute(Qt::WA_StyledBackground, true);
+    setFixedHeight(28);
+    m_row = new QHBoxLayout(this);
+    m_row->setContentsMargins(10, 0, 10, 0);
+    m_row->setSpacing(4);
+    m_backendDots = new BusyDots(12, this);
+    m_backendDots->setRunning(false);
+    m_row->addWidget(m_backendDots);
+    m_backend = makeItem("backend");
+    m_restart = new Button(tr("Restart"), this);
+    m_restart->setObjectName("statusRestart");
+    m_restart->setFixedHeight(22);
+    m_restart->setCursor(Qt::PointingHandCursor);
+    m_restart->hide();
+    connect(m_restart, &QPushButton::clicked, this, &AppStatusBar::restartRequested);
+    m_row->addWidget(m_restart);
+    m_model = makeItem("model");
+    m_activityRow = new QHBoxLayout;
+    m_activityRow->setContentsMargins(0, 0, 0, 0);
+    m_activityRow->setSpacing(4);
+    m_row->addLayout(m_activityRow);
+    m_row->addStretch(1);
+    m_gpu = makeItem("gpu");
+    m_version = makeItem("version");
+    applyTelemetry({});
+    setVersion(QCoreApplication::applicationVersion());
+    connect(m_state, &AppState::changed, this, &AppStatusBar::sync);
+    sync();
+}
+
+QPushButton *AppStatusBar::makeItem(const QString &kind, const QString &id) {
+    auto *item = new Button(this);
+    item->setObjectName("statusItem");
+    item->setFlat(true);
+    item->setProperty("statusKind", kind);
+    item->setProperty("statusId", id);
+    item->setProperty("leftAligned", true);
+    item->setFixedHeight(22);
+    item->setCursor(Qt::PointingHandCursor);
+    item->setFocusPolicy(Qt::TabFocus);
+    connect(item, &QPushButton::clicked, this, [this, item] {
+        emit itemActivated(item->property("statusKind").toString(), item->property("statusId").toString());
+    });
+    if (kind != "activity") m_row->addWidget(item);
+    return item;
+}
+
+QString AppStatusBar::formatBytes(qint64 bytes) {
+    if (bytes < 0) return {};
+    const double gb = bytes / 1e9;
+    if (gb >= 1) return QLocale(QLocale::English).toString(gb, 'f', gb >= 10 ? 0 : 1) + " GB";
+    return QLocale(QLocale::English).toString(qRound(bytes / 1e6)) + " MB";
+}
+
+QString AppStatusBar::hardwareText(const QJsonObject &telemetry) {
+    const auto gpu = telemetry["utilization_percent"];
+    const bool cpu = !gpu.isDouble() && telemetry["cpu_percent"].isDouble();
+    const double percent = (cpu ? telemetry["cpu_percent"] : gpu).toDouble(-1);
+    const QString unit = cpu ? QStringLiteral("CPU") : QStringLiteral("GPU");
+    QString text = unit + " " + (percent >= 0 && std::isfinite(percent) ? QString::number(qMin(percent, 100.0), 'f', 0) + "%" : QStringLiteral("—"));
+    const double used = telemetry["used_bytes"].toDouble(-1), total = telemetry["total_bytes"].toDouble(-1);
+    if (used >= 0 && total > 0) {
+        const QString kind = telemetry["kind"].toString(cpu ? "RAM" : "VRAM");
+        auto gb = [](double bytes) {
+            const double value = bytes / 1e9;
+            return QLocale(QLocale::English).toString(value, 'f', value >= 10 || std::fabs(value - std::round(value)) < 0.05 ? 0 : 1);
+        };
+        text += QString(" · %1 %2/%3 GB").arg(kind, gb(used), gb(total));
+    }
+    return text;
+}
+
+void AppStatusBar::applyTelemetry(const QJsonObject &telemetry) {
+    const QString text = hardwareText(telemetry);
+    m_gpu->setText(text);
+    m_gpu->setToolTip(telemetry["detail"].toString(tr("Hardware readings")));
+    m_gpu->setAccessibleName(text);
+}
+
+void AppStatusBar::setVersion(const QString &version) {
+    m_version->setText(version);
+    m_version->setAccessibleName(tr("Version %1").arg(version));
+    m_version->setVisible(!version.isEmpty());
+}
+
+void AppStatusBar::setBackendDetail(const QString &detail) {
+    m_backend->setToolTip(detail);
+}
+
+void AppStatusBar::sync() {
+    // The local service.
+    QString backend;
+    switch (m_state->backend()) {
+    case AppState::Backend::Starting: backend = tr("Starting the local service…"); break;
+    case AppState::Backend::Ready: backend = tr("Ready"); break;
+    case AppState::Backend::Reconnecting: backend = tr("Reconnecting…"); break;
+    case AppState::Backend::Stopped: backend = tr("Local service stopped"); break;
+    case AppState::Backend::Updating: backend = tr("Update ready, restart to install"); break;
+    }
+    const auto backendState = m_state->backend();
+    m_backend->setText(backend);
+    m_backend->setAccessibleName(tr("Local service: %1").arg(backend));
+    m_backend->setProperty("tone", backendState == AppState::Backend::Ready ? "ok"
+                                   : backendState == AppState::Backend::Stopped ? "error" : "busy");
+    m_backendDots->setRunning(backendState == AppState::Backend::Starting || backendState == AppState::Backend::Reconnecting);
+    m_restart->setVisible(backendState == AppState::Backend::Stopped);
+
+    // The model.
+    const auto loaded = m_state->loadedModel();
+    QString model;
+    switch (m_state->model()) {
+    case AppState::Model::None: model = tr("No model loaded"); break;
+    case AppState::Model::Loading: model = tr("Loading %1…").arg(loaded.name); break;
+    case AppState::Model::Loaded:
+        model = loaded.name + " · " + loaded.engine + (loaded.memoryBytes > 0 ? " · " + formatBytes(loaded.memoryBytes) : QString());
+        break;
+    case AppState::Model::Generating: model = tr("Responding…"); break;
+    case AppState::Model::Failed: model = tr("Load failed: %1").arg(m_state->modelError()); break;
+    }
+    m_model->setText(fontMetrics().elidedText(model, Qt::ElideMiddle, 320));
+    m_model->setToolTip(model);
+    m_model->setAccessibleName(tr("Model: %1").arg(model));
+    m_model->setProperty("tone", m_state->model() == AppState::Model::Failed ? "error" : "");
+
+    // Background work: one item per activity, only while it exists.
+    QSet<QString> live;
+    for (const auto &activity : m_state->activities()) {
+        live.insert(activity.id);
+        QPushButton *item = m_activities.value(activity.id);
+        if (!item) {
+            item = makeItem("activity", activity.id);
+            m_activityRow->addWidget(item);
+            m_activities.insert(activity.id, item);
+        }
+        item->setProperty("statusKind", activity.kind);
+        QString text;
+        if (activity.kind == "download")
+            text = tr("Downloading %1").arg(activity.title) + (activity.percent >= 0 ? QString(" · %1%").arg(activity.percent) : " · " + activity.detail.toLower());
+        else if (activity.kind == "indexing")
+            text = tr("Indexing %1").arg(activity.title);
+        else
+            text = activity.title + (activity.detail.isEmpty() ? QString() : " · " + activity.detail);
+        item->setText(fontMetrics().elidedText(text, Qt::ElideMiddle, 280));
+        item->setToolTip(text);
+        item->setAccessibleName(text);
+        item->setIcon(Theme::coloredIcon(activity.kind == "download" ? "download" : activity.kind == "training" ? "graduation-cap"
+                                         : activity.kind == "blueprint" ? "layers" : "file-text",
+                                         QColor(Theme::textSecondary()), 13));
+        item->setIconSize(QSize(13, 13));
+    }
+    for (auto it = m_activities.begin(); it != m_activities.end();) {
+        if (live.contains(it.key())) { ++it; continue; }
+        it.value()->deleteLater();
+        it.value()->hide();
+        it = m_activities.erase(it);
+    }
+    for (auto *item : findChildren<QPushButton *>("statusItem")) {
+        item->style()->unpolish(item);
+        item->style()->polish(item);
+    }
+}
+
+QStringList AppStatusBar::visibleItems() const {
+    QStringList kinds;
+    for (int i = 0; i < m_row->count(); ++i) {
+        if (auto *layout = m_row->itemAt(i)->layout()) {
+            for (int j = 0; j < layout->count(); ++j)
+                if (auto *w = layout->itemAt(j)->widget(); w && !w->isHidden() && w->objectName() == "statusItem")
+                    kinds << w->property("statusKind").toString();
+        } else if (auto *w = m_row->itemAt(i)->widget(); w && !w->isHidden() && w->objectName() == "statusItem") {
+            kinds << w->property("statusKind").toString();
+        }
+    }
+    return kinds;
+}
+
+QString AppStatusBar::itemText(const QString &kind) const {
+    for (auto *item : findChildren<QPushButton *>("statusItem"))
+        if (!item->isHidden() && item->property("statusKind").toString() == kind) return kind == "gpu" || kind == "backend" || kind == "version" || item->toolTip().isEmpty() ? item->text() : item->toolTip();
+    return {};
+}

@@ -116,11 +116,38 @@
 #include "textformat.h"
 #include "widgets/emptystate.h"
 #include "widgets/focusring.h"
+#include "widgets/busydots.h"
+#include "appstate.h"
+#include "panelhistory.h"
+#include "widgets/modelchip.h"
+#include "widgets/appstatusbar.h"
+#include "widgets/profilemenu.h"
+#include "panels/modelsworkspace.h"
+#include <QTabBar>
+#include "widgets/searchfield.h"
 #ifdef Q_OS_WIN
 #include <qt_windows.h>
 #endif
 
 namespace {
+// Records every progress bar that is shown or painted while it has no range (indeterminate).
+class IndeterminateBarWatcher : public QObject {
+public:
+    void inspect(QObject *object) {
+        auto *bar = qobject_cast<QProgressBar *>(object);
+        if (bar && bar->isVisible() && bar->minimum() == 0 && bar->maximum() == 0) {
+            QString where = bar->objectName();
+            for (QWidget *up = bar->parentWidget(); up && where.count('/') < 3; up = up->parentWidget())
+                if (!up->objectName().isEmpty()) where = up->objectName() + "/" + where;
+            findings.insert(where.isEmpty() ? QString(bar->metaObject()->className()) : where);
+        }
+    }
+    bool eventFilter(QObject *object, QEvent *event) override {
+        if (event->type() == QEvent::Paint || event->type() == QEvent::Show) inspect(object);
+        return false;
+    }
+    QSet<QString> findings;
+};
 void pump(int ms = 80) {
     QEventLoop loop;
     QTimer::singleShot(ms,&loop,&QEventLoop::quit);
@@ -632,6 +659,165 @@ int runUiCheck(const QString &captures) {
     // Every window the checks below open is audited for frames the theme does not draw.
     FrameAudit::Watcher frameWatcher;
     qApp->installEventFilter(&frameWatcher);
+    // Loading without a known end uses BusyDots; every progress bar shown must have a real range.
+    IndeterminateBarWatcher barWatcher;
+    qApp->installEventFilter(&barWatcher);
+    {
+        QWidget host; auto *row=new QHBoxLayout(&host);
+        auto *dots=new BusyDots(20,&host); row->addWidget(dots);
+        host.show(); pump(40);
+        const QImage frameA=dots->grab().toImage(); pump(120);
+        const QImage frameB=dots->grab().toImage();
+        check(dots->isRunning() && frameA!=frameB,"busy dots turn while running");
+        QSettings settings; const QVariant reduced=settings.value("appearance/studio3ReducedMotion");
+        settings.setValue("appearance/studio3ReducedMotion",true);
+        BusyDots still(20,&host); row->addWidget(&still); still.show(); pump(40);
+        const QImage stillA=still.grab().toImage(); pump(120);
+        const QImage stillB=still.grab().toImage();
+        check(stillA==stillB,"busy dots stay still with reduced motion");
+        if (reduced.isValid()) settings.setValue("appearance/studio3ReducedMotion",reduced);
+        else settings.remove("appearance/studio3ReducedMotion");
+        dots->setRunning(false);
+        check(!dots->isRunning() && dots->isHidden(),"stopped busy dots hide themselves");
+        auto *message=new BusyMessage(&host); row->addWidget(message); pump(20);
+        const bool hiddenBefore=!message->isVisible();
+        message->start("Loading Qwen3-0.6B…"); pump(20);
+        auto *text=message->findChild<QLabel *>("busyMessageText");
+        const bool shown=message->isVisible() && text && text->text()=="Loading Qwen3-0.6B…";
+        message->stop(); pump(20);
+        check(hiddenBefore && shown && !message->isVisible(),"busy message shows its text only while running");
+    }
+    {
+        // AppState: one place for backend, model and background-work state.
+        AppState state; int changes=0;
+        QObject::connect(&state,&AppState::changed,[&changes] { ++changes; });
+        state.setBackend(AppState::Backend::Ready);
+        state.modelLoading("Qwen3-0.6B");
+        const bool wasLoading=state.model()==AppState::Model::Loading && state.loadedModel().name=="Qwen3-0.6B";
+        state.modelLoaded({"Qwen3-0.6B","llama.cpp","",943718400});
+        check(wasLoading && state.model()==AppState::Model::Loaded && state.loadedModel().name=="Qwen3-0.6B" &&
+              state.loadedModel().engine=="llama.cpp" && state.loadedModel().memoryBytes==943718400,
+              "model state moves from loading to loaded");
+        state.modelGenerating(true); const bool generating=state.model()==AppState::Model::Generating;
+        state.modelGenerating(false);
+        check(generating && state.model()==AppState::Model::Loaded,"generating returns to loaded when it ends");
+        state.modelLoading("Qwen3-0.6B"); state.setBackend(AppState::Backend::Reconnecting);
+        check(state.model()==AppState::Model::None && state.loadedModel().name.isEmpty(),"a lost backend never leaves the model stuck loading");
+        state.setBackend(AppState::Backend::Ready);
+        state.modelFailed("Qwen2.5-7B","not enough GPU memory");
+        check(state.model()==AppState::Model::Failed && state.modelError().contains("not enough GPU memory"),
+              "a failed load keeps its reason");
+        state.modelUnloaded();
+        check(state.model()==AppState::Model::None && state.modelError().isEmpty(),"unloading clears the model and any error");
+        changes=0;
+        state.upsertActivity({"dl:x","download","Llama-3.2-3B","",61}); const int afterFirst=changes;
+        state.upsertActivity({"dl:x","download","Llama-3.2-3B","",62}); const int afterSecond=changes;
+        const bool one=state.activities().size()==1 && state.activities().first().percent==62;
+        state.upsertActivity({"dl:x","download","Llama-3.2-3B","",62}); const int afterSame=changes;
+        state.removeActivity("dl:x");
+        check(one && afterFirst==1 && afterSecond==2 && afterSame==2 && changes==3 && state.activities().isEmpty(),
+              "activities upsert by id, and each real change is announced once");
+    }
+    {
+        // Title bar: model chip text per state, long names, menu; search field; panel history.
+        AppState state; QWidget bar; auto *row=new QHBoxLayout(&bar);
+        auto *chip=new ModelChip(&state,&bar); row->addWidget(chip); bar.resize(900,52); bar.show(); pump(20);
+        QStringList seen;
+        seen << chip->displayText();
+        state.modelLoading("Qwen3-0.6B"); pump(20);
+        seen << chip->displayText();
+        auto *dots=chip->findChild<BusyDots *>();
+        const bool dotsWhileLoading=dots && dots->isVisibleTo(chip) && dots->isRunning();
+        state.modelLoaded({"Qwen3-0.6B","llama.cpp","",-1}); seen << chip->displayText();
+        state.modelLoaded({"Qwen3-0.6B","llama.cpp","support-tone-v2",-1}); seen << chip->displayText();
+        state.modelGenerating(true); seen << chip->displayText();
+        const bool activity=chip->property("generating").toBool();
+        state.modelGenerating(false);
+        state.modelFailed("Qwen2.5-7B","not enough GPU memory"); seen << chip->displayText();
+        const QStringList expected{"No model loaded","Loading Qwen3-0.6B…","Qwen3-0.6B · llama.cpp",
+                                   "Qwen3-0.6B · llama.cpp · support-tone-v2","Qwen3-0.6B · llama.cpp · support-tone-v2","Load failed"};
+        check(seen==expected && dotsWhileLoading && activity && !(dots && dots->isVisibleTo(chip)),
+              "model chip names each model state: "+seen.join(" | "));
+        check(chip->toolTip().contains("not enough GPU memory"),"a failed load explains itself on the chip");
+        const QString longId="organisation-with-a-long-name/Some-Model-Instruct-v3.1-70B-GGUF-Q4_K_M-long";
+        state.modelLoaded({longId,"llama.cpp","",-1}); pump(20);
+        check(chip->width()<=chip->maximumWidth() && TextFit::clippedText(&bar).isEmpty() && chip->toolTip().contains(longId) &&
+              chip->text().contains(QChar(0x2026)),
+              "model chip elides long names and keeps them in the tooltip");
+        QStringList actions; for (auto *action : chip->menuForState()->actions()) if (!action->isSeparator()) actions << action->text();
+        check(actions==QStringList{"Switch model…","Adapter…","Engine","Unload"},"loaded model chip menu: "+actions.join(", "));
+        int picks=0; QObject::connect(chip,&ModelChip::pickRequested,[&picks] { ++picks; });
+        state.modelUnloaded(); chip->click(); pump(20);
+        check(picks==1,"with no model loaded the chip opens the model picker");
+
+        auto *search=new SearchField(&bar); row->addWidget(search); pump(20);
+        int activated=0; QObject::connect(search,&SearchField::activated,[&activated] { ++activated; });
+        search->click(); key(search,Qt::Key_Return);
+        check(search->objectName()=="globalSearch" && search->placeholderText()=="Search chats, models, adapters, runs, blueprints…" &&
+              search->accessibleName().contains("Ctrl+K") && activated==2,
+              "search field names what it finds, its shortcut, and activates by click or keyboard");
+
+        PanelHistory history;
+        const bool emptyAtStart=!history.canGoBack() && !history.canGoForward();
+        history.visit(1); history.visit(1); history.visit(3);
+        const int back=history.goBack(); const bool forwardNow=history.canGoForward();
+        const int forward=history.goForward();
+        history.goBack(); history.visit(2);
+        check(emptyAtStart && back==1 && forwardNow && forward==3 && !history.canGoForward() && history.current()==2 &&
+              history.goBack()==1 && !history.canGoBack(),
+              "back and forward walk the panel history, collapsing repeats");
+        PanelHistory capped; for (int i=0;i<80;++i) capped.visit(i%2 ? 1 : 2);
+        int steps=0; while (capped.canGoBack()) { capped.goBack(); ++steps; }
+        check(steps==49,"panel history keeps the last 50 places");
+    }
+    {
+        // Status bar: the service, the model, background work only while it runs, hardware, version.
+        AppState state; AppStatusBar bar(&state); bar.resize(1280,28); bar.show(); pump(20);
+        const QString starting=bar.itemText("backend");
+        state.setBackend(AppState::Backend::Ready);
+        check(starting=="Starting the local service…" && bar.itemText("backend")=="Ready" && bar.height()==28 && bar.objectName()=="appStatusBar",
+              "status bar names the local service state");
+        check(bar.visibleItems()==QStringList{"backend","model","gpu","version"} && bar.itemText("model")=="No model loaded",
+              "an idle status bar lists the service, the model, hardware and the version: "+bar.visibleItems().join(","));
+        state.modelLoaded({"Qwen3-0.6B","llama.cpp","",943718400}); pump(20);
+        check(bar.itemText("model")=="Qwen3-0.6B · llama.cpp · 944 MB","status bar names the model, engine and its memory: "+bar.itemText("model"));
+        state.upsertActivity({"dl:x","download","Llama-3.2-3B","Running",61}); pump(20);
+        const bool shownWhileRunning=bar.visibleItems().contains("download") && bar.itemText("download")=="Downloading Llama-3.2-3B · 61%";
+        QString kind,id; QObject::connect(&bar,&AppStatusBar::itemActivated,[&](const QString &k,const QString &i) { kind=k; id=i; });
+        for (auto *item : bar.findChildren<QPushButton *>("statusItem")) if (item->property("statusKind")=="download") item->click();
+        state.removeActivity("dl:x"); pump(20);
+        check(shownWhileRunning && !bar.visibleItems().contains("download"),"status bar shows background work only while it runs");
+        check(kind=="download" && id=="dl:x","clicking a download in the status bar asks to open it");
+        state.upsertActivity({"training:r1","training","support-tone-v2","step 42/100",42}); pump(20);
+        check(bar.itemText("training")=="support-tone-v2 · step 42/100","a training run reads its step in the status bar");
+        state.removeActivity("training:r1");
+        bar.applyTelemetry(QJsonObject{{"utilization_percent",94},{"used_bytes",7.3e9},{"total_bytes",12e9},{"kind","VRAM"}});
+        check(bar.itemText("gpu")=="GPU 94% · VRAM 7.3/12 GB","status bar reads GPU use and VRAM: "+bar.itemText("gpu"));
+        int restarts=0; QObject::connect(&bar,&AppStatusBar::restartRequested,[&restarts] { ++restarts; });
+        state.setBackend(AppState::Backend::Stopped); pump(20);
+        auto *restart=bar.findChild<QPushButton *>("statusRestart");
+        if (restart) restart->click();
+        check(restart && restart->isVisibleTo(&bar) && bar.itemText("backend")=="Local service stopped" && restarts==1 &&
+              bar.itemText("model")=="No model loaded",
+              "a stopped service offers Restart in the status bar");
+        check(TextFit::clippedText(&bar).isEmpty(),"status bar text fits: "+TextFit::clippedText(&bar).join("; "));
+    }
+    {
+        // Models: one workspace, three tabs over the existing Library, Model hub and Downloads pages.
+        auto *library=new QLabel("library"), *discover=new QLabel("discover"), *downloads=new QLabel("downloads");
+        ModelsWorkspace models(library,discover,downloads); models.resize(900,600); models.show(); pump(20);
+        auto *tabs=models.findChild<QTabBar *>("modelsTabs");
+        QStringList labels; for (int i=0;tabs && i<tabs->count();++i) labels<<tabs->tabText(i);
+        check(tabs && labels==QStringList{"Library","Discover","Downloads"} && models.currentTab()==ModelsTab::Library && library->isVisible(),
+              "Models has Library, Discover and Downloads tabs and opens on Library: "+labels.join(", "));
+        models.setCurrentTab(ModelsTab::Discover); pump(20);
+        const bool discoverShown=models.currentTab()==ModelsTab::Discover && discover->isVisible() && tabs->currentIndex()==1;
+        tabs->setCurrentIndex(2); pump(20);
+        check(discoverShown && models.currentTab()==ModelsTab::Downloads && downloads->isVisible(),"Models tabs switch by code and by the tab bar");
+        models.setDownloadCount(2); const QString badge=tabs->tabText(2);
+        models.setDownloadCount(0);
+        check(badge=="Downloads · 2" && tabs->tabText(2)=="Downloads","the Downloads tab counts downloads only while they run");
+    }
     check(TrainingTime::duration(0)=="0s" && TrainingTime::duration(59)=="59s" &&
           TrainingTime::duration(60)=="1m 0s" && TrainingTime::duration(3599)=="59m 59s",
           "training durations format seconds and minutes at unit boundaries");
@@ -868,8 +1054,8 @@ int runUiCheck(const QString &captures) {
                 sectioned.setChats(chats,"");
                 auto *rows=sectioned.findChild<QListWidget *>("historyList");
                 const auto texts=[rows]{ QStringList t; for(int i=0;rows && i<rows->count();++i) t<<rows->item(i)->text(); return t; };
-                check(texts()==QStringList({"Pinned","Alpha","Gamma","Projects","Atlas","Alpha","Beta","Recents","Delta"}),
-                      "Conversations: a pinned project chat also stays under its project; a pinned chat outside projects is listed once; Recents hold the rest");
+                check(texts()==QStringList({"Pinned","Alpha","Gamma","Projects","Atlas","Alpha","Beta","Chats","Delta"}),
+                      "Conversations: a pinned project chat also stays under its project; a pinned chat outside projects is listed once; Chats hold the rest");
                 if(rows){
                     const auto kind=[rows](int r){ return rows->item(r)->data(ChatHistoryList::kKindRole).toInt(); };
                     check(kind(0)==ChatHistoryList::SectionRow && kind(1)==ChatHistoryList::ChatRow && kind(4)==ChatHistoryList::ProjectRow &&
@@ -904,10 +1090,10 @@ int runUiCheck(const QString &captures) {
                 }
                 if(rows){
                     emit rows->itemClicked(rows->item(0));
-                    check(texts()==QStringList({"Pinned","Projects","Atlas","Alpha","Beta","Recents","Delta"}),"Conversations: clicking a section heading folds it");
+                    check(texts()==QStringList({"Pinned","Projects","Atlas","Alpha","Beta","Chats","Delta"}),"Conversations: clicking a section heading folds it");
                     ChatHistoryList again; again.useConversationWorkspace(); again.setChats(chats,"");
                     auto *againRows=again.findChild<QListWidget *>("historyList");
-                    check(againRows && againRows->count()==4 && againRows->item(0)->text()=="Pinned" && againRows->item(1)->text()=="Recents","Conversations: a folded section stays folded after a restart");
+                    check(againRows && againRows->count()==4 && againRows->item(0)->text()=="Pinned" && againRows->item(1)->text()=="Chats","Conversations: a folded section stays folded after a restart");
                     emit rows->itemClicked(rows->item(0));
                     check(rows->count()==9,"Conversations: clicking the heading again unfolds it");
                 }
@@ -2025,6 +2211,16 @@ int runUiCheck(const QString &captures) {
                       progressLabel->text().contains("2 queued") && progressBar->maximum()==3000 && progressBar->value()==120 && fixture.ragIngests==3,
                       "ingest shows phase, done/total and the queue from GET /rag/activity");
                 check(!button(&knowledge,"Add files…")->isEnabled() && !picker->isEnabled() && cancel->isEnabled(),"other changes wait while documents are indexed");
+                fixture.ragActivity=QJsonObject{{"active",true},{"kind","ingest"},{"name","notes.txt"},{"phase","extracting"},{"done",0},{"total",0},{"waiting",1}};
+                waitUntil([&]() { return progressLabel->text().contains("Reading notes.txt"); },3000);
+                auto *dots=knowledge.findChild<BusyDots *>("ragProgressDots");
+                check(progressLabel->text().contains("Reading notes.txt") && !progressBar->isVisibleTo(&knowledge) &&
+                      dots && dots->isVisibleTo(&knowledge) && dots->isRunning(),
+                      "indexing without a chunk count shows busy dots instead of a bar");
+                fixture.ragActivity=QJsonObject{{"active",true},{"kind","ingest"},{"name","handbook.pdf"},{"phase","embedding"},{"done",240},{"total",3000},{"waiting",1}};
+                waitUntil([&]() { return progressLabel->text().contains("240 of 3,000"); },3000);
+                check(progressBar->isVisibleTo(&knowledge) && progressBar->value()==240 && dots && !dots->isVisibleTo(&knowledge),
+                      "a known chunk count brings the progress bar back");
                 cancel->click(); pump(200);
                 auto *status=knowledge.findChild<QLabel *>("statusLabel");
                 const int polls=fixture.ragActivityRequests; pump(900);
@@ -2663,9 +2859,14 @@ int runUiCheck(const QString &captures) {
             auto requests=[&fixture]() { return int(fixture.usageRequests.size()); };
             auto status=[statusLine]() { return statusLine->text(); };
             fixture.usageUsed=1000; fixture.usageLimit=4096; fixture.usageStatus=200;
+            AppState appState; chat.setAppState(&appState);
             int before=requests();
             chat.refreshEngineStatus();
             check(waitUntil([&]{ return requests()>before && ring->isVisible(); }),"meter appears once a model is known to be loaded");
+            check(appState.model()==AppState::Model::Loaded && appState.loadedModel().name=="Sample local model" &&
+                  appState.loadedModel().engine=="torch" && appState.loadedModel().adapter=="Support assistant",
+                  "chat reports the loaded model, engine and adapter to the app state: "+appState.loadedModel().name+" · "+
+                  appState.loadedModel().engine+" · "+appState.loadedModel().adapter+" · "+QString::number(int(appState.model())));
             check(ring->toolTip().startsWith("69% of context left") && ring->toolTip().contains("2,840 of 4,096 tokens left") && ring->toolTip().contains("1,000 used") && ring->toolTip().contains("256 reserved") && !bar->isVisible() && !banner->isVisible(),"default Ring shows how much context is left on hover; bar and banner stay hidden: "+ring->toolTip());
             check(lastUsage().value("max_tokens").toInt()==256,"usage request carries the Response tokens reserve");
 
@@ -4063,8 +4264,8 @@ int runUiCheck(const QString &captures) {
         // The sidebar widget, expanded: the left menu as the main window used to build it inline.
         const bool wasDark=Theme::isDark();
         QSettings().remove(SidebarState::kSettingsKey);
-        const QList<Sidebar::NavItem> items={{"Library","box",0},{"Training","graduation-cap",1},{"Knowledge","database",2},{"Adapters","layers",3},{"Playground","message-circle",4}};
-        Sidebar sidebar(items,{"Settings","settings",5},4);
+        const QList<Sidebar::NavItem> items={{"Home","house",0},{"Chat","message-circle",1},{"Models","box",2},{"Training","graduation-cap",3},{"Blueprints","layers",4}};
+        Sidebar sidebar(items,1);
         QList<int> requested; QObject::connect(&sidebar,&Sidebar::panelRequested,[&](int panel){ requested<<panel; });
         QList<ChatSummary> saved; for (int i=0;i<7;++i) saved.append({QString("00000000-0000-4000-8000-00000000000%1").arg(i),QString("Chat %1").arg(i),false,QDateTime::currentDateTime(),QDateTime::currentDateTime()});
         sidebar.history()->setChats(saved,QString());
@@ -4072,24 +4273,32 @@ int runUiCheck(const QString &captures) {
         auto navButtons=[&]{ QMap<int,QPushButton *> out; for (auto *b : sidebar.findChildren<QPushButton *>("navBtn")) out.insert(b->property("panel").toInt(),b); return out; };
         auto nav=navButtons();
         QStringList tips;
-        const QStringList names={"Library","Training","Knowledge","Adapters","Playground","Settings"};
+        const QStringList names={"Home","Chat","Models","Training","Blueprints"};
         for(int i=0;i<names.size();++i)tips<<names[i]+" · "+QKeySequence(Qt::CTRL | (Qt::Key_1+i)).toString(QKeySequence::NativeText);
-        bool tipsOk=nav.size()==6; for (int i=0;i<6&&tipsOk;++i) tipsOk=nav.contains(i)&&nav[i]->toolTip()==tips[i]&&nav[i]->isCheckable();
-        check(tipsOk&&sidebar.width()==SidebarState::kExpandedWidth,"sidebar: six nav buttons with today's tooltips in a 220px column");
+        bool tipsOk=nav.size()==5; for (int i=0;i<5&&tipsOk;++i) tipsOk=nav.contains(i)&&nav[i]->toolTip()==tips[i]&&nav[i]->isCheckable();
+        check(tipsOk&&sidebar.width()==SidebarState::kExpandedWidth,"sidebar: five nav buttons with their shortcuts in a 220px column");
+        {
+            QStringList shown; for (auto *b : sidebar.findChildren<QPushButton *>("navBtn")) shown<<b->text();
+            check(shown==names,"sidebar lists the five workspaces: "+shown.join(", "));
+            bool retired=false;
+            for (auto *label : sidebar.findChildren<QLabel *>())
+                retired|=label->text().contains("Your machine. Your models.")||label->text()=="WORKSPACE"||label->text()=="LOCAL STUDIO";
+            check(!retired && !sidebar.findChild<QWidget *>("sidebarLocalCard"),"sidebar: no local-workspace card and no WORKSPACE / LOCAL STUDIO labels");
+        }
         nav[1]->click();
         check(requested==QList<int>({1}),"sidebar: clicking a button asks for its panel");
         requested.clear(); bool shortcutsOk=true;
-        for (int n=1;n<=6;++n) {
+        for (int n=1;n<=5;++n) {
             QShortcut *found=nullptr; for (auto *sc : sidebar.findChildren<QShortcut *>()) if (sc->key().toString()==QString("Ctrl+%1").arg(n)) found=sc;
             shortcutsOk&=found!=nullptr; if (found) emit found->activated();
         }
-        check(shortcutsOk&&requested==QList<int>({0,1,2,3,4,5}),"sidebar: Ctrl+1..6 ask for their panels");
-        sidebar.setCurrentPanel(4);
-        bool onlyChat=true; for (auto it=nav.begin();it!=nav.end();++it) onlyChat&=it.value()->isChecked()==(it.key()==4);
-        check(onlyChat&&sidebar.history()->isVisibleTo(&sidebar),"sidebar: the open workspace is checked and Playground shows the chat list");
+        check(shortcutsOk&&requested==QList<int>({0,1,2,3,4}),"sidebar: Ctrl+1..5 ask for their panels");
         sidebar.setCurrentPanel(1);
-        bool onlyTraining=true; for (auto it=nav.begin();it!=nav.end();++it) onlyTraining&=it.value()->isChecked()==(it.key()==1);
-        check(onlyTraining&&!sidebar.history()->isVisibleTo(&sidebar),"sidebar: other workspaces hide the chat list");
+        bool onlyChat=true; for (auto it=nav.begin();it!=nav.end();++it) onlyChat&=it.value()->isChecked()==(it.key()==1);
+        check(onlyChat&&sidebar.history()->isVisibleTo(&sidebar),"sidebar: the open workspace is checked and Recents shows under the workspaces");
+        sidebar.setCurrentPanel(3);
+        bool onlyTraining=true; for (auto it=nav.begin();it!=nav.end();++it) onlyTraining&=it.value()->isChecked()==(it.key()==3);
+        check(onlyTraining&&sidebar.history()->isVisibleTo(&sidebar),"sidebar: Recents stays visible whichever workspace is open");
         auto *lockup=sidebar.findChild<QWidget *>("logoLabel");
         auto *toggle=sidebar.findChild<QWidget *>("sidebarToggle");
         check(lockup && toggle && lockup->isVisibleTo(&sidebar) && !sidebar.brandSeal()->isVisibleTo(&sidebar) &&
@@ -4113,14 +4322,16 @@ int runUiCheck(const QString &captures) {
             }
         }
         check(iconsOk,"sidebar: the open workspace's icon is tinted differently in both themes");
-        sidebar.setCurrentPanel(4); pump();
-        bool fits=true; QList<QWidget *> column; for (int i=0;i<5;++i) column<<nav[i]; column<<sidebar.history();
-        for (int i=0;i<column.size();++i) {
+        sidebar.setCurrentPanel(1); pump();
+        auto *profile=sidebar.findChild<QPushButton *>("profileButton");
+        auto *hardware=sidebar.findChild<QPushButton *>("sidebarHardware");
+        bool fits=profile&&hardware; QList<QWidget *> column; for (int i=0;i<5;++i) column<<nav[i]; column<<sidebar.history();
+        if (fits) column<<hardware<<profile;
+        for (int i=0;i<column.size()&&fits;++i) {
             fits&=sidebar.rect().contains(column[i]->geometry());
             if (i+1<column.size()) fits&=column[i]->geometry().bottom()<column[i+1]->geometry().top();
         }
-        fits&=sidebar.rect().contains(nav[5]->geometry())&&sidebar.history()->geometry().bottom()<nav[5]->geometry().top();
-        check(fits,"sidebar: everything fits 220x680 with a populated chat list, nothing overlapping");
+        check(fits,"sidebar: everything fits 220x680 with a populated Recents, the hardware meter and the profile, nothing overlapping");
         check(dynamic_cast<BrandSymbol *>(sidebar.brandSeal()) != nullptr && sidebar.brandSeal()->focusPolicy() == Qt::NoFocus,
               "sidebar: the logo uses static artwork and stays out of keyboard navigation");
         Theme::setDark(wasDark);
@@ -4186,12 +4397,12 @@ int runUiCheck(const QString &captures) {
         const bool wasDark=Theme::isDark();
         const QString key=SidebarState::kSettingsKey;
         QSettings().remove(key);
-        const QList<Sidebar::NavItem> items={{"Library","box",0},{"Training","graduation-cap",1},{"Knowledge","database",2},{"Adapters","layers",3},{"Playground","message-circle",4}};
-        const QStringList labels={"Library","Training","Knowledge","Adapters","Playground","Settings"};
-        Sidebar strip(items,{"Settings","settings",5},4);
+        const QList<Sidebar::NavItem> items={{"Home","house",0},{"Chat","message-circle",1},{"Models","box",2},{"Training","graduation-cap",3},{"Blueprints","layers",4}};
+        const QStringList labels={"Home","Chat","Models","Training","Blueprints"};
+        Sidebar strip(items,1);
         QList<ChatSummary> saved; for (int i=0;i<3;++i) saved.append({QString("00000000-0000-4000-8000-00000000000%1").arg(i),QString("Chat %1").arg(i),false,QDateTime::currentDateTime(),QDateTime::currentDateTime()});
         strip.history()->setChats(saved,QString());
-        strip.show(); strip.setCurrentPanel(4); pump();
+        strip.show(); strip.setCurrentPanel(1); pump();
         int collapsedSignals=0; bool lastCollapsed=false;
         QObject::connect(&strip,&Sidebar::collapsedChanged,[&](bool c){ ++collapsedSignals; lastCollapsed=c; });
         auto nav=[&]{ QMap<int,QPushButton *> out; for (auto *b : strip.findChildren<QPushButton *>("navBtn")) out.insert(b->property("panel").toInt(),b); return out; };
@@ -4199,39 +4410,43 @@ int runUiCheck(const QString &captures) {
         check(toggle&&!strip.isCollapsed()&&strip.width()==SidebarState::kExpandedWidth&&toggle->toolTip()=="Collapse sidebar \u00b7 Ctrl+B"&&toggle->accessibleName()=="Collapse sidebar","sidebar: the expanded toggle offers to collapse");
         strip.setCollapsed(true); pump();
         auto buttons=nav();
-        bool strippedOk=strip.width()==52&&strip.minimumWidth()==52&&strip.maximumWidth()==52&&buttons.size()==6;
-        for (int i=0;i<6&&strippedOk;++i) {
+        bool strippedOk=strip.width()==52&&strip.minimumWidth()==52&&strip.maximumWidth()==52&&buttons.size()==5;
+        for (int i=0;i<5&&strippedOk;++i) {
             strippedOk=buttons[i]->text().isEmpty()&&buttons[i]->accessibleName()==labels[i]&&
                        buttons[i]->toolTip()==labels[i];
         }
         check(strippedOk,"sidebar: collapsing makes a 52px icon strip; the labels stay as tooltips and accessible names");
         bool hidden=!strip.findChild<QWidget *>("logoLabel")->isVisibleTo(&strip);
-        for (auto *tag : strip.findChildren<QLabel *>("studioTag")) hidden&=!tag->isVisibleTo(&strip);
-        check(hidden&&strip.brandSeal()->width()<=32&&strip.brandSeal()->isVisibleTo(&strip),"sidebar: the strip hides the wordmark and tags and shrinks the logo to a small mark");
+        auto *stripProfile=strip.findChild<QPushButton *>("profileButton");
+        auto *avatar=strip.findChild<QLabel *>("profileAvatar");
+        hidden&=!strip.findChild<QWidget *>("sidebarHardware")->isVisibleTo(&strip);
+        check(hidden&&strip.brandSeal()->width()<=32&&strip.brandSeal()->isVisibleTo(&strip),"sidebar: the strip hides the wordmark and the hardware meter and shrinks the logo to a small mark");
+        check(stripProfile&&avatar&&avatar->isVisibleTo(&strip)&&!strip.findChild<QLabel *>("profileButtonName")->isVisibleTo(&strip)&&
+              strip.rect().contains(stripProfile->geometry()),"sidebar: the collapsed rail keeps the profile avatar");
         {
             // The collapsed strip stacks logo, toggle and icons at the top instead of spreading them down the column.
             auto firstNav=nav(); auto *seal=strip.brandSeal();
             check(toggle->geometry().top()-seal->geometry().bottom()<=40 && firstNav[0]->geometry().top()-toggle->geometry().bottom()<=64,
                   "sidebar: collapsed, the toggle and the icons stay at the top under the logo");
         }
-        strip.setCurrentPanel(4);
-        check(!strip.history()->isVisibleTo(&strip),"sidebar: the chat list stays hidden while collapsed even on Playground");
+        strip.setCurrentPanel(1);
+        check(!strip.history()->isVisibleTo(&strip),"sidebar: Recents stays hidden while collapsed even on Chat");
         check(toggle->toolTip()=="Expand sidebar"&&toggle->accessibleName()=="Expand sidebar"&&collapsedSignals==1&&lastCollapsed,"sidebar: the collapsed toggle offers to expand and the change is announced once");
         strip.setCollapsed(false); pump();
         buttons=nav(); bool backOk=strip.width()==SidebarState::kExpandedWidth&&strip.history()->isVisibleTo(&strip)&&strip.findChild<QWidget *>("logoLabel")->isVisibleTo(&strip)&&!strip.brandSeal()->isVisibleTo(&strip);
-        for (int i=0;i<6&&backOk;++i) backOk=buttons[i]->text()==labels[i];
+        for (int i=0;i<5&&backOk;++i) backOk=buttons[i]->text()==labels[i];
         check(backOk,"sidebar: expanding brings back the text, the logo, the wordmark and the chat list");
         strip.setCollapsed(true); pump();
         for (bool dark : {true,false}) {
             Theme::setDark(dark); strip.refreshIcons(); pump();
-            buttons=nav(); strip.setCurrentPanel(4);
+            buttons=nav(); strip.setCurrentPanel(1);
             strip.resize(52,680); pump();
             QList<QWidget *> column={strip.brandSeal(),toggle}; for (int i=0;i<5;++i) column<<buttons[i];
+            column<<strip.findChild<QWidget *>("profileButton");
             bool fits=true; for (int i=0;i<column.size();++i) {
                 fits&=strip.rect().contains(column[i]->geometry());
                 if (i+1<column.size()) fits&=column[i]->geometry().bottom()<column[i+1]->geometry().top();
             }
-            fits&=strip.rect().contains(buttons[5]->geometry())&&buttons[4]->geometry().bottom()<buttons[5]->geometry().top();
             check(fits,QString("sidebar: the strip fits 52x680 in %1 mode").arg(dark?"dark":"light"));
             const QImage shot=strip.grab().toImage();
             auto hasAccent=[&](QPushButton *b) {
@@ -4242,7 +4457,7 @@ int runUiCheck(const QString &captures) {
                 }
                 return false;
             };
-            check(!hasAccent(buttons[4])&&!hasAccent(buttons[0]),QString("sidebar: active workspace uses its icon without a highlighting border (%1)").arg(dark?"dark":"light"));
+            check(!hasAccent(buttons[1])&&!hasAccent(buttons[0]),QString("sidebar: active workspace uses its icon without a highlighting border (%1)").arg(dark?"dark":"light"));
             {
                 // Icon centring: the ink of an idle button's icon sits in the middle of the button.
                 const qreal dpr=shot.devicePixelRatio(); const QRect r=buttons[0]->geometry();
@@ -4255,7 +4470,7 @@ int runUiCheck(const QString &captures) {
                 const qreal inkCentre=(minX+maxX)/2.0/dpr, buttonCentre=r.left()+r.width()/2.0;
                 check(maxX>minX&&qAbs(inkCentre-buttonCentre)<=2.5,QString("sidebar: the strip's icons sit in the middle of their buttons (%1)").arg(dark?"dark":"light"));
             }
-            check(buttons[4]->icon().pixmap(18,18).toImage()!=buttons[0]->icon().pixmap(18,18).toImage(),QString("sidebar: the strip's icons are re-tinted after a theme switch (%1)").arg(dark?"dark":"light"));
+            check(buttons[1]->icon().pixmap(18,18).toImage()!=buttons[0]->icon().pixmap(18,18).toImage(),QString("sidebar: the strip's icons are re-tinted after a theme switch (%1)").arg(dark?"dark":"light"));
         }
         Theme::setDark(wasDark);
         strip.setCollapsed(false); collapsedSignals=0; QSettings().remove(key);
@@ -4273,12 +4488,12 @@ int runUiCheck(const QString &captures) {
         QApplication::sendEvent(&box,&override);
         check(!override.isAccepted(),"sidebar: the chat box does not swallow Ctrl+B");
         QSettings().setValue(key,true);
-        Sidebar saved1(items,{"Settings","settings",5},4); saved1.show();
+        Sidebar saved1(items,1); saved1.show();
         bool startOk=saved1.width()==52&&saved1.isCollapsed();
         for (auto *b : saved1.findChildren<QPushButton *>("navBtn")) startOk&=b->text().isEmpty();
         check(startOk,"sidebar: a stored collapsed choice shows at once, before anything is processed");
         QSettings().setValue(key,"banana");
-        Sidebar garbage(items,{"Settings","settings",5},4); garbage.show();
+        Sidebar garbage(items,1); garbage.show();
         check(!garbage.isCollapsed()&&garbage.width()==SidebarState::kExpandedWidth,"sidebar: a garbage stored value starts expanded");
         QSettings().remove(key);
     }
@@ -4286,8 +4501,8 @@ int runUiCheck(const QString &captures) {
         // The + under Playground, the busy state, focus and the slide.
         const QString key=SidebarState::kSettingsKey, reducedKey="appearance/studio3ReducedMotion";
         QSettings().remove(key); QSettings().remove(reducedKey);
-        const QList<Sidebar::NavItem> items={{"Library","box",0},{"Training","graduation-cap",1},{"Knowledge","database",2},{"Adapters","layers",3},{"Playground","message-circle",4}};
-        Sidebar bar(items,{"Settings","settings",5},4);
+        const QList<Sidebar::NavItem> items={{"Home","house",0},{"Chat","message-circle",1},{"Models","box",2},{"Training","graduation-cap",3},{"Blueprints","layers",4}};
+        Sidebar bar(items,1);
         bar.setAnimationsEnabled(false);
         QList<ChatSummary> saved; for (int i=0;i<3;++i) saved.append({QString("00000000-0000-4000-8000-00000000000%1").arg(i),QString("Chat %1").arg(i),false,QDateTime::currentDateTime(),QDateTime::currentDateTime()});
         bar.history()->setChats(saved,QString());
@@ -4295,15 +4510,15 @@ int runUiCheck(const QString &captures) {
         auto nav=[&]{ QMap<int,QPushButton *> out; for (auto *b : bar.findChildren<QPushButton *>("navBtn")) out.insert(b->property("panel").toInt(),b); return out; };
         auto *plus=bar.findChild<QPushButton *>("sidebarNewChat");
         bool matrix=plus!=nullptr;
-        for (bool collapsed : {false,true}) for (int panel : {1,4}) {
+        for (bool collapsed : {false,true}) for (int panel : {1,3}) {
             bar.setCollapsed(collapsed); bar.setCurrentPanel(panel);
-            matrix&=plus&&plus->isVisibleTo(&bar)==(collapsed&&panel==4);
+            matrix&=plus&&plus->isVisibleTo(&bar)==collapsed;
         }
-        check(matrix,"sidebar: the + shows only while collapsed and Playground is open");
-        bar.setCollapsed(true); bar.setCurrentPanel(4); pump();
+        check(matrix,"sidebar: the + stands in for Recents only while collapsed, on any workspace");
+        bar.setCollapsed(true); bar.setCurrentPanel(1); pump();
         auto buttons=nav();
-        const QRect pr=plus->geometry(), play=buttons[4]->geometry(), settings=buttons[5]->geometry();
-        check(plus->toolTip()=="New chat"&&plus->accessibleName()=="New chat"&&pr.top()>play.bottom()&&pr.bottom()<settings.top()&&qAbs(pr.center().x()-bar.width()/2)<=2,"sidebar: the + sits just under Playground, centred, named New chat");
+        const QRect pr=plus->geometry(), last=buttons[4]->geometry(), profile=bar.findChild<QWidget *>("profileButton")->geometry();
+        check(plus->toolTip()=="New chat"&&plus->accessibleName()=="New chat"&&pr.top()>last.bottom()&&pr.bottom()<profile.top()&&qAbs(pr.center().x()-bar.width()/2)<=2,"sidebar: the + sits under the workspaces, centred, named New chat");
         int asked=0; QObject::connect(&bar,&Sidebar::newChatRequested,[&]{ ++asked; });
         plus->click();
         check(asked==1,"sidebar: the + asks for a new chat");
@@ -4312,9 +4527,9 @@ int runUiCheck(const QString &captures) {
         check(!plus->property("selected").toBool(),"sidebar: the + goes back to the plain tint once a saved chat is open");
         bar.history()->setChats(saved,QString()); pump();
         check(plus->property("selected").toBool(),"sidebar: starting a new conversation makes the + accent again");
-        bar.setCurrentPanel(1); pump();
+        bar.setCurrentPanel(3); pump();
         check(!plus->property("selected").toBool(),"sidebar: the + is not accent on another workspace");
-        bar.setCurrentPanel(4); pump();
+        bar.setCurrentPanel(1); pump();
         {
             // A dialog's close button takes focus when the dialog opens; that must not fill it.
             // Keyboard focus (Tab) still shows.
@@ -4338,19 +4553,19 @@ int runUiCheck(const QString &captures) {
         check(listNew&&!plus->isEnabled()&&!listNew->isEnabled(),"sidebar: busy turns off the + and the list's New chat row together");
         bar.setBusy(false);
         check(plus->isEnabled()&&listNew->isEnabled(),"sidebar: not busy turns both back on");
-        bar.setCollapsed(false); bar.setCurrentPanel(4); pump();
+        bar.setCollapsed(false); bar.setCurrentPanel(1); pump();
         bar.history()->findChild<QListWidget *>("historyList")->setFocus(); pump();
         check(bar.focusWidget()==bar.history()->findChild<QListWidget *>("historyList"),"sidebar: the chat list can hold focus (setup for the next check)");
         bar.setCollapsed(true); pump();
-        check(bar.focusWidget()==nav()[4],"sidebar: collapsing moves focus off the hidden chat list to Playground");
-        bar.setCollapsed(false); bar.setCurrentPanel(4); nav()[0]->setFocus(); bar.setCollapsed(true); pump();
+        check(bar.focusWidget()==nav()[1],"sidebar: collapsing moves focus off the hidden Recents list to Chat");
+        bar.setCollapsed(false); bar.setCurrentPanel(1); nav()[0]->setFocus(); bar.setCollapsed(true); pump();
         check(bar.focusWidget()==nav()[0],"sidebar: collapsing leaves focus alone when it was not in the chat list");
         {
             // Focus that moved out of the sidebar after the chat list had it must stay where it is (e.g. the chat box).
             QWidget host; auto *row=new QHBoxLayout(&host); row->setContentsMargins(0,0,0,0);
-            Sidebar inner(items,{"Settings","settings",5},4); inner.setAnimationsEnabled(false); inner.history()->setChats(saved,QString());
+            Sidebar inner(items,1); inner.setAnimationsEnabled(false); inner.history()->setChats(saved,QString());
             auto *box=new QLineEdit; row->addWidget(&inner); row->addWidget(box);
-            host.resize(600,680); host.show(); inner.setCurrentPanel(4); pump();
+            host.resize(600,680); host.show(); inner.setCurrentPanel(1); pump();
             inner.history()->findChild<QListWidget *>("historyList")->setFocus(); box->setFocus(); pump();
             inner.setCollapsed(true); pump();
             check(host.focusWidget()==box,"sidebar: collapsing does not steal focus that already moved to the chat box");
@@ -4377,6 +4592,49 @@ int runUiCheck(const QString &captures) {
         bar.toggle();
         check(!bar.isCollapsed()&&bar.width()==SidebarState::kExpandedWidth,"sidebar: with reduced motion the change is instant");
         QSettings().remove(reducedKey); QSettings().remove(key);
+    }
+    {
+        // Footer: the profile menu (keyboard driven), the hardware meter, and Recents rows.
+        QSettings().remove(SidebarState::kSettingsKey);
+        const QList<Sidebar::NavItem> items={{"Home","house",0},{"Chat","message-circle",1},{"Models","box",2},{"Training","graduation-cap",3},{"Blueprints","layers",4}};
+        Sidebar bar(items,1); bar.setAnimationsEnabled(false);
+        bar.resize(SidebarState::kExpandedWidth,680); bar.show(); pump();
+        auto *profile=bar.profile();
+        profile->setProfileName("Ada Lovelace");
+        auto *name=bar.findChild<QLabel *>("profileButtonName");
+        check(profile->objectName()=="profileButton" && name && name->text()=="Ada Lovelace" &&
+              bar.findChild<QLabel *>("profileButtonHint")->text()=="Settings and help","profile button shows the profile name over Settings and help");
+        profile->setProfileName(QString());
+        check(name->text()=="Profile","profile button reads Profile when no name is set");
+        QStringList actions; for (auto *action : profile->menu()->actions()) if (!action->isSeparator()) actions<<action->text();
+        const QStringList expected{"Settings","Theme","Keyboard shortcuts","Help and docs","What's new","Check for updates","About Magnite"};
+        key(profile,Qt::Key_Return); pump(40);
+        const bool opened=profile->menu()->isVisible();
+        key(profile->menu(),Qt::Key_Escape); pump(40);
+        check(actions==expected && opened && !profile->menu()->isVisible(),"profile menu opens by keyboard and lists settings and help: "+actions.join(", "));
+        int help=0; QString theme;
+        QObject::connect(profile,&ProfileMenu::helpRequested,[&help] { ++help; });
+        QObject::connect(profile,&ProfileMenu::themeRequested,[&theme](const QString &mode) { theme=mode; });
+        for (auto *action : profile->menu()->actions()) if (action->text()=="Help and docs") action->trigger();
+        for (auto *action : profile->menu()->actions()) if (action->menu()) for (auto *mode : action->menu()->actions()) if (mode->text()=="Dark") mode->trigger();
+        check(help==1 && theme=="dark","Help and docs and Theme reach the window");
+        bar.setHardware(QJsonObject{{"utilization_percent",12},{"used_bytes",3.1e9},{"total_bytes",8e9},{"kind","VRAM"},{"device","RTX 4060"}});
+        auto *hardware=bar.findChild<QPushButton *>("sidebarHardware");
+        auto *meter=bar.findChild<QProgressBar *>("sidebarHardwareMeter");
+        int asked=0; QObject::connect(&bar,&Sidebar::hardwareRequested,[&asked] { ++asked; });
+        if (hardware) hardware->click();
+        check(hardware && bar.findChild<QLabel *>("sidebarHardwareText")->text()=="GPU 12% · VRAM 3.1/8 GB" && meter && meter->value()==39 &&
+              hardware->toolTip().contains("RTX 4060") && asked==1,"the sidebar hardware meter reads GPU use and memory and opens the details");
+        const QString longTitle="A very long conversation title about comparing support tone adapters v1 and v2 in detail";
+        QList<ChatSummary> chats{{"00000000-0000-4000-8000-000000000001",longTitle,false,QDateTime::currentDateTime(),QDateTime::currentDateTime()}};
+        bar.history()->setChats(chats,QString()); pump();
+        auto *list=bar.history()->findChild<QListWidget *>("historyList");
+        QListWidgetItem *row=nullptr; for (int i=0;list && i<list->count();++i) if (list->item(i)->data(Qt::UserRole).toString()==chats.first().id) row=list->item(i);
+        check(row && row->toolTip()==longTitle && list->visualItemRect(row).width()<=list->viewport()->width() &&
+              list->fontMetrics().horizontalAdvance(longTitle)>list->viewport()->width() && row->data(ChatHistoryList::kRecentKindRole).toString()=="chat",
+              "a long chat title in Recents is elided in its row and kept whole in the tooltip");
+        check(bar.history()->extraItems().isEmpty(),"Recents holds only chats until runs and projects report in");
+        check(bar.findChild<QLabel *>("hubSectionTitle") && bar.findChild<QLabel *>("hubSectionTitle")->text()=="Recents","the chat list is titled Recents");
     }
     {
         // The first-launch question.
@@ -4692,6 +4950,13 @@ int runUiCheck(const QString &captures) {
     else std::printf("[blueprints] SKIP: switched off in this build\n");
     pump(20);
     qApp->removeEventFilter(&frameWatcher);
+    qApp->removeEventFilter(&barWatcher);
+    {
+        // Packaged smoke runs have no source tree, so the audit runs over the widgets that were shown.
+        for (auto *widget : QApplication::allWidgets()) barWatcher.inspect(widget);
+        QStringList found(barWatcher.findings.begin(),barWatcher.findings.end()); found.sort();
+        check(found.isEmpty(),"no indeterminate progress bars remain"+(found.isEmpty()?QString():" — "+found.join("; ")));
+    }
     {
         QStringList found(frameWatcher.findings.begin(),frameWatcher.findings.end()); found.sort();
         check(found.isEmpty(),"frame audit [every window shown]: no platform-style borders"+(found.isEmpty()?QString():" — "+found.join("; ")));

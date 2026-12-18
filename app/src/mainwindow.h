@@ -16,6 +16,8 @@
 #include <functional>
 
 #include "notice_tracker.h"
+#include "panelhistory.h"
+#include "panels/modelsworkspace.h"
 
 class SettingsWindow;
 class QSystemTrayIcon;
@@ -46,6 +48,10 @@ class ChatHistoryList;
 class Sidebar;
 class ChatHistoryController;
 class QTemporaryDir;
+class AppState;
+class ModelChip;
+class AppStatusBar;
+class SearchField;
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
@@ -70,6 +76,13 @@ private slots:
     void onBackendDataDirInUse();
     void setUpBlueprints();
     void switchPanel(int index);
+    void goBack();
+    void goForward();
+    // Models › Library / Discover / Downloads. focusId: "adapters" (Library's adapters), a repository
+    // to reveal in Discover, or empty.
+    void openModels(ModelsTab tab, const QString &focusId = {});
+    // Knowledge lives in Chat's drawer until Models › Library gains its Knowledge section.
+    void openKnowledge();
     void savePanelSettings();
 
 private:
@@ -83,13 +96,12 @@ private:
     void showToast(const QString &message, const QString &tone = {}, const QString &action = {},
                    std::function<void()> onAction = {});
     void placeToast();
-    void updateDownloadIndicator();
     // First launch only: asks what to call the user (for the greeting). Never during verification runs.
     void askForNameIfNeeded();
     void loadPanelSettings();
     bool panelFadeWanted() const;
     void startPanelFade(const QPixmap &outgoing);
-    void setPillState(const char *state, const QString &text);
+    void setBackendState(const char *state, const QString &text);
     void captureNextPanel(int index);
     void pullModelSelfTest(std::shared_ptr<int> failCount, std::function<void()> finish);
     void pollPullSelfTest(const QString &jobId, int attempts,
@@ -124,6 +136,8 @@ private:
     BackendManager *m_backend;
     BackendClient *m_backendClient;
     UpdateManager *m_updater;
+    AppState *m_appState;
+    void syncDownloadActivities();
 
     ModelHubPanel *m_modelHubPanel = nullptr;
     ModelsPanel *m_modelsPanel;
@@ -137,7 +151,6 @@ private:
     DownloadManager *m_downloads = nullptr;
     DownloadsPanel *m_downloadsPanel = nullptr;
     FloatingPanel *m_toast = nullptr;
-    QPushButton *m_downloadIndicator = nullptr;
     QLabel *m_toastIcon = nullptr;
     QLabel *m_toastText = nullptr;
     QPushButton *m_toastAction = nullptr;
@@ -149,14 +162,19 @@ private:
     std::unique_ptr<QTemporaryDir> m_chatTemp;   // verification runs keep their chats here, never in the real data folder
     SettingsPanel *m_settingsPanel;
     SettingsWindow *m_settingsWindow=nullptr;
-    SettingsWindow *m_downloadsWindow=nullptr;
+    ModelsWorkspace *m_modelsWorkspace = nullptr;
     QSystemTrayIcon *m_notificationTray=nullptr;
 
     Sidebar *m_sidebar = nullptr;
-    QPushButton *m_themeButton=nullptr;
-    void syncThemeButton();
-    QLabel *m_statusPill;
-    QLabel *m_connectionDot = nullptr;
+    ModelChip *m_modelChip = nullptr;
+    SearchField *m_searchField = nullptr;
+    QPushButton *m_navBack = nullptr;
+    QPushButton *m_navForward = nullptr;
+    PanelHistory m_panelHistory;
+    bool m_walkingHistory = false;
+    void syncNavButtons();
+    AppStatusBar *m_statusBar = nullptr;
+    bool m_telemetryPending = false;
     QPointer<QWidget> m_panelFade;
     bool m_skipFade;
     bool m_selfTest;
@@ -164,5 +182,6 @@ private:
     QString m_shotDir;
 
     // Panel indices
-    enum Panel { PanelModels, PanelTraining, PanelRag, PanelAdapters, PanelChat, PanelDocs, PanelHub, PanelBlueprints, PanelDownloads, PanelSettings, PanelCount };
+    // Workspace slots in m_stack, in sidebar order; Docs is reached from Help/F1, Settings is a window.
+    enum Panel { PanelHome, PanelChat, PanelModels, PanelTraining, PanelBlueprints, PanelDocs, PanelSettings, PanelCount };
 };

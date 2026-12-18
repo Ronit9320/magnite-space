@@ -17,6 +17,7 @@ class DownloadsPanel : public BasePanel {
     Q_OBJECT
 public:
     explicit DownloadsPanel(DownloadManager *downloads, QWidget *parent = nullptr);
+    void useAsTab();
 
 signals:
     void openRepository(const QString &repo);
@@ -29,6 +30,8 @@ protected:
 
 private:
     void rebuild();
+    QWidget *m_title = nullptr;
+    QWidget *m_close = nullptr;
     void updateLive();
     void renderPending();
     void renderPartials();

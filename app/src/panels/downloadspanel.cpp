@@ -145,6 +145,7 @@ DownloadsPanel::DownloadsPanel(DownloadManager *downloads, QWidget *parent)
     auto *copy = new QVBoxLayout;
     copy->setSpacing(8);
     auto *title = label("Downloads", "settingsTitle", this);
+    m_title = title;
     title->setTextInteractionFlags(Qt::NoTextInteraction);
     title->setProperty("windowDragRegion", true);
     copy->addWidget(title);
@@ -153,6 +154,7 @@ DownloadsPanel::DownloadsPanel(DownloadManager *downloads, QWidget *parent)
     copy->addWidget(m_summary);
     heading->addLayout(copy, 1);
     auto *close = new Button("×", this);
+    m_close = close;
     close->setObjectName("settingsClose");
     close->setAccessibleName("Close downloads");
     close->setFixedSize(30, 30);
@@ -179,6 +181,12 @@ DownloadsPanel::DownloadsPanel(DownloadManager *downloads, QWidget *parent)
     });
     connect(m_downloads, &DownloadManager::partialsChanged, this, [this] { renderPartials(); });
     rebuild();
+}
+
+void DownloadsPanel::useAsTab() {
+    // In Models › Downloads the tab names the page and nothing closes it.
+    m_title->hide();
+    m_close->hide();
 }
 
 void DownloadsPanel::showEvent(QShowEvent *event) {

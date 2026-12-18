@@ -61,6 +61,9 @@ set(MAGNITE_SOURCES
     src/attachments.cpp
     src/attachments.h
     src/backend_client.cpp
+    src/appstate.cpp
+    src/appstate.h
+    src/panelhistory.h
     src/backend_manager.cpp
     src/dataset_downloads.cpp
     src/dataset_downloads.h
@@ -120,6 +123,14 @@ set(MAGNITE_SOURCES
     src/widgets/blueprintstyle.h
     src/widgets/blueprintview.cpp
     src/widgets/blueprintview.h
+    src/widgets/busydots.cpp
+    src/widgets/appstatusbar.cpp
+    src/widgets/appstatusbar.h
+    src/widgets/busydots.h
+    src/widgets/modelchip.cpp
+    src/widgets/modelchip.h
+    src/widgets/searchfield.cpp
+    src/widgets/searchfield.h
 
     # Workspaces and their parts
     src/panels/adaptercard.cpp
@@ -154,6 +165,8 @@ set(MAGNITE_SOURCES
     src/panels/modelcard.cpp
     src/panels/modelhubpanel.cpp
     src/panels/modelhubpanel.h
+    src/panels/modelsworkspace.cpp
+    src/panels/modelsworkspace.h
     src/panels/modelspanel.cpp
     src/panels/ragdoccard.cpp
     src/panels/ragpanel.cpp
@@ -201,6 +214,8 @@ set(MAGNITE_SOURCES
     src/widgets/namedialog.h
     src/widgets/overviewtile.cpp
     src/widgets/overviewtile.h
+    src/widgets/profilemenu.cpp
+    src/widgets/profilemenu.h
     src/widgets/progressbar.cpp
     src/widgets/progressbar.h
     src/widgets/settingssummary.cpp

@@ -1,3 +1,4 @@
+#include "appstate.h"
 #include "widgets/spinbox.h"
 #include <QPlainTextEdit>
 #include <QTime>
@@ -511,6 +512,21 @@ bool ChatPanel::eventFilter(QObject *watched, QEvent *event) {
     return BasePanel::eventFilter(watched, event);
 }
 
+void ChatPanel::setAppState(AppState *state) {
+    m_appState = state;
+}
+
+void ChatPanel::openModelPicker() {
+    if (!m_modelPicker->isEnabled()) return;
+    m_modelPicker->showPopup();
+}
+
+void ChatPanel::setEngineName(const QString &engine) {
+    static const QStringList engines{"", "vllm", "llamacpp", "torch", "ollama"};
+    const int index = engines.indexOf(engine);
+    if (index >= 0 && m_engineCombo->isEnabled()) m_engineCombo->setCurrentIndex(index);
+}
+
 void ChatPanel::setBackendClient(BackendClient *client) {
     m_client = client;
     refreshUtilization();
@@ -606,6 +622,16 @@ void ChatPanel::applyEngineStatus(const QJsonObject &status) {
     m_modelPill->setText("model: " + (loadedModel.isEmpty() ? QStringLiteral("—") : modelLabel(loadedModel)));
     m_modelPill->setToolTip(loadedModel);
     const QString adapter = status["active_adapter"].toString();
+    if (m_appState) {
+        static const QHash<QString, QString> engineNames{{"llamacpp", "llama.cpp"}, {"vllm", "vLLM"},
+                                                        {"torch", "torch"}, {"ollama", "Ollama"}};
+        const QString engineId = engine["name"].toString();
+        if (m_modelLoaded)
+            m_appState->modelLoaded({modelLabel(loadedModel), engineNames.value(engineId, engineId), adapter,
+                                     qint64(status["memory_bytes"].toDouble(-1))});
+        else if (m_appState->model() != AppState::Model::Failed)
+            m_appState->modelUnloaded();   // a failed load keeps its reason until the next load or unload
+    }
     m_adapterPill->setText("adapter: " + adapter);
     m_adapterPill->setVisible(m_modelLoaded && !adapter.isEmpty());
     m_chatAdapter->setText(adapter.isEmpty() ? QString{} : "Active adapter · " + adapter);
@@ -649,6 +675,7 @@ void ChatPanel::loadModelRef(const QString &modelRef) {
     if (m_toolMode) m_toolMode->modelChanged(true);
     updateActions();
     setStatus("Loading model… First use may download model files.");
+    if (m_appState) m_appState->modelLoading(modelLabel(modelRef));
 
     m_client->post("/inference/load", body, [panel = QPointer<ChatPanel>(this), requested = body["model"].toString()](int status, const QJsonDocument &doc) {
         if (!panel) return;
@@ -662,7 +689,9 @@ void ChatPanel::loadModelRef(const QString &modelRef) {
             if (panel->m_chatContents->currentIndex() == 0) panel->m_input->setFocus();
         } else {
             panel->updateActions();
-            const auto error = "Load failed: " + doc.object()["detail"].toString(QString("HTTP %1").arg(status));
+            const auto detail = doc.object()["detail"].toString(QString("HTTP %1").arg(status));
+            const auto error = "Load failed: " + detail;
+            if (panel->m_appState) panel->m_appState->modelFailed(panel->modelLabel(requested), detail);
             panel->setStatus(error, "error");
             panel->requestEngineStatus(error);
         }
@@ -681,6 +710,7 @@ void ChatPanel::tryAdapter(const QString &adapterId, const QString &name) {
     if (m_toolMode) m_toolMode->modelChanged(true);
     updateActions();
     setStatus("Loading the base model with the " + name + " adapter…");
+    if (m_appState) m_appState->modelLoading(name);
     m_client->post("/inference/adapter", QJsonObject{{"adapter_id", adapterId}},
                    [panel = QPointer<ChatPanel>(this), name](int status, const QJsonDocument &doc) {
         if (!panel) return;
@@ -692,7 +722,9 @@ void ChatPanel::tryAdapter(const QString &adapterId, const QString &name) {
             if (panel->m_chatContents->currentIndex() == 0) panel->m_input->setFocus();
         } else {
             panel->updateActions();
-            const auto error = "Adapter failed to load: " + doc.object()["detail"].toString(QString("HTTP %1").arg(status));
+            const auto detail = doc.object()["detail"].toString(QString("HTTP %1").arg(status));
+            const auto error = "Adapter failed to load: " + detail;
+            if (panel->m_appState) panel->m_appState->modelFailed(name, detail);
             panel->setStatus(error, "error");
             panel->requestEngineStatus(error);
         }
@@ -1656,6 +1688,7 @@ void ChatPanel::updateActions() {
     m_engineCombo->setEnabled(!busy && !toolBusy);
     m_input->setReadOnly(m_preparing);
     refreshRows();
+    if (m_appState) m_appState->modelGenerating(m_streaming);
     if (busy != m_busyReported) {
         m_busyReported = busy;
         emit busyChanged(busy);
