@@ -768,16 +768,16 @@ void HomePanel::renderContinue() {
             const QString id = activity.id.mid(QString("training:").size());
             Card card{"Training", "live", activity.percent >= 0 ? QString("%1%").arg(activity.percent) : QString(), activity.title, {},
                       activity.percent, activity.detail.isEmpty() ? QString() : activity.detail.left(1).toUpper() + activity.detail.mid(1), id, {}};
-            if (m_job["id"].toString() == id) {
+            if (m_job.value("id").toString() == id) {
                 // Training's own reading of the job: loss curve, loss, step and LoRA rank.
                 QStringList footer;
-                if (m_job["loss"].isDouble()) footer << "Loss " + QString::number(m_job["loss"].toDouble(), 'f', 2);
-                if (m_job["total_steps"].toInt() > 0)
-                    footer << QString("Step %1/%2").arg(m_job["current_step"].toInt()).arg(m_job["total_steps"].toInt());
-                const auto rank = m_job["config"].toObject()["rank"];
+                if (m_job.value("loss").isDouble()) footer << "Loss " + QString::number(m_job.value("loss").toDouble(), 'f', 2);
+                if (m_job.value("total_steps").toInt() > 0)
+                    footer << QString("Step %1/%2").arg(m_job.value("current_step").toInt()).arg(m_job.value("total_steps").toInt());
+                const QJsonValue rank = m_job.value("config").toObject().value("rank");
                 if (rank.isDouble()) footer << QString("LoRA r%1").arg(rank.toInt());
                 if (!footer.isEmpty()) card.footer = footer.join(" · ");
-                card.history = m_job["history"].toArray();
+                card.history = m_job.value("history").toArray();
             }
             wanted.append({"training", card});
             break;
@@ -805,13 +805,13 @@ void HomePanel::renderContinue() {
         const auto &download = downloads.first();
         QStringList footer;
         QString meta = download.percent >= 0 ? QString("%1%").arg(download.percent) : QString();
-        if (m_download["id"].toString() == download.id) {
-            const double done = m_download["bytes_done"].toDouble(), total = m_download["bytes_total"].toDouble();
-            const double rate = m_download["bytes_per_second"].toDouble();
+        if (m_download.value("id").toString() == download.id) {
+            const double done = m_download.value("bytes_done").toDouble(), total = m_download.value("bytes_total").toDouble();
+            const double rate = m_download.value("bytes_per_second").toDouble();
             if (total > 0) footer << QString("%1 / %2").arg(formatBytes(qint64(done)), formatBytes(qint64(total)));
-            const QString variant = variantOf(m_download["file"].toString());
+            const QString variant = variantOf(m_download.value("file").toString());
             if (!variant.isEmpty()) footer << variant;
-            const QString left = minutesLeft(m_download["eta_seconds"].toDouble(-1));
+            const QString left = minutesLeft(m_download.value("eta_seconds").toDouble(-1));
             if (!left.isEmpty()) footer << left;
             if (rate > 0) meta = formatBytes(qint64(rate)) + "/s";
         }
@@ -819,13 +819,13 @@ void HomePanel::renderContinue() {
         if (downloads.size() > 1) footer << countOf(downloads.size() - 1, "more queued", "more queued");
         wanted.append({"download", Card{"Downloading", {}, meta, download.title, {}, download.percent, footer.join(" · "), download.id, {}}});
     }
-    if (!m_lastRun.isEmpty() && !m_lastRun["id"].toString().isEmpty()) {
-        const QString status = m_lastRun["status"].toString();
-        const auto created = m_lastRun["created"].toVariant().toLongLong();
+    if (!m_lastRun.isEmpty() && !m_lastRun.value("id").toString().isEmpty()) {
+        const QString status = m_lastRun.value("status").toString();
+        const auto created = m_lastRun.value("created").toVariant().toLongLong();
         wanted.append({"blueprint", Card{"Blueprint run", status == "running" ? "live" : QString(),
                                          created > 0 ? ageText(QDateTime::fromMSecsSinceEpoch(created)) : QString(),
-                                         m_lastRun["name"].toString("Blueprint run"), {}, -1,
-                                         BlueprintPreview::statusLabel(status), m_lastRun["id"].toString(), {}}});
+                                         m_lastRun.value("name").toString("Blueprint run"), {}, -1,
+                                         BlueprintPreview::statusLabel(status), m_lastRun.value("id").toString(), {}}});
     }
 
     QStringList keys;
@@ -854,17 +854,17 @@ void HomePanel::renderContinue() {
 
 void HomePanel::renderMachine() {
     const bool hasStats = !m_stats.isEmpty();
-    const double used = m_telemetry["used_bytes"].toDouble(-1), total = m_telemetry["total_bytes"].toDouble(-1);
+    const double used = m_telemetry.value("used_bytes").toDouble(-1), total = m_telemetry.value("total_bytes").toDouble(-1);
     const bool hasMemory = used >= 0 && total > 0;
-    const double models = m_storage["models"].toObject()["bytes"].toDouble(-1);
-    const double free = m_storage["free_bytes"].toDouble(-1), disk = m_storage["disk_total_bytes"].toDouble(-1);
+    const double models = m_storage.value("models").toObject().value("bytes").toDouble(-1);
+    const double free = m_storage.value("free_bytes").toDouble(-1), disk = m_storage.value("disk_total_bytes").toDouble(-1);
     const bool hasStorage = models >= 0 && free >= 0;
-    const QString folder = m_storage["data_directory"].toString();
+    const QString folder = m_storage.value("data_directory").toString();
 
     m_tiles->setVisible(hasStats);
     if (hasStats) {
         const auto count = [this](const char *section, const char *key) {
-            const auto value = m_stats[section].toObject()[key];
+            const QJsonValue value = m_stats.value(QLatin1String(section)).toObject().value(QLatin1String(key));
             return value.isDouble() ? QLocale().toString(value.toInteger()) : QString("–");
         };
         m_machineValues[0]->setText(count("models", "total"));
@@ -873,7 +873,7 @@ void HomePanel::renderMachine() {
     }
     m_vramRow->setVisible(hasMemory);
     if (hasMemory) {
-        const QString kind = m_telemetry["kind"].toString();
+        const QString kind = m_telemetry.value("kind").toString();
         m_vramRow->findChild<QLabel *>("homeMeterCaption")->setText(kind.isEmpty() ? QString("Memory") : kind);
         m_vramText->setText(QString("%1 of %2").arg(formatBytes(qint64(used)), formatBytes(qint64(total))));
         m_vramBar->setValue(qBound(0, qRound(used * 100 / total), 100));
@@ -882,14 +882,14 @@ void HomePanel::renderMachine() {
     if (hasStorage) {
         m_storageText->setText(QString("%1 · %2 free").arg(formatBytes(qint64(models)), formatBytes(qint64(free))));
         // A share of the disk only when the model cache is on the disk that was measured.
-        const bool sameDisk = m_storage["cache_on_data_volume"].toBool(true);
+        const bool sameDisk = m_storage.value("cache_on_data_volume").toBool(true);
         m_storageBar->setValue(disk > 0 && sameDisk ? qBound(0, qRound(models * 100 / disk), 100) : 0);
         m_storageBar->setVisible(disk > 0 && sameDisk);
     }
     m_folderRow->setVisible(!folder.isEmpty());
     static_cast<ElideLabel *>(m_folderText)->setFullText(shortPath(folder));
     m_folderText->setToolTip(QDir::toNativeSeparators(folder));
-    const QString device = m_telemetry["device"].toString();
+    const QString device = m_telemetry.value("device").toString();
     static_cast<ElideLabel *>(m_device)->setFullText(device);
     m_device->setVisible(!device.isEmpty());
     m_machine->setVisible(hasStats || hasMemory || hasStorage || !folder.isEmpty());
