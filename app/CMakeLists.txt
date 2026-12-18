@@ -61,6 +61,8 @@ set(MAGNITE_SOURCES
     src/attachments.cpp
     src/attachments.h
     src/backend_client.cpp
+    src/appstate.cpp
+    src/appstate.h
     src/backend_manager.cpp
     src/dataset_downloads.cpp
     src/dataset_downloads.h

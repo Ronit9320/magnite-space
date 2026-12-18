@@ -46,6 +46,7 @@ class ChatHistoryList;
 class Sidebar;
 class ChatHistoryController;
 class QTemporaryDir;
+class AppState;
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
@@ -124,6 +125,8 @@ private:
     BackendManager *m_backend;
     BackendClient *m_backendClient;
     UpdateManager *m_updater;
+    AppState *m_appState;
+    void syncDownloadActivities();
 
     ModelHubPanel *m_modelHubPanel = nullptr;
     ModelsPanel *m_modelsPanel;

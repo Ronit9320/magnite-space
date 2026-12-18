@@ -1282,6 +1282,7 @@ void TrainingPanel::onPollStatus() {
             }
             const auto job=doc.object();
             displayJob(job);
+            emit activeJobProgress(job);
             const QString st=job["status"].toString();
             const QString message=job["message"].toString();
             if (!message.isEmpty() && message!=m_lastMessage) {
@@ -1677,7 +1678,9 @@ void TrainingPanel::finishJob(const QString &message, const QString &tone) {
     if (m_selectedRunId==m_jobId)
         m_progressLabel->setText(tone == "ok" ? "Training complete" : tone == "warn" ? "Training stopped" : "Training interrupted");
     m_startButton->setText("Start Training");
+    const QString ended=m_jobId;
     m_jobId.clear();
+    if (!ended.isEmpty()) emit activeJobEnded(ended);
     m_startButton->setEnabled(true);
     m_stopButton->setEnabled(false); m_stopButton->hide();
     findChild<QPushButton *>("trainingReuseRun")->setEnabled(!m_displayedJob.isEmpty());

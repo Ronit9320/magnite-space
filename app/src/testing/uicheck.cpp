@@ -117,6 +117,7 @@
 #include "widgets/emptystate.h"
 #include "widgets/focusring.h"
 #include "widgets/busydots.h"
+#include "appstate.h"
 #ifdef Q_OS_WIN
 #include <qt_windows.h>
 #endif
@@ -678,6 +679,37 @@ int runUiCheck(const QString &captures) {
         const bool shown=message->isVisible() && text && text->text()=="Loading Qwen3-0.6B…";
         message->stop(); pump(20);
         check(hiddenBefore && shown && !message->isVisible(),"busy message shows its text only while running");
+    }
+    {
+        // AppState: one place for backend, model and background-work state.
+        AppState state; int changes=0;
+        QObject::connect(&state,&AppState::changed,[&changes] { ++changes; });
+        state.setBackend(AppState::Backend::Ready);
+        state.modelLoading("Qwen3-0.6B");
+        const bool wasLoading=state.model()==AppState::Model::Loading && state.loadedModel().name=="Qwen3-0.6B";
+        state.modelLoaded({"Qwen3-0.6B","llama.cpp","",943718400});
+        check(wasLoading && state.model()==AppState::Model::Loaded && state.loadedModel().name=="Qwen3-0.6B" &&
+              state.loadedModel().engine=="llama.cpp" && state.loadedModel().memoryBytes==943718400,
+              "model state moves from loading to loaded");
+        state.modelGenerating(true); const bool generating=state.model()==AppState::Model::Generating;
+        state.modelGenerating(false);
+        check(generating && state.model()==AppState::Model::Loaded,"generating returns to loaded when it ends");
+        state.modelLoading("Qwen3-0.6B"); state.setBackend(AppState::Backend::Reconnecting);
+        check(state.model()==AppState::Model::None && state.loadedModel().name.isEmpty(),"a lost backend never leaves the model stuck loading");
+        state.setBackend(AppState::Backend::Ready);
+        state.modelFailed("Qwen2.5-7B","not enough GPU memory");
+        check(state.model()==AppState::Model::Failed && state.modelError().contains("not enough GPU memory"),
+              "a failed load keeps its reason");
+        state.modelUnloaded();
+        check(state.model()==AppState::Model::None && state.modelError().isEmpty(),"unloading clears the model and any error");
+        changes=0;
+        state.upsertActivity({"dl:x","download","Llama-3.2-3B","",61}); const int afterFirst=changes;
+        state.upsertActivity({"dl:x","download","Llama-3.2-3B","",62}); const int afterSecond=changes;
+        const bool one=state.activities().size()==1 && state.activities().first().percent==62;
+        state.upsertActivity({"dl:x","download","Llama-3.2-3B","",62}); const int afterSame=changes;
+        state.removeActivity("dl:x");
+        check(one && afterFirst==1 && afterSecond==2 && afterSame==2 && changes==3 && state.activities().isEmpty(),
+              "activities upsert by id, and each real change is announced once");
     }
     check(TrainingTime::duration(0)=="0s" && TrainingTime::duration(59)=="59s" &&
           TrainingTime::duration(60)=="1m 0s" && TrainingTime::duration(3599)=="59m 59s",
@@ -2720,9 +2752,14 @@ int runUiCheck(const QString &captures) {
             auto requests=[&fixture]() { return int(fixture.usageRequests.size()); };
             auto status=[statusLine]() { return statusLine->text(); };
             fixture.usageUsed=1000; fixture.usageLimit=4096; fixture.usageStatus=200;
+            AppState appState; chat.setAppState(&appState);
             int before=requests();
             chat.refreshEngineStatus();
             check(waitUntil([&]{ return requests()>before && ring->isVisible(); }),"meter appears once a model is known to be loaded");
+            check(appState.model()==AppState::Model::Loaded && appState.loadedModel().name=="Sample local model" &&
+                  appState.loadedModel().engine=="torch" && appState.loadedModel().adapter=="Support assistant",
+                  "chat reports the loaded model, engine and adapter to the app state: "+appState.loadedModel().name+" · "+
+                  appState.loadedModel().engine+" · "+appState.loadedModel().adapter+" · "+QString::number(int(appState.model())));
             check(ring->toolTip().startsWith("69% of context left") && ring->toolTip().contains("2,840 of 4,096 tokens left") && ring->toolTip().contains("1,000 used") && ring->toolTip().contains("256 reserved") && !bar->isVisible() && !banner->isVisible(),"default Ring shows how much context is left on hover; bar and banner stay hidden: "+ring->toolTip());
             check(lastUsage().value("max_tokens").toInt()==256,"usage request carries the Response tokens reserve");
 

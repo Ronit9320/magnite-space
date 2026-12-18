@@ -78,7 +78,9 @@
 #include <QTemporaryDir>
 #include <QStyle>
 #include <QTimer>
+#include <QSet>
 #include "widgets/busydots.h"
+#include "appstate.h"
 #include <QVariant>
 #include <QSaveFile>
 
@@ -99,6 +101,7 @@ MainWindow::MainWindow(QWidget *parent)
     , m_backend(new BackendManager(this))
     , m_backendClient(new BackendClient(this))
     , m_updater(new UpdateManager(this))
+    , m_appState(new AppState(this))
     , m_modelsPanel(nullptr)
     , m_trainingPanel(nullptr)
     , m_ragPanel(nullptr)
@@ -288,6 +291,15 @@ void MainWindow::setupUi() {
     // One list of Hugging Face dataset downloads: started from Training's import or the Hub's Datasets view.
     m_modelHubPanel->setDatasetDownloads(m_trainingPanel->datasetDownloads());
     connect(m_modelHubPanel, &ModelHubPanel::datasetsChanged, m_trainingPanel, &TrainingPanel::refreshOptions);
+    connect(m_downloads, &DownloadManager::changed, this, &MainWindow::syncDownloadActivities);
+    connect(m_trainingPanel, &TrainingPanel::activeJobProgress, this, [this](const QJsonObject &job) {
+        const int step = job["current_step"].toInt(), total = job["total_steps"].toInt();
+        m_appState->upsertActivity({"training:" + job["id"].toString(), "training", job["name"].toString("Training run"),
+                                    total > 0 ? QString("step %1/%2").arg(step).arg(total) : QString(),
+                                    total > 0 ? qBound(0, step * 100 / total, 100) : -1});
+    });
+    connect(m_trainingPanel, &TrainingPanel::activeJobEnded, this,
+            [this](const QString &id) { m_appState->removeActivity("training:" + id); });
     m_ragPanel = new RagPanel();
     m_adaptersPanel = new AdaptersPanel();
     m_adaptersPanel->useLibraryWorkspace();
@@ -710,6 +722,11 @@ void MainWindow::startPanelFade(const QPixmap &outgoing) {
 }
 
 void MainWindow::setPillState(const char *state, const QString &text) {
+    const QString tone = QString::fromLatin1(state);
+    m_appState->setBackend(tone == "ok" ? AppState::Backend::Ready
+                           : tone == "starting" ? (text == "Reconnecting" ? AppState::Backend::Reconnecting
+                                                                          : AppState::Backend::Starting)
+                                                : AppState::Backend::Stopped);
     m_statusPill->setText(text);
     const QString detail = QString::fromLatin1(state) == "ok"
         ? "Magnite Space’s local service is connected.\n" + m_backend->baseUrl()
@@ -843,6 +860,7 @@ void MainWindow::onBackendStarted() {
     m_ragPanel->setBackendClient(m_backendClient);
     m_adaptersPanel->setBackendClient(m_backendClient);
     m_chatPanel->setBackendClient(m_backendClient);
+    m_chatPanel->setAppState(m_appState);
     if(m_settingsWindow->isVisible())m_settingsPanel->refreshDetails();
     // A corrupt data file is set aside by the backend rather than stopping it; say so once.
     m_backendClient->get("/health", [this](int status, const QJsonDocument &doc) {
@@ -863,6 +881,20 @@ void MainWindow::onBackendStarted() {
             m_adaptersPanel, &AdaptersPanel::refresh, Qt::UniqueConnection);
     connect(m_adaptersPanel, &AdaptersPanel::adapterActivated,
             m_chatPanel, &ChatPanel::refreshEngineStatus, Qt::UniqueConnection);
+}
+
+void MainWindow::syncDownloadActivities() {
+    // One activity per pending download; finished, failed and cancelled ones drop out.
+    QSet<QString> pendingIds;
+    for (const auto &item : m_downloads->pending()) {
+        const QString id = "download:" + item.repo;
+        pendingIds.insert(id);
+        const bool running = item.state == DownloadManager::State::Running;
+        m_appState->upsertActivity({id, "download", item.repo, DownloadManager::stateLabel(item.state),
+                                    running ? int(item.progress) : -1});
+    }
+    for (const auto &activity : m_appState->activities())
+        if (activity.kind == "download" && !pendingIds.contains(activity.id)) m_appState->removeActivity(activity.id);
 }
 
 void MainWindow::onBackendDataDirInUse() {
