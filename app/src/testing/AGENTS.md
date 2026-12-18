@@ -10,7 +10,7 @@ separate test binary is `magnite-update-tests` (`update_tests.cpp`, CTest).
 | --- | --- | --- |
 | `--theme-check` | token, QSS, font and icon audit | `Theme::selfCheck()` in `theme.cpp` |
 | `--ui-check` | synthetic-backend UI checks for every workspace | `uicheck.cpp` dispatching to `*_tests.cpp` |
-| `--ui-check` + `MAGNITE_<AREA>_CHECK` | only one area (e.g. `MAGNITE_HOMEPANEL_CHECK`, `MAGNITE_BLUEPRINTS_DESIGN_CHECK`, `MAGNITE_ATTACH_CHECK`, `MAGNITE_TOOLMODE_CHECK=attach`) | `uicheck.cpp` |
+| `--ui-check` + `MAGNITE_<AREA>_CHECK` | only one area (e.g. `MAGNITE_HOMEPANEL_CHECK`, `MAGNITE_SEARCH_CHECK`, `MAGNITE_BLUEPRINTS_DESIGN_CHECK`, `MAGNITE_ATTACH_CHECK`, `MAGNITE_TOOLMODE_CHECK=attach`) | `uicheck.cpp` |
 | `--window-check`, `--restart-policy-check`, `--reasoning-check` | focused unit-style checks | `windowchrome_tests`, `restart_tests`, `reasoning_tests` |
 | `--selftest` + `MAGNITE_SELFTEST_<FLOW>=1` | real backend, real tiny models, end to end | `MainWindow::runSelfTest()` in `../mainwindow_selftest.cpp` |
 

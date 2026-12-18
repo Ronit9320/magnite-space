@@ -22,6 +22,7 @@ class LibraryPanel : public BasePanel {
 public:
     LibraryPanel(ModelsPanel *models, AdaptersPanel *adapters);
     void showAdapters();
+    void showModels();
     QStringList chatProjects(const QString &id) const;
     void setChatStore(ChatStore *store);
     void setBackendClient(BackendClient *client);

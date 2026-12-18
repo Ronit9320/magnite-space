@@ -178,7 +178,7 @@
         [
           "help",
           "Finding your way",
-          "<p>Search Docs from the box at the top of this page; results jump straight to the matching section. Save articles you return to, and use the back and forward arrows like a browser. Each article ends with links to the next article and related reading.</p><div class=\"article-callout\"><strong>Shortcuts</strong>Open Settings → General → <a href=\"magnite-docs://article/shortcuts\">Keyboard shortcuts</a> for the full list.</div><table><thead><tr><th>In Docs</th><th>Keys</th></tr></thead><tbody><tr><td>Open Docs</td><td>Ctrl+6 (Command+6 on macOS)</td></tr><tr><td>Search Docs</td><td>/ or Ctrl+K (Command+K)</td></tr><tr><td>Back and forward</td><td>Alt+Left and Alt+Right</td></tr><tr><td>Leave focus mode or close the topic drawer</td><td>Escape</td></tr></tbody></table><p>Select text in an article to copy it. The arrow in the lower corner of a long page takes you back to the top, and <strong>#</strong> beside a section heading copies a link to that section.</p>"
+          "<p>Search Docs from the box at the top of this page; results jump straight to the matching section. Save articles you return to, and use the back and forward arrows like a browser. Each article ends with links to the next article and related reading.</p><div class=\"article-callout\"><strong>Shortcuts</strong>Open Settings → General → <a href=\"magnite-docs://article/shortcuts\">Keyboard shortcuts</a> for the full list.</div><table><thead><tr><th>In Docs</th><th>Keys</th></tr></thead><tbody><tr><td>Open Docs</td><td>Ctrl+6 (Command+6 on macOS)</td></tr><tr><td>Search Docs</td><td>/</td></tr><tr><td>Search everything, help articles included</td><td>Ctrl+K (Command+K)</td></tr><tr><td>Back and forward</td><td>Alt+Left and Alt+Right</td></tr><tr><td>Leave focus mode or close the topic drawer</td><td>Escape</td></tr></tbody></table><p>Select text in an article to copy it. The arrow in the lower corner of a long page takes you back to the top, and <strong>#</strong> beside a section heading copies a link to that section.</p>"
         ]
       ]
     },
@@ -1399,7 +1399,7 @@
         [
           "docs",
           "In Docs",
-          "<table><thead><tr><th>Action</th><th>Keys</th></tr></thead><tbody><tr><td>Open Docs</td><td>Ctrl+6 (Command+6)</td></tr><tr><td>Search</td><td>/ or Ctrl+K (Command+K)</td></tr><tr><td>Back and forward</td><td>Alt+Left and Alt+Right</td></tr><tr><td>Open a search result or a pasted section link</td><td>Enter in the search box</td></tr><tr><td>Switch dataset example tabs</td><td>Left and Right arrows, Home, End</td></tr><tr><td>Leave focus mode or close the topic drawer</td><td>Escape</td></tr></tbody></table>"
+          "<table><thead><tr><th>Action</th><th>Keys</th></tr></thead><tbody><tr><td>Open Docs</td><td>Ctrl+6 (Command+6)</td></tr><tr><td>Search Docs</td><td>/</td></tr><tr><td>Search everything: chats, models, adapters, runs, settings and help</td><td>Ctrl+K (Command+K)</td></tr><tr><td>Back and forward</td><td>Alt+Left and Alt+Right</td></tr><tr><td>Open a search result or a pasted section link</td><td>Enter in the search box</td></tr><tr><td>Switch dataset example tabs</td><td>Left and Right arrows, Home, End</td></tr><tr><td>Leave focus mode or close the topic drawer</td><td>Escape</td></tr></tbody></table>"
         ],
         [
           "focus",

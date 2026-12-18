@@ -1,4 +1,5 @@
 #pragma once
+#include "searchindex.h"
 #include "panels/basepanel.h"
 #include <QJsonObject>
 #include <QMap>
@@ -39,6 +40,9 @@ class SettingsPanel : public BasePanel {
     // Re-reads every control from the stored settings (the profile menu can change the theme).
     void loadFromSettings();
     void showShortcuts();
+    // Settings pages and every row and section for the title-bar search ("page:<n>", "entry:<n>").
+    QList<SearchItem> searchItems() const;
+    void openSearchItem(const QString& id);
 
   signals:
     void settingsChanged();

@@ -38,6 +38,10 @@
 #include "widgets/namedialog.h"
 #include "panels/settingspanel.h"
 #include "panels/docspanel.h"
+#include <QLineEdit>
+#include <QElapsedTimer>
+#include "widgets/searchpalette.h"
+#include "widgets/searchfield.h"
 #include "widgets/settingswindow.h"
 #include "widgets/windowchrome.h"
 #include "widgets/shortcuts.h"
@@ -136,6 +140,54 @@ void MainWindow::runSelfTest() {
                 if (task) task->clear();
                 QMetaObject::invokeMethod(m_chatPanel, "onClearChat", Qt::DirectConnection);   // back to ordinary Chat
             }
+        }
+        {
+            // Search: Ctrl K opens the palette over the title bar; what is chosen opens in its place; Esc gives focus back.
+            auto pumpFor = [](int ms) { QElapsedTimer t; t.start(); while (t.elapsed() < ms) QCoreApplication::processEvents(QEventLoop::AllEvents, 10); };
+            switchPanel(PanelHome);
+            activateWindow(); pumpFor(50);
+            QWidget *before = m_searchField; before->setFocus(); pumpFor(20);
+            QShortcut *ctrlK = nullptr;
+            for (auto *shortcut : findChildren<QShortcut *>()) if (shortcut->parent() == this && shortcut->key() == QKeySequence("Ctrl+K")) ctrlK = shortcut;
+            if (ctrlK) emit ctrlK->activated();
+            pumpFor(400);   // the backend's lists arrive
+            int ctrlKs = 0;
+            for (auto *shortcut : findChildren<QShortcut *>()) if (shortcut->key() == QKeySequence("Ctrl+K")) ++ctrlKs;
+            checkC(ctrlKs == 1, "Ctrl K has one meaning in the whole window (two would cancel each other out in Docs)");
+            auto *palette = findChild<SearchPalette *>("searchPalette");
+            auto *input = palette ? palette->findChild<QLineEdit *>("searchPaletteInput") : nullptr;
+            checkC(palette && palette->isVisible() && input && input->hasFocus(), "Ctrl K opens the search with the caret in it");
+            if (palette && input) {
+                m_searchIndex.setItems("adapter", {{"adapter", "search-check-adapter", "search-check-adapter", "Qwen3-0.6B", {}}});
+                input->setText("search-check"); pumpFor(30);
+                int row = -1;
+                for (int i = 0; i < palette->shownHits().size(); ++i) if (palette->shownHits()[i].item.id == "search-check-adapter") row = i;
+                for (int i = 0; i < row; ++i) { QKeyEvent down(QEvent::KeyPress, Qt::Key_Down, Qt::NoModifier); QCoreApplication::sendEvent(input, &down); }
+                QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+                QCoreApplication::sendEvent(input, &enter);
+                pumpFor(50);
+                checkC(row >= 0 && !palette->isVisible() && m_stack->currentIndex() == PanelModels &&
+                       m_modelsWorkspace->currentTab() == ModelsTab::Library && m_adaptersPanel->isVisible() &&
+                       m_adaptersPanel->revealedId() == "search-check-adapter",
+                       "Enter on an adapter found by search opens Models › Library at that adapter");
+                switchPanel(PanelHome); before->setFocus(); pumpFor(20);
+                openSearch(); pumpFor(30);
+                QKeyEvent escape(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+                QCoreApplication::sendEvent(input, &escape);
+                pumpFor(30);
+                checkC(!palette->isVisible() && before->hasFocus(), "Esc closes the search and focus goes back to where it was");
+            }
+            openSearchItem({"setting", "page:1", "Appearance", {}, {}});
+            checkC(m_settingsWindow->isVisible(), "a setting found by search opens Settings");
+            m_settingsWindow->hide();
+            const auto articles = m_docsPanel->library().articles();
+            if (!articles.isEmpty()) openSearchItem({"help", articles.first().id, articles.first().title, {}, {}});
+            checkC(!articles.isEmpty() && m_stack->currentIndex() == PanelDocs, "a help article found by search opens Docs");
+            openSearchItem({"command", "find-model", "Find a model", {}, {}});
+            checkC(m_stack->currentIndex() == PanelModels && m_modelsWorkspace->currentTab() == ModelsTab::Discover,
+                   "the Find a model command opens Models › Discover");
+            m_searchIndex.setItems("adapter", {});
+            switchPanel(PanelHome);
         }
         {
             // Help and docs (profile menu) and F1 open Docs; the sidebar has no Docs or Settings item.

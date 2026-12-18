@@ -39,6 +39,8 @@ public:
     void showLibrary();
     // The page that names a new Blueprint (Home's "New blueprint" and the library's Create).
     void showCreatePage();
+    // Opens one saved Blueprint in the editor (search).
+    void openBlueprint(const QString &id);
 
 signals:
     void chatRequested();
@@ -53,7 +55,6 @@ private:
     void showRecentRuns();
     void setupLibrary(QVBoxLayout *page);
     void refreshLibrary();
-    void openBlueprint(const QString &id);
     void showBlueprint(const QJsonObject &graph);
     void showRun(const QString &id, const QJsonObject &run);
     void setupCreatePage();

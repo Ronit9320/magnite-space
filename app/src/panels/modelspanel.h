@@ -44,6 +44,11 @@ signals:
     void workspaceRequested(int panel);
     void hubRequested();
 
+public:
+    // Selects the card with this id and scrolls to it (now, or once the list has loaded).
+    void reveal(const QString &id);
+    QString revealedId() const { return m_revealId; }
+
 public slots:
     void refresh();
     void importModel();
@@ -96,6 +101,8 @@ private:
     QPushButton *m_cancelButton = nullptr;
     QComboBox *m_viewCombo;
     QScrollArea *m_scrollArea;
+    QString m_revealId;
+    void applyReveal();
     FlowLayout *m_flowLayout;
     QWidget *m_cardHost;
     QLabel *m_statusLabel;
