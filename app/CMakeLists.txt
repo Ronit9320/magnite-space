@@ -165,6 +165,8 @@ set(MAGNITE_SOURCES
     src/panels/modelcard.cpp
     src/panels/modelhubpanel.cpp
     src/panels/modelhubpanel.h
+    src/panels/modelsworkspace.cpp
+    src/panels/modelsworkspace.h
     src/panels/modelspanel.cpp
     src/panels/ragdoccard.cpp
     src/panels/ragpanel.cpp

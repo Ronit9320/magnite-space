@@ -17,6 +17,7 @@
 
 #include "notice_tracker.h"
 #include "panelhistory.h"
+#include "panels/modelsworkspace.h"
 
 class SettingsWindow;
 class QSystemTrayIcon;
@@ -77,6 +78,11 @@ private slots:
     void switchPanel(int index);
     void goBack();
     void goForward();
+    // Models › Library / Discover / Downloads. focusId: "adapters" (Library's adapters), a repository
+    // to reveal in Discover, or empty.
+    void openModels(ModelsTab tab, const QString &focusId = {});
+    // Knowledge lives in Chat's drawer until Models › Library gains its Knowledge section.
+    void openKnowledge();
     void savePanelSettings();
 
 private:
@@ -156,7 +162,7 @@ private:
     std::unique_ptr<QTemporaryDir> m_chatTemp;   // verification runs keep their chats here, never in the real data folder
     SettingsPanel *m_settingsPanel;
     SettingsWindow *m_settingsWindow=nullptr;
-    SettingsWindow *m_downloadsWindow=nullptr;
+    ModelsWorkspace *m_modelsWorkspace = nullptr;
     QSystemTrayIcon *m_notificationTray=nullptr;
 
     Sidebar *m_sidebar = nullptr;
@@ -176,5 +182,6 @@ private:
     QString m_shotDir;
 
     // Panel indices
-    enum Panel { PanelModels, PanelTraining, PanelRag, PanelAdapters, PanelChat, PanelDocs, PanelHub, PanelBlueprints, PanelDownloads, PanelSettings, PanelCount };
+    // Workspace slots in m_stack, in sidebar order; Docs is reached from Help/F1, Settings is a window.
+    enum Panel { PanelHome, PanelChat, PanelModels, PanelTraining, PanelBlueprints, PanelDocs, PanelSettings, PanelCount };
 };

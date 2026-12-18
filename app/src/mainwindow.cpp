@@ -232,14 +232,14 @@ void MainWindow::setupUi() {
 
     // ---- Left menu ----
     // Docs is reached from Help and F1; Settings from the profile menu.
-    QList<Sidebar::NavItem> workspaces{{"Chat", "message-circle", PanelChat},
-                                    {"Model hub", "search", PanelHub},
-                                    {"Library", "box", PanelModels},
+    QList<Sidebar::NavItem> workspaces{{"Home", "house", PanelHome},
+                                    {"Chat", "message-circle", PanelChat},
+                                    {"Models", "box", PanelModels},
                                     {"Training", "graduation-cap", PanelTraining}};
     if (Features::blueprintsAndTools) workspaces.append({"Blueprints", "layers", PanelBlueprints});
     m_sidebar = new Sidebar(workspaces, PanelChat);
     m_sidebar->profile()->setProfileName(Greeting::userName());
-    connect(m_sidebar, &Sidebar::hardwareRequested, this, [this] { switchPanel(PanelHub); });
+    connect(m_sidebar, &Sidebar::hardwareRequested, this, [this] { openModels(ModelsTab::Discover); });
     auto *profile = m_sidebar->profile();
     connect(profile, &ProfileMenu::settingsRequested, this, [this] { switchPanel(PanelSettings); });
     connect(profile, &ProfileMenu::themeRequested, this, [this](const QString &mode) {
@@ -273,10 +273,10 @@ void MainWindow::setupUi() {
         startBackend();
     });
     connect(m_statusBar, &AppStatusBar::itemActivated, this, [this](const QString &kind, const QString &) {
-        if (kind == "download") switchPanel(PanelDownloads);
+        if (kind == "download") openModels(ModelsTab::Downloads);
         else if (kind == "training") switchPanel(PanelTraining);
         else if (kind == "blueprint") switchPanel(PanelBlueprints);
-        else if (kind == "indexing") switchPanel(PanelRag);
+        else if (kind == "indexing") openKnowledge();
         else if (kind == "model") { switchPanel(PanelChat); if (m_appState->model() == AppState::Model::None) m_chatPanel->openModelPicker(); }
         else if (kind == "gpu" || kind == "backend" || kind == "version") {
             m_settingsPanel->selectCategory(kind == "version" ? 7 : 6);   // Updates, or Diagnostics
@@ -335,7 +335,7 @@ void MainWindow::setupUi() {
     m_libraryPanel = new LibraryPanel(m_modelsPanel, m_adaptersPanel);
     m_chatPanel = new ChatPanel();
     m_chatPanel->setKnowledgePanel(m_ragPanel);
-    connect(m_chatPanel, &ChatPanel::adaptersRequested, this, [this] { switchPanel(PanelAdapters); });
+    connect(m_chatPanel, &ChatPanel::adaptersRequested, this, [this] { openModels(ModelsTab::Library, "adapters"); });
     // Switched-off builds never create the Blueprint surfaces, so nothing calls
     // their (unmounted) backend routes; Conversation keeps only ordinary chat.
     if (Features::blueprintsAndTools) setUpBlueprints();
@@ -365,45 +365,49 @@ void MainWindow::setupUi() {
     m_sidebar->setAnimationsEnabled(!verificationRun());
     m_settingsPanel = new SettingsPanel();
 
-    connect(m_modelsPanel,&ModelsPanel::workspaceRequested,this,&MainWindow::switchPanel);
-    connect(m_modelsPanel, &ModelsPanel::hubRequested, this, [this] { switchPanel(PanelHub); });
+    // The Library overview tiles: 1 Training, 2 Knowledge, 3 Adapters, 4 Chat.
+    connect(m_modelsPanel,&ModelsPanel::workspaceRequested,this,[this](int tile) {
+        if (tile == 1) switchPanel(PanelTraining);
+        else if (tile == 2) openKnowledge();
+        else if (tile == 3) openModels(ModelsTab::Library, "adapters");
+        else switchPanel(PanelChat);
+    });
+    connect(m_modelsPanel, &ModelsPanel::hubRequested, this, [this] { openModels(ModelsTab::Discover); });
     connect(m_modelsPanel, &ModelsPanel::modelsChanged, m_modelHubPanel, &ModelHubPanel::refreshLocalState);
 
     connect(m_modelsPanel,&ModelsPanel::loadRequested,this,[this](const QString &id) {
         switchPanel(PanelChat);
         m_chatPanel->loadModel(id);
     });
-    m_stack->addWidget(m_libraryPanel);
-    m_stack->addWidget(m_trainingPanel);
-    m_stack->addWidget(new QWidget); // Legacy Knowledge index opens the Conversation drawer.
-    m_stack->addWidget(new QWidget); // Preserve the existing workspace indices.
+    // Slots in Panel order. Home is a placeholder until its panel arrives.
+    auto *home = new QWidget;
+    home->setObjectName("homePlaceholder");
+    m_stack->addWidget(home);
     m_stack->addWidget(m_chatPanel);
-    m_docsPanel = new DocsPanel;
-    m_stack->addWidget(m_docsPanel);
-    m_stack->addWidget(m_modelHubPanel);
+    m_downloadsPanel->useAsTab();
+    m_modelsWorkspace = new ModelsWorkspace(m_libraryPanel, m_modelHubPanel, m_downloadsPanel);
+    m_stack->addWidget(m_modelsWorkspace);
+    m_stack->addWidget(m_trainingPanel);
     if (m_blueprintPanel) m_stack->addWidget(m_blueprintPanel);
     else m_stack->addWidget(new QWidget); // Keep PanelBlueprints' index stable.
-    // Downloads opens as a large window above the workspace, like Settings.
-    m_downloadsWindow = new SettingsWindow(m_downloadsPanel, "Downloads", "downloadsWindow", this);
-    connect(m_downloadsPanel, &DownloadsPanel::browseRequested, this, [this] { m_downloadsWindow->reject(); switchPanel(PanelHub); });
+    m_docsPanel = new DocsPanel;
+    m_stack->addWidget(m_docsPanel);
+    connect(m_downloadsPanel, &DownloadsPanel::browseRequested, this, [this] { openModels(ModelsTab::Discover); });
     connect(m_downloadsPanel, &DownloadsPanel::openRepository, this, [this](const QString &repo) {
-        m_downloadsWindow->reject();
-        switchPanel(PanelHub);
-        m_modelHubPanel->revealRepository(repo);
+        openModels(ModelsTab::Discover, repo);
     });
-    connect(m_modelHubPanel, &ModelHubPanel::downloadsRequested, this, [this] { switchPanel(PanelDownloads); });
-    connect(m_libraryPanel, &LibraryPanel::downloadsRequested, this, [this] { switchPanel(PanelDownloads); });
+    connect(m_modelHubPanel, &ModelHubPanel::downloadsRequested, this, [this] { openModels(ModelsTab::Downloads); });
+    connect(m_libraryPanel, &LibraryPanel::downloadsRequested, this, [this] { openModels(ModelsTab::Downloads); });
     connect(m_downloads, &DownloadManager::finished, this, [this](const QString &repo, bool success, const QString &message) {
         const auto *item = m_downloads->find(repo);
         const bool cancelled = item && item->state == DownloadManager::State::Cancelled;
         if (success) {
             showToast(QString("%1 downloaded.").arg(repo), "ok", "Open", [this, repo] {
-                switchPanel(PanelHub);
-                m_modelHubPanel->revealRepository(repo);
+                openModels(ModelsTab::Discover, repo);
             });
         } else if (cancelled) {
             showToast(QString("Download of %1 cancelled.").arg(repo), "error", "Downloads",
-                      [this] { switchPanel(PanelDownloads); });
+                      [this] { openModels(ModelsTab::Downloads); });
         } else {
             // The backend's message says what went wrong and what to do; the action does it.
             const auto fix = item ? DownloadManager::failureAction(*item) : DownloadManager::FailureAction{};
@@ -416,16 +420,14 @@ void MainWindow::setupUi() {
                 showToast(text, "error", "Retry", [this, repo] { m_downloads->retry(repo); });
         }
     });
-    connect(m_downloadsPanel, &DownloadsPanel::signInRequested, this, [this] {
-        m_downloadsWindow->reject();
-        openHubSignIn();
-    });
+    connect(m_downloadsPanel, &DownloadsPanel::signInRequested, this, [this] { openHubSignIn(); });
     connect(m_downloads, &DownloadManager::notice, this, [this](const QString &message, bool error) {
-        showToast(message, error ? "error" : QString(), "Downloads", [this] { switchPanel(PanelDownloads); });
+        showToast(message, error ? "error" : QString(), "Downloads", [this] { openModels(ModelsTab::Downloads); });
     });
     connect(m_downloads, &DownloadManager::changed, this, [this] {
         const int count = m_downloads->pendingCount();
         m_libraryPanel->setDownloadBadge(count > 0 ? QString::number(count) : QString());
+        m_modelsWorkspace->setDownloadCount(count);
     });
     connect(m_modelHubPanel, &ModelHubPanel::loadRequested, this, [this](const QString &id) {
         switchPanel(PanelChat);
@@ -456,27 +458,29 @@ void MainWindow::setupUi() {
         m_libraryPanel->recordActivity(repo, "Download", status, detail);
     });
     connect(m_libraryPanel, &LibraryPanel::openModelRequested, this, [this](const QString &repo) {
-        switchPanel(PanelHub);
+        openModels(ModelsTab::Discover);
         m_modelHubPanel->revealRepositoryFrom(repo, "Library");
     });
     connect(m_adaptersPanel, &AdaptersPanel::openModelRequested, this, [this](const QString &repo) {
-        switchPanel(PanelHub);
+        openModels(ModelsTab::Discover);
         m_modelHubPanel->revealRepositoryFrom(repo, "Adapters");
     });
-    connect(m_modelHubPanel, &ModelHubPanel::returnRequested, this, [this] { switchPanel(PanelModels); });
+    connect(m_modelHubPanel, &ModelHubPanel::returnRequested, this, [this] { openModels(ModelsTab::Library); });
     connect(m_libraryPanel, &LibraryPanel::retryDownload, this, [this](const QString &repo) {
-        switchPanel(PanelHub);
-        m_modelHubPanel->revealRepository(repo);
+        openModels(ModelsTab::Discover, repo);
     });
     connect(m_modelHubPanel, &ModelHubPanel::modelsChanged, m_chatPanel, &ChatPanel::refreshModels);
     connect(m_modelHubPanel, &ModelHubPanel::modelsChanged, m_trainingPanel, &TrainingPanel::refreshOptions);
     connect(m_modelHubPanel, &ModelHubPanel::downloadFinished, this, [this](bool success) { notifyCompletion("downloads", success); });
     connect(m_docsPanel, &DocsPanel::workspaceRequested, this, [this](const QString &workspace) {
-        static const QMap<QString, int> panels{{"hub", PanelHub},           {"library", PanelModels},
-                                               {"training", PanelTraining}, {"blueprints", PanelBlueprints},
-                                               {"chat", PanelChat},         {"settings", PanelSettings}};
-        if (panels.contains(workspace) && (workspace != "blueprints" || Features::blueprintsAndTools))
-            switchPanel(panels.value(workspace));
+        // Article links name workspaces by their old keys; Model hub and Library now live in Models.
+        if (workspace == "hub") openModels(ModelsTab::Discover);
+        else if (workspace == "library") openModels(ModelsTab::Library);
+        else if (workspace == "downloads") openModels(ModelsTab::Downloads);
+        else if (workspace == "training") switchPanel(PanelTraining);
+        else if (workspace == "blueprints" && Features::blueprintsAndTools) switchPanel(PanelBlueprints);
+        else if (workspace == "chat") switchPanel(PanelChat);
+        else if (workspace == "settings") switchPanel(PanelSettings);
     });
     connect(m_docsPanel, &DocsPanel::focusModeChanged, this, [this](bool focus){
         m_sidebar->setVisible(!(m_stack->currentWidget()==m_docsPanel && focus));
@@ -485,7 +489,7 @@ void MainWindow::setupUi() {
     m_settingsPanel->setBackendClient(m_backendClient);
     m_settingsPanel->setChatContext(m_chatStore,m_chatPanel);
     m_settingsPanel->setRuntimeLogs([this]{return m_backend->recentLogs();});
-    connect(m_settingsPanel,&SettingsPanel::modelsRequested,this,[this]{m_settingsWindow->accept();switchPanel(PanelModels);});
+    connect(m_settingsPanel,&SettingsPanel::modelsRequested,this,[this]{m_settingsWindow->accept();openModels(ModelsTab::Library);});
     auto *settingsKey=new QShortcut(Shortcuts::settings(),this);
     connect(settingsKey,&QShortcut::activated,this,[this]{switchPanel(PanelSettings);});
     auto *newChatKey=new QShortcut(Shortcuts::newChat(),this);
@@ -551,7 +555,7 @@ void MainWindow::setupUi() {
     barLayout->addWidget(m_modelChip);
     connect(m_modelChip, &ModelChip::pickRequested, this, [this] { switchPanel(PanelChat); m_chatPanel->openModelPicker(); });
     connect(m_modelChip, &ModelChip::unloadRequested, m_chatPanel, &ChatPanel::unloadModel);
-    connect(m_modelChip, &ModelChip::adapterRequested, this, [this] { switchPanel(PanelAdapters); });
+    connect(m_modelChip, &ModelChip::adapterRequested, this, [this] { openModels(ModelsTab::Library, "adapters"); });
     connect(m_modelChip, &ModelChip::engineRequested, m_chatPanel, &ChatPanel::setEngineName);
     WindowChrome::attachMainWindow(this, bar);
     workspaceLayout->addWidget(bar);
@@ -634,7 +638,8 @@ void MainWindow::setupUi() {
     }
     new ClickFeedback(this);
 
-    m_stack->setCurrentIndex(PanelHub);
+    m_stack->setCurrentIndex(PanelHome);
+    m_panelHistory.visit(PanelHome);
     m_sidebar->setCurrentPanel(m_stack->currentIndex());
 }
 
@@ -665,27 +670,12 @@ void MainWindow::setUpBlueprints() {
 void MainWindow::switchPanel(int index) {
     if (m_startupPage) return;
     if (index == PanelBlueprints && !m_blueprintPanel) index = PanelChat;
-    if (index == PanelRag) {
-        m_chatPanel->showKnowledge();
-        index = PanelChat;
-    }
-    if (index == PanelAdapters) {
-        m_libraryPanel->showAdapters();
-        index = PanelModels;
-    }
     if(index==PanelSettings) {
-        if(m_downloadsWindow->isVisible())m_downloadsWindow->reject();
         m_sidebar->setCurrentPanel(m_stack->currentIndex());
         m_settingsWindow->openSettings();return;
     }
-    if(index==PanelDownloads) {
-        if(m_settingsWindow->isVisible())m_settingsWindow->reject();
-        m_sidebar->setCurrentPanel(m_stack->currentIndex());
-        m_downloadsWindow->openWindow();return;
-    }
     if(index<0 || index>=m_stack->count())return;
     if(m_settingsWindow->isVisible())m_settingsWindow->reject();
-    if(m_downloadsWindow->isVisible())m_downloadsWindow->reject();
     // Persist whichever panel we're leaving, then show the new one. The nav
     // buttons mirror the active panel (also on programmatic switches, e.g.
     // selftest), then the incoming panel crossfades in.
@@ -703,6 +693,19 @@ void MainWindow::switchPanel(int index) {
     m_sidebar->setCurrentPanel(index);
     startPanelFade(outgoing);
     savePanelSettings();
+}
+
+void MainWindow::openModels(ModelsTab tab, const QString &focusId) {
+    if (m_startupPage) return;
+    m_modelsWorkspace->setCurrentTab(tab);
+    if (tab == ModelsTab::Library && focusId == "adapters") m_libraryPanel->showAdapters();
+    switchPanel(PanelModels);
+    if (tab == ModelsTab::Discover && !focusId.isEmpty()) m_modelHubPanel->revealRepository(focusId);
+}
+
+void MainWindow::openKnowledge() {
+    m_chatPanel->showKnowledge();
+    switchPanel(PanelChat);
 }
 
 void MainWindow::goBack() {
@@ -823,12 +826,16 @@ void MainWindow::captureScreenshots(const QString &dir) {
 }
 
 void MainWindow::captureNextPanel(int index) {
-    if (index >= PanelCount) {
+    // After the panels, Models' other two tabs: models-discover.png and models-downloads.png.
+    if (index >= PanelCount + 2) {
         fprintf(stderr, "[screenshot] done\n");
         QCoreApplication::exit(0);
         return;
     }
-    switchPanel(index);
+    if (index == PanelCount) openModels(ModelsTab::Discover);
+    else if (index == PanelCount + 1) openModels(ModelsTab::Downloads);
+    else if (index == PanelModels) openModels(ModelsTab::Library);
+    else switchPanel(index);
     // MAGNITE_SCREENSHOT_SETTINGS_CATEGORY picks which Settings page is captured.
     if (index == PanelSettings && qEnvironmentVariableIsSet("MAGNITE_SCREENSHOT_SETTINGS_CATEGORY"))
         m_settingsPanel->selectCategory(qEnvironmentVariableIntValue("MAGNITE_SCREENSHOT_SETTINGS_CATEGORY"));
@@ -847,8 +854,11 @@ void MainWindow::captureNextPanel(int index) {
     // MAGNITE_SCREENSHOT_DWELL_MS keeps each panel up long enough for its polled data to arrive.
     const int dwell = qBound(300, qEnvironmentVariable("MAGNITE_SCREENSHOT_DWELL_MS", "300").toInt(), 30000);
     QTimer::singleShot(dwell, this, [this, index]() {
-        const QPixmap pm = index==PanelSettings ? m_settingsWindow->grab() : index==PanelDownloads ? m_downloadsWindow->grab() : this->grab();
-        const QString path = QStringLiteral("%1/panel-%2.png").arg(m_shotDir).arg(index);
+        const QPixmap pm = index==PanelSettings ? m_settingsWindow->grab() : this->grab();
+        const QString name = index == PanelCount ? QStringLiteral("models-discover")
+                             : index == PanelCount + 1 ? QStringLiteral("models-downloads")
+                                                       : QStringLiteral("panel-%1").arg(index);
+        const QString path = QStringLiteral("%1/%2.png").arg(m_shotDir, name);
         if (!pm.save(path)) {
             fprintf(stderr, "[screenshot] FAIL: %s\n", qUtf8Printable(path));
             QCoreApplication::exit(1);
@@ -983,8 +993,9 @@ void MainWindow::onBackendError(QProcess::ProcessError error) {
 
 void MainWindow::showToast(const QString &message, const QString &tone, const QString &action,
                            std::function<void()> onAction) {
-    // With the Downloads window open the outcome is already in front of the user, in its list.
-    if (m_downloadsWindow && m_downloadsWindow->isVisible()) return;
+    // With Models › Downloads open the outcome is already in front of the user, in its list.
+    if (m_stack->currentIndex() == PanelModels && m_modelsWorkspace->currentTab() == ModelsTab::Downloads &&
+        m_workspacePages->currentWidget() == m_stack && isActiveWindow()) return;
     // Settings > Notifications can turn off completion toasts; problems always show.
     if (tone != "error" && !QSettings().value("notifications/inApp", true).toBool()) return;
     if (!m_toast) {
@@ -1066,7 +1077,7 @@ void MainWindow::resizeEvent(QResizeEvent *event) {
 }
 
 void MainWindow::notifyCompletion(const QString &kind,bool success,bool preview) {
-    if(!preview && (verificationRun() || isActiveWindow() || m_settingsWindow->isActiveWindow() || m_downloadsWindow->isActiveWindow()))return;
+    if(!preview && (verificationRun() || isActiveWindow() || m_settingsWindow->isActiveWindow()))return;
     if(!preview && !QSettings().value("notifications/"+kind,true).toBool())return;
     const QString title=kind=="training"?(success?"Training finished":"Training needs attention"):(success?"Model download finished":"Model download needs attention");
     const QString message=preview?"Test notification — your workspace is ready.":title;

@@ -122,6 +122,8 @@
 #include "widgets/modelchip.h"
 #include "widgets/appstatusbar.h"
 #include "widgets/profilemenu.h"
+#include "panels/modelsworkspace.h"
+#include <QTabBar>
 #include "widgets/searchfield.h"
 #ifdef Q_OS_WIN
 #include <qt_windows.h>
@@ -799,6 +801,22 @@ int runUiCheck(const QString &captures) {
               bar.itemText("model")=="No model loaded",
               "a stopped service offers Restart in the status bar");
         check(TextFit::clippedText(&bar).isEmpty(),"status bar text fits: "+TextFit::clippedText(&bar).join("; "));
+    }
+    {
+        // Models: one workspace, three tabs over the existing Library, Model hub and Downloads pages.
+        auto *library=new QLabel("library"), *discover=new QLabel("discover"), *downloads=new QLabel("downloads");
+        ModelsWorkspace models(library,discover,downloads); models.resize(900,600); models.show(); pump(20);
+        auto *tabs=models.findChild<QTabBar *>("modelsTabs");
+        QStringList labels; for (int i=0;tabs && i<tabs->count();++i) labels<<tabs->tabText(i);
+        check(tabs && labels==QStringList{"Library","Discover","Downloads"} && models.currentTab()==ModelsTab::Library && library->isVisible(),
+              "Models has Library, Discover and Downloads tabs and opens on Library: "+labels.join(", "));
+        models.setCurrentTab(ModelsTab::Discover); pump(20);
+        const bool discoverShown=models.currentTab()==ModelsTab::Discover && discover->isVisible() && tabs->currentIndex()==1;
+        tabs->setCurrentIndex(2); pump(20);
+        check(discoverShown && models.currentTab()==ModelsTab::Downloads && downloads->isVisible(),"Models tabs switch by code and by the tab bar");
+        models.setDownloadCount(2); const QString badge=tabs->tabText(2);
+        models.setDownloadCount(0);
+        check(badge=="Downloads · 2" && tabs->tabText(2)=="Downloads","the Downloads tab counts downloads only while they run");
     }
     check(TrainingTime::duration(0)=="0s" && TrainingTime::duration(59)=="59s" &&
           TrainingTime::duration(60)=="1m 0s" && TrainingTime::duration(3599)=="59m 59s",

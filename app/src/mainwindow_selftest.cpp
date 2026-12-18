@@ -162,7 +162,9 @@ void MainWindow::runSelfTest() {
             QKeyEvent release(QEvent::KeyRelease, Qt::Key_Space, Qt::NoModifier);
             QApplication::sendEvent(tile, &press);
             QApplication::sendEvent(tile, &release);
-            checkC(m_stack->currentIndex() == (tile->panel() == PanelAdapters ? PanelModels : tile->panel() == PanelRag ? PanelChat : tile->panel()), "Space activates overview shortcut");
+            // Tiles: 1 Training, 2 Knowledge (Chat's drawer), 3 Adapters (Models › Library), 4 Chat.
+            const int expected = tile->panel() == 1 ? PanelTraining : tile->panel() == 3 ? PanelModels : PanelChat;
+            checkC(m_stack->currentIndex() == expected, "Space activates overview shortcut");
         }
         switchPanel(PanelChat);
         QMetaObject::invokeMethod(m_chatPanel, "onClearChat", Qt::DirectConnection);
@@ -193,16 +195,27 @@ void MainWindow::runSelfTest() {
         ChatBubble twoLines(ChatBubble::Assistant, "First line\nSecond line", &bubbleHost);
         checkC(twoLines.height() > oneLine.height(), "chat bubbles respect explicit newlines");
 
-        // Exercise every panel by switching to it.
+        // Exercise every panel by switching to it; Settings (last) opens as a window over Docs.
         for (int i = 0; i < PanelCount; ++i) {
             switchPanel(i);
         }
-
-        // Switched-off builds redirect the Blueprints slot to Conversation.
-        const int lastWorkspace = Features::blueprintsAndTools ? int(PanelBlueprints) : int(PanelChat);
-        checkC(m_settingsWindow->isVisible() && !m_downloadsWindow->isVisible() && m_stack->currentIndex()==lastWorkspace, "settings opens as a window above the current workspace");
+        checkC(m_settingsWindow->isVisible() && m_stack->currentIndex()==PanelDocs, "settings opens as a window above the current workspace");
         checkC((m_blueprintPanel != nullptr) == Features::blueprintsAndTools, "Blueprints exist only when the build profile enables them");
-        checkC(m_stack->count() == PanelCount-2, "eight workspace slots plus Downloads and Settings windows");
+        checkC(m_stack->count() == PanelCount-1, "six workspace slots (Home, Chat, Models, Training, Blueprints, Docs) plus the Settings window");
+        {
+            // Models hosts Library, Discover and Downloads; a finished download's Open goes to Discover.
+            openModels(ModelsTab::Downloads);
+            const bool downloadsTab = m_stack->currentIndex() == PanelModels && m_modelsWorkspace->currentTab() == ModelsTab::Downloads;
+            switchPanel(PanelChat);
+            emit m_downloads->finished("selftest/finished-model", true, QString());
+            if (m_toastCallback) m_toastCallback();
+            checkC(downloadsTab && m_stack->currentIndex() == PanelModels && m_modelsWorkspace->currentTab() == ModelsTab::Discover,
+                   "a finished download's Open goes to Models › Discover");
+            QStringList nav; for (auto *b : m_sidebar->findChildren<QPushButton *>("navBtn")) nav << b->property("label").toString();
+            const QStringList expected = Features::blueprintsAndTools ? QStringList{"Home", "Chat", "Models", "Training", "Blueprints"}
+                                                                      : QStringList{"Home", "Chat", "Models", "Training"};
+            checkC(nav == expected, qUtf8Printable("the sidebar lists Home, Chat, Models, Training, Blueprints: " + nav.join(", ")));
+        }
         switchPanel(PanelDocs);
         checkC(m_docsPanel->openArticle("model-learning"), "Docs opens a bundled reference in the real workspace");
         const bool sidebarCollapsed=m_sidebar->isCollapsed();
@@ -220,7 +233,7 @@ void MainWindow::runSelfTest() {
         checkC(m_workspacePages->currentWidget()==m_runPanel,"training opens contextual run page");
         m_runPanel->backRequested();
         checkC(m_workspacePages->currentWidget()==m_stack && m_stack->currentIndex()==PanelTraining,"run review returns to training");
-        switchPanel(PanelAdapters);
+        openModels(ModelsTab::Library, "adapters");
         m_adaptersPanel->runDetailsRequested("selftest-missing-run");
         checkC(m_workspacePages->currentWidget()==m_runPanel,"adapters opens contextual run page");
         switchPanel(PanelSettings);
@@ -258,7 +271,7 @@ void MainWindow::runSelfTest() {
         }
 
         ragParamsChecks(checkC);
-        switchPanel(PanelRag);
+        openKnowledge();
         auto *drawer = m_chatPanel->findChild<QWidget *>("conversationKnowledge");
         auto *knowledgeToggle = m_chatPanel->findChild<QPushButton *>("conversationKnowledgeToggle");
         checkC(m_stack->currentIndex() == PanelChat && drawer && drawer->isVisibleTo(m_chatPanel),
