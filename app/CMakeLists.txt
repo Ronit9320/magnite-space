@@ -120,6 +120,8 @@ set(MAGNITE_SOURCES
     src/widgets/blueprintstyle.h
     src/widgets/blueprintview.cpp
     src/widgets/blueprintview.h
+    src/widgets/busydots.cpp
+    src/widgets/busydots.h
 
     # Workspaces and their parts
     src/panels/adaptercard.cpp

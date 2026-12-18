@@ -78,52 +78,13 @@
 #include <QTemporaryDir>
 #include <QStyle>
 #include <QTimer>
+#include "widgets/busydots.h"
 #include <QVariant>
 #include <QSaveFile>
 
 #include <memory>
 
 namespace {
-class ConnectingDots : public QWidget {
-public:
-    explicit ConnectingDots(QWidget *parent) : QWidget(parent) {
-        setFixedSize(20, 20);
-        connect(&m_timer, &QTimer::timeout, this, [this] { update(); });
-    }
-
-protected:
-    void showEvent(QShowEvent *event) override {
-        QWidget::showEvent(event);
-        if (!QSettings().value("appearance/studio3ReducedMotion", false).toBool()) {
-            m_elapsed.start();
-            m_timer.start(33);
-        }
-    }
-
-    void hideEvent(QHideEvent *event) override {
-        m_timer.stop();
-        QWidget::hideEvent(event);
-    }
-
-    void paintEvent(QPaintEvent *) override {
-        QPainter painter(this);
-        painter.setRenderHint(QPainter::Antialiasing);
-        painter.translate(width() / 2.0, height() / 2.0);
-        if (m_timer.isActive()) painter.rotate(360.0 * (m_elapsed.elapsed() % 1200) / 1200.0);
-        painter.setPen(Qt::NoPen);
-        for (qreal opacity : {1.0, 0.75, 0.5}) {
-            painter.setOpacity(opacity);
-            painter.setBrush(QColor(Theme::accentPrimary()));
-            painter.drawEllipse(QPointF(0, -6), 2.2, 2.2);
-            painter.rotate(120);
-        }
-    }
-
-private:
-    QTimer m_timer;
-    QElapsedTimer m_elapsed;
-};
-
 // Runs that must never touch the user's real chats or ask questions.
 bool verificationRun() {
     const auto args = QCoreApplication::arguments();
@@ -610,7 +571,7 @@ void MainWindow::setupUi() {
         auto *footerLayout = new QHBoxLayout(footer);
         footerLayout->setContentsMargins(0, 0, 0, 28);
         footerLayout->setSpacing(8);
-        auto *progress = new ConnectingDots(footer);
+        auto *progress = new BusyDots(20, footer);
         auto *status = new QLabel(tr("Connecting…"), footer);
         status->setObjectName("startupStatus");
         status->setAccessibleName(tr("Connecting to the local backend"));

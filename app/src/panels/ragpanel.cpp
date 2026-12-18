@@ -1,3 +1,4 @@
+#include "widgets/busydots.h"
 #include "widgets/spinbox.h"
 #include "theme.h"
 #include <QColor>
@@ -109,9 +110,14 @@ void RagPanel::setupUi() {
     m_progressBar->setObjectName("ragProgressBar");
     m_progressBar->setTextVisible(false);
     m_progressBar->setAccessibleName("Indexing progress");
+    // No chunk count yet (starting, reading a file): busy dots instead of an endless bar.
+    m_progressDots = new BusyDots(16, m_progressBox);
+    m_progressDots->setObjectName("ragProgressDots");
     m_cancelButton = new Button("Cancel", m_progressBox);
     m_cancelButton->setObjectName("secondaryBtn");
+    progressRow->addWidget(m_progressDots, 0, Qt::AlignVCenter);
     progressRow->addWidget(m_progressBar, 1);
+    progressRow->addStretch(0);
     progressRow->addWidget(m_cancelButton);
     progressLayout->addWidget(m_progressLabel);
     progressLayout->addLayout(progressRow);
@@ -486,7 +492,7 @@ void RagPanel::beginOperation(QNetworkReply *reply) {
     m_operations.append(reply);
     if (m_runningOps++ > 0) return;
     m_progressLabel->setText("Starting…");
-    m_progressBar->setRange(0, 0);
+    showProgressTotal(0, 0);
     m_cancelButton->setEnabled(true);
     m_progressBox->show();
     m_activityTimer->start();
@@ -527,12 +533,18 @@ void RagPanel::showActivity(const QJsonObject &activity) {
     }
     if (waiting > 0) parts << QString("%1 queued").arg(waiting);
     m_progressLabel->setText(parts.join(" · "));
-    if (total > 0) {
+    showProgressTotal(done, total);
+}
+
+void RagPanel::showProgressTotal(int done, int total) {
+    // A bar only when the backend reports a real total; otherwise the work is shown as busy.
+    const bool known = total > 0;
+    if (known) {
         m_progressBar->setRange(0, total);
         m_progressBar->setValue(qMin(done, total));
-    } else {
-        m_progressBar->setRange(0, 0);
     }
+    m_progressBar->setVisible(known);
+    m_progressDots->setRunning(!known);
 }
 
 void RagPanel::cancelOperations() {

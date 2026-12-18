@@ -10,6 +10,7 @@
 #include "panels/chatstore.h"
 #include "panels/settingspanel.h"
 #include "theme.h"
+#include "widgets/busydots.h"
 #include "widgets/settingssummary.h"
 #include "widgets/settingswindow.h"
 #include "widgets/shortcuts.h"
@@ -27,6 +28,7 @@
 #include <QJsonDocument>
 #include <QKeyEvent>
 #include <QLabel>
+#include <QProgressBar>
 #include <QLineEdit>
 #include <QLocale>
 #include <QMessageBox>
@@ -132,6 +134,15 @@ int runSettingsChecks(BackendClient* client, const QString& captures) {
         summary.setInstallJob(QJsonObject{{"id", "torch"}, {"state", "running"}, {"log_tail", ""}});
         check(summary.packageStatus("torch") == "Installing…" && summary.cancelButton() && !summary.installButton("torch"),
               "a running install shows progress and Cancel instead of Install");
+        {
+            bool indeterminate = false;
+            for (auto* bar : summary.findChildren<QProgressBar*>())
+                indeterminate |= bar->minimum() == 0 && bar->maximum() == 0;
+            auto* busy = summary.findChild<BusyMessage*>();
+            auto* busyText = busy ? busy->findChild<QLabel*>("busyMessageText") : nullptr;
+            check(!indeterminate && busy && !busy->isHidden() && busyText && busyText->text() == "Installing torch…",
+                  "a running install names the work beside busy dots, not an endless bar");
+        }
         summary.cancelButton()->click();
         check(cancelled == "cancel", "Cancel reaches the panel");
         summary.setPackages(QJsonArray{row("torch", "missing", "", "", true), row("llama.cpp", "missing", "", "", true)});

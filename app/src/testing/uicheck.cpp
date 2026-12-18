@@ -116,11 +116,30 @@
 #include "textformat.h"
 #include "widgets/emptystate.h"
 #include "widgets/focusring.h"
+#include "widgets/busydots.h"
 #ifdef Q_OS_WIN
 #include <qt_windows.h>
 #endif
 
 namespace {
+// Records every progress bar that is shown or painted while it has no range (indeterminate).
+class IndeterminateBarWatcher : public QObject {
+public:
+    void inspect(QObject *object) {
+        auto *bar = qobject_cast<QProgressBar *>(object);
+        if (bar && bar->isVisible() && bar->minimum() == 0 && bar->maximum() == 0) {
+            QString where = bar->objectName();
+            for (QWidget *up = bar->parentWidget(); up && where.count('/') < 3; up = up->parentWidget())
+                if (!up->objectName().isEmpty()) where = up->objectName() + "/" + where;
+            findings.insert(where.isEmpty() ? QString(bar->metaObject()->className()) : where);
+        }
+    }
+    bool eventFilter(QObject *object, QEvent *event) override {
+        if (event->type() == QEvent::Paint || event->type() == QEvent::Show) inspect(object);
+        return false;
+    }
+    QSet<QString> findings;
+};
 void pump(int ms = 80) {
     QEventLoop loop;
     QTimer::singleShot(ms,&loop,&QEventLoop::quit);
@@ -632,6 +651,34 @@ int runUiCheck(const QString &captures) {
     // Every window the checks below open is audited for frames the theme does not draw.
     FrameAudit::Watcher frameWatcher;
     qApp->installEventFilter(&frameWatcher);
+    // Loading without a known end uses BusyDots; every progress bar shown must have a real range.
+    IndeterminateBarWatcher barWatcher;
+    qApp->installEventFilter(&barWatcher);
+    {
+        QWidget host; auto *row=new QHBoxLayout(&host);
+        auto *dots=new BusyDots(20,&host); row->addWidget(dots);
+        host.show(); pump(40);
+        const QImage frameA=dots->grab().toImage(); pump(120);
+        const QImage frameB=dots->grab().toImage();
+        check(dots->isRunning() && frameA!=frameB,"busy dots turn while running");
+        QSettings settings; const QVariant reduced=settings.value("appearance/studio3ReducedMotion");
+        settings.setValue("appearance/studio3ReducedMotion",true);
+        BusyDots still(20,&host); row->addWidget(&still); still.show(); pump(40);
+        const QImage stillA=still.grab().toImage(); pump(120);
+        const QImage stillB=still.grab().toImage();
+        check(stillA==stillB,"busy dots stay still with reduced motion");
+        if (reduced.isValid()) settings.setValue("appearance/studio3ReducedMotion",reduced);
+        else settings.remove("appearance/studio3ReducedMotion");
+        dots->setRunning(false);
+        check(!dots->isRunning() && dots->isHidden(),"stopped busy dots hide themselves");
+        auto *message=new BusyMessage(&host); row->addWidget(message); pump(20);
+        const bool hiddenBefore=!message->isVisible();
+        message->start("Loading Qwen3-0.6B…"); pump(20);
+        auto *text=message->findChild<QLabel *>("busyMessageText");
+        const bool shown=message->isVisible() && text && text->text()=="Loading Qwen3-0.6B…";
+        message->stop(); pump(20);
+        check(hiddenBefore && shown && !message->isVisible(),"busy message shows its text only while running");
+    }
     check(TrainingTime::duration(0)=="0s" && TrainingTime::duration(59)=="59s" &&
           TrainingTime::duration(60)=="1m 0s" && TrainingTime::duration(3599)=="59m 59s",
           "training durations format seconds and minutes at unit boundaries");
@@ -2025,6 +2072,16 @@ int runUiCheck(const QString &captures) {
                       progressLabel->text().contains("2 queued") && progressBar->maximum()==3000 && progressBar->value()==120 && fixture.ragIngests==3,
                       "ingest shows phase, done/total and the queue from GET /rag/activity");
                 check(!button(&knowledge,"Add files…")->isEnabled() && !picker->isEnabled() && cancel->isEnabled(),"other changes wait while documents are indexed");
+                fixture.ragActivity=QJsonObject{{"active",true},{"kind","ingest"},{"name","notes.txt"},{"phase","extracting"},{"done",0},{"total",0},{"waiting",1}};
+                waitUntil([&]() { return progressLabel->text().contains("Reading notes.txt"); },3000);
+                auto *dots=knowledge.findChild<BusyDots *>("ragProgressDots");
+                check(progressLabel->text().contains("Reading notes.txt") && !progressBar->isVisibleTo(&knowledge) &&
+                      dots && dots->isVisibleTo(&knowledge) && dots->isRunning(),
+                      "indexing without a chunk count shows busy dots instead of a bar");
+                fixture.ragActivity=QJsonObject{{"active",true},{"kind","ingest"},{"name","handbook.pdf"},{"phase","embedding"},{"done",240},{"total",3000},{"waiting",1}};
+                waitUntil([&]() { return progressLabel->text().contains("240 of 3,000"); },3000);
+                check(progressBar->isVisibleTo(&knowledge) && progressBar->value()==240 && dots && !dots->isVisibleTo(&knowledge),
+                      "a known chunk count brings the progress bar back");
                 cancel->click(); pump(200);
                 auto *status=knowledge.findChild<QLabel *>("statusLabel");
                 const int polls=fixture.ragActivityRequests; pump(900);
@@ -4692,6 +4749,13 @@ int runUiCheck(const QString &captures) {
     else std::printf("[blueprints] SKIP: switched off in this build\n");
     pump(20);
     qApp->removeEventFilter(&frameWatcher);
+    qApp->removeEventFilter(&barWatcher);
+    {
+        // Packaged smoke runs have no source tree, so the audit runs over the widgets that were shown.
+        for (auto *widget : QApplication::allWidgets()) barWatcher.inspect(widget);
+        QStringList found(barWatcher.findings.begin(),barWatcher.findings.end()); found.sort();
+        check(found.isEmpty(),"no indeterminate progress bars remain"+(found.isEmpty()?QString():" — "+found.join("; ")));
+    }
     {
         QStringList found(frameWatcher.findings.begin(),frameWatcher.findings.end()); found.sort();
         check(found.isEmpty(),"frame audit [every window shown]: no platform-style borders"+(found.isEmpty()?QString():" — "+found.join("; ")));
