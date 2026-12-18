@@ -28,6 +28,7 @@
 #include "panels/chattree.h"
 #include "panels/chatstore.h"
 #include "panels/greeting.h"
+#include "searchindex.h"
 #include "widgets/namedialog.h"
 #include "widgets/chathistorylist.h"
 #include "widgets/sidebarstate.h"
@@ -889,7 +890,53 @@ int runHomeChecks(const QString &captures) {
     return failures;
 }
 
+// Search: the ranked, grouped index behind the title-bar search (no widgets).
+int runSearchIndexChecks() {
+    int failures=0;
+    auto check = [&failures](bool pass,const QString &message) {
+        if (!pass) ++failures;
+        fprintf(stderr,"[ui-check] %s %s\n",pass?"ok:":"FAIL:",qUtf8Printable(message));
+    };
+    SearchIndex index;
+    index.setItems("adapter",{{"adapter","a1","support-tone-v1","Active · Qwen3-0.6B",{}}});
+    index.setItems("chat",{{"chat","c1","Angry customer replies","Qwen3-0.6B","Please keep the tone calm and short."},
+                           {"chat","c2","Compare v1 and v2 tone","Qwen3-0.6B",{}},
+                           {"chat","c3","Shopping list",{},"eggs, milk"}});
+    index.setItems("run",{{"run","r1","support-tone-v2","Training 42%",{}}});
+    index.setItems("dataset",{{"dataset","d1","tone-examples.jsonl","860 rows",{}}});
+    index.setItems("command",{{"command","activate","Activate adapter…",{},{}},{"command","new-chat","New chat",{},{}}});
+    const auto hits=index.query("tone");
+    QStringList kinds,titles; for (const auto &h : hits) { if (kinds.isEmpty() || kinds.last()!=h.item.kind) kinds<<h.item.kind; titles<<h.item.title; }
+    check(SearchIndex::kindOrder()==QStringList{"command","chat","model","adapter","dataset","run","blueprint","knowledge","setting","help"},
+          "search kinds come in a fixed order: "+SearchIndex::kindOrder().join(","));
+    check(kinds==QStringList{"chat","adapter","dataset","run"},"search results come grouped in kind order: "+kinds.join(","));
+    const SearchHit *bodyHit=nullptr, *lastChat=nullptr;
+    for (const auto &h : hits) if (h.item.kind=="chat") { lastChat=&h; if (h.item.id=="c1") bodyHit=&h; }
+    check(bodyHit && bodyHit==lastChat && bodyHit->inBody && bodyHit->matchStart==-1,
+          "a chat that only mentions the text in its messages comes last among chats, marked as a body match: "+titles.join(" | "));
+    check(!titles.contains("Shopping list"),"items without the text are left out");
+    const SearchHit *adapter=nullptr; for (const auto &h : hits) if (h.item.id=="a1") adapter=&h;
+    check(adapter && adapter->matchStart==8 && adapter->matchLength==4 && !adapter->inBody,
+          QString("a hit points at the matched text in its title: %1+%2").arg(adapter?adapter->matchStart:-9).arg(adapter?adapter->matchLength:-9));
+    const auto adapters=index.query("tone","adapter");
+    check(adapters.size()==1 && adapters.first().item.kind=="adapter","a kind filter keeps only that kind");
+    const auto commands=index.query(">act");
+    check(commands.size()==1 && commands.first().item.id=="activate","a leading > searches commands only");
+    check(index.query("").isEmpty() && index.query("   ").isEmpty() && index.query(">").size()==2,
+          "an empty search shows nothing; a lone > lists the commands");
+    QList<SearchItem> many; for (int i=0;i<9;++i) many.append({"model",QString::number(i),QString("tone-%1").arg(i),{},{}});
+    index.setItems("model",many);
+    int models=0; for (const auto &h : index.query("tone")) models+=h.item.kind=="model";
+    check(models==5 && index.query("tone","model",20).size()==9,"each kind shows its best five unless asked for more");
+    index.setItems("dataset",{{"dataset","d2","Speech set","about tone",{}},{"dataset","d3","Atone",{},{}},{"dataset","d4","Mixed tone",{},{}},{"dataset","d1","Tone-examples",{},{}}});
+    QStringList order; for (const auto &h : index.query("TONE","dataset")) order<<QString("%1:%2").arg(h.item.title).arg(h.score);
+    check(order==QStringList{"Tone-examples:100","Mixed tone:80","Atone:60","Speech set:30"},
+          "search ranks title start, word start, inside the title, then the details: "+order.join(", "));
+    return failures;
+}
+
 int runUiCheck(const QString &captures) {
+    if (qEnvironmentVariableIsSet("MAGNITE_SEARCH_CHECK")) return runSearchIndexChecks() ? 1 : 0;
     if (qEnvironmentVariableIsSet("MAGNITE_HOMEPANEL_CHECK")) return runHomeChecks(captures) ? 1 : 0;
     if (qEnvironmentVariableIsSet("MAGNITE_THEMEFADE_CHECK")) return runThemeFadeChecks() ? 1 : 0;
     if (qEnvironmentVariableIsSet("MAGNITE_SMOOTHWHEEL_CHECK")) return runSmoothWheelChecks() ? 1 : 0;
@@ -1070,6 +1117,7 @@ int runUiCheck(const QString &captures) {
         check(TextFit::clippedText(&bar).isEmpty(),"status bar text fits: "+TextFit::clippedText(&bar).join("; "));
     }
     failures+=runHomeChecks(captures);
+    failures+=runSearchIndexChecks();
     {
         // Models: one workspace, three tabs over the existing Library, Model hub and Downloads pages.
         auto *library=new QLabel("library"), *discover=new QLabel("discover"), *downloads=new QLabel("downloads");

@@ -63,6 +63,8 @@ set(MAGNITE_SOURCES
     src/backend_client.cpp
     src/appstate.cpp
     src/appstate.h
+    src/searchindex.cpp
+    src/searchindex.h
     src/panelhistory.h
     src/backend_manager.cpp
     src/dataset_downloads.cpp
