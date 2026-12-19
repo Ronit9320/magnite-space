@@ -477,7 +477,7 @@ struct Fixture : QTcpServer {
                         if (holdRagWork) { heldRagWork << socket; return; }
                         status=201; body=R"({"id":"doc-3","name":"added","kind":"txt","chunks":3})";
                     }
-                    else if (path == "/storage/scan" && method == "GET") body=R"({"running":false,"places":[{"key":"ollama","label":"Ollama","path":"/home/u/.ollama/models"}],"linked":[{"id":"lnk-model","kind":"model","name":"mistral-7b-instruct","place":"ollama","path":"/home/u/.ollama/models/mistral"}],"leftovers":[{"id":"left-1","kind":"unfinished","label":"phi-3-mini","repo":"microsoft/phi-3-mini","path":"/home/u/.cache/huggingface/hub/models--microsoft--phi-3-mini","bytes":1900000000}],"needs_setup":[]})";
+                    else if (path == "/storage/scan" && method == "GET") body=R"({"running":false,"places":[{"key":"ollama","label":"Ollama","path":"/home/u/.ollama/models"}],"linked":[{"id":"lnk-model","kind":"model","name":"mistral-7b-instruct","place":"ollama","path":"/home/u/.ollama/models/mistral"}],"leftovers":[{"id":"left-1","kind":"unfinished","label":"phi-3-mini","repo":"microsoft/phi-3-mini","path":"/home/u/.cache/huggingface/hub/models--microsoft--phi-3-mini","bytes":1900000000},{"id":"left-win","kind":"unfinished","label":"qwen-win","repo":"","path":"C:\\Users\\u\\.cache\\huggingface\\hub\\models--qwen--qwen-win","bytes":1000}],"needs_setup":[]})";
                     else if (path == "/datasets/fixture-data/preview") body=R"({"rows":[{"messages":[{"role":"user","content":"How do I reset my password?"}]}]})";
                     else if (method == "DELETE" && (path.startsWith("/datasets/") || path.startsWith("/adapters/"))) status=204;
                     else if (path == "/inference/adapter" && method == "POST") body=R"({"active_adapter_id":"fixture-adapter-2","active_adapter":"A long adapter name"})";
@@ -1487,8 +1487,8 @@ int runUiCheck(const QString &captures) {
             check(tabsGone, "Library no longer offers projects, folders or Organize");
         }
         const auto countOfSection = [&](int row) { return sections && sections->item(row) ? sections->item(row)->data(Qt::UserRole + 2).toInt() : -1; };
-        check(countOfSection(0) == 2 && countOfSection(1) == 2 && countOfSection(2) == 1 && countOfSection(3) == 2 && countOfSection(4) == 2,
-              "each section shows how many items the fixture has (2 models, 2 adapters, 1 dataset, 2 sources, 2 found elsewhere)");
+        check(countOfSection(0) == 2 && countOfSection(1) == 2 && countOfSection(2) == 1 && countOfSection(3) == 2 && countOfSection(4) == 3,
+              "each section shows how many items the fixture has (2 models, 2 adapters, 1 dataset, 2 sources, 3 found elsewhere)");
         const auto detailButton = [&](const QString &name) { return detail ? detail->findChild<QPushButton *>(name) : nullptr; };
         const auto rowNames = [&] {
             QStringList names;
@@ -1621,6 +1621,15 @@ int runUiCheck(const QString &captures) {
               "From other tools lists what the scan linked and the leftovers it found");
         check(selectRow("leftover:left-1") && detailButton("libraryPrimary") && detailButton("libraryPrimary")->text() == "Delete…",
               "a leftover offers Delete… as its action");
+        {   // A Windows path (backslashes) wraps in the detail pane instead of widening it: CI on Windows cut it at Large.
+            const int stored = QSettings().value("appearance/interfaceSize", 1).toInt();
+            QSettings().setValue("appearance/interfaceSize", 2); Theme::applyPreferences(); pump(80);
+            const bool selected = selectRow("leftover:left-win");
+            pump(80);
+            const auto found = TextFit::clippedText(&library);
+            check(selected && found.isEmpty(), TextFit::describe("Large", "library Windows path", found));
+            QSettings().setValue("appearance/interfaceSize", stored); Theme::applyPreferences(); pump(80);
+        }
         check(selectRow("linked:lnk-model") && detailButton("libraryPrimary") && detailButton("libraryPrimary")->text() == "Open in Library",
               "a linked model offers Open in Library");
         // Section actions and empty selection

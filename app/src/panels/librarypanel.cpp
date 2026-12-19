@@ -158,7 +158,7 @@ const QHash<QString, QString> kLeftoverKinds = {
 
 // Long ids and paths wrap at their separators instead of widening the detail pane.
 QString breakable(QString value) {
-    static const QRegularExpression separators("([/_.\\-])");
+    static const QRegularExpression separators("([/\\\\_.\\-])");
     return value.replace(separators, "\\1" + QString(QChar(0x200B)));
 }
 
