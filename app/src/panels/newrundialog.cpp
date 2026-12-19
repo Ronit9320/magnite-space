@@ -395,7 +395,7 @@ void NewRunDialog::updateStartState() {
 
 void NewRunDialog::showFeedback(const QString &text, const QString &tone, bool feedback) {
     if (!m_configuring || !m_status) return;
-    if (feedback) { m_status->setText(text); BasePanel::applyStatusTone(m_status, tone); }
+    if (feedback) { m_status->setText(text); TrainingPanel::applyStatusTone(m_status, tone); }
     updateStartState();
 }
 
@@ -457,7 +457,7 @@ void NewRunDialog::clearStaleDataset() {
     m_panel->m_wantedDataset.clear();
     if (stale.isEmpty() || TrainingPanel::selectRecipeValue(dataset, stale, false)) return;
     m_status->setText(QString("“%1” is no longer an imported dataset, so it was cleared. Choose one, or use Import… to add it again.").arg(stale));
-    BasePanel::applyStatusTone(m_status, "warn");
+    TrainingPanel::applyStatusTone(m_status, "warn");
 }
 
 void NewRunDialog::fit() {
@@ -516,7 +516,7 @@ void NewRunDialog::populate(const QJsonObject &recipe) {
 // The sheet says how a preset went (when it is open); callers also get the message through *error.
 void NewRunDialog::reportPreset(const QString &text, const QString &tone, QString *error) {
     if (error && tone == "error") *error = text;
-    if (m_status) { m_status->setText(text); BasePanel::applyStatusTone(m_status, tone); }
+    if (m_status) { m_status->setText(text); TrainingPanel::applyStatusTone(m_status, tone); }
 }
 
 bool NewRunDialog::savePreset(const QString &path, QString *error) {
@@ -560,7 +560,7 @@ bool NewRunDialog::validate() {
         editor->style()->polish(editor);
         editor->setFocus();
         m_status->setText(message);
-        BasePanel::applyStatusTone(m_status, "error");
+        TrainingPanel::applyStatusTone(m_status, "error");
         if (auto *scroll = findChild<QScrollArea *>("trainingDialogScroll")) scroll->ensureWidgetVisible(editor, 0, 16);
         return false;
     };
@@ -581,7 +581,7 @@ void NewRunDialog::queueEstimate() {
     m_estimate->setText("Calculating…");
     if (m_status && m_status->property("state") == "error") {
         m_status->setText(m_panel->m_jobId.isEmpty() ? "" : "A run is active. You can save this recipe as a preset while it finishes.");
-        BasePanel::applyStatusTone(m_status, {});
+        TrainingPanel::applyStatusTone(m_status, {});
     }
     for (auto *editor : std::as_const(m_editors)) if (editor->property("invalid").toBool()) {
         editor->setProperty("invalid", false);
