@@ -117,9 +117,13 @@ void MainWindow::runSelfTest() {
                 checkC(m_stack->currentIndex() == PanelModels && m_modelsWorkspace->currentTab() == ModelsTab::Downloads,
                        "Home's download card opens Models › Downloads");
                 emit home->newRunRequested();
-                auto *runDialog = m_trainingPanel->findChild<QDialog *>("trainingRunDialog");
+                auto *runDialog = m_trainingPanel->findChild<QDialog *>("trainingNewRun");
                 checkC(m_stack->currentIndex() == PanelTraining && runDialog && runDialog->isVisible(),
                        "Home's New training run opens Training with the new run dialog");
+                if (runDialog) runDialog->reject();
+                emit m_libraryPanel->newRunRequested(QStringLiteral("selftest-dataset"));
+                checkC(m_stack->currentIndex() == PanelTraining && runDialog && runDialog->isVisible(),
+                       "Library's New run with this opens Training with the New run sheet");
                 if (runDialog) runDialog->reject();
                 emit home->newBlueprintRequested();
                 auto *createPage = m_blueprintPanel ? m_blueprintPanel->findChild<QWidget *>("blueprintCreatePage") : nullptr;

@@ -34,9 +34,11 @@
 #include <QSaveFile>
 #include "widgets/trainingchart.h"
 #include <cmath>
+#include <limits>
 #include <algorithm>
 #include <QTabWidget>
 #include "panels/trainingpanel.h"
+#include "panels/newrundialog.h"
 #include "modellabels.h"
 #include "trainingformat.h"
 
@@ -59,6 +61,7 @@
 #include "widgets/progressbar.h"
 #include "widgets/utilizationmeter.h"
 #include <QSettings>
+#include <QSet>
 #include <QSignalBlocker>
 #include <QScrollArea>
 #include <QScrollBar>
@@ -309,7 +312,7 @@ void TrainingPanel::setupUi() {
     header->addWidget(m_pageHeading); header->addStretch(1);
     m_compareAction=new Button("Compare runs",m_header); m_compareAction->setObjectName("trainingCompareAction");
     m_compareAction->setToolTip("Show two runs' curves and settings side by side");
-    connect(m_compareAction,&QPushButton::clicked,this,[this] { showComparison(true); });
+    connect(m_compareAction,&QPushButton::clicked,this,&TrainingPanel::compareSelectedRuns);
     header->addWidget(m_compareAction);
     m_newRunButton=new Button("New run",m_header); m_newRunButton->setObjectName("trainingNewRunButton");
     m_newRunButton->setProperty("primary",true); m_newRunButton->setProperty("themeIcon","plus"); m_newRunButton->setProperty("themeIconTone","accentText");
@@ -358,8 +361,6 @@ void TrainingPanel::setupUi() {
     buildRecipeEditors();
     m_pollTimer=new QTimer(this); m_pollTimer->setInterval(kPollMs); connect(m_pollTimer,&QTimer::timeout,this,&TrainingPanel::onPollStatus);
     connect(m_startButton,&QPushButton::clicked,this,&TrainingPanel::onStart); connect(m_stopButton,&QPushButton::clicked,this,&TrainingPanel::onStop);
-    m_dialogEstimateTimer=new QTimer(this); m_dialogEstimateTimer->setSingleShot(true); m_dialogEstimateTimer->setInterval(300);
-    connect(m_dialogEstimateTimer,&QTimer::timeout,this,&TrainingPanel::requestDialogEstimate);
     m_telemetryTimer=new QTimer(this); m_telemetryTimer->setInterval(3000);
     connect(m_telemetryTimer,&QTimer::timeout,this,[this] { if (isVisible()) refreshTelemetry(); }); m_telemetryTimer->start();
     wireScrolling(this);
@@ -399,7 +400,9 @@ QWidget *TrainingPanel::buildRunsColumn() {
     m_runs->setItemDelegate(new RunRowDelegate(m_runs));
     m_runs->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff); m_runs->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
     m_runs->setMouseTracking(true); m_runs->viewport()->setAttribute(Qt::WA_Hover);
-    m_runs->setSelectionMode(QAbstractItemView::SingleSelection);
+    // Ctrl-click (or Shift-click) a second run to compare the two.
+    m_runs->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    connect(m_runs,&QListWidget::itemSelectionChanged,this,&TrainingPanel::updateCompareAction);
     m_runs->installEventFilter(this);
     connect(m_runs,&QListWidget::currentItemChanged,this,[this](QListWidgetItem *item) {
         if (item && !item->data(Qt::UserRole).toString().isEmpty()) selectRun(item->data(Qt::UserRole).toString());
@@ -676,12 +679,6 @@ void TrainingPanel::buildRecipeEditors() {
     // The next run's recipe lives in these editors (saved with the panel, copied into the run dialog); none is on the page.
     m_recipeHolder=new QWidget(this); m_recipeHolder->setObjectName("trainingRecipeEditors"); m_recipeHolder->hide();
     auto *holder=new QVBoxLayout(m_recipeHolder);
-    m_runDialog=new SettingsDetailDialog(this); m_runDialog->setObjectName("trainingRunDialog"); m_runDialog->setWindowTitle("Configure your next run");
-    m_runDialog->setModal(true); m_runDialog->resize(700,700);
-    // A dropped dataset file opens its import.
-    m_runDialog->setAcceptDrops(true); m_runDialog->installEventFilter(this);
-    m_dialogLayout=new QVBoxLayout(m_runDialog); m_dialogLayout->setContentsMargins(12,12,12,12);
-    connect(m_runDialog,&QDialog::finished,this,&TrainingPanel::closeRunDialog);
     m_startButton=new Button("Start Training",m_recipeHolder); m_startButton->setObjectName("primaryBtn");
     m_modelCombo=new ComboBox(m_recipeHolder); m_modelCombo->setObjectName("trainingBaseModel"); m_modelCombo->setAccessibleName("Base model");
     m_modelCombo->setPlaceholderText("Choose a model"); m_modelCombo->setProperty("fitPopupToRows",true);
@@ -692,12 +689,12 @@ void TrainingPanel::buildRecipeEditors() {
     m_validationSpin=new DoubleSpinBox(m_recipeHolder);
     m_validationSpin->setRange(0,50); m_validationSpin->setDecimals(0); m_validationSpin->setSingleStep(5); m_validationSpin->setSuffix("%");
     m_validationSpin->setToolTip("Hold out this fraction of rows and measure validation loss after each epoch. 0% disables validation.");
-    m_loadPreset=new Button("Load preset…",m_recipeHolder);
     for (QWidget *editor : {static_cast<QWidget *>(m_startButton),static_cast<QWidget *>(m_modelCombo),static_cast<QWidget *>(m_datasetCombo),
-                            static_cast<QWidget *>(m_adapterNameEdit),static_cast<QWidget *>(m_validationSpin),static_cast<QWidget *>(m_loadPreset)})
+                            static_cast<QWidget *>(m_adapterNameEdit),static_cast<QWidget *>(m_validationSpin)})
         holder->addWidget(editor);
     setupHyperparameters(m_recipeHolder);
     holder->addWidget(m_hyperBox);
+    m_runDialog=new NewRunDialog(this);
     connect(m_datasetCombo,&QComboBox::activated,this,[this] { m_wantedDataset.clear(); });
 }
 
@@ -722,7 +719,7 @@ void TrainingPanel::updatePageState() {
     m_emptyState->setVisible(empty);
     m_body->setVisible(hasRuns);
     m_compareAction->setVisible(hasRuns); m_newRunButton->setVisible(hasRuns);
-    m_compareAction->setEnabled(m_jobs.size()>=2);
+    updateCompareAction();
 }
 
 void TrainingPanel::updateResponsiveLayout() {
@@ -816,10 +813,14 @@ QList<RecentItem> TrainingPanel::recentRuns() const {
 
 void TrainingPanel::refreshRunList() {
     const int scroll=m_runs->verticalScrollBar()->value();
+    // A live run's polls rebuild the list: runs picked for Compare stay picked.
+    QSet<QString> picked;
+    for (auto *item : m_runs->selectedItems()) picked.insert(item->data(Qt::UserRole).toString());
     const QSignalBlocker blocker(m_runs);
     m_runs->clear();
     auto number=[](QJsonValue v) { return v.isDouble() && std::isfinite(v.toDouble()) ? QString::number(v.toDouble(),'f',3) : QString("—"); };
     const auto now=QDateTime::currentDateTimeUtc();
+    QListWidgetItem *current=nullptr;
     for (const bool liveGroup : {true,false}) {
         bool headed=false;
         for (const auto &value : m_jobs) {
@@ -854,14 +855,18 @@ void TrainingPanel::refreshRunList() {
             item->setData(Qt::AccessibleTextRole,job["name"].toString()+", "+model+", "+dataset+", "+result);
             item->setToolTip(job["name"].toString()+"\n"+model+" · "+dataset+" · "+result+"\n"+TrainingFormat::lossLabel(status)+" "+number(lastLoss?QJsonValue(*lastLoss):QJsonValue())+
                              "\n"+job["base_model"].toString());
-            if (id==m_selectedRunId) m_runs->setCurrentItem(item);
+            if (id==m_selectedRunId) current=item;
         }
     }
+    if (current) m_runs->setCurrentItem(current);   // selects the run on screen alone
+    if (picked.size()>1)
+        for (int i=0;i<m_runs->count();++i) m_runs->item(i)->setSelected(picked.contains(m_runs->item(i)->data(Qt::UserRole).toString()));
     m_runs->verticalScrollBar()->setValue(scroll);
     filterRuns();
     // Recents shows the runs too; tell it only when what it shows changed.
     QStringList signature;
-    for (const auto &item : recentRuns()) signature << item.id+'|'+item.title+'|'+item.meta+'|'+item.updated.toString(Qt::ISODate);
+    // A live run's time is "now" on every call; only its percent says something changed.
+    for (const auto &item : recentRuns()) signature << item.id+'|'+item.title+'|'+item.meta+'|'+(item.live?QString("live"):item.updated.toString(Qt::ISODate));
     if (signature.join('\n')!=m_lastRecents) { m_lastRecents=signature.join('\n'); emit runsChanged(); }
 }
 
@@ -938,6 +943,8 @@ void TrainingPanel::setupHyperparameters(QWidget *parent) {
     methods->item(2)->setToolTip("Full fine-tuning is not implemented in the training engine.");
     field(3,0,"Training method",method);
     field(3,1,"Weight precision",m_quantCombo);
+    m_seedSpin=new SpinBox(m_hyperBox); m_seedSpin->setRange(0,std::numeric_limits<int>::max()); m_seedSpin->setValue(42);
+    field(4,0,"Seed",m_seedSpin);
     m_qloraCheck=new ToggleSwitch("Use 4-bit QLoRA",m_hyperBox);
     m_qloraCheck->setChecked(false);
     m_qloraCheck->hide(); // Retains compatibility with existing saved presets.
@@ -1017,7 +1024,7 @@ void TrainingPanel::refreshModels() {
     m_client->get("/models", [this](int status, const QJsonDocument &doc) {
         if (status != 200 || !doc.isArray()) { setStatus("Could not refresh the model list. Your current selection is preserved.","warn",false); return; }
         const auto prev=m_modelCombo->currentText();
-        auto *draft=m_configuring?qobject_cast<QComboBox *>(m_dialogEditors.value("baseModel")):nullptr;
+        auto *draft=m_runDialog->isConfiguring()?qobject_cast<QComboBox *>(m_runDialog->editor("baseModel")):nullptr;
         const auto draftText=draft?draft->currentText():QString();
         m_models = doc.array();
         m_modelCombo->blockSignals(true);
@@ -1058,7 +1065,7 @@ void TrainingPanel::refreshDatasets(const QString &selectId) {
     m_client->get("/datasets", [this, selectId](int status, const QJsonDocument &doc) {
         if (status != 200 || !doc.isArray()) { setStatus("Could not refresh datasets. Your current selection is preserved.","warn",false); return; }
         const auto prev=m_datasetCombo->currentText();
-        auto *draft=m_configuring?qobject_cast<QComboBox *>(m_dialogEditors.value("dataset")):nullptr;
+        auto *draft=m_runDialog->isConfiguring()?qobject_cast<QComboBox *>(m_runDialog->editor("dataset")):nullptr;
         const auto draftText=draft?draft->currentText():QString();
         m_datasets = doc.array(); m_datasetsKnown=true;
         m_datasetCombo->blockSignals(true);
@@ -1073,11 +1080,11 @@ void TrainingPanel::refreshDatasets(const QString &selectId) {
             if (ix >= 0) m_datasetCombo->setCurrentIndex(ix);
         } else if (prev.isEmpty() && !m_wantedDataset.isEmpty()) {
             // A saved dataset waits for the list; it is selected once it is known to be imported.
-            if (selectValue(m_datasetCombo, m_wantedDataset, false) && !m_configuring) m_wantedDataset.clear();
+            if (selectValue(m_datasetCombo, m_wantedDataset, false) && !m_runDialog->isConfiguring()) m_wantedDataset.clear();
         } else {
             applyPreservedText(m_datasetCombo, prev, false);
         }
-        if (draft) { selectValue(draft, selectId.isEmpty()?draftText:m_datasetCombo->currentText(), false); if (m_staleDatasetCheckPending) clearStaleDraftDataset(); }
+        if (draft) { selectValue(draft, selectId.isEmpty()?draftText:m_datasetCombo->currentText(), false); if (m_runDialog->staleCheckPending()) m_runDialog->clearStaleDataset(); }
         // A run shown before the dataset list arrived names its dataset now.
         refreshRunList(); updateComparison();
         if (!m_displayedJob.value("id").toString().isEmpty()) renderJob(m_displayedJob);
@@ -1096,9 +1103,9 @@ void TrainingPanel::onQuantizationToggled() {
 
 void TrainingPanel::onBrowseBaseModel() {
     const QString path = QFileDialog::getExistingDirectory(
-        m_configuring?static_cast<QWidget *>(m_runDialog):this, "Select base model directory");
+        m_runDialog->isConfiguring()?static_cast<QWidget *>(m_runDialog):this, "Select base model directory");
     if (!path.isEmpty()) {
-        selectValue(m_configuring?qobject_cast<QComboBox *>(m_dialogEditors["baseModel"]):m_modelCombo, path, true);
+        selectValue(m_runDialog->isConfiguring()?qobject_cast<QComboBox *>(m_runDialog->editor("baseModel")):m_modelCombo, path, true);
     }
 }
 
@@ -1124,7 +1131,7 @@ void TrainingPanel::setDatasetDownloads(DatasetDownloads *downloads) {
 }
 
 void TrainingPanel::openDatasetImport(int source,const QString &argument) {
-    QWidget *parent=m_configuring?static_cast<QWidget *>(m_runDialog):window();
+    QWidget *parent=m_runDialog->isConfiguring()?static_cast<QWidget *>(m_runDialog):window();
     auto *dialog=new DatasetImportDialog(m_client,m_datasetDownloads,parent);
     connect(dialog,&DatasetImportDialog::imported,this,[this](const QString &id,const QString &name) {
         setStatus(QString("Imported dataset \"%1\".").arg(name),"ok");
@@ -1181,6 +1188,7 @@ void TrainingPanel::onStart() {
     body["batch_size"] = m_batchSpin->value();
     body["warmup_ratio"] = m_warmupSpin->value();
     body["max_length"] = m_maxLengthSpin->value();
+    body["seed"] = m_seedSpin->value();
 
     const auto previousJob=m_displayedJob;
     m_selectedRunId.clear(); m_cancelPending=false;
@@ -1188,7 +1196,6 @@ void TrainingPanel::onStart() {
     m_runScroll->verticalScrollBar()->setValue(0);
     ++m_jobsRequest; // Ignore list replies issued before this submission.
     m_startButton->setEnabled(false);
-    m_loadPreset->setEnabled(false);
     clearRunView(); updatePageState();
     m_runName->setText(m_adapterNameEdit->text().trimmed().isEmpty() ? "New training run" : m_adapterNameEdit->text().trimmed());
     m_badge->setText("Preparing…");
@@ -1201,7 +1208,6 @@ void TrainingPanel::onStart() {
         [this,previousJob](int status, const QJsonDocument &doc) {
             if (status != 202) {
                 m_runs->setEnabled(true);
-                m_loadPreset->setEnabled(true);
                 m_startButton->setEnabled(true);
                 if (!previousJob.isEmpty()) { m_selectedRunId=previousJob["id"].toString(); renderJob(previousJob); refreshRunList(); }
                 else clearRunView();
@@ -1216,7 +1222,7 @@ void TrainingPanel::onStart() {
             }
             m_startButton->setText("Training…");
             m_jobId = doc.object()["id"].toString();
-            m_selectedRunId=m_jobId; closeRunDialog(); setStatus({});
+            m_selectedRunId=m_jobId; m_runDialog->closeSheet(); setStatus({});
             QStringList warnings;
             for (const QJsonValue &w : doc.object()["warnings"].toArray()) warnings << w.toString();
             if (!warnings.isEmpty()) setStatus(warnings.join(' '), "warn");   // shown, never a refusal
@@ -1469,8 +1475,7 @@ void TrainingPanel::refreshJobs() {
         if (m_jobId.isEmpty() && m_startButton->isEnabled() && !active.isEmpty()) {
             m_jobId=active; m_lastMessage.clear();
             m_startButton->setEnabled(false); m_startButton->setText("Training…");
-            m_loadPreset->setEnabled(false);
-            updateRunActions();
+                    updateRunActions();
             m_pollTimer->start(); onPollStatus();
         }
     });
@@ -1576,7 +1581,6 @@ void TrainingPanel::updateComparison() {
 void TrainingPanel::finishJob(const QString &message, const QString &tone) {
     m_cancelPending=false;
     m_runs->setEnabled(true);
-    m_loadPreset->setEnabled(true);
     if (m_selectedRunId==m_jobId)
         m_progressLabel->setText(tone == "ok" ? "Training complete" : tone == "warn" ? "Training stopped" : "Training interrupted");
     m_startButton->setText("Start Training");
@@ -1594,14 +1598,8 @@ void TrainingPanel::finishJob(const QString &message, const QString &tone) {
 void TrainingPanel::setStatus(const QString &text, const QString &tone, bool dialogFeedback) {
     m_statusLabel->setText(text); m_statusLabel->setVisible(!text.isEmpty());
     if (m_feedbackFrame) { m_feedbackFrame->setVisible(!text.isEmpty()); m_feedbackHolder->setVisible(!text.isEmpty()); }
-    if (m_dialogStatus && dialogFeedback) {
-        m_dialogStatus->setText(text); applyStatusTone(m_dialogStatus,tone);
-        for (auto *button : m_runDialog->findChildren<QPushButton *>())
-            if (button->property("dialogStart").toBool()) button->setEnabled(m_startButton->isEnabled());
-    }
     applyStatusTone(m_statusLabel, tone);
-    if (m_dialogStatus) for (auto *button : m_runDialog->findChildren<QPushButton *>())
-        if (button->property("dialogStart").toBool()) button->setEnabled(m_startButton->isEnabled());
+    if (m_runDialog) m_runDialog->showFeedback(text,tone,dialogFeedback);
 }
 
 QString TrainingPanel::settingsJson() const {
@@ -1621,6 +1619,7 @@ QString TrainingPanel::settingsJson() const {
     obj["warmup"] = m_warmupSpin->value();
     obj["maxLength"] = m_maxLengthSpin->value();
     obj["qlora"] = m_qloraCheck->isChecked();
+    obj["seed"] = m_seedSpin->value();
     return QString::fromUtf8(QJsonDocument(obj).toJson(QJsonDocument::Compact));
 }
 
@@ -1648,6 +1647,7 @@ void TrainingPanel::applySettingsJson(const QString &json) {
     if (o.contains("warmup")) m_warmupSpin->setValue(o["warmup"].toDouble());
     if (o.contains("maxLength")) m_maxLengthSpin->setValue(o["maxLength"].toInt());
     if (o.contains("qlora")) m_qloraCheck->setChecked(o["qlora"].toBool());
+    if (o.contains("seed")) m_seedSpin->setValue(o["seed"].toInt());
     if (o.contains("quantization")) m_quantCombo->setCurrentText(o["quantization"].toString());
     if (!m_quantizationAvailable) applyQuantizationAvailability();
 }
@@ -1677,8 +1677,8 @@ void TrainingPanel::reuseRun() {
         preset["qlora"]=precision!="none";
         preset["quantization"]=precision=="4bit" ? "4-bit (NF4)" : precision=="8bit" ? "8-bit (bitsandbytes)" : "None";
     }
-    openRunDialog(); populateDialogRecipe(preset);
-    setStatus("Review this draft, then save the recipe or start training.");
+    openRunDialog(); m_runDialog->populate(preset);
+    setStatus("Review this draft, then start training or save it as a preset.");
 }
 
 void TrainingPanel::refreshTelemetry() {
@@ -1726,311 +1726,31 @@ void TrainingPanel::openNewRunWith(const QString &datasetId) {
     openRunDialog();
 }
 
-void TrainingPanel::openRunDialog() {
-    if (m_configuring) { m_runDialog->raise(); return; }
-    m_configuring=true; ++m_dialogEstimateGeneration;
-    const auto screen=m_runDialog->screen(); const auto available=screen?screen->availableGeometry().size():QSize(1024,768);
-    const bool shortScreen=available.height()<600;
-    m_dialogLayout->setContentsMargins(shortScreen?6:12,shortScreen?6:12,shortScreen?6:12,shortScreen?6:12);
-    m_dialogEditors.clear(); m_dialogStatus=nullptr; m_dialogEstimate=nullptr;
-    while (auto *item=m_dialogLayout->takeAt(0)) { if (item->widget()) delete item->widget(); delete item; }
-    auto *container=new QWidget(m_runDialog); auto *shell=new QVBoxLayout(container); shell->setContentsMargins(shortScreen?8:12,shortScreen?8:12,shortScreen?8:12,shortScreen?8:12); shell->setSpacing(shortScreen?10:14);
-    auto *scroll=new QScrollArea(container); scroll->setObjectName("trainingDialogScroll"); scroll->setFrameShape(QFrame::NoFrame);
-    scroll->setWidgetResizable(true); scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff); scroll->setMinimumHeight(shortScreen?32:180);
-    auto *body=new QWidget(scroll); auto *form=new QVBoxLayout(body); form->setContentsMargins(4,2,12,8); form->setSpacing(18);
-    auto text=[body](const QString &value,const char *name) {
-        auto *label=new QLabel(value,body); label->setObjectName(name); label->setWordWrap(true); label->setTextFormat(Qt::PlainText); return label;
-    };
-    auto *dialogHeading=new QHBoxLayout(); auto *dialogTitles=new QVBoxLayout(); dialogTitles->setSpacing(6);
-    dialogTitles->addWidget(text("RUN CONFIGURATION","trainingEyebrow")); auto *dialogTitle = text("Configure your next run", "trainingDialogTitle");
-    dialogTitle->setProperty("windowDragRegion", true);
-    dialogTitles->addWidget(dialogTitle);
-    dialogHeading->addLayout(dialogTitles,1);
-    dialogHeading->addWidget(Ui::dialogCloseButton(m_runDialog, container), 0, Qt::AlignTop);
-    shell->addLayout(dialogHeading);
-    if (!shortScreen) shell->addWidget(text("Choose your inputs and training settings in one place.","trainingMicro"));
-    // A new run starts with a name no earlier run has; typing an existing one is flagged, not blocked.
-    QStringList runNames;
-    for (const auto &value : m_jobs) runNames << value.toObject()["name"].toString().trimmed();
-    auto *name=new QLineEdit(TrainingFormat::uniqueRunName(m_adapterNameEdit->text(),runNames),body); name->setObjectName("trainingDraft_adapterName"); name->setAccessibleName("Adapter name");
-    name->setPlaceholderText("Auto-named when empty"); name->setMaxLength(160); m_dialogEditors["adapterName"]=name;
-    auto *nameField=new QVBoxLayout(); nameField->setSpacing(7); auto *nameLabel=text("Adapter name","trainingMicro"); nameLabel->setBuddy(name);
-    auto *nameNote=text({},"trainingDraftNameNote"); nameNote->hide();
-    auto checkName=[name,nameNote,runNames] {
-        const auto typed=name->text().trimmed();
-        nameNote->setText(QString("A run named “%1” already exists. Both keep their own results, but they will be hard to tell apart.").arg(typed));
-        nameNote->setVisible(!typed.isEmpty() && runNames.contains(typed));
-    };
-    connect(name,&QLineEdit::textChanged,nameNote,checkName); checkName();
-    nameField->addWidget(nameLabel); nameField->addWidget(name); nameField->addWidget(nameNote); form->addLayout(nameField);
-    auto *inputs=new QHBoxLayout(); inputs->setSpacing(12);
-    if (available.width()<640) inputs->setDirection(QBoxLayout::TopToBottom);
-    auto combo=[this,body,text](const QString &key,const QString &title,QComboBox *source) {
-        auto *editor=new ComboBox(body); editor->setModel(source->model()); editor->setPlaceholderText(source->placeholderText());
-        editor->setMinimumContentsLength(5); editor->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-        editor->setCurrentIndex(source->currentIndex());
-        editor->setObjectName("trainingDraft_"+key); editor->setAccessibleName(title); m_dialogEditors[key]=editor;
-        editor->setProperty("fitPopupToRows",true);   // long model names stay whole in the list
-        auto *caption=text(title,"trainingMicro"); caption->setBuddy(editor);
-        return qMakePair(caption,editor);
-    };
-    for (const auto &field : {qMakePair(QString("baseModel"),QString("01 / BASE MODEL")),qMakePair(QString("dataset"),QString("02 / DATASET")),qMakePair(QString("method"),QString("03 / METHOD"))}) {
-        auto *source=field.first=="baseModel"?m_modelCombo:field.first=="dataset"?m_datasetCombo:findChild<QComboBox *>("trainingMethod");
-        const auto widgets=combo(field.first,field.second,source); auto *column=new QVBoxLayout(); column->setSpacing(7);
-        column->addWidget(widgets.first); column->addWidget(widgets.second); inputs->addLayout(column,field.first=="method"?1:2);
-    }
-    form->addLayout(inputs);
-    auto *inputActions=new QHBoxLayout(); auto *folder=new Button("Model folder…",body); folder->setObjectName("trainingDraftFolder");
-    inputActions->addWidget(folder); inputActions->addStretch(); form->addLayout(inputActions);
-    // The dataset decides what the run learns: what is chosen (kind, rows, two samples, warnings) and
-    // the ways to add another. Dropping a dataset file onto the popup opens the import for it.
-    auto *datasetCard=new QFrame(body); datasetCard->setObjectName("trainingDatasetCard");
-    auto *datasetBox=new QVBoxLayout(datasetCard); datasetBox->setContentsMargins(0,0,0,0); datasetBox->setSpacing(7);
-    datasetBox->addWidget(text("Training data","trainingMicro"));
-    auto *datasetEmpty=text("No dataset chosen. Add one from a file, Hugging Face or pasted text; you can also drop a file here.","trainingDatasetEmpty");
-    datasetBox->addWidget(datasetEmpty);
-    auto *datasetPreview=text({},"trainingDatasetPreview"); datasetPreview->hide(); datasetBox->addWidget(datasetPreview);
-    auto *datasetWarnings=text({},"trainingDatasetWarnings"); datasetWarnings->hide(); datasetBox->addWidget(datasetWarnings);
-    auto *datasetSources=new WrapRowLayout(8);   // wraps in a narrow column instead of forcing it wider
-    auto *importDataset=new Button("From file…",datasetCard); importDataset->setObjectName("trainingDraftImport");
-    importDataset->setToolTip("Import JSONL, JSON, CSV, Parquet or plain text");
-    auto *hubDataset=new Button("From Hugging Face…",datasetCard); hubDataset->setObjectName("trainingDraftHub");
-    hubDataset->setToolTip("Search and download a dataset from Hugging Face");
-    auto *pasteDataset=new Button("Paste text…",datasetCard); pasteDataset->setObjectName("trainingDraftPaste");
-    for (auto *button : {importDataset,hubDataset,pasteDataset}) { button->setAutoDefault(false); datasetSources->addWidget(button); }
-    datasetBox->addLayout(datasetSources);
-    form->addWidget(datasetCard);
-    connect(qobject_cast<QComboBox *>(m_dialogEditors.value("dataset")),&QComboBox::currentTextChanged,this,&TrainingPanel::requestDatasetPreview);
-    connect(folder,&QPushButton::clicked,this,&TrainingPanel::onBrowseBaseModel); connect(importDataset,&QPushButton::clicked,this,&TrainingPanel::onBrowseDataset);
-    connect(hubDataset,&QPushButton::clicked,this,[this] { openDatasetImport(1); });
-    connect(pasteDataset,&QPushButton::clicked,this,[this] { openDatasetImport(2); });
-    auto *fields=new QGridLayout(); fields->setHorizontalSpacing(16); fields->setVerticalSpacing(7);
-    auto integer=[this,body,text](QGridLayout *grid,int row,int col,const QString &key,const QString &title,QSpinBox *source) {
-        auto *editor=new SpinBox(body); editor->setRange(source->minimum(),source->maximum()); editor->setValue(source->value());
-        editor->setObjectName("trainingDraft_"+key); editor->setAccessibleName(title); m_dialogEditors[key]=editor;
-        auto *caption=text(title,"trainingMicro"); caption->setBuddy(editor);
-        grid->addWidget(caption,row*3,col); grid->addWidget(editor,row*3+1,col); grid->setRowMinimumHeight(row*3+2,9); grid->setColumnStretch(col,1);
-    };
-    auto decimal=[this,body,text](QGridLayout *grid,int row,int col,const QString &key,const QString &title,QDoubleSpinBox *source) {
-        auto *editor=new DoubleSpinBox(body); editor->setDecimals(source->decimals()); editor->setRange(source->minimum(),source->maximum());
-        editor->setSingleStep(source->singleStep()); editor->setSuffix(source->suffix()); editor->setValue(source->value());
-        editor->setObjectName("trainingDraft_"+key); editor->setAccessibleName(title); m_dialogEditors[key]=editor;
-        auto *caption=text(title,"trainingMicro"); caption->setBuddy(editor);
-        grid->addWidget(caption,row*3,col); grid->addWidget(editor,row*3+1,col); grid->setRowMinimumHeight(row*3+2,9); grid->setColumnStretch(col,1);
-    };
-    integer(fields,0,0,"epochs","Epochs",m_epochsSpin); decimal(fields,0,1,"learningRate","Learning rate",m_lrSpin);
-    integer(fields,1,0,"rank","LoRA rank",m_rankSpin); integer(fields,1,1,"batchSize","Batch size",m_batchSpin);
-    decimal(fields,2,0,"validationSplit","Validation holdout (%)",m_validationSpin); form->addLayout(fields);
-    auto *advancedToggle=new Button("Advanced settings ▾",body); advancedToggle->setObjectName("trainingDraftAdvanced"); advancedToggle->setCheckable(true); advancedToggle->setFlat(true);
-    form->addWidget(advancedToggle,0,Qt::AlignLeft);
-    auto *advanced=new QWidget(body); auto *advancedGrid=new QGridLayout(advanced); advancedGrid->setContentsMargins(0,0,0,0); advancedGrid->setHorizontalSpacing(16); advancedGrid->setVerticalSpacing(7);
-    integer(advancedGrid,0,0,"alpha","LoRA alpha",m_alphaSpin); decimal(advancedGrid,0,1,"dropout","Dropout",m_dropoutSpin);
-    integer(advancedGrid,1,0,"maxLength","Max sequence length",m_maxLengthSpin); decimal(advancedGrid,1,1,"warmup","Warmup ratio",m_warmupSpin);
-    const auto modules=combo("targetModules","Target modules",m_targetModules),precision=combo("quantization","Weight precision",m_quantCombo);
-    advancedGrid->addWidget(modules.first,6,0); advancedGrid->addWidget(modules.second,7,0);
-    advancedGrid->addWidget(precision.first,6,1); advancedGrid->addWidget(precision.second,7,1);
-    precision.second->setEnabled(m_quantizationAvailable); precision.second->setToolTip(m_quantizationDetail);
-    auto *method=qobject_cast<QComboBox *>(m_dialogEditors["method"]);
-    connect(method,&QComboBox::currentIndexChanged,this,[this,precision](int value) {
-        const QSignalBlocker blocker(precision.second);
-        if (value==0) precision.second->setCurrentIndex(0);
-        else if (value==1 && precision.second->currentIndex()==0) precision.second->setCurrentIndex(1);
-        queueDialogEstimate();
-    });
-    connect(precision.second,&QComboBox::currentIndexChanged,this,[this,method](int value) {
-        const QSignalBlocker blocker(method); method->setCurrentIndex(value==0?0:1); queueDialogEstimate();
-    });
-    form->addWidget(advanced); advanced->hide(); connect(advancedToggle,&QPushButton::toggled,advanced,&QWidget::setVisible);
-    connect(advancedToggle,&QPushButton::toggled,this,[this] { QTimer::singleShot(0,this,&TrainingPanel::fitRunDialog); });
-    m_dialogEstimate=text("Calculating resources for this recipe…","trainingDialogEstimate"); form->addWidget(m_dialogEstimate);
-    scroll->setWidget(body); shell->addWidget(scroll,1);
-    m_dialogStatus=text(m_jobId.isEmpty()?"":"A run is active. You can save this recipe while it finishes.","statusLabel");
-    m_dialogStatus->setObjectName("trainingDialogStatus"); shell->addWidget(m_dialogStatus);
-    auto *buttons=new QHBoxLayout(); auto *save=new Button("Save recipe",container); save->setObjectName("trainingDraftSave");
-    buttons->addWidget(save); buttons->addStretch();
-    auto *start=new Button("Start local training",container); start->setObjectName("primaryBtn"); start->setProperty("dialogStart",true);
-    start->setToolTip("Start local training · Ctrl+Enter"); start->setEnabled(m_startButton->isEnabled()); buttons->addWidget(start); shell->addLayout(buttons);
-    connect(save,&QPushButton::clicked,this,[this] { if (!validateDialog()) return; applyDialogRecipe(); m_runDialog->accept(); setStatus("Train settings saved.","ok"); });
-    connect(start,&QPushButton::clicked,this,[this,start] { if (!validateDialog()) return; applyDialogRecipe(); onStart(); start->setEnabled(m_startButton->isEnabled()); });
-    auto *shortcut=new QShortcut(QKeySequence(Qt::CTRL|Qt::Key_Return),container); shortcut->setContext(Qt::WidgetWithChildrenShortcut);
-    connect(shortcut,&QShortcut::activated,start,&QPushButton::click);
-    for (auto *button : container->findChildren<QPushButton *>()) { button->setAutoDefault(false); button->setDefault(false); }
-    for (auto *editor : m_dialogEditors) {
-        if (auto *box=qobject_cast<QComboBox *>(editor)) connect(box,&QComboBox::currentTextChanged,this,&TrainingPanel::queueDialogEstimate);
-        if (auto *spin=qobject_cast<QSpinBox *>(editor)) connect(spin,&QSpinBox::valueChanged,this,&TrainingPanel::queueDialogEstimate);
-        if (auto *spin=qobject_cast<QDoubleSpinBox *>(editor)) connect(spin,&QDoubleSpinBox::valueChanged,this,&TrainingPanel::queueDialogEstimate);
-    }
-    m_dialogLayout->addWidget(container);
-    m_runDialog->setMaximumSize(qMax(360,available.width()-40),qMax(360,available.height()-60));
-    m_runDialog->resize(qMin(700,available.width()-40),qMin(720,available.height()-60));
-    clearStaleDraftDataset(); requestDatasetPreview();
-    wireScrolling(container); fitRunDialog(); m_runDialog->show(); m_runDialog->raise(); m_runDialog->activateWindow(); name->setFocus(); queueDialogEstimate();
+void TrainingPanel::openRunDialog() { m_runDialog->openSheet(); }
+
+bool TrainingPanel::selectRecipeValue(QComboBox *combo, const QString &value, bool allowCustom) { return selectValue(combo,value,allowCustom); }
+QString TrainingPanel::untrainable(const QComboBox *combo, const QString &text) { return untrainableReason(combo,text); }
+
+void TrainingPanel::compareSelectedRuns() {
+    QStringList ids;
+    for (auto *item : m_runs->selectedItems()) if (!item->data(Qt::UserRole).toString().isEmpty()) ids << item->data(Qt::UserRole).toString();
+    showComparison(true);
+    if (ids.size()!=2) return;
+    // Exactly the two picked runs: the one on screen (if picked) is run A, the other the baseline.
+    const auto shown=m_displayedJob.value("id").toString();
+    const auto a=ids.contains(shown)?shown:ids.first(), b=ids.first()==a?ids.last():ids.first();
+    m_compareA->setCurrentIndex(qMax(0,m_compareA->findData(a)));
+    m_compareB->setCurrentIndex(qMax(0,m_compareB->findData(b)));
+    updateComparison();
 }
 
-void TrainingPanel::requestDatasetPreview() {
-    auto *dataset=m_configuring?qobject_cast<QComboBox *>(m_dialogEditors.value("dataset")):nullptr;
-    auto *preview=m_runDialog->findChild<QLabel *>("trainingDatasetPreview");
-    auto *warnings=m_runDialog->findChild<QLabel *>("trainingDatasetWarnings");
-    auto *empty=m_runDialog->findChild<QLabel *>("trainingDatasetEmpty");
-    if (!dataset || !preview) return;
-    const int generation=++m_previewGeneration;
-    const int index=m_datasetCombo->findText(dataset->currentText().trimmed());
-    if (index<0 || dataset->currentText().trimmed().isEmpty() || !m_client || !m_client->isReady()) {
-        preview->hide(); if (warnings) warnings->hide(); if (empty) empty->show();
-        QTimer::singleShot(0,this,&TrainingPanel::fitRunDialog); return;
-    }
-    if (empty) empty->hide();
-    const QString id=m_datasetCombo->itemData(index).toString();
-    m_client->get("/datasets/"+id+"/preview?limit=2",[this,generation,id](int status,const QJsonDocument &doc) {
-        auto *preview=m_runDialog->findChild<QLabel *>("trainingDatasetPreview");
-        auto *warnings=m_runDialog->findChild<QLabel *>("trainingDatasetWarnings");
-        if (!m_configuring || generation!=m_previewGeneration || !preview) return;
-        preview->setVisible(status==200 && doc.isObject());
-        if (preview->isVisibleTo(m_runDialog)) {
-            QString summary=TrainingFormat::datasetPreviewText(doc.object());
-            for (const auto &value : m_datasets) {
-                const auto record=value.toObject();
-                if (record["id"].toString()!=id) continue;
-                const double kb=record["size_kb"].toDouble();
-                const auto source=record["source"].toString();
-                QStringList facts;
-                if (kb>0) facts << QLocale().formattedDataSize(qint64(kb*1024),1,QLocale::DataSizeTraditionalFormat);
-                if (source.startsWith("hf:")) facts << "from Hugging Face " + source.mid(3).section('/',0,1);
-                if (Linked::isLinked(record)) facts << Linked::label(record);
-                if (!facts.isEmpty()) summary.replace(summary.indexOf('\n')<0?summary.size():summary.indexOf('\n'),0," · "+facts.join(" · "));
-                break;
-            }
-            preview->setText(summary);
-        }
-        QStringList notes;
-        for (const auto &value : doc.object()["warnings"].toArray()) notes << "⚠ " + value.toString();
-        if (warnings) { warnings->setText(notes.join("\n")); warnings->setVisible(preview->isVisibleTo(m_runDialog) && !notes.isEmpty()); }
-        QTimer::singleShot(0,this,&TrainingPanel::fitRunDialog);
-    });
-}
-
-void TrainingPanel::clearStaleDraftDataset() {
-    auto *dataset=m_configuring?qobject_cast<QComboBox *>(m_dialogEditors.value("dataset")):nullptr;
-    m_staleDatasetCheckPending=dataset && !m_datasetsKnown;
-    if (!dataset || !m_datasetsKnown || !m_dialogStatus) return;
-    const auto stale=m_wantedDataset;
-    m_wantedDataset.clear();
-    if (stale.isEmpty() || selectValue(dataset, stale, false)) return;
-    m_dialogStatus->setText(QString("“%1” is no longer an imported dataset, so it was cleared. Choose one, or use Import dataset to add it again.").arg(stale));
-    applyStatusTone(m_dialogStatus,"warn");
-}
-
-void TrainingPanel::fitRunDialog() {
-    auto *dialog=static_cast<SettingsDetailDialog *>(m_runDialog);
-    auto *scroll=dialog->findChild<QScrollArea *>("trainingDialogScroll");
-    if (!scroll || !scroll->widget()) return;
-    // Within the app window (and the screen), like the Hub's utility dialogs.
-    const auto screen=dialog->screen(); const int room=qMin(window()->height(),screen?screen->availableGeometry().height():768)-60;
-    dialog->fitToContent(scroll,dialog->width(),qMax(360,room));
-    // Still taller than the dialog: keep a quiet handle on the bar so the content below the fold is announced.
-    QTimer::singleShot(0,this,[scroll] {
-        auto *bar=scroll->verticalScrollBar();
-        const bool overflow=bar->maximum()>0;
-        if (bar->property("scrollHint").toBool()==overflow) return;
-        bar->setProperty("scrollHint",overflow); bar->style()->unpolish(bar); bar->style()->polish(bar); bar->update();
-    });
-}
-
-QJsonObject TrainingPanel::dialogRecipe() const {
-    auto preset=QJsonDocument::fromJson(settingsJson().toUtf8()).object();
-    for (auto it=m_dialogEditors.begin();it!=m_dialogEditors.end();++it) {
-        if (it.key()=="method") continue;
-        if (auto *edit=qobject_cast<QLineEdit *>(it.value())) preset[it.key()]=edit->text().trimmed();
-        else if (auto *combo=qobject_cast<QComboBox *>(it.value())) preset[it.key()]=combo->currentText().trimmed();
-        else if (auto *spin=qobject_cast<QSpinBox *>(it.value())) preset[it.key()]=spin->value();
-        else if (auto *spin=qobject_cast<QDoubleSpinBox *>(it.value())) preset[it.key()]=spin->value();
-    }
-    preset["qlora"]=preset["quantization"].toString()!="None";
-    return preset;
-}
-
-void TrainingPanel::applyDialogRecipe() {
-    for (auto *editor : m_dialogEditors) if (auto *spin=qobject_cast<QAbstractSpinBox *>(editor)) spin->interpretText();
-    applySettingsJson(QString::fromUtf8(QJsonDocument(dialogRecipe()).toJson()));
-}
-
-void TrainingPanel::populateDialogRecipe(const QJsonObject &recipe) {
-    for (auto it=m_dialogEditors.begin();it!=m_dialogEditors.end();++it) {
-        if (!recipe.contains(it.key())) continue;
-        const QSignalBlocker blocker(it.value()); const auto value=recipe[it.key()];
-        if (auto *edit=qobject_cast<QLineEdit *>(it.value())) edit->setText(value.toString());
-        else if (auto *combo=qobject_cast<QComboBox *>(it.value())) {
-            if (it.key()=="baseModel" || it.key()=="dataset") selectValue(combo, value.toString(), it.key()=="baseModel");
-            else { combo->setCurrentText(value.toString()); if (combo->lineEdit()) combo->lineEdit()->setCursorPosition(0); }
-        }
-        else if (auto *spin=qobject_cast<QSpinBox *>(it.value())) spin->setValue(value.toInt());
-        else if (auto *spin=qobject_cast<QDoubleSpinBox *>(it.value())) spin->setValue(value.toDouble());
-    }
-    const auto precision=qobject_cast<QComboBox *>(m_dialogEditors["quantization"])->currentIndex();
-    qobject_cast<QComboBox *>(m_dialogEditors["method"])->setCurrentIndex(precision==0?0:1); queueDialogEstimate();
-}
-
-bool TrainingPanel::validateDialog() {
-    for (auto *editor : m_dialogEditors) if (auto *spin=qobject_cast<QAbstractSpinBox *>(editor)) spin->interpretText();
-    auto invalid=[this](const QString &key,const QString &message) {
-        auto *editor=m_dialogEditors.value(key); editor->setProperty("invalid",true); editor->style()->unpolish(editor); editor->style()->polish(editor);
-        editor->setFocus(); m_dialogStatus->setText(message); applyStatusTone(m_dialogStatus,"error");
-        if (auto *scroll=m_runDialog->findChild<QScrollArea *>("trainingDialogScroll")) scroll->ensureWidgetVisible(editor,0,16);
-        return false;
-    };
-    const auto recipe=dialogRecipe();
-    if (recipe["baseModel"].toString().isEmpty()) return invalid("baseModel","Choose a base model or enter its model ID.");
-    if (const auto reason=untrainableReason(m_modelCombo,recipe["baseModel"].toString()); !reason.isEmpty()) return invalid("baseModel",reason);
-    if (m_datasetCombo->findText(recipe["dataset"].toString())<0) return invalid("dataset","Choose an imported dataset, or use Import dataset to add one.");
-    if (!m_quantizationAvailable && recipe["quantization"].toString()!="None") return invalid("quantization",m_quantizationDetail);
-    return true;
-}
-
-void TrainingPanel::queueDialogEstimate() {
-    if (!m_configuring || !m_dialogEstimate) return;
-    ++m_dialogEstimateGeneration; m_dialogEstimate->setText("Calculating resources for this recipe…");
-    if (m_dialogStatus && m_dialogStatus->property("state")=="error") {
-        m_dialogStatus->setText(m_jobId.isEmpty()?"":"A run is active. You can save this recipe while it finishes."); applyStatusTone(m_dialogStatus,{});
-    }
-    for (auto *editor : m_dialogEditors) if (editor->property("invalid").toBool()) {
-        editor->setProperty("invalid",false); editor->style()->unpolish(editor); editor->style()->polish(editor);
-    }
-    m_dialogEstimateTimer->start();
-}
-
-void TrainingPanel::requestDialogEstimate() {
-    if (!m_configuring || !m_dialogEstimate) return;
-    const auto recipe=dialogRecipe(); const auto base=recipe["baseModel"].toString(),dataset=recipe["dataset"].toString();
-    const int mi=m_modelCombo->findText(base),di=m_datasetCombo->findText(dataset);
-    if (base.isEmpty() || di<0) { m_dialogEstimate->setText("Choose a model and an imported dataset to estimate resources."); return; }
-    if (!m_client || !m_client->isReady()) { m_dialogEstimate->setText("Connect to the local backend to estimate resources."); return; }
-    const auto precision=recipe["quantization"].toString();
-    const QJsonObject body{{"base_model",mi>=0?m_modelCombo->itemData(mi).toString():base},{"dataset_id",m_datasetCombo->itemData(di).toString()},
-        {"rank",recipe["rank"]},{"epochs",recipe["epochs"]},{"batch_size",recipe["batchSize"]},{"max_length",recipe["maxLength"]},
-        {"target_modules",recipe["targetModules"]},{"quantization",precision.startsWith("4-bit")?"4bit":precision.startsWith("8-bit")?"8bit":"none"},
-        {"validation_split",recipe["validationSplit"].toDouble()/100}};
-    const int generation=m_dialogEstimateGeneration;
-    const auto advice=TrainingFormat::memoryAdvice(recipe["batchSize"].toInt(),recipe["maxLength"].toInt(),recipe["rank"].toInt(),
-                                                   m_quantizationAvailable,precision!="None");
-    m_client->post("/training/estimate",body,[this,generation,advice](int status,const QJsonDocument &doc) {
-        if (!m_configuring || generation!=m_dialogEstimateGeneration || !m_dialogEstimate) return;
-        if (status!=200 || !doc.isObject()) { m_dialogEstimate->setText("Resource estimate unavailable. Change a setting to retry. Training can still be started."); return; }
-        const auto estimate=doc.object(); const auto memory=estimate["memory"].toObject();
-        const double low=estimate["memory_low_bytes"].toDouble(),high=estimate["memory_high_bytes"].toDouble(),available=memory["available_bytes"].toDouble();
-        auto gb=[](double bytes) { return formatBytes(static_cast<qint64>(bytes)); };
-        QString summary=high>0 ? TrainingFormat::memoryRange(low,high)+" estimated" : "Memory estimate unavailable for this model";
-        if (available>0) summary+=" · "+gb(available)+" "+memory["kind"].toString()+" available";
-        if (available>0 && high>available) summary+="\n"+advice;
-        summary+="\nAdvisory estimate; actual usage depends on the training workload.";
-        m_dialogEstimate->setText(summary); m_dialogEstimate->setToolTip(estimate["assumptions"].toString()+"\n"+estimate["detail"].toString());
-        QTimer::singleShot(0,this,&TrainingPanel::fitRunDialog);   // the estimate (and any warning) may need more room
-    });
-}
-
-void TrainingPanel::closeRunDialog() {
-    if (!m_configuring) return;
-    m_configuring=false; ++m_dialogEstimateGeneration; m_dialogEstimateTimer->stop();
-    m_runDialog->hide(); m_dialogStatus=nullptr; m_dialogEstimate=nullptr;
+void TrainingPanel::updateCompareAction() {
+    if (!m_compareAction) return;
+    int picked=0;
+    for (auto *item : m_runs->selectedItems()) picked+=!item->data(Qt::UserRole).toString().isEmpty();
+    m_compareAction->setEnabled(m_jobs.size()>=2);
+    m_compareAction->setToolTip(picked==2?"Compare the two selected runs"
+                                         :"Show two runs' curves and settings side by side. Ctrl-click a second run to pick both.");
 }
 
 void TrainingPanel::setLossTrend(const QString &trend) {

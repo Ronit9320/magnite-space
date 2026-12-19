@@ -29,6 +29,7 @@ class BackendClient;
 class QTableWidget;
 class QVBoxLayout;
 class QDialog;
+class NewRunDialog;
 class QFrame;
 class UtilizationMeter;
 class DatasetDownloads;
@@ -39,6 +40,7 @@ class BusyMessage;
 // runs side by side. Talks to the backend training/datasets API and polls the live job.
 class TrainingPanel : public BasePanel {
     Q_OBJECT
+    friend class NewRunDialog;   // the New run sheet edits a draft of this panel's recipe editors
 
 public:
     // True while a status poll awaits its answer; a new poll is ignored meanwhile (tests wait on this).
@@ -62,6 +64,8 @@ public:
     void openNewRun() { openRunDialog(); }
     // Library's "New run with this": the same dialog with that dataset chosen.
     void openNewRunWith(const QString &datasetId);
+    // The New run sheet (preset round trips and checks drive it directly).
+    NewRunDialog *newRunDialog() const { return m_runDialog; }
     // Selects that run in the list and shows it (Home, Library, status bar, search, Recents). A run not
     // listed yet is selected when the list arrives; one that is gone says so.
     void showRun(const QString &id);
@@ -117,15 +121,13 @@ private:
     void refreshRunList();
     void refreshTelemetry();
     void openRunDialog();
-    void closeRunDialog();
-    void applyDialogRecipe();
-    QJsonObject dialogRecipe() const;
-    void populateDialogRecipe(const QJsonObject &recipe);
-    bool validateDialog();
-    void requestDialogEstimate();
-    // Sizes the run dialog to its content (capped by the screen) and marks it as scrollable when it still overflows.
-    void fitRunDialog();
-    void queueDialogEstimate();
+    // Compare runs: the two runs selected in the list, or the run on screen and a baseline to choose.
+    void compareSelectedRuns();
+    void updateCompareAction();
+    // Selects a value in a recipe box (a model folder or saved id may become its own entry); shared with the sheet.
+    static bool selectRecipeValue(QComboBox *combo, const QString &value, bool allowCustom);
+    // Why a listed model cannot be trained ("" when it can, or is not listed).
+    static QString untrainable(const QComboBox *combo, const QString &text);
     void refreshRunAppearance();
     void wireScrolling(QWidget *root);
     void recordJobEvents(const QJsonObject &job);
@@ -155,13 +157,9 @@ private:
     bool canStopActiveRun() const;
     // Run A of the comparison follows the run on screen, with the baseline it was last compared with.
     void followDisplayedRunInComparison();
-    // Clears a dialog dataset that is no longer imported (once the list is known) and says why.
-    void clearStaleDraftDataset();
     // Readable names for a run's stored model reference and dataset id (the ids go in tooltips).
     QString modelName(const QString &ref) const;
     QString datasetName(const QString &id) const;
-    // Shows the dialog's chosen dataset kind and first samples under the dataset field.
-    void requestDatasetPreview();
     // Marks the loss-change note as an improvement ("good"), a regression ("bad") or neither ("").
     void setLossTrend(const QString &trend);
     // Clears the run view's readings (no run on screen).
@@ -298,24 +296,15 @@ private:
     QDoubleSpinBox *m_lrSpin = nullptr;
     QSpinBox *m_batchSpin = nullptr;
     QDoubleSpinBox *m_warmupSpin = nullptr;
+    QSpinBox *m_seedSpin = nullptr;
     QSpinBox *m_maxLengthSpin = nullptr;
     QDoubleSpinBox *m_dropoutSpin = nullptr;
     QDoubleSpinBox *m_validationSpin = nullptr;
     QCheckBox *m_qloraCheck = nullptr;
     QPushButton *m_startButton = nullptr;
-    QPushButton *m_loadPreset = nullptr;
     bool m_datasetsKnown = false;
     QString m_wantedDataset;   // a saved dataset not (yet) in the list
-    bool m_staleDatasetCheckPending = false;   // the dialog opened before the dataset list arrived
 
     // The run dialog
-    QDialog *m_runDialog = nullptr;
-    QVBoxLayout *m_dialogLayout = nullptr;
-    bool m_configuring = false;
-    QHash<QString,QWidget *> m_dialogEditors;
-    QLabel *m_dialogStatus = nullptr;
-    QLabel *m_dialogEstimate = nullptr;
-    QTimer *m_dialogEstimateTimer = nullptr;
-    int m_dialogEstimateGeneration = 0;
-    int m_previewGeneration = 0;
+    NewRunDialog *m_runDialog = nullptr;
 };

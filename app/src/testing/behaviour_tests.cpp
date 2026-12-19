@@ -561,7 +561,7 @@ void runNameChecks() {
     training.applySettingsJson(R"({"adapterName":"test2"})");
     clickNewRun(training);
     pump(150);
-    auto *dialog = training.findChild<QDialog *>("trainingRunDialog");
+    auto *dialog = training.findChild<QDialog *>("trainingNewRun");
     auto *name = dialog ? dialog->findChild<QLineEdit *>("trainingDraft_adapterName") : nullptr;
     auto *note = dialog ? dialog->findChild<QLabel *>("trainingDraftNameNote") : nullptr;
     check(name && note, "the dialog's name field and its note are findable");
@@ -594,7 +594,7 @@ void staleDatasetChecks() {
         training.applySettingsJson(R"({"dataset":"training"})");
         clickNewRun(training);
         pump(150);
-        auto *dialog = training.findChild<QDialog *>("trainingRunDialog");
+        auto *dialog = training.findChild<QDialog *>("trainingNewRun");
         auto *dataset = dialog ? dialog->findChild<QComboBox *>("trainingDraft_dataset") : nullptr;
         auto *status = dialog ? dialog->findChild<QLabel *>("trainingDialogStatus") : nullptr;
         check(dataset && status, "the dialog's dataset field is findable");
@@ -641,13 +641,23 @@ void memoryAdviceChecks() {
     pump(150);
     training.applySettingsJson(R"({"baseModel":"tiny","dataset":"notes","batchSize":1,"maxLength":512,"rank":8})");
     clickNewRun(training);
-    auto *dialog = training.findChild<QDialog *>("trainingRunDialog");
-    auto *estimate = dialog ? dialog->findChild<QLabel *>("trainingDialogEstimate") : nullptr;
-    check(estimate && waitFor([estimate] { return estimate->text().contains("May exceed"); }), "the dialog warns about memory: " + (estimate ? estimate->text() : QString()));
-    if (!estimate) return;
-    check(!estimate->text().contains("batch"), "batch 1 is not told to use a smaller batch: " + estimate->text());
-    check(estimate->text().contains("shorter max sequence length"), "a 512-token run is told to shorten it: " + estimate->text());
-    check(estimate->text().contains("~7.8 GB estimated") && !estimate->text().contains("7.8 GB–7.8 GB"), "a range that rounds to one value shows once: " + estimate->text());
+    auto *dialog = training.findChild<QDialog *>("trainingNewRun");
+    // The estimate block (Task 6.2): memory needed against what is available, a bar, advice, and time.
+    auto *block = dialog ? dialog->findChild<QFrame *>("trainingDialogEstimate") : nullptr;
+    auto estimateText = [block] {
+        QStringList texts;
+        for (auto *label : block->findChildren<QLabel *>()) if (!label->isHidden()) texts << label->text();
+        return texts.join("\n");
+    };
+    check(block && waitFor([&estimateText] { return estimateText().contains("May exceed"); }), "the dialog warns about memory: " + (block ? estimateText() : QString()));
+    if (!block) return;
+    const QString estimate = estimateText();
+    check(!estimate.contains("batch"), "batch 1 is not told to use a smaller batch: " + estimate);
+    check(estimate.contains("shorter max sequence length"), "a 512-token run is told to shorten it: " + estimate);
+    check(estimate.contains("~7.8 GB of 5.0 GB unified memory available") && !estimate.contains("7.8 GB–7.8 GB"), "a range that rounds to one value shows once, against what is available: " + estimate);
+    auto *bar = dialog->findChild<QProgressBar *>("trainingEstimateMemory");
+    check(bar && bar->isVisibleTo(dialog) && bar->value() == 100, "the memory bar is full when the estimate exceeds what is available");
+    check(estimate.contains("Measured after a matching run"), "with no matching earlier run the time is not invented: " + estimate);
     dialog->reject();
 }
 
@@ -680,7 +690,7 @@ void trainingLabelChecks() {
     QStringList texts;
     for (auto *label : training.findChildren<QLabel *>()) texts << label->text();
     for (auto *button : training.findChildren<QAbstractButton *>()) texts << button->text();
-    if (auto *dialog = training.findChild<QDialog *>("trainingRunDialog")) {
+    if (auto *dialog = training.findChild<QDialog *>("trainingNewRun")) {
         for (auto *label : dialog->findChildren<QLabel *>()) texts << label->text();
         for (auto *button : dialog->findChildren<QAbstractButton *>()) texts << button->text();
         dialog->reject();
@@ -921,7 +931,7 @@ void datasetPreviewChecks() {
     pump(150);
     training.applySettingsJson(R"({"dataset":"notes"})");
     clickNewRun(training);
-    auto *dialog = training.findChild<QDialog *>("trainingRunDialog");
+    auto *dialog = training.findChild<QDialog *>("trainingNewRun");
     auto *preview = dialog ? dialog->findChild<QLabel *>("trainingDatasetPreview") : nullptr;
     check(preview && waitFor([preview, dialog] { return preview->isVisibleTo(dialog) && preview->text().contains("Paris"); }),
           "the dialog previews the chosen dataset: " + (preview ? preview->text() : QString()));
@@ -993,13 +1003,20 @@ void comboOpenChecks() {
 
     clickNewRun(training);
     pump(150);
-    auto *dialog = training.findChild<QDialog *>("trainingRunDialog");
+    auto *dialog = training.findChild<QDialog *>("trainingNewRun");
     auto *draftModel = dialog ? dialog->findChild<QComboBox *>("trainingDraft_baseModel") : nullptr;
     auto *draftDataset = dialog ? dialog->findChild<QComboBox *>("trainingDraft_dataset") : nullptr;
     check(draftModel && draftDataset, "the dialog's model and dataset boxes are findable");
     if (!draftModel || !draftDataset) return;
     check(clickOpensPopup(draftModel) && clickOpensPopup(draftDataset), "the dialog's boxes open from a click anywhere too");
     check(draftDataset->currentText() == "notes", "the dialog starts from the chosen dataset: " + draftDataset->currentText());
+    dialog->reject();
+    // Library's "New run with this" (Task 6.2 keeps it): the sheet opens with that dataset chosen.
+    training.applySettingsJson(R"({"dataset":""})");
+    training.openNewRunWith("d1");
+    pump(150);
+    auto *chosen = dialog->findChild<QComboBox *>("trainingDraft_dataset");   // the sheet rebuilds its fields on open
+    check(dialog->isVisible() && chosen && chosen->currentData().toString() == "d1", "New run with this opens the sheet with that dataset: " + (chosen ? chosen->currentText() : QString()));
     dialog->reject();
 }
 // Items 22-24: the hub opens on chat models, filtered by the Hub; the choice is remembered and the count
@@ -1479,15 +1496,17 @@ void datasetCardChecks() {
     check(waitFor([&fixture] { return fixture.requests.contains("GET /datasets"); }), "datasets are requested");
     pump(150);
     clickNewRun(training);
-    auto *dialog = training.findChild<QDialog *>("trainingRunDialog");
+    auto *dialog = training.findChild<QDialog *>("trainingNewRun");
     auto *dataset = dialog ? dialog->findChild<QComboBox *>("trainingDraft_dataset") : nullptr;
     if (dataset) dataset->setCurrentIndex(-1);
     auto *empty = dialog ? dialog->findChild<QLabel *>("trainingDatasetEmpty") : nullptr;
     check(empty && waitFor([empty, dialog] { return empty->isVisibleTo(dialog); }), "the card says when no dataset is chosen");
     QStringList sources;
+    // Import… beside the dataset opens the shared import on each of its sources (Task 6.2).
     for (const auto *name : {"trainingDraftImport", "trainingDraftHub", "trainingDraftPaste"})
-        if (auto *button = dialog ? dialog->findChild<QPushButton *>(name) : nullptr) sources << button->text();
-    check(sources == QStringList{"From file…", "From Hugging Face…", "Paste text…"}, "the card offers every source: " + sources.join(" | "));
+        if (auto *action = dialog ? dialog->findChild<QAction *>(name) : nullptr) sources << action->text();
+    check(dialog && dialog->findChild<QPushButton *>("trainingDraftImportMenu") && sources == QStringList{"From file…", "From Hugging Face…", "Paste text…"},
+          "Import… offers every source: " + sources.join(" | "));
     if (dataset) dataset->setCurrentIndex(dataset->findText("notes"));
     auto *preview = dialog ? dialog->findChild<QLabel *>("trainingDatasetPreview") : nullptr;
     auto *warnings = dialog ? dialog->findChild<QLabel *>("trainingDatasetWarnings") : nullptr;
@@ -1497,7 +1516,7 @@ void datasetCardChecks() {
           "the card shows the dataset's warnings");
     check(empty && !empty->isVisibleTo(dialog), "the empty note hides once a dataset is chosen");
     capture(dialog, "run-popup-dataset-card");
-    if (auto *hub = dialog ? dialog->findChild<QPushButton *>("trainingDraftHub") : nullptr) hub->click();
+    if (auto *hub = dialog ? dialog->findChild<QAction *>("trainingDraftHub") : nullptr) hub->trigger();
     auto *importer = dialog ? dialog->findChild<DatasetImportDialog *>() : nullptr;
     check(importer && importer->source() == DatasetImportDialog::Source::Hub, "From Hugging Face opens the import on the Hub tab");
     if (importer) importer->reject();

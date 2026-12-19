@@ -20,6 +20,7 @@
 #include "download_manager.h"
 #include "panels/modelcard.h"
 #include "panels/trainingpanel.h"
+#include "panels/newrundialog.h"
 #include "panels/ragpanel.h"
 #include "panels/ragdoccard.h"
 #include "panels/chatpanel.h"
@@ -1986,9 +1987,21 @@ int runUiCheck(const QString &captures) {
             const auto savedRecipe=training.settingsJson();
             selectRunRow(runs,"past-job");
             reuse->click(); pump(450);
-            auto *dialog=training.findChild<QDialog *>("trainingRunDialog");
+            auto *dialog=training.findChild<QDialog *>("trainingNewRun");
             check(dialog && dialog->isVisible() && dialog->findChildren<QComboBox *>().size()==5,"Use as next run opens the new-run dialog with all native dropdowns");
             if (dialog) {
+                // Task 6.2: the New run sheet as in the mockup.
+                QStringList sheetTexts;
+                for (auto *label : dialog->findChildren<QLabel *>()) sheetTexts << label->text();
+                for (auto *button : dialog->findChildren<QPushButton *>()) sheetTexts << button->text();
+                QStringList missing;
+                for (const char *wanted : {"New training run","Base model","Dataset","Method","Adapter name","LoRA rank","LoRA alpha","Learning rate","Epochs",
+                                           "Batch size","Max sequence length","Validation holdout (%)","Dropout","Seed","Memory needed","Estimated time",
+                                           "Import…","Load preset…","Save preset…","Cancel","Start training"})
+                    if (!sheetTexts.contains(wanted)) missing << wanted;
+                check(missing.isEmpty(),"the New run sheet has the mockup's fields, estimate and actions; missing: "+missing.join(", "));
+                auto *estimateBar=dialog->findChild<QProgressBar *>("trainingEstimateMemory");
+                check(estimateBar && dialog->findChild<QFrame *>("trainingDialogEstimate"),"the estimate has a memory bar");
                 check(training.settingsJson()==savedRecipe,"duplicating a run leaves the saved next recipe unchanged");
                 auto *dialogScroll=dialog->findChild<QScrollArea *>("trainingDialogScroll");
                 auto *advanced=dialog->findChild<QPushButton *>("trainingDraftAdvanced"); advanced->setChecked(true); pump(100);
@@ -2010,13 +2023,59 @@ int runUiCheck(const QString &captures) {
                 auto *precision=dialog->findChild<QComboBox *>("trainingDraft_quantization"); precision->setCurrentIndex(2); pump(450);
                 check(fixture.trainingEstimateRequest["rank"].toInt()==32 && fixture.trainingEstimateRequest["quantization"]=="8bit","dialog estimates follow the current draft, including precision");
                 check(training.settingsJson()==savedRecipe,"live draft estimates do not mutate the saved recipe");
-                auto *dataset=dialog->findChild<QComboBox *>("trainingDraft_dataset"); dataset->setCurrentIndex(-1);
-                dialog->findChild<QPushButton *>("trainingDraftSave")->click(); pump(100);
+                {
+                    // Presets: the same JSON as before, written from the draft and read back into it.
+                    auto *sheet=training.newRunDialog();
+                    QTemporaryDir presets; const auto presetPath=presets.filePath("next.json");
+                    auto *seed=dialog->findChild<QSpinBox *>("trainingDraft_seed");
+                    draftRank->setValue(24); if (seed) seed->setValue(7);
+                    check(sheet && seed && sheet->savePreset(presetPath),"Save preset writes the draft");
+                    QFile written(presetPath); check(written.open(QIODevice::ReadOnly),"the saved preset can be read back");
+                    const auto savedPreset=QJsonDocument::fromJson(written.readAll()).object(); written.close();
+                    const auto recipeKeys=QJsonDocument::fromJson(training.settingsJson().toUtf8()).object().keys();
+                    check(savedPreset["rank"].toInt()==24 && savedPreset["seed"].toInt()==7 && savedPreset.keys()==recipeKeys,
+                          "a saved preset keeps the panel's preset format: "+savedPreset.keys().join(","));
+                    draftRank->setValue(4); if (seed) seed->setValue(1);
+                    check(sheet && sheet->loadPreset(presetPath) && draftRank->value()==24 && seed && seed->value()==7,"a saved preset loads back into the sheet");
+                    QFile legacy(presets.filePath("legacy.json")); if (legacy.open(QIODevice::WriteOnly)) legacy.write(R"({"rank":12,"qlora":true})"); legacy.close();
+                    check(sheet && sheet->loadPreset(legacy.fileName()) && draftRank->value()==12 && precision->currentText().startsWith("4-bit") &&
+                          dialog->findChild<QComboBox *>("trainingDraft_method")->currentIndex()==1,"an older preset with only qlora loads as 4-bit QLoRA");
+                    check(training.settingsJson()==savedRecipe,"presets in the sheet leave the next recipe unchanged until Start");
+                }
+                auto *dataset=dialog->findChild<QComboBox *>("trainingDraft_dataset"); dataset->setCurrentIndex(-1); pump(50);
+                QPushButton *sheetStart=nullptr; for (auto *button : dialog->findChildren<QPushButton *>()) if (button->property("dialogStart").toBool()) sheetStart=button;
+                check(sheetStart && !sheetStart->isEnabled() && sheetStart->toolTip().contains("Choose a base model and a dataset"),"Start waits until a model and a dataset are chosen");
                 auto *dialogStatus=dialog->findChild<QLabel *>("trainingDialogStatus");
-                check(dialog->isVisible() && dialogStatus->property("state")=="error" && dataset->property("invalid").toBool(),"invalid dataset is explained and highlighted in the modal");
+                QTemporaryDir badPresets; QFile bad(badPresets.filePath("bad.json")); if (bad.open(QIODevice::WriteOnly)) bad.write("[1,2]"); bad.close();
+                check(!training.newRunDialog()->loadPreset(bad.fileName()) && dialogStatus->property("state")=="error" && dialogStatus->text().contains("JSON object"),
+                      "a preset that is not a JSON object is refused and said so in the sheet");
                 const auto validationMessage=dialogStatus->text(); pollTraining(training);
-                check(dialogStatus->text()==validationMessage,"live job polling does not replace modal validation feedback");
+                check(dialogStatus->text()==validationMessage,"live job polling does not replace the sheet's own feedback");
                 dialog->reject(); pump(100); check(training.settingsJson()==savedRecipe,"cancelled modal draft leaves the next recipe unchanged");
+            }
+            {
+                // Task 6.2: Ctrl-click a second run, then Compare runs compares exactly those two.
+                auto *compare=training.findChild<QPushButton *>("trainingCompareAction");
+                selectRunRow(runs,"past-job");
+                for (int i=0;i<runs->count();++i) if (runs->item(i)->data(Qt::UserRole)=="writing-job") runs->item(i)->setSelected(true);
+                pump(60);
+                // The live run's polls rebuild the list; the two picked runs stay picked, and Recents is not re-sent.
+                int recentsSent=0;
+                auto recentsWatch=QObject::connect(&training,&TrainingPanel::runsChanged,[&recentsSent] { ++recentsSent; });
+                pollTraining(training); pollTraining(training);
+                QObject::disconnect(recentsWatch);
+                QStringList picked; for (auto *item : runs->selectedItems()) picked << item->data(Qt::UserRole).toString();
+                picked.sort();
+                check(picked==QStringList{"past-job","writing-job"},"live polling keeps both picked runs selected: "+picked.join(","));
+                check(recentsSent==0,"an unchanged live run is not re-sent to Recents on every poll: "+QString::number(recentsSent));
+                check(compare && compare->isEnabled() && compare->toolTip().contains("two selected"),"Compare runs enables with two runs selected");
+                if (compare) compare->click();
+                pump(150);
+                auto *runA=training.findChild<QComboBox *>("compareRunA"); auto *runB=training.findChild<QComboBox *>("compareRunB");
+                check(training.findChild<QStackedWidget *>("trainingCenter")->currentIndex()==1 && runA->currentData()=="past-job" && runB->currentData()=="writing-job",
+                      "the comparison shows the two selected runs: "+runA->currentText()+" / "+runB->currentText());
+                training.findChild<QPushButton *>("trainingCompareClose")->click(); pump(60);
+                QSettings().remove("training/baselines/past-job");
             }
             auto *search=training.findChild<QLineEdit *>("trainingRunSearch");
             search->setText("no-such-run"); pump(80);
@@ -3025,7 +3084,7 @@ int runUiCheck(const QString &captures) {
     auto *reuse=training.findChild<QPushButton *>("trainingReuseRun");
     check(reuse->isVisibleTo(&training) && reuse->isEnabled() && lossChart->sampleCount()==6,"stopped run retains measurements and can seed another recipe");
     reuse->click(); pump();
-    auto *reuseDialog=training.findChild<QDialog *>("trainingRunDialog");
+    auto *reuseDialog=training.findChild<QDialog *>("trainingNewRun");
     check(reuseDialog->findChild<QSpinBox *>("trainingDraft_rank")->value()==8 &&
           reuseDialog->findChild<QLineEdit *>("trainingDraft_adapterName")->text()=="support-tone-v2-next",
           "use as next run creates a draft of the saved settings with a new name");
