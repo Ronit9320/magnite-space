@@ -14,6 +14,8 @@ public:
     explicit HubElideLabel(const QString &objectName, QWidget *parent = nullptr);
     void setFullText(const QString &text);
     QString fullText() const { return m_full; }
+    // Shown while the text fits (for example the full repository id); elided text shows the whole text.
+    void setFitTip(const QString &tip) { m_fitTip = tip; refit(); }
     QSize sizeHint() const override;
     QSize minimumSizeHint() const override;
 
@@ -24,6 +26,7 @@ protected:
 private:
     void refit();
     QString m_full;
+    QString m_fitTip;
 };
 
 // The page Discover opens for a model or a dataset: Back and the page's actions on one row, the

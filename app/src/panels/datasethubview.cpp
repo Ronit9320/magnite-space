@@ -455,7 +455,7 @@ void DatasetHubView::renderResults(int from) {
         top->setSpacing(8);
         auto *name = new HubElideLabel("hubModelName", row);
         name->setFullText(title(item));
-        if (name->toolTip().isEmpty()) name->setToolTip(repo);
+        name->setFitTip(repo);
         top->addWidget(name, 1);
         if (item.value("gated").toBool()) {
             auto *gated = pill("Needs access", row);

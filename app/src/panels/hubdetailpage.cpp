@@ -44,8 +44,8 @@ void HubElideLabel::refit() {
     const int room = contentsRect().width();
     const QString shown = room > 0 ? fontMetrics().elidedText(m_full, Qt::ElideRight, room) : m_full;
     if (shown != text()) setText(shown);
-    // The tooltip carries the whole text only when the label could not show it.
-    setToolTip(shown == m_full ? QString() : m_full);
+    // Elided, the tooltip carries the whole text; whole, it carries the fit tip (or nothing).
+    setToolTip(shown == m_full ? m_fitTip : m_full);
 }
 
 namespace {
@@ -113,7 +113,7 @@ void HubDetailPage::addAction(QWidget *action) { m_actions->addWidget(action); }
 
 void HubDetailPage::setTitle(const QString &title, const QString &tooltip) {
     m_title->setFullText(title);
-    if (!tooltip.isEmpty()) m_title->setToolTip(tooltip);
+    m_title->setFitTip(tooltip);
 }
 
 void HubDetailPage::addBadge(QWidget *badge) { m_titleRow->insertWidget(m_titleRow->count() - 1, badge, 0, Qt::AlignVCenter); }

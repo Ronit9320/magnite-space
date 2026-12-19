@@ -722,7 +722,7 @@ void ModelHubPanel::renderCards() {
         top->setSpacing(8);
         auto *name = new HubElideLabel("hubModelName", row);
         name->setFullText(repo.section('/', 1));
-        if (name->toolTip().isEmpty()) name->setToolTip(repo);
+        name->setFitTip(repo);
         top->addWidget(name, 1);
         if (model.value("downloaded").toBool()) top->addWidget(pill("In library", row, "hubLocalPill"));
         identity->addLayout(top);

@@ -208,6 +208,16 @@ int runModelHubChecks(const QString &directory) {
               && texts.contains("In library") && texts.join(" ").contains("test · Text generation · apache-2.0"),
               "a row shows params, context, format, downloads, likes, In library and publisher · task · license: " + texts.join(" | "));
         check(!rowTexts("test/model-1").contains("In library"), "a model that is not downloaded has no In library tag");
+        {   // A name that fits still names its publisher in the tooltip, after any resize.
+            QLabel *shortName = nullptr;
+            if (auto *row = rowFor("test/model-1")) shortName = row->findChild<QLabel *>("hubModelName");
+            hub.resize(1100, 850);
+            pump(80);
+            check(shortName && shortName->text() == "model-1" && shortName->toolTip() == "test/model-1",
+                  "a short row name keeps the repository id in its tooltip: " + (shortName ? shortName->toolTip() : QString()));
+            hub.resize(1180, 850);
+            pump(80);
+        }
         hub.resize(900, 850);   // Review Focus 3: a long id at a common width
         pump(120);
         QLabel *longName = nullptr;
