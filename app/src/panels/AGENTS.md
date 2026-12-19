@@ -34,5 +34,5 @@ Tests: `../testing/blueprint_tests.cpp` (behaviour) and `../testing/blueprint_ed
 - Chat: `chatpanel` sends; `chatstore` persists conversations as files; `chattree` holds the
   branching history; `messagerow`/`chatbubble` render. Tool mode and Blueprint conversation
   modes are behind the feature flag.
-- Training: `trainingpanel` builds the request and estimates; `trainingrunpanel` follows one job.
+- Training: `trainingpanel` lists runs and follows the selected one (run view, inspector, comparison).
 - Knowledge: `ragpanel`; `ragparams` holds the query parameters that are shared and tested.

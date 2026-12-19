@@ -110,7 +110,7 @@ Source: `backend/src/backend/routes/models.py`
 
 | Method | Path | Handler | Desktop callers |
 | --- | --- | --- | --- |
-| GET | `/models` | `list_models` | `mainwindow.cpp`, `mainwindow_selftest.cpp`, `panels/chatpanel.cpp`, `panels/modelhubpanel.cpp`, `panels/modelspanel.cpp`, `panels/trainingpanel.cpp`, `panels/trainingrunpanel.cpp`, `testing/attachment_tests.cpp`, `testing/behaviour_tests.cpp`, `testing/uicheck.cpp` |
+| GET | `/models` | `list_models` | `mainwindow.cpp`, `mainwindow_selftest.cpp`, `panels/chatpanel.cpp`, `panels/modelhubpanel.cpp`, `panels/modelspanel.cpp`, `panels/trainingpanel.cpp`, `testing/attachment_tests.cpp`, `testing/behaviour_tests.cpp`, `testing/uicheck.cpp` |
 | GET | `/models/discover` | `discover_hub` | `panels/modelhubpanel.cpp`, `testing/behaviour_tests.cpp`, `testing/modelhub_tests.cpp` |
 | GET | `/models/hub-detail` | `hub_detail` | `panels/modelhubpanel.cpp`, `testing/behaviour_tests.cpp`, `testing/modelhub_tests.cpp` |
 | POST | `/models/import` | `import_local_model` | `panels/modelspanel.cpp` |
@@ -194,7 +194,7 @@ Source: `backend/src/backend/routes/training.py`
 
 | Method | Path | Handler | Desktop callers |
 | --- | --- | --- | --- |
-| GET | `/datasets` | `list_datasets` | `mainwindow.cpp`, `panels/blueprintbackend.cpp`, `panels/datasethubview.cpp`, `panels/librarypanel.cpp`, `panels/trainingpanel.cpp`, `panels/trainingrunpanel.cpp`, `testing/behaviour_tests.cpp`, `testing/uicheck.cpp` |
+| GET | `/datasets` | `list_datasets` | `mainwindow.cpp`, `panels/blueprintbackend.cpp`, `panels/datasethubview.cpp`, `panels/librarypanel.cpp`, `panels/trainingpanel.cpp`, `testing/behaviour_tests.cpp`, `testing/uicheck.cpp` |
 | GET | `/datasets/hub/detail` | `hub_dataset_detail` | `panels/datasethubview.cpp`, `testing/behaviour_tests.cpp` |
 | GET | `/datasets/hub/info` | `hub_dataset_info` | `panels/datasetimportdialog.cpp`, `testing/behaviour_tests.cpp` |
 | GET | `/datasets/hub/preview` | `hub_dataset_preview` | `panels/datasetimportdialog.cpp`, `testing/behaviour_tests.cpp` |
@@ -213,7 +213,7 @@ Source: `backend/src/backend/routes/training.py`
 | POST | `/training/estimate` | `training_estimate` | `panels/trainingpanel.cpp`, `testing/behaviour_tests.cpp`, `testing/uicheck.cpp` |
 | GET | `/training/jobs` | `training_jobs` | `mainwindow.cpp`, `panels/blueprintbackend.cpp`, `panels/homepanel.cpp`, `panels/modelspanel.cpp`, `panels/trainingpanel.cpp`, `testing/behaviour_tests.cpp`, `testing/uicheck.cpp` |
 | POST | `/training/start` | `start_training` | `mainwindow_selftest.cpp`, `panels/trainingpanel.cpp`, `testing/uicheck.cpp` |
-| GET | `/training/status/{job_id}` | `training_status` | `mainwindow_selftest.cpp`, `panels/trainingpanel.cpp`, `panels/trainingrunpanel.cpp`, `testing/behaviour_tests.cpp`, `testing/uicheck.cpp` |
+| GET | `/training/status/{job_id}` | `training_status` | `mainwindow_selftest.cpp`, `panels/trainingpanel.cpp`, `testing/behaviour_tests.cpp`, `testing/uicheck.cpp` |
 | GET | `/training/telemetry` | `training_telemetry` | `mainwindow.cpp`, `panels/modelhubpanel.cpp`, `panels/trainingpanel.cpp`, `testing/behaviour_tests.cpp`, `testing/modelhub_tests.cpp`, `testing/uicheck.cpp` |
 
 ## Desktop files and the routes they call
@@ -239,7 +239,6 @@ Source: `backend/src/backend/routes/training.py`
 | `panels/ragpanel.cpp` | `GET /rag/activity`<br>`POST /rag/clear`<br>`POST /rag/config`<br>`GET /rag/documents`<br>`POST /rag/documents`<br>`DELETE /rag/documents/{doc_id}`<br>`GET /rag/embedders`<br>`POST /rag/query`<br>`POST /rag/reindex`<br>`GET /rag/status` |
 | `panels/settingspanel.cpp` | `GET /system/huggingface`<br>`DELETE /system/huggingface/token`<br>`PUT /system/huggingface/token`<br>`GET /system/info`<br>`GET /system/logs`<br>`GET /system/packages`<br>`GET /system/packages/install`<br>`POST /system/packages/install/cancel`<br>`POST /system/packages/{package_id}/install`<br>`GET /system/stats`<br>`GET /system/storage` |
 | `panels/trainingpanel.cpp` | `GET /datasets`<br>`GET /datasets/{dataset_id}/preview`<br>`GET /models`<br>`POST /training/cancel/{job_id}`<br>`GET /training/capabilities`<br>`POST /training/estimate`<br>`GET /training/jobs`<br>`POST /training/start`<br>`GET /training/status/{job_id}`<br>`GET /training/telemetry` |
-| `panels/trainingrunpanel.cpp` | `GET /datasets`<br>`GET /models`<br>`GET /training/status/{job_id}` |
 | `testing/attachment_tests.cpp` | `POST /attachments/extract`<br>`POST /inference/chat`<br>`POST /inference/context-usage`<br>`GET /inference/status`<br>`POST /inference/unload`<br>`GET /models` |
 | `testing/behaviour_tests.cpp` | `GET /datasets`<br>`GET /datasets/hub/detail`<br>`GET /datasets/hub/info`<br>`GET /datasets/hub/preview`<br>`POST /datasets/hub/pull`<br>`GET /datasets/hub/pull/{job_id}`<br>`GET /datasets/hub/search`<br>`POST /datasets/ingest`<br>`POST /datasets/inspect`<br>`DELETE /datasets/{dataset_id}`<br>`GET /datasets/{dataset_id}`<br>`GET /datasets/{dataset_id}/preview`<br>`POST /inference/adapter`<br>`POST /inference/load`<br>`GET /models`<br>`GET /models/discover`<br>`GET /models/hub-detail`<br>`POST /models/pull`<br>`GET /models/pull/{job_id}`<br>`GET /models/sizes`<br>`DELETE /models/{model_id}`<br>`GET /models/{model_id}`<br>`POST /training/cancel/{job_id}`<br>`GET /training/capabilities`<br>`POST /training/estimate`<br>`GET /training/jobs`<br>`GET /training/status/{job_id}`<br>`GET /training/telemetry` |
 | `testing/blueprint_tests.cpp` | `GET /blueprints/connections`<br>`GET /blueprints/{blueprint_id}`<br>`PUT /blueprints/{blueprint_id}`<br>`PUT /blueprints/{blueprint_id}/trigger`<br>`POST /inference/load`<br>`POST /rag/config`<br>`POST /rag/documents` |

@@ -13,7 +13,6 @@
 #include "panels/hubfilterdialog.h"
 #include "panels/trainingpanel.h"
 #include "panels/chatpanel.h"
-#include "panels/trainingrunpanel.h"
 #include "panels/datasetimportdialog.h"
 #include "panels/datasethubview.h"
 #include "dataset_downloads.h"
@@ -139,6 +138,21 @@ QJsonObject model(const QString &id, const QString &name, const QString &source,
                   const QString &path, bool trainable = true, const QString &reason = {}) {
     return {{"id", id}, {"name", name}, {"source", source}, {"ref", ref}, {"path", path},
             {"trainable", trainable}, {"trainable_reason", reason}};
+}
+
+// The page's New run: the header button, or the empty state's when there are no runs yet (Task 6.1).
+void clickNewRun(QWidget &training) {
+    auto *header = training.findChild<QPushButton *>("trainingNewRunButton");
+    auto *empty = training.findChild<QPushButton *>("trainingEmptyNewRun");
+    if (header && header->isVisibleTo(&training)) header->click();
+    else if (empty) empty->click();
+}
+// The run ids in the Training list, top to bottom (headings carry no id).
+QStringList runRowIds(QListWidget *runs) {
+    QStringList ids;
+    for (int i = 0; runs && i < runs->count(); ++i)
+        if (!runs->item(i)->data(Qt::UserRole).toString().isEmpty()) ids << runs->item(i)->data(Qt::UserRole).toString();
+    return ids;
 }
 
 void modelLabelChecks() {
@@ -275,17 +289,16 @@ void trainingRunNumbersChecks() {
     auto *title = qobject_cast<QLabel *>(role("lossTitle"));
     auto *epoch = qobject_cast<QLabel *>(role("epoch"));
     auto *progress = qobject_cast<QProgressBar *>(role("progress"));
-    auto *table = training.findChild<QTableWidget *>("trainingExperimentTable");
-    check(reading && title && epoch && progress && table, "run readings are findable");
-    if (!reading || !title || !epoch || !progress || !table) return;
-    check(waitFor([table] { return table->rowCount() == 1 && table->item(0, 2); }), "the run is listed");
-    pump(80);   // a list rebuilt by a later refresh deletes its old row widgets on the next loop pass
-    QStringList listLosses;
-    for (auto *label : training.findChildren<QLabel *>("trainingIndexLoss")) listLosses << label->text();
+    auto *runs = training.findChild<QListWidget *>("trainingRuns");
+    check(reading && title && epoch && progress && runs, "run readings are findable");
+    if (!reading || !title || !epoch || !progress || !runs) return;
+    check(waitFor([runs] { return runRowIds(runs) == QStringList{"run1"}; }), "the run is listed");
+    pump(80);
+    QString rowTip;
+    for (int i = 0; i < runs->count(); ++i) if (runs->item(i)->data(Qt::UserRole) == "run1") rowTip = runs->item(i)->toolTip();
     check(reading->text() == "2.500", "headline shows the last logged loss: " + reading->text());
     check(title->text() == "Final loss", "a stopped run labels it Final loss: " + title->text());
-    check(table->item(0, 2)->text() == "2.500", "the table shows the same loss: " + table->item(0, 2)->text());
-    check(listLosses == QStringList{"2.500"}, "the run list shows the same loss: " + listLosses.join(","));
+    check(rowTip.contains("Final loss 2.500"), "the run's row gives the same loss in its tooltip: " + rowTip);
     check(progress->value() == 0, QString("step 1 of 300 shows 0%, not the backend's 5% (%1)").arg(progress->value()));
     check(epoch->text().contains("Epoch 0.0 of 5") && !epoch->text().contains("0.016667"), "epoch is rounded: " + epoch->text());
 }
@@ -294,7 +307,7 @@ void memoryUnitChecks() {
     TrainingPanel training;
     training.applyTelemetry(QJsonDocument::fromJson(
         R"({"accelerator":"SYSTEM","kind":"unified memory","used_bytes":6000000000,"total_bytes":8589934592})").object());
-    check(training.computeText("memory") == "6.0 GB / 8.6 GB", "training memory uses decimal GB: " + training.computeText("memory"));
+    check(training.computeText("memory") == "6.0 GB of 8.6 GB", "training memory uses decimal GB: " + training.computeText("memory"));
     check(training.computeText("capacity").startsWith(formatBytes(8589934592LL)), "training capacity matches the shared formatter: " + training.computeText("capacity"));
     check(formatBytes(8589934592LL) == "8.6 GB" && formatBytes(412000000) == "412.0 MB", "the shared formatter is decimal");
 }
@@ -460,8 +473,7 @@ void trainingStopChecks() {
     emit menu->aboutToShow();
     check(menuTexts(menu).contains("Stop run"), "the run menu offers Stop run: " + menuTexts(menu).join(", "));
 
-    // Observatory, looking at the finished run while run2 trains.
-    training.findChild<QTabBar *>("trainingWorkspaceTabs")->setCurrentIndex(1);
+    // Looking at the finished run while run2 trains.
     auto *runs = training.findChild<QListWidget *>("trainingRuns");
     for (int i = 0; runs && i < runs->count(); ++i)
         if (runs->item(i)->data(Qt::UserRole).toString() == "run1") runs->setCurrentRow(i);
@@ -469,7 +481,7 @@ void trainingStopChecks() {
     emit menu->aboutToShow();
     QAction *stopActive = nullptr;
     for (auto *action : menu->actions()) if (action->text() == "Stop active run") stopActive = action;
-    check(stopActive && stopActive->isEnabled(), "Observatory's run menu offers Stop active run: " + menuTexts(menu).join(", "));
+    check(stopActive && stopActive->isEnabled(), "a finished run's menu offers Stop active run: " + menuTexts(menu).join(", "));
     if (!stopActive) return;
     stopActive->trigger();
     check(waitFor([&fixture] { return fixture.requests.contains("POST /training/cancel/run2"); }), "Stop active run cancels run2");
@@ -502,12 +514,11 @@ void baselineChooserChecks() {
     auto *summary = training.findChild<QLabel *>("trainingComparisonSummary");
     check(runA && runB && runs && summary, "comparison controls are findable");
     if (!runA || !runB || !runs || !summary) return;
-    check(waitFor([runs] { return runs->count() == 3; }), "three runs are listed");
+    check(waitFor([runs] { return runRowIds(runs).size() == 3; }), "three runs are listed");
     auto selectRun = [runs](const QString &id) {
         for (int i = 0; i < runs->count(); ++i) if (runs->item(i)->data(Qt::UserRole).toString() == id) runs->setCurrentRow(i);
         pump(60);
     };
-    training.findChild<QTabBar *>("trainingWorkspaceTabs")->setCurrentIndex(1);
     selectRun("aaaaaa11");
     training.findChild<QPushButton *>("trainingCompareAction")->click();
     pump(100);
@@ -546,9 +557,9 @@ void runNameChecks() {
     training.resize(1300, 900);
     training.setBackendClient(&client);
     training.show();
-    check(waitFor([&training] { return training.findChild<QTableWidget *>("trainingExperimentTable")->rowCount() == 1; }), "the earlier run is listed");
+    check(waitFor([&training] { return runRowIds(training.findChild<QListWidget *>("trainingRuns")).size() == 1; }), "the earlier run is listed");
     training.applySettingsJson(R"({"adapterName":"test2"})");
-    for (auto *button : training.findChildren<QPushButton *>()) if (button->text() == "+ New run") { button->click(); break; }
+    clickNewRun(training);
     pump(150);
     auto *dialog = training.findChild<QDialog *>("trainingRunDialog");
     auto *name = dialog ? dialog->findChild<QLineEdit *>("trainingDraft_adapterName") : nullptr;
@@ -581,7 +592,7 @@ void staleDatasetChecks() {
         check(waitFor([&fixture] { return fixture.requests.contains("GET /datasets"); }), "datasets are requested");
         pump(150);
         training.applySettingsJson(R"({"dataset":"training"})");
-        for (auto *button : training.findChildren<QPushButton *>()) if (button->text() == "+ New run") { button->click(); break; }
+        clickNewRun(training);
         pump(150);
         auto *dialog = training.findChild<QDialog *>("trainingRunDialog");
         auto *dataset = dialog ? dialog->findChild<QComboBox *>("trainingDraft_dataset") : nullptr;
@@ -629,7 +640,7 @@ void memoryAdviceChecks() {
     check(waitFor([&fixture] { return fixture.requests.contains("GET /datasets") && fixture.requests.contains("GET /models"); }), "inputs are requested");
     pump(150);
     training.applySettingsJson(R"({"baseModel":"tiny","dataset":"notes","batchSize":1,"maxLength":512,"rank":8})");
-    for (auto *button : training.findChildren<QPushButton *>()) if (button->text() == "+ New run") { button->click(); break; }
+    clickNewRun(training);
     auto *dialog = training.findChild<QDialog *>("trainingRunDialog");
     auto *estimate = dialog ? dialog->findChild<QLabel *>("trainingDialogEstimate") : nullptr;
     check(estimate && waitFor([estimate] { return estimate->text().contains("May exceed"); }), "the dialog warns about memory: " + (estimate ? estimate->text() : QString()));
@@ -664,7 +675,7 @@ void trainingLabelChecks() {
     runA->setCurrentIndex(1);
     runB->setCurrentIndex(2);
     pump(60);
-    for (auto *button : training.findChildren<QPushButton *>()) if (button->text() == "+ New run") { button->click(); break; }
+    clickNewRun(training);
     pump(150);
     QStringList texts;
     for (auto *label : training.findChildren<QLabel *>()) texts << label->text();
@@ -683,14 +694,14 @@ void trainingLabelChecks() {
     const QStringList retired{"Held-out validation", "Max length", "Maximum sequence", "Maximum length", "Max sequence", "Sequence",
                               "Import file...", "Import file…", "Validation fraction", "Validation", "Configure & start ↗", "Start local training ↗"};
     for (const auto &old : retired) check(!texts.contains(old), "retired label is gone: " + old);
-    for (const auto &wanted : {"Max sequence length", "Validation holdout (%)", "Validation holdout", "Import dataset…", "Configure and start"})
+    for (const auto &wanted : {"Max sequence length", "Validation holdout (%)", "Validation holdout"})
         check(texts.contains(wanted), QString("unified label is used: ") + wanted);
     check(comparison.value("Validation holdout") == "10%", "comparison shows the holdout as a percentage: " + comparison.value("Validation holdout"));
     check(comparison.value("Max sequence length") == "512", "comparison names the sequence length the same way: " + comparison.value("Max sequence length"));
 }
 
-// Items 15 and 21: before any run the run card shows one note that agrees with the recipe,
-// with no badge, placeholder readings or unreported device rows.
+// Items 15 and 21, rewritten for Task 6.1: before any run Training is one "Train your first adapter" state
+// (no badge, no placeholder readings, no run menu); a run replaces it, and unreported device rows stay hidden.
 void emptyStudioChecks() {
     RouteFixture fixture;
     if (!fixture.listen(QHostAddress::LocalHost)) { check(false, "fixture listens"); return; }
@@ -705,7 +716,6 @@ void emptyStudioChecks() {
     training.show();
     check(waitFor([&fixture] { return fixture.requests.contains("GET /training/jobs"); }), "runs are requested");
     pump(150);
-    training.applySettingsJson(R"({"baseModel":"","dataset":""})");
     training.applyTelemetry(QJsonDocument::fromJson(R"({"accelerator":"SYSTEM","kind":"unified memory","used_bytes":6000000000,"total_bytes":8000000000})").object());
     pump(60);
     auto visibleTexts = [&training] {
@@ -714,43 +724,29 @@ void emptyStudioChecks() {
         return texts;
     };
     auto *badge = training.findChild<QLabel *>("trainingBadge");
-    auto *note = training.findChild<QLabel *>("trainingRunEmpty");
-    auto *summary = training.findChild<QLabel *>("trainingRecipeSummary");
-    check(badge && note && summary, "badge, empty note and recipe summary are findable");
-    if (!badge || !note || !summary) return;
-    check(!badge->isVisibleTo(&training), "no Ready badge before any run: " + badge->text());
+    auto *empty = training.findChild<QWidget *>("trainingEmptyState");
+    check(badge && empty, "badge and empty state are findable");
+    if (!badge || !empty) return;
+    check(empty->isVisibleTo(&training) && visibleTexts().contains("Train your first adapter"), "no runs shows Train your first adapter");
+    check(!badge->isVisibleTo(&training), "no badge before any run: " + badge->text());
     check(!training.findChild<QPushButton *>("trainingRunActions")->isVisibleTo(&training), "no run menu before there is a run");
-    check(note->isVisibleTo(&training) && note->text().contains("Choose a base model"), "one note says what to do first: " + note->text());
     check(visibleTexts().filter("Waiting for").isEmpty(), "no placeholder readings: " + visibleTexts().filter("Waiting for").join(" | "));
-    check(visibleTexts().filter(QRegularExpression("^(Temperature|Power)")).isEmpty(), "unreported temperature and power are hidden");
-    check(summary->text().contains("Choose a base model") && !summary->text().startsWith(" "), "an empty recipe reads as a prompt: " + summary->text());
-    // Reading the (empty) run on screen must not turn it into a nameless run: the event log reads it,
-    // and a model list that arrives later re-renders whatever run is on screen.
-    fixture.delays["/models"] = 250;   // the model list arrives after the (empty) run list
+    // A model list that arrives after the (empty) run list must not turn the page into a nameless run.
+    fixture.delays["/models"] = 250;
     const int modelRequests = fixture.requests.count("GET /models");
     training.refreshOptions();
     check(waitFor([&fixture, modelRequests] { return fixture.requests.count("GET /models") > modelRequests; }), "models are requested again");
-    pump(450);   // past the delayed answer
+    pump(450);
     fixture.delays.clear();
-    check(!badge->isVisibleTo(&training) && note->isVisibleTo(&training), "an empty page stays empty after a refresh: " + badge->text());
-
-    fixture.routes["/models"] = json(QJsonArray{model("huggingface:org--tiny", "tiny", "huggingface", "org/tiny", "/m/tiny")});
-    fixture.routes["/datasets"] = json(QJsonArray{QJsonObject{{"id", "d1"}, {"name", "notes"}, {"rows", 60}}});
-    training.refreshOptions();
-    check(waitFor([&training] { return training.findChild<QComboBox *>("trainingDataset")->count() == 1; }), "a model and a dataset are listed");
-    training.applySettingsJson(R"({"baseModel":"tiny","dataset":"notes"})");
-    pump(60);
-    check(note->text().contains("Configure and start") && !note->text().contains("Choose a base model"),
-          "with a recipe ready the note points to starting it: " + note->text());
-    check(visibleTexts().filter("Choose a model and dataset").isEmpty(), "nothing asks for inputs that are already chosen");
-
-    training.applyTelemetry(QJsonDocument::fromJson(R"({"accelerator":"CUDA","temperature_c":61,"power_w":90,"used_bytes":1,"total_bytes":2})").object());
-    check(!visibleTexts().filter(QRegularExpression("^Temperature")).isEmpty(), "a reported temperature is shown");
+    check(!badge->isVisibleTo(&training) && empty->isVisibleTo(&training), "an empty page stays empty after a refresh: " + badge->text());
 
     fixture.routes["/training/jobs"] = json(QJsonArray{trainingJob("aaaaaa11", "first", "done", "2026-12-04T10:00:00Z")});
     training.refreshOptions();
     check(waitFor([badge] { return badge->isVisibleTo(badge->window()) && badge->text().contains("Completed"); }), "a run brings its badge back");
-    check(!note->isVisibleTo(&training), "and replaces the empty note with its readings");
+    check(!empty->isVisibleTo(&training), "and replaces the empty state with the run");
+    check(visibleTexts().filter(QRegularExpression("^(Temperature|Power)")).isEmpty(), "unreported temperature and power are hidden");
+    training.applyTelemetry(QJsonDocument::fromJson(R"({"accelerator":"CUDA","temperature_c":61,"power_w":90,"used_bytes":1,"total_bytes":2})").object());
+    check(!visibleTexts().filter(QRegularExpression("^Temperature")).isEmpty(), "a reported temperature is shown");
 }
 
 // Item 16: where 4-bit training is unavailable the QLoRA row says so in its own text, like Full fine-tuning.
@@ -859,11 +855,15 @@ void runModelNameChecks() {
     training.resize(1300, 900);
     training.setBackendClient(&client);
     training.show();
-    auto *table = training.findChild<QTableWidget *>("trainingExperimentTable");
-    check(waitFor([table] { return table->rowCount() == 2 && table->item(0, 1) && table->item(0, 1)->text() == "SmolLM2 135M Instruct"; }),
-          "the experiment table names the model: " + (table->item(0, 1) ? table->item(0, 1)->text() : QString()));
-    check(table->item(0, 1) && table->item(0, 1)->toolTip().contains("huggingface:HuggingFaceTB--SmolLM2-135M-Instruct"), "the id stays in the tooltip");
-    check(table->item(1, 1) && table->item(1, 1)->text() == "gone", "a removed model still reads as a name");
+    auto *runs = training.findChild<QListWidget *>("trainingRuns");
+    auto rowFor = [runs](const QString &id) -> QListWidgetItem * {
+        for (int i = 0; runs && i < runs->count(); ++i) if (runs->item(i)->data(Qt::UserRole) == id) return runs->item(i);
+        return nullptr;
+    };
+    check(waitFor([&] { return rowFor("aaaaaa11") && rowFor("aaaaaa11")->data(Qt::AccessibleTextRole).toString().contains("SmolLM2 135M Instruct"); }),
+          "the run list names the model: " + (rowFor("aaaaaa11") ? rowFor("aaaaaa11")->data(Qt::AccessibleTextRole).toString() : QString()));
+    check(rowFor("aaaaaa11") && rowFor("aaaaaa11")->toolTip().contains("huggingface:HuggingFaceTB--SmolLM2-135M-Instruct"), "the id stays in the tooltip");
+    check(rowFor("bbbbbb22") && rowFor("bbbbbb22")->data(Qt::AccessibleTextRole).toString().contains("gone"), "a removed model still reads as a name");
     auto *runA = training.findChild<QComboBox *>("compareRunA");
     auto *runB = training.findChild<QComboBox *>("compareRunB");
     runA->setCurrentIndex(1);
@@ -878,19 +878,17 @@ void runModelNameChecks() {
     check(!texts.filter("SmolLM2 135M Instruct").isEmpty() && !texts.filter("notes").isEmpty(), "the run card names the model and dataset");
     check(texts.filter(QRegularExpression("^d1$")).isEmpty() && texts.filter("Dataset: d1").isEmpty(), "no dataset id is shown");
 
-    fixture.routes["/training/status/aaaaaa11"] = json(known);
-    TrainingRunPanel details;
-    details.setBackendClient(&client);
-    details.show();
-    details.openRun("aaaaaa11");
-    auto detailTexts = [&details] {
+    // The inspector (which replaced the run details page) names them too.
+    auto *inspector = training.findChild<QWidget *>("trainingInspector");
+    runs->setCurrentItem(rowFor("aaaaaa11"));
+    auto inspectorTexts = [inspector] {
         QStringList all;
-        for (auto *label : details.findChildren<QLabel *>()) all << label->text();
-        return all.join("\n");
+        for (auto *label : inspector->findChildren<QLabel *>()) all << label->text();
+        return all;
     };
-    check(waitFor([&] { return detailTexts().contains("Base model: SmolLM2 135M Instruct") && detailTexts().contains("Dataset: notes"); }),
-          "run details name the model and dataset: " + detailTexts().section("Base model", 1).left(80));
-    check(!detailTexts().contains("huggingface:"), "run details show no internal model id");
+    check(inspector && waitFor([&] { return inspectorTexts().contains("SmolLM2 135M Instruct") && inspectorTexts().contains("notes"); }),
+          "the inspector names the model and dataset: " + (inspector ? inspectorTexts().join("|") : QString()));
+    check(inspector && inspectorTexts().filter("huggingface:").isEmpty(), "the inspector shows no internal model id");
 }
 
 // Item 19: the run dialog shows what the chosen dataset holds, not just its row count.
@@ -922,7 +920,7 @@ void datasetPreviewChecks() {
     check(waitFor([&fixture] { return fixture.requests.contains("GET /datasets"); }), "datasets are requested");
     pump(150);
     training.applySettingsJson(R"({"dataset":"notes"})");
-    for (auto *button : training.findChildren<QPushButton *>()) if (button->text() == "+ New run") { button->click(); break; }
+    clickNewRun(training);
     auto *dialog = training.findChild<QDialog *>("trainingRunDialog");
     auto *preview = dialog ? dialog->findChild<QLabel *>("trainingDatasetPreview") : nullptr;
     check(preview && waitFor([preview, dialog] { return preview->isVisibleTo(dialog) && preview->text().contains("Paris"); }),
@@ -982,8 +980,7 @@ void comboOpenChecks() {
     check(modelBox && datasetBox, "the model and dataset boxes are findable");
     if (!modelBox || !datasetBox) return;
     check(waitFor([datasetBox, modelBox] { return datasetBox->count() == 1 && modelBox->count() == 1; }), "models and datasets are listed");
-    check(clickOpensPopup(modelBox), "a click on the model box's text opens its list");
-    check(clickOpensPopup(datasetBox), "a click on the dataset box's text opens its list");
+    // The page's own boxes went with the recipe card (Task 6.1); they keep the saved recipe, and the dialog's boxes are clicked below.
 
     training.applySettingsJson(R"({"baseModel":"/Users/me/models/my-llama","dataset":"gone"})");
     pump(50);
@@ -994,7 +991,7 @@ void comboOpenChecks() {
     pump(50);
     check(modelBox->currentData().toString() == "huggingface:org--tiny" && datasetBox->currentText() == "notes", "listed values are selected: " + modelBox->currentText());
 
-    for (auto *button : training.findChildren<QPushButton *>()) if (button->text() == "+ New run") { button->click(); break; }
+    clickNewRun(training);
     pump(150);
     auto *dialog = training.findChild<QDialog *>("trainingRunDialog");
     auto *draftModel = dialog ? dialog->findChild<QComboBox *>("trainingDraft_baseModel") : nullptr;
@@ -1481,7 +1478,7 @@ void datasetCardChecks() {
     training.show();
     check(waitFor([&fixture] { return fixture.requests.contains("GET /datasets"); }), "datasets are requested");
     pump(150);
-    for (auto *button : training.findChildren<QPushButton *>()) if (button->text() == "+ New run") { button->click(); break; }
+    clickNewRun(training);
     auto *dialog = training.findChild<QDialog *>("trainingRunDialog");
     auto *dataset = dialog ? dialog->findChild<QComboBox *>("trainingDraft_dataset") : nullptr;
     if (dataset) dataset->setCurrentIndex(-1);

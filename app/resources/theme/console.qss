@@ -238,8 +238,6 @@ QLabel#sectionHint { color: @textSecondary; font-size: 12px; }
 /* Training run summaries keep the same compact hierarchy as the setup cards. */
 QWidget#trainingRunRow { background: transparent; }
 QListWidget#trainingRuns { border: none; background: transparent; }
-QListWidget#trainingRuns::item { border-bottom: 1px solid @divider; }
-QListWidget#trainingRuns::item:hover, QListWidget#trainingRuns::item:selected { background: @surfaceFillHover; }
 QLabel#runState[state="ok"] { color: @statusSuccess; }
 QLabel#runState[state="error"] { color: @statusError; }
 QLabel#runState[state="warn"] { color: @statusWarning; }
@@ -295,8 +293,6 @@ QLabel#signalSecondaryReading { color: @textPrimary; font-family: @headingFont; 
 /* Approved web preview: training workspace hierarchy and density. */
 QWidget#trainingPage QLabel { font-size: 11px; }
 QWidget#trainingPage QLabel#trainingPageTitle { font-family: @headingFont; font-weight: 600; font-size: 32px; }
-QWidget#trainingPage QLabel#trainingTitleMarker { font-size: 11px; color: @textMuted; padding-left: 17px; border-left: 1px solid @divider; }
-QWidget#trainingPage QLabel#trainingBreadcrumb { font-size: 11px; color: @textMuted; }
 QWidget#trainingPage QLabel#trainingSubtitle { font-size: 12px; color: @textSecondary; }
 QWidget#trainingPage QLabel#trainingCardHeading, QWidget#trainingPage QLabel#trainingRecipeTitle { font-family: @headingFont; font-size: 13px; font-weight: 500; }
 QWidget#trainingPage QLabel#trainingSectionTitle { font-family: @headingFont; font-size: 16px; }
@@ -324,34 +320,19 @@ QWidget#trainingPage QLabel#trainingAxis { font-family: @monoFont; font-size: 11
 QWidget#trainingPage QTabBar#trainingMetricTabs { font-size: 11px; }
 QWidget#trainingPage ToggleSwitch#trainingSmoothing, QWidget#trainingPage ToggleSwitch { font-size: 11px; }
 QWidget#trainingPage QFrame#trainingComputeCard, QWidget#trainingPage QFrame#trainingRunContext, QWidget#trainingPage QFrame#trainingActivityCard,
-QWidget#trainingPage QFrame#trainingMiniCard, QWidget#trainingPage QFrame#trainingLogCard { background: @surfaceFill; border: 1px solid transparent; border-radius: 8px; }
-QWidget#trainingPage QFrame#trainingMonitorFooter, QWidget#trainingPage QFrame#trainingThermal { border: none; border-top: 1px solid @divider; }
+QWidget#trainingPage QFrame#trainingLogCard { background: @surfaceFill; border: 1px solid transparent; border-radius: 8px; }
+QWidget#trainingPage QFrame#trainingThermal { border: none; border-top: 1px solid @divider; }
 QWidget#trainingPage QLabel#trainingDeviceName { font-size: 12px; font-weight: 500; }
 QWidget#trainingPage QLabel#trainingChip { color: @accentLabel; font-size: 28px; }
 QFrame#utilizationSegment { background: @insetBackground; border: none; border-radius: 1px; }
 QFrame#utilizationSegment[lit="true"] { background: @accentPrimary; }
-QWidget#trainingPage QLabel#trainingTimeline { font-size: 11px; color: @textSecondary; }
-QWidget#trainingPage QWidget#trainingExperimentIndex { border-right: 1px solid @divider; }
 QWidget#trainingPage QListWidget#trainingRuns { background: transparent; border: none; outline: none; }
-QWidget#trainingPage QListWidget#trainingRuns::item { border: 1px solid transparent; border-radius: 5px; margin-bottom: 7px; }
-QWidget#trainingPage QListWidget#trainingRuns::item:selected { background: @surfaceFill; border: 1px solid transparent; }
-QWidget#trainingPage QWidget#trainingIndexItem { border: none; background: transparent; }
-QWidget#trainingPage QLabel#trainingIndexName { font-size: 13px; font-weight: 500; }
-QWidget#trainingPage QLabel#trainingIndexState { font-size: 11px; color: @textMuted; }
-QWidget#trainingPage QLabel#trainingTableName { font-size: 14px; font-weight: 500; color: @textPrimary; }
-QWidget#trainingPage QLabel#trainingTableMeta { font-size: 11px; color: @textMuted; }
-QWidget#trainingPage QLabel#trainingIndexLoss { font-family: @headingFont; font-size: 16px; }
-QWidget#trainingPage QTableWidget#trainingExperimentTable { background: @surfaceFill; border: 1px solid transparent; border-radius: 8px; outline: none; font-size: 13px; }
-QWidget#trainingPage QTableWidget#trainingExperimentTable::item { border-bottom: 1px solid @divider; padding: 0 12px; }
-QWidget#trainingPage QTableWidget#trainingExperimentTable::item:selected { background: @surfaceFillHover; color: @textPrimary; }
-QWidget#trainingPage QTableWidget#trainingExperimentTable QHeaderView::section { background: @insetBackground; color: @textMuted; font-size: 11px; font-weight: 500; letter-spacing: 1px; border: none; padding: 11px 12px; }
 QWidget#trainingPage QLabel#trainingRecipeSummary { font-size: 12px; padding: 8px 0; }
 QWidget#trainingPage QPushButton { font-size: 11px; }
 QWidget#trainingPage QPushButton#trainingReuseRun { background: @insetBackground; font-size: 11px; }
 QWidget#trainingPage QPushButton#trainingStopRun { font-size: 11px; padding: 3px 0; min-height: 18px; }
 /* A fixed value in a Training form keeps its field box, so the grid of fields stays even (muted text, no chevron). */
 QWidget#trainingPage QComboBox:disabled, QDialog#trainingRunDialog QComboBox:disabled { background: @insetBackground; }
-QWidget#trainingPage QPushButton#trainingLogToggle { padding: 10px 14px; font-size: 11px; text-align: left; }
 QWidget#trainingPage QLineEdit#trainingRunSearch { font-size: 11px; padding: 8px 10px; }
 QWidget#trainingPage QFrame#recipeNode { border: none; }
 QWidget#trainingPage QFrame#trainingRecipe { border-radius: 8px; }
@@ -360,8 +341,6 @@ QDialog#trainingRunDialog QLabel { font-size: 11px; }
 QDialog#trainingRunDialog QLabel#trainingRecipeTitle { font-family: @headingFont; font-size: 24px; }
 QDialog#trainingRunDialog QFrame#trainingRecipe { border: none; background: @surfaceFill; }
 QWidget#trainingPage QLabel#trainingComparisonSummary { font-size: 11px; padding: 9px; background: @insetBackground; color: @comparisonSeries; border-radius: 4px; }
-QWidget#trainingPage[observatory="true"] QLabel#trainingStatValue, QWidget#trainingPage[observatory="true"] QLabel#trainingStatAccent { font-size: 24px; }
-QWidget#trainingPage[observatory="true"] QLabel#trainingStatLabel { font-size: 11px; }
 QWidget#trainingPage QPushButton[trainingHeaderAction="true"] { font-size: 13px; padding: 9px 14px; }
 QWidget#trainingPage QFrame#trainingStatsFrame { border: none; border-top: 1px solid @divider; }
 QWidget#trainingPage QFrame#trainingDeviceFrame { border: none; border-bottom: 1px solid @divider; }
@@ -378,15 +357,13 @@ QDialog#trainingRunDialog QLabel#trainingEyebrow { font-size: 11px; letter-spaci
 QDialog#trainingRunDialog QLabel#trainingMicro { color: @textMuted; font-size: 11px; }
 QDialog#trainingRunDialog QLabel#trainingDialogEstimate { background: @insetBackground; border: 1px solid transparent; border-radius: 5px; padding: 14px; font-size: 11px; }
 QDialog#trainingRunDialog QLineEdit, QDialog#trainingRunDialog QSpinBox, QDialog#trainingRunDialog QDoubleSpinBox, QDialog#trainingRunDialog QComboBox { font-size: 12px; }
-QWidget#trainingPage QTableWidget#trainingExperimentTable::item:selected { background: @insetBackground; color: @textPrimary; }
 QWidget#trainingPage QLabel#trainingRecipeTitle { font-family: @headingFont; font-size: 16px; font-weight: 500; }
 
 /* Training interaction polish: visible feedback and keyboard focus. */
 QWidget#trainingPage QLabel#statusLabel { padding: 10px 12px; background: @insetBackground; border: 1px solid transparent; border-radius: 6px; }
 QWidget#trainingPage QLabel#trainingEmptyState { color: @textMuted; background: @insetBackground; border: 1px solid transparent; border-radius: 6px; padding: 18px; font-size: 12px; }
-QWidget#trainingPage QLineEdit#trainingIndexSearch { font-size: 11px; padding: 8px 9px; }
-QWidget#trainingPage QListWidget#trainingRuns:focus, QWidget#trainingPage QTableWidget#trainingExperimentTable:focus { outline: 0; border: none; }
-QWidget#trainingPage QPushButton#trainingRunActions, QWidget#trainingPage QPushButton#trainingFollowActive { padding: 3px 6px; min-height: 24px; font-size: 11px; }
+QWidget#trainingPage QListWidget#trainingRuns:focus { outline: 0; border: none; }
+QWidget#trainingPage QPushButton#trainingRunActions { padding: 3px 6px; min-height: 24px; font-size: 11px; }
 QDialog#trainingRunDialog QScrollArea#trainingDialogScroll { border: none; background: @surfaceFill; }
 QDialog#trainingRunDialog QComboBox[invalid="true"], QDialog#trainingRunDialog QLineEdit[invalid="true"] { border-color: @statusError; }
 QDialog#trainingRunDialog QLabel#trainingDialogStatus { font-size: 11px; color: @textSecondary; }
@@ -409,10 +386,27 @@ QScrollBar::handle:vertical:pressed, QScrollBar::handle:horizontal:pressed { bac
 /* Stable status/action alignment and a readable, selectable event stream. */
 QWidget#trainingPage QLabel#trainingBadge { min-height: 18px; max-height: 24px; }
 QWidget#trainingPage QPushButton#trainingRunActions { padding: 0; min-height: 26px; font-size: 16px; }
-QWidget#trainingPage QPushButton#trainingLogToggle { padding: 5px 2px; font-family: @headingFont; font-size: 12px; }
 QWidget#trainingPage QPushButton#trainingLogFollow, QWidget#trainingPage QPushButton#trainingLogCopy { padding: 4px 8px; font-size: 11px; min-height: 22px; }
 QWidget#trainingPage QPlainTextEdit#trainingEventLog { font-family: @monoFont; font-size: 11px; background: @insetBackground; color: @textPrimary; border: 1px solid transparent; border-radius: 5px; padding: 10px; }
 QWidget#trainingPage QLineEdit#trainingLogSearch { font-size: 11px; padding: 6px 9px; }
+/* Task 6.1: runs column | run view | inspector. */
+QWidget#trainingPage QWidget#trainingHeader { border: none; border-bottom: 1px solid @divider; }
+QWidget#trainingPage QLabel#trainingPageHeading { font-family: @headingFont; font-weight: 600; font-size: 20px; }
+QWidget#trainingPage QWidget#trainingRunsColumn { border: none; border-right: 1px solid @divider; }
+QWidget#trainingPage QListWidget#trainingRuns { background: transparent; border: none; outline: none; }
+QWidget#trainingPage QLabel#trainingRunsNoMatch { color: @textMuted; font-size: 11px; padding: 8px 12px; }
+QWidget#trainingPage QWidget#trainingInspector { border: none; border-left: 1px solid @divider; }
+QWidget#trainingPage QWidget#trainingInspector[inline="true"] { border-left: none; border-top: 1px solid @divider; }
+QWidget#trainingPage QLabel#trainingInspectorHeading { font-family: @headingFont; font-size: 13px; font-weight: 500; }
+QWidget#trainingPage QLabel#trainingInspectorKey { font-size: 11px; color: @textMuted; }
+QWidget#trainingPage QLabel#trainingInspectorValue { font-size: 12px; color: @textPrimary; }
+QWidget#trainingPage QLabel#trainingRunMeta { font-size: 12px; color: @textSecondary; }
+QWidget#trainingPage QFrame#trainingStatsFrame, QWidget#trainingPage QFrame#trainingChartCard { background: @surfaceFill; border: 1px solid transparent; border-radius: 8px; }
+QWidget#trainingPage QWidget#trainingEmptyState { background: transparent; }
+QWidget#trainingPage QLabel#trainingEmptyTitle { font-family: @headingFont; font-weight: 600; font-size: 20px; color: @textPrimary; }
+QWidget#trainingPage QLabel#trainingEmptyText { font-size: 13px; color: @textSecondary; }
+QWidget#trainingPage QPushButton#trainingCompareClose { padding: 4px 8px; font-size: 11px; }
+QWidget#trainingPage QLabel#trainingCompareTitle { font-family: @headingFont; font-size: 20px; }
 
 /* Inner tracks reserve a little space, but their 3px handles appear only while scrolling. */
 /* Smooth bars paint their own handle (animated in SmoothScrollBar), so the native one is invisible. */

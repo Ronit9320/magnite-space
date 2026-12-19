@@ -33,7 +33,6 @@ class HomePanel;
 class ModelsPanel;
 class ModelHubPanel;
 class TrainingPanel;
-class TrainingRunPanel;
 class RagPanel;
 class ChatPanel;
 class SettingsPanel;
@@ -139,8 +138,6 @@ private:
     QWidget *m_workspaceHeader = nullptr;
     QList<QPushButton *> m_startupWindowControls;
     QStackedWidget *m_workspacePages = nullptr;
-    TrainingRunPanel *m_runPanel = nullptr;
-    int m_runReturnPanel = 1;
     BackendManager *m_backend;
     BackendClient *m_backendClient;
     UpdateManager *m_updater;
