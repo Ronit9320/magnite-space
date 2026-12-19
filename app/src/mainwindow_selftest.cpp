@@ -20,7 +20,6 @@
 #include "widgets/floatingpanel.h"
 #include "widgets/button.h"
 #include "panels/trainingpanel.h"
-#include "panels/trainingrunpanel.h"
 #include "panels/ragpanel.h"
 #include "testing/ragparams_tests.h"
 #include "panels/chatpanel.h"
@@ -41,6 +40,7 @@
 #include <QLineEdit>
 #include <QElapsedTimer>
 #include "widgets/searchpalette.h"
+#include "widgets/appstatusbar.h"
 #include "widgets/searchfield.h"
 #include "widgets/settingswindow.h"
 #include "widgets/windowchrome.h"
@@ -117,9 +117,13 @@ void MainWindow::runSelfTest() {
                 checkC(m_stack->currentIndex() == PanelModels && m_modelsWorkspace->currentTab() == ModelsTab::Downloads,
                        "Home's download card opens Models › Downloads");
                 emit home->newRunRequested();
-                auto *runDialog = m_trainingPanel->findChild<QDialog *>("trainingRunDialog");
+                auto *runDialog = m_trainingPanel->findChild<QDialog *>("trainingNewRun");
                 checkC(m_stack->currentIndex() == PanelTraining && runDialog && runDialog->isVisible(),
                        "Home's New training run opens Training with the new run dialog");
+                if (runDialog) runDialog->reject();
+                emit m_libraryPanel->newRunRequested(QStringLiteral("selftest-dataset"));
+                checkC(m_stack->currentIndex() == PanelTraining && runDialog && runDialog->isVisible(),
+                       "Library's New run with this opens Training with the New run sheet");
                 if (runDialog) runDialog->reject();
                 emit home->newBlueprintRequested();
                 auto *createPage = m_blueprintPanel ? m_blueprintPanel->findChild<QWidget *>("blueprintCreatePage") : nullptr;
@@ -199,7 +203,6 @@ void MainWindow::runSelfTest() {
             switchPanel(PanelHome);
             openSearchItem({"setting", "page:1", "Appearance", {}, {}});
             checkC(m_settingsWindow->isVisible(), "a setting found by search opens Settings");
-            m_settingsWindow->hide();
             const auto articles = m_docsPanel->library().articles();
             if (!articles.isEmpty()) openSearchItem({"help", articles.first().id, articles.first().title, {}, {}});
             checkC(!articles.isEmpty() && m_stack->currentIndex() == PanelDocs, "a help article found by search opens Docs");
@@ -369,16 +372,33 @@ void MainWindow::runSelfTest() {
         checkC(!m_sidebar->isHidden(), "leaving focus mode restores the app sidebar");
 
 
-        switchPanel(PanelTraining);
-        m_trainingPanel->runDetailsRequested("selftest-missing-run");
-        checkC(m_workspacePages->currentWidget()==m_runPanel,"training opens contextual run page");
-        m_runPanel->backRequested();
-        checkC(m_workspacePages->currentWidget()==m_stack && m_stack->currentIndex()==PanelTraining,"run review returns to training");
-        openModels(ModelsTab::Library, "adapters");
-        m_libraryPanel->runDetailsRequested("selftest-missing-run");
-        checkC(m_workspacePages->currentWidget()==m_runPanel,"adapters opens contextual run page");
-        switchPanel(PanelSettings);
-        checkC(m_workspacePages->currentWidget()==m_runPanel && m_settingsWindow->isVisible(),"settings preserves the contextual run review underneath");
+        // Task 6.1: every link to a run opens Training with that run selected (no separate run page).
+        {
+            const auto opensRun = [this](const QString &id) {
+                return m_stack->currentIndex() == PanelTraining && m_workspacePages->currentWidget() == m_stack &&
+                       m_trainingPanel->requestedRunId() == id;
+            };
+            switchPanel(PanelHome);
+            openTrainingRun("selftest-run-a");
+            checkC(opensRun("selftest-run-a"), "a run link opens Training on that run");
+            switchPanel(PanelHome);
+            if (auto *home = qobject_cast<HomePanel *>(m_stack->widget(PanelHome))) emit home->openRunRequested("selftest-run-b");
+            checkC(opensRun("selftest-run-b"), "Home's Continue card opens its run in Training");
+            openModels(ModelsTab::Library, "adapters");
+            emit m_libraryPanel->runDetailsRequested("selftest-run-c");
+            checkC(opensRun("selftest-run-c"), "an adapter's View run selects its run in Training");
+            switchPanel(PanelHome);
+            emit m_statusBar->itemActivated("training", "training:selftest-run-d");
+            checkC(opensRun("selftest-run-d"), "the status bar's training item opens that run");
+            switchPanel(PanelHome);
+            openSearchItem({"run", "selftest-run-e", "selftest-run-e", {}, {}});
+            checkC(opensRun("selftest-run-e"), "a search result for a run opens that run");
+            switchPanel(PanelHome);
+            emit m_history->itemOpenRequested("run", "selftest-run-f");
+            checkC(opensRun("selftest-run-f"), "a run in Recents opens that run");
+            switchPanel(PanelSettings);
+            checkC(m_settingsWindow->isVisible() && m_stack->currentIndex() == PanelTraining, "Settings opens over the run without leaving Training");
+        }
 
         // The collapsed sidebar keeps the new conversation action available.
         {

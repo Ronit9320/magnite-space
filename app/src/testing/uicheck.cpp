@@ -20,7 +20,7 @@
 #include "download_manager.h"
 #include "panels/modelcard.h"
 #include "panels/trainingpanel.h"
-#include "panels/trainingrunpanel.h"
+#include "panels/newrundialog.h"
 #include "panels/ragpanel.h"
 #include "panels/ragdoccard.h"
 #include "panels/chatpanel.h"
@@ -34,6 +34,7 @@
 #include "widgets/searchfield.h"
 #include "widgets/namedialog.h"
 #include "widgets/chathistorylist.h"
+#include <algorithm>
 #include "widgets/sidebarstate.h"
 #include "widgets/sidebar.h"
 #include "widgets/edgescrollbar.h"
@@ -1842,202 +1843,293 @@ int runUiCheck(const QString &captures) {
     failures+=runWindowChromeChecks();
     failures+=runBehaviourChecks();
     failures+=runSettingsChecks(&client,QString());
-    if (qEnvironmentVariableIsSet("MAGNITE_TRAINING_DESIGN_CHECK")) {
+    {
+        // Training workspace (Task 6.1): runs list | run view | inspector, after the mockup's Training artboard.
+        // Runs in every --ui-check; MAGNITE_TRAINING_DESIGN_CHECK runs it alone.
+        const bool trainingOnly=qEnvironmentVariableIsSet("MAGNITE_TRAINING_DESIGN_CHECK");
         fixture.designPreview=true; fixture.serveActiveTraining=true;
-        TrainingPanel training; training.resize(1245,1350); training.setBackendClient(&client); training.show(); pump(900);
+        {
+        TrainingPanel training; training.resize(1245,900); training.setBackendClient(&client); training.show(); pump(900);
         training.applySettingsJson(R"json({"baseModel":"Qwen2.5-3B","dataset":"support-conversations.jsonl","rank":16,"batchSize":4,"validationSplit":10,"qlora":true,"quantization":"4-bit (NF4)"})json"); pump(350);
-        QDir().mkpath(captures);
-        auto *workspace=training.findChild<SegmentedTabBar *>("trainingWorkspaceTabs");
+        auto shot=[&](QWidget *widget,const QString &name) {
+            if (captures.isEmpty()) return;
+            QDir().mkpath(captures); check(widget->grab().save(captures+"/"+name),"capture "+name);
+        };
+        auto runIds=[](QListWidget *list) {
+            QStringList ids; for (int i=0;i<list->count();++i) if (!list->item(i)->data(Qt::UserRole).toString().isEmpty()) ids << list->item(i)->data(Qt::UserRole).toString();
+            return ids;
+        };
+        auto selectRunRow=[](QListWidget *list,const QString &id) {
+            for (int i=0;i<list->count();++i) if (list->item(i)->data(Qt::UserRole).toString()==id) { list->setCurrentRow(i); break; }
+            pump(150);
+        };
+        auto *runs=training.findChild<QListWidget *>("trainingRuns");
+        auto *view=training.findChild<QWidget *>("trainingRunView");
+        auto *inspector=training.findChild<QWidget *>("trainingInspector");
+        auto *runScroll=training.findChild<QScrollArea *>("trainingRunScroll");
         auto *metrics=training.findChild<SegmentedTabBar *>("trainingMetricTabs");
-        auto *scroll=training.findChild<QScrollArea *>("cardScroll");
-        auto *index=training.findChild<QListWidget *>("trainingRuns");
         auto *loss=training.findChild<TrainingChart *>("trainingLossChart");
-        for (const bool dark : {false,true}) {
-            Theme::setDark(dark);
-            for (int view=0;view<2;++view) {
-                workspace->setCurrentIndex(view); training.resize(1245,view==0?1600:1450); scroll->verticalScrollBar()->setValue(0); pump(700);
-                if (view==1) check(index->parentWidget()->width()>=240,"Observatory experiment column has room for names and tags");
-                auto *badge=training.findChild<QLabel *>("trainingBadge");
-                auto *actions=training.findChild<Button *>("trainingRunActions");
-                check(qAbs(badge->mapTo(&training,badge->rect().center()).y()-actions->mapTo(&training,actions->rect().center()).y())<=1,"status and run actions share a vertical center");
-                check(actions->labelRect().width()>=actions->fontMetrics().horizontalAdvance(actions->text()),"run action glyph fits without elision");
-                {
-                    // The four stat labels sit level and equally tall, so every value lines up (a short column used to stretch its label).
-                    const auto statLabels=training.findChildren<QLabel *>("trainingStatLabel");
-                    bool level=statLabels.size()==4;
-                    for (auto *statLabel : statLabels) level=level && statLabel->mapTo(&training,QPoint()).y()==statLabels.first()->mapTo(&training,QPoint()).y() && statLabel->height()==statLabels.first()->height();
-                    check(level,"stat labels and values line up across all four readings");
-                }
+        auto *stop=training.findChild<QPushButton *>("trainingStopRun");
+        auto *reuse=training.findChild<QPushButton *>("trainingReuseRun");
+        auto *badge=training.findChild<QLabel *>("trainingBadge");
+        auto *title=training.findChild<QLabel *>("trainingRunTitle");
+        auto *menu=training.findChild<QMenu *>("trainingRunMenu");
+        const bool found=runs && view && inspector && runScroll && metrics && loss && stop && reuse && badge && title && menu;
+        check(found,"Training has a runs list, a run view in its own scroll area and an inspector");
+        if (found) {
+            check(!training.findChild<QWidget *>("trainingWorkspaceTabs") && !training.findChild<QWidget *>("trainingBreadcrumb") &&
+                  !training.findChild<QWidget *>("trainingTitleMarker") && !training.findChild<QWidget *>("trainingExperimentTable") &&
+                  !training.findChild<QWidget *>("trainingRecipe") && !training.findChild<QWidget *>("trainingObservatorySignals"),
+                  "Studio / Observatory, the breadcrumb, CREATE / ITERATE, the experiment table and the recipe card are gone");
+            check(runs->mapTo(&training,QPoint()).x()<view->mapTo(&training,QPoint()).x() && view->mapTo(&training,QPoint()).x()<inspector->mapTo(&training,QPoint()).x(),
+                  "runs list, run view and inspector sit left to right");
+            const auto ids=runIds(runs);
+            check(!ids.isEmpty() && ids.first()=="fixture-job","the live run is the first row: "+ids.join(","));
+            QStringList headings;
+            for (int i=0;i<runs->count();++i) if (runs->item(i)->data(Qt::UserRole).toString().isEmpty()) headings << runs->item(i)->text();
+            check(headings==QStringList{"Running","Finished"},"the list groups runs under Running and Finished: "+headings.join(","));
+            check(waitUntil([&] { return stop->isVisibleTo(&training) && stop->isEnabled(); }) && !reuse->isVisibleTo(&training),"the live run is on screen with Stop and without Use as next run");
+            check(title->text()=="support-assistant-v3","the run view shows the live run's name: "+title->text());
+            selectRunRow(runs,"past-job");
+            check(badge->text().contains("Completed") && reuse->isVisibleTo(&training) && reuse->text()=="Use as next run" && !stop->isVisibleTo(&training),
+                  "selecting a finished run shows Use as next run and hides Stop");
+            pollTraining(training);
+            check(badge->text().contains("Completed"),"live polling does not replace a selected finished run");
+            selectRunRow(runs,"fixture-job");
+            {
+                const auto statLabels=training.findChildren<QLabel *>("trainingStatLabel");
+                bool level=statLabels.size()==4;
+                for (auto *statLabel : statLabels) level=level && statLabel->mapTo(&training,QPoint()).y()==statLabels.first()->mapTo(&training,QPoint()).y() && statLabel->height()==statLabels.first()->height();
+                check(level,"the four metric cards line up");
+            }
+            {
+                QStringList inspectorTexts; for (auto *label : inspector->findChildren<QLabel *>()) inspectorTexts << label->text();
+                check(inspectorTexts.contains("Configuration") && inspectorTexts.contains("This computer"),"the inspector holds Configuration and This computer");
+                check(inspectorTexts.contains("16 / 32") && inspectorTexts.contains("Max sequence length") && inspectorTexts.contains("1024"),"the inspector reads the run's saved configuration: "+inspectorTexts.join("|"));
+                check(waitUntil([&] { QStringList t; for (auto *l : inspector->findChildren<QLabel *>()) t << l->text(); return t.contains("94%"); }),"the inspector shows this computer's GPU reading");
+            }
+            emit menu->aboutToShow();
+            QStringList menuEntries; for (auto *action : menu->actions()) if (!action->isSeparator()) menuEntries << action->text();
+            check(menuEntries.contains("Export…") && menuEntries.contains("Raw job data"),"the run's ⋯ menu offers Export… and Raw job data: "+menuEntries.join(", "));
+            for (const bool dark : {false,true}) {
+                Theme::setDark(dark); pump(300);
                 const QPointF hoverPoint(loss->width()-26,50);
                 QMouseEvent move(QEvent::MouseMove,hoverPoint,loss->mapToGlobal(hoverPoint.toPoint()),Qt::NoButton,Qt::NoButton,Qt::NoModifier);
                 QApplication::sendEvent(loss,&move);
                 auto *readout=loss->findChild<QLabel *>("trainingChartHover");
-                check(readout->isVisible() && readout->text().contains("Train") && readout->text().contains("Val.") && readout->text().contains("0.482"),"chart hover immediately displays measured train and validation values");
-                check(loss->rect().contains(readout->geometry()),"chart hover stays inside chart at its right edge");
-                check(loss->toolTip().isEmpty(),"chart does not use a native tooltip");
-                check(loss->grab().save(captures+QString("/hover-%1-%2.png").arg(view).arg(dark?"dark":"light")),"capture instant chart readout");
+                check(readout && readout->isVisible() && readout->text().contains("Train") && readout->text().contains("Val.") && readout->text().contains("0.482"),"chart hover immediately displays measured train and validation values");
+                check(readout && loss->rect().contains(readout->geometry()),"chart hover stays inside chart at its right edge");
                 QEvent leave(QEvent::Leave); QApplication::sendEvent(loss,&leave);
-                check(!readout->isVisible(),"chart hover clears when pointer leaves");
-                const auto name=QString("%1-%2.png").arg(view==0?"studio":"observatory",dark?"dark":"light");
-                check(training.grab().save(captures+"/"+name),"capture "+name);
-                check(scroll->horizontalScrollBar()->maximum()==0,"reference workspace has no horizontal overflow");
+                check(readout && !readout->isVisible(),"chart hover clears when pointer leaves");
+                shot(&training,QString("training-live-%1.png").arg(dark?"dark":"light"));
+                check(runScroll->horizontalScrollBar()->maximum()==0,"the run view has no horizontal overflow");
             }
-        }
-        auto *logToggle=training.findChild<QPushButton *>("trainingLogToggle"); logToggle->click(); pump(100);
-        auto *log=training.findChild<QPlainTextEdit *>("trainingEventLog");
-        auto *logSearch=training.findChild<QLineEdit *>("trainingLogSearch");
-        check(log->isVisible() && log->toPlainText().contains("[INFO]") && log->toPlainText().contains("Loss"),"event log includes severity and recorded measurements");
-        check(!log->verticalScrollBar()->property("scrollActive").toBool(),"inner scrollbar is quiet before a scroll gesture");
-        auto *innerBar=log->verticalScrollBar();
-        QMouseEvent barHover(QEvent::MouseMove,QPointF(2,20),innerBar->mapToGlobal(QPoint(2,20)),Qt::NoButton,Qt::NoButton,Qt::NoModifier);
-        QApplication::sendEvent(innerBar,&barHover);
-        check(!innerBar->property("scrollActive").toBool(),"hovering an idle inner track does not reveal its handle");
-        const auto originalLog=log->toPlainText();
-        pollTraining(training);
-        check(log->toPlainText()==originalLog,"unchanged polling does not duplicate events");
-        logSearch->setText("validation");
-        check(!log->toPlainText().isEmpty() && log->toPlainText().split('\n').size()<originalLog.split('\n').size(),"log filter narrows recorded events");
-        training.findChild<QPushButton *>("trainingLogCopy")->click();
-        check(QApplication::clipboard()->text()==log->toPlainText(),"copy uses visible filtered events");
-        logSearch->clear();
-        log->verticalScrollBar()->setValue(0);
-        auto *follow=training.findChild<QPushButton *>("trainingLogFollow");
-        check(!follow->isChecked(),"reading older events pauses following"); follow->click();
-        check(log->verticalScrollBar()->value()==log->verticalScrollBar()->maximum(),"follow latest returns to newest event");
-        workspace->setCurrentIndex(0); training.resize(829,628); pump(500);
-        scroll->ensureWidgetVisible(log); pump(100);
-        log->verticalScrollBar()->setValue(log->verticalScrollBar()->maximum());
-        const int outerBefore=scroll->verticalScrollBar()->value();
-        QWheelEvent wheel(QPointF(20,20),log->viewport()->mapToGlobal(QPoint(20,20)),QPoint(),QPoint(0,-120),Qt::NoButton,Qt::NoModifier,Qt::NoScrollPhase,false);
-        QApplication::sendEvent(log->viewport(),&wheel);
-        check(scroll->verticalScrollBar()->value()==outerBefore,"wheel at nested log boundary leaves the page still");
-        check(log->verticalScrollBar()->property("scrollActive").toBool(),"inner scrollbar appears during scrolling");
-        auto *pageEdge=EdgeScrollBar::of(scroll);
-        check(pageEdge && pageEdge->bar()->width()==EdgeScrollBar::kWidth && !scroll->verticalScrollBar()->isVisible(),"page scrollbar is the 12px draggable floating bar");
-        check(pageEdge && training.width()-pageEdge->bar()->mapTo(&training,pageEdge->bar()->rect().topRight()).x()<=2,"page scrollbar sits at the outer edge");
-        check(scroll->widget()->layout()->contentsMargins().right()>=24,"content is separated from the page scrollbar");
-        check(training.findChild<QWidget *>("trainingLogCard")->grab().save(captures+"/event-log-compact.png"),"capture readable event log and thin scrollbars");
-        pump(1000);
-        check(!log->verticalScrollBar()->property("scrollActive").toBool(),"inner scrollbar disappears after scrolling stops");
-        check(training.findChild<QWidget *>("trainingLogCard")->grab().save(captures+"/event-log-idle.png"),"capture event log with hidden scrollbar");
-        log->verticalScrollBar()->setValue(0); const int beforeTop=scroll->verticalScrollBar()->value();
-        QWheelEvent wheelUp(QPointF(20,20),log->viewport()->mapToGlobal(QPoint(20,20)),QPoint(),QPoint(0,120),Qt::NoButton,Qt::NoModifier,Qt::NoScrollPhase,false);
-        QApplication::sendEvent(log->viewport(),&wheelUp);
-        check(scroll->verticalScrollBar()->value()==beforeTop,"wheel at the top of an inner box stays contained");
-        logToggle->click();
-        check(!training.findChild<QPushButton *>("trainingArchiveToggle")->isVisible() && !training.findChild<QPushButton *>("trainingCompareAction")->isVisible(),"Studio has no compare actions");
-        workspace->setCurrentIndex(1); pump(100);
-        auto *compareAction=training.findChild<QPushButton *>("trainingCompareAction");
-        check(compareAction->isVisible(),"Compare run lives in Observatory"); compareAction->click(); pump(150);
-        check(training.findChild<QComboBox *>("compareRunA")->isVisible(),"Observatory opens the comparison controls");
-        workspace->setCurrentIndex(0); pump(100);
-        check(!training.findChild<QComboBox *>("compareRunA")->isVisible() && !training.findChild<QPushButton *>("trainingArchiveToggle")->isChecked(),"returning to Studio closes the comparison");
-        QElapsedTimer themeTime; themeTime.start();
-        for (const bool dark : {false,true,false,true}) Theme::setDark(dark);
-        fprintf(stderr,"[ui-check] four theme switches: %lld ms\n",themeTime.elapsed()); pump(100);
-        check(Theme::isDark() && training.updatesEnabled() && log->updatesEnabled(),"rapid appearance switches settle with updates enabled");
-        check(scroll->horizontalScrollBar()->maximum()==0,"compact Studio fits");
-        workspace->setCurrentIndex(1); pump(500); check(scroll->horizontalScrollBar()->maximum()==0,"compact Observatory fits");
-        workspace->setCurrentIndex(0); metrics->setCurrentIndex(3); pump(650);
-        check(training.findChild<QStackedWidget *>("trainingChartStack")->currentIndex()==3,"throughput tab selects measured step rates");
-        metrics->setCurrentIndex(0);
-        auto *toggle=training.findChild<QCheckBox *>("trainingSmoothing"); toggle->setChecked(false);
-        check(loss->sampleCount()>50,"smoothing preserves raw sample count"); toggle->setChecked(true);
-        QListWidgetItem *past=nullptr;
-        for(int i=0;i<index->count();++i) if(index->item(i)->data(Qt::UserRole)=="past-job") past=index->item(i);
-        QMetaObject::invokeMethod(index,"itemClicked",Q_ARG(QListWidgetItem *,past)); pump(150);
-        check(training.findChild<QLabel *>("trainingBadge")->text().contains("Completed"),"selecting history displays that run's status");
-        pollTraining(training);
-        check(training.findChild<QLabel *>("trainingBadge")->text().contains("Completed"),"live polling does not replace a selected historical run");
-        const auto savedRecipe=training.settingsJson();
-        QCheckBox *rawToggle=nullptr;
-        for (auto *box : training.findChildren<QCheckBox *>()) if (box->text()=="Visualisation") rawToggle=box;
-        training.findChild<QPushButton *>("trainingFollowActive")->click(); pump(100);
-        rawToggle->setChecked(false); pump(100);
-        auto *raw=training.findChild<QPlainTextEdit *>("trainingRawData"); auto cursor=raw->textCursor();
-        cursor.setPosition(10); cursor.setPosition(30,QTextCursor::KeepAnchor); raw->setTextCursor(cursor); raw->verticalScrollBar()->setValue(30);
-        const auto selection=raw->textCursor().selectedText(); const int rawScroll=raw->verticalScrollBar()->value();
-        pump(1100); pollTraining(training);
-        check(raw->textCursor().selectedText()==selection && raw->verticalScrollBar()->value()==rawScroll,"raw job updates preserve text selection and scroll position");
-        rawToggle->setChecked(true);
-        for (int i=0;i<index->count();++i) if (index->item(i)->data(Qt::UserRole)=="past-job") {
-            QMetaObject::invokeMethod(index,"itemClicked",Q_ARG(QListWidgetItem *,index->item(i))); break;
-        }
-        auto *next=training.findChild<QPushButton *>("trainingReuseRun"); next->click(); pump(450);
-        auto *configure=training.findChild<QPushButton *>("trainingConfigureRun");
-        auto *dialog=training.findChild<QDialog *>("trainingRunDialog");
-        check(dialog->isVisible() && dialog->findChildren<QComboBox *>().size()==5,"new-run dialog keeps all native dropdowns, including advanced precision and modules");
-        check(training.settingsJson()==savedRecipe,"duplicating a run leaves the saved next recipe unchanged");
-        auto *dialogScroll=dialog->findChild<QScrollArea *>("trainingDialogScroll");
-        auto *advanced=dialog->findChild<QPushButton *>("trainingDraftAdvanced"); advanced->setChecked(true); pump(100);
-        check(dialogScroll->horizontalScrollBar()->maximum()==0,"advanced dialog fields fit without horizontal scrolling");
-        check(dialog->height()<=dialog->screen()->availableGeometry().height() && dialog->width()<=dialog->screen()->availableGeometry().width(),"run editor fits the available screen, including high DPI");
-        check(dialog->findChild<QPushButton *>("trainingDraftSave")->isVisible(),"save action stays visible when advanced content scrolls");
-        advanced->setChecked(false); Theme::setDark(false); pump(350);
-        check(dialog->grab().save(captures+"/new-run-light.png"),"capture polished new run dialog");
-        {
-            // The same dialog at every interface size: nothing may be cut, and Large is saved for review.
-            const int storedSize=QSettings().value("appearance/interfaceSize",1).toInt(); const bool wasDark=Theme::isDark();
-            for (int size : {0,2,1}) {
-                QSettings().setValue("appearance/interfaceSize",size); Theme::applyPreferences(); Theme::setDark(wasDark); pump(300);
-                const auto found=TextFit::clippedText(dialog);
-                check(found.isEmpty(),TextFit::describe(TextFit::sizeName(size),"new run dialog",found));
-                if (size==2) check(dialog->grab().save(captures+"/large-new-run-dialog.png"),"capture new run dialog at Large");
+            auto *log=training.findChild<QPlainTextEdit *>("trainingEventLog");
+            auto *logSearch=training.findChild<QLineEdit *>("trainingLogSearch");
+            auto *follow=training.findChild<QPushButton *>("trainingLogFollow");
+            check(log && logSearch && follow && log->isVisible() && !training.findChild<QPushButton *>("trainingLogToggle"),"the event log is shown without a toggle");
+            if (log && logSearch && follow) {
+                check(log->toPlainText().contains("[INFO]") && log->toPlainText().contains("Loss"),"event log includes severity and recorded measurements");
+                check(!log->verticalScrollBar()->property("scrollActive").toBool(),"inner scrollbar is quiet before a scroll gesture");
+                const auto originalLog=log->toPlainText();
+                pollTraining(training);
+                check(log->toPlainText()==originalLog,"unchanged polling does not duplicate events");
+                logSearch->setText("validation");
+                check(!log->toPlainText().isEmpty() && log->toPlainText().split('\n').size()<originalLog.split('\n').size(),"log filter narrows recorded events");
+                training.findChild<QPushButton *>("trainingLogCopy")->click();
+                check(QApplication::clipboard()->text()==log->toPlainText(),"copy uses visible filtered events");
+                logSearch->clear();
+                log->verticalScrollBar()->setValue(0);
+                check(!follow->isChecked(),"reading older events pauses following"); follow->click();
+                check(log->verticalScrollBar()->value()==log->verticalScrollBar()->maximum(),"follow latest returns to newest event");
+                training.resize(1024-240,628); pump(500);
+                check(inspector->isVisibleTo(&training) && runScroll->isAncestorOf(inspector),"a narrow window moves the inspector under the event log");
+                check(runScroll->horizontalScrollBar()->maximum()==0,"Training fits a 784px panel without horizontal scrolling");
+                shot(&training,"training-narrow.png");
+                runScroll->ensureWidgetVisible(log); pump(100);
+                log->verticalScrollBar()->setValue(log->verticalScrollBar()->maximum());
+                const int outerBefore=runScroll->verticalScrollBar()->value();
+                QWheelEvent wheel(QPointF(20,20),log->viewport()->mapToGlobal(QPoint(20,20)),QPoint(),QPoint(0,-120),Qt::NoButton,Qt::NoModifier,Qt::NoScrollPhase,false);
+                QApplication::sendEvent(log->viewport(),&wheel);
+                check(runScroll->verticalScrollBar()->value()==outerBefore,"wheel at nested log boundary leaves the run view still");
+                check(log->verticalScrollBar()->property("scrollActive").toBool(),"inner scrollbar appears during scrolling");
+                auto *edge=EdgeScrollBar::of(runScroll);
+                check(edge && edge->bar()->width()==EdgeScrollBar::kWidth && !runScroll->verticalScrollBar()->isVisible(),"the run view's scrollbar is the 12px floating bar");
+                pump(1000);
+                check(!log->verticalScrollBar()->property("scrollActive").toBool(),"inner scrollbar disappears after scrolling stops");
+                training.resize(1245,900); pump(400);
+                check(!runScroll->isAncestorOf(inspector) && inspector->isVisibleTo(&training),"a wide window puts the inspector back beside the run view");
             }
-            QSettings().setValue("appearance/interfaceSize",storedSize); Theme::applyPreferences(); Theme::setDark(wasDark); pump(200);
+            QElapsedTimer themeTime; themeTime.start();
+            for (const bool dark : {false,true,false,true}) Theme::setDark(dark);
+            fprintf(stderr,"[ui-check] four theme switches: %lld ms\n",themeTime.elapsed()); pump(100);
+            check(Theme::isDark() && training.updatesEnabled() && (!log || log->updatesEnabled()),"rapid appearance switches settle with updates enabled");
+            metrics->setCurrentIndex(3); pump(650);
+            check(training.findChild<QStackedWidget *>("trainingChartStack")->currentIndex()==3,"throughput tab selects measured step rates");
+            metrics->setCurrentIndex(0);
+            auto *toggle=training.findChild<QCheckBox *>("trainingSmoothing"); toggle->setChecked(false);
+            check(loss->sampleCount()>50,"smoothing preserves raw sample count"); toggle->setChecked(true);
+            // Raw job data: a checkable ⋯ menu entry replaces the chart card and keeps its selection across polls.
+            QAction *rawAction=nullptr;
+            emit menu->aboutToShow(); for (auto *action : menu->actions()) if (action->text()=="Raw job data") rawAction=action;
+            check(rawAction && rawAction->isCheckable(),"Raw job data is a checkable menu entry");
+            if (rawAction) {
+                rawAction->trigger(); pump(100);
+                auto *raw=training.findChild<QPlainTextEdit *>("trainingRawData");
+                check(raw->isVisible() && !loss->isVisible(),"raw job data replaces the chart");
+                auto cursor=raw->textCursor(); cursor.setPosition(10); cursor.setPosition(30,QTextCursor::KeepAnchor); raw->setTextCursor(cursor); raw->verticalScrollBar()->setValue(30);
+                const auto selection=raw->textCursor().selectedText(); const int rawScroll=raw->verticalScrollBar()->value();
+                pump(1100); pollTraining(training);
+                check(raw->textCursor().selectedText()==selection && raw->verticalScrollBar()->value()==rawScroll,"raw job updates preserve text selection and scroll position");
+                emit menu->aboutToShow(); for (auto *action : menu->actions()) if (action->text()=="Raw job data") action->trigger();
+                pump(100); check(loss->isVisible(),"turning raw job data off brings the chart back");
+            }
+            const auto savedRecipe=training.settingsJson();
+            selectRunRow(runs,"past-job");
+            reuse->click(); pump(450);
+            auto *dialog=training.findChild<QDialog *>("trainingNewRun");
+            check(dialog && dialog->isVisible() && dialog->findChildren<QComboBox *>().size()==5,"Use as next run opens the new-run dialog with all native dropdowns");
+            if (dialog) {
+                // Task 6.2: the New run sheet as in the mockup.
+                QStringList sheetTexts;
+                for (auto *label : dialog->findChildren<QLabel *>()) sheetTexts << label->text();
+                for (auto *button : dialog->findChildren<QPushButton *>()) sheetTexts << button->text();
+                QStringList missing;
+                for (const char *wanted : {"New training run","Base model","Dataset","Method","Adapter name","LoRA rank","LoRA alpha","Learning rate","Epochs",
+                                           "Batch size","Max sequence length","Validation holdout (%)","Dropout","Seed","Memory needed","Estimated time",
+                                           "Import…","Load preset…","Save preset…","Cancel","Start training"})
+                    if (!sheetTexts.contains(wanted)) missing << wanted;
+                check(missing.isEmpty(),"the New run sheet has the mockup's fields, estimate and actions; missing: "+missing.join(", "));
+                auto *estimateBar=dialog->findChild<QProgressBar *>("trainingEstimateMemory");
+                check(estimateBar && dialog->findChild<QFrame *>("trainingDialogEstimate"),"the estimate has a memory bar");
+                check(training.settingsJson()==savedRecipe,"duplicating a run leaves the saved next recipe unchanged");
+                auto *dialogScroll=dialog->findChild<QScrollArea *>("trainingDialogScroll");
+                auto *advanced=dialog->findChild<QPushButton *>("trainingDraftAdvanced"); advanced->setChecked(true); pump(100);
+                check(dialogScroll->horizontalScrollBar()->maximum()==0,"advanced dialog fields fit without horizontal scrolling");
+                check(dialog->height()<=dialog->screen()->availableGeometry().height() && dialog->width()<=dialog->screen()->availableGeometry().width(),"run editor fits the available screen, including high DPI");
+                check(dialog->findChild<QPushButton *>("trainingDraftSave")->isVisible(),"save action stays visible when advanced content scrolls");
+                advanced->setChecked(false); pump(200);
+                shot(dialog,"new-run.png");
+                {
+                    const int storedSize=QSettings().value("appearance/interfaceSize",1).toInt(); const bool wasDark=Theme::isDark();
+                    for (int size : {0,2,1}) {
+                        QSettings().setValue("appearance/interfaceSize",size); Theme::applyPreferences(); Theme::setDark(wasDark); pump(300);
+                        const auto clipped=TextFit::clippedText(dialog);
+                        check(clipped.isEmpty(),TextFit::describe(TextFit::sizeName(size),"new run dialog",clipped));
+                    }
+                    QSettings().setValue("appearance/interfaceSize",storedSize); Theme::applyPreferences(); Theme::setDark(wasDark); pump(200);
+                }
+                auto *draftRank=dialog->findChild<QSpinBox *>("trainingDraft_rank"); draftRank->setValue(32);
+                auto *precision=dialog->findChild<QComboBox *>("trainingDraft_quantization"); precision->setCurrentIndex(2); pump(450);
+                check(fixture.trainingEstimateRequest["rank"].toInt()==32 && fixture.trainingEstimateRequest["quantization"]=="8bit","dialog estimates follow the current draft, including precision");
+                check(training.settingsJson()==savedRecipe,"live draft estimates do not mutate the saved recipe");
+                {
+                    // Presets: the same JSON as before, written from the draft and read back into it.
+                    auto *sheet=training.newRunDialog();
+                    QTemporaryDir presets; const auto presetPath=presets.filePath("next.json");
+                    auto *seed=dialog->findChild<QSpinBox *>("trainingDraft_seed");
+                    draftRank->setValue(24); if (seed) seed->setValue(7);
+                    check(sheet && seed && sheet->savePreset(presetPath),"Save preset writes the draft");
+                    QFile written(presetPath); check(written.open(QIODevice::ReadOnly),"the saved preset can be read back");
+                    const auto savedPreset=QJsonDocument::fromJson(written.readAll()).object(); written.close();
+                    const auto recipeKeys=QJsonDocument::fromJson(training.settingsJson().toUtf8()).object().keys();
+                    check(savedPreset["rank"].toInt()==24 && savedPreset["seed"].toInt()==7 && savedPreset.keys()==recipeKeys,
+                          "a saved preset keeps the panel's preset format: "+savedPreset.keys().join(","));
+                    draftRank->setValue(4); if (seed) seed->setValue(1);
+                    check(sheet && sheet->loadPreset(presetPath) && draftRank->value()==24 && seed && seed->value()==7,"a saved preset loads back into the sheet");
+                    QFile legacy(presets.filePath("legacy.json")); if (legacy.open(QIODevice::WriteOnly)) legacy.write(R"({"rank":12,"qlora":true})"); legacy.close();
+                    check(sheet && sheet->loadPreset(legacy.fileName()) && draftRank->value()==12 && precision->currentText().startsWith("4-bit") &&
+                          dialog->findChild<QComboBox *>("trainingDraft_method")->currentIndex()==1,"an older preset with only qlora loads as 4-bit QLoRA");
+                    check(training.settingsJson()==savedRecipe,"presets in the sheet leave the next recipe unchanged until Start");
+                }
+                auto *dataset=dialog->findChild<QComboBox *>("trainingDraft_dataset"); dataset->setCurrentIndex(-1); pump(50);
+                QPushButton *sheetStart=nullptr; for (auto *button : dialog->findChildren<QPushButton *>()) if (button->property("dialogStart").toBool()) sheetStart=button;
+                check(sheetStart && !sheetStart->isEnabled() && sheetStart->toolTip().contains("Choose a base model and a dataset"),"Start waits until a model and a dataset are chosen");
+                auto *dialogStatus=dialog->findChild<QLabel *>("trainingDialogStatus");
+                QTemporaryDir badPresets; QFile bad(badPresets.filePath("bad.json")); if (bad.open(QIODevice::WriteOnly)) bad.write("[1,2]"); bad.close();
+                check(!training.newRunDialog()->loadPreset(bad.fileName()) && dialogStatus->property("state")=="error" && dialogStatus->text().contains("JSON object"),
+                      "a preset that is not a JSON object is refused and said so in the sheet");
+                const auto validationMessage=dialogStatus->text(); pollTraining(training);
+                check(dialogStatus->text()==validationMessage,"live job polling does not replace the sheet's own feedback");
+                dialog->reject(); pump(100); check(training.settingsJson()==savedRecipe,"cancelled modal draft leaves the next recipe unchanged");
+            }
+            {
+                // Task 6.2: Ctrl-click a second run, then Compare runs compares exactly those two.
+                auto *compare=training.findChild<QPushButton *>("trainingCompareAction");
+                selectRunRow(runs,"past-job");
+                for (int i=0;i<runs->count();++i) if (runs->item(i)->data(Qt::UserRole)=="writing-job") runs->item(i)->setSelected(true);
+                pump(60);
+                // The live run's polls rebuild the list; the two picked runs stay picked, and Recents is not re-sent.
+                int recentsSent=0;
+                auto recentsWatch=QObject::connect(&training,&TrainingPanel::runsChanged,[&recentsSent] { ++recentsSent; });
+                pollTraining(training); pollTraining(training);
+                QObject::disconnect(recentsWatch);
+                QStringList picked; for (auto *item : runs->selectedItems()) picked << item->data(Qt::UserRole).toString();
+                picked.sort();
+                check(picked==QStringList{"past-job","writing-job"},"live polling keeps both picked runs selected: "+picked.join(","));
+                check(recentsSent==0,"an unchanged live run is not re-sent to Recents on every poll: "+QString::number(recentsSent));
+                check(compare && compare->isEnabled() && compare->toolTip().contains("two selected"),"Compare runs enables with two runs selected");
+                if (compare) compare->click();
+                pump(150);
+                auto *runA=training.findChild<QComboBox *>("compareRunA"); auto *runB=training.findChild<QComboBox *>("compareRunB");
+                check(training.findChild<QStackedWidget *>("trainingCenter")->currentIndex()==1 && runA->currentData()=="past-job" && runB->currentData()=="writing-job",
+                      "the comparison shows the two selected runs: "+runA->currentText()+" / "+runB->currentText());
+                training.findChild<QPushButton *>("trainingCompareClose")->click(); pump(60);
+                QSettings().remove("training/baselines/past-job");
+            }
+            auto *search=training.findChild<QLineEdit *>("trainingRunSearch");
+            search->setText("no-such-run"); pump(80);
+            bool allHidden=true; for (int i=0;i<runs->count();++i) allHidden&=runs->item(i)->isHidden();
+            auto *noMatch=training.findChild<QLabel *>("trainingRunsNoMatch");
+            check(allHidden && noMatch && noMatch->isVisible() && noMatch->text().contains("no-such-run"),"a search with no match hides every row and says so");
+            search->clear(); pump(80);
+            selectRunRow(runs,"fixture-job"); runs->setFocus(); key(runs,Qt::Key_Down); pump(150);
+            check(title->text()=="support-assistant-v2","the Down key moves from the live run to the next run, past the Finished heading: "+title->text());
+            selectRunRow(runs,"fixture-job");
+            fixture.deferTrainingCancellation=true; QMetaObject::invokeMethod(&training,"onStop"); pump(100);
+            pollTraining(training); QMetaObject::invokeMethod(&training,"onStop"); pump(80);
+            check(fixture.trainingCancels==1 && !stop->isEnabled(),"pending cancellation stays disabled across status polls and duplicate stops");
+            fixture.trainingState="cancelled"; pollTraining(training);
+            check(badge->text()=="Stopped","terminal cancellation replaces the stopping state");
+            check(!stop->isVisibleTo(&training) && reuse->isVisibleTo(&training),"a stopped run shows Use as next run and no Stop");
+            fixture.serveActiveTraining=false;
+            auto *newRun=training.findChild<QPushButton *>("trainingNewRunButton");
+            check(newRun && newRun->isVisibleTo(&training),"the header offers New run");
+            if (newRun && dialog) {
+                newRun->click(); pump(350); fixture.failTraining=true;
+                for (auto *button : dialog->findChildren<QPushButton *>()) if (button->property("dialogStart").toBool()) button->click();
+                pump(150);
+                check(dialog->isVisible() && dialog->findChild<QLabel *>("trainingDialogStatus")->text().contains("Could not start"),"failed submission keeps the dialog open with a recoverable error");
+                check(title->text()=="support-assistant-v3","failed submission restores the run that was on screen: "+title->text());
+                dialog->reject();
+                fixture.failTraining=false;
+            }
+            auto *feedback=training.findChild<QFrame *>("trainingFeedback");
+            auto *body=training.findChild<QWidget *>("trainingBody");
+            check(feedback && body && feedback->isVisible() && feedback->mapTo(&training,QPoint()).y()<body->mapTo(&training,QPoint()).y(),"feedback shows above the runs and the run view");
+            auto *dismissStatus=training.findChild<QPushButton *>("trainingDismissStatus");
+            check(dismissStatus && dismissStatus->width()>=30 && dismissStatus->height()>=30,"notification close has a full-size click target");
+            if (dismissStatus) dismissStatus->click();
+            check(feedback && !feedback->isVisible(),"notifications can be dismissed without changing run state");
+            // Review focus 4: no runs at all is one centred empty state and nothing else.
+            fixture.emptyTrainingJobs=true; training.refreshOptions(); pump(450);
+            auto *empty=training.findChild<QWidget *>("trainingEmptyState");
+            QStringList emptyTexts; if (empty) for (auto *label : empty->findChildren<QLabel *>()) emptyTexts << label->text();
+            check(empty && empty->isVisibleTo(&training) && emptyTexts.contains("Train your first adapter"),"no runs shows one Train your first adapter state");
+            check(!runs->isVisibleTo(&training) && !view->isVisibleTo(&training) && !inspector->isVisibleTo(&training) &&
+                  !training.findChild<QPushButton *>("trainingCompareAction")->isVisibleTo(&training) && !newRun->isVisibleTo(&training),
+                  "the empty state replaces the runs list, run view, inspector and header actions");
+            check(loss->sampleCount()==0,"an empty history clears stale run details");
+            shot(&training,"training-empty.png");
+            auto *emptyNew=training.findChild<QPushButton *>("trainingEmptyNewRun");
+            if (emptyNew && dialog) { emptyNew->click(); pump(300); }
+            check(emptyNew && dialog && dialog->isVisible(),"the empty state's New run opens the new-run dialog");
+            if (dialog) dialog->reject();
         }
-        auto *draftRank=dialog->findChild<QSpinBox *>("trainingDraft_rank"); draftRank->setValue(32);
-        auto *precision=dialog->findChild<QComboBox *>("trainingDraft_quantization"); precision->setCurrentIndex(2); pump(450);
-        check(fixture.trainingEstimateRequest["rank"].toInt()==32 && fixture.trainingEstimateRequest["quantization"]=="8bit", "dialog estimates follow the current draft, including precision");
-        check(training.settingsJson()==savedRecipe,"live draft estimates do not mutate the saved recipe");
-        auto *dataset=dialog->findChild<QComboBox *>("trainingDraft_dataset"); dataset->setCurrentIndex(-1);
-        dialog->findChild<QPushButton *>("trainingDraftSave")->click(); pump(100);
-        auto *dialogStatus=dialog->findChild<QLabel *>("trainingDialogStatus");
-        check(dialog->isVisible() && dialogStatus->property("state")=="error" && dataset->property("invalid").toBool(),"invalid dataset is explained and highlighted in the modal");
-        const auto validationMessage=dialogStatus->text(); pollTraining(training);
-        check(dialogStatus->text()==validationMessage,"live job polling does not replace modal validation feedback");
-        dialog->reject(); pump(100); check(training.settingsJson()==savedRecipe,"cancelled modal draft leaves the next recipe unchanged");
-        configure->click(); pump(350);
-        dataset=dialog->findChild<QComboBox *>("trainingDraft_dataset"); dataset->setCurrentText("support-conversations.jsonl");
-        draftRank=dialog->findChild<QSpinBox *>("trainingDraft_rank"); draftRank->setValue(32);
-        dialog->findChild<QComboBox *>("trainingDraft_quantization")->setCurrentIndex(2);
-        dialog->findChild<QPushButton *>("trainingDraftSave")->click(); pump(100);
-        const auto committed=QJsonDocument::fromJson(training.settingsJson().toUtf8()).object();
-        check(committed["rank"].toInt()==32 && committed["quantization"]=="8-bit (bitsandbytes)","saving the modal commits its explicit advanced precision");
-        auto *indexSearch=training.findChild<QLineEdit *>("trainingIndexSearch"); indexSearch->setText("no-such-run"); pump(80);
-        check(!index->isVisible() && !training.findChild<QTableWidget *>("trainingExperimentTable")->isVisible(),"no-match search replaces empty rows with an explanation");
-        indexSearch->clear(); workspace->setCurrentIndex(1); pump(80);
-        index->setFocus(); index->setCurrentRow(0); key(index,Qt::Key_Down); pump(100);
-        check(training.findChild<QLabel *>("trainingRunTitle")->text()=="support-assistant-v2","arrow keys select and display experiments");
-        check(training.findChild<QPushButton *>("trainingFollowActive")->isVisible(),"historical selection offers a direct return to the active run");
-        training.findChild<QPushButton *>("trainingFollowActive")->click(); pump(100);
-        fixture.deferTrainingCancellation=true; QMetaObject::invokeMethod(&training,"onStop"); pump(100);
-        pollTraining(training); QMetaObject::invokeMethod(&training,"onStop"); pump(80);
-        check(fixture.trainingCancels==1 && !training.findChild<QPushButton *>("trainingStopRun")->isEnabled(),"pending cancellation stays disabled across status polls and duplicate stops");
-        fixture.trainingState="cancelled"; pollTraining(training);
-        check(training.findChild<QLabel *>("trainingBadge")->text()=="Stopped","terminal cancellation replaces the stopping state");
-        check(!training.findChild<QPushButton *>("trainingStopRun")->isVisible(),"a stopped run shows no Stop control");
-        fixture.serveActiveTraining=false; workspace->setCurrentIndex(0);
-        configure->click(); pump(350); fixture.failTraining=true;
-        for (auto *button : dialog->findChildren<QPushButton *>()) if (button->property("dialogStart").toBool()) button->click();
-        pump(150);
-        check(dialog->isVisible() && dialog->findChild<QLabel *>("trainingDialogStatus")->text().contains("Could not start"),"failed submission keeps the dialog open with a recoverable error");
-        check(training.findChild<QLabel *>("trainingRunTitle")->text()=="support-assistant-v3","failed submission restores the previous recorded experiment");
-        check(dialog->grab().save(captures+"/new-run-error.png"),"capture submission error"); dialog->reject();
-        auto *feedback=training.findChild<QFrame *>("trainingFeedback");
-        check(feedback->isVisible() && feedback->mapTo(&training,QPoint()).y()<training.findChild<QWidget *>("trainingStudio")->mapTo(&training,QPoint()).y(),"submission feedback remains visible above the monitor");
-        auto *dismissStatus=training.findChild<QPushButton *>("trainingDismissStatus");
-        check(dismissStatus->width()>=30 && dismissStatus->height()>=30,"notification close has a full-size click target");
-        dismissStatus->click();
-        check(!feedback->isVisible(),"notifications can be dismissed without changing run state");
-        fixture.emptyTrainingJobs=true; training.refreshOptions(); pump(450);
-        check(training.findChild<QLabel *>("trainingRunTitle")->text()=="Your first run" && loss->sampleCount()==0,"an empty archive clears stale run details");
-        check(!loss->findChild<QPushButton *>("trainingChartExpand")->isVisible(),"an empty chart offers nothing to expand");
-        check(training.findChild<QLabel *>("trainingStatAccent")->property("empty").toBool(),"an unmeasured loss reading is shown muted");
-        check(training.grab().save(captures+"/empty-studio.png"),"capture empty Studio");
-        auto *recipe=training.findChild<QWidget *>("trainingRecipe"); auto *studio=training.findChild<QWidget *>("trainingStudio");
-        check(studio->mapTo(&training,QPoint()).y()<recipe->mapTo(&training,QPoint()).y(),"monitor remains before next recipe");
-        fprintf(stderr,"[ui-check] %s (%d failures)\n",failures?"FAIL":"PASS",failures); return failures?1:0;
+        }
+        fixture.designPreview=false; fixture.serveActiveTraining=false; fixture.emptyTrainingJobs=false; fixture.includeSubmittedTraining=false;
+        fixture.trainingState="running"; fixture.failTraining=false; fixture.deferTrainingCancellation=false; fixture.trainingCancels=0; fixture.starts=0;
+        if (trainingOnly) { fprintf(stderr,"[ui-check] %s (%d failures)\n",failures?"FAIL":"PASS",failures); return failures?1:0; }
     }
     {
         ToggleSwitch toggle("Enable feature"); toggle.resize(toggle.sizeHint()); toggle.show(); toggle.activateWindow(); pump();
@@ -2073,7 +2165,7 @@ int runUiCheck(const QString &captures) {
         check(training.computeText("utilizationTitle")=="GPU utilization" && training.computeText("utilization")=="94%" && training.litUtilizationSegments()==30,"compute card prefers the GPU reading when the device reports one");
         training.applyTelemetry(telemetry(R"({"accelerator":"SYSTEM","device":"Local system","cpu_percent":40,"used_bytes":6000000000,"total_bytes":8000000000})"));
         check(training.computeText("utilizationTitle")=="CPU utilization" && training.computeText("utilization")=="40%" && training.litUtilizationSegments()==13,"compute card shows system CPU when there is no GPU reading");
-        check(training.computeText("memory")=="6.0 GB / 8.0 GB","compute card shows measured system memory in the app's decimal units");
+        check(training.computeText("memory")=="6.0 GB of 8.0 GB","compute card shows measured system memory in the app's decimal units: "+training.computeText("memory"));
         training.applyTelemetry(telemetry(R"({"accelerator":"SYSTEM","cpu_percent":1.2})"));
         check(training.litUtilizationSegments()==1,"any measured utilization above zero lights at least one segment");
         training.applyTelemetry(telemetry(R"({"accelerator":"SYSTEM","cpu_percent":0})"));
@@ -2232,6 +2324,7 @@ int runUiCheck(const QString &captures) {
             for (const auto &[name,panel] : panels) {
                 panel->resize(width,628); panel->show(); pump();
                 auto *scroll = panel->findChild<QScrollArea *>("cardScroll");
+                if (!scroll) scroll = panel->findChild<QScrollArea *>("trainingRunScroll");   // Training scrolls its run view (Task 6.1)
                 check(panel->width() <= width && panel->height() <= 628 && (!scroll || scroll->horizontalScrollBar()->maximum()==0),
                       QString("%1 fits %2px in %3 mode").arg(name).arg(width).arg(dark?"dark":"light"));
                 capture(panel,QString("%1-%2-%3").arg(dark?"dark":"light").arg(width).arg(name));
@@ -2243,10 +2336,11 @@ int runUiCheck(const QString &captures) {
                     settings.selectCategory(3); pump();
                 }
                 if (width == 848 && (name == "settings" || name == "training")) {
-                    if (name=="training") {
-                        training.findChild<QPushButton *>("trainingSettingsToggle")->setChecked(true); pump();
+                    QComboBox *combo = panel->findChild<QComboBox *>();
+                    if (name=="training") {   // the comparison's run picker: Training's visible dropdown (Task 6.1)
+                        training.findChild<QPushButton *>("trainingCompareAction")->click(); pump();
+                        combo = training.findChild<QComboBox *>("compareRunA");
                     }
-                    auto *combo = panel->findChild<QComboBox *>();
                     if(name=="settings")for(auto *candidate:settings.findChildren<QComboBox *>())if(candidate->accessibleName()=="Default inference engine")combo=candidate;
                     const int previous = combo->currentIndex();
                     combo->setFocus();
@@ -2271,6 +2365,7 @@ int runUiCheck(const QString &captures) {
                               name + " dropdown supports keyboard selection");
                         combo->setCurrentIndex(previous);
                     }
+                    if (name=="training") if (auto *close=training.findChild<QPushButton *>("trainingCompareClose")) close->click();
                 }
                 panel->hide();
             }
@@ -2903,66 +2998,38 @@ int runUiCheck(const QString &captures) {
     check(button(&knowledge,"Search")->isEnabled() && knowledge.findChild<QLabel *>("statusLabel")->property("state")=="error","document query failure recovers controls");
     knowledge.hide(); models.hide();
 
+    {
+        // Before the run list arrives (no backend yet): the header keeps its height and the loading note sits under it.
+        TrainingPanel loading; loading.resize(1104,760); loading.show(); pump(80);
+        auto *header=loading.findChild<QWidget *>("trainingHeader"); auto *note=loading.findChild<QWidget *>("trainingLoading");
+        const int headerBottom=header?header->geometry().bottom():0;
+        check(header && note && note->isVisible() && header->height()<=80 && note->mapTo(&loading,QPoint()).y()<headerBottom+60,
+              "while runs load, the header stays its own height and the loading note sits under it: header "+QString::number(header?header->height():-1)+
+              "px, note at "+QString::number(note?note->mapTo(&loading,QPoint()).y():-1));
+    }
     int completed=0;
     QObject::connect(&training,&TrainingPanel::trainingCompleted,[&completed](){ ++completed; });
-    training.show(); pump();
+    training.resize(1104,760); training.show(); pump();
     auto *start=button(&training,"Start Training");
     auto *lossChart=training.findChild<TrainingChart *>("trainingLossChart");
     auto *runs=training.findChild<QListWidget *>("trainingRuns");
-    auto *visualise=training.findChildren<QCheckBox *>().last();
-    for (auto *box : training.findChildren<QCheckBox *>()) if (box->text()=="Visualisation") visualise=box;
-    check(visualise->isChecked(),"training defaults to visualisation");
-    runs->setCurrentRow(0); pump();
-    check(lossChart->sampleCount()==6,"Studio restores the most recent saved experiment when idle");
-    auto *settingsToggle=training.findChild<QPushButton *>("trainingSettingsToggle");
-    auto *archiveToggle=training.findChild<QPushButton *>("trainingArchiveToggle");
-    check(settingsToggle && archiveToggle,"training exposes recipe settings and experiment archive");
-    auto *workspace=training.findChild<SegmentedTabBar *>("trainingWorkspaceTabs");
-    auto *metricTabs=training.findChild<SegmentedTabBar *>("trainingMetricTabs");
-    check(workspace && workspace->currentIndex()==0 && workspace->tabText(0)=="Studio",
-          "training opens in Studio with Observatory second");
-    auto *studio=training.findChild<QWidget *>("trainingStudio");
-    auto *recipe=training.findChild<QWidget *>("trainingRecipe");
-    check(recipe->mapTo(&training,QPoint()).y()<studio->mapTo(&training,QPoint()).y(),
-          "Train comes above the previous run in Studio");
-    {
-        auto *title=recipe->findChild<QLabel *>("trainingRecipeTitle");
-        auto *reuseButton=training.findChild<QPushButton *>("trainingReuseRun");
-        check(title && title->text()=="Train" && reuseButton && reuseButton->text().startsWith("Use in Train"),
-              "the next-run recipe is called Train");
-    }
-    training.resize(1104,1520);
-    settingsToggle->setChecked(true); pump(250);
-    capture(&training,"training-iteration2-setup");
-    Theme::setDark(false); pump(); capture(&training,"training-iteration2-setup-light");
-    Theme::setDark(true);
-    settingsToggle->setChecked(false); workspace->setCurrentIndex(1); archiveToggle->setChecked(true); pump(250);
-    check(training.findChild<QTableWidget *>("trainingExperimentTable")->isVisible() && lossChart->isVisible(),"experiment table stays alongside the live canvas");
-    {
-        // Each experiment row must give its name and date their full line height, or the glyphs are cut in half.
-        auto *table=training.findChild<QTableWidget *>("trainingExperimentTable");
-        bool roomy=table->rowCount()>0; QString squeezed;
-        for (int r=0;r<table->rowCount();++r) {
-            auto *cell=table->cellWidget(r,0);
-            if (!cell) { roomy=false; continue; }
-            for (auto *label : cell->findChildren<QLabel *>())
-                if (label->height()<label->sizeHint().height()) { roomy=false; squeezed+=QString(" row%1:%2<%3").arg(r).arg(label->height()).arg(label->sizeHint().height()); }
-        }
-        check(roomy,"experiment table: names and dates keep their full line height, nothing is clipped"+squeezed);
-        const int lastBottom=table->rowCount()>0?table->visualRect(table->model()->index(table->rowCount()-1,0)).bottom():0;
-        check(table->rowCount()>0 && (lastBottom<table->viewport()->height() || table->height()>=350),"experiment table: the last row is fully inside the table, not cut off at the bottom");
-        bool switchesFit=true; QString switchDetail;
-        for (auto *toggle : training.findChildren<ToggleSwitch *>()) {
-            if (!toggle->isVisible() || toggle->text().isEmpty()) continue;
-            const int needed=toggle->labelLeft()+toggle->fontMetrics().horizontalAdvance(toggle->text());
-            if (toggle->width()<needed) { switchesFit=false; switchDetail+=QString(" %1:%2<%3").arg(toggle->text()).arg(toggle->width()).arg(needed); }
-        }
-        check(switchesFit,"training switches: every label fits inside its switch, none is cut at the edge"+switchDetail);
-        capture(table,"training-experiments-dark");
-        Theme::setDark(false); pump(); capture(table,"training-experiments-light"); Theme::setDark(true); pump();
-    }
+    auto *inspector=training.findChild<QWidget *>("trainingInspector");
+    auto inspectorText=[inspector] { QStringList t; for (auto *l : inspector->findChildren<QLabel *>()) t << l->text(); return t.join("|"); };
+    auto rawAction=[&training]() -> QAction * {
+        auto *menu=training.findChild<QMenu *>("trainingRunMenu"); emit menu->aboutToShow();
+        for (auto *action : menu->actions()) if (action->text()=="Raw job data") return action;
+        return nullptr;
+    };
+    check(rawAction() && !rawAction()->isChecked(),"a run opens on its charts, not its raw data");
+    check(lossChart->sampleCount()==6,"Training shows the most recent saved run when nothing is training");
     auto *compareA=training.findChild<QComboBox *>("compareRunA");
     auto *compareB=training.findChild<QComboBox *>("compareRunB");
+    auto *compareAction=training.findChild<QPushButton *>("trainingCompareAction");
+    auto *center=training.findChild<QStackedWidget *>("trainingCenter");
+    auto *compareView=training.findChild<QWidget *>("trainingCompareView");
+    check(compareAction && center && compareView && !compareView->isVisible(),"Compare runs is a header action and the comparison starts closed");
+    compareAction->click(); pump(250);
+    check(compareView->isVisible() && compareA->isVisible(),"Compare runs opens the comparison view in place of the run");
     compareA->setCurrentIndex(1); compareB->setCurrentIndex(2); pump(650);
     auto *comparisonLoss=training.findChild<TrainingChart *>("comparisonLossChart");
     check(comparisonLoss->sampleCount()==7,"comparison overlays both measured histories without interpolation");
@@ -2970,54 +3037,48 @@ int runUiCheck(const QString &captures) {
     check(comparisonTable->item(8,1)->text()=="8" && comparisonTable->item(8,2)->text()=="16",
           "comparison shows each run's saved rank rather than current setup");
     check(comparisonTable->item(6,2)->text()=="—","comparison leaves missing validation unmeasured");
-    auto *method=training.findChild<QComboBox *>("trainingMethod");
-    check(!(method->model()->flags(method->model()->index(2,0)) & Qt::ItemIsEnabled),"full fine-tuning is unavailable in the method chooser");
-    if (auto *scroll=training.findChild<QScrollArea *>("cardScroll"))
-        scroll->verticalScrollBar()->setValue(scroll->verticalScrollBar()->maximum());
-    capture(&training,"training-iteration2-compare");
-    Theme::setDark(false); pump(); capture(&training,"training-iteration2-compare-light");
-    Theme::setDark(true);
+    capture(&training,"training-compare");
     compareB->setCurrentIndex(1); pump();
     check(comparisonLoss->sampleCount()==0,"comparison requires distinct runs");
-    check(lossChart->sampleCount()==6,"invalid comparison removes the stale baseline from the primary chart");
     compareB->setCurrentIndex(2);
     training.refreshOptions(); pump();
     check(compareB->currentData().toString()=="older-job","comparison selection survives history refresh by identity");
-    archiveToggle->setChecked(false);
+    auto *closeCompare=training.findChild<QPushButton *>("trainingCompareClose");
+    check(closeCompare,"the comparison view has a way back to the run");
+    if (closeCompare) closeCompare->click();
+    pump(100);
+    check(!compareView->isVisible() && training.findChild<QWidget *>("trainingRunView")->isVisible(),"closing the comparison shows the run again");
+    auto *method=training.findChild<QComboBox *>("trainingMethod");
+    check(!(method->model()->flags(method->model()->index(2,0)) & Qt::ItemIsEnabled),"full fine-tuning is unavailable in the method chooser");
     const auto preset=QJsonDocument::fromJson(training.settingsJson().toUtf8()).object();
     auto changed=preset; changed["dropout"]=0.12; changed["validationSplit"]=10;
     training.applySettingsJson(QString::fromUtf8(QJsonDocument(changed).toJson()));
     QMetaObject::invokeMethod(&training,"onStart"); QMetaObject::invokeMethod(&training,"onStart"); pump();
     check(fixture.starts==1 && !start->isEnabled(),"training ignores duplicate starts");
     check(runs->isEnabled(),"past run review remains available during active training");
-    check(method->isEnabled() && settingsToggle->isEnabled(),"next recipe remains editable while the active run keeps its saved settings");
+    check(method->isEnabled(),"the next recipe stays editable while the active run keeps its saved settings");
     check(lossChart->sampleCount()==6 && lossChart->accessibleDescription().contains("measured samples"),"live loss chart uses raw history including validation");
-    check(training.findChild<QLabel *>("trainingConfiguration")->text().contains("LoRA rank: 8"),
-          "run context uses the saved backend configuration");
+    check(inspectorText().contains("8 / 16"),"the inspector reads the run's saved backend configuration: "+inspectorText());
+    {
+        QStringList ids; for (int i=0;i<runs->count();++i) if (!runs->item(i)->data(Qt::UserRole).toString().isEmpty()) ids << runs->item(i)->data(Qt::UserRole).toString();
+        check(!ids.isEmpty() && ids.first()=="fixture-job","a started run is pinned first in the list: "+ids.join(","));
+    }
+    auto *metricTabs=training.findChild<SegmentedTabBar *>("trainingMetricTabs");
     metricTabs->setCurrentIndex(1); pump(220);
     check(!lossChart->isVisible(),"metric tabs select a single primary chart");
-    metricTabs->setCurrentIndex(0); workspace->setCurrentIndex(1); pump(650);
-    check(training.findChild<QWidget *>("trainingObservatorySignals")->isVisible() && runs->isVisible(),
-          "Observatory exposes secondary signals and experiment history");
-    capture(&training,"training-observatory-native");
-    Theme::setDark(false); pump(); capture(&training,"training-observatory-native-light"); Theme::setDark(true);
-    workspace->setCurrentIndex(0); pump();
-    check(!training.findChild<QWidget *>("trainingObservatorySignals")->isVisible(),
-          "Studio restores the focused primary signal view");
+    metricTabs->setCurrentIndex(0); pump(100);
     check(fixture.trainingRequest["dropout"].toDouble()==0.12 && fixture.trainingRequest["validation_split"].toDouble()==0.1,"training sends configured dropout and validation fraction");
     pollTraining(training);
     check(lossChart->sampleCount()==6,"repeated status polls do not duplicate chart samples");
     pump(600);
     capture(&training,"training-running");
-    visualise->setChecked(false); pump();
-    check(training.findChild<QPlainTextEdit *>("trainingRawData")->isVisible() && !lossChart->isVisible(),"raw data toggle replaces visualisation");
+    rawAction()->trigger(); pump();
+    check(training.findChild<QPlainTextEdit *>("trainingRawData")->isVisible() && !lossChart->isVisible(),"raw data replaces the charts");
     check(QJsonDocument::fromJson(training.findChild<QPlainTextEdit *>("trainingRawData")->toPlainText().toUtf8()).object()["history"].toArray().size()==6,"raw view contains actual run history");
-    visualise->setChecked(true); pump(600);
-    training.resize(1104,1240); pump();
-    capture(&training,"training-running-full");
-    Theme::setDark(false); pump(); capture(&training,"training-running-full-light");
-    Theme::setDark(true); training.resize(1104,628); pump();
-    check(training.findChild<QWidget *>("trainingCharts")->isVisible(),"Studio keeps the selected chart visible in a compact window");
+    rawAction()->trigger(); pump(600);
+    Theme::setDark(false); pump(); capture(&training,"training-running-light");
+    Theme::setDark(true); training.resize(848,628); pump();
+    check(training.findChild<QWidget *>("trainingCharts")->isVisible(),"the selected chart stays visible in a compact window");
     fixture.trainingStatusCode=503;
     pollTraining(training);
     check(!start->isEnabled() && lossChart->sampleCount()==6,"status outage keeps run tracked and preserves measurements");
@@ -3030,19 +3091,18 @@ int runUiCheck(const QString &captures) {
     QMetaObject::invokeMethod(&training,"onStop"); pump(); pollTraining(training);
     check(start->isEnabled() && completed==0 && training.findChild<QLabel *>("metricValue")->text()=="Training stopped","cancelled training resets controls without reporting completion");
     auto *reuse=training.findChild<QPushButton *>("trainingReuseRun");
-    check(reuse->isEnabled() && lossChart->sampleCount()==6,"stopped run retains measurements and can seed another recipe");
+    check(reuse->isVisibleTo(&training) && reuse->isEnabled() && lossChart->sampleCount()==6,"stopped run retains measurements and can seed another recipe");
     reuse->click(); pump();
-    auto *reuseDialog=training.findChild<QDialog *>("trainingRunDialog");
+    auto *reuseDialog=training.findChild<QDialog *>("trainingNewRun");
     check(reuseDialog->findChild<QSpinBox *>("trainingDraft_rank")->value()==8 &&
           reuseDialog->findChild<QLineEdit *>("trainingDraft_adapterName")->text()=="support-tone-v2-next",
           "use as next run creates a draft of the saved settings with a new name");
     reuseDialog->reject();
-    check(training.findChild<QLabel *>("trainingConfiguration")->text().contains("LoRA rank: 8"),
-          "next recipe editing leaves the previous run context intact");
+    check(inspectorText().contains("8 / 16"),"next recipe editing leaves the run's configuration intact");
     auto *runSearch=training.findChild<QLineEdit *>("trainingRunSearch");
     runSearch->setText("no-such-experiment"); pump();
     bool allHidden=true; for(int i=0;i<runs->count();++i) allHidden &= runs->item(i)->isHidden();
-    check(allHidden,"experiment search filters the local run list"); runSearch->clear();
+    check(allHidden,"run search filters the local run list"); runSearch->clear();
     fixture.failTraining=true; QMetaObject::invokeMethod(&training,"onStart"); pump();
     check(start->isEnabled() && training.findChild<QLabel *>("statusLabel")->property("state")=="error","training submission failure is recoverable");
     fixture.failTraining=false; fixture.trainingState="done"; QMetaObject::invokeMethod(&training,"onStart"); pump();
@@ -3050,36 +3110,30 @@ int runUiCheck(const QString &captures) {
     fixture.trainingState="running"; fixture.serveActiveTraining=true;
     training.refreshOptions(); pump();
     check(!start->isEnabled() && lossChart->sampleCount()==6,"training page reconnects to an existing active backend job");
+    {
+        // Recents lists the live run with its percent, plus at most five runs finished in the last 14 days.
+        const auto recents=training.recentRuns();
+        QStringList recentIds; for (const auto &item : recents) recentIds << item.id;
+        const bool liveListed=std::any_of(recents.cbegin(),recents.cend(),[](const RecentItem &item) { return item.id=="fixture-job" && item.live && item.meta.endsWith("%"); });
+        const bool allRuns=std::all_of(recents.cbegin(),recents.cend(),[](const RecentItem &item) { return item.kind=="run"; });
+        const bool recentOnly=std::all_of(recents.cbegin(),recents.cend(),[](const RecentItem &item) {
+            return item.live || (item.updated.isValid() && item.updated.daysTo(QDateTime::currentDateTimeUtc())<=14); });
+        check(liveListed && allRuns && recentOnly && recents.size()<=6,"Recents gets the live run with its percent and only recent finished runs: "+recentIds.join(","));
+    }
     fixture.serveActiveTraining=false;
     QMetaObject::invokeMethod(&training,"onStop"); pump();
     pollTraining(training);
     check(start->isEnabled() && completed==1,"reattached run supports cancellation");
-    settingsToggle->setChecked(true);
+    // Runs opened from elsewhere (Home, Library, status bar, search, Recents) select the run here.
+    training.showRun("older-job"); pump(150);
+    check(training.findChild<QLabel *>("trainingRunTitle")->text()=="support-tone-baseline" && runs->currentItem() && runs->currentItem()->data(Qt::UserRole)=="older-job",
+          "showRun selects that run in the list and shows it");
+    training.showRun("no-such-run"); pump(150);
+    check(training.findChild<QLabel *>("statusLabel")->text().contains("no longer in the local training history"),"a run that is gone says so");
     training.resize(848,628); pump();
-    bool trainingFits=true; for(auto *scroll:training.findChildren<QScrollArea *>()) trainingFits &= scroll->horizontalScrollBar()->maximum()==0;
-    if (!trainingFits) for(auto *scroll:training.findChildren<QScrollArea *>()) {
-        if (!scroll->horizontalScrollBar()->maximum()) continue;
-        fprintf(stderr,"[ui-check] overflow: viewport=%d widget=%d minimum=%d hint=%d\n",scroll->viewport()->width(),scroll->widget()->width(),scroll->widget()->minimumSizeHint().width(),scroll->widget()->sizeHint().width());
-        for(auto *child:scroll->widget()->findChildren<QWidget *>())
-            if(child->minimumSizeHint().width()>scroll->viewport()->width()-30)
-                fprintf(stderr,"[ui-check] wide child: %s %s minimum=%d hint=%d\n",child->metaObject()->className(),qUtf8Printable(child->objectName()),child->minimumSizeHint().width(),child->sizeHint().width());
-    }
-    check(trainingFits,"expanded training settings fit without horizontal scrolling");
-    capture(&training,"training-expanded-compact"); training.hide();
-    TrainingRunPanel runReview; runReview.setBackendClient(&client);
-    check(runReview.findChild<ToggleSwitch *>()!=nullptr,"run review uses the shared switch presentation");
-    QString requestedRun;
-    QObject::connect(&training,&TrainingPanel::runDetailsRequested,[&](const QString &id) { requestedRun=id; });
-    QMetaObject::invokeMethod(runs,"itemActivated",Q_ARG(QListWidgetItem *,runs->item(0)));
-    check(requestedRun=="past-job","past run activation opens run review by job identity");
-    // Rewritten (Task 5.1): an adapter's View run is checked in the Library block.
-    fixture.trainingState="done";
-    runReview.resize(1104,1000); runReview.show(); runReview.openRun("fixture-job"); pump(650);
-    check(runReview.findChild<QPlainTextEdit *>("runRawData")->toPlainText().contains("support-tone-v2"),"run review loads the requested run and configuration");
-    capture(&runReview,"training-run-review");
-    for (auto *box : runReview.findChildren<QCheckBox *>()) if (box->text()=="Visualisation") box->setChecked(false);
-    check(runReview.findChild<QPlainTextEdit *>("runRawData")->isVisible(),"run review supports raw data mode");
-    runReview.hide();
+    bool trainingFits=true; for(auto *scroll:training.findChildren<QScrollArea *>()) if (scroll->isVisible()) trainingFits &= scroll->horizontalScrollBar()->maximum()==0;
+    check(trainingFits,"Training fits 848px without horizontal scrolling");
+    capture(&training,"training-compact"); training.hide();
     TrainingChart animated("loss"); animated.resize(420,180); animated.show();
     QSettings().setValue("appearance/studio3ReducedMotion",false);
     QJsonArray animationSamples{QJsonObject{{"step",1},{"loss",2.0}},QJsonObject{{"step",10},{"loss",1.0}}};
@@ -3176,9 +3230,8 @@ int runUiCheck(const QString &captures) {
         // Text-fit guard: at every interface size, in both themes and at a wide and a small window, nothing may be elided or cut.
         const int storedSize=QSettings().value("appearance/interfaceSize",1).toInt();
         const bool wasDark=Theme::isDark();
-        auto *settingsToggle=training.findChild<QPushButton *>("trainingSettingsToggle");
-        auto *archiveToggle=training.findChild<QPushButton *>("trainingArchiveToggle");
-        auto *workspaceTabs=training.findChild<SegmentedTabBar *>("trainingWorkspaceTabs");
+        auto *compareAction=training.findChild<QPushButton *>("trainingCompareAction");
+        auto *closeCompare=training.findChild<QPushButton *>("trainingCompareClose");
         const QList<QPair<QString,QWidget *>> pages={{"library",&models},{"training",&training},{"adapters",&adapters},{"knowledge",&knowledge},{"chat",&chat}};
         ChatPanel drawerChat; auto *drawerKnowledge=new RagPanel; drawerChat.setKnowledgePanel(drawerKnowledge);   // the real chat page with its Knowledge drawer
         drawerKnowledge->setBackendClient(&client);   // real model details, so wrapped text is measured at every size
@@ -3195,17 +3248,12 @@ int runUiCheck(const QString &captures) {
                         const bool shoot=size==2 && width==1104 && !captures.isEmpty();   // Large-size review images
                         const QString shotName=QString("large-%1-").arg(dark?"dark":"light");
                         if (shoot) capture(page.second,shotName+page.first);
-                        if (page.second==&training && settingsToggle && workspaceTabs && archiveToggle) {
-                            settingsToggle->setChecked(true); pump(150);
-                            auto setup=TextFit::clippedText(&training);
-                            check(setup.isEmpty(),TextFit::describe(sizeName,QString("training setup, %1px wide").arg(width),setup));
-                            if (shoot) capture(&training,shotName+"training-setup");
-                            settingsToggle->setChecked(false);
-                            workspaceTabs->setCurrentIndex(1); archiveToggle->setChecked(true); pump(150);
-                            auto observatory=TextFit::clippedText(&training);
-                            check(observatory.isEmpty(),TextFit::describe(sizeName,QString("training observatory, %1px wide").arg(width),observatory));
-                            if (shoot) capture(&training,shotName+"training-observatory");
-                            archiveToggle->setChecked(false); workspaceTabs->setCurrentIndex(0); pump(100);
+                        if (page.second==&training && compareAction && closeCompare) {
+                            compareAction->click(); pump(150);
+                            auto comparison=TextFit::clippedText(&training);
+                            check(comparison.isEmpty(),TextFit::describe(sizeName,QString("training comparison, %1px wide").arg(width),comparison));
+                            if (shoot) capture(&training,shotName+"training-compare");
+                            closeCompare->click(); pump(100);
                         }
                         page.second->hide();
                     }
@@ -5265,6 +5313,25 @@ int runUiCheck(const QString &captures) {
               list->fontMetrics().horizontalAdvance(longTitle)>list->viewport()->width() && row->data(ChatHistoryList::kRecentKindRole).toString()=="chat",
               "a long chat title in Recents is elided in its row and kept whole in the tooltip");
         check(bar.history()->extraItems().isEmpty(),"Recents holds only chats until runs and projects report in");
+        {
+            // Task 6.1: training runs join the chats in Recents, newest first, a live one with its percent.
+            RecentItem live{"run-live","run","support-tone-v3","42%",true,QDateTime::currentDateTimeUtc().addSecs(60)};
+            RecentItem old{"run-old","run","support-tone-v1","",false,QDateTime::currentDateTimeUtc().addDays(-2)};
+            bar.history()->setExtraItems({old,live}); pump();
+            QStringList order; for (int i=0;list && i<list->count();++i) if (!list->item(i)->data(Qt::UserRole).toString().isEmpty()) order << list->item(i)->data(Qt::UserRole).toString();
+            check(order==QStringList{"run-live",chats.first().id,"run-old"},"Recents mixes runs and chats newest first: "+order.join(","));
+            QListWidgetItem *liveRow=nullptr; for (int i=0;list && i<list->count();++i) if (list->item(i)->data(Qt::UserRole)=="run-live") liveRow=list->item(i);
+            check(liveRow && liveRow->data(ChatHistoryList::kRecentKindRole).toString()=="run" && liveRow->data(ChatHistoryList::kLiveRole).toBool() &&
+                  liveRow->data(ChatHistoryList::kMetaRole).toString()=="42%","a live run row carries its kind, live state and percent");
+            QStringList headings; for (int i=0;list && i<list->count();++i) if (!list->item(i)->data(ChatHistoryList::kSectionKeyRole).toString().isEmpty()) headings << list->item(i)->text();
+            check(headings.contains("Chats and runs"),"the group holding runs is labelled Chats and runs: "+headings.join(","));
+            QString openedKind,openedId; int chatOpens=0;
+            QObject::connect(bar.history(),&ChatHistoryList::itemOpenRequested,[&](const QString &kind,const QString &id) { openedKind=kind; openedId=id; });
+            QObject::connect(bar.history(),&ChatHistoryList::openRequested,[&chatOpens](const QString &) { ++chatOpens; });
+            if (liveRow) emit list->itemClicked(liveRow);
+            check(openedKind=="run" && openedId=="run-live" && chatOpens==0,"clicking a run in Recents asks to open that run, not a chat");
+            bar.history()->setExtraItems({}); pump();
+        }
         check(bar.findChild<QLabel *>("hubSectionTitle") && bar.findChild<QLabel *>("hubSectionTitle")->text()=="Recents","the chat list is titled Recents");
     }
     {

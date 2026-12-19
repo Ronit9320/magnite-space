@@ -24,7 +24,7 @@ does ML. Root `AGENTS.md` has build and verify commands; `CONTRIBUTING.md` has t
 
 Workspaces by feature: Home `homepanel` (renders from `AppState`); Chat `chatpanel` (+ `chatbubble`, `messagerow`, `chattree`, `chatstore`,
 `chathistorycontroller`, `greeting`); Models `modelspanel`, `modelcard`; Model Hub `modelhubpanel`;
-Downloads `downloadspanel`; Library `librarypanel`; Training `trainingpanel`, `trainingrunpanel`;
+Downloads `downloadspanel`; Library `librarypanel`; Training `trainingpanel` (runs list, run view, inspector);
 Knowledge (RAG) `ragpanel`, `ragdoccard`, `ragparams`; Adapters `adapterspanel`, `adaptercard`;
 Docs `docspanel`, `docslibrary`, `widgets/docscontentview`; Settings `settingspanel`,
 `widgets/settingswindow`; Blueprints `blueprint*` — see `src/panels/AGENTS.md`.

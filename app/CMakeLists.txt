@@ -185,8 +185,8 @@ set(MAGNITE_SOURCES
     src/panels/ragparams.h
     src/panels/settingspanel.cpp
     src/panels/trainingpanel.cpp
-    src/panels/trainingrunpanel.cpp
-    src/panels/trainingrunpanel.h
+    src/panels/newrundialog.cpp
+    src/panels/newrundialog.h
 
     # Shared widgets
     src/widgets/attachmenttray.cpp

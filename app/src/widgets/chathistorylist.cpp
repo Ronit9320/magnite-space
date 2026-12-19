@@ -127,12 +127,20 @@ public:
             return;
         }
 
-        // A chat: its age at the right, or ⋯ while the pointer is over it.
-        if (hover) {
+        // A chat: its age at the right, or ⋯ while the pointer is over it. A run has no menu; a live one shows its percent.
+        const QString recentKind = index.data(ChatHistoryList::kRecentKindRole).toString();
+        const bool chat = recentKind.isEmpty() || recentKind == QStringLiteral("chat");
+        const QString meta = index.data(ChatHistoryList::kMetaRole).toString();
+        if (hover && chat) {
             const QRect more = moreRect(row, nested);
             icon("ellipsis", QColor(Theme::textSecondary()), 14)
                 .paint(painter, QRect(more.center().x() - 6, more.center().y() - 6, 14, 14));
             right = more.left() - 2;
+        } else if (index.data(ChatHistoryList::kLiveRole).toBool() && !meta.isEmpty()) {
+            painter->setFont(small);
+            painter->setPen(QColor(Theme::statusSuccess()));
+            painter->drawText(QRect(left, pill.top(), right - left + 1, pill.height()), Qt::AlignRight | Qt::AlignVCenter, meta);
+            right -= smallMetrics.horizontalAdvance(meta) + 8;
         } else {
             const QString age = ChatHistoryList::relativeAge(index.data(ChatHistoryList::kUpdatedRole).toDateTime(),
                                                              QDateTime::currentDateTimeUtc());
@@ -145,7 +153,6 @@ public:
         }
         // The kind icon: Recents will also hold training runs and blueprint projects.
         static const QHash<QString, QString> kindIcons{{"chat", "message-circle"}, {"run", "graduation-cap"}, {"blueprint", "layers"}};
-        const QString recentKind = index.data(ChatHistoryList::kRecentKindRole).toString();
         icon(kindIcons.value(recentKind.isEmpty() ? QStringLiteral("chat") : recentKind, QStringLiteral("message-circle")),
              QColor(Theme::textMuted()), kKindIcon)
             .paint(painter, QRect(left, pill.center().y() - kKindIcon / 2, kKindIcon, kKindIcon));
@@ -223,6 +230,12 @@ ChatHistoryList::ChatHistoryList(QWidget *parent)
         const QString key = item->data(kSectionKeyRole).toString();
         if (!key.isEmpty()) {
             toggleSection(key);
+            return;
+        }
+        const QString kind = item->data(kRecentKindRole).toString();
+        if (!kind.isEmpty() && kind != QStringLiteral("chat")) {
+            emit itemOpenRequested(kind, item->data(Qt::UserRole).toString());
+            highlightOpen();
             return;
         }
         requestOpen(item->data(Qt::UserRole).toString());
@@ -432,16 +445,45 @@ void ChatHistoryList::rebuild() {
                 }
             }
         }
-        if (!other.isEmpty()) {
-            addHeading("recents", "Chats", false);
-            if (open("recents"))
-                for (const auto &chat : other) addChat(chat);
+        // Runs (and later projects) join the chats here, newest first.
+        QList<RecentItem> extras;
+        for (const auto &extra : m_extraItems)
+            if (extra.title.contains(query, Qt::CaseInsensitive)) extras.append(extra);
+        if (!other.isEmpty() || !extras.isEmpty()) {
+            const bool runs = std::any_of(extras.cbegin(), extras.cend(), [](const RecentItem &e) { return e.kind == QStringLiteral("run"); });
+            addHeading("recents", runs ? "Chats and runs" : "Chats", false);
+            if (open("recents")) {
+                std::stable_sort(extras.begin(), extras.end(), [](const RecentItem &a, const RecentItem &b) { return a.updated > b.updated; });
+                int next = 0;
+                const auto addExtra = [this](const RecentItem &extra) {
+                    auto *item = new QListWidgetItem(extra.title, m_list);
+                    item->setData(Qt::UserRole, extra.id);
+                    item->setToolTip(extra.meta.isEmpty() ? extra.title : extra.title + " · " + extra.meta);
+                    item->setSizeHint(QSize(0, kRowHeight));
+                    item->setData(kKindRole, ChatRow);
+                    item->setData(kNestedRole, false);
+                    item->setData(kUpdatedRole, extra.updated);
+                    item->setData(kRecentKindRole, extra.kind);
+                    item->setData(kLiveRole, extra.live);
+                    item->setData(kMetaRole, extra.meta);
+                };
+                for (const auto &chat : other) {
+                    while (next < extras.size() && extras.at(next).updated > chat.updated) addExtra(extras.at(next++));
+                    addChat(chat);
+                }
+                while (next < extras.size()) addExtra(extras.at(next++));
+            }
         }
     }
     highlightOpen();
     updateHeights();
     m_list->doItemsLayout();   // brings the scroll range up to date so the old position can be restored
     m_list->verticalScrollBar()->setValue(scroll);
+}
+
+void ChatHistoryList::setExtraItems(const QList<RecentItem> &items) {
+    m_extraItems = items;
+    rebuild();
 }
 
 void ChatHistoryList::setUnreadableCount(int count) {
@@ -516,6 +558,8 @@ void ChatHistoryList::showMenuAt(const QPoint &viewportPos) {
     QListWidgetItem *item = m_list->itemAt(viewportPos);
     if (!item) item = m_list->currentItem();
     if (!item) return;
+    const QString kind = item->data(kRecentKindRole).toString();
+    if (!kind.isEmpty() && kind != QStringLiteral("chat")) return;   // runs have no menu
     showMenuFor(item->data(Qt::UserRole).toString(), m_list->viewport()->mapToGlobal(viewportPos));
 }
 
@@ -532,7 +576,9 @@ bool ChatHistoryList::eventFilter(QObject *watched, QEvent *event) {
         const auto *mouse = static_cast<QMouseEvent *>(event);
         const QPoint pos = mouse->position().toPoint();
         QListWidgetItem *item = m_list->itemAt(pos);
-        if (mouse->button() == Qt::LeftButton && item && item->data(kKindRole).toInt() == ChatRow) {
+        const QString rowKind = item ? item->data(kRecentKindRole).toString() : QString();
+        if (mouse->button() == Qt::LeftButton && item && item->data(kKindRole).toInt() == ChatRow &&
+            (rowKind.isEmpty() || rowKind == QStringLiteral("chat"))) {
             const QRect more = moreRect(m_list->visualItemRect(item), item->data(kNestedRole).toBool());
             if (more.contains(pos)) {
                 showMenuFor(item->data(Qt::UserRole).toString(), m_list->viewport()->mapToGlobal(more.bottomLeft()));
@@ -553,6 +599,13 @@ bool ChatHistoryList::eventFilter(QObject *watched, QEvent *event) {
             toggleSection(m_list->currentItem()->data(kSectionKeyRole).toString());
             return true;
         }
+        const QString rowKind = m_list->currentItem() ? m_list->currentItem()->data(kRecentKindRole).toString() : QString();
+        const bool chatRow = rowKind.isEmpty() || rowKind == QStringLiteral("chat");
+        if ((key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter) && !chatRow) {
+            emit itemOpenRequested(rowKind, id);
+            return true;
+        }
+        if (key->key() == Qt::Key_Delete && !chatRow) return true;
         if (key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter) {
             requestOpen(id);
             return true;

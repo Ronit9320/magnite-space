@@ -22,7 +22,6 @@
 #include <QRegularExpression>
 #include <QResizeEvent>
 #include "panels/trainingpanel.h"
-#include "panels/trainingrunpanel.h"
 #include "panels/ragpanel.h"
 #include "testing/ragparams_tests.h"
 #include "panels/chatpanel.h"
@@ -274,9 +273,12 @@ void MainWindow::setupUi() {
         setBackendState("starting", "Connecting");
         startBackend();
     });
-    connect(m_statusBar, &AppStatusBar::itemActivated, this, [this](const QString &kind, const QString &) {
+    connect(m_statusBar, &AppStatusBar::itemActivated, this, [this](const QString &kind, const QString &id) {
         if (kind == "download") openModels(ModelsTab::Downloads);
-        else if (kind == "training") switchPanel(PanelTraining);
+        else if (kind == "training") {
+            // A run's activity opens that run; the bare item opens the workspace.
+            if (id.startsWith("training:")) openTrainingRun(id.mid(9)); else switchPanel(PanelTraining);
+        }
         else if (kind == "blueprint") switchPanel(PanelBlueprints);
         else if (kind == "indexing") openKnowledge();
         else if (kind == "model") { switchPanel(PanelChat); if (m_appState->model() == AppState::Model::None) m_chatPanel->openModelPicker(); }
@@ -595,13 +597,13 @@ void MainWindow::setupUi() {
     auto *canvasLayout = new QVBoxLayout(m_background);
     canvasLayout->setContentsMargins(0,0,0,0);
     m_workspacePages=new QStackedWidget(this);
-    m_runPanel=new TrainingRunPanel();
-    m_workspacePages->addWidget(m_stack); m_workspacePages->addWidget(m_runPanel);
+    m_workspacePages->addWidget(m_stack);
+    // Every route into a run (Home, Library, search, status bar, Recents) selects it in Training's runs list.
     auto openRun=[this](const QString &id) { openTrainingRun(id); };
-    connect(m_trainingPanel,&TrainingPanel::runDetailsRequested,this,openRun);
     connect(m_homePanel,&HomePanel::openRunRequested,this,openRun);
     connect(m_libraryPanel,&LibraryPanel::runDetailsRequested,this,openRun);
-    connect(m_runPanel,&TrainingRunPanel::backRequested,this,[this] { switchPanel(m_runReturnPanel); });
+    connect(m_history,&ChatHistoryList::itemOpenRequested,this,[this](const QString &kind,const QString &id) { if (kind=="run") openTrainingRun(id); });
+    connect(m_trainingPanel,&TrainingPanel::runsChanged,this,[this] { m_history->setExtraItems(m_trainingPanel->recentRuns()); });
     canvasLayout->addWidget(m_workspacePages);
     workspaceLayout->addWidget(m_background,1);
     workspaceLayout->addWidget(m_statusBar);
@@ -739,9 +741,8 @@ void MainWindow::openModels(ModelsTab tab, const QString &focusId) {
 }
 
 void MainWindow::openTrainingRun(const QString &id) {
-    m_runReturnPanel = m_stack->currentIndex();
-    m_workspacePages->setCurrentWidget(m_runPanel);
-    m_runPanel->openRun(id);
+    switchPanel(PanelTraining);
+    m_trainingPanel->showRun(id);
 }
 
 void MainWindow::openSearch() {
@@ -797,7 +798,6 @@ void MainWindow::openSearchItem(const SearchItem &item) {
         openModels(ModelsTab::Library);
         m_libraryPanel->showSection("knowledge", id);
     } else if (kind == "run") {
-        switchPanel(PanelTraining);
         openTrainingRun(id);
     } else if (kind == "blueprint") {
         if (!m_blueprintPanel) return;
@@ -1054,7 +1054,6 @@ void MainWindow::onBackendStarted() {
     m_downloads->setBackendClient(m_backendClient);
     m_downloads->refreshPartials();
     m_trainingPanel->setBackendClient(m_backendClient);
-    m_runPanel->setBackendClient(m_backendClient);
     m_ragPanel->setBackendClient(m_backendClient);
     m_chatPanel->setBackendClient(m_backendClient);
     m_chatPanel->setAppState(m_appState);

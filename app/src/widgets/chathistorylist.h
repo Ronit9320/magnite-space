@@ -18,8 +18,9 @@ class QTimer;
 
 // A Recents row that is not a chat: a training run or a blueprint project.
 struct RecentItem {
-    QString id, kind /* "run" | "blueprint" */, title, meta;
+    QString id, kind /* "run" | "blueprint" */, title, meta /* a live run's percent */;
     bool live = false;
+    QDateTime updated;   // places it among the chats, newest first
 };
 
 // The saved chats under "Playground" in the left menu: a "New chat" row and a list that shows about
@@ -38,6 +39,8 @@ public:
     static constexpr int kCountRole = Qt::UserRole + 5;     // a project's chat count
     static constexpr int kFoldedRole = Qt::UserRole + 6;    // a heading whose group is folded
     static constexpr int kRecentKindRole = Qt::UserRole + 7; // "chat", "run" or "blueprint": the row's kind icon
+    static constexpr int kLiveRole = Qt::UserRole + 8;      // a run still training
+    static constexpr int kMetaRole = Qt::UserRole + 9;      // shown instead of the age (a live run's percent)
     static constexpr int kWorkspaceRowHeight = 28;
     static constexpr int kWorkspaceSectionHeight = 34;   // a section label sits low, with air above it
     enum RowKind { ChatRow = 0, SectionRow = 1, ProjectRow = 2 };
@@ -55,7 +58,7 @@ public:
     // True while a saved chat is open; false on a new, not yet saved conversation.
     bool hasOpenChat() const { return !m_openId.isEmpty(); }
     // Training runs and blueprint projects listed with the chats (none until those workspaces report them).
-    void setExtraItems(const QList<RecentItem> &items) { m_extraItems = items; }
+    void setExtraItems(const QList<RecentItem> &items);
     QList<RecentItem> extraItems() const { return m_extraItems; }
     // "N chats could not be read" under the list (hidden at zero). Damaged chat files are never touched.
     void setUnreadableCount(int count);
@@ -70,6 +73,8 @@ public:
 signals:
     void newChatRequested();
     void openRequested(const QString &id);
+    // A row that is not a chat (kind "run" or "blueprint") was opened.
+    void itemOpenRequested(const QString &kind, const QString &id);
     void renameRequested(const QString &id);
     void pinRequested(const QString &id, bool pinned);
     void deleteRequested(const QString &id);
