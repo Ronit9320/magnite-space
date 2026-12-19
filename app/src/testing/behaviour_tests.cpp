@@ -446,6 +446,92 @@ QStringList menuTexts(QMenu *menu) {
     return texts;
 }
 
+// A finished run can be deleted from its ⋯ menu after a confirmation; a live one cannot.
+void answerConfirmation(bool accept, QString *message = nullptr) {
+    QTimer::singleShot(0, [accept, message] {
+        for (auto *widget : QApplication::topLevelWidgets())
+            if (auto *dialog = qobject_cast<QDialog *>(widget); dialog && dialog->objectName() == "appMessageDialog" && dialog->isVisible()) {
+                if (message) if (auto *body = dialog->findChild<QLabel *>("appMessageBody")) *message = body->text();
+                accept ? dialog->accept() : dialog->reject();
+            }
+    });
+}
+
+QAction *runMenuAction(QWidget &training, const QString &text) {
+    auto *menu = training.findChild<QMenu *>("trainingRunMenu");
+    if (!menu) return nullptr;
+    emit menu->aboutToShow();
+    for (auto *action : menu->actions()) if (action->text() == text) return action;
+    return nullptr;
+}
+
+void runDeleteChecks() {
+    RouteFixture fixture;
+    if (!fixture.listen(QHostAddress::LocalHost)) { check(false, "fixture listens"); return; }
+    fixture.routes["/models"] = "[]";
+    fixture.routes["/datasets"] = "[]";
+    auto withAdapter = trainingJob("run1", "tone-v1", "done", "2026-12-04T10:00:00Z");
+    withAdapter["adapter_id"] = "adapter-1";
+    const auto second = trainingJob("run2", "tone-v2", "done", "2026-12-05T10:00:00Z");
+    fixture.routes["/training/jobs"] = json(QJsonArray{second, withAdapter});
+    fixture.routes["/training/jobs/run1"] = "";
+    fixture.codes["/training/jobs/run1"] = 204;
+    BackendClient client;
+    client.setBaseUrl(QString("http://127.0.0.1:%1").arg(fixture.serverPort()));
+    TrainingPanel training;
+    training.resize(1300, 900);
+    training.setBackendClient(&client);
+    training.show();
+    auto *runs = training.findChild<QListWidget *>("trainingRuns");
+    check(waitFor([runs] { return runRowIds(runs).size() == 2; }), "both runs are listed");
+    for (int i = 0; i < runs->count(); ++i) if (runs->item(i)->data(Qt::UserRole) == "run1") runs->setCurrentRow(i);
+    pump(60);
+    auto *remove = runMenuAction(training, "Delete run…");
+    check(remove && remove->isEnabled(), "a finished run's menu offers Delete run…");
+    if (!remove) return;
+    answerConfirmation(false);
+    remove->trigger();
+    pump(100);
+    check(!fixture.requests.contains("DELETE /training/jobs/run1") && runRowIds(runs).contains("run1"), "cancelling the confirmation keeps the run");
+    QString message;
+    fixture.routes["/training/jobs"] = json(QJsonArray{second});
+    answerConfirmation(true, &message);
+    runMenuAction(training, "Delete run…")->trigger();
+    check(message.contains("tone-v1") && message.contains("adapter it saved stays in Library"), "the confirmation names the run and keeps its adapter: " + message);
+    check(waitFor([&fixture] { return fixture.requests.contains("DELETE /training/jobs/run1"); }), "confirming sends DELETE /training/jobs/{id}");
+    check(waitFor([runs] { return runRowIds(runs) == QStringList{"run2"}; }), "the deleted run leaves the list: " + runRowIds(runs).join(","));
+    auto *title = training.findChild<QLabel *>("trainingRunTitle");
+    check(title && title->text() == "tone-v2", "the next run is shown: " + (title ? title->text() : QString()));
+    // The backend refuses (a run that started meanwhile): the reason is shown and the run stays.
+    fixture.routes["/training/jobs/run2"] = R"({"detail":"Stop this run before deleting it."})";
+    fixture.codes["/training/jobs/run2"] = 409;
+    answerConfirmation(true);
+    runMenuAction(training, "Delete run…")->trigger();
+    auto *status = training.findChild<QLabel *>("statusLabel");
+    check(waitFor([status] { return status->text().contains("Stop this run before deleting it"); }), "a refused delete says why: " + status->text());
+    check(runRowIds(runs) == QStringList{"run2"}, "a refused delete keeps the run");
+}
+
+void liveRunDeleteChecks() {
+    RouteFixture fixture;
+    if (!fixture.listen(QHostAddress::LocalHost)) { check(false, "fixture listens"); return; }
+    fixture.routes["/models"] = "[]";
+    fixture.routes["/datasets"] = "[]";
+    fixture.routes["/training/jobs"] = json(QJsonArray{trainingJob("live", "tone-live", "running", "2026-12-05T10:00:00Z")});
+    fixture.routes["/training/status/live"] = json(trainingJob("live", "tone-live", "running", "2026-12-05T10:00:00Z"));
+    BackendClient client;
+    client.setBaseUrl(QString("http://127.0.0.1:%1").arg(fixture.serverPort()));
+    TrainingPanel training;
+    training.resize(1300, 900);
+    training.setBackendClient(&client);
+    training.show();
+    auto *runs = training.findChild<QListWidget *>("trainingRuns");
+    check(waitFor([runs] { return runRowIds(runs).size() == 1; }), "the live run is listed");
+    pump(100);
+    auto *remove = runMenuAction(training, "Delete run…");
+    check(remove && !remove->isEnabled(), "a live run cannot be deleted from its menu");
+}
+
 void trainingStopChecks() {
     RouteFixture fixture;
     if (!fixture.listen(QHostAddress::LocalHost)) { check(false, "fixture listens"); return; }
@@ -1816,6 +1902,8 @@ int runBehaviourChecks() {
     memoryFitChecks();
     hubCardChecks();
     trainingStopChecks();
+    runDeleteChecks();
+    liveRunDeleteChecks();
     baselineChooserChecks();
     runNameChecks();
     staleDatasetChecks();

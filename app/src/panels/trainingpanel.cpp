@@ -39,6 +39,7 @@
 #include <QTabWidget>
 #include "panels/trainingpanel.h"
 #include "panels/newrundialog.h"
+#include "widgets/confirmation.h"
 #include "modellabels.h"
 #include "trainingformat.h"
 
@@ -472,6 +473,11 @@ QWidget *TrainingPanel::buildRunView() {
         connect(exportAction,&QAction::triggered,this,&TrainingPanel::exportRun);
         m_runMenu->addAction(m_rawAction);
         if (m_tryAdapter->isVisible()) connect(m_runMenu->addAction("Try in Chat"),&QAction::triggered,m_tryAdapter,&QPushButton::click);
+        // A queued or running run is stopped first; the backend refuses it too.
+        m_runMenu->addSeparator();
+        auto *remove=m_runMenu->addAction("Delete run…");
+        remove->setEnabled(!m_displayedJob.isEmpty() && !isLive(m_displayedJob));
+        connect(remove,&QAction::triggered,this,&TrainingPanel::deleteRun);
     });
     connect(m_runActions,&QPushButton::clicked,this,[this] { m_runMenu->exec(m_runActions->mapToGlobal(QPoint(0,m_runActions->height()))); });
     // Four readings in one card.
@@ -772,6 +778,26 @@ void TrainingPanel::updateRunActions() {
     const bool finished=!m_displayedJob.isEmpty() && !live;
     m_reuseButton->setVisible(finished); m_reuseButton->setEnabled(finished);
     m_runActions->setVisible(!m_displayedJob.isEmpty());
+}
+
+void TrainingPanel::deleteRun() {
+    if (m_displayedJob.isEmpty() || isLive(m_displayedJob) || !m_client) return;
+    const auto id=m_displayedJob.value("id").toString(), name=m_displayedJob.value("name").toString("Training run");
+    const bool adapter=!m_displayedJob.value("adapter_id").toString().isEmpty();
+    if (!Ui::confirmRemoval(this,"Delete run?",QString("Delete “%1” from your training runs? Its measurements and event log are removed.%2")
+                                                 .arg(name,adapter?"\n\nThe adapter it saved stays in Library.":""))) return;
+    m_client->remove("/training/jobs/"+id,[this,id,name](int status,const QJsonDocument &doc) {
+        if (status!=204 && status!=200) {
+            const auto detail=doc.object().value("detail").toString();
+            setStatus(QString("Could not delete “%1”%2").arg(name,detail.isEmpty()?QString(" (HTTP %1).").arg(status):": "+detail),"error");
+            return;
+        }
+        for (int i=0;i<m_jobs.size();++i) if (m_jobs.at(i).toObject()["id"].toString()==id) { m_jobs.removeAt(i); break; }
+        QSettings().remove("training/baselines/"+id);
+        if (m_selectedRunId==id) { m_selectedRunId.clear(); m_displayedJob={}; }
+        setStatus(QString("Deleted “%1”.").arg(name),"ok");
+        refreshJobs();
+    });
 }
 
 void TrainingPanel::exportRun() {

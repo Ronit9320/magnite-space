@@ -138,6 +138,8 @@ private:
     void filterRuns();
     void reuseRun();
     void exportRun();
+    // Delete run… in the ⋯ menu: asks, then DELETE /training/jobs/{id}; a finished run only.
+    void deleteRun();
     void setRawMode(bool raw);
     void refreshJobs();
     void displayJob(const QJsonObject &job);
