@@ -17,6 +17,7 @@
 #include <QAbstractButton>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDateTime>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QEventLoop>
@@ -93,7 +94,8 @@ public:
                             {"repo_id", i == 2 ? thirdRepo : QString("test/model-%1").arg(i)}, {"downloads", 100 - i}, {"likes", 10},
                             {"pipeline_tag", i == 2 ? "feature-extraction" : "text-generation"},
                             {"license", i == 1 ? "a-very-long-publisher-license-with-additional-terms" : "apache-2.0"}, {"parameters", 7e9}, {"context_length", 32768},
-                            {"formats", QJsonArray{"gguf"}}, {"architecture", "qwen2"}, {"languages", QJsonArray{"en", "fr"}}, {"downloaded", i == 0}});
+                            {"formats", QJsonArray{"gguf"}}, {"architecture", "qwen2"}, {"languages", QJsonArray{"en", "fr"}}, {"downloaded", i == 0},
+                            {"last_modified", i == 0 ? QDateTime::currentDateTimeUtc().addDays(-15).toString(Qt::ISODate) : i == 1 ? QDateTime::currentDateTimeUtc().addDays(-100).toString(Qt::ISODate) : QString()}});
                         response = QJsonDocument(results);
                     } else if (path == "/models/sizes") {
                         response = QJsonDocument(QJsonObject{{"test/model-0", 4e9}, {"test/model-1", 5e9}, {"test/model-2", QJsonValue()}});
@@ -208,13 +210,21 @@ int runModelHubChecks(const QString &directory) {
               && texts.contains("In library") && texts.join(" ").contains("test · Text generation · apache-2.0"),
               "a row shows params, context, format, downloads, likes, In library and publisher · task · license: " + texts.join(" | "));
         check(!rowTexts("test/model-1").contains("In library"), "a model that is not downloaded has no In library tag");
+        {   // Updated: how long ago the repository last changed, as the Hub reports it.
+            QStringList updated;
+            for (const auto &repo : {"test/model-0", "test/model-1"})
+                if (auto *row = rowFor(repo)) for (auto *value : row->findChildren<QLabel *>("hubRowValue")) if (value->property("column") == "updated") updated << value->text() + "|" + value->toolTip();
+            check(updated.size() == 2 && updated[0].startsWith("2w ago|") && updated[0].size() > 8 && updated[1].startsWith("3mo ago|"),
+                  "rows show how long ago the model was updated, the date in the tooltip: " + updated.join(", "));
+        }
         {   // A name that fits still names its publisher in the tooltip, after any resize.
-            QLabel *shortName = nullptr;
-            if (auto *row = rowFor("test/model-1")) shortName = row->findChild<QLabel *>("hubModelName");
+            // Rows can be rebuilt while the window resizes (a late reply), so find the label afterwards.
             hub.resize(1100, 850);
             pump(80);
+            QLabel *shortName = nullptr;
+            if (auto *row = rowFor("test/model-1")) shortName = row->findChild<QLabel *>("hubModelName");
             check(shortName && shortName->text() == "model-1" && shortName->toolTip() == "test/model-1",
-                  "a short row name keeps the repository id in its tooltip: " + (shortName ? shortName->toolTip() : QString()));
+                  "a short row name keeps the repository id in its tooltip: " + (shortName ? shortName->text() + " / " + shortName->toolTip() : QString("no label")));
             hub.resize(1180, 850);
             pump(80);
         }
@@ -299,8 +309,8 @@ int runModelHubChecks(const QString &directory) {
             offsets << QString::number(offset);
         }
         heads << QString("values %1, offsets %2").arg(values.size()).arg(offsets.join(" "));
-        check(heads.mid(0, 7) == QStringList{"Model", "Params", "Context", "Format", "Downloads", "Likes", "On this PC"} && values.size() == 6 && misaligned == 0,
-              qUtf8Printable("row values line up under Model, Params, Context, Format, Downloads, Likes, On this PC: " + heads.join(", ")));
+        check(heads.mid(0, 8) == QStringList{"Model", "Params", "Context", "Format", "Downloads", "Likes", "Updated", "On this PC"} && values.size() == 7 && misaligned == 0,
+              qUtf8Printable("row values line up under Model, Params, Context, Format, Downloads, Likes, Updated, On this PC: " + heads.join(", ")));
     }
     auto capture = [&hub, &directory](const QString &name) {
         if (directory.isEmpty()) return;

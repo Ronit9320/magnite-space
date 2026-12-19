@@ -24,6 +24,7 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QClipboard>
+#include <QDateTime>
 #include <QDesktopServices>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -618,10 +619,21 @@ QString fitState(ModelFacts::Fit fit) {
 }
 
 // Column widths follow the font, so the larger interface sizes keep every value whole.
-struct Columns { int params, context, format, downloads, likes, fit, compare; };
+struct Columns { int params, context, format, downloads, likes, updated, fit, compare; };
 Columns columnsFor(const QFontMetrics &metrics) {
     const auto room = [&metrics](const QString &widest) { return metrics.horizontalAdvance(widest) + 14; };
-    return {room("Params"), room("Context"), room("GGUF, ST"), room("Downloads"), room("Likes"), room("On this PC"), room("Added ✓") + 10};
+    return {room("Params"), room("Context"), room("GGUF, ST"), room("Downloads"), room("Likes"), room("11mo ago"), room("On this PC"), room("Added ✓") + 10};
+}
+
+// How long ago the Hub last saw a change: "today", "5d ago", "2w ago", "3mo ago", "2y ago"; "—" when unknown.
+QString agoText(const QDateTime &when) {
+    if (!when.isValid()) return QStringLiteral("—");
+    const qint64 days = qMax<qint64>(0, when.daysTo(QDateTime::currentDateTimeUtc()));
+    if (days < 1) return QStringLiteral("today");
+    if (days < 7) return QString("%1d ago").arg(days);
+    if (days < 30) return QString("%1w ago").arg(days / 7);
+    if (days < 365) return QString("%1mo ago").arg(days / 30);
+    return QString("%1y ago").arg(days / 365);
 }
 
 // One model in Discover: the whole row opens the model; Enter opens it too, arrows move between rows.
@@ -685,7 +697,7 @@ void ModelHubPanel::renderCards() {
         name->setWordWrap(false);
         head->addWidget(name, 1);
         for (const auto &[text, width] : QList<QPair<QString, int>>{{"Params", columns.params}, {"Context", columns.context},
-                 {"Format", columns.format}, {"Downloads", columns.downloads}, {"Likes", columns.likes}, {"On this PC", columns.fit}})
+                 {"Format", columns.format}, {"Downloads", columns.downloads}, {"Likes", columns.likes}, {"Updated", columns.updated}, {"On this PC", columns.fit}})
             head->addWidget(cell(text, width, m_listHeader, "hubColumnHead"));
         head->addSpacing(head->spacing() + columns.compare);   // a box layout adds no spacing beside a spacer
     }
@@ -739,6 +751,11 @@ void ModelHubPanel::renderCards() {
         line->addWidget(cell(formatsText(model), columns.format, row));
         line->addWidget(cell(countLabel(model.value("downloads").toDouble()), columns.downloads, row));
         line->addWidget(cell(countLabel(model.value("likes").toDouble()), columns.likes, row));
+        const auto changed = QDateTime::fromString(model.value("last_modified").toString(), Qt::ISODate);
+        auto *updated = cell(agoText(changed), columns.updated, row);
+        updated->setProperty("column", "updated");
+        if (changed.isValid()) updated->setToolTip("Updated " + QLocale().toString(changed.toLocalTime().date(), QLocale::LongFormat));
+        line->addWidget(updated);
         auto *fit = cell({}, columns.fit, row, "hubFitBadge");
         fit->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
         line->addWidget(fit);
