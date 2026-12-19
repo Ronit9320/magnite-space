@@ -323,6 +323,7 @@ void TrainingPanel::setupUi() {
     for (auto *action : {static_cast<QWidget *>(m_compareAction),static_cast<QWidget *>(m_newRunButton)}) {
         auto policy=action->sizePolicy(); policy.setRetainSizeWhenHidden(true); action->setSizePolicy(policy);
     }
+    m_header->setSizePolicy(QSizePolicy::Preferred,QSizePolicy::Fixed);   // never takes the page's spare height
     root->addWidget(m_header);
     // Feedback: start errors, polling trouble, imports. Dismissable.
     m_statusLabel=new QLabel(this); m_statusLabel->setObjectName("statusLabel"); m_statusLabel->setWordWrap(true); m_statusLabel->setTextFormat(Qt::PlainText);
@@ -337,9 +338,12 @@ void TrainingPanel::setupUi() {
     m_feedbackHolder=new QWidget(this); auto *feedbackMargins=new QVBoxLayout(m_feedbackHolder);
     feedbackMargins->setContentsMargins(20,10,20,0); feedbackMargins->addWidget(m_feedbackFrame);
     root->addWidget(m_feedbackHolder); m_feedbackHolder->hide();
-    m_loading=new BusyMessage(this); m_loading->setObjectName("trainingLoading");
-    auto *loadingRow=new QHBoxLayout(); loadingRow->setContentsMargins(20,20,20,0); loadingRow->addWidget(m_loading); loadingRow->addStretch(1);
-    root->addLayout(loadingRow);
+    // The loading note sits under the header and takes the body's place (and space) only while shown.
+    auto *loadingHolder=new QWidget(this); loadingHolder->setObjectName("trainingLoadingHolder");
+    auto *loadingRow=new QHBoxLayout(loadingHolder); loadingRow->setContentsMargins(20,20,20,0);
+    m_loading=new BusyMessage(loadingHolder); m_loading->setObjectName("trainingLoading");
+    loadingRow->addWidget(m_loading,0,Qt::AlignTop); loadingRow->addStretch(1);
+    root->addWidget(loadingHolder,1); loadingHolder->hide();
     m_emptyState=buildEmptyState(); root->addWidget(m_emptyState,1);
     m_body=new QWidget(this); m_body->setObjectName("trainingBody");
     auto *body=new QHBoxLayout(m_body); body->setContentsMargins(0,0,0,0); body->setSpacing(0);
@@ -716,6 +720,7 @@ void TrainingPanel::updatePageState() {
     const bool loading=!m_jobsKnown && !hasRuns;
     const bool empty=m_jobsKnown && !hasRuns;
     if (loading) m_loading->start("Loading training runs…"); else m_loading->stop();
+    m_loading->parentWidget()->setVisible(loading);
     m_emptyState->setVisible(empty);
     m_body->setVisible(hasRuns);
     m_compareAction->setVisible(hasRuns); m_newRunButton->setVisible(hasRuns);

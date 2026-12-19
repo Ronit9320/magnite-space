@@ -2998,6 +2998,15 @@ int runUiCheck(const QString &captures) {
     check(button(&knowledge,"Search")->isEnabled() && knowledge.findChild<QLabel *>("statusLabel")->property("state")=="error","document query failure recovers controls");
     knowledge.hide(); models.hide();
 
+    {
+        // Before the run list arrives (no backend yet): the header keeps its height and the loading note sits under it.
+        TrainingPanel loading; loading.resize(1104,760); loading.show(); pump(80);
+        auto *header=loading.findChild<QWidget *>("trainingHeader"); auto *note=loading.findChild<QWidget *>("trainingLoading");
+        const int headerBottom=header?header->geometry().bottom():0;
+        check(header && note && note->isVisible() && header->height()<=80 && note->mapTo(&loading,QPoint()).y()<headerBottom+60,
+              "while runs load, the header stays its own height and the loading note sits under it: header "+QString::number(header?header->height():-1)+
+              "px, note at "+QString::number(note?note->mapTo(&loading,QPoint()).y():-1));
+    }
     int completed=0;
     QObject::connect(&training,&TrainingPanel::trainingCompleted,[&completed](){ ++completed; });
     training.resize(1104,760); training.show(); pump();
