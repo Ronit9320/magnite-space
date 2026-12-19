@@ -205,7 +205,7 @@ Source: `backend/src/backend/routes/training.py`
 | GET | `/datasets/hub/search` | `hub_dataset_search` | `panels/datasethubview.cpp`, `panels/datasetimportdialog.cpp`, `testing/behaviour_tests.cpp` |
 | POST | `/datasets/ingest` | `ingest_dataset` | `mainwindow_selftest.cpp`, `panels/datasetimportdialog.cpp`, `testing/behaviour_tests.cpp` |
 | POST | `/datasets/inspect` | `inspect_dataset` | `panels/datasetimportdialog.cpp`, `testing/behaviour_tests.cpp` |
-| DELETE | `/datasets/{dataset_id}` | `delete_dataset` | `panels/datasethubview.cpp`, `panels/librarypanel.cpp`, `testing/behaviour_tests.cpp`, `testing/uicheck.cpp` |
+| DELETE | `/datasets/{dataset_id}` | `delete_dataset` | `panels/librarypanel.cpp`, `testing/behaviour_tests.cpp`, `testing/uicheck.cpp` |
 | GET | `/datasets/{dataset_id}` | `get_dataset` | `testing/behaviour_tests.cpp`, `testing/uicheck.cpp` |
 | GET | `/datasets/{dataset_id}/preview` | `dataset_preview` | `panels/datasetimportdialog.cpp`, `panels/librarypanel.cpp`, `panels/trainingpanel.cpp`, `testing/behaviour_tests.cpp`, `testing/uicheck.cpp` |
 | POST | `/training/cancel/{job_id}` | `cancel_training` | `panels/trainingpanel.cpp`, `testing/behaviour_tests.cpp`, `testing/uicheck.cpp` |
@@ -229,7 +229,7 @@ Source: `backend/src/backend/routes/training.py`
 | `panels/blueprintconnections.cpp` | `GET /blueprints/connections`<br>`GET /blueprints/{blueprint_id}`<br>`PUT /blueprints/{blueprint_id}/nodes/{node_id}/child` |
 | `panels/blueprintpreview.cpp` | `POST /blueprints/examples` |
 | `panels/chatpanel.cpp` | `POST /attachments/extract`<br>`POST /inference/adapter`<br>`POST /inference/chat`<br>`POST /inference/compact`<br>`POST /inference/context-usage`<br>`POST /inference/load`<br>`GET /inference/status`<br>`POST /inference/unload`<br>`GET /models` |
-| `panels/datasethubview.cpp` | `GET /datasets`<br>`GET /datasets/hub/detail`<br>`GET /datasets/hub/search`<br>`DELETE /datasets/{dataset_id}` |
+| `panels/datasethubview.cpp` | `GET /datasets`<br>`GET /datasets/hub/detail`<br>`GET /datasets/hub/search` |
 | `panels/datasetimportdialog.cpp` | `GET /datasets/hub/info`<br>`GET /datasets/hub/preview`<br>`GET /datasets/hub/search`<br>`POST /datasets/ingest`<br>`POST /datasets/inspect`<br>`GET /datasets/{dataset_id}/preview`<br>`POST /storage/link` |
 | `panels/devicefilesview.cpp` | `DELETE /storage/file`<br>`DELETE /storage/folders`<br>`POST /storage/folders`<br>`POST /storage/ignored/restore`<br>`DELETE /storage/leftovers`<br>`DELETE /storage/other`<br>`GET /storage/scan`<br>`POST /storage/scan` |
 | `panels/homepanel.cpp` | `GET /system/stats`<br>`GET /system/storage`<br>`GET /training/jobs` |

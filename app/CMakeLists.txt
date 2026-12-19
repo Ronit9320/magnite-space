@@ -171,6 +171,10 @@ set(MAGNITE_SOURCES
     src/panels/messagerow.h
     src/panels/modelcard.cpp
     src/panels/modelhubpanel.cpp
+    src/panels/hubfilterdialog.cpp
+    src/panels/hubfilterdialog.h
+    src/panels/hubdetailpage.cpp
+    src/panels/hubdetailpage.h
     src/panels/modelhubpanel.h
     src/panels/modelsworkspace.cpp
     src/panels/modelsworkspace.h

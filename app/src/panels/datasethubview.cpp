@@ -1,9 +1,9 @@
 #include "panels/datasethubview.h"
-#include "linkedlabel.h"
 
 #include "backend_client.h"
 #include "dataset_downloads.h"
 #include "panels/datasetimportdialog.h"
+#include "panels/hubdetailpage.h"
 #include "panels/hubui.h"
 #include "textformat.h"
 #include "theme.h"
@@ -12,11 +12,11 @@
 #include "widgets/confirmation.h"
 #include "widgets/docscontentview.h"
 #include "widgets/emptystate.h"
-#include "widgets/flowlayout.h"
 #include "widgets/progressbar.h"
 #include "widgets/tabwidget.h"
 
-#include <QButtonGroup>
+#include <QKeyEvent>
+#include <QTimer>
 #include <algorithm>
 #include <QDateTime>
 #include <QDesktopServices>
@@ -117,13 +117,6 @@ QStringList languageNames(const QJsonArray &codes) {
     return names;
 }
 
-// A card names one or two languages; a multilingual dataset says how many.
-QString languagesText(const QJsonArray &languages) {
-    if (languages.isEmpty()) return QStringLiteral("Not reported");
-    if (languages.size() > 2) return QString("%1 languages").arg(languages.size());
-    return languageNames(languages).join(", ");
-}
-
 // What a row trains as, from its columns (the backend's column_format).
 QString formatName(const QString &format) {
     if (format == "chat") return QStringLiteral("Chat conversations");
@@ -211,48 +204,67 @@ Fit trainingFit(const QJsonObject &detail) {
             "These columns are not a format Magnite knows. The download suggests " + guess + "; you can change it there."};
 }
 
-Button *datasetLink(const QString &text, const QString &repo, QWidget *parent) {
-    auto *button = new Button(text, parent);
-    button->setObjectName("hubModelName");
-    button->setProperty("wordWrap", true);
-    button->setProperty("leftAligned", true);
-    button->setProperty("flushLabel", true);
-    button->setProperty("noFill", true);   // the card shows the hover, not a box around the name
-    button->setFlat(true);
-    button->setMinimumWidth(0);
-    auto policy = QSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    policy.setHeightForWidth(true);
-    button->setSizePolicy(policy);
-    button->setAccessibleName("Open dataset " + repo);
-    button->setToolTip(repo);
-    button->setAutoDefault(false);
-    return button;
-}
-
-QLabel *icon(const QString &name, QWidget *parent, int size = 13) {
-    auto *mark = label({}, "hubSmallMeta", parent);
-    mark->setProperty("themeIcon", name);
-    mark->setPixmap(Theme::coloredIcon(name, QColor(Theme::textMuted()), size).pixmap(size, size));
-    mark->setFixedSize(size + 1, size + 1);
-    mark->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
-    return mark;
-}
-
-// A tab's page that only claims height while it is the one shown. QTabWidget otherwise sizes
-// every tab to its tallest page, so a short tab would scroll on past its end.
-class TabPage : public QWidget {
-public:
-    using QWidget::QWidget;
-    QSize sizeHint() const override { return isHidden() ? QSize(0, 0) : QWidget::sizeHint(); }
-    QSize minimumSizeHint() const override { return isHidden() ? QSize(0, 0) : QWidget::minimumSizeHint(); }
-    int heightForWidth(int width) const override { return isHidden() ? 0 : QWidget::heightForWidth(width); }
-};
-
 void setTone(QLabel *label, const QString &state) {
     label->setProperty("state", state);
     label->style()->unpolish(label);
     label->style()->polish(label);
 }
+}
+
+namespace {
+// Column widths follow the font, so the larger interface sizes keep every value whole.
+struct DatasetColumns { int shape, rows, size, license, downloads, status; };
+DatasetColumns datasetColumns(const QFontMetrics &metrics) {
+    const auto room = [&metrics](const QString &widest) { return metrics.horizontalAdvance(widest) + 14; };
+    return {room("Chat conversations"), room("1,801,350"), room("1023.9 MB"), room("CC BY-NC-SA 4.0"), room("Downloads"), room("Ready to train")};
+}
+
+QLabel *cell(const QString &text, int width, QWidget *parent, const QString &style = "hubRowValue") {
+    auto *value = label(text, style, parent);
+    value->setWordWrap(false);
+    value->setFixedWidth(width);
+    value->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Preferred);
+    value->setProperty("unknown", text == QStringLiteral("—"));
+    if (value->fontMetrics().horizontalAdvance(text) > width - 2) {   // a long license elides; its name stays in the tooltip
+        value->setToolTip(text);
+        value->setText(value->fontMetrics().elidedText(text, Qt::ElideRight, width - 2));
+    }
+    return value;
+}
+
+// One dataset in Discover: the whole row opens it; Enter opens it too, arrows move between rows.
+class DatasetRow : public QFrame {
+public:
+    DatasetRow(std::function<void()> open, QWidget *parent) : QFrame(parent), m_open(std::move(open)) {
+        setObjectName("datasetHubRow");
+        setFocusPolicy(Qt::StrongFocus);
+        ClickSurface::install(this, m_open);
+    }
+protected:
+    void keyPressEvent(QKeyEvent *event) override {
+        if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) { m_open(); return; }
+        if (event->key() == Qt::Key_Down || event->key() == Qt::Key_Up) {
+            QList<QFrame *> shown;
+            for (auto *row : parentWidget()->findChildren<QFrame *>("datasetHubRow", Qt::FindDirectChildrenOnly)) if (!row->isHidden()) shown << row;
+            std::sort(shown.begin(), shown.end(), [](QWidget *a, QWidget *b) { return a->y() < b->y(); });
+            const int at = shown.indexOf(this) + (event->key() == Qt::Key_Down ? 1 : -1);
+            if (at >= 0 && at < shown.size()) shown[at]->setFocus(Qt::TabFocusReason);
+            return;
+        }
+        QFrame::keyPressEvent(event);
+    }
+private:
+    std::function<void()> m_open;
+};
+
+// Whether a row trains as it is, from the backend's column_format.
+QString readiness(const QString &format) {
+    if (format == "chat" || format == "instruction" || format == "text") return QStringLiteral("Ready to train");
+    if (format == "other") return QStringLiteral("Needs columns");
+    return QStringLiteral("—");
+}
+
+bool commercialUse(const QString &license) { return licenseUse(license).startsWith("Commercial use allowed"); }
 }
 
 DatasetHubView::DatasetHubView(QWidget *parent) : QWidget(parent) {
@@ -267,34 +279,14 @@ DatasetHubView::DatasetHubView(QWidget *parent) : QWidget(parent) {
     outer->addWidget(m_list);
     outer->addWidget(m_details);
     m_detailLayout = new QVBoxLayout(m_details);
-    m_detailLayout->setContentsMargins(0, 0, 0, 16);
-    m_detailLayout->setSpacing(18);
+    m_detailLayout->setContentsMargins(0, 0, 0, 0);
+    m_detailLayout->setSpacing(0);
 
     auto *layout = new QVBoxLayout(m_list);
     layout->setContentsMargins(0, 0, 0, 16);
-    layout->setSpacing(18);
-    auto *head = new QHBoxLayout;
-    head->setSpacing(16);
-    head->addWidget(label("Datasets", "hubPageTitle", m_list), 1);
-    auto *views = new QHBoxLayout;
-    views->setSpacing(2);
-    m_views = new QButtonGroup(this);
-    for (const auto &name : {QString("Discover"), QString("Your datasets")}) {
-        auto *tab = new QPushButton(name, m_list);
-        tab->setObjectName("datasetSourceTab");
-        tab->setCheckable(true);
-        tab->setFocusPolicy(Qt::TabFocus);
-        tab->setAccessibleName(name);
-        tab->setCursor(Qt::PointingHandCursor);
-        m_views->addButton(tab, m_views->buttons().size());
-        views->addWidget(tab);
-    }
-    m_views->button(0)->setChecked(true);
-    connect(m_views, &QButtonGroup::idClicked, this, [this](int id) { showLocal(id == 1); });
-    head->addLayout(views);
-    layout->addLayout(head);
+    layout->setSpacing(12);
 
-    // Downloads run above both lists, like the model download strip.
+    // Downloads run above the list, like the model download strip.
     m_downloadsBox = new QWidget(m_list);
     m_downloadsList = new QVBoxLayout(m_downloadsBox);
     m_downloadsList->setContentsMargins(0, 0, 0, 0);
@@ -302,44 +294,40 @@ DatasetHubView::DatasetHubView(QWidget *parent) : QWidget(parent) {
     m_downloadsBox->hide();
     layout->addWidget(m_downloadsBox);
 
-    // ---- Discover
     m_discover = new QWidget(m_list);
     auto *discover = new QVBoxLayout(m_discover);
     discover->setContentsMargins(0, 0, 0, 0);
-    discover->setSpacing(14);
-    auto *searchRow = new QHBoxLayout;
+    discover->setSpacing(0);
     m_search = new QLineEdit(m_discover);
-    m_search->setObjectName("hubSearch");
+    m_search->setObjectName("datasetSearch");
     m_search->setAccessibleName("Search Hugging Face datasets");
     m_search->setPlaceholderText("Search datasets, publishers or topics, e.g. alpaca, ultrachat");
     m_search->setClearButtonEnabled(true);
     m_search->addAction(Theme::coloredIcon("search", QColor(Theme::textMuted()), 16), QLineEdit::LeadingPosition);
-    auto *searchButton = new Button("Search", m_discover);
-    searchButton->setObjectName("primaryBtn");
-    auto *importFile = new Button("Import a file…", m_discover);
-    importFile->setObjectName("datasetHubImportFile");
-    searchRow->addWidget(m_search, 1);
-    searchRow->addWidget(searchButton);
-    searchRow->addWidget(importFile);
-    discover->addLayout(searchRow);
-    connect(searchButton, &QPushButton::clicked, this, [this] { search(); });
-    connect(m_search, &QLineEdit::returnPressed, this, [this] { search(); });
-    connect(importFile, &QPushButton::clicked, this, [this] {
-        auto *dialog = new DatasetImportDialog(m_client, m_downloads, window());
-        connect(dialog, &DatasetImportDialog::imported, this, [this] { refreshLocal(); emit datasetsChanged(); });
-        dialog->openFile({});
-    });
+    discover->addWidget(m_search);
+    discover->addSpacing(10);
+    m_searchDelay = new QTimer(this);
+    m_searchDelay->setSingleShot(true);
+    m_searchDelay->setInterval(300);
+    connect(m_searchDelay, &QTimer::timeout, this, [this] { search(); });
+    connect(m_search, &QLineEdit::textChanged, m_searchDelay, qOverload<>(&QTimer::start));
+    connect(m_search, &QLineEdit::returnPressed, this, [this] { m_searchDelay->stop(); search(); });
     m_resultCount = label({}, "hubMeta", m_discover);
     m_resultCount->setObjectName("datasetResultCount");
     discover->addWidget(m_resultCount);
+    discover->addSpacing(8);
     m_status = label({}, "statusLabel", m_discover);
     m_status->hide();
     discover->addWidget(m_status);
-    m_cardHost = new QWidget(m_discover);
-    m_flow = new FlowLayout(m_cardHost, 14, 14);
-    m_flow->setColumnMinimumWidth(380);
-    m_flow->setContentsMargins(0, 0, 0, 0);
-    discover->addWidget(m_cardHost);
+    m_listHeader = new QWidget(m_discover);
+    m_listHeader->setObjectName("datasetListHeader");
+    discover->addWidget(m_listHeader);
+    m_rowHost = new QWidget(m_discover);
+    m_rows = new QVBoxLayout(m_rowHost);
+    m_rows->setContentsMargins(0, 0, 0, 0);
+    m_rows->setSpacing(2);
+    discover->addWidget(m_rowHost);
+    discover->addSpacing(14);
     m_loadMore = new Button("Load more datasets", m_discover);
     m_loadMore->setObjectName("hubLoadMore");
     m_loadMore->setAccessibleName("Load more datasets");
@@ -347,27 +335,6 @@ DatasetHubView::DatasetHubView(QWidget *parent) : QWidget(parent) {
     connect(m_loadMore, &QPushButton::clicked, this, [this] { search(true); });
     discover->addWidget(m_loadMore, 0, Qt::AlignHCenter);
     layout->addWidget(m_discover);
-
-    // ---- Your datasets
-    m_local = new QWidget(m_list);
-    auto *local = new QVBoxLayout(m_local);
-    local->setContentsMargins(0, 0, 0, 0);
-    local->setSpacing(12);
-    auto *localHead = new QHBoxLayout;
-    m_localCount = label({}, "hubMeta", m_local);
-    localHead->addWidget(m_localCount, 1);
-    auto *localImport = new Button("Import a file…", m_local);
-    connect(localImport, &QPushButton::clicked, importFile, &QPushButton::click);
-    localHead->addWidget(localImport);
-    local->addLayout(localHead);
-    m_localEmpty = new EmptyState("database", "No datasets yet",
-                                  "Download one from Discover, import a file, or paste text from Training.", m_local);
-    local->addWidget(m_localEmpty);
-    m_localList = new QVBoxLayout;
-    m_localList->setSpacing(8);
-    local->addLayout(m_localList);
-    m_local->hide();
-    layout->addWidget(m_local);
     layout->addStretch(1);
 }
 
@@ -392,13 +359,6 @@ void DatasetHubView::activate() {
     refreshLocal();
 }
 
-void DatasetHubView::showLocal(bool local) {
-    if (auto *tab = m_views->button(local ? 1 : 0)) tab->setChecked(true);
-    m_discover->setVisible(!local);
-    m_local->setVisible(local);
-    if (showingDetails()) backToList();
-}
-
 void DatasetHubView::openDownload(const QString &repo) {
     auto *dialog = new DatasetImportDialog(m_client, m_downloads, window());
     connect(dialog, &DatasetImportDialog::imported, this, [this] { refreshLocal(); emit datasetsChanged(); });
@@ -418,6 +378,7 @@ void DatasetHubView::status(const QString &message, const QString &state) {
 void DatasetHubView::search(bool append) {
     if (!m_client || !m_client->isReady()) { status("Connect to the backend to search datasets.", "warn"); return; }
     if (!append) m_query = m_search->text().trimmed();
+    m_searchDelay->stop();
     const int generation = ++m_searchGeneration;
     const int offset = append ? m_results.size() : 0;
     m_searching = true;
@@ -457,106 +418,89 @@ void DatasetHubView::search(bool append) {
 }
 
 void DatasetHubView::renderResults(int from) {
-    if (from == 0) clear(m_flow);
+    const DatasetColumns columns = datasetColumns(fontMetrics());
+    if (from == 0) {
+        clear(m_rows);
+        delete m_listHeader->layout();
+        qDeleteAll(m_listHeader->findChildren<QWidget *>(QString(), Qt::FindDirectChildrenOnly));
+        auto *head = new QHBoxLayout(m_listHeader);
+        head->setContentsMargins(14, 0, 14, 4);
+        head->setSpacing(10);
+        auto *name = label("Dataset", "hubColumnHead", m_listHeader);
+        name->setWordWrap(false);
+        head->addWidget(name, 1);
+        for (const auto &[text, width] : QList<QPair<QString, int>>{{"Shape", columns.shape}, {"Rows", columns.rows}, {"Size", columns.size},
+                 {"License", columns.license}, {"Downloads", columns.downloads}, {"Status", columns.status}})
+            head->addWidget(cell(text, width, m_listHeader, "hubColumnHead"));
+    }
     const int count = m_results.size();
     if (!m_searching)
         m_resultCount->setText(count == 0 ? (m_query.isEmpty() ? QStringLiteral("No datasets found.") : "No datasets match “" + m_query + "”. Try other words, or an exact org/name.")
                                : countOf(count, "dataset") + (m_hasMore ? QStringLiteral(" shown") : QString()) + (m_query.isEmpty() ? QStringLiteral(" · Popular for fine-tuning; web-scale pre-training corpora are left out until you search")
                                                                                  : " · “" + m_query + "”"));
+    m_listHeader->setVisible(count > 0);
     for (int index = from; index < count; ++index) {
         const auto item = m_results[index].toObject();
         const auto repo = item.value("repo").toString();
-        auto *card = new QFrame(m_cardHost);
-        card->setObjectName("datasetHubCard");
-        card->setProperty("repo", repo);
-        card->setMinimumWidth(300);
-        ClickSurface::install(card, [this, repo] { openDetails(repo); });
-        auto *body = new QVBoxLayout(card);
-        body->setContentsMargins(18, 16, 18, 14);
-        body->setSpacing(10);
-
+        auto *row = new DatasetRow([this, repo] { openDetails(repo); }, m_rowHost);
+        row->setProperty("repo", repo);
+        row->setProperty("selected", repo == m_selectedRepo);
+        row->setAccessibleName(repo);
+        auto *line = new QHBoxLayout(row);
+        line->setContentsMargins(14, 9, 14, 9);
+        line->setSpacing(10);
+        auto *identity = new QVBoxLayout;
+        identity->setSpacing(3);
         auto *top = new QHBoxLayout;
-        top->setSpacing(6);
-        top->addWidget(publisherRow(item.value("author").toString(repo.section('/', 0, 0)), card), 1);
-        if (downloaded(repo)) top->addWidget(pill("Downloaded", card, "hubLocalPill"));
+        top->setSpacing(8);
+        auto *name = new HubElideLabel("hubModelName", row);
+        name->setFullText(title(item));
+        if (name->toolTip().isEmpty()) name->setToolTip(repo);
+        top->addWidget(name, 1);
         if (item.value("gated").toBool()) {
-            auto *gated = pill("Needs access", card);
+            auto *gated = pill("Needs access", row);
             gated->setToolTip("The publisher asks you to request access on Hugging Face first");
             top->addWidget(gated);
         }
-        auto *download = new Button("Download", card);
-        download->setObjectName("hubCardCompare");   // the card's small action, as Compare on model cards
-        download->setProperty("datasetAction", "download");
-        download->setAccessibleName("Download " + repo);
-        download->setFixedHeight(28);
-        download->setAutoDefault(false);
-        connect(download, &QPushButton::clicked, this, [this, repo] { openDownload(repo); });
-        top->addWidget(download);
-        body->addLayout(top);
-
-        auto *name = datasetLink(title(item), repo, card);
-        connect(name, &QPushButton::clicked, this, [this, repo] { openDetails(repo); });
-        body->addWidget(name);
+        identity->addLayout(top);
+        QStringList facts{item.value("author").toString(repo.section('/', 0, 0))};
+        const auto topics = labels(item.value("tasks"));
+        if (!topics.isEmpty()) facts << topics.first();
+        auto *meta = new HubElideLabel("hubRowMeta", row);
+        meta->setFullText(facts.join(" · "));
+        identity->addWidget(meta);
         const auto summary = item.value("summary").toString();
-        auto *description = label(summary.isEmpty() ? QStringLiteral("The dataset card has no description.") : clip(summary, 170),
-                                  "hubCardDescription", card);
-        description->setProperty("unknown", summary.isEmpty());
-        description->setMinimumHeight(34);
-        if (summary.size() > 170) description->setToolTip(summary);
-        body->addWidget(description);
-        const auto license = item.value("license").toString();
-        QStringList tags{formatName(item.value("format").toString())};
-        tags << labels(item.value("tasks")).mid(0, 1) << licenseName(license);
-        if (license.contains("-nc")) tags << "Non-commercial";
-        addPills(body, tags);
-
-        // Exact counts when the card has them, the Hub's size band when it does not.
+        if (!summary.isEmpty()) row->setToolTip(clip(summary, 400));
+        line->addLayout(identity, 1);
+        const QString shape = formatName(item.value("format").toString());
+        line->addWidget(cell(shape.isEmpty() ? QStringLiteral("—") : shape, columns.shape, row));
         const double rows = item.value("row_count").toDouble();
+        const QString rowText = rows > 0 ? rowsText(rows) : rowRange(item.value("size_category").toString());
+        auto *rowCell = cell(rowText == "Not reported" ? QStringLiteral("—") : rowText, columns.rows, row);
+        if (rows > 0) rowCell->setToolTip(QLocale().toString(qint64(rows)) + (item.value("row_count_split").toString() == "train" ? " rows in train" : " rows"));
+        line->addWidget(rowCell);
         const double bytes = item.value("download_bytes").toDouble();
-        auto *metrics = new QHBoxLayout;
-        for (const auto &metric : QList<std::array<QString, 3>>{
-                 {item.value("row_count_split").toString() == "train" ? QStringLiteral("Train rows") : QStringLiteral("Rows"),
-                  rows > 0 ? rowsText(rows) : rowRange(item.value("size_category").toString()),
-                  rows > 0 ? QLocale().toString(qint64(rows)) + " rows" : QStringLiteral("The Hub's size band")},
-                 {"Download", bytes > 0 ? sizeText(bytes) : QStringLiteral("Not reported"), "Download size the dataset card reports"},
-                 {"Language", languagesText(item.value("languages").toArray()), languageNames(item.value("languages").toArray()).join(", ")}}) {
-            auto *column = new QVBoxLayout;
-            column->setSpacing(6);
-            column->addWidget(label(metric[0], "hubSmallMeta", card));
-            const bool unknown = metric[1] == "Not reported";
-            auto *value = label(unknown ? QStringLiteral("—") : metric[1], "hubCardValue", card);
-            value->setProperty("unknown", unknown);
-            if (!unknown) value->setToolTip(metric[2]);
-            column->addWidget(value);
-            metrics->addLayout(column, 1);
-        }
-        body->addLayout(metrics);
-        body->addStretch();
-        auto *line = new QFrame(card);
-        line->setObjectName("hubRule");
-        line->setFixedHeight(1);
-        body->addWidget(line);
-        auto *footer = new QHBoxLayout;
-        footer->setSpacing(6);
-        footer->addWidget(icon("download", card));
-        QStringList usage{countLabel(item.value("downloads").toDouble()) + " downloads", countLabel(item.value("likes").toDouble()) + " likes"};
-        if (dateText(item.value("last_modified").toString()) != "Not reported") usage << "Updated " + dateText(item.value("last_modified").toString());
-        footer->addWidget(label(usage.join("  ·  "), "hubSmallMeta", card), 1);
-        auto *details = new Button("View dataset →", card);
-        details->setObjectName("hubViewDetails");
-        details->setFlat(true);
-        details->setMinimumWidth(100);
-        details->setAccessibleName("View details for " + repo);
-        connect(details, &QPushButton::clicked, this, [this, repo] { openDetails(repo); });
-        footer->addWidget(details);
-        body->addLayout(footer);
-        m_flow->addWidget(card);
+        line->addWidget(cell(bytes > 0 ? sizeText(bytes) : QStringLiteral("—"), columns.size, row));
+        const auto license = item.value("license").toString();
+        auto *licenseCell = cell(licenseName(license).isEmpty() ? QStringLiteral("—") : licenseName(license), columns.license, row, "hubLicense");
+        licenseCell->setProperty("state", license.isEmpty() ? "" : commercialUse(license) ? "ok" : "warn");
+        licenseCell->setToolTip(licenseUse(license));
+        line->addWidget(licenseCell);
+        line->addWidget(cell(countLabel(item.value("downloads").toDouble()), columns.downloads, row));
+        const QString status = downloaded(repo) ? QStringLiteral("In library") : readiness(item.value("format").toString());
+        auto *statusCell = cell(status, columns.status, row, "hubFitBadge");
+        statusCell->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+        statusCell->setProperty("state", status == "In library" || status == "Ready to train" ? "ok" : status == "Needs columns" ? "warn" : "");
+        line->addWidget(statusCell);
+        m_rows->addWidget(row);
+        row->show();
     }
     m_loadMore->setVisible(m_hasMore && count > 0);
 }
 
 void DatasetHubView::openDetails(const QString &repo) {
     if (repo.isEmpty()) return;
+    if (!showingDetails()) m_selectedRepo = repo;
     m_detailRepo = repo;
     m_detailError.clear();
     m_detail = m_detailCache.value(repo);
@@ -595,7 +539,15 @@ void DatasetHubView::backToList() {
     m_tabs = nullptr;
     m_rail = nullptr;
     m_detailColumns = nullptr;
+    m_page = nullptr;
     emit pageChanged();
+    for (auto *row : m_rowHost->findChildren<QFrame *>("datasetHubRow")) {
+        const bool selected = row->property("repo").toString() == m_selectedRepo;
+        row->setProperty("selected", selected);
+        row->style()->unpolish(row);
+        row->style()->polish(row);
+        if (selected) row->setFocus(Qt::OtherFocusReason);
+    }
 }
 
 void DatasetHubView::resizeEvent(QResizeEvent *event) {
@@ -617,27 +569,28 @@ void DatasetHubView::renderDetails() {
     m_tabs = nullptr;
     m_rail = nullptr;
     m_detailColumns = nullptr;
+    m_page = nullptr;
     const auto &data = m_detail;
     const auto repo = m_detailRepo;
-    auto *back = new Button("← Back to datasets", m_details);
-    back->setFlat(true);
-    back->setObjectName("hubBack");
-    connect(back, &QPushButton::clicked, this, &DatasetHubView::backToList);
-    m_detailLayout->addWidget(back, 0, Qt::AlignLeft);
+    m_page = new HubDetailPage("← Back to datasets", m_details);
+    connect(m_page->backButton(), &QPushButton::clicked, this, &DatasetHubView::backToList);
+    m_detailLayout->addWidget(m_page);
 
     // Until the page's data arrives there is nothing worth showing but that it is coming.
     if (m_detailLoading || !m_detailError.isEmpty()) {
-        m_detailLayout->addSpacing(80);
-        auto *note = label(m_detailLoading ? QStringLiteral("Loading…") : m_detailError, "hubMeta", m_details);
+        delete m_page->tabs();   // nothing is known yet: no tabs, no name, only the note
+        m_page->clearTabs();
+        m_page->band()->addSpacing(80);
+        auto *note = label(m_detailLoading ? QStringLiteral("Loading…") : m_detailError, "hubMeta", m_page);
         note->setObjectName("datasetDetailNote");
         note->setAlignment(Qt::AlignHCenter);
-        m_detailLayout->addWidget(note);
+        m_page->band()->addWidget(note);
         if (!m_detailError.isEmpty()) {
-            auto *retry = new Button("Try again", m_details);
+            auto *retry = new Button("Try again", m_page);
             connect(retry, &QPushButton::clicked, this, [this, repo] { openDetails(repo); });
-            m_detailLayout->addWidget(retry, 0, Qt::AlignHCenter);
+            m_page->band()->addWidget(retry, 0, Qt::AlignHCenter);
         }
-        m_detailLayout->addStretch();
+        delete m_page->findChild<QLabel *>("hubDetailTitle");
         return;
     }
 
@@ -649,26 +602,27 @@ void DatasetHubView::renderDetails() {
     const QString splitName = previewSplit.isEmpty() ? QString()
         : (previewSplit.value("config").toString() == "default" ? QString() : previewSplit.value("config").toString() + " / ") + previewSplit.value("split").toString();
 
-    // ---- Heading: who publishes it, its name and summary; download on the right.
-    auto *heading = new QHBoxLayout;
-    heading->setSpacing(22);
-    auto *identityBody = new QWidget(m_details);
-    auto *identity = new QVBoxLayout(identityBody);
-    identity->setContentsMargins(0, 0, 0, 0);
-    identity->setSpacing(10);
-    identity->addWidget(publisherRow(data.value("author").toString(repo.section('/', 0, 0)), identityBody));
-    auto *name = label(title(data), "hubDetailTitle", identityBody);
-    name->setAccessibleName("Dataset " + repo);
-    identity->addWidget(name);
-    if (title(data) != repo.section('/', 1)) identity->addWidget(label(repo, "hubSmallMeta", identityBody));
-    const auto summary = data.value("summary").toString();
-    if (!summary.isEmpty()) identity->addWidget(label(summary, "hubMeta", identityBody));
-    QStringList tags{formatName(format)};
-    tags << labels(data.value("tasks")).mid(0, 3);
-    if (license.contains("-nc")) tags << "Non-commercial";
-    if (data.value("gated").toBool()) tags << "Needs access";
-    addPills(identity, tags);
-    // The card's own links, as one small line of text links under the tags.
+    // ---- Heading: Hugging Face and Download for training; the name, In library, one line of facts.
+    auto *page = new Button("Hugging Face", m_page);
+    page->setObjectName("datasetDetailPage");
+    page->setAccessibleName("Open " + repo + " on Hugging Face");
+    connect(page, &QPushButton::clicked, this, [repo] { QDesktopServices::openUrl(QUrl("https://huggingface.co/datasets/" + repo)); });
+    m_page->addAction(page);
+    auto *download = new Button("Download for training", m_page);
+    download->setObjectName("datasetDetailDownload");
+    download->setProperty("primary", true);
+    connect(download, &QPushButton::clicked, this, [this, repo] { openDownload(repo); });
+    m_page->addAction(download);
+    m_page->setTitle(title(data), repo);
+    if (auto *heading = m_page->findChild<QLabel *>("hubDetailTitle")) heading->setAccessibleName("Dataset " + repo);
+    if (downloaded(repo)) m_page->addBadge(pill("In library", m_page, "hubLocalPill"));
+    if (data.value("gated").toBool()) m_page->addBadge(pill("Needs access", m_page));
+    QStringList facts{data.value("author").toString(repo.section('/', 0, 0))};
+    if (const auto topics = labels(data.value("tasks")); !topics.isEmpty()) facts << topics.first();
+    if (!licenseName(license).isEmpty()) facts << licenseName(license);
+    if (title(data) != repo.section('/', 1)) facts << repo;
+    m_page->setMeta(facts.join(" · "));
+    // The card's own links, as one small line of text links under the title.
     QList<QPair<QString, QString>> links;
     for (const auto &value : data.value("links").toArray())
         links << qMakePair(value.toObject().value("label").toString(), value.toObject().value("url").toString());
@@ -682,7 +636,7 @@ void DatasetHubView::renderDetails() {
         for (const auto &link : links)
             anchors << QString("<a href=\"%1\" style=\"color:%2;\">%3</a>")
                            .arg(link.second.toHtmlEscaped(), Theme::textSecondary(), link.first.toHtmlEscaped());
-        auto *linkRow = new QLabel(anchors.join(QString("&nbsp;&nbsp;·&nbsp;&nbsp;")), identityBody);
+        auto *linkRow = new QLabel(anchors.join(QString("&nbsp;&nbsp;·&nbsp;&nbsp;")), m_page);
         linkRow->setObjectName("datasetLinks");
         linkRow->setTextFormat(Qt::RichText);
         linkRow->setWordWrap(true);
@@ -693,155 +647,105 @@ void DatasetHubView::renderDetails() {
             const QUrl target(url);
             if (target.scheme() == "https" || target.scheme() == "http") QDesktopServices::openUrl(target);
         });
-        identity->addWidget(linkRow);
+        m_page->band()->addWidget(linkRow);
     }
-    heading->addWidget(identityBody, 1);
-    auto *actions = new QVBoxLayout;
-    actions->setSpacing(8);
-    auto *download = new Button("Download for training", m_details);
-    download->setObjectName("datasetDetailDownload");
-    download->setProperty("primary", true);
-    connect(download, &QPushButton::clicked, this, [this, repo] { openDownload(repo); });
-    actions->addWidget(download);
-    auto *page = new Button("Open on Hugging Face", m_details);
-    page->setObjectName("datasetDetailPage");
-    connect(page, &QPushButton::clicked, this, [repo] { QDesktopServices::openUrl(QUrl("https://huggingface.co/datasets/" + repo)); });
-    actions->addWidget(page);
-    if (downloaded(repo)) actions->addWidget(pill("In your datasets", m_details, "hubLocalPill"), 0, Qt::AlignHCenter);
-    actions->addStretch();
-    heading->addLayout(actions);
-    m_detailLayout->addLayout(heading);
 
-    // ---- Four facts a training run depends on: how many rows, how big, what shape, what terms.
-    QSet<QString> configs;
-    for (const auto &value : splits) configs.insert(value.toObject().value("config").toString());
-    const double rows = data.value("row_count").toDouble();
-    const double bytes = data.value("download_bytes").toDouble();
-    const auto rowSplit = data.value("row_count_split").toString();
-    const QString spread = splits.isEmpty() ? QStringLiteral("Splits not reported")
-        : configs.size() > 1 ? QString("%1 in %2 subsets").arg(countOf(splits.size(), "split")).arg(configs.size())
-                             : countOf(splits.size(), "split") + " in all";
-    auto *stats = new QFrame(m_details);
-    stats->setObjectName("hubStats");
-    auto *statRow = new QHBoxLayout(stats);
-    statRow->setContentsMargins(0, 0, 0, 0);
-    statRow->setSpacing(0);
-    for (const auto &entry : QList<std::array<QString, 3>>{
-             {rowSplit.isEmpty() || rowSplit == "all" ? QStringLiteral("Rows") : "Rows in " + rowSplit,
-              rows > 0 ? rowsText(rows) : rowRange(data.value("size_category").toString()), spread},
-             {"Download size", bytes > 0 ? sizeText(bytes) : QStringLiteral("Not reported"),
-              rowSplit.isEmpty() || rowSplit == "all" ? QStringLiteral("As the dataset card reports it") : "The " + rowSplit + " split, as Parquet"},
-             {"Format", formatName(format).isEmpty() ? QStringLiteral("Not reported") : formatName(format), formatNote(format)},
-             {"License", licenseName(license).isEmpty() ? QStringLiteral("Not reported") : licenseName(license), licenseUse(license)}}) {
-        auto *cell = new QFrame(stats);
-        cell->setObjectName("hubStatCell");
-        cell->setProperty("first", statRow->count() == 0);
-        auto *column = new QVBoxLayout(cell);
-        column->setContentsMargins(20, 17, 20, 17);
-        column->setSpacing(7);
-        column->addWidget(label(entry[0], "hubSmallMeta", cell));
-        auto *value = label(entry[1] == "Not reported" ? QStringLiteral("—") : entry[1], "hubStatValue", cell);
-        if (entry[0].startsWith("Rows") && rows > 0) value->setToolTip(QLocale().toString(qint64(rows)) + " rows");
-        column->addWidget(value);
-        column->addWidget(label(entry[2], "hubSmallMeta", cell));
-        statRow->addWidget(cell, 1);
-    }
-    m_detailLayout->addWidget(stats);
-
-    // ---- Tabs on the left, the training fit and facts on the right. Every tab grows to its
-    // content: the page scrolls, never a box inside it.
-    m_detailColumns = new QBoxLayout(QBoxLayout::LeftToRight);
-    m_detailColumns->setSpacing(24);
-    m_tabs = new TabWidget(m_details);
-    m_tabs->setObjectName("hubDetailTabs");
-    m_tabs->setDocumentMode(true);
-    m_tabs->tabBar()->setProperty("underline", true);
-    m_tabs->tabBar()->setElideMode(Qt::ElideNone);
-    auto tab = [this](const QString &name) {
-        auto *page = new TabPage(m_tabs);
-        auto *layout = new QVBoxLayout(page);
-        layout->setContentsMargins(0, 18, 0, 0);
-        layout->setSpacing(18);
-        m_tabs->addTab(page, name);
-        return layout;
-    };
+    m_tabs = m_page->tabs();
+    auto tab = [this](const QString &name) { return m_page->addTab(name); };
     auto paragraph = [](const QString &text, QWidget *parent) {
         auto *widget = label(text, "datasetProse", parent);
         widget->setTextInteractionFlags(Qt::TextSelectableByMouse);
         return widget;
     };
 
-    // Overview: the card's own words, sorted into what it is, what it is for, what a row holds,
-    // how it was made and its limits; then its links.
+    // ---- Overview: the card's own words and how rows become training examples on the left;
+    // the facts a training run depends on at a glance on the right.
     auto *overview = tab("Overview");
-    auto *about = surface(overview->parentWidget(), "About this dataset");
+    m_detailColumns = new QBoxLayout(QBoxLayout::LeftToRight);
+    m_detailColumns->setSpacing(24);
+    auto *main = new QVBoxLayout;
+    main->setSpacing(18);
+    auto *about = surface(m_page, "About this dataset");
     const auto aboutText = data.value("about").toArray();
-    if (aboutText.isEmpty()) {
-        auto *none = label("The publisher has not described this dataset. The first rows and the columns show what it holds.",
-                           "hubMeta", about->parentWidget());
-        about->addWidget(none);
-    }
+    if (aboutText.isEmpty())
+        about->addWidget(label("The publisher has not described this dataset. The first rows and the columns show what it holds.", "hubMeta", about->parentWidget()));
     for (const auto &text : aboutText) about->addWidget(paragraph(text.toString(), about->parentWidget()));
-    overview->addWidget(about->parentWidget());
+    main->addWidget(about->parentWidget());
+    const auto fit = trainingFit(data);
+    auto *training = surface(m_page, "How the first rows become training examples");
+    auto *fitHeadline = label(fit.headline, "datasetFitStatus", training->parentWidget());
+    setTone(fitHeadline, fit.state);
+    training->addWidget(fitHeadline);
+    training->addWidget(label(fit.body, "hubCardDescription", training->parentWidget()));
+    QJsonArray samples;
+    for (const auto &sample : data.value("samples").toArray()) if (samples.size() < 2) samples.append(sample);
+    if (!samples.isEmpty()) {
+        training->addWidget(label(data.value("needs_mapping").toBool() ? "With the suggested columns, the first rows become" : "The first rows become",
+                                  "hubSmallMeta", training->parentWidget()));
+        training->addWidget(label(DatasetImportDialog::samplesText(samples), "datasetImportPreview", training->parentWidget()));
+    }
+    main->addWidget(training->parentWidget());
     for (const auto &value : data.value("sections").toArray()) {
         const auto section = value.toObject();
-        auto *body = surface(overview->parentWidget(), topicTitle(section.value("topic").toString()));
+        auto *body = surface(m_page, topicTitle(section.value("topic").toString()));
         body->parentWidget()->setProperty("datasetTopic", section.value("topic").toString());
         for (const auto &text : section.value("paragraphs").toArray()) body->addWidget(paragraph(text.toString(), body->parentWidget()));
-        overview->addWidget(body->parentWidget());
+        main->addWidget(body->parentWidget());
     }
+    main->addStretch();
+    m_detailColumns->addLayout(main, 1);
+
+    m_rail = new QWidget(m_page);
+    m_rail->setMinimumWidth(292);
+    auto *rail = new QVBoxLayout(m_rail);
+    rail->setContentsMargins(0, 0, 0, 0);
+    rail->setSpacing(18);
+    QSet<QString> configs;
+    for (const auto &value : splits) configs.insert(value.toObject().value("config").toString());
+    const double rows = data.value("row_count").toDouble();
+    const double bytes = data.value("download_bytes").toDouble();
+    const auto rowSplit = data.value("row_count_split").toString();
+    QStringList splitNames;
+    for (const auto &value : splits) splitNames << value.toObject().value("split").toString();
+    splitNames.removeDuplicates();
+    auto *glance = surface(m_rail, "At a glance");
+    QStringList annotations;
+    for (const auto &value : data.value("annotations").toArray())
+        if (value.toString() != "no-annotation") annotations << tagLabel(value.toString());
+    QStringList sources;
+    for (const auto &value : data.value("sources").toArray()) sources << value.toString().section(':', -1);
+    if (sources.isEmpty() && data.value("original").toBool()) sources << "Original data";
+    const auto languages = languageNames(data.value("languages").toArray());
+    for (const auto &entry : QList<QPair<QString, QString>>{
+             {rowSplit.isEmpty() || rowSplit == "all" ? QStringLiteral("Rows") : "Rows in " + rowSplit,
+              rows > 0 ? rowsText(rows) : rowRange(data.value("size_category").toString())},
+             {"Download size", bytes > 0 ? sizeText(bytes) : QStringLiteral("Not reported")},
+             {"Shape", formatName(format).isEmpty() ? QStringLiteral("Not reported") : formatName(format)},
+             {"Each row", formatName(format).isEmpty() ? QStringLiteral("Not reported") : formatNote(format)},
+             {"Splits", splitNames.isEmpty() ? QStringLiteral("Not reported") : configs.size() > 1 ? listText(splitNames, 3) + QString(" in %1 subsets").arg(configs.size()) : listText(splitNames, 3)},
+             {"Language", languages.size() > 3 ? QString("%1 languages").arg(languages.size()) : listText(languages, 3)},
+             {"License", licenseName(license).isEmpty() ? QStringLiteral("Not reported") : licenseName(license)},
+             {"Use", license.isEmpty() ? QStringLiteral("Not reported") : licenseUse(license)},
+             {"Tasks", listText(labels(data.value("tasks")), 2)},
+             {"Annotated by", listText(annotations, 2)},
+             {"Built from", listText(sources, 2)},
+             {"Files", data.value("file_count").toInt() > 0 ? QLocale().toString(data.value("file_count").toInt()) : QStringLiteral("Not reported")},
+             {"Repository size", sizeText(data.value("storage_bytes").toDouble())},
+             {"Updated", dateText(data.value("last_modified").toString())},
+             {"Downloads", countLabel(data.value("downloads").toDouble()) + " / month"},
+             {"Likes", countLabel(data.value("likes").toDouble())}}) {
+        if (entry.second == "Not reported") continue;   // only what the publisher reports
+        addSpec(glance, entry.first, entry.second);
+    }
+    rail->addWidget(glance->parentWidget());
+    rail->addStretch();
+    m_detailColumns->addWidget(m_rail, 0, Qt::AlignTop);
+    overview->addLayout(m_detailColumns);
     overview->addStretch();
 
-    // First rows: each row as a record, a chat as its turns, so long text and conversations read
-    // in full instead of being squeezed into table cells.
     const auto examples = data.value("examples").toArray();
-    auto *rowPage = tab("First rows");
-    rowPage->setSpacing(14);
-    rowPage->addWidget(label(examples.isEmpty() ? (viewerError.isEmpty() ? QStringLiteral("Hugging Face returned no rows for this dataset.") : viewerError)
-                             : QString("The first %1 of the %2 split, as Hugging Face's viewer returns them. Long values are shortened.")
-                                   .arg(countOf(examples.size(), "row"), splitName),
-                             "hubMeta", rowPage->parentWidget()));
-    for (int index = 0; index < examples.size(); ++index) {
-        auto *record = surface(rowPage->parentWidget(), QString("Row %1").arg(index + 1));
-        record->parentWidget()->setProperty("datasetExample", index);
-        record->setSpacing(6);
-        const auto fields = examples[index].toArray();
-        constexpr int MostFields = 10;
-        for (int column = 0; column < fields.size() && column < MostFields; ++column) {
-            const auto field = fields[column].toObject();
-            if (column > 0) record->addSpacing(8);
-            record->addWidget(label(field.value("name").toString(), "datasetFieldName", record->parentWidget()));
-            const auto kind = field.value("kind").toString();
-            if (kind == "chat") {
-                for (const auto &turnValue : field.value("turns").toArray()) {
-                    const auto turn = turnValue.toObject();
-                    auto *box = new QFrame(record->parentWidget());
-                    box->setObjectName("datasetTurn");
-                    auto *turnLayout = new QVBoxLayout(box);
-                    turnLayout->setContentsMargins(12, 2, 0, 2);
-                    turnLayout->setSpacing(3);
-                    turnLayout->addWidget(label(roleName(turn.value("role").toString()), "datasetTurnRole", box));
-                    turnLayout->addWidget(paragraph(turn.value("content").toString(), box));
-                    record->addWidget(box);
-                }
-                if (const int more = field.value("more").toInt(); more > 0)
-                    record->addWidget(label("and " + countOf(more, "more turn"), "hubSmallMeta", record->parentWidget()));
-                continue;
-            }
-            const auto text = field.value("text").toString();
-            auto *value = paragraph(text.isEmpty() ? QStringLiteral("Empty") : text, record->parentWidget());
-            value->setObjectName(kind == "value" ? "datasetFieldCode" : "datasetProse");
-            value->setProperty("unknown", text.isEmpty());
-            record->addWidget(value);
-        }
-        if (fields.size() > MostFields)
-            record->addWidget(label("and " + countOf(fields.size() - MostFields, "more column"), "hubSmallMeta", record->parentWidget()));
-        rowPage->addWidget(record->parentWidget());
-    }
-    rowPage->addStretch();
-
     // Splits and columns: tables sized to their rows, so the page scrolls them.
-    auto *structure = tab("Splits && columns");
+    auto *structure = tab("Splits and columns");
     auto fixedTable = [](QTableWidget *table) {
         table->setMinimumHeight(0);
         table->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
@@ -901,6 +805,53 @@ void DatasetHubView::renderDetails() {
     structure->addWidget(columnBody->parentWidget());
     structure->addStretch();
 
+    // First rows: each row as a record, a chat as its turns, so long text and conversations read
+    // in full instead of being squeezed into table cells.
+    auto *rowPage = tab("First rows");
+    rowPage->setSpacing(14);
+    rowPage->addWidget(label(examples.isEmpty() ? (viewerError.isEmpty() ? QStringLiteral("Hugging Face returned no rows for this dataset.") : viewerError)
+                             : QString("The first %1 of the %2 split, as Hugging Face's viewer returns them. Long values are shortened.")
+                                   .arg(countOf(examples.size(), "row"), splitName),
+                             "hubMeta", rowPage->parentWidget()));
+    for (int index = 0; index < examples.size(); ++index) {
+        auto *record = surface(rowPage->parentWidget(), QString("Row %1").arg(index + 1));
+        record->parentWidget()->setProperty("datasetExample", index);
+        record->setSpacing(6);
+        const auto fields = examples[index].toArray();
+        constexpr int MostFields = 10;
+        for (int column = 0; column < fields.size() && column < MostFields; ++column) {
+            const auto field = fields[column].toObject();
+            if (column > 0) record->addSpacing(8);
+            record->addWidget(label(field.value("name").toString(), "datasetFieldName", record->parentWidget()));
+            const auto kind = field.value("kind").toString();
+            if (kind == "chat") {
+                for (const auto &turnValue : field.value("turns").toArray()) {
+                    const auto turn = turnValue.toObject();
+                    auto *box = new QFrame(record->parentWidget());
+                    box->setObjectName("datasetTurn");
+                    auto *turnLayout = new QVBoxLayout(box);
+                    turnLayout->setContentsMargins(12, 2, 0, 2);
+                    turnLayout->setSpacing(3);
+                    turnLayout->addWidget(label(roleName(turn.value("role").toString()), "datasetTurnRole", box));
+                    turnLayout->addWidget(paragraph(turn.value("content").toString(), box));
+                    record->addWidget(box);
+                }
+                if (const int more = field.value("more").toInt(); more > 0)
+                    record->addWidget(label("and " + countOf(more, "more turn"), "hubSmallMeta", record->parentWidget()));
+                continue;
+            }
+            const auto text = field.value("text").toString();
+            auto *value = paragraph(text.isEmpty() ? QStringLiteral("Empty") : text, record->parentWidget());
+            value->setObjectName(kind == "value" ? "datasetFieldCode" : "datasetProse");
+            value->setProperty("unknown", text.isEmpty());
+            record->addWidget(value);
+        }
+        if (fields.size() > MostFields)
+            record->addWidget(label("and " + countOf(fields.size() - MostFields, "more column"), "hubSmallMeta", record->parentWidget()));
+        rowPage->addWidget(record->parentWidget());
+    }
+    rowPage->addStretch();
+
     // The publisher's full card, last: the Overview already holds the parts worth reading.
     auto *cardPage = tab("Dataset card");
     auto *card = surface(cardPage->parentWidget());
@@ -932,63 +883,6 @@ void DatasetHubView::renderDetails() {
     cardPage->addStretch();
 
     m_tabs->setCurrentIndex(qBound(0, previousTab, m_tabs->count() - 1));
-    // A tab opened from further down the page starts at its top, under the tab bar.
-    connect(m_tabs, &QTabWidget::currentChanged, m_tabs, [tabs = m_tabs] {
-        tabs->updateGeometry();
-        QScrollArea *page = nullptr;
-        for (auto *widget = tabs->parentWidget(); widget && !page; widget = widget->parentWidget())
-            if (auto *area = qobject_cast<QScrollArea *>(widget); area && area->widget() && area->widget()->isAncestorOf(tabs)) page = area;
-        if (!page) return;
-        const int top = tabs->mapTo(page->widget(), QPoint(0, 0)).y();
-        if (page->verticalScrollBar()->value() > top) page->verticalScrollBar()->setValue(top);
-    });
-    m_detailColumns->addWidget(m_tabs, 1);
-
-    m_rail = new QWidget(m_details);
-    m_rail->setMinimumWidth(292);
-    auto *rail = new QVBoxLayout(m_rail);
-    rail->setContentsMargins(0, 0, 0, 0);
-    rail->setSpacing(18);
-    const auto fit = trainingFit(data);
-    auto *training = surface(m_rail, "For training");
-    auto *fitHeadline = label(fit.headline, "datasetFitStatus", training->parentWidget());
-    setTone(fitHeadline, fit.state);
-    training->addWidget(fitHeadline);
-    training->addWidget(label(fit.body, "hubCardDescription", training->parentWidget()));
-    QJsonArray samples;
-    for (const auto &sample : data.value("samples").toArray()) if (samples.size() < 2) samples.append(sample);
-    if (!samples.isEmpty()) {
-        training->addWidget(label(data.value("needs_mapping").toBool() ? "With the suggested columns, the first rows become" : "The first rows become",
-                                  "hubSmallMeta", training->parentWidget()));
-        training->addWidget(label(DatasetImportDialog::samplesText(samples), "datasetImportPreview", training->parentWidget()));
-    }
-    rail->addWidget(training->parentWidget());
-    auto *facts = surface(m_rail, "Details");
-    QStringList annotations;
-    for (const auto &value : data.value("annotations").toArray())
-        if (value.toString() != "no-annotation") annotations << tagLabel(value.toString());
-    QStringList sources;
-    for (const auto &value : data.value("sources").toArray()) sources << value.toString().section(':', -1);
-    if (sources.isEmpty() && data.value("original").toBool()) sources << "Original data";
-    const auto languages = languageNames(data.value("languages").toArray());
-    for (const auto &entry : QList<QPair<QString, QString>>{
-             {"Publisher", known(data.value("author").toString())},
-             {"Tasks", listText(labels(data.value("tasks")), 2)},
-             {"Languages", languages.size() > 3 ? QString("%1 languages").arg(languages.size()) : listText(languages, 3)},
-             {"Annotated by", listText(annotations, 2)},
-             {"Built from", listText(sources, 2)},
-             {"Subsets", data.value("subsets").toInt() > 1 ? QLocale().toString(data.value("subsets").toInt()) : QStringLiteral("Not reported")},
-             {"Files", data.value("file_count").toInt() > 0 ? QLocale().toString(data.value("file_count").toInt()) : QStringLiteral("Not reported")},
-             {"Repository size", sizeText(data.value("storage_bytes").toDouble())},
-             {"Created", dateText(data.value("created").toString())},
-             {"Updated", dateText(data.value("last_modified").toString())},
-             {"Downloads", countLabel(data.value("downloads").toDouble()) + " last month"},
-             {"Likes", countLabel(data.value("likes").toDouble())}})
-        if (entry.second != "Not reported") addSpec(facts, entry.first, entry.second);   // only what the publisher reports
-    rail->addWidget(facts->parentWidget());
-    rail->addStretch();
-    m_detailColumns->addWidget(m_rail, 0, Qt::AlignTop);
-    m_detailLayout->addLayout(m_detailColumns, 1);
     updateColumns();
 }
 
@@ -1038,95 +932,15 @@ void DatasetHubView::refreshLocal() {
     QPointer<DatasetHubView> self(this);
     m_client->get("/datasets", [self](int code, const QJsonDocument &doc) {
         if (!self || code != 200 || !doc.isArray()) return;
-        self->m_localDatasets = doc.array();
-        self->renderLocal();
-    });
-}
-
-void DatasetHubView::renderLocal() {
-    clear(m_localList);
-    const auto &datasets = m_localDatasets;
-    m_localEmpty->setVisible(datasets.isEmpty());
-    m_localCount->setText(datasets.isEmpty() ? QString() : countOf(datasets.size(), "dataset") + " ready for training");
-    if (auto *tab = m_views->button(1)) tab->setText(datasets.isEmpty() ? QStringLiteral("Your datasets") : QString("Your datasets · %1").arg(datasets.size()));
-    // Hub downloads are marked on the cards and the dataset page ("hf:<org>/<name>/<subset>/<split>").
-    QSet<QString> repos;
-    for (const auto &value : datasets) {
-        const auto source = value.toObject().value("source").toString();
-        if (source.startsWith("hf:")) repos.insert(source.mid(3).section('/', 0, 1).toLower());
-    }
-    if (repos != m_localRepos) {
-        m_localRepos = repos;
-        renderResults();
-        if (showingDetails() && !m_detailLoading) renderDetails();
-    }
-    for (const auto &value : datasets) {
-        const auto record = value.toObject();
-        const auto id = record.value("id").toString(), name = record.value("name").toString();
-        const auto source = record.value("source").toString();
-        auto *row = new QFrame(m_local);
-        row->setObjectName("datasetLocalRow");
-        auto *line = new QHBoxLayout(row);
-        line->setContentsMargins(16, 12, 16, 12);
-        line->setSpacing(12);
-        line->addWidget(icon(source.startsWith("hf:") ? "download" : "database", row, 16), 0, Qt::AlignVCenter);
-        auto *texts = new QVBoxLayout;
-        texts->setSpacing(3);
-        texts->addWidget(label(name, "hubSmallTitle", row));
-        QString origin = "Imported file";
-        if (Linked::isLinked(record)) origin = Linked::label(record);
-        else if (source.startsWith("hf:")) origin = "Hugging Face · " + source.mid(3);
-        else if (source == "upload") origin = "Pasted text";
-        else if (source == "blueprint") origin = "Saved by a Blueprint";
-        else if (!source.isEmpty()) origin = source.section('/', -1).section('\\', -1);
-        QStringList facts{countOf(record.value("rows").toInt(), "row")};
-        const double kb = record.value("size_kb").toDouble();
-        if (kb > 0) facts << QLocale().formattedDataSize(qint64(kb * 1024), 1, QLocale::DataSizeTraditionalFormat);
-        facts << origin;
-        const auto created = QDateTime::fromString(record.value("created_at").toString(), Qt::ISODate);
-        if (created.isValid()) facts << "added " + QLocale().toString(created.toLocalTime().date(), QLocale::ShortFormat);
-        auto *meta = label(facts.join("  ·  "), "hubMeta", row);
-        meta->setToolTip(source);
-        texts->addWidget(meta);
-        line->addLayout(texts, 1);
-        if (source.startsWith("hf:")) {
-            const auto repo = source.mid(3).section('/', 0, 1);
-            auto *view = new Button("View on Hub", row);
-            view->setFlat(true);
-            view->setObjectName("hubViewDetails");
-            view->setAccessibleName("View " + repo);
-            connect(view, &QPushButton::clicked, this, [this, repo] { openDetails(repo); });
-            line->addWidget(view);
+        // Hub downloads are marked on the rows and the dataset page ("hf:<org>/<name>/<subset>/<split>").
+        QSet<QString> repos;
+        for (const auto &value : doc.array()) {
+            const auto source = value.toObject().value("source").toString();
+            if (source.startsWith("hf:")) repos.insert(source.mid(3).section('/', 0, 1).toLower());
         }
-        const QString linkedFolder = Linked::isLinked(record) ? Linked::shortPath(Linked::folderOf(record)) : QString();
-        auto *remove = new Button(linkedFolder.isEmpty() ? "Delete" : "Remove", row);
-        remove->setObjectName("datasetDelete");
-        remove->setAccessibleName((linkedFolder.isEmpty() ? "Delete " : "Remove ") + name);
-        connect(remove, &QPushButton::clicked, this, [this, id, name, linkedFolder] { deleteDataset(id, name, linkedFolder); });
-        line->addWidget(remove);
-        m_localList->addWidget(row);
-    }
-}
-
-void DatasetHubView::deleteDataset(const QString &id, const QString &name, const QString &linkedFolder) {
-    if (!m_client) return;
-    if (!linkedFolder.isEmpty()) {
-        if (!Ui::confirmRemoval(window(), "Remove dataset",
-                                QString("Remove “%1” from your datasets?\n\nThe file stays in %2, and later scans "
-                                        "leave it out.").arg(name, linkedFolder), "Remove"))
-            return;
-    } else if (!Ui::confirmRemoval(window(), "Delete dataset",
-                            QString("Delete “%1”? Runs that used it keep their results, but it can no longer be "
-                                    "chosen for training. This cannot be undone.").arg(name)))
-        return;
-    QPointer<DatasetHubView> self(this);
-    m_client->remove("/datasets/" + id, [self, name](int code, const QJsonDocument &doc) {
-        if (!self) return;
-        if (code != 204 && code != 200) {
-            Ui::showNotice(self->window(), "Could not delete", "“" + name + "”: " + DatasetDownloads::errorText(code, doc));
-            return;
-        }
-        self->refreshLocal();
-        emit self->datasetsChanged();
+        if (repos == self->m_localRepos) return;
+        self->m_localRepos = repos;
+        self->renderResults();
+        if (self->showingDetails() && !self->m_detailLoading) self->renderDetails();
     });
 }
