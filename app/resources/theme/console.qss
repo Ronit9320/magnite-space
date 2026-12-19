@@ -1022,3 +1022,9 @@ QPushButton#hubFilterChip:focus { border-color: @accentLabel; }
 QLabel#hubDetailMeta { color: @textSecondary; font-size: 13px; }
 QLabel#hubGlanceKey { color: @textMuted; font-size: 12px; }
 QLabel#hubGoodFor { background: @insetBackground; color: @textSecondary; border: 1px solid transparent; border-radius: 10px; padding: 2px 10px; font-size: 12px; }
+
+/* Status bar downloads popover (Task 5.3). */
+QFrame#downloadsPopover { background: @canvasBackground; border: 1px solid @divider; border-radius: 10px; }
+QLabel#downloadsPopoverTitle { color: @textPrimary; font-size: 13px; font-weight: 500; }
+QLabel#downloadsPopoverName { color: @textPrimary; font-size: 12px; }
+QLabel#downloadsPopoverMeta { color: @textMuted; font-size: 11px; }

@@ -16,6 +16,8 @@
 #include "trainingduration.h"
 #include "panels/modelspanel.h"
 #include "panels/librarypanel.h"
+#include "panels/downloadspanel.h"
+#include "download_manager.h"
 #include "panels/modelcard.h"
 #include "panels/trainingpanel.h"
 #include "panels/trainingrunpanel.h"
@@ -1279,9 +1281,20 @@ int runUiCheck(const QString &captures) {
         const bool shownWhileRunning=bar.visibleItems().contains("download") && bar.itemText("download")=="Downloading Llama-3.2-3B · 61%";
         QString kind,id; QObject::connect(&bar,&AppStatusBar::itemActivated,[&](const QString &k,const QString &i) { kind=k; id=i; });
         for (auto *item : bar.findChildren<QPushButton *>("statusItem")) if (item->property("statusKind")=="download") item->click();
+        pump(40);
+        {   // Task 5.3: a download in the status bar opens a small popover; Open Downloads goes to Models › Downloads.
+            auto *popover=bar.findChild<QWidget *>("downloadsPopover");
+            QStringList texts; if (popover) for (auto *label : popover->findChildren<QLabel *>()) if (label->isVisibleTo(popover)) texts << label->text();
+            auto *bars=popover ? popover->findChild<QProgressBar *>() : nullptr;
+            check(popover && popover->isVisible() && kind.isEmpty() && texts.contains("Llama-3.2-3B") && texts.contains("61%") && bars && bars->value()==61,
+                  "clicking a download in the status bar opens the downloads popover with its progress: "+texts.join(" | "));
+            QPushButton *open=nullptr; if (popover) for (auto *button : popover->findChildren<QPushButton *>()) if (button->text()=="Open Downloads") open=button;
+            if (open) open->click();
+            pump(20);
+            check(open && !popover->isVisible() && kind=="download" && id=="dl:x","Open Downloads in the popover asks to open Downloads and closes it");
+        }
         state.removeActivity("dl:x"); pump(20);
         check(shownWhileRunning && !bar.visibleItems().contains("download"),"status bar shows background work only while it runs");
-        check(kind=="download" && id=="dl:x","clicking a download in the status bar asks to open it");
         state.upsertActivity({"training:r1","training","support-tone-v2","step 42/100",42}); pump(20);
         check(bar.itemText("training")=="support-tone-v2 · step 42/100","a training run reads its step in the status bar");
         state.removeActivity("training:r1");
@@ -1295,6 +1308,48 @@ int runUiCheck(const QString &captures) {
               bar.itemText("model")=="No model loaded",
               "a stopped service offers Restart in the status bar");
         check(TextFit::clippedText(&bar).isEmpty(),"status bar text fits: "+TextFit::clippedText(&bar).join("; "));
+    }
+    {
+        // Models › Downloads (Task 5.3): In progress, Queued, Unfinished and History, from the shared queue.
+        QSettings().setValue("downloads/history", QJsonDocument(QJsonArray{
+            QJsonObject{{"repo","org/failed-model"},{"state","failed"},{"message","failed: disk full"},{"finished","2026-12-18T10:00:00"}},
+            QJsonObject{{"repo","org/done-model"},{"state","done"},{"bytes_total",6.4e8},{"progress",100},{"finished","2026-12-18T09:12:00"}}}).toJson(QJsonDocument::Compact));
+        DownloadManager manager;   // no local service: what is enqueued waits in the queue
+        manager.enqueue("org/first"); manager.enqueue("org/second"); manager.enqueue("org/third");
+        DownloadsPanel downloads(&manager); downloads.useAsTab(); downloads.resize(1000,760); downloads.show(); pump(80);
+        auto groups=[&downloads] {
+            QStringList names;
+            for (auto *frame : downloads.findChildren<QFrame *>("hubSurface"))
+                if (frame->isVisibleTo(&downloads) && frame->property("downloadGroup").isValid())
+                    if (auto *title=frame->findChild<QLabel *>("hubSectionTitle")) names << title->text();
+            return names;
+        };
+        auto rowsIn=[&downloads](const QString &group) {
+            QStringList repos;
+            for (auto *frame : downloads.findChildren<QFrame *>("hubSurface"))
+                if (frame->property("downloadGroup").toString()==group)
+                    for (auto *row : frame->findChildren<QFrame *>("downloadRow"))
+                        if (row->isVisibleTo(&downloads)) if (auto *name=row->findChild<QLabel *>("hubValue")) repos << name->text();
+            return repos;
+        };
+        check(groups()==QStringList{"In progress","Queued","History"},"Downloads groups In progress, Queued and History (Unfinished only when partial files exist): "+groups().join(", "));
+        check(rowsIn("queued")==QStringList{"org/first","org/second","org/third"},"Queued lists the waiting downloads in order: "+rowsIn("queued").join(", "));
+        QPushButton *next=nullptr; for (auto *button : downloads.findChildren<QPushButton *>()) if (button->accessibleName()=="Download org/third next" && button->isVisible()) next=button;
+        if (next) next->click();
+        pump(40);
+        check(next && rowsIn("queued")==QStringList{"org/third","org/first","org/second"},"Download next moves a queued download to the front: "+rowsIn("queued").join(", "));
+        check(rowsIn("history")==QStringList{"org/failed-model","org/done-model"},"History lists finished and failed downloads: "+rowsIn("history").join(", "));
+        QPushButton *retry=nullptr; for (auto *button : downloads.findChildren<QPushButton *>()) if (button->accessibleName()=="Retry download org/failed-model" && button->isVisible()) retry=button;
+        bool doneRetry=false; for (auto *button : downloads.findChildren<QPushButton *>()) doneRetry |= button->accessibleName()=="Retry download org/done-model";
+        check(retry && !doneRetry,"History offers Retry on a failed download only");
+        if (retry) retry->click();
+        pump(40);
+        check(manager.isPending("org/failed-model") && rowsIn("queued").contains("org/failed-model"),"Retry puts the failed download back in the queue");
+        check(TextFit::clippedText(&downloads).isEmpty(),"Downloads text fits: "+TextFit::clippedText(&downloads).join("; "));
+        if (!captures.isEmpty()) { QDir().mkpath(captures); downloads.grab().save(QDir(captures).filePath("downloads-groups.png")); }
+        for (const auto &repo : {"org/first","org/second","org/third","org/failed-model"}) manager.cancel(repo);
+        manager.clearHistory();
+        QSettings().remove("downloads/history");
     }
     failures+=runHomeChecks(captures);
     failures+=runSearchIndexChecks();

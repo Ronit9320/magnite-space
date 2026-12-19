@@ -1,4 +1,5 @@
 #pragma once
+#include <QFrame>
 #include <QJsonObject>
 #include <QMap>
 #include <QWidget>
@@ -8,10 +9,28 @@ class BusyDots;
 class QHBoxLayout;
 class QLabel;
 class QPushButton;
+class QVBoxLayout;
+
+// The status bar's downloads popover: each download running now with its progress, and Open
+// Downloads (Models › Downloads). It follows AppState while open.
+class DownloadsPopover : public QFrame {
+    Q_OBJECT
+public:
+    explicit DownloadsPopover(AppState *state, QWidget *parent = nullptr);
+    void popup(QWidget *anchor);   // above anchor, inside its screen
+
+signals:
+    void openDownloadsRequested();
+
+private:
+    void render();
+    AppState *m_state;
+    QVBoxLayout *m_rows = nullptr;
+};
 
 // The 28 px strip under the workspace: the local service, the model, any background work, the
-// GPU or CPU reading and the version. Each item opens its place (itemActivated); background work
-// shows only while it runs.
+// GPU or CPU reading and the version. Each item opens its place (itemActivated); a download opens
+// the downloads popover first. Background work shows only while it runs.
 class AppStatusBar : public QWidget {
     Q_OBJECT
 public:
@@ -44,4 +63,6 @@ private:
     QPushButton *m_gpu;
     QPushButton *m_version;
     QMap<QString, QPushButton *> m_activities;   // by activity id
+    DownloadsPopover *m_downloads = nullptr;
+    QString m_downloadId;                        // the download item the popover opened from
 };

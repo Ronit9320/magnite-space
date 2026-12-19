@@ -120,16 +120,23 @@ DownloadsPanel::DownloadsPanel(DownloadManager *downloads, QWidget *parent)
 
     QHBoxLayout *activeHeader = nullptr;
     m_pending = section(body, page, "In progress", &activeHeader);
+    m_pending->parentWidget()->setProperty("downloadGroup", "progress");
     auto *browse = rowButton("Find models", body, {});
     browse->setToolTip("Open the Model hub");
     connect(browse, &QPushButton::clicked, this, &DownloadsPanel::browseRequested);
     activeHeader->addWidget(browse);
 
-    m_partials = section(body, page, "Unfinished downloads");
+    m_queued = section(body, page, "Queued");
+    m_queuedCard = m_queued->parentWidget();      // hidden while nothing waits
+    m_queuedCard->setProperty("downloadGroup", "queued");
+
+    m_partials = section(body, page, "Unfinished");
     m_partialCard = m_partials->parentWidget();   // the section card; hidden while there are none
+    m_partialCard->setProperty("downloadGroup", "unfinished");
 
     QHBoxLayout *historyHeader = nullptr;
     m_history = section(body, page, "History", &historyHeader);
+    m_history->parentWidget()->setProperty("downloadGroup", "history");
     m_clearHistory = rowButton("Clear history", body, {});
     connect(m_clearHistory, &QPushButton::clicked, this, [this] {
         if (Ui::confirmRemoval(this, "Clear download history?",
@@ -212,6 +219,7 @@ void DownloadsPanel::rebuild() {
 
 void DownloadsPanel::renderPending() {
     clear(m_pending);
+    clear(m_queued);
     m_live.clear();
     const auto items = m_downloads->pending();
     const int queued = std::count_if(items.begin(), items.end(), [](const auto &item) { return item.state == State::Queued; });
@@ -221,16 +229,20 @@ void DownloadsPanel::renderPending() {
         summary = (running ? QString("%1 downloading").arg(running) : QString()) +
                   (running && queued ? ", " : "") + (queued ? QString("%1 queued").arg(queued) : QString()) + ".";
     m_summary->setText(summary);
-    QWidget *host = m_pending->parentWidget();
-    if (items.isEmpty()) {
-        auto *empty = label("Nothing is downloading. Choose a model in the Model hub and it will appear here.", "hubMeta", host);
+    m_queuedCard->setVisible(queued > 0);
+    if (running == 0) {
+        auto *empty = label(queued ? "Nothing is downloading. The queue starts when the local service is ready."
+                                   : "Nothing is downloading. Choose a model in Discover and it will appear here.", "hubMeta", m_pending->parentWidget());
         m_pending->addWidget(empty);
-        return;
     }
-    bool first = true;
+    bool firstRunning = true, firstQueued = true;
     for (const auto &item : items) {
-        auto *frame = row(host, first);
-        first = false;
+        const bool waiting = item.state == State::Queued;
+        QVBoxLayout *group = waiting ? m_queued : m_pending;
+        QWidget *host = group->parentWidget();
+        auto *frame = row(host, waiting ? firstQueued : firstRunning);
+        const bool frontOfQueue = waiting && firstQueued;
+        (waiting ? firstQueued : firstRunning) = false;
         auto *layout = new QVBoxLayout(frame);
         layout->setContentsMargins(0, 12, 0, 12);
         layout->setSpacing(8);
@@ -246,6 +258,12 @@ void DownloadsPanel::renderPending() {
         auto *open = rowButton("Model page", frame, {});
         connect(open, &QPushButton::clicked, this, [this, repo = item.repo] { emit openRepository(repo); });
         top->addWidget(open);
+        if (waiting && !frontOfQueue) {
+            auto *next = rowButton("Download next", frame, {});
+            next->setAccessibleName("Download " + item.repo + " next");
+            connect(next, &QPushButton::clicked, this, [this, repo = item.repo] { m_downloads->downloadNext(repo); });
+            top->addWidget(next);
+        }
         auto *cancel = rowButton(item.state == State::Queued ? "Remove" : "Cancel", frame);
         cancel->setEnabled(item.state != State::Cancelling);
         cancel->setAccessibleName((item.state == State::Queued ? "Remove from queue " : "Cancel download ") + item.repo);
@@ -269,7 +287,7 @@ void DownloadsPanel::renderPending() {
         live.pill = pill;
         live.cancel = cancel;
         m_live.insert(item.repo, live);
-        m_pending->addWidget(frame);
+        group->addWidget(frame);
     }
 }
 
