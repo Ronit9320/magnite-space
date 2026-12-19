@@ -979,3 +979,20 @@ QPushButton#chatTitleMenu:hover, QPushButton#chatTitleMenu:focus { background: @
 QPushButton#chatTitleMenu:disabled { color: @textPrimary; background: transparent; }
 QPushButton#chatAdapterChip { background: @surfaceFillHover; border: none; border-radius: 6px; padding: 4px 9px; min-height: 0; font-size: 12px; color: @textSecondary; }
 QPushButton#chatAdapterChip:hover, QPushButton#chatAdapterChip:focus { background: @surfaceFillActive; color: @textPrimary; }
+
+/* Models › Library (Task 5.1): sections, item list, detail pane */
+QListWidget#librarySections { background: transparent; border: none; outline: 0; }
+QListWidget#librarySections::item { border-radius: 6px; margin: 1px 0; }
+QListWidget#librarySections::item:hover { background: @surfaceFillHover; }
+QListWidget#librarySections::item:selected { background: @surfaceFill; }
+QTreeWidget#libraryList { background: transparent; border: none; outline: 0; font-size: 13px; }
+QTreeWidget#libraryList::item { border-bottom: 1px solid @divider; }
+QTreeWidget#libraryList::item:hover { background: @surfaceFillHover; }
+QTreeWidget#libraryList::item:selected { background: @surfaceFill; }
+QTreeWidget#libraryList QHeaderView::section { background: transparent; color: @textMuted; font-size: 11px; border: none; border-bottom: 1px solid @divider; padding: 6px 12px; }
+QScrollArea#libraryDetailScroll, QWidget#libraryDetail { background: @surfaceFill; border-radius: 10px; }
+QLabel#libraryChip { background: @insetBackground; color: @textSecondary; font-size: 11px; border-radius: 6px; padding: 2px 8px; }
+QLabel#libraryStatus[state="error"] { color: @statusError; }
+QLabel#libraryStatus[state="ok"] { color: @statusSuccess; }
+QPushButton#libraryPrimary[destructive="true"] { color: @dangerText; background: @dangerFill; }
+QPushButton#libraryPrimary[destructive="true"]:hover { background: @dangerHover; }

@@ -139,8 +139,6 @@ set(MAGNITE_SOURCES
     src/widgets/searchpalette.h
 
     # Workspaces and their parts
-    src/panels/adaptercard.cpp
-    src/panels/adapterspanel.cpp
     src/panels/basepanel.cpp
     src/panels/chatbubble.cpp
     src/panels/chathistorycontroller.cpp

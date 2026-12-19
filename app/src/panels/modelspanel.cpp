@@ -367,6 +367,7 @@ void ModelsPanel::addCards(const QJsonArray &items, bool isHub, bool append) {
 }
 
 void ModelsPanel::showLocalModels(const QJsonArray &models) {
+    m_localModels = models;
     clearCards();
     addCards(models, false);
     applyReveal();
@@ -678,9 +679,16 @@ void ModelsPanel::onPullPoll() {
 }
 
 void ModelsPanel::onDeleteModel() {
-    if (m_deleting || !m_selectedCard || !isLocalView() || !m_downloadingId.isEmpty()) return;
+    if (!m_selectedCard || !isLocalView()) return;
+    deleteModel(m_selectedCard->data().value("id").toString());
+}
+
+void ModelsPanel::deleteModel(const QString &modelId) {
+    if (m_deleting || !m_downloadingId.isEmpty()) return;
     if (!m_client || !m_client->isReady()) return;
-    const QJsonObject model = m_selectedCard->data();
+    QJsonObject model;
+    for (const auto &value : m_localModels) if (value.toObject().value("id").toString() == modelId) model = value.toObject();
+    if (model.isEmpty()) return;
     const QString id = model.value("id").toString();
     const QString ref = model.value("ref").toString();
     // Adapters are trained against a base model; tell the user how many this would orphan.
@@ -746,6 +754,7 @@ void ModelsPanel::confirmAndDelete(const QJsonObject &model, int dependentAdapte
 
 void ModelsPanel::setStatus(const QString &text, const QString &tone) {
     m_statusLabel->setText(text);
+    emit statusChanged(text, tone);
     applyStatusTone(m_statusLabel, tone);
 }
 

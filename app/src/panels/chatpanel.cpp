@@ -1355,6 +1355,12 @@ void ChatPanel::setKnowledgePanel(RagPanel *panel) {
     EdgeScrollBar::attachInside(scroll);   // the bar floats over the edge and takes no width from the drawer
     panel->setAutoFillBackground(false);
     body->addWidget(scroll, 1);
+    // Sources are managed in Models › Library › Knowledge; this pane keeps the per-chat switch and quick add.
+    auto *manage = new Button("Manage in Models › Knowledge", body->parentWidget());
+    manage->setObjectName("knowledgeManageLink");
+    manage->setFlat(true);
+    connect(manage, &QPushButton::clicked, this, &ChatPanel::manageKnowledgeRequested);
+    body->addWidget(manage, 0, Qt::AlignLeft);
     m_knowledgeToggle->show();
     connect(panel, &RagPanel::sourceScopeChanged, this, &ChatPanel::updateKnowledgeContext);
     connect(m_knowledgeToggle, &QPushButton::toggled, this, [this](bool open) { if (open) fitKnowledgeDrawer(); });

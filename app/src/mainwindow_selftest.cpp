@@ -23,7 +23,6 @@
 #include "panels/trainingrunpanel.h"
 #include "panels/ragpanel.h"
 #include "testing/ragparams_tests.h"
-#include "panels/adapterspanel.h"
 #include "panels/chatpanel.h"
 #include "panels/chatbubble.h"
 #include "widgets/attachmenttray.h"
@@ -168,8 +167,8 @@ void MainWindow::runSelfTest() {
                 QCoreApplication::sendEvent(input, &enter);
                 pumpFor(50);
                 checkC(row >= 0 && !palette->isVisible() && m_stack->currentIndex() == PanelModels &&
-                       m_modelsWorkspace->currentTab() == ModelsTab::Library && m_adaptersPanel->isVisible() &&
-                       m_adaptersPanel->revealedId() == "search-check-adapter",
+                       m_modelsWorkspace->currentTab() == ModelsTab::Library && m_libraryPanel->isVisible() &&
+                       m_libraryPanel->currentSection() == "adapters" && m_libraryPanel->revealedId() == "search-check-adapter",
                        "Enter on an adapter found by search opens Models › Library at that adapter");
                 switchPanel(PanelHome); before->setFocus(); pumpFor(20);
                 openSearch(); pumpFor(30);
@@ -178,6 +177,26 @@ void MainWindow::runSelfTest() {
                 pumpFor(30);
                 checkC(!palette->isVisible() && before->hasFocus(), "Esc closes the search and focus goes back to where it was");
             }
+            // Library sections (Task 5.1): datasets and knowledge open at the item, not their old lists.
+            openSearchItem({"dataset", "search-check-dataset", "search-check-dataset", {}, {}});
+            checkC(m_stack->currentIndex() == PanelModels && m_modelsWorkspace->currentTab() == ModelsTab::Library &&
+                   m_libraryPanel->currentSection() == "datasets" && m_libraryPanel->revealedId() == "search-check-dataset",
+                   "a dataset found by search opens Models › Library › Datasets at that dataset");
+            openSearchItem({"knowledge", "search-check-doc", "search-check-doc", {}, {}});
+            checkC(m_stack->currentIndex() == PanelModels && m_libraryPanel->currentSection() == "knowledge" &&
+                   m_libraryPanel->revealedId() == "search-check-doc",
+                   "a knowledge source found by search opens Models › Library › Knowledge at that source");
+            switchPanel(PanelHome);
+            openModels(ModelsTab::Library, "adapters");
+            checkC(m_libraryPanel->currentSection() == "adapters", "Models › Library › Adapters opens the Adapters section");
+            switchPanel(PanelChat);
+            m_chatPanel->showKnowledge();
+            auto *manage = m_chatPanel->findChild<QPushButton *>("knowledgeManageLink");
+            if (manage) manage->click();
+            checkC(manage && m_stack->currentIndex() == PanelModels && m_modelsWorkspace->currentTab() == ModelsTab::Library &&
+                   m_libraryPanel->currentSection() == "knowledge",
+                   "Chat's Knowledge pane links to Models › Library › Knowledge");
+            switchPanel(PanelHome);
             openSearchItem({"setting", "page:1", "Appearance", {}, {}});
             checkC(m_settingsWindow->isVisible(), "a setting found by search opens Settings");
             m_settingsWindow->hide();
@@ -356,7 +375,7 @@ void MainWindow::runSelfTest() {
         m_runPanel->backRequested();
         checkC(m_workspacePages->currentWidget()==m_stack && m_stack->currentIndex()==PanelTraining,"run review returns to training");
         openModels(ModelsTab::Library, "adapters");
-        m_adaptersPanel->runDetailsRequested("selftest-missing-run");
+        m_libraryPanel->runDetailsRequested("selftest-missing-run");
         checkC(m_workspacePages->currentWidget()==m_runPanel,"adapters opens contextual run page");
         switchPanel(PanelSettings);
         checkC(m_workspacePages->currentWidget()==m_runPanel && m_settingsWindow->isVisible(),"settings preserves the contextual run review underneath");

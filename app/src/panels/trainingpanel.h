@@ -57,6 +57,8 @@ public:
     void applyTelemetry(const QJsonObject &data);
     // Home's "New training run": the same dialog as the panel's own New run button.
     void openNewRun() { openRunDialog(); }
+    // Library's "New run with this": the same dialog with that dataset chosen.
+    void openNewRunWith(const QString &datasetId);
     QString computeText(const QString &key) const;
     int litUtilizationSegments() const;
 

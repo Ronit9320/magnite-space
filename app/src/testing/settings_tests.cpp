@@ -3,7 +3,6 @@
 #include "testing/textfit.h"
 #include "backend_client.h"
 #include "linkedlabel.h"
-#include "panels/adaptercard.h"
 #include "panels/devicefilesview.h"
 #include "panels/modelcard.h"
 #include "panels/chatpanel.h"
@@ -182,15 +181,7 @@ int runSettingsChecks(BackendClient* client, const QString& captures) {
                   Linked::label(QJsonObject{{"source", "huggingface"}, {"path", "/h"}, {"meta", QJsonObject{}}}, home).isEmpty(),
               "items the app owns get no linked label");
 
-        AdapterCard linkedAdapter(QJsonObject{{"id", "lnk-1"}, {"base_model", "org/llama"},
-                                              {"path", "/home/u/Projects/Robin_LoRA/a"},
-                                              {"meta", QJsonObject{{"linked", true}, {"base_available", false}}}});
-        AdapterCard ownAdapter(QJsonObject{{"id", "own"}, {"base_model", "org/llama"}, {"path", "/x"}});
-        QString wanted;
-        QObject::connect(&linkedAdapter, &AdapterCard::findBaseRequested, [&](const QString& repo) { wanted = repo; });
-        if (linkedAdapter.findBaseButton()) linkedAdapter.findBaseButton()->click();
-        check(wanted == "org/llama" && !ownAdapter.findBaseButton(),
-              "a linked adapter without its base model offers Find base model for that repo");
+        // Moved (Task 5.1): "a linked adapter without its base model offers Find base model" is a Library check.
         ModelCard missingModel(QJsonObject{{"id", "local:x"}, {"name", "x"}, {"source", "local"}, {"path", "/gone/x.gguf"},
                                            {"missing", true}, {"meta", QJsonObject{{"linked", true}}}}, false);
         bool loadDisabled = false, removeWording = false;

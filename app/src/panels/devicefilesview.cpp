@@ -433,6 +433,7 @@ void DeviceFilesView::setResults(const QJsonObject &results) {
         rows->addWidget(row);
     }
     finishSection("ignored", ignored.size(), QString::number(ignored.size()));
+    emit resultsChanged();
 }
 
 QStringList DeviceFilesView::sectionOrder() const { return m_order; }

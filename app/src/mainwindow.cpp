@@ -25,7 +25,6 @@
 #include "panels/trainingrunpanel.h"
 #include "panels/ragpanel.h"
 #include "testing/ragparams_tests.h"
-#include "panels/adapterspanel.h"
 #include "panels/chatpanel.h"
 #include "panels/chatbubble.h"
 #include "widgets/attachmenttray.h"
@@ -114,7 +113,6 @@ MainWindow::MainWindow(QWidget *parent)
     , m_modelsPanel(nullptr)
     , m_trainingPanel(nullptr)
     , m_ragPanel(nullptr)
-    , m_adaptersPanel(nullptr)
     , m_chatPanel(nullptr)
     , m_settingsPanel(nullptr)
     , m_skipFade(false)
@@ -338,9 +336,7 @@ void MainWindow::setupUi() {
     connect(m_trainingPanel, &TrainingPanel::activeJobProgress, this, [this](const QJsonObject &job) { if (m_homePanel) m_homePanel->setTrainingJob(job); });
     connect(m_trainingPanel, &TrainingPanel::activeJobEnded, this, [this] { if (m_homePanel) m_homePanel->setTrainingJob({}); });
     m_ragPanel = new RagPanel();
-    m_adaptersPanel = new AdaptersPanel();
-    m_adaptersPanel->useLibraryWorkspace();
-    m_libraryPanel = new LibraryPanel(m_modelsPanel, m_adaptersPanel);
+    m_libraryPanel = new LibraryPanel(m_modelsPanel);
     m_chatPanel = new ChatPanel();
     m_chatPanel->setKnowledgePanel(m_ragPanel);
     connect(m_chatPanel, &ChatPanel::adaptersRequested, this, [this] { openModels(ModelsTab::Library, "adapters"); });
@@ -351,13 +347,8 @@ void MainWindow::setupUi() {
     m_chatTemp = verificationRun() && qEnvironmentVariableIsEmpty("MAGNITE_HOME") ? std::make_unique<QTemporaryDir>() : nullptr;
     m_chatStore = new ChatStore(m_chatTemp ? m_chatTemp->path() + "/chats" : ChatStore::defaultDir(), this);
     m_chatPanel->setChatStore(m_chatStore);
-    m_libraryPanel->setChatStore(m_chatStore);
-    connect(m_libraryPanel, &LibraryPanel::openChatRequested, this, [this](const QString &id) {
-        if (m_chatPanel->openChat(id)) switchPanel(PanelChat);
-    });
     m_historyController = new ChatHistoryController(m_chatStore, m_chatPanel, m_history, this, this);
-    m_history->setProjectLookup([this](const QString &id) { return m_libraryPanel->chatProjects(id); });
-    connect(m_libraryPanel, &LibraryPanel::organizationChanged, m_historyController, &ChatHistoryController::refresh);
+    // Library projects are no longer shown (Task 5.1), so Recents does not group chats under them.
     connect(m_history, &ChatHistoryList::newChatRequested, this, [this] { switchPanel(PanelChat); });
     connect(m_history, &ChatHistoryList::openRequested, this, [this](const QString &id) {
         if (m_chatPanel->currentChatId() == id) switchPanel(PanelChat);
@@ -432,7 +423,6 @@ void MainWindow::setupUi() {
         openModels(ModelsTab::Discover, repo);
     });
     connect(m_modelHubPanel, &ModelHubPanel::downloadsRequested, this, [this] { openModels(ModelsTab::Downloads); });
-    connect(m_libraryPanel, &LibraryPanel::downloadsRequested, this, [this] { openModels(ModelsTab::Downloads); });
     connect(m_downloads, &DownloadManager::finished, this, [this](const QString &repo, bool success, const QString &message) {
         const auto *item = m_downloads->find(repo);
         const bool cancelled = item && item->state == DownloadManager::State::Cancelled;
@@ -461,7 +451,6 @@ void MainWindow::setupUi() {
     });
     connect(m_downloads, &DownloadManager::changed, this, [this] {
         const int count = m_downloads->pendingCount();
-        m_libraryPanel->setDownloadBadge(count > 0 ? QString::number(count) : QString());
         m_modelsWorkspace->setDownloadCount(count);
     });
     connect(m_modelHubPanel, &ModelHubPanel::loadRequested, this, [this](const QString &id) {
@@ -472,8 +461,22 @@ void MainWindow::setupUi() {
         switchPanel(PanelChat);
         m_chatPanel->tryAdapter(id, name);
     });
-    // The Adapters page shows which adapter is active.
-    connect(m_chatPanel, &ChatPanel::modelLoaded, m_adaptersPanel, &AdaptersPanel::refresh);
+    // Library shows which model is loaded and which adapter is active.
+    connect(m_chatPanel, &ChatPanel::modelLoaded, m_libraryPanel, [this] { m_libraryPanel->refreshSection("adapters"); });
+    connect(m_appState, &AppState::changed, m_libraryPanel, [this] {
+        const auto model = m_appState->model();
+        m_libraryPanel->setLoadedModel(model == AppState::Model::Loaded || model == AppState::Model::Generating ? m_chatPanel->chosenModelId() : QString());
+    });
+    connect(m_libraryPanel, &LibraryPanel::unloadRequested, m_chatPanel, &ChatPanel::unloadModel);
+    connect(m_libraryPanel, &LibraryPanel::newRunRequested, this, [this](const QString &datasetId) {
+        switchPanel(PanelTraining);
+        m_trainingPanel->openNewRunWith(datasetId);
+    });
+    connect(m_libraryPanel, &LibraryPanel::importDatasetRequested, this, [this] { m_trainingPanel->openDatasetImport(0); });
+    connect(m_libraryPanel, &LibraryPanel::datasetSetupRequested, this, [this](const QString &path) { m_trainingPanel->openDatasetImport(0, path); });
+    connect(m_libraryPanel, &LibraryPanel::datasetsChanged, m_trainingPanel, &TrainingPanel::refreshOptions);
+    connect(m_libraryPanel, &LibraryPanel::knowledgeChanged, m_ragPanel, [this] { m_ragPanel->refresh(true); });
+    connect(m_chatPanel, &ChatPanel::manageKnowledgeRequested, this, [this] { openModels(ModelsTab::Library, "knowledge"); });
     connect(m_modelHubPanel, &ModelHubPanel::modelsChanged, m_modelsPanel, &ModelsPanel::refresh);
     connect(m_modelsPanel, &ModelsPanel::modelImported, m_libraryPanel, [this](const QString &name) {
         m_libraryPanel->recordActivity(name, "Import", "Completed");
@@ -481,7 +484,7 @@ void MainWindow::setupUi() {
     connect(m_modelsPanel, &ModelsPanel::modelRemoved, m_libraryPanel, [this](const QString &id) {
         m_libraryPanel->recordActivity(id, "Removal", "Completed");
     });
-    connect(m_adaptersPanel, &AdaptersPanel::adapterActivity, m_libraryPanel,
+    connect(m_libraryPanel, &LibraryPanel::adapterActivity, m_libraryPanel,
             [this](const QString &name, const QString &action, const QString &status) {
         m_libraryPanel->recordActivity(name, action, status);
     });
@@ -496,14 +499,7 @@ void MainWindow::setupUi() {
         openModels(ModelsTab::Discover);
         m_modelHubPanel->revealRepositoryFrom(repo, "Library");
     });
-    connect(m_adaptersPanel, &AdaptersPanel::openModelRequested, this, [this](const QString &repo) {
-        openModels(ModelsTab::Discover);
-        m_modelHubPanel->revealRepositoryFrom(repo, "Adapters");
-    });
     connect(m_modelHubPanel, &ModelHubPanel::returnRequested, this, [this] { openModels(ModelsTab::Library); });
-    connect(m_libraryPanel, &LibraryPanel::retryDownload, this, [this](const QString &repo) {
-        openModels(ModelsTab::Discover, repo);
-    });
     connect(m_modelHubPanel, &ModelHubPanel::modelsChanged, m_chatPanel, &ChatPanel::refreshModels);
     connect(m_modelHubPanel, &ModelHubPanel::modelsChanged, m_trainingPanel, &TrainingPanel::refreshOptions);
     connect(m_modelHubPanel, &ModelHubPanel::downloadFinished, this, [this](bool success) { notifyCompletion("downloads", success); });
@@ -604,7 +600,7 @@ void MainWindow::setupUi() {
     auto openRun=[this](const QString &id) { openTrainingRun(id); };
     connect(m_trainingPanel,&TrainingPanel::runDetailsRequested,this,openRun);
     connect(m_homePanel,&HomePanel::openRunRequested,this,openRun);
-    connect(m_adaptersPanel,&AdaptersPanel::runDetailsRequested,this,openRun);
+    connect(m_libraryPanel,&LibraryPanel::runDetailsRequested,this,openRun);
     connect(m_runPanel,&TrainingRunPanel::backRequested,this,[this] { switchPanel(m_runReturnPanel); });
     canvasLayout->addWidget(m_workspacePages);
     workspaceLayout->addWidget(m_background,1);
@@ -737,7 +733,7 @@ void MainWindow::refreshHome() {
 void MainWindow::openModels(ModelsTab tab, const QString &focusId) {
     if (m_startupPage) return;
     m_modelsWorkspace->setCurrentTab(tab);
-    if (tab == ModelsTab::Library && focusId == "adapters") m_libraryPanel->showAdapters();
+    if (tab == ModelsTab::Library && LibraryPanel::sectionKeys().contains(focusId)) m_libraryPanel->showSection(focusId);
     switchPanel(PanelModels);
     if (tab == ModelsTab::Discover && !focusId.isEmpty()) m_modelHubPanel->revealRepository(focusId);
 }
@@ -790,17 +786,16 @@ void MainWindow::openSearchItem(const SearchItem &item) {
         if (m_chatPanel->openChat(id)) switchPanel(PanelChat);
     } else if (kind == "model") {
         openModels(ModelsTab::Library);
-        m_libraryPanel->showModels();
-        m_modelsPanel->reveal(id);
+        m_libraryPanel->showSection("models", id);
     } else if (kind == "adapter") {
-        openModels(ModelsTab::Library, "adapters");
-        m_adaptersPanel->reveal(id);
+        openModels(ModelsTab::Library);
+        m_libraryPanel->showSection("adapters", id);
     } else if (kind == "dataset") {
-        openModels(ModelsTab::Discover);
-        m_modelHubPanel->showDatasets();
-        if (auto *view = m_modelHubPanel->datasetView()) view->showLocal(true);
+        openModels(ModelsTab::Library);
+        m_libraryPanel->showSection("datasets", id);
     } else if (kind == "knowledge") {
-        openKnowledge();
+        openModels(ModelsTab::Library);
+        m_libraryPanel->showSection("knowledge", id);
     } else if (kind == "run") {
         switchPanel(PanelTraining);
         openTrainingRun(id);
@@ -828,8 +823,7 @@ void MainWindow::openSearchItem(const SearchItem &item) {
         } else if (id == "find-model") {
             openModels(ModelsTab::Discover);
         } else if (id == "import-model") {
-            openModels(ModelsTab::Library);
-            m_libraryPanel->showModels();
+            openModels(ModelsTab::Library, "models");
             m_modelsPanel->importModel();
         } else if (id == "open-settings") {
             switchPanel(PanelSettings);
@@ -1062,7 +1056,6 @@ void MainWindow::onBackendStarted() {
     m_trainingPanel->setBackendClient(m_backendClient);
     m_runPanel->setBackendClient(m_backendClient);
     m_ragPanel->setBackendClient(m_backendClient);
-    m_adaptersPanel->setBackendClient(m_backendClient);
     m_chatPanel->setBackendClient(m_backendClient);
     m_chatPanel->setAppState(m_appState);
     m_homePanel->refreshMachine();
@@ -1083,8 +1076,8 @@ void MainWindow::onBackendStarted() {
     connect(m_modelsPanel, &ModelsPanel::modelsChanged,
             m_trainingPanel, &TrainingPanel::refreshOptions, Qt::UniqueConnection);
     connect(m_trainingPanel, &TrainingPanel::trainingCompleted,
-            m_adaptersPanel, &AdaptersPanel::refresh, Qt::UniqueConnection);
-    connect(m_adaptersPanel, &AdaptersPanel::adapterActivated,
+            m_libraryPanel, &LibraryPanel::refresh, Qt::UniqueConnection);
+    connect(m_libraryPanel, &LibraryPanel::adapterActivated,
             m_chatPanel, &ChatPanel::refreshEngineStatus, Qt::UniqueConnection);
 }
 

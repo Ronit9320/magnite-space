@@ -21,6 +21,12 @@ public:
     void setClient(BackendClient *client) { m_client = client; }
     void refresh();                              // GET /storage/scan
     void setResults(const QJsonObject &results); // render a /storage/scan answer (public for checks)
+    const QJsonObject &results() const { return m_results; }
+    // Library's "From other tools" acts through these (each asks first).
+    void scan(bool all);
+    void deleteLeftovers(const QString &id, qint64 bytes, const QString &what);
+    void deleteOther(const QString &id, const QString &label, qint64 bytes);
+    void deleteFile(const QJsonObject &item);
 
     // For checks.
     QPushButton *deleteAllButton() const { return m_deleteAll; }
@@ -34,7 +40,8 @@ public:
     QPushButton *showAllButton(const QString &section) const;
 
 signals:
-    void librariesChanged();                     // links were added or removed
+    void librariesChanged();
+    void resultsChanged();                       // a new /storage/scan answer was shown                     // links were added or removed
     void setupRequested(const QString &path);    // a dataset that needs its columns chosen
 
 private:
@@ -43,13 +50,9 @@ private:
                        QWidget *parent);
     void finishSection(const QString &name, int count, const QString &countText);
     QWidget *metric(const QString &name, const QString &caption);
-    void scan(bool all);
     void addFolder();
     void removeFolder(const QString &path, int links);
-    void deleteLeftovers(const QString &id, qint64 bytes, const QString &what);
-    void deleteOther(const QString &id, const QString &label, qint64 bytes);
     void restore(const QString &path);
-    void deleteFile(const QJsonObject &item);
     void showError(const QString &what, int status, const QJsonObject &body);
 
     QPointer<BackendClient> m_client;
