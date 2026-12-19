@@ -35,7 +35,6 @@ class ModelHubPanel;
 class TrainingPanel;
 class TrainingRunPanel;
 class RagPanel;
-class AdaptersPanel;
 class ChatPanel;
 class SettingsPanel;
 class DocsPanel;
@@ -153,7 +152,6 @@ private:
     LibraryPanel *m_libraryPanel = nullptr;
     TrainingPanel *m_trainingPanel;
     RagPanel *m_ragPanel;
-    AdaptersPanel *m_adaptersPanel;
     ChatPanel *m_chatPanel;
     BlueprintPanel *m_blueprintPanel = nullptr;
     BlueprintPreview *m_blueprintPreview = nullptr;

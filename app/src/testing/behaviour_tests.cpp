@@ -10,6 +10,7 @@
 #include "textformat.h"
 #include "modelfacts.h"
 #include "panels/modelhubpanel.h"
+#include "panels/hubfilterdialog.h"
 #include "panels/trainingpanel.h"
 #include "panels/chatpanel.h"
 #include "panels/trainingrunpanel.h"
@@ -331,12 +332,26 @@ void memoryFitChecks() {
     check(ModelFacts::fitText(Fit::TooLarge, true) == "Too large for available GPU memory", "GPU wording: " + ModelFacts::fitText(Fit::TooLarge, true));
 }
 
+// The texts of a model's row in Discover (empty when it has none).
 QStringList cardTexts(ModelHubPanel &hub, const QString &repo) {
     QStringList texts;
-    for (auto *frame : hub.findChildren<QWidget *>("hubModelCard"))
+    for (auto *frame : hub.findChildren<QWidget *>("hubModelRow"))
         if (frame->property("repo").toString() == repo)
             for (auto *label : frame->findChildren<QLabel *>()) texts << label->text();
     return texts;
+}
+
+QStringList variantRows(ModelHubPanel &hub) {
+    QStringList rows;
+    for (auto *table : hub.findChildren<QTableWidget *>("hubVariantTable")) {
+        if (!table->isVisibleTo(&hub)) continue;
+        for (int row = 0; row < table->rowCount(); ++row) {
+            QStringList cells;
+            for (int column = 0; column < table->columnCount(); ++column) cells << (table->item(row, column) ? table->item(row, column)->text() : QString());
+            rows << cells.join(" | ");
+        }
+    }
+    return rows;
 }
 
 void hubCardChecks() {
@@ -358,16 +373,19 @@ void hubCardChecks() {
     hub.resize(1180, 850);
     hub.setBackendClient(&client);
     hub.show();
-    check(waitFor([&hub] { return cardTexts(hub, "org/Chat").contains(formatBytes(1200000000)); }), "hub cards load");
+    check(waitFor([&hub] { return cardTexts(hub, "org/Chat").contains("Safetensors"); }), "hub rows load");
     const auto ggufCard = cardTexts(hub, "org/Chat-GGUF");
-    check(!ggufCard.contains("FP16 weights") && ggufCard.contains("Smallest GGUF"), "a GGUF card does not claim FP16 weights: " + ggufCard.join(" | "));
-    check(cardTexts(hub, "org/Chat").contains("FP16 weights"), "a safetensors card keeps its FP16 estimate");
-    const int contextAt = ggufCard.indexOf("Max. context");
-    check(contextAt >= 0 && ggufCard.value(contextAt + 1) == "Open to see", "an unknown context says how to find it: " + ggufCard.join(" | "));
+    check(ggufCard.contains("GGUF") && ggufCard.contains("600M"), "a GGUF row names its format and size: " + ggufCard.join(" | "));
+    check(ggufCard.contains("—") && !ggufCard.contains("Not reported"), "an unknown context is a dash, not a guess: " + ggufCard.join(" | "));
     hub.revealRepository("org/Chat-GGUF");
     auto *weight = hub.findChild<QComboBox *>("hubEstimateWeight");
     check(waitFor([&hub] { auto *w = hub.findChild<QComboBox *>("hubEstimateWeight"); return w && w->count() > 3; }), "details list the weight variants");
     weight = hub.findChild<QComboBox *>("hubEstimateWeight");
+    {   // Overview's variant table: one row a GGUF file, none claiming FP16 weights the repository does not have.
+        const auto rows = variantRows(hub);
+        check(rows.size() == 4 && rows.filter("FP16").isEmpty() && rows.filter(QRegularExpression("^IQ4_NL \\| " + QRegularExpression::escape(formatBytes(350000000)))).size() == 1,
+              "a GGUF model lists its variants with their sizes and no FP16 estimate: " + rows.join(" / "));
+    }
     QStringList variants;
     for (int i = 0; weight && i < weight->count(); ++i) variants << weight->itemText(i).section(" · ", 0, 0);
     check(variants.contains("IQ4_NL") && variants.contains("UD-Q4_K_XL") && variants.contains("Q4_K_M") && variants.contains("BF16"),
@@ -398,8 +416,7 @@ void hubCardChecks() {
     check(advisory, "the verdict says it is an estimate, not a guarantee");
     if (auto *back = hub.findChild<QAbstractButton *>("hubBack")) back->click();
     check(waitFor([&hub] { return cardTexts(hub, "org/Chat-GGUF").contains("40K"); }),
-          "after opening, the card shows the same context as the details: " + cardTexts(hub, "org/Chat-GGUF").join(" | "));
-    check(cardTexts(hub, "org/Chat-GGUF").contains(formatBytes(350000000)), "and its smallest GGUF size");
+          "after opening, the row shows the same context as the details: " + cardTexts(hub, "org/Chat-GGUF").join(" | "));
 }
 
 // Item 9: a running run can be stopped from beside its badge and from the run menu,
@@ -1000,7 +1017,7 @@ void hubTaskChecks() {
     RouteFixture fixture;
     if (!fixture.listen(QHostAddress::LocalHost)) { check(false, "fixture listens"); return; }
     const QJsonArray two{QJsonObject{{"repo_id", "org/Chat-A"}, {"pipeline_tag", "text-generation"}, {"formats", QJsonArray{"gguf"}}},
-                         QJsonObject{{"repo_id", "other/Chat-B"}, {"pipeline_tag", "text-generation"}, {"formats", QJsonArray{"gguf"}}}};
+                         QJsonObject{{"repo_id", "other/Chat-B"}, {"pipeline_tag", "text-generation"}, {"formats", QJsonArray{"safetensors"}}}};
     fixture.routes["/models/discover"] = json(two);
     fixture.routes["/models/sizes"] = "{}";
     fixture.routes["/training/telemetry"] = "{}";
@@ -1009,6 +1026,21 @@ void hubTaskChecks() {
         return QString();
     };
     auto discoverCount = [&fixture] { return fixture.targets.filter(QRegularExpression("^/models/discover")).size(); };
+    // Opens Filters, lets choose() click in the dialog, then presses Show.
+    auto filterWith = [](ModelHubPanel &hub, const std::function<void(HubFilterDialog *)> &choose) {
+        QString show;
+        QTimer::singleShot(80, &hub, [&] {
+            auto *dialog = qobject_cast<HubFilterDialog *>(QApplication::activeModalWidget());
+            if (!dialog) return;
+            choose(dialog);
+            if (auto *button = dialog->findChild<QPushButton *>("hubFilterShow")) { show = button->text(); button->click(); }
+        });
+        if (auto *filters = hub.findChild<QPushButton *>("hubFilters")) filters->click();
+        return show;
+    };
+    auto chip = [](HubFilterDialog *dialog, const QString &text) {
+        for (auto *button : dialog->findChildren<QPushButton *>("hubFilterChip")) if (button->text() == text) button->click();
+    };
     BackendClient client;
     client.setBaseUrl(QString("http://127.0.0.1:%1").arg(fixture.serverPort()));
     {
@@ -1016,41 +1048,49 @@ void hubTaskChecks() {
         hub.resize(1180, 850);
         hub.setBackendClient(&client);
         hub.show();
-        auto *task = hub.findChild<QComboBox *>("hubTaskFilter");
         auto *count = hubResultCount(hub);
-        check(task && count, "the task filter and result count are findable");
-        if (!task || !count) return;
+        auto *active = hub.findChild<QLabel *>("hubActiveFilters");
+        check(count && active, "the result count and the active filters line are findable");
+        if (!count || !active) return;
         check(waitFor([&] { return count->text().startsWith("2 "); }), "results arrive: " + count->text());
         check(lastDiscover().contains("task=text-generation"), "the hub asks the Hub for chat models by default: " + lastDiscover());
-        check(task->currentData().toString() == "text-generation" && task->currentText() == "Text generation", "the task filter starts on Text generation: " + task->currentText());
-        check(count->text() == "2 models · Text generation", "the count says what is shown: " + count->text());
+        check(active->text() == "Text generation", "the list says it shows Text generation: " + active->text());
+        check(count->text() == "2 models", "the count says what is shown: " + count->text());
         QStringList visible;
         for (auto *label : hub.findChildren<QLabel *>()) if (label->isVisibleTo(&hub) && !label->text().isEmpty()) visible << label->text();
         check(visible.filter("loaded", Qt::CaseInsensitive).isEmpty(), "no text calls search results “loaded”: " + visible.filter("loaded", Qt::CaseInsensitive).join(" | "));
         check(visible.filter(QRegularExpression("^2 models")).size() == 1, "the count is not repeated in the footer: " + visible.filter("2 models").join(" | "));
-        QStringList labels;
-        for (int i = 0; i < task->count(); ++i) labels << task->itemText(i);
-        check(labels.filter("-").isEmpty() && labels.contains("All tasks"), "task choices read as words: " + labels.join(", "));
-        auto *publisher = hub.findChild<QComboBox *>("hubPublisherFilter");
-        if (publisher) {
-            publisher->setCurrentIndex(publisher->findData("org"));
-            pump(50);
-            check(count->text() == "1 of 2 shown · Text generation", "a local filter says how many are shown: " + count->text());
-            publisher->setCurrentIndex(0);
-        } else check(false, "the publisher filter is findable");
+        QStringList tasks;
+        QTimer::singleShot(80, &hub, [&tasks] {
+            auto *dialog = QApplication::activeModalWidget();
+            if (!dialog) return;
+            for (auto *button : dialog->findChildren<QPushButton *>("hubFilterChip"))
+                if (button->property("filterGroup").toString() == "Task") tasks << button->text() + (button->isChecked() ? "*" : "");
+            dialog->close();
+        });
+        hub.findChild<QPushButton *>("hubFilters")->click();
+        check(tasks.value(0) == "Text generation*" && tasks.filter("-").isEmpty(), "task choices read as words, Text generation chosen: " + tasks.join(", "));
+        const QString kept = filterWith(hub, [&](HubFilterDialog *dialog) { chip(dialog, "GGUF"); });
+        pump(50);
+        check(kept == "Show 1 model", "the dialog counts what its choices keep: " + kept);
+        check(count->text() == "1 of 2 shown" && active->text() == "Text generation · GGUF", "a local filter says how many are shown: " + count->text() + " / " + active->text());
+        auto *badge = hub.findChild<QLabel *>("hubFiltersBadge");
+        check(badge && badge->isVisible() && badge->text() == "1", "the Filters badge counts it");
+        filterWith(hub, [&](HubFilterDialog *dialog) { chip(dialog, "GGUF"); });
+        pump(50);
         fixture.routes["/models/discover"] = json(QJsonArray{two[0]});
         const int before = discoverCount();
-        task->setCurrentIndex(task->findData(""));
+        const QString all = filterWith(hub, [&](HubFilterDialog *dialog) { chip(dialog, "Text generation"); });
+        check(all == "Show models", "another task cannot be counted before it is searched: " + all);
         check(waitFor([&] { return discoverCount() > before && count->text().startsWith("1 "); }), "changing the task searches again: " + count->text());
-        check(!lastDiscover().contains("task="), "All tasks asks without a task: " + lastDiscover());
-        check(count->text() == "1 model", "one result is singular: " + count->text());
+        check(!lastDiscover().contains("task="), "every task asks without a task: " + lastDiscover());
+        check(count->text() == "1 model" && active->text().isEmpty(), "one result is singular, and nothing narrows the list: " + count->text());
     }
     {
         ModelHubPanel again;
         again.setBackendClient(&client);
         again.show();
-        auto *task = again.findChild<QComboBox *>("hubTaskFilter");
-        check(task && task->currentData().toString().isEmpty(), "the task choice is remembered: " + (task ? task->currentText() : QString()));
+        check(waitFor([&] { return !lastDiscover().contains("task="); }) && !lastDiscover().contains("task="), "the task choice is remembered: " + lastDiscover());
     }
     QSettings().remove("hub/task");
 }
@@ -1139,12 +1179,11 @@ void cardFillerChecks() {
     hub.resize(1180, 850);
     hub.setBackendClient(&client);
     hub.show();
-    check(waitFor([&hub] { return !cardTexts(hub, "org/Untagged").isEmpty(); }), "cards load");
-    const auto untagged = cardTexts(hub, "org/Untagged").join(" | ");
-    check(!untagged.contains("General model") && !untagged.contains("Explore the model"), "an untagged model gets no filler: " + untagged);
-    const auto all = cardTexts(hub, "org/Untagged") + cardTexts(hub, "org/Chat");
-    check(all.filter("View the model for weight variants").isEmpty(), "no card repeats the view-the-model line");
-    check(cardTexts(hub, "org/Chat").contains("Text generation"), "a tagged model keeps its task");
+    check(waitFor([&hub] { return !cardTexts(hub, "org/Untagged").isEmpty(); }), "rows load");
+    const auto untagged = cardTexts(hub, "org/Untagged");
+    check(untagged.contains("org") && !untagged.join(" | ").contains("General model") && !untagged.join(" | ").contains("Explore the model"),
+          "an untagged model's row names only its publisher, no filler: " + untagged.join(" | "));
+    check(cardTexts(hub, "org/Chat").contains("org · Text generation"), "a tagged model keeps its task: " + cardTexts(hub, "org/Chat").join(" | "));
 }
 // Item 28: the device reads in plain words: the chip's name, memory in a sentence, no unreported rows.
 void deviceWordingChecks() {
@@ -1169,19 +1208,17 @@ void deviceWordingChecks() {
     check(visible().filter("SYSTEM").isEmpty() && visible().filter("Local system").isEmpty(), "no runtime jargon: " + visible().filter("SYSTEM").join(" | "));
     check(visible().contains("8.0 GB unified") && visible().contains("3.0 GB free"), "the header line reads size and free memory: " + visible().filter("GB").join(" | "));
     check(hub.findChild<QProgressBar *>("hubDeviceUsage")->toolTip() == "5.0 GB of 8.0 GB unified memory in use", "the meter explains itself as a sentence");
-    {   // A status line beside the title, not a card: same row on a wide page, under the title on a narrow one.
-        auto *title = hub.findChild<QLabel *>("hubPageTitle");
+    {   // A status line on the list's summary row, not a card, and whole at the narrowest page.
+        auto *count = hubResultCount(hub);
         auto *strip = hub.findChild<QWidget *>("hubDeviceStrip");
         auto centre = [&hub](QWidget *w) { return w->mapTo(&hub, w->rect().center()).y(); };
-        check(!hub.findChild<QFrame *>("hubDeviceCard"), "the full-width device card is gone");
-        check(title && strip && qAbs(centre(title) - centre(strip)) < 12, "the device line sits on the title row");
-        hub.resize(560, 850);
+        check(!hub.findChild<QFrame *>("hubDeviceCard") && !hub.findChild<QLabel *>("hubPageTitle"), "the device card and the page title are gone");
+        check(count && strip && qAbs(centre(count) - centre(strip)) < 12, "the device line sits on the result count's row");
+        hub.resize(800, 850);
         pump(150);
-        check(strip->mapTo(&hub, QPoint()).y() >= title->mapTo(&hub, QPoint(0, title->height())).y() - 2
-              && strip->width() >= strip->sizeHint().width(), "on a narrow page the line drops under the title, whole");
+        check(strip && strip->width() >= strip->sizeHint().width(), "at the narrowest page the line stays whole");
         hub.resize(1180, 850);
         pump(150);
-        check(qAbs(centre(title) - centre(strip)) < 12, "and returns beside it when there is room");
     }
     QStringList dialogTexts;
     QTimer::singleShot(150, [&dialogTexts] {
@@ -1218,23 +1255,23 @@ void cardFitChecks() {
     hub.resize(1180, 850);
     hub.setBackendClient(&client);
     hub.show();
+    // A row's On this PC verdict, its tooltip up to the estimate note, and its tone.
     auto fit = [&hub](const QString &repo) {
-        for (auto *frame : hub.findChildren<QWidget *>("hubModelCard"))
+        for (auto *frame : hub.findChildren<QWidget *>("hubModelRow"))
             if (frame->property("repo").toString() == repo) {
                 auto *badge = frame->findChild<QLabel *>("hubFitBadge");
-                auto *note = frame->findChild<QLabel *>("hubFitNote");
-                if (!badge || !note) return QString("missing");
-                return badge->isVisibleTo(&hub) ? badge->text() + " | " + note->text() + " | " + badge->property("state").toString() : QString("hidden");
+                if (!badge) return QString("missing");
+                return badge->text() + " | " + badge->toolTip().section(". Estimated", 0, 0) + " | " + badge->property("state").toString();
             }
-        return QString("no card");
+        return QString("no row");
     };
-    check(waitFor([&] { return fit("org/Small").startsWith("Runs well"); }), "a small model runs well: " + fit("org/Small"));
-    check(fit("org/Small") == "Runs well | Needs about " + formatBytes(1440000000) + " · 3.0 GB free | ok", "its note says what it needs and what is free: " + fit("org/Small"));
+    check(waitFor([&] { return fit("org/Small").startsWith("Fits"); }), "a small model fits: " + fit("org/Small"));
+    check(fit("org/Small") == "Fits | Needs about " + formatBytes(1440000000) + " · 3.0 GB free | ok", "its tooltip says what it needs and what is free: " + fit("org/Small"));
     check(fit("org/Mid") == "Tight | Needs about " + formatBytes(2400000000) + " · close other apps first | warn", "close to the limit is tight: " + fit("org/Mid"));
-    check(fit("org/Big").startsWith("Too large") && fit("org/Big").contains("a 4-bit GGUF would fit") && fit("org/Big").endsWith("| error"),
+    check(fit("org/Big").startsWith("Too big") && fit("org/Big").contains("a 4-bit GGUF would fit") && fit("org/Big").endsWith("| error"),
           "too large in FP16 points at a 4-bit GGUF: " + fit("org/Big"));
-    check(fit("org/Huge-GGUF").startsWith("Too large | Needs about " + formatBytes(5760000000) + " at 4-bit"), "a GGUF repository is estimated at 4-bit: " + fit("org/Huge-GGUF"));
-    check(fit("org/Mystery") == "hidden", "no parameter count, no verdict: " + fit("org/Mystery"));
+    check(fit("org/Huge-GGUF").startsWith("Too big | Needs about " + formatBytes(5760000000) + " at 4-bit"), "a GGUF repository is estimated at 4-bit: " + fit("org/Huge-GGUF"));
+    check(fit("org/Mystery").startsWith("— | Not enough is known"), "no parameter count, no verdict: " + fit("org/Mystery"));
     {   // The backend's memory names read as one plain word, and the meter keeps its slim height.
         QStringList line;
         for (auto *text : hub.findChild<QWidget *>("hubDeviceStrip")->findChildren<QLabel *>()) if (text->isVisibleTo(&hub)) line << text->text();
@@ -1244,10 +1281,10 @@ void cardFitChecks() {
     // New readings update the cards in place.
     fixture.routes["/training/telemetry"] = telemetry(1e9);   // 7.0 GB free
     hub.refresh();
-    check(waitFor([&] { return fit("org/Big").startsWith("Runs well"); }), "more free memory turns a verdict around: " + fit("org/Big"));
+    check(waitFor([&] { return fit("org/Big").startsWith("Fits"); }), "more free memory turns a verdict around: " + fit("org/Big"));
     fixture.routes["/training/telemetry"] = "{}";
     hub.refresh();
-    check(waitFor([&] { return fit("org/Small") == "hidden"; }), "without readings the cards say nothing: " + fit("org/Small"));
+    check(waitFor([&] { return fit("org/Small").startsWith("—"); }), "without readings the rows say nothing: " + fit("org/Small"));
 }
 // Item 29: Compare says up front when it is full, clears its message, and its dialog can view or download each model.
 void compareChecks() {
@@ -1272,7 +1309,7 @@ void compareChecks() {
             if (button->property("hubRepo").toString() == repo && button->isVisibleTo(&hub)) return button;
         return nullptr;
     };
-    check(waitFor([&] { return compareButton("org/m3") != nullptr; }), "four cards load");
+    check(waitFor([&] { return compareButton("org/m3") != nullptr; }), "four rows load");
     for (int i = 0; i < 3; ++i) if (auto *button = compareButton(QString("org/m%1").arg(i))) button->click();
     pump(50);
     auto *fourth = compareButton("org/m3");
@@ -1489,16 +1526,16 @@ void datasetLoadMoreChecks() {
     hub.show();
     for (auto *button : hub.findChildren<QPushButton *>("hubViewTab")) if (button->text() == "Datasets") button->click();
     auto *view = hub.datasetView();
-    check(waitFor([&hub] { return hub.findChildren<QFrame *>("datasetHubCard").size() == 24; }), "the first page shows 24 datasets");
+    check(waitFor([&hub] { return hub.findChildren<QFrame *>("datasetHubRow").size() == 24; }), "the first page shows 24 datasets");
     auto *more = view->findChild<QPushButton *>("hubLoadMore");
     check(more && waitFor([more] { return more->isVisible(); }), "a full page offers Load more");
     if (!more) return;
-    QPointer<QFrame> firstCard = hub.findChildren<QFrame *>("datasetHubCard").value(0);
+    QPointer<QFrame> firstCard = hub.findChildren<QFrame *>("datasetHubRow").value(0);
     fixture.routes["/datasets/hub/search"] = page(24, 10);
     more->click();
-    check(waitFor([&hub] { return hub.findChildren<QFrame *>("datasetHubCard").size() == 34; }), "Load more adds the next page's cards");
+    check(waitFor([&hub] { return hub.findChildren<QFrame *>("datasetHubRow").size() == 34; }), "Load more adds the next page's rows");
     check(!fixture.targets.filter("/datasets/hub/search?").filter("offset=24").isEmpty(), "Load more asks for the results after the shown ones");
-    check(firstCard && firstCard->isVisible(), "the cards already shown stay where they are");
+    check(firstCard && firstCard->isVisible(), "the rows already shown stay where they are");
     check(waitFor([more] { return !more->isVisible(); }), "a short page is the last: Load more goes away");
 }
 
@@ -1552,47 +1589,64 @@ void datasetHubViewChecks() {
     for (auto *button : hub.findChildren<QPushButton *>("hubViewTab")) if (button->text() == "Datasets") datasetsTab = button;
     check(datasetsTab != nullptr, "the Model Hub has a Datasets view");
     if (datasetsTab) datasetsTab->click();
-    check(waitFor([&hub] { return hub.findChildren<QFrame *>("datasetHubCard").size() == 3; }), "popular datasets are shown as cards");
-    check(waitFor([&hub] {
-        for (auto *button : hub.findChildren<QPushButton *>("datasetDelete")) if (button->accessibleName() == "Delete notes") return true;
-        return false; }), "imported datasets are listed with Delete");
-    // Cards added to a shown page become visible one event later: wait for the pill itself, since
-    // the waits above may end before that event runs.
+    auto *view = hub.datasetView();
+    check(waitFor([&hub] { return hub.findChildren<QFrame *>("datasetHubRow").size() == 3; }), "popular datasets are shown as rows");
+    auto rowTexts = [&hub](const QString &repo) {
+        QStringList texts;
+        for (auto *frame : hub.findChildren<QFrame *>("datasetHubRow"))
+            if (frame->property("repo").toString() == repo)
+                for (auto *label : frame->findChildren<QLabel *>()) texts << label->text();
+        return texts;
+    };
+    auto license = [&hub](const QString &repo) {
+        for (auto *frame : hub.findChildren<QFrame *>("datasetHubRow"))
+            if (frame->property("repo").toString() == repo)
+                if (auto *label = frame->findChild<QLabel *>("hubLicense")) return label->text() + " | " + label->property("state").toString();
+        return QString("no license");
+    };
+    // The imported list loads after the search: wait for it to mark the downloaded row.
+    check(waitFor([&] { return rowTexts("org/qa").contains("In library"); }), "a downloaded dataset's row says In library: " + rowTexts("org/qa").join(" | "));
     check(waitFor([&hub] {
         for (auto *label : hub.findChildren<QLabel *>("hubPill"))
             if (label->text() == "Needs access" && label->isVisible()) return true;
         return false; }), "a gated dataset says it needs access");
-    QStringList cardTexts;
-    for (auto *frame : hub.findChildren<QFrame *>("datasetHubCard"))
-        if (frame->property("repo").toString() == "org/qa")
-            for (auto *label : frame->findChildren<QLabel *>()) cardTexts << label->text();
-    for (const auto &wanted : {"Short questions with answers, written by hand.", "Rows", "10K–100K", "Language", "English",
-                               "1.2K downloads  ·  4 likes  ·  Updated May 2024", "Downloaded", "Question answering", "MIT"})
-        check(cardTexts.contains(wanted), QString("the card shows ") + wanted + ": " + cardTexts.join(" | "));
-    QStringList chatCard, wideCard;
-    for (auto *frame : hub.findChildren<QFrame *>("datasetHubCard")) {
-        for (auto *label : frame->findChildren<QLabel *>()) {
-            if (frame->property("repo").toString() == "HuggingFaceH4/ultrachat_200k") chatCard << label->text();
-            else if (frame->property("repo").toString().startsWith("someone/")) wideCard << label->text();
-        }
+    const auto qa = rowTexts("org/qa");
+    for (const auto &wanted : {"QA pairs", "org · Question answering", "10K–100K", "1.2K"})
+        check(qa.contains(wanted), QString("the row shows ") + wanted + ": " + qa.join(" | "));
+    const auto chat = rowTexts("HuggingFaceH4/ultrachat_200k");
+    for (const auto &wanted : {"Chat conversations", "207,865", "Ready to train", "HuggingFaceH4 · Text generation"})
+        check(chat.contains(wanted), QString("a row with exact counts shows ") + wanted + ": " + chat.join(" | "));
+    check(chat.filter(QRegularExpression("^69[89]")).size() == 1, "a row gives the download size: " + chat.join(" | "));
+    check(license("org/qa") == "MIT | ok" && license("someone/a-very-long-multilingual-instruction-dataset-name-v2") == "CC BY-NC 4.0 | warn",
+          "the license column marks commercial use in the success tone and non-commercial in the warning tone: "
+              + license("org/qa") + " / " + license("someone/a-very-long-multilingual-instruction-dataset-name-v2"));
+    {   // Review Focus 3 for datasets: a long name elides and keeps the whole name in its tooltip.
+        QLabel *name = nullptr;
+        for (auto *frame : hub.findChildren<QFrame *>("datasetHubRow"))
+            if (frame->property("repo").toString().startsWith("someone/")) name = frame->findChild<QLabel *>("hubModelName");
+        hub.resize(860, 860);
+        pump(120);
+        check(name && name->text().endsWith(QChar(0x2026)) && name->toolTip().contains("a-very-long-multilingual"),
+              "a long dataset name elides with its whole name in the tooltip: " + (name ? name->text() : QString()));
+        hub.resize(1200, 860);
+        pump(120);
     }
-    for (const auto &wanted : {"Train rows", "207,865", "Chat conversations", "Text generation"})
-        check(chatCard.contains(wanted), QString("a card with exact counts shows ") + wanted + ": " + chatCard.join(" | "));
-    check(chatCard.filter(QRegularExpression("^69[89]")).size() == 1, "a card gives the download size: " + chatCard.join(" | "));
-    check(wideCard.contains("5 languages") && wideCard.contains("Non-commercial") && wideCard.contains("CC BY-NC 4.0")
-          && wideCard.contains("The dataset card has no description."),
-          "a multilingual card counts its languages and names a non-commercial license: " + wideCard.join(" | "));
-    QStringList allCardText;
-    for (auto *frame : hub.findChildren<QFrame *>("datasetHubCard"))
-        for (auto *label : frame->findChildren<QLabel *>()) allCardText << label->text();
-    check(!allCardText.join("").contains(QChar(0x2713)), "cards use words, not check marks");
+    check(view->findChildren<QPushButton *>("datasetSourceTab").isEmpty() && !view->findChild<QFrame *>("datasetLocalRow"),
+          "imported datasets are managed in Library › Datasets, not in a second Discover tab");
+    QStringList allRowText;
+    for (auto *frame : hub.findChildren<QFrame *>("datasetHubRow"))
+        for (auto *label : frame->findChildren<QLabel *>()) allRowText << label->text();
+    check(!allRowText.join("").contains(QChar(0x2713)), "rows use words, not check marks");
     capture(&hub, "hub-datasets");
-    QPushButton *name = nullptr;
-    for (auto *button : hub.findChildren<QPushButton *>("hubModelName")) if (button->text() == "QA pairs") name = button;
-    check(name != nullptr, "the card names the dataset by its card title");
+    QFrame *qaRow = nullptr;
+    for (auto *frame : hub.findChildren<QFrame *>("datasetHubRow")) if (frame->property("repo").toString() == "org/qa") qaRow = frame;
+    check(qaRow != nullptr, "the row names the dataset by its card title");
     fixture.delays["/datasets/hub/detail"] = 400;
-    if (name) name->click();
-    auto *view = hub.datasetView();
+    if (qaRow) {   // Enter on the focused row opens it, as a click does
+        qaRow->setFocus(Qt::TabFocusReason);
+        QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+        QApplication::sendEvent(qaRow, &enter);
+    }
     auto *loading = view->findChild<QLabel *>("datasetDetailNote");
     check(loading && loading->text() == "Loading…" && !view->findChild<QLabel *>("hubDetailTitle"),
           "while the page loads it shows only Loading…");
@@ -1603,12 +1657,12 @@ void datasetHubViewChecks() {
     tabs = view->findChild<QTabWidget *>("hubDetailTabs");
     QStringList tabNames;
     for (int i = 0; tabs && i < tabs->count(); ++i) tabNames << tabs->tabText(i);
-    check(tabNames == QStringList{"Overview", "First rows", "Splits && columns", "Dataset card"}, "the page's tabs: " + tabNames.join(" | "));
+    check(tabNames == QStringList{"Overview", "Splits and columns", "First rows", "Dataset card"}, "the page's tabs: " + tabNames.join(" | "));
     auto *titleLabel = view->findChild<QLabel *>("hubDetailTitle");
     check(titleLabel && titleLabel->text() == "QA pairs", "the page is titled by the card's name");
     QStringList pageTexts;
     for (auto *label : view->findChildren<QLabel *>()) pageTexts << label->text();
-    check(pageTexts.contains("900") && pageTexts.contains("Rows in train") && pageTexts.contains("In your datasets"),
+    check(pageTexts.contains("900") && pageTexts.contains("Rows in train") && pageTexts.contains("In library"),
           "the page gives the train split's exact rows and marks a downloaded dataset: " + pageTexts.join(" | "));
     for (const auto &wanted : {"Instruction pairs", "A prompt and a reply in each row", "MIT", "Commercial use allowed", "About this dataset",
                                "Short questions with answers, written by hand for a quiz night.", "How it was made",
@@ -1656,10 +1710,13 @@ void datasetHubViewChecks() {
         tabs->setCurrentIndex(1);
         waitFor([bar, longPage] { return bar->maximum() < longPage / 2; });
         const int shortPage = settled();
-        check(longPage > 0 && shortPage < longPage / 2, QString("a short tab does not keep the long tab's height (scroll range %1 on First rows, %2 on Dataset card)").arg(shortPage).arg(longPage));
+        check(longPage > 0 && shortPage < longPage / 2, QString("a short tab does not keep the long tab's height (scroll range %1 on Splits and columns, %2 on Dataset card)").arg(shortPage).arg(longPage));
         tabs->setCurrentIndex(cardTab);
         check(waitFor([bar, longPage] { return bar->maximum() == longPage; }), "returning to the dataset card restores its height");
         // The wheel over any tab's content scrolls the page: no box inside it takes the wheel.
+        // A short window, so every tab is taller than the page and the wheel has somewhere to go.
+        hub.resize(1200, 420);
+        pump(150);
         for (int index = 0; index < tabs->count(); ++index) {
             tabs->setCurrentIndex(index);
             settled();
@@ -1669,29 +1726,22 @@ void datasetHubViewChecks() {
             else if (auto *label = tabs->currentWidget()->findChild<QLabel *>("datasetProse")) target = label;
             check(wheelScrollsPage(target, bar), "the wheel over the " + tabs->tabText(index) + " tab scrolls the page");
         }
+        hub.resize(1200, 860);
+        pump(150);
     }
-    if (tabs) { tabs->setCurrentIndex(1); capture(&hub, "hub-dataset-rows"); tabs->setCurrentIndex(2); capture(&hub, "hub-dataset-structure"); }
+    if (tabs) { tabs->setCurrentIndex(1); capture(&hub, "hub-dataset-structure"); tabs->setCurrentIndex(2); capture(&hub, "hub-dataset-rows"); }
     QPushButton *back = nullptr;
     for (auto *button : view->findChildren<QPushButton *>("hubBack")) if (button->isVisible()) back = button;
     if (back) back->click();
-    check(!view->showingDetails() && waitFor([&hub] { return hub.findChildren<QFrame *>("datasetHubCard").size() == 3; }),
+    check(!view->showingDetails() && waitFor([&hub] { return hub.findChildren<QFrame *>("datasetHubRow").size() == 3; }),
           "Back returns to the dataset list");
+    qaRow = nullptr;
+    for (auto *frame : hub.findChildren<QFrame *>("datasetHubRow")) if (frame->property("repo").toString() == "org/qa") qaRow = frame;
+    check(qaRow && qaRow->property("selected").toBool(), "Back marks the dataset that was open");
     view->openDetails("org/qa");
     check(!view->findChild<QLabel *>("datasetDetailNote") && view->findChild<QLabel *>("hubDetailTitle"),
           "a page opened before shows at once, without Loading…");
     view->backToList();
-    QPushButton *localTab = nullptr;
-    for (auto *button : view->findChildren<QPushButton *>("datasetSourceTab")) if (button->text().startsWith("Your datasets")) localTab = button;
-    check(localTab && localTab->text() == "Your datasets · 2", "the Your datasets tab counts what is imported: " + (localTab ? localTab->text() : QString()));
-    if (localTab) localTab->click();
-    int visibleRows = 0;
-    for (auto *row : view->findChildren<QFrame *>("datasetLocalRow")) visibleRows += row->isVisible();
-    check(visibleRows == 2 && !view->findChild<QLineEdit *>("hubSearch")->isVisible(),
-          "Your datasets lists the imported datasets instead of the search");
-    bool hubLink = false;
-    for (auto *button : view->findChildren<QPushButton *>("hubViewDetails")) hubLink |= button->accessibleName() == "View org/qa" && button->isVisible();
-    check(hubLink, "a downloaded dataset links back to its Hub page");
-    capture(&hub, "hub-your-datasets");
     QPushButton *modelsTab = nullptr;
     for (auto *button : hub.findChildren<QPushButton *>("hubViewTab")) if (button->text() == "Models") modelsTab = button;
     if (modelsTab) modelsTab->click();
@@ -1711,7 +1761,7 @@ void datasetLiveChecks() {
     hub.setBackendClient(&client);
     hub.show();
     for (auto *button : hub.findChildren<QPushButton *>("hubViewTab")) if (button->text() == "Datasets") button->click();
-    check(waitLong([&hub] { return !hub.findChildren<QFrame *>("datasetHubCard").isEmpty(); }), "live: the Hub's datasets are listed");
+    check(waitLong([&hub] { return !hub.findChildren<QFrame *>("datasetHubRow").isEmpty(); }), "live: the Hub's datasets are listed");
     capture(&hub, "live-cards");
     auto *view = hub.datasetView();
     QScrollArea *pageScroll = nullptr;

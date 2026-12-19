@@ -48,6 +48,8 @@ public:
     void retry(const QString &repo);
     // Cancels the running download or takes a queued one out of the queue.
     void cancel(const QString &repo);
+    // Moves a queued download to the front of the queue: it starts when the current one ends.
+    void downloadNext(const QString &repo);
     void removeFromHistory(const QString &repo);
     void clearHistory();
 

@@ -1962,6 +1962,12 @@ void TrainingPanel::applyTelemetry(const QJsonObject &data) {
     m_computeCard->setToolTip(data["detail"].toString("This backend does not expose device telemetry."));
 }
 
+void TrainingPanel::openNewRunWith(const QString &datasetId) {
+    const int index=m_datasetCombo->findData(datasetId);
+    if (index>=0) { m_datasetCombo->setCurrentIndex(index); m_wantedDataset.clear(); }
+    openRunDialog();
+}
+
 void TrainingPanel::openRunDialog() {
     if (m_configuring) { m_runDialog->raise(); return; }
     m_configuring=true; ++m_dialogEstimateGeneration;

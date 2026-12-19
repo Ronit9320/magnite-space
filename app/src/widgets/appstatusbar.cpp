@@ -3,11 +3,14 @@
 #include "theme.h"
 #include "widgets/busydots.h"
 #include "widgets/button.h"
+#include "widgets/progressbar.h"
 
 #include <QCoreApplication>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLocale>
+#include <QScreen>
+#include <QVBoxLayout>
 #include <QSet>
 #include <QStyle>
 #include <cmath>
@@ -56,7 +59,15 @@ QPushButton *AppStatusBar::makeItem(const QString &kind, const QString &id) {
     item->setCursor(Qt::PointingHandCursor);
     item->setFocusPolicy(Qt::TabFocus);
     connect(item, &QPushButton::clicked, this, [this, item] {
-        emit itemActivated(item->property("statusKind").toString(), item->property("statusId").toString());
+        const QString kind = item->property("statusKind").toString(), id = item->property("statusId").toString();
+        if (kind != "download") { emit itemActivated(kind, id); return; }
+        // A download opens the small popover first; its Open Downloads goes on to Models › Downloads.
+        if (!m_downloads) {
+            m_downloads = new DownloadsPopover(m_state, this);
+            connect(m_downloads, &DownloadsPopover::openDownloadsRequested, this, [this] { emit itemActivated("download", m_downloadId); });
+        }
+        m_downloadId = id;
+        m_downloads->popup(item);
     });
     if (kind != "activity") m_row->addWidget(item);
     return item;
@@ -195,4 +206,93 @@ QString AppStatusBar::itemText(const QString &kind) const {
     for (auto *item : findChildren<QPushButton *>("statusItem"))
         if (!item->isHidden() && item->property("statusKind").toString() == kind) return kind == "gpu" || kind == "backend" || kind == "version" || item->toolTip().isEmpty() ? item->text() : item->toolTip();
     return {};
+}
+
+
+DownloadsPopover::DownloadsPopover(AppState *state, QWidget *parent)
+    : QFrame(parent, Qt::Popup | Qt::FramelessWindowHint), m_state(state) {
+    setObjectName("downloadsPopover");
+    setAttribute(Qt::WA_StyledBackground, true);
+    setFixedWidth(340);
+    auto *layout = new QVBoxLayout(this);
+    layout->setContentsMargins(14, 12, 14, 12);
+    layout->setSpacing(10);
+    auto *title = new QLabel(tr("Downloading"), this);
+    title->setObjectName("downloadsPopoverTitle");
+    layout->addWidget(title);
+    m_rows = new QVBoxLayout;
+    m_rows->setSpacing(10);
+    layout->addLayout(m_rows);
+    auto *open = new Button(tr("Open Downloads"), this);
+    open->setObjectName("downloadsPopoverOpen");
+    open->setAutoDefault(false);
+    connect(open, &QPushButton::clicked, this, [this] {
+        hide();
+        emit openDownloadsRequested();
+    });
+    layout->addWidget(open, 0, Qt::AlignRight);
+    connect(m_state, &AppState::changed, this, [this] { if (isVisible()) render(); });
+}
+
+void DownloadsPopover::render() {
+    while (auto *item = m_rows->takeAt(0)) {
+        if (auto *widget = item->widget()) { widget->hide(); widget->deleteLater(); }
+        delete item;
+    }
+    int shown = 0;
+    for (const auto &activity : m_state->activities()) {
+        if (activity.kind != "download") continue;
+        ++shown;
+        auto *row = new QWidget(this);
+        row->setObjectName("downloadsPopoverRow");
+        row->setProperty("activityId", activity.id);
+        auto *column = new QVBoxLayout(row);
+        column->setContentsMargins(0, 0, 0, 0);
+        column->setSpacing(4);
+        auto *top = new QHBoxLayout;
+        auto *name = new QLabel(fontMetrics().elidedText(activity.title, Qt::ElideMiddle, 220), row);
+        name->setObjectName("downloadsPopoverName");
+        name->setToolTip(activity.title);
+        top->addWidget(name, 1);
+        auto *percent = new QLabel(activity.percent >= 0 ? QString("%1%").arg(activity.percent) : activity.detail, row);
+        percent->setObjectName("downloadsPopoverMeta");
+        top->addWidget(percent);
+        column->addLayout(top);
+        if (activity.percent >= 0) {
+            auto *bar = new ProgressBar(row);
+            bar->setRange(0, 100);
+            bar->setValue(qBound(0, activity.percent, 100));
+            bar->setTextVisible(false);
+            bar->setFixedHeight(4);
+            bar->setAccessibleName(tr("Download progress for %1").arg(activity.title));
+            column->addWidget(bar);
+        }
+        if (!activity.detail.isEmpty() && activity.percent >= 0) {
+            auto *detail = new QLabel(activity.detail, row);
+            detail->setObjectName("downloadsPopoverMeta");
+            column->addWidget(detail);
+        }
+        m_rows->addWidget(row);
+    }
+    if (shown == 0) {
+        auto *none = new QLabel(tr("Nothing is downloading."), this);
+        none->setObjectName("downloadsPopoverMeta");
+        m_rows->addWidget(none);
+    }
+    adjustSize();
+}
+
+void DownloadsPopover::popup(QWidget *anchor) {
+    render();
+    adjustSize();
+    // Above the status bar item, its left edges in line, kept on the anchor's screen.
+    QPoint at = anchor->mapToGlobal(QPoint(0, -height() - 6));
+    if (auto *screen = anchor->screen()) {
+        const QRect room = screen->availableGeometry();
+        at.setX(qBound(room.left(), at.x(), room.right() - width()));
+        at.setY(qMax(room.top(), at.y()));
+    }
+    move(at);
+    show();
+    if (auto *open = findChild<QPushButton *>("downloadsPopoverOpen")) open->setFocus(Qt::PopupFocusReason);
 }

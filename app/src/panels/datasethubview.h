@@ -10,19 +10,20 @@
 class BackendClient;
 class DatasetDownloads;
 class EmptyState;
-class FlowLayout;
+class HubDetailPage;
 class QBoxLayout;
-class QButtonGroup;
 class QLabel;
 class QLineEdit;
 class QPushButton;
+class QTimer;
 class QVBoxLayout;
 class TabWidget;
 
-// The Model Hub's Datasets view, built like the models view. Discover lists Hugging Face datasets
-// as cards; Your datasets lists what is imported. A card opens the dataset's page: its facts, the
-// publisher's card, splits, columns and first rows, and whether its columns are ready to train on.
-// Downloads go through the import dialog and show above both lists while they run.
+// Discover's Datasets view, built like the models view: Hugging Face datasets as rows (name,
+// shape, rows, size, license, downloads, whether it is in the library or ready to train). A row
+// opens the dataset's page: Overview, Splits and columns, First rows and the Dataset card.
+// Imported datasets are managed in Library › Datasets; downloads go through the import dialog and
+// show above the list while they run.
 class DatasetHubView : public QWidget {
     Q_OBJECT
 public:
@@ -35,7 +36,6 @@ public:
     void openDetails(const QString &repo);    // the dataset's page
     void backToList();
     bool showingDetails() const;
-    void showLocal(bool local);               // Your datasets instead of Discover
 
 signals:
     void datasetsChanged();
@@ -46,12 +46,10 @@ protected:
 
 private:
     void search(bool append = false);   // append: the next page of the same search
-    void renderResults(int from = 0);   // from: the first result without a card yet
+    void renderResults(int from = 0);   // from: the first result without a row yet
     void renderDetails();
-    void refreshLocal();
-    void renderLocal();
+    void refreshLocal();                // which Hub datasets are in the library
     void renderDownloads();
-    void deleteDataset(const QString &id, const QString &name, const QString &linkedFolder = {});
     void status(const QString &message, const QString &state = {});
     bool downloaded(const QString &repo) const;
     void updateColumns();
@@ -64,23 +62,21 @@ private:
     QBoxLayout *m_detailColumns = nullptr;   // tabs beside the side panel, or above it when narrow
     QWidget *m_rail = nullptr;
     TabWidget *m_tabs = nullptr;
-    QButtonGroup *m_views = nullptr;
     QWidget *m_discover = nullptr;
-    QWidget *m_local = nullptr;
     QLineEdit *m_search = nullptr;
+    QTimer *m_searchDelay = nullptr;
     QLabel *m_resultCount = nullptr;
     QLabel *m_status = nullptr;
     QWidget *m_downloadsBox = nullptr;
     QVBoxLayout *m_downloadsList = nullptr;
-    QWidget *m_cardHost = nullptr;
-    FlowLayout *m_flow = nullptr;
-    QLabel *m_localCount = nullptr;
-    EmptyState *m_localEmpty = nullptr;
-    QVBoxLayout *m_localList = nullptr;
+    QWidget *m_listHeader = nullptr;
+    QWidget *m_rowHost = nullptr;
+    QVBoxLayout *m_rows = nullptr;
+    HubDetailPage *m_page = nullptr;
+    QString m_selectedRepo;             // the row whose page was opened last
     QJsonArray m_results;
     QPushButton *m_loadMore = nullptr;
     bool m_hasMore = false;
-    QJsonArray m_localDatasets;
     QSet<QString> m_localRepos;   // Hub repositories already imported (lower case)
     QHash<QString, QJsonObject> m_detailCache;
     QString m_query;

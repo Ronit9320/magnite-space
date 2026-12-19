@@ -119,6 +119,30 @@ class SearchPagingTests(SearchFixture):
         self.assertEqual((r.downloads, r.likes, r.license, r.tags), (0, 0, "", []))
 
 
+class LastModifiedTests(SearchFixture):
+    def test_discover_asks_the_hub_for_last_modified(self):
+        self.registry.search_hub("q", discover=True)
+        self.assertIn("lastModified", self.hub.calls[-1]["expand"])
+
+    def test_last_modified_is_an_iso_utc_date(self):
+        import datetime
+        info = hub_info("a/b")
+        info.last_modified = datetime.datetime(2026, 11, 3, 8, 30, tzinfo=datetime.timezone.utc)
+        self.hub.repos = [info]
+        self.assertEqual(self.registry.search_hub("b", discover=True)[0].last_modified, "2026-11-03T08:30:00Z")
+
+    def test_naive_last_modified_is_read_as_utc(self):
+        import datetime
+        info = hub_info("a/b")
+        info.last_modified = datetime.datetime(2026, 11, 3, 8, 30)
+        self.hub.repos = [info]
+        self.assertEqual(self.registry.search_hub("b")[0].last_modified, "2026-11-03T08:30:00Z")
+
+    def test_missing_last_modified_is_empty(self):
+        self.hub.repos = [hub_info("a/b")]
+        self.assertEqual(self.registry.search_hub("b")[0].last_modified, "")
+
+
 class DownloadedFlagTests(SearchFixture):
     def flags(self, **kw):
         return {r.repo_id: r.downloaded for r in self.registry.search_hub("model", **kw)}

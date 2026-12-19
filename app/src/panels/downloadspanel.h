@@ -11,8 +11,9 @@ class QLabel;
 class QPushButton;
 class QVBoxLayout;
 
-// Downloads workspace: what is downloading now, the queue, unfinished downloads
-// left in the model cache, and finished/failed/cancelled history with retry.
+// Models › Downloads in four groups: In progress (progress, speed, time left, Cancel), Queued
+// (Download next, Remove), Unfinished (partial files left in the model cache: Resume, Delete
+// files) and History (finished, failed and cancelled, with Retry and the fix a failure needs).
 class DownloadsPanel : public BasePanel {
     Q_OBJECT
 public:
@@ -33,7 +34,7 @@ private:
     QWidget *m_title = nullptr;
     QWidget *m_close = nullptr;
     void updateLive();
-    void renderPending();
+    void renderPending();     // In progress and Queued
     void renderPartials();
     void renderHistory();
     QString structure() const;
@@ -47,6 +48,8 @@ private:
 
     DownloadManager *m_downloads;
     QVBoxLayout *m_pending = nullptr;
+    QVBoxLayout *m_queued = nullptr;
+    QWidget *m_queuedCard = nullptr;
     QVBoxLayout *m_partials = nullptr;
     QVBoxLayout *m_history = nullptr;
     QWidget *m_partialCard = nullptr;

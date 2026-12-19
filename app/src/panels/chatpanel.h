@@ -118,6 +118,8 @@ signals:
     void currentChatChanged(const QString &id);   // "" when a blank chat is shown
     void busyChanged(bool busy);
     void adaptersRequested();
+    // The Knowledge pane's "Manage in Models › Knowledge" link.
+    void manageKnowledgeRequested();
     // The header's title menu: the window asks for the new name / confirms (ChatHistoryController).
     void renameRequested(const QString &id);
     void deleteRequested(const QString &id);

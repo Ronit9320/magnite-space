@@ -16,13 +16,13 @@
 #include "trainingduration.h"
 #include "panels/modelspanel.h"
 #include "panels/librarypanel.h"
+#include "panels/downloadspanel.h"
+#include "download_manager.h"
 #include "panels/modelcard.h"
 #include "panels/trainingpanel.h"
 #include "panels/trainingrunpanel.h"
 #include "panels/ragpanel.h"
 #include "panels/ragdoccard.h"
-#include "panels/adapterspanel.h"
-#include "panels/adaptercard.h"
 #include "panels/chatpanel.h"
 #include "panels/chatbubble.h"
 #include "panels/chattree.h"
@@ -121,6 +121,7 @@
 #include "widgets/emptystate.h"
 #include "widgets/focusring.h"
 #include "widgets/busydots.h"
+#include <QTreeWidget>
 #include "appstate.h"
 #include "panels/homepanel.h"
 #include "panelhistory.h"
@@ -476,6 +477,10 @@ struct Fixture : QTcpServer {
                         if (holdRagWork) { heldRagWork << socket; return; }
                         status=201; body=R"({"id":"doc-3","name":"added","kind":"txt","chunks":3})";
                     }
+                    else if (path == "/storage/scan" && method == "GET") body=R"({"running":false,"places":[{"key":"ollama","label":"Ollama","path":"/home/u/.ollama/models"}],"linked":[{"id":"lnk-model","kind":"model","name":"mistral-7b-instruct","place":"ollama","path":"/home/u/.ollama/models/mistral"}],"leftovers":[{"id":"left-1","kind":"unfinished","label":"phi-3-mini","repo":"microsoft/phi-3-mini","path":"/home/u/.cache/huggingface/hub/models--microsoft--phi-3-mini","bytes":1900000000},{"id":"left-win","kind":"unfinished","label":"qwen-win","repo":"","path":"C:\\Users\\u\\.cache\\huggingface\\hub\\models--qwen--qwen-win","bytes":1000}],"needs_setup":[]})";
+                    else if (path == "/datasets/fixture-data/preview") body=R"({"rows":[{"messages":[{"role":"user","content":"How do I reset my password?"}]}]})";
+                    else if (method == "DELETE" && (path.startsWith("/datasets/") || path.startsWith("/adapters/"))) status=204;
+                    else if (path == "/inference/adapter" && method == "POST") body=R"({"active_adapter_id":"fixture-adapter-2","active_adapter":"A long adapter name"})";
                     else if (path == "/rag/activity") { ++ragActivityRequests; body=QJsonDocument(ragActivity).toJson(QJsonDocument::Compact); }
                     else if (path == "/rag/documents") body=R"([{"id":"doc-1","name":"Project guide.md","path":"/documents/research/project-guide.md","kind":"md","chunks":24},{"id":"doc-2","name":"<b>literal filename</b>.txt","path":"/documents/a-very-long-folder-name/another-long-folder-for-layout-review/meeting-notes.txt","kind":"txt","chunks":12}])";
                     else if (path == "/rag/status") { ++ragStatusRequests; body=ragStatusJson(); }
@@ -1276,9 +1281,20 @@ int runUiCheck(const QString &captures) {
         const bool shownWhileRunning=bar.visibleItems().contains("download") && bar.itemText("download")=="Downloading Llama-3.2-3B · 61%";
         QString kind,id; QObject::connect(&bar,&AppStatusBar::itemActivated,[&](const QString &k,const QString &i) { kind=k; id=i; });
         for (auto *item : bar.findChildren<QPushButton *>("statusItem")) if (item->property("statusKind")=="download") item->click();
+        pump(40);
+        {   // Task 5.3: a download in the status bar opens a small popover; Open Downloads goes to Models › Downloads.
+            auto *popover=bar.findChild<QWidget *>("downloadsPopover");
+            QStringList texts; if (popover) for (auto *label : popover->findChildren<QLabel *>()) if (label->isVisibleTo(popover)) texts << label->text();
+            auto *bars=popover ? popover->findChild<QProgressBar *>() : nullptr;
+            check(popover && popover->isVisible() && kind.isEmpty() && texts.contains("Llama-3.2-3B") && texts.contains("61%") && bars && bars->value()==61,
+                  "clicking a download in the status bar opens the downloads popover with its progress: "+texts.join(" | "));
+            QPushButton *open=nullptr; if (popover) for (auto *button : popover->findChildren<QPushButton *>()) if (button->text()=="Open Downloads") open=button;
+            if (open) open->click();
+            pump(20);
+            check(open && !popover->isVisible() && kind=="download" && id=="dl:x","Open Downloads in the popover asks to open Downloads and closes it");
+        }
         state.removeActivity("dl:x"); pump(20);
         check(shownWhileRunning && !bar.visibleItems().contains("download"),"status bar shows background work only while it runs");
-        check(kind=="download" && id=="dl:x","clicking a download in the status bar asks to open it");
         state.upsertActivity({"training:r1","training","support-tone-v2","step 42/100",42}); pump(20);
         check(bar.itemText("training")=="support-tone-v2 · step 42/100","a training run reads its step in the status bar");
         state.removeActivity("training:r1");
@@ -1292,6 +1308,48 @@ int runUiCheck(const QString &captures) {
               bar.itemText("model")=="No model loaded",
               "a stopped service offers Restart in the status bar");
         check(TextFit::clippedText(&bar).isEmpty(),"status bar text fits: "+TextFit::clippedText(&bar).join("; "));
+    }
+    {
+        // Models › Downloads (Task 5.3): In progress, Queued, Unfinished and History, from the shared queue.
+        QSettings().setValue("downloads/history", QJsonDocument(QJsonArray{
+            QJsonObject{{"repo","org/failed-model"},{"state","failed"},{"message","failed: disk full"},{"finished","2026-12-18T10:00:00"}},
+            QJsonObject{{"repo","org/done-model"},{"state","done"},{"bytes_total",6.4e8},{"progress",100},{"finished","2026-12-18T09:12:00"}}}).toJson(QJsonDocument::Compact));
+        DownloadManager manager;   // no local service: what is enqueued waits in the queue
+        manager.enqueue("org/first"); manager.enqueue("org/second"); manager.enqueue("org/third");
+        DownloadsPanel downloads(&manager); downloads.useAsTab(); downloads.resize(1000,760); downloads.show(); pump(80);
+        auto groups=[&downloads] {
+            QStringList names;
+            for (auto *frame : downloads.findChildren<QFrame *>("hubSurface"))
+                if (frame->isVisibleTo(&downloads) && frame->property("downloadGroup").isValid())
+                    if (auto *title=frame->findChild<QLabel *>("hubSectionTitle")) names << title->text();
+            return names;
+        };
+        auto rowsIn=[&downloads](const QString &group) {
+            QStringList repos;
+            for (auto *frame : downloads.findChildren<QFrame *>("hubSurface"))
+                if (frame->property("downloadGroup").toString()==group)
+                    for (auto *row : frame->findChildren<QFrame *>("downloadRow"))
+                        if (row->isVisibleTo(&downloads)) if (auto *name=row->findChild<QLabel *>("hubValue")) repos << name->text();
+            return repos;
+        };
+        check(groups()==QStringList{"In progress","Queued","History"},"Downloads groups In progress, Queued and History (Unfinished only when partial files exist): "+groups().join(", "));
+        check(rowsIn("queued")==QStringList{"org/first","org/second","org/third"},"Queued lists the waiting downloads in order: "+rowsIn("queued").join(", "));
+        QPushButton *next=nullptr; for (auto *button : downloads.findChildren<QPushButton *>()) if (button->accessibleName()=="Download org/third next" && button->isVisible()) next=button;
+        if (next) next->click();
+        pump(40);
+        check(next && rowsIn("queued")==QStringList{"org/third","org/first","org/second"},"Download next moves a queued download to the front: "+rowsIn("queued").join(", "));
+        check(rowsIn("history")==QStringList{"org/failed-model","org/done-model"},"History lists finished and failed downloads: "+rowsIn("history").join(", "));
+        QPushButton *retry=nullptr; for (auto *button : downloads.findChildren<QPushButton *>()) if (button->accessibleName()=="Retry download org/failed-model" && button->isVisible()) retry=button;
+        bool doneRetry=false; for (auto *button : downloads.findChildren<QPushButton *>()) doneRetry |= button->accessibleName()=="Retry download org/done-model";
+        check(retry && !doneRetry,"History offers Retry on a failed download only");
+        if (retry) retry->click();
+        pump(40);
+        check(manager.isPending("org/failed-model") && rowsIn("queued").contains("org/failed-model"),"Retry puts the failed download back in the queue");
+        check(TextFit::clippedText(&downloads).isEmpty(),"Downloads text fits: "+TextFit::clippedText(&downloads).join("; "));
+        if (!captures.isEmpty()) { QDir().mkpath(captures); downloads.grab().save(QDir(captures).filePath("downloads-groups.png")); }
+        for (const auto &repo : {"org/first","org/second","org/third","org/failed-model"}) manager.cancel(repo);
+        manager.clearHistory();
+        QSettings().remove("downloads/history");
     }
     failures+=runHomeChecks(captures);
     failures+=runSearchIndexChecks();
@@ -1390,313 +1448,394 @@ int runUiCheck(const QString &captures) {
     if (!fixture.listen(QHostAddress::LocalHost,0)) { check(false,"loopback fixture server: "+fixture.errorString()); return 1; }
     BackendClient client;
     client.setBaseUrl(QString("http://127.0.0.1:%1").arg(fixture.serverPort()));
-    if (qEnvironmentVariableIsSet("MAGNITE_LIBRARY_DESIGN_CHECK")) {
+    {
+        // Models › Library (Task 5.1): sections on the left, one list, a detail pane. Runs in every
+        // --ui-check, alone with MAGNITE_LIBRARY_DESIGN_CHECK=1.
+        const bool libraryOnly = qEnvironmentVariableIsSet("MAGNITE_LIBRARY_DESIGN_CHECK");
         auto *models = new ModelsPanel;
-        auto *adapters = new AdaptersPanel;
         models->useLibraryWorkspace();
-        adapters->useLibraryWorkspace();
-        QSettings().setValue("library/organization", QByteArray(R"({"projects":["Local assistant","Document search"],"folders":["Chat models","Embeddings"],"items":{"model:studio/sample-model":{"projects":["Local assistant"],"folder":"Chat models"},"adapter:fixture-adapter":{"projects":["Local assistant"],"folder":"Chat models","pinned":true}}})"));
+        // Stored before the redesign: projects, folders and a pin. Only the pin is still shown.
+        const QByteArray storedOrganization(R"({"projects":["Local assistant"],"folders":["Chat models"],"items":{"model:studio/sample-model":{"projects":["Local assistant"],"folder":"Chat models"},"adapter:fixture-adapter":{"pinned":true}},"collections":{"project:Local assistant":{"description":"kept"}}})");
+        QSettings().setValue("library/organization", storedOrganization);
         QTemporaryDir chatData;
         ChatStore store(chatData.path() + "/chats");
         ChatTree conversation;
         conversation.addChild(ChatTree::kRoot, "user", "Project planning");
         const auto chatId = store.create();
         check(store.save(chatId, conversation), "Library fixture saves a real chat");
-        LibraryPanel library(models, adapters);
-        library.setChatStore(&store);
+        LibraryPanel library(models);
         library.setBackendClient(&client);
-        library.resize(980, 700);
+        library.resize(1100, 720);
         library.show();
         models->setBackendClient(&client);
-        adapters->setBackendClient(&client);
-        pump(450);
-        auto *tabs = library.findChild<QTabWidget *>("libraryTabs");
-        check(tabs && tabs->count() == 5, "Library exposes five native views");
-        check(!models->findChildren<ModelCard *>().isEmpty(), "Library displays real registry records");
+        pump(500);
+        auto *sections = library.findChild<QListWidget *>("librarySections");
+        auto *list = library.findChild<QTreeWidget *>("libraryList");
+        auto *detail = library.findChild<QWidget *>("libraryDetail");
+        const auto sectionNames = [&] {
+            QStringList names;
+            for (int i = 0; sections && i < sections->count(); ++i) names << sections->item(i)->data(Qt::UserRole + 1).toString();
+            return names;
+        };
+        check(sections && list && detail && sectionNames() == QStringList{"Models", "Adapters", "Datasets", "Knowledge", "From other tools"},
+              "Library lists Models, Adapters, Datasets, Knowledge and From other tools on the left");
+        check(!library.findChild<QTabWidget *>("libraryTabs") && !library.findChild<QPushButton *>("libraryDownloads"),
+              "Library has no Projects, Folders or History tabs and no Downloads button of its own");
         {
-            // A Hub model row: Pin sits just right of Load model, toggles in one click,
-            // and a click on the row itself (not its buttons) asks for the model's Hub page.
-            ModelCard *row = nullptr;
-            for (auto *card : models->findChildren<ModelCard *>()) if (card->id() == "studio/sample-model") row = card;
-            auto *organize = row ? row->findChild<QPushButton *>("libraryOrganize") : nullptr;
-            auto *pin = row ? row->findChild<QPushButton *>("libraryPin") : nullptr;
-            QPushButton *load = nullptr;
-            if (row) for (auto *button : row->findChildren<QPushButton *>()) if (button->text() == "Load model") load = button;
-            const auto x = [&](QWidget *w) { return w->mapTo(&library, QPoint()).x(); };
-            check(organize && pin && load && x(organize) < x(load) && x(load) < x(pin), "Library: Pin sits right of Load model");
-            check(organize && organize->icon().isNull() && organize->text() == "Organize", "Library: Organize is text only, no icon");
-            QStringList opened;
-            QObject::connect(&library, &LibraryPanel::openModelRequested, &library, [&](const QString &repo) { opened << repo; });
-            const auto mouseClick = [](QWidget *target, QPoint at) {
-                const QPoint global = target->mapToGlobal(at);
-                QMouseEvent press(QEvent::MouseButtonPress, at, global, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
-                QMouseEvent release(QEvent::MouseButtonRelease, at, global, Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
-                QApplication::sendEvent(target, &press);
-                QApplication::sendEvent(target, &release);
-            };
-            if (pin) {
-                const bool before = pin->property("pinned").toBool();
-                mouseClick(pin, pin->rect().center()); pump();
-                pin = row->findChild<QPushButton *>("libraryPin");
-                check(pin && pin->property("pinned").toBool() != before && pin->toolTip() == (before ? "Pin" : "Unpin"), "Library: Pin toggles the row in one click");
-                check(opened.isEmpty(), "Library: clicking Pin does not open the model page");
-                mouseClick(pin, pin->rect().center()); pump();
-                check(row->findChild<QPushButton *>("libraryPin")->property("pinned").toBool() == before, "Library: Pin toggles back");
-            }
-            if (row) mouseClick(row, QPoint(8, row->height() / 2));
-            pump();
-            check(opened == QStringList{"studio/sample-model"}, "Library: clicking a Hub model row opens its Hub page");
-            check(row && row->testAttribute(Qt::WA_Hover), "Library: a Hub model row shows a hover state");
+            bool tabsGone = true;
+            for (auto *button : library.findChildren<QPushButton *>()) tabsGone &= !QStringList{"New project…", "New folder…", "Organize"}.contains(button->text());
+            check(tabsGone, "Library no longer offers projects, folders or Organize");
         }
+        const auto countOfSection = [&](int row) { return sections && sections->item(row) ? sections->item(row)->data(Qt::UserRole + 2).toInt() : -1; };
+        check(countOfSection(0) == 2 && countOfSection(1) == 2 && countOfSection(2) == 1 && countOfSection(3) == 2 && countOfSection(4) == 3,
+              "each section shows how many items the fixture has (2 models, 2 adapters, 1 dataset, 2 sources, 3 found elsewhere)");
+        const auto detailButton = [&](const QString &name) { return detail ? detail->findChild<QPushButton *>(name) : nullptr; };
+        const auto rowNames = [&] {
+            QStringList names;
+            for (int i = 0; list && i < list->topLevelItemCount(); ++i) names << list->topLevelItem(i)->text(0);
+            return names;
+        };
+        const auto selectRow = [&](const QString &id) {
+            for (int i = 0; list && i < list->topLevelItemCount(); ++i)
+                if (list->topLevelItem(i)->data(0, Qt::UserRole).toString() == id) { list->setCurrentItem(list->topLevelItem(i)); pump(); return true; }
+            return false;
+        };
+        // Models
+        library.showSection("models");
+        pump();
+        check(library.currentSection() == "models" && rowNames().contains("Sample local model"), "Models section lists the local models");
+        check(selectRow("studio/sample-model"), "a model row can be selected");
+        auto *primary = detailButton("libraryPrimary");
+        check(primary && primary->isVisible() && primary->text() == "Load",
+              "a model that is not loaded shows Load in the detail pane");
+        QString loaded;
+        auto loadConnection = QObject::connect(models, &ModelsPanel::loadRequested, &library, [&](const QString &id) { loaded = id; });
+        if (primary) primary->click();
+        check(loaded == "studio/sample-model", "Load in the detail pane asks to load that model");
+        QObject::disconnect(loadConnection);
+        library.setLoadedModel("studio/sample-model");
+        pump();
+        primary = detailButton("libraryPrimary");
+        check(primary && primary->text() == "Unload" && list && list->currentItem() && list->currentItem()->text(4) == "Loaded",
+              "the loaded model shows Unload and the Loaded status");
+        int unloads = 0;
+        QObject::connect(&library, &LibraryPanel::unloadRequested, &library, [&] { ++unloads; });
+        if (primary) primary->click();
+        check(unloads == 1, "Unload in the detail pane asks to unload the model");
+        library.setLoadedModel({});
         {
-            // Text-fit guard for the Library rows at a realistic small-window width.
-            const int storedSize=QSettings().value("appearance/interfaceSize",1).toInt();
-            library.resize(820,700); pump(120);
-            for (int size : {1,0,2}) {
-                QSettings().setValue("appearance/interfaceSize",size); Theme::applyPreferences(); pump(120);
-                const QString sizeName=size==0?"Compact":size==2?"Large":"Default";
-                for (int tab=0;tab<tabs->count();++tab) {
-                    tabs->setCurrentIndex(tab); pump(100);
-                    const auto found=TextFit::clippedText(&library);
-                    check(found.isEmpty(),QString("text fit [%1] library %2 tab: nothing elided or cut").arg(sizeName,tabs->tabText(tab))+(found.isEmpty()?QString():" — "+found.join("; ")));
+            const auto drawn = [](QPushButton *button) {
+                if (!button) return false;
+                const QImage image = button->icon().pixmap(16, 16).toImage();
+                for (int y = 0; y < image.height(); ++y) for (int x = 0; x < image.width(); ++x) if (image.pixelColor(x, y).alpha() > 0) return true;
+                return false;
+            };
+            check(drawn(detailButton("libraryDelete")) && drawn(detailButton("libraryPin")), "the detail pane's Delete and Pin draw their icons");
+        }
+        QStringList opened;
+        QObject::connect(&library, &LibraryPanel::openModelRequested, &library, [&](const QString &repo) { opened << repo; });
+        if (auto *discover = detailButton("libraryDiscoverLink")) discover->click();
+        check(opened == QStringList{"studio/sample-model"}, "a Hugging Face model's detail opens its Discover page");
+        {
+            auto *pin = detailButton("libraryPin");
+            const bool before = pin && pin->property("pinned").toBool();
+            if (pin) pin->click();
+            pump();
+            pin = detailButton("libraryPin");
+            check(pin && pin->property("pinned").toBool() != before && rowNames().value(0) == "Sample local model",
+                  "Pin in the detail pane pins the model and keeps it at the top");
+            const auto saved = QJsonDocument::fromJson(QSettings().value("library/organization").toByteArray()).object();
+            check(saved["projects"].toArray() == QJsonArray{"Local assistant"} && saved["folders"].toArray() == QJsonArray{"Chat models"} &&
+                  saved["collections"].toObject().contains("project:Local assistant") &&
+                  saved["items"].toObject()["model:studio/sample-model"].toObject()["folder"].toString() == "Chat models",
+                  "pinning keeps the stored projects, folders and assignments untouched");
+            if (pin) pin->click();
+            pump();
+        }
+        // Adapters
+        library.showSection("adapters", "fixture-adapter-2");
+        pump();
+        check(library.currentSection() == "adapters" && sections && sections->currentRow() == 1 &&
+              list && list->currentItem() && list->currentItem()->data(0, Qt::UserRole).toString() == "fixture-adapter-2",
+              "showSection opens Adapters with the asked-for adapter selected");
+        primary = detailButton("libraryPrimary");
+        check(primary && primary->isVisible() && primary->text() == "Activate", "selecting an adapter row shows Activate in the detail pane");
+        check(selectRow("fixture-adapter") && detailButton("libraryPrimary") && detailButton("libraryPrimary")->text() == "Deactivate" &&
+              list->currentItem()->text(4) == "Active", "the active adapter shows Active and Deactivate");
+        QString requestedRun;
+        QObject::connect(&library, &LibraryPanel::runDetailsRequested, &library, [&](const QString &id) { requestedRun = id; });
+        if (auto *secondary = detailButton("librarySecondary"); secondary && secondary->text() == "View run") secondary->click();
+        check(requestedRun == "fixture-job", "an adapter's View run opens its training run");
+        check(rowNames().value(0) == "Support assistant", "a pinned adapter stays at the top of its section");
+        {
+            LibraryPanel linked(new ModelsPanel);
+            linked.showSection("adapters");
+            linked.setSectionData("adapters", QJsonArray{
+                QJsonObject{{"id", "lnk-1"}, {"base_model", "org/llama"}, {"path", "/home/u/Projects/Robin_LoRA/a"},
+                            {"meta", QJsonObject{{"linked", true}, {"base_available", false}}}},
+                QJsonObject{{"id", "own"}, {"base_model", "org/llama"}, {"path", "/x"}}});
+            linked.showSection("adapters", "lnk-1");
+            QString wanted;
+            QObject::connect(&linked, &LibraryPanel::openModelRequested, &linked, [&](const QString &repo) { wanted = repo; });
+            auto *linkedDetail = linked.findChild<QWidget *>("libraryDetail");
+            auto *find = linkedDetail ? linkedDetail->findChild<QPushButton *>("libraryFindBase") : nullptr;
+            if (find && !find->isHidden()) find->click();
+            linked.showSection("adapters", "own");
+            check(wanted == "org/llama" && find && find->isHidden(),
+                  "a linked adapter without its base model offers Find base model for that repo; an own adapter does not");
+        }
+        // Datasets
+        library.showSection("datasets");
+        pump();
+        check(rowNames() == QStringList{"Example conversations.jsonl"} && selectRow("fixture-data"), "Datasets section lists imported datasets");
+        QString runDataset;
+        QObject::connect(&library, &LibraryPanel::newRunRequested, &library, [&](const QString &id) { runDataset = id; });
+        primary = detailButton("libraryPrimary");
+        if (primary && primary->text() == "New run with this") primary->click();
+        check(runDataset == "fixture-data", "New run with this asks for a training run on that dataset");
+        // Knowledge
+        library.showSection("knowledge");
+        pump();
+        check(rowNames().contains("Project guide.md") && selectRow("doc-1") && detailButton("libraryPrimary") &&
+              detailButton("libraryPrimary")->text() == "Re-index", "Knowledge section lists sources with Re-index");
+        {
+            auto *busy = library.findChild<BusyMessage *>("libraryBusy");
+            fixture.holdRagWork = true; fixture.ragIngests = 0;
+            library.addKnowledgeFiles({"/documents/handbook.pdf"});
+            pump();
+            check(busy && busy->isVisible() && busy->text() == "Indexing handbook.pdf…" && fixture.ragIngests == 1,
+                  "Knowledge indexing shows “Indexing <file>…” while the file is indexed");
+            fixture.holdRagWork = false;
+            for (auto &socket : fixture.heldRagWork) if (socket) {
+                socket->write("HTTP/1.1 201 Created\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 46\r\n\r\n{\"id\":\"doc-3\",\"name\":\"handbook.pdf\",\"chunks\":3}");
+                socket->disconnectFromHost();
+            }
+            fixture.heldRagWork.clear();
+            pump(300);
+            check(busy && !busy->isVisible(), "the indexing message goes away once the file is indexed");
+        }
+        // From other tools
+        library.showSection("other");
+        pump();
+        check(rowNames().contains("mistral-7b-instruct") && rowNames().contains("microsoft/phi-3-mini"),
+              "From other tools lists what the scan linked and the leftovers it found");
+        check(selectRow("leftover:left-1") && detailButton("libraryPrimary") && detailButton("libraryPrimary")->text() == "Delete…",
+              "a leftover offers Delete… as its action");
+        {   // A Windows path (backslashes) wraps in the detail pane instead of widening it: CI on Windows cut it at Large.
+            const int stored = QSettings().value("appearance/interfaceSize", 1).toInt();
+            QSettings().setValue("appearance/interfaceSize", 2); Theme::applyPreferences(); pump(80);
+            const bool selected = selectRow("leftover:left-win");
+            pump(80);
+            const auto found = TextFit::clippedText(&library);
+            check(selected && found.isEmpty(), TextFit::describe("Large", "library Windows path", found));
+            QSettings().setValue("appearance/interfaceSize", stored); Theme::applyPreferences(); pump(80);
+        }
+        check(selectRow("linked:lnk-model") && detailButton("libraryPrimary") && detailButton("libraryPrimary")->text() == "Open in Library",
+              "a linked model offers Open in Library");
+        // Section actions and empty selection
+        const QStringList actions{"Import model…", "Import adapter…", "Import dataset…", "Add files…", "Scan again"};
+        bool actionsRight = true;
+        for (int i = 0; i < actions.size(); ++i) {
+            library.showSection(QStringList{"models", "adapters", "datasets", "knowledge", "other"}[i]);
+            auto *action = library.findChild<QPushButton *>("libraryAction");
+            actionsRight &= action && action->isVisible() && action->text() == actions[i];
+        }
+        check(actionsRight, "each section's main button names its own action (Import model…, Import adapter…, Import dataset…, Add files…, Scan again)");
+        {
+            // Text fit at a small window width, every interface size, every section.
+            const int storedSize = QSettings().value("appearance/interfaceSize", 1).toInt();
+            library.resize(800, 700); pump(120);
+            for (int size : {1, 0, 2}) {
+                QSettings().setValue("appearance/interfaceSize", size); Theme::applyPreferences(); pump(120);
+                for (const QString section : {"models", "adapters", "datasets", "knowledge", "other"}) {
+                    library.showSection(section);
+                    if (list && list->topLevelItemCount()) list->setCurrentItem(list->topLevelItem(list->topLevelItemCount() - 1));
+                    pump(100);
+                    const auto found = TextFit::clippedText(&library);
+                    check(found.isEmpty(), TextFit::describe(TextFit::sizeName(size), "library " + section, found));
+                    if (section == "other") {
+                        bool shown = sections != nullptr;
+                        for (int i = 0; sections && i < sections->count(); ++i)
+                            shown &= sections->viewport()->rect().contains(sections->visualItemRect(sections->item(i)));
+                        check(shown, QString("[%1] every section").arg(TextFit::sizeName(size)) + QString(" stays in view with the last one open"));
+                    }
                 }
             }
-            QSettings().setValue("appearance/interfaceSize",storedSize); Theme::applyPreferences();
-            tabs->setCurrentIndex(0); library.resize(980,700); pump(120);
+            QSettings().setValue("appearance/interfaceSize", storedSize); Theme::applyPreferences();
+            library.resize(1100, 720); pump(120);
         }
+        {
+            // A 70-character model name elides in the list with the whole name in its tooltip.
+            library.showSection("models");
+            QTreeWidgetItem *longRow = nullptr;
+            for (int i = 0; list && i < list->topLevelItemCount(); ++i)
+                if (list->topLevelItem(i)->data(0, Qt::UserRole).toString().startsWith("studio/long-model")) longRow = list->topLevelItem(i);
+            check(longRow && longRow->toolTip(0).contains("studio/long-model-name-for-layout-review-in-a-small-window"),
+                  "a long model name keeps its whole name in the row's tooltip");
+        }
+        {
+            library.showSection("other"); pump();
+            bool allShown = sections != nullptr;
+            for (int i = 0; sections && i < sections->count(); ++i)
+                allShown &= sections->viewport()->rect().contains(sections->visualItemRect(sections->item(i)));
+            check(allShown, "every section stays in view with the last one open, at every interface size");
+            library.showSection("models");
+        }
+        check(library.minimumSizeHint().width() <= 800, QString("Library fits beside the open sidebar in the narrowest window, 800px (needs %1px)").arg(library.minimumSizeHint().width()));
         library.recordActivity("example/model", "Download", "Failed", "Connection interrupted");
-        library.recordActivity("Local weights", "Import", "Completed");
-        if (tabs) {
-            tabs->setCurrentIndex(2);
-            pump();
-            const auto openCollection = [&](const QString &name) {
-                for (auto *button : tabs->currentWidget()->findChildren<QPushButton *>()) {
-                    if (button->accessibleName() != "Open " + name) continue;
+        check(library.recentActivity(5).value(0).name == "example/model", "Library still keeps the activity record Home reads");
+        if (!captures.isEmpty()) {
+            QDir().mkpath(captures);
+            for (const QString section : {"models", "adapters", "datasets", "knowledge", "other"}) {
+                library.showSection(section);
+                if (list && list->topLevelItemCount()) list->setCurrentItem(list->topLevelItem(0));
+                pump(80);
+                library.grab().save(QDir(captures).filePath("library-" + section + ".png"));
+            }
+        }
+        library.hide();
+        // Recents and the chat menus (kept from the old Library block; the project lookup is now a stub).
+        const auto clickVisible = [&](QWidget *root, const QString &label) {
+            for (auto *button : root->findChildren<QPushButton *>()) {
+                if (button->isVisible() && button->text() == label) {
                     button->click();
-                    pump();
                     return true;
                 }
-                return false;
-            };
-            check(openCollection("Local assistant"), "Project list opens a detail page");
-            bool foundModel = false, foundAdapter = false;
-            for (auto *label : tabs->currentWidget()->findChildren<QLabel *>()) {
-                foundModel |= label->text() == "Sample local model" && label->isVisible();
-                foundAdapter |= label->text() == "Support assistant" && label->isVisible();
             }
-            check(tabs->currentIndex() == 2 && foundModel && foundAdapter, "Project opens assigned contents within its own tab");
-            const auto clickVisible = [&](QWidget *root, const QString &label) {
-                for (auto *button : root->findChildren<QPushButton *>()) {
-                    if (button->isVisible() && button->text() == label) {
-                        button->click();
-                        return true;
-                    }
+            return false;
+        };
+        const auto armDialog = [&](const QString &title, const QString &action, const QString &name = {}) {
+            QTimer::singleShot(40, &library, [&, title, action, name] {
+                auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+                check(dialog && dialog->windowTitle() == title, "Library opens " + title);
+                if (!dialog) return;
+                check(dialog->grab().toImage().pixelColor(0, 0).alpha() == 0, title + " has a transparent rounded corner");
+                if (!name.isEmpty()) {
+                    if (auto *field = dialog->findChild<QLineEdit *>()) field->setText(name);
                 }
-                return false;
-            };
-            const auto armDialog = [&](const QString &title, const QString &action, const QString &name = {}) {
-                QTimer::singleShot(40, &library, [&, title, action, name] {
-                    auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
-                    check(dialog && dialog->windowTitle() == title, "Library opens " + title);
-                    if (!dialog) return;
-                    check(dialog->grab().toImage().pixelColor(0, 0).alpha() == 0, title + " has a transparent rounded corner");
-                    if (!name.isEmpty()) {
-                        if (auto *field = dialog->findChild<QLineEdit *>()) field->setText(name);
-                    }
-                    if (!captures.isEmpty()) {
-                        QDir().mkpath(captures);
-                        dialog->grab().save(QDir(captures).filePath(title.toLower().replace(' ', '-') + ".png"));
-                    }
-                    if (!clickVisible(dialog, action)) dialog->reject();
-                });
-            };
-            QString openedChat;
-            QObject::connect(&library, &LibraryPanel::openChatRequested, &library, [&](const QString &id) { openedChat = id; });
-            armDialog("Move chat", "Move chat");
-            check(clickVisible(tabs->currentWidget(), "Move chat here…"), "Project offers to move a saved chat");
-            pump();
-            check(clickVisible(tabs->currentWidget(), "Open chat") && openedChat == chatId && store.load(chatId).has_value(),
-                  "Project opens the original saved chat after moving it");
-            ChatHistoryList groupedHistory;
-            groupedHistory.useConversationWorkspace();
-            groupedHistory.setProjectLookup([&library](const QString &id) { return library.chatProjects(id); });
-            groupedHistory.setChats(store.list(), chatId);
-            auto *groupedRows = groupedHistory.findChild<QListWidget *>("historyList");
-            check(groupedRows && groupedRows->count() == 3 && groupedRows->item(0)->text() == "Projects" &&
-                  groupedRows->item(1)->text() == "Local assistant" &&
-                  groupedRows->item(2)->data(Qt::UserRole).toString() == chatId,
-                  "Conversation history groups the saved chat under its Library project");
-            groupedHistory.show();
-            auto *searchToggle = groupedHistory.findChild<QPushButton *>("conversationSearchToggle");
-            auto *searchField = groupedHistory.findChild<QLineEdit *>();
-            check(searchToggle && !searchToggle->icon().isNull() && searchField && searchField->isHidden(),
-                  "Conversation search starts as an icon beside the heading");
-            if (searchToggle && searchField && groupedRows) {
-                searchToggle->click();
-                searchField->setText("unmatched");
-                check(searchField->isVisibleTo(&groupedHistory) && groupedRows->count() == 0,
-                      "Conversation search opens and filters the history");
-                searchToggle->click();
-                check(searchField->isHidden() && searchField->text().isEmpty() && groupedRows->count() == 3,
-                      "Closing conversation search restores all rows");
-            }
-            {   // Pinned / Projects / Recents sections
-                QSettings().remove("sidebar/collapsedSections");
-                const QDateTime now=QDateTime::currentDateTimeUtc();
-                const QList<ChatSummary> chats{{"a","Alpha",false,now,now,true},{"b","Beta",false,now,now,false},{"c","Gamma",false,now,now,true},{"d","Delta",false,now,now,false}};
-                ChatHistoryList sectioned; sectioned.useConversationWorkspace();
-                sectioned.setProjectLookup([](const QString &id){ return id=="a"||id=="b" ? QStringList{"Atlas"} : QStringList(); });
-                sectioned.setChats(chats,"");
-                auto *rows=sectioned.findChild<QListWidget *>("historyList");
-                const auto texts=[rows]{ QStringList t; for(int i=0;rows && i<rows->count();++i) t<<rows->item(i)->text(); return t; };
-                check(texts()==QStringList({"Pinned","Alpha","Gamma","Projects","Atlas","Alpha","Beta","Chats","Delta"}),
-                      "Conversations: a pinned project chat also stays under its project; a pinned chat outside projects is listed once; Chats hold the rest");
-                if(rows){
-                    const auto kind=[rows](int r){ return rows->item(r)->data(ChatHistoryList::kKindRole).toInt(); };
-                    check(kind(0)==ChatHistoryList::SectionRow && kind(1)==ChatHistoryList::ChatRow && kind(4)==ChatHistoryList::ProjectRow &&
-                          rows->item(4)->data(ChatHistoryList::kCountRole).toInt()==2 &&
-                          rows->item(5)->data(ChatHistoryList::kNestedRole).toBool() && !rows->item(1)->data(ChatHistoryList::kNestedRole).toBool() &&
-                          rows->item(8)->data(ChatHistoryList::kUpdatedRole).toDateTime()==now,
-                          "Conversations: rows carry their kind, a project's chat count, nesting and each chat's last change");
-                    check(rows->visualItemRect(rows->item(0)).height()==ChatHistoryList::kWorkspaceSectionHeight &&
-                          rows->visualItemRect(rows->item(1)).height()==ChatHistoryList::kWorkspaceRowHeight,
-                          "Conversations: section labels are taller than rows, for air above them");
-                }
-                {
-                    const QDateTime t0=QDateTime::currentDateTimeUtc();
-                    const QString lastYear=QLocale(QLocale::English).toString(t0.addYears(-1).toLocalTime().date(),"MMM yyyy");
-                    check(ChatHistoryList::relativeAge(t0.addSecs(-20),t0)=="now" && ChatHistoryList::relativeAge(t0.addSecs(-5*60),t0)=="5m" &&
-                          ChatHistoryList::relativeAge(t0.addSecs(-3*3600),t0)=="3h" && ChatHistoryList::relativeAge(t0.addDays(-2),t0)=="2d" &&
-                          ChatHistoryList::relativeAge(t0.addYears(-1),t0)==lastYear && ChatHistoryList::relativeAge(QDateTime(),t0).isEmpty() &&
-                          ChatHistoryList::relativeAge(t0.addSecs(120),t0)=="now",
-                          "Conversations: ages read now, 5m, 3h, 2d, then a month; a missing or future time is blank or now");
-                }
-                if(rows){   // the ⋯ at a chat row's right edge opens its menu and does not open the chat
-                    QStringList opened; QObject::connect(&sectioned,&ChatHistoryList::openRequested,&sectioned,[&](const QString &id){ opened<<id; });
-                    sectioned.resize(260,500); sectioned.show(); pump();
-                    const QRect r=rows->visualItemRect(rows->item(8));
-                    const QPoint at(r.right()-14,r.center().y());
-                    QMouseEvent press(QEvent::MouseButtonPress,QPointF(at),rows->viewport()->mapToGlobal(QPointF(at)),Qt::LeftButton,Qt::LeftButton,Qt::NoModifier);
-                    QApplication::sendEvent(rows->viewport(),&press); pump();
-                    QMenu *menu=nullptr; for(auto *w:QApplication::topLevelWidgets()) if(auto *m=qobject_cast<QMenu *>(w); m && m->isVisible() && m->objectName()=="conversationOptions") menu=m;
-                    check(menu && opened.isEmpty(),"Conversations: the row's ⋯ opens the options menu without opening the chat");
-                    if(menu) menu->close();
-                    sectioned.hide(); pump();
-                }
-                if(rows){
-                    emit rows->itemClicked(rows->item(0));
-                    check(texts()==QStringList({"Pinned","Projects","Atlas","Alpha","Beta","Chats","Delta"}),"Conversations: clicking a section heading folds it");
-                    ChatHistoryList again; again.useConversationWorkspace(); again.setChats(chats,"");
-                    auto *againRows=again.findChild<QListWidget *>("historyList");
-                    check(againRows && againRows->count()==4 && againRows->item(0)->text()=="Pinned" && againRows->item(1)->text()=="Chats","Conversations: a folded section stays folded after a restart");
-                    emit rows->itemClicked(rows->item(0));
-                    check(rows->count()==9,"Conversations: clicking the heading again unfolds it");
-                }
-                QStringList pinCalls;
-                QObject::connect(&sectioned,&ChatHistoryList::pinRequested,&sectioned,[&](const QString &id,bool pin){ pinCalls<<id+(pin?":pin":":unpin"); });
-                QMenu *unpinMenu=sectioned.contextMenuFor("a"), *pinMenu=sectioned.contextMenuFor("b");
-                check(unpinMenu->actions().first()->text()=="Unpin" && pinMenu->actions().first()->text()=="Pin","Conversations: the row menu offers Pin or Unpin to match the chat");
-                unpinMenu->actions().first()->trigger(); pinMenu->actions().first()->trigger();
-                check(pinCalls==QStringList({"a:unpin","b:pin"}),"Conversations: Pin and Unpin ask for the right change");
-                delete unpinMenu; delete pinMenu;
-                QSettings().remove("sidebar/collapsedSections");
-            }
-            ChatPanel renamePanel;
-            renamePanel.setChatStore(&store);
-            ChatHistoryController renameController(&store, &renamePanel, &groupedHistory, &library);
-            std::unique_ptr<QMenu> conversationOptions(groupedHistory.contextMenuFor(chatId));
-            check(conversationOptions->testAttribute(Qt::WA_TranslucentBackground) &&
-                  !conversationOptions->actions().first()->icon().isNull(), "Conversation options use the rounded menu with action icons");
-            armDialog("Rename conversation", "Save", "Updated project chat");
-            conversationOptions->actions().at(1)->trigger();
-            check(store.list().first().title == "Updated project chat", "The rounded rename dialog saves the new title");
-            {   // pinning end to end: menu -> controller -> panel -> store -> list
-                std::unique_ptr<QMenu> pinMenu(groupedHistory.contextMenuFor(chatId));
-                check(pinMenu->actions().first()->text() == "Pin", "A saved chat's menu offers Pin");
-                pinMenu->actions().first()->trigger();
-                const auto pinnedNow = [&] { for (const auto &row : store.list()) if (row.id == chatId) return row.pinned; return false; };
-                QStringList rowTexts; for (int i = 0; groupedRows && i < groupedRows->count(); ++i) rowTexts << groupedRows->item(i)->text();
-                check(pinnedNow() && rowTexts.value(0) == "Pinned" && rowTexts.contains("Projects") && rowTexts.count("Updated project chat") == 2,
-                      "Pinning from the menu saves the pin and shows the chat under Pinned and under its project");
-                std::unique_ptr<QMenu> unpinMenu(groupedHistory.contextMenuFor(chatId));
-                check(unpinMenu->actions().first()->text() == "Unpin", "A pinned chat's menu offers Unpin");
-                unpinMenu->actions().first()->trigger();
-                check(!pinnedNow() && groupedRows && groupedRows->item(0)->text() == "Projects", "Unpinning removes the Pinned section again");
-            }
-            const auto organization = [] {
-                return QJsonDocument::fromJson(QSettings().value("library/organization").toByteArray()).object();
-            };
-            armDialog("Delete project", "Cancel");
-            check(clickVisible(tabs->currentWidget(), "Delete project…"), "Project detail offers deletion");
-            check(organization()["projects"].toArray().contains("Local assistant"), "Cancelling keeps the project");
-            armDialog("Delete project", "Delete project");
-            check(clickVisible(tabs->currentWidget(), "Delete project…"), "Project deletion opens confirmation");
-            pump();
-            const auto afterProject = organization();
-            const auto projectItems = afterProject["items"].toObject();
-            const auto adapter = projectItems["adapter:fixture-adapter"].toObject();
-            check(tabs->currentIndex() == 2 && !openCollection("Local assistant") &&
-                  !afterProject["projects"].toArray().contains("Local assistant"),
-                  "Deleting the open project returns to the project list");
-            check(adapter["projects"].toArray().isEmpty() && adapter["folder"].toString() == "Chat models" &&
-                  adapter["pinned"].toBool() &&
-                  projectItems["chat:" + chatId].toObject()["projects"].toArray().isEmpty() &&
-                  store.load(chatId).has_value(), "Project deletion clears assignments and preserves source items");
-            armDialog("New project", "Create project", "Research notes");
-            check(clickVisible(&library, "New project…"), "Project creation opens its form");
-            pump();
-            check(tabs->currentIndex() == 2 && clickVisible(tabs->currentWidget(), "← All projects"),
-                  "New projects open their own contents view");
-            tabs->setCurrentIndex(3);
-            pump();
-            check(openCollection("Chat models") && tabs->currentIndex() == 3, "Folder opens within its own tab");
-            check(clickVisible(tabs->currentWidget(), "← All folders"), "Folder has a back action");
-            pump();
-            for (auto *button : tabs->currentWidget()->findChildren<QPushButton *>()) {
-                if (button->accessibleName() != "Delete Chat models") continue;
-                armDialog("Delete folder", "Delete folder");
-                button->click();
-                break;
-            }
-            pump();
-            const auto afterFolder = organization();
-            const auto folderItems = afterFolder["items"].toObject();
-            check(!openCollection("Chat models") && afterFolder["folders"].toArray().contains("Embeddings") &&
-                  folderItems["model:studio/sample-model"].toObject()["folder"].toString().isEmpty() &&
-                  folderItems["adapter:fixture-adapter"].toObject()["pinned"].toBool(),
-                  "Folder list deletion clears its assignments and preserves other folders and pins");
-            armDialog("New folder", "Create folder", "Reference material");
-            check(clickVisible(&library, "New folder…"), "Folder creation opens its form");
-            for (int index : {0, 1}) {
-                tabs->setCurrentIndex(index);
+                if (!clickVisible(dialog, action)) dialog->reject();
+            });
+        };
+        {
+            library.show();
+            for (const QString section : {"models", "adapters"}) {
+                library.showSection(section);
                 pump();
-                const QString title = index == 0 ? "Import model" : "Import adapter";
+                const QString title = section == "models" ? "Import model" : "Import adapter";
                 armDialog(title, "Cancel");
                 check(clickVisible(&library, title + "…"), title + " opens its own rounded form");
                 pump();
             }
-            for (int index = 0; index < tabs->count(); ++index) {
-                tabs->setCurrentIndex(index);
-                pump();
-                check(library.minimumSizeHint().width() <= 980, "Library view fits desktop width");
-                if (!captures.isEmpty()) {
-                    QDir().mkpath(captures);
-                    library.grab().save(QDir(captures).filePath("library-" + tabs->tabText(index).toLower() + ".png"));
-                }
-            }
-            auto *filter = library.findChild<QComboBox *>();
-            for (auto *combo : library.findChildren<QComboBox *>())
-                if (combo->accessibleName() == "Filter Library") filter = combo;
-            if (filter) filter->setCurrentText("Failed");
-            pump();
-            int retry = 0;
-            for (auto *button : tabs->currentWidget()->findChildren<QPushButton *>())
-                retry += button->text() == "Retry…" && button->isVisible();
-            check(retry == 1, "History exposes retry for failed downloads");
+            library.hide();
         }
-        client.abortAll();
+        ChatHistoryList groupedHistory;
+        groupedHistory.useConversationWorkspace();
+        groupedHistory.setProjectLookup([chatId](const QString &id) { return id == chatId ? QStringList{"Local assistant"} : QStringList(); });
+        groupedHistory.setChats(store.list(), chatId);
+        auto *groupedRows = groupedHistory.findChild<QListWidget *>("historyList");
+        check(groupedRows && groupedRows->count() == 3 && groupedRows->item(0)->text() == "Projects" &&
+              groupedRows->item(1)->text() == "Local assistant" &&
+              groupedRows->item(2)->data(Qt::UserRole).toString() == chatId,
+              "Conversation history groups the saved chat under its Library project");
+        groupedHistory.show();
+        auto *searchToggle = groupedHistory.findChild<QPushButton *>("conversationSearchToggle");
+        auto *searchField = groupedHistory.findChild<QLineEdit *>();
+        check(searchToggle && !searchToggle->icon().isNull() && searchField && searchField->isHidden(),
+              "Conversation search starts as an icon beside the heading");
+        if (searchToggle && searchField && groupedRows) {
+            searchToggle->click();
+            searchField->setText("unmatched");
+            check(searchField->isVisibleTo(&groupedHistory) && groupedRows->count() == 0,
+                  "Conversation search opens and filters the history");
+            searchToggle->click();
+            check(searchField->isHidden() && searchField->text().isEmpty() && groupedRows->count() == 3,
+                  "Closing conversation search restores all rows");
+        }
+        {   // Pinned / Projects / Recents sections
+            QSettings().remove("sidebar/collapsedSections");
+            const QDateTime now=QDateTime::currentDateTimeUtc();
+            const QList<ChatSummary> chats{{"a","Alpha",false,now,now,true},{"b","Beta",false,now,now,false},{"c","Gamma",false,now,now,true},{"d","Delta",false,now,now,false}};
+            ChatHistoryList sectioned; sectioned.useConversationWorkspace();
+            sectioned.setProjectLookup([](const QString &id){ return id=="a"||id=="b" ? QStringList{"Atlas"} : QStringList(); });
+            sectioned.setChats(chats,"");
+            auto *rows=sectioned.findChild<QListWidget *>("historyList");
+            const auto texts=[rows]{ QStringList t; for(int i=0;rows && i<rows->count();++i) t<<rows->item(i)->text(); return t; };
+            check(texts()==QStringList({"Pinned","Alpha","Gamma","Projects","Atlas","Alpha","Beta","Chats","Delta"}),
+                  "Conversations: a pinned project chat also stays under its project; a pinned chat outside projects is listed once; Chats hold the rest");
+            if(rows){
+                const auto kind=[rows](int r){ return rows->item(r)->data(ChatHistoryList::kKindRole).toInt(); };
+                check(kind(0)==ChatHistoryList::SectionRow && kind(1)==ChatHistoryList::ChatRow && kind(4)==ChatHistoryList::ProjectRow &&
+                      rows->item(4)->data(ChatHistoryList::kCountRole).toInt()==2 &&
+                      rows->item(5)->data(ChatHistoryList::kNestedRole).toBool() && !rows->item(1)->data(ChatHistoryList::kNestedRole).toBool() &&
+                      rows->item(8)->data(ChatHistoryList::kUpdatedRole).toDateTime()==now,
+                      "Conversations: rows carry their kind, a project's chat count, nesting and each chat's last change");
+                check(rows->visualItemRect(rows->item(0)).height()==ChatHistoryList::kWorkspaceSectionHeight &&
+                      rows->visualItemRect(rows->item(1)).height()==ChatHistoryList::kWorkspaceRowHeight,
+                      "Conversations: section labels are taller than rows, for air above them");
+            }
+            {
+                const QDateTime t0=QDateTime::currentDateTimeUtc();
+                const QString lastYear=QLocale(QLocale::English).toString(t0.addYears(-1).toLocalTime().date(),"MMM yyyy");
+                check(ChatHistoryList::relativeAge(t0.addSecs(-20),t0)=="now" && ChatHistoryList::relativeAge(t0.addSecs(-5*60),t0)=="5m" &&
+                      ChatHistoryList::relativeAge(t0.addSecs(-3*3600),t0)=="3h" && ChatHistoryList::relativeAge(t0.addDays(-2),t0)=="2d" &&
+                      ChatHistoryList::relativeAge(t0.addYears(-1),t0)==lastYear && ChatHistoryList::relativeAge(QDateTime(),t0).isEmpty() &&
+                      ChatHistoryList::relativeAge(t0.addSecs(120),t0)=="now",
+                      "Conversations: ages read now, 5m, 3h, 2d, then a month; a missing or future time is blank or now");
+            }
+            if(rows){   // the ⋯ at a chat row's right edge opens its menu and does not open the chat
+                QStringList opened; QObject::connect(&sectioned,&ChatHistoryList::openRequested,&sectioned,[&](const QString &id){ opened<<id; });
+                sectioned.resize(260,500); sectioned.show(); pump();
+                const QRect r=rows->visualItemRect(rows->item(8));
+                const QPoint at(r.right()-14,r.center().y());
+                QMouseEvent press(QEvent::MouseButtonPress,QPointF(at),rows->viewport()->mapToGlobal(QPointF(at)),Qt::LeftButton,Qt::LeftButton,Qt::NoModifier);
+                QApplication::sendEvent(rows->viewport(),&press); pump();
+                QMenu *menu=nullptr; for(auto *w:QApplication::topLevelWidgets()) if(auto *m=qobject_cast<QMenu *>(w); m && m->isVisible() && m->objectName()=="conversationOptions") menu=m;
+                check(menu && opened.isEmpty(),"Conversations: the row's ⋯ opens the options menu without opening the chat");
+                if(menu) menu->close();
+                sectioned.hide(); pump();
+            }
+            if(rows){
+                emit rows->itemClicked(rows->item(0));
+                check(texts()==QStringList({"Pinned","Projects","Atlas","Alpha","Beta","Chats","Delta"}),"Conversations: clicking a section heading folds it");
+                ChatHistoryList again; again.useConversationWorkspace(); again.setChats(chats,"");
+                auto *againRows=again.findChild<QListWidget *>("historyList");
+                check(againRows && againRows->count()==4 && againRows->item(0)->text()=="Pinned" && againRows->item(1)->text()=="Chats","Conversations: a folded section stays folded after a restart");
+                emit rows->itemClicked(rows->item(0));
+                check(rows->count()==9,"Conversations: clicking the heading again unfolds it");
+            }
+            QStringList pinCalls;
+            QObject::connect(&sectioned,&ChatHistoryList::pinRequested,&sectioned,[&](const QString &id,bool pin){ pinCalls<<id+(pin?":pin":":unpin"); });
+            QMenu *unpinMenu=sectioned.contextMenuFor("a"), *pinMenu=sectioned.contextMenuFor("b");
+            check(unpinMenu->actions().first()->text()=="Unpin" && pinMenu->actions().first()->text()=="Pin","Conversations: the row menu offers Pin or Unpin to match the chat");
+            unpinMenu->actions().first()->trigger(); pinMenu->actions().first()->trigger();
+            check(pinCalls==QStringList({"a:unpin","b:pin"}),"Conversations: Pin and Unpin ask for the right change");
+            delete unpinMenu; delete pinMenu;
+            QSettings().remove("sidebar/collapsedSections");
+        }
+        ChatPanel renamePanel;
+        renamePanel.setChatStore(&store);
+        ChatHistoryController renameController(&store, &renamePanel, &groupedHistory, &library);
+        std::unique_ptr<QMenu> conversationOptions(groupedHistory.contextMenuFor(chatId));
+        check(conversationOptions->testAttribute(Qt::WA_TranslucentBackground) &&
+              !conversationOptions->actions().first()->icon().isNull(), "Conversation options use the rounded menu with action icons");
+        armDialog("Rename conversation", "Save", "Updated project chat");
+        conversationOptions->actions().at(1)->trigger();
+        check(store.list().first().title == "Updated project chat", "The rounded rename dialog saves the new title");
+        {   // pinning end to end: menu -> controller -> panel -> store -> list
+            std::unique_ptr<QMenu> pinMenu(groupedHistory.contextMenuFor(chatId));
+            check(pinMenu->actions().first()->text() == "Pin", "A saved chat's menu offers Pin");
+            pinMenu->actions().first()->trigger();
+            const auto pinnedNow = [&] { for (const auto &row : store.list()) if (row.id == chatId) return row.pinned; return false; };
+            QStringList rowTexts; for (int i = 0; groupedRows && i < groupedRows->count(); ++i) rowTexts << groupedRows->item(i)->text();
+            check(pinnedNow() && rowTexts.value(0) == "Pinned" && rowTexts.contains("Projects") && rowTexts.count("Updated project chat") == 2,
+                  "Pinning from the menu saves the pin and shows the chat under Pinned and under its project");
+            std::unique_ptr<QMenu> unpinMenu(groupedHistory.contextMenuFor(chatId));
+            check(unpinMenu->actions().first()->text() == "Unpin", "A pinned chat's menu offers Unpin");
+            unpinMenu->actions().first()->trigger();
+            check(!pinnedNow() && groupedRows && groupedRows->item(0)->text() == "Projects", "Unpinning removes the Pinned section again");
+        }
         QSettings().remove("library/organization");
-        return failures ? 1 : 0;
+        if (libraryOnly) return failures ? 1 : 0;
     }
     if (qEnvironmentVariableIsSet("MAGNITE_SETTINGS_DESIGN_CHECK")) return runSettingsChecks(&client,captures)?1:0;
     failures+=runDocsChecks();
@@ -1924,7 +2063,7 @@ int runUiCheck(const QString &captures) {
         QSettings().setValue("appearance/studio3ReducedMotion",false); toggle.hide();
     }
     ModelsPanel models; TrainingPanel training; RagPanel knowledge;
-    AdaptersPanel adapters; ChatPanel chat; SettingsPanel settings;
+    LibraryPanel adapters(new ModelsPanel); ChatPanel chat; SettingsPanel settings;   // "adapters": Library's sections (Task 5.1)
     models.setBackendClient(&client); training.setBackendClient(&client);
     knowledge.setBackendClient(&client); adapters.setBackendClient(&client); chat.setBackendClient(&client);
     pump(200);
@@ -2933,9 +3072,7 @@ int runUiCheck(const QString &captures) {
     QObject::connect(&training,&TrainingPanel::runDetailsRequested,[&](const QString &id) { requestedRun=id; });
     QMetaObject::invokeMethod(runs,"itemActivated",Q_ARG(QListWidgetItem *,runs->item(0)));
     check(requestedRun=="past-job","past run activation opens run review by job identity");
-    QObject::connect(&adapters,&AdaptersPanel::runDetailsRequested,[&](const QString &id) { requestedRun=id; });
-    if (auto *viewRun=button(&adapters,"View run data")) viewRun->click();
-    check(requestedRun=="fixture-job","adapter action opens its linked training run");
+    // Rewritten (Task 5.1): an adapter's View run is checked in the Library block.
     fixture.trainingState="done";
     runReview.resize(1104,1000); runReview.show(); runReview.openRun("fixture-job"); pump(650);
     check(runReview.findChild<QPlainTextEdit *>("runRawData")->toPlainText().contains("support-tone-v2"),"run review loads the requested run and configuration");
