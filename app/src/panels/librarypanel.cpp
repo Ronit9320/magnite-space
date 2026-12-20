@@ -7,6 +7,7 @@
 #include "panels/modelspanel.h"
 #include "textformat.h"
 #include "theme.h"
+#include "widgets/uikit.h"
 #include "widgets/busydots.h"
 #include "widgets/button.h"
 #include "widgets/confirmation.h"
@@ -263,6 +264,7 @@ LibraryPanel::LibraryPanel(ModelsPanel *models, QWidget *parent)
     m_list->setItemDelegate(new ItemDelegate(m_list));
     m_list->setSelectionMode(QAbstractItemView::SingleSelection);
     m_list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    UiKit::eyebrowHeader(m_list->header());
     m_list->header()->setStretchLastSection(false);
     m_list->header()->setSectionResizeMode(0, QHeaderView::Stretch);
     for (int column = 1; column < 5; ++column) {

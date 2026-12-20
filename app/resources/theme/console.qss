@@ -1024,3 +1024,28 @@ QFrame#downloadsPopover { background: @canvasBackground; border: 1px solid @divi
 QLabel#downloadsPopoverTitle { color: @textPrimary; font-size: 13px; font-weight: 500; }
 QLabel#downloadsPopoverName { color: @textPrimary; font-size: 12px; }
 QLabel#downloadsPopoverMeta { color: @textMuted; font-size: 11px; }
+
+/* ---- Shared kit (widgets/uikit.h) ---- */
+/* G1: small-caps headings for sections and table columns. */
+QLabel[eyebrow="true"] { color: @textMuted; font-size: @eyebrowFontPxpx; font-weight: 500; letter-spacing: @eyebrowTrackingPxpx; background: transparent; }
+QHeaderView[eyebrow="true"]::section { color: @textMuted; background: transparent; border: none; border-bottom: 1px solid @divider; }
+/* G2: one-pixel dividers between panes, under headers and between rows. */
+QFrame#hairline { background: @divider; border: none; }
+QWidget[rowDivider="true"] { border: none; border-bottom: 1px solid @divider; }
+/* G6: status values in an outlined badge; tags beside a name are tinted instead. */
+QLabel#statusBadge { background: transparent; border: 1px solid @badgeBorderMuted; border-radius: @badgeRadiuspx; padding: 1px 7px; font-size: 12px; color: @textMuted; }
+QLabel#statusBadge[tone="ok"] { color: @statusSuccess; border-color: @badgeBorderOk; }
+QLabel#statusBadge[tone="warn"] { color: @statusWarning; border-color: @badgeBorderWarn; }
+QLabel#statusBadge[tone="error"] { color: @statusError; border-color: @badgeBorderError; }
+QLabel#statusBadge[tone="accent"] { color: @accentLabel; border-color: @badgeBorderAccent; }
+QLabel#statusBadge[tone="info"] { color: @comparisonSeries; border-color: @badgeBorderInfo; }
+QLabel#statusTag { border: none; border-radius: @badgeRadiuspx; padding: 1px 7px; font-size: 12px; color: @textMuted; background: @surfaceFillActive; }
+QLabel#statusTag[tone="ok"] { color: @statusSuccess; background: @successSurface; }
+QLabel#statusTag[tone="error"] { color: @statusError; background: @errorSurface; }
+QLabel#statusTag[tone="warn"] { color: @statusWarning; background: @warningSurface; }
+QLabel#statusTag[tone="info"] { color: @comparisonSeries; background: @runningSurface; }
+QLabel#statusTag[tone="accent"] { color: @accentLabel; background: @accentSurface; }
+/* A shortcut drawn as a key. */
+QLabel#keycap { font-family: @monoFont; font-size: 11px; color: @textSecondary; background: @keycapFill; border-radius: 4px; padding: 1px 5px; }
+/* Headings that are also titles elsewhere (Downloads groups use the hub section title): the small caps win. */
+QLabel#hubSectionTitle[eyebrow="true"] { font-family: @bodyFont; color: @textMuted; font-size: @eyebrowFontPxpx; font-weight: 500; letter-spacing: @eyebrowTrackingPxpx; }

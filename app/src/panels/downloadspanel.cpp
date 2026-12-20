@@ -3,6 +3,7 @@
 #include "download_manager.h"
 #include "modelfacts.h"
 #include "panels/modelcard.h"
+#include "widgets/uikit.h"
 #include "widgets/button.h"
 #include "widgets/confirmation.h"
 #include "widgets/edgescrollbar.h"
@@ -42,6 +43,7 @@ QVBoxLayout *section(QWidget *parent, QVBoxLayout *page, const QString &title, Q
     auto *top = new QHBoxLayout;
     top->setSpacing(10);
     auto *heading = label(title, "hubSectionTitle", frame);
+    UiKit::makeEyebrow(heading);
     heading->setTextInteractionFlags(Qt::NoTextInteraction);
     top->addWidget(heading, 1);
     body->addLayout(top);

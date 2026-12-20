@@ -312,7 +312,7 @@ int runModelHubChecks(const QString &directory) {
         auto *header = hub.findChild<QWidget *>("hubListHeader");
         QWidget *row = rowFor("test/model-0");
         QList<QLabel *> headLabels, values;
-        if (header) for (auto *head : header->findChildren<QLabel *>("hubColumnHead")) { headLabels << head; heads << head->text(); }
+        if (header) for (auto *head : header->findChildren<QLabel *>("hubColumnHead")) { headLabels << head; heads << head->accessibleName(); }
         if (row) for (auto *value : row->findChildren<QLabel *>()) if (value->objectName() == "hubRowValue" || value->objectName() == "hubFitBadge") values << value;
         std::sort(headLabels.begin(), headLabels.end(), [](QWidget *a, QWidget *b) { return a->x() < b->x(); });
         std::sort(values.begin(), values.end(), [](QWidget *a, QWidget *b) { return a->x() < b->x(); });

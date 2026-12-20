@@ -246,6 +246,8 @@ set(MAGNITE_SOURCES
     src/widgets/studiocanvas.h
     src/widgets/surface.h
     src/widgets/tabwidget.cpp
+    src/widgets/uikit.cpp
+    src/widgets/uikit.h
     src/widgets/tabwidget.h
     src/widgets/themechoice.cpp
     src/widgets/themechoice.h

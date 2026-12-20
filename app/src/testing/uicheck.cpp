@@ -32,6 +32,7 @@
 #include "searchitems.h"
 #include "widgets/searchpalette.h"
 #include "widgets/searchfield.h"
+#include "widgets/uikit.h"
 #include "mainwindow.h"
 #include "widgets/button.h"
 #include "widgets/namedialog.h"
@@ -812,7 +813,7 @@ int runHomeChecks(const QString &captures) {
         QStringList allKinds=rowKinds();
         check(activitySection && activitySection->isVisibleTo(&home) && allKinds.mid(0,4)==QStringList{"chat","run","blueprint","model"},
               "Recent activity mixes chats, training runs, blueprint runs and model events, newest first: "+allKinds.join(","));
-        QStringList headers; if (activitySection) for (auto *label : activitySection->findChildren<QLabel *>("homeActivityHeader")) headers << label->text();
+        QStringList headers; if (activitySection) for (auto *label : activitySection->findChildren<QLabel *>("homeActivityHeader")) headers << label->accessibleName();
         auto *heading=activitySection ? activitySection->findChild<QLabel *>("homeCardHeading") : nullptr;
         check(headers==QStringList{"Name","Kind","Model","When"} && heading && heading->mapTo(activitySection,QPoint(0,0)).x()>=12,
               "Recent activity has padded heading and Name, Kind, Model and When columns: "+headers.join(","));
@@ -1029,7 +1030,7 @@ int runSearchPaletteChecks(const QString &captures) {
     check(palette.shownHits().isEmpty() && palette.findChild<QLabel *>("searchPaletteEmpty")->isVisible(),
           "an empty search shows a hint and no rows");
     input->insert("tone"); pump(30);
-    QStringList groups; for (auto *g : palette.findChildren<QLabel *>("searchPaletteGroup")) if (g->isVisibleTo(&palette)) groups<<g->text();
+    QStringList groups; for (auto *g : palette.findChildren<QLabel *>("searchPaletteGroup")) if (g->isVisibleTo(&palette)) groups<<g->accessibleName();
     check(groups==QStringList{"Chats","Adapters","Datasets","Training runs","Settings","Help"},"typing shows results grouped by kind: "+groups.join(", "));
     {
         QStringList broken;
@@ -1147,12 +1148,72 @@ int runChatHeaderChecks(const QString &captures) {
     return failures;
 }
 
+// The shared kit (G1 small-caps headings, G2 dividers, G6 outlined badges, keycaps), in both appearances.
+int runUiKitChecks(const QString &captures) {
+    int failures=0;
+    auto check = [&failures](bool pass,const QString &message) {
+        if (!pass) ++failures;
+        fprintf(stderr,"[ui-check] %s %s\n",pass?"ok:":"FAIL:",qUtf8Printable(message));
+    };
+    const bool wasDark=Theme::isDark();
+    for (const bool dark : {false,true}) {
+        Theme::setDark(dark); pump(40);
+        const QString mode=dark?"dark":"light";
+        QWidget host; host.resize(420,160);
+        auto *column=new QVBoxLayout(&host);
+        QLabel *heading=UiKit::eyebrow("Continue",&host); column->addWidget(heading);
+        QFrame *rule=UiKit::hairline(Qt::Horizontal,&host); column->addWidget(rule);
+        auto *row=new QWidget(&host); row->setFixedHeight(30); UiKit::setRowDivider(row); column->addWidget(row);
+        auto *badges=new QHBoxLayout; column->addLayout(badges);
+        QLabel *fits=UiKit::badge("Fits","ok",&host); badges->addWidget(fits);
+        QLabel *tag=UiKit::tag("In library","ok",&host); badges->addWidget(tag);
+        QLabel *key=UiKit::keycap("Ctrl K",&host); badges->addWidget(key); badges->addStretch(1);
+        host.show(); pump(60);
+        const auto near=[](const QColor &a,const QColor &b,int slack=10) {
+            return qAbs(a.red()-b.red())<=slack && qAbs(a.green()-b.green())<=slack && qAbs(a.blue()-b.blue())<=slack;
+        };
+        check(heading->text()=="CONTINUE" && heading->accessibleName()=="Continue" && heading->property("eyebrow").toBool() &&
+              heading->font().pixelSize()==Theme::eyebrowFontPx() && near(heading->palette().color(QPalette::WindowText),QColor(Theme::textMuted()),2),
+              QString("[%1] an eyebrow heading is upper-case, %2px and muted, and still reads \"Continue\": %3 %4px %5")
+                  .arg(mode).arg(Theme::eyebrowFontPx()).arg(heading->text()).arg(heading->font().pixelSize()).arg(heading->palette().color(QPalette::WindowText).name()));
+        const QImage ruleImage=rule->grab().toImage();
+        check(rule->height()==1 && near(ruleImage.pixelColor(ruleImage.width()/2,0),QColor(Theme::divider())),
+              QString("[%1] a hairline is one pixel of the divider colour").arg(mode));
+        const QImage rowImage=row->grab().toImage();
+        check(near(rowImage.pixelColor(rowImage.width()/2,rowImage.height()-1),QColor(Theme::divider())) &&
+              !near(rowImage.pixelColor(rowImage.width()/2,rowImage.height()/2),QColor(Theme::divider())),
+              QString("[%1] a row divider is a line along the row's bottom edge only").arg(mode));
+        const QImage fitImage=fits->grab().toImage();
+        const qreal dpr=fitImage.devicePixelRatio();
+        const QColor edge=fitImage.pixelColor(fitImage.width()/2,int(dpr/2)), middle=fitImage.pixelColor(fitImage.width()/2,fitImage.height()/2);
+        const QColor behind=host.grab().toImage().pixelColor(int((fits->x()-3)*dpr),int((fits->y()+fits->height()/2)*dpr));
+        check(near(edge,QColor(Theme::badgeBorder("ok")),14) && (middle.alpha()==0 || near(middle,behind,6)) && near(fits->palette().color(QPalette::WindowText),QColor(Theme::statusSuccess()),2),
+              QString("[%1] an ok badge is outlined in a soft green, unfilled, with green text (edge %2, middle %3)").arg(mode,edge.name(),middle.name()));
+        const QImage tagImage=tag->grab().toImage();
+        check(near(tagImage.pixelColor(int(4*dpr),tagImage.height()/2),QColor(Theme::statusSurface(Theme::statusSuccess())),8),
+              QString("[%1] a tag (In library) is a tinted pill").arg(mode));
+        const QImage keyImage=key->grab().toImage();
+        check(key->font().family()==QFont(Theme::monoFont()).family() && near(keyImage.pixelColor(3*int(dpr),keyImage.height()/2),QColor(Theme::keycapFill()),8),
+              QString("[%1] a keycap is mono text on the keycap fill").arg(mode));
+        UiKit::setBadge(fits,"Too big","error");
+        check(fits->text()=="Too big" && near(fits->palette().color(QPalette::WindowText),QColor(Theme::statusError()),2),
+              QString("[%1] setBadge changes the text and the tone").arg(mode));
+        pump(40);
+        check(fits->width()>=fits->sizeHint().width() && TextFit::clippedText(&host).isEmpty(),
+              QString("[%1] a badge grows to fit its new text: %2").arg(mode,TextFit::clippedText(&host).join("; ")));
+        if (!captures.isEmpty()) { QDir().mkpath(captures); host.grab().save(QDir(captures).filePath("uikit-"+mode+".png")); }
+    }
+    Theme::setDark(wasDark); pump(40);
+    return failures;
+}
+
 int runUiCheck(const QString &captures) {
     if (qEnvironmentVariableIsSet("MAGNITE_CHAT_CHECK")) return runChatHeaderChecks(captures) ? 1 : 0;
     if (qEnvironmentVariableIsSet("MAGNITE_SEARCH_CHECK")) return (runSearchIndexChecks() + runSearchPaletteChecks(captures)) ? 1 : 0;
     if (qEnvironmentVariableIsSet("MAGNITE_HOMEPANEL_CHECK")) return runHomeChecks(captures) ? 1 : 0;
     if (qEnvironmentVariableIsSet("MAGNITE_THEMEFADE_CHECK")) return runThemeFadeChecks() ? 1 : 0;
     if (qEnvironmentVariableIsSet("MAGNITE_SMOOTHWHEEL_CHECK")) return runSmoothWheelChecks() ? 1 : 0;
+    if (qEnvironmentVariableIsSet("MAGNITE_UIKIT_CHECK")) return runUiKitChecks(captures) ? 1 : 0;
     if (qEnvironmentVariableIsSet("MAGNITE_BLUEPRINTS_LIVE_CHECK")) {
         if (!Features::blueprintsAndTools) {
             // The backend has no Blueprint routes in this build; there is nothing live to check.
@@ -1422,7 +1483,7 @@ int runUiCheck(const QString &captures) {
             QStringList names;
             for (auto *frame : downloads.findChildren<QFrame *>("hubSurface"))
                 if (frame->isVisibleTo(&downloads) && frame->property("downloadGroup").isValid())
-                    if (auto *title=frame->findChild<QLabel *>("hubSectionTitle")) names << title->text();
+                    if (auto *title=frame->findChild<QLabel *>("hubSectionTitle")) names << title->accessibleName();
             return names;
         };
         auto rowsIn=[&downloads](const QString &group) {
@@ -1961,6 +2022,7 @@ int runUiCheck(const QString &captures) {
         if (libraryOnly) return failures ? 1 : 0;
     }
     if (qEnvironmentVariableIsSet("MAGNITE_SETTINGS_DESIGN_CHECK")) return runSettingsChecks(&client,captures)?1:0;
+    failures+=runUiKitChecks(captures);
     failures+=runDocsChecks();
     failures+=runWindowChromeChecks();
     failures+=runBehaviourChecks();

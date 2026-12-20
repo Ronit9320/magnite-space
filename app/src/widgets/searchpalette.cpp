@@ -1,3 +1,4 @@
+#include "widgets/uikit.h"
 #include "widgets/searchpalette.h"
 #include "searchitems.h"
 #include "theme.h"
@@ -270,6 +271,7 @@ void SearchPalette::render() {
         if (hit.item.kind != group) {
             group = hit.item.kind;
             auto *heading = label(kind.heading, "searchPaletteGroup", m_results);
+            UiKit::makeEyebrow(heading);
             heading->setContentsMargins(10, i == 0 ? 4 : 10, 10, 4);
             m_resultsLayout->addWidget(heading);
         }

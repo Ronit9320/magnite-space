@@ -7,6 +7,7 @@
 #include "panels/greeting.h"
 #include "textformat.h"
 #include "theme.h"
+#include "widgets/uikit.h"
 #include "widgets/busydots.h"
 #include "widgets/button.h"
 #include "widgets/chathistorylist.h"
@@ -332,7 +333,7 @@ HomePanel::HomePanel(BackendClient *client, AppState *state, QWidget *parent)
     auto *continueLayout = new QVBoxLayout(m_continue);
     continueLayout->setContentsMargins(0, 0, 0, 0);
     continueLayout->setSpacing(10);
-    continueLayout->addWidget(label("Continue", "homeSectionLabel", m_continue));
+    continueLayout->addWidget(UiKit::eyebrow("Continue", m_continue));
     m_continueGrid = new QGridLayout;
     m_continueGrid->setSpacing(12);
     for (int i = 0; i < kCardColumns; ++i) m_continueGrid->setColumnStretch(i, 1);
@@ -383,6 +384,7 @@ HomePanel::HomePanel(BackendClient *client, AppState *state, QWidget *parent)
     columnLayout->addWidget(dotSpace);
     const auto heading = [&](const QString &text, int width, Qt::Alignment align) {
         auto *title = label(text, "homeActivityHeader", columns);
+        UiKit::makeEyebrow(title);
         title->setAlignment(align | Qt::AlignVCenter);
         if (width > 0) title->setFixedWidth(width);
         columnLayout->addWidget(title, width > 0 ? 0 : 1);
