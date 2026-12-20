@@ -114,7 +114,8 @@ local run.
 A project groups blueprints and gives their runs one folder on disk. Each blueprint belongs to exactly
 one project. Two projects are built in and cannot be deleted: **My workflows** (folder
 `<data folder>/tool-workspace`), which holds every blueprint saved without a project, and
-**Examples** (folder `tool-workspace/examples`), which holds the bundled examples. A project's
+**Examples** (folder `tool-workspace/examples`), which holds the bundled examples. Their folders follow the data folder and
+cannot be changed or used by another project. A project's
 folder contains a `magnite-project.json` manifest (`magnite_project`, `id`, `name`) so a moved
 folder can be linked again.
 
@@ -124,17 +125,17 @@ folder can be linked again.
 | Create a project | `POST /blueprints/projects` with `name` (1–80 characters, unique ignoring case), optional `description` (500 characters), `tint` (`orange`, `purple`, `blue`, `green`, `amber`, `slate`), `folder` (an absolute path; `~` is expanded) and `template` (`a`, `b` or `c`). Without `folder`, the folder is `~/Magnite/projects/<slug>`, with `-2`, `-3` … when that name is taken. Returns HTTP 201 with the project and its `workflows`. HTTP 409 for a name in use or a folder another project's manifest claims; HTTP 422 for a folder inside the data folder (other than `tool-workspace`), a file, a relative path or one Magnite cannot write. |
 | List templates | `GET /blueprints/projects/templates` returns `id`, `name` and `workflows` for each bundled example that can start a project. A template copies its workflows into the project, child workflows pinned to the copies, and writes its sample files under the project folder's `examples/`. |
 | Read a project | `GET /blueprints/projects/{project_id}` returns the summary and `workflows` (latest revisions, newest first). |
-| Change a project | `PATCH /blueprints/projects/{project_id}` with any of `name`, `description`, `tint` and `folder`. A new folder is used as it is: files are not copied or moved, and the old folder is left alone. |
+| Change a project | `PATCH /blueprints/projects/{project_id}` with any of `name`, `description`, `tint` and `folder`. A new folder is used as it is: files are not copied or moved, and the old folder is left alone. HTTP 409 for a new folder on a built-in project. |
 | Delete a project | `DELETE /blueprints/projects/{project_id}` returns HTTP 204. The folder and its files stay on disk and the project's blueprints move to My workflows. HTTP 409 for a built-in project or while a run of its blueprints is queued or running. |
 | Link a folder | `POST /blueprints/projects/open` with `{"folder": "..."}`. A manifest naming a known project points that project at the folder; otherwise the project already using the folder is returned, or a new project named after the manifest or the folder is created. |
 | Move a blueprint | `PUT /blueprints/{id}/project` with `{"project_id": "..."}` returns the blueprint summary with its new `project_id`. |
-| Export a project | `POST /blueprints/projects/{project_id}/export` returns a zip: `magnite-project.json`, `workflows/<id>.json` (latest revisions) and `files/…` (the folder's regular files; symbolic links are skipped). HTTP 413 when the files exceed 500 MB. |
+| Export a project | `POST /blueprints/projects/{project_id}/export` returns a zip: `magnite-project.json`, `workflows/<id>.json` (latest revisions) and `files/…` (the folder's regular files; symbolic links are skipped). HTTP 413 when the files exceed 500 MB; HTTP 422, naming the files, when a file name could not be restored on import (a backslash anywhere, or a colon on Windows). |
 | Import a project | `POST /blueprints/projects/import` with `{"path": "<zip on this computer>"}` creates a new project (name suffixed ` (2)` when in use) in a new folder under `~/Magnite/projects`, with new blueprint IDs and child references remapped. Unsafe member names (absolute, `..`, backslashes) return HTTP 422 before anything is written. |
 
 `POST /blueprints`, `POST /blueprints/import` and `PUT /blueprints/{id}?expected_revision=0`
 accept a `project_id` query; it applies only when the save creates the blueprint. Blueprint
-summaries carry `project_id`. A run without `working_directory` uses its project's folder; when
-that folder is missing the run is refused with HTTP 409 and a message to locate it. Runs in the
+summaries carry `project_id`. A run, node test or trigger without `working_directory` uses its
+project's folder; when that folder is missing it is refused with HTTP 409 and a message to locate it. Runs in the
 built-in projects keep using `tool-workspace`, which is created when missing.
 
 `GET /blueprints/runs?active=true` returns queued or running records, including

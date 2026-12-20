@@ -380,14 +380,20 @@ def _free_name(name: str) -> str:
 
 
 def _usable_folder(path: str, project_id: str | None = None) -> Path:
-    """A checked folder that no other project's manifest claims."""
+    """A checked folder that neither a built-in project nor another project's manifest claims."""
+    store = blueprint_runner().store
+    spelled = Path(path.strip()).expanduser() if path else None
+    for row in store.projects():
+        if (spelled is not None and spelled.is_absolute() and row["builtin"] is not None
+                and project_folders.same_folder(row["folder"], spelled)):
+            raise HTTPException(409, detail=f"That folder belongs to the project {row['name']}")
     try:
         folder = project_folders.check_folder(path)
     except ValueError as exc:
         raise HTTPException(422, detail=str(exc)) from exc
     manifest = project_folders.read_manifest(folder) if folder.is_dir() else None
     if manifest and manifest["id"] != project_id:
-        owner = blueprint_runner().store.project(manifest["id"])
+        owner = store.project(manifest["id"])
         if owner is not None:
             raise HTTPException(409, detail=f"That folder belongs to the project {owner['name']}")
     return folder
@@ -462,8 +468,8 @@ def open_project(body: FolderBody):
         # The same folder opened again (or its manifest lost): the project that already points there.
         row = next((item for item in store.projects() if project_folders.same_folder(item["folder"], folder)), None)
     if row is not None:
-        store.update_project(row["id"], folder=str(folder))
-        if row["builtin"] is None:
+        if row["builtin"] is None:  # A built-in project's folder follows the data folder and never moves.
+            store.update_project(row["id"], folder=str(folder))
             _prepare(folder, row["id"], row["name"])
         return _project_view(store.project(row["id"]), details=True)
     name = _free_name((manifest or {}).get("name", "").strip() or folder.name)
@@ -546,12 +552,15 @@ def export_project(project_id: NodeId):
     os.close(handle)
     try:
         project_folders.write_archive(Path(temporary), manifest, workflows, Path(row["folder"]))
-    except project_folders.ArchiveTooLarge as exc:
+    except BaseException as exc:
         os.unlink(temporary)
-        raise HTTPException(413, detail=str(exc)) from exc
-    except OSError as exc:
-        os.unlink(temporary)
-        raise HTTPException(500, detail=f"The project could not be exported: {exc.strerror or exc}") from exc
+        if isinstance(exc, project_folders.ArchiveTooLarge):
+            raise HTTPException(413, detail=str(exc)) from exc
+        if isinstance(exc, ValueError):
+            raise HTTPException(422, detail=str(exc)) from exc
+        if isinstance(exc, OSError):
+            raise HTTPException(500, detail=f"The project could not be exported: {exc.strerror or exc}") from exc
+        raise
     return FileResponse(temporary, media_type="application/zip",
                         filename=f"{project_folders.slug(row['name'])}.zip",
                         background=BackgroundTask(os.unlink, temporary))
@@ -572,6 +581,8 @@ def patch_project(project_id: NodeId, body: ProjectPatch):
     if "name" in fields and _name_taken(name, project_id):
         raise HTTPException(409, detail=_NAME_EXISTS)
     if "folder" in fields:
+        if row["builtin"] is not None:
+            raise HTTPException(409, detail=f"The folder of {row['name']} cannot change")
         folder = _usable_folder(fields["folder"], project_id)
         _prepare(folder, project_id, name)
         fields["folder"] = str(folder)
@@ -781,11 +792,14 @@ def put_trigger(blueprint_id: NodeId, body: TriggerSettings, request: Request):
     require_tool_auth(request)
     runner = blueprint_runner()
     revision = _revision(blueprint_id, None)
+    try:
+        default_directory = runner.project_folder(blueprint_id)
+    except ProjectFolderMissing as exc:
+        raise HTTPException(409, detail=str(exc)) from exc
     with runner.scheduler.lock:
         previous = runner.store.trigger(blueprint_id)
         try:
-            trigger = resolve_trigger(blueprint_id, body, graph_for(revision.blueprint),
-                                      Path(app_home()).absolute() / "tool-workspace",
+            trigger = resolve_trigger(blueprint_id, body, graph_for(revision.blueprint), default_directory,
                                       Trigger.model_validate_json(previous) if previous else None)
         except Problems as exc:
             raise _invalid(exc) from exc
@@ -831,6 +845,8 @@ def test_blueprint_node(blueprint_id: NodeId, body: NodeTestRequest, request: Re
         return runner.test_node(blueprint_id, revision, body)
     except Problems as exc:
         raise _invalid(exc) from exc
+    except ProjectFolderMissing as exc:
+        raise HTTPException(409, detail=str(exc)) from exc
     except RunnerUnavailable as exc:
         raise HTTPException(503, detail=str(exc)) from exc
 

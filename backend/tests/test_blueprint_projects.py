@@ -69,6 +69,25 @@ class ProjectStoreTests(unittest.TestCase):
         self.assertEqual(self.store.project_of(saved.id), self.builtin("workflows"))
         self.assertIn(saved.id, [w.id for w in self.store.workflows(self.builtin("workflows"))])
 
+    def test_mapping_to_a_missing_project_falls_back_home(self):
+        saved = self.store.save(simple())
+        with connection(self.store.path) as conn:
+            conn.execute("UPDATE blueprint_projects SET project_id = 'gone' WHERE blueprint_id = ?", (saved.id,))
+            conn.execute("INSERT OR IGNORE INTO blueprint_projects VALUES (?, 'gone')", (saved.id,))
+        listed = {summary.id: summary.project_id for summary in self.store.revisions(50, 0)}
+        self.assertEqual(listed[saved.id], self.builtin("workflows"))
+        self.assertEqual(self.store.project_of(saved.id), self.builtin("workflows"))
+        self.assertIn(saved.id, [w.id for w in self.store.workflows(self.builtin("workflows"))])
+
+    def test_builtin_folders_follow_the_data_folder(self):
+        before = {row["builtin"]: row["updated_at"] for row in self.store.projects()}
+        moved = self.root / "moved" / "tool-workspace"
+        self.store.ensure_builtin_projects(moved)
+        rows = {row["builtin"]: row for row in self.store.projects()}
+        self.assertEqual(rows["workflows"]["folder"], str(moved))
+        self.assertEqual(rows["examples"]["folder"], str(moved / "examples"))
+        self.assertEqual({kind: row["updated_at"] for kind, row in rows.items()}, before)
+
     def test_save_with_project_assigns_first_revision_only(self):
         p = self.store.create_project("Tickets", "", "blue", "/tmp/p")
         q = self.store.create_project("Invoices", "", "green", "/tmp/q")
@@ -167,6 +186,16 @@ class ProjectFolderTests(unittest.TestCase):
                          self.home / "tool-workspace" / "x")
         self.assertEqual(projects.check_folder(str(self.root / "new" / "deeper")), self.root / "new" / "deeper")
         self.assertEqual(projects.check_folder("~/Magnite/projects/a"), self.user / "Magnite" / "projects" / "a")
+
+    def test_check_folder_follows_symlinks_into_the_data_folder(self):
+        link = self.root / "link"
+        try:
+            link.symlink_to(self.home / "models", target_is_directory=True)
+        except (OSError, NotImplementedError):
+            self.skipTest("symlinks are not available")
+        for bad in (str(link), str(link / "new")):
+            with self.subTest(folder=bad), self.assertRaises(ValueError):
+                projects.check_folder(bad)
 
     @unittest.skipIf(os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0), "POSIX permissions")
     def test_check_folder_rejects_a_folder_without_write_permission(self):
@@ -368,6 +397,54 @@ class ProjectRouteTests(ProjectApiTestCase):
         self.assertEqual((opened.json()["id"], opened.json()["folder"]), (project["id"], str(moved)))
         self.assertTrue(self.listing()["Ticket triage"]["folder_exists"])
 
+    def test_node_test_in_a_missing_folder_conflicts(self):
+        project = self.create()
+        saved = self.save_in(project["id"], inbox_graph())
+        Path(project["folder"]).rename(self.user / "gone")
+        read = next(n for n in inbox_graph()["nodes"] if n["id"] == "read")
+        response = self.client.post(f"/blueprints/{saved['id']}/node-tests", json={
+            "name": "Inbox", "node": read, "inputs": {"folder": "inbox", "names": []}})
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertIn("Locate", response.json()["detail"])
+
+    def test_trigger_watches_inside_the_project_folder(self):
+        project = self.create()
+        folder = Path(project["folder"])
+        (folder / "inbox").mkdir()
+        (folder / "out").mkdir()
+        saved = self.save_in(project["id"], inbox_graph())
+        response = self.client.put(f"/blueprints/{saved['id']}/trigger", json={
+            "kind": "folder", "watch": {"folder": "inbox", "pattern": "*.txt", "settle_s": 5},
+            "folder_input": "folder", "names_input": "only"})
+        self.assertEqual(response.status_code, 200, response.text)
+        stored = json.loads(blueprint_runner().store.trigger(saved["id"]))
+        self.assertEqual(stored["working_directory"], str(folder))
+        folder.rename(self.user / "gone")
+        response = self.client.put(f"/blueprints/{saved['id']}/trigger", json={
+            "kind": "schedule", "schedule": {"every_minutes": 5}, "inputs": {"folder": "inbox", "only": []}})
+        self.assertEqual(response.status_code, 409, response.text)
+
+    def test_builtin_folders_stay_with_their_projects(self):
+        listing = self.listing()
+        workflows, examples = listing["My workflows"], listing["Examples"]
+        response = self.client.patch(f"/blueprints/projects/{workflows['id']}",
+                                     json={"folder": str(self.user / "elsewhere")})
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertFalse((self.user / "elsewhere").exists())
+        self.assertEqual(self.client.patch(f"/blueprints/projects/{workflows['id']}",
+                                           json={"tint": "blue"}).status_code, 200)
+        for folder in (workflows["folder"], examples["folder"]):
+            with self.subTest(folder=folder):
+                self.create("Claim", status=409, folder=folder)
+                self.assertFalse((Path(folder) / projects.MANIFEST).exists())
+        project = self.create()
+        self.assertEqual(self.client.patch(f"/blueprints/projects/{project['id']}",
+                                           json={"folder": workflows["folder"]}).status_code, 409)
+        Path(workflows["folder"]).mkdir(parents=True, exist_ok=True)
+        opened = self.client.post("/blueprints/projects/open", json={"folder": workflows["folder"]})
+        self.assertEqual(opened.status_code, 200, opened.text)
+        self.assertEqual((opened.json()["id"], opened.json()["folder"]), (workflows["id"], workflows["folder"]))
+
     def test_open_adopts_a_folder_without_a_manifest(self):
         folder = self.user / "Research" / "Paper notes"
         folder.mkdir(parents=True)
@@ -512,6 +589,29 @@ class ProjectArchiveTests(ProjectApiTestCase):
             self.skipTest("symlinks are not available")
         with zipfile.ZipFile(self.export(project["id"])) as zf:
             self.assertNotIn("files/link.txt", zf.namelist())
+
+    @unittest.skipIf(os.name == "nt", "Windows file names cannot contain a colon")
+    def test_names_with_a_colon_round_trip(self):
+        project = self.create()
+        (Path(project["folder"]) / "meeting 10:30.txt").write_text("notes")
+        imported = self.import_zip(self.export(project["id"]))
+        self.assertEqual((Path(imported["folder"]) / "meeting 10:30.txt").read_text(), "notes")
+
+    @unittest.skipIf(os.name == "nt", "Windows file names cannot contain a backslash")
+    def test_export_refuses_names_import_cannot_restore(self):
+        project = self.create()
+        (Path(project["folder"]) / "a\\b.txt").write_text("x")
+        response = self.client.post(f"/blueprints/projects/{project['id']}/export")
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertIn("a\\b.txt", response.json()["detail"])
+
+    def test_files_dated_before_1980_export(self):
+        project = self.create()
+        old = Path(project["folder"]) / "old.txt"
+        old.write_text("from an archive")
+        os.utime(old, (0, 0))
+        with zipfile.ZipFile(self.export(project["id"])) as zf:
+            self.assertEqual(zf.read("files/old.txt"), b"from an archive")
 
     def test_too_large_a_folder_is_refused(self):
         project = self.create()

@@ -86,9 +86,11 @@ _BUILTINS = (("workflows", "My workflows", "orange", ""), ("examples", "Examples
 _PROJECT_FIELDS = ("name", "description", "tint", "folder")
 
 # Latest revision of each blueprint with its project (the workflows project when it has no row).
+# A blueprint with no mapping, or one naming a project that no longer exists, belongs to My workflows.
 _LATEST = """SELECT rev.id, rev.revision, rev.updated_at, rev.name,
-       COALESCE(bp.project_id, (SELECT id FROM projects WHERE builtin = 'workflows')) AS project_id
+       COALESCE(p.id, (SELECT id FROM projects WHERE builtin = 'workflows')) AS project_id
 FROM revisions AS rev LEFT JOIN blueprint_projects AS bp ON bp.blueprint_id = rev.id
+     LEFT JOIN projects AS p ON p.id = bp.project_id
 WHERE NOT EXISTS (SELECT 1 FROM revisions WHERE id = rev.id AND revision > rev.revision)"""
 
 
@@ -233,14 +235,17 @@ class BlueprintStore:
     # ---- Projects ----
 
     def ensure_builtin_projects(self, workspace: Path) -> None:
-        """Create "My workflows" and "Examples" once and put the seeded examples in Examples. Safe to repeat."""
+        """Create "My workflows" and "Examples" once and put the seeded examples in Examples. Safe to repeat.
+        The built-in folders follow the current data folder, which may have moved since the last start."""
         with connection(self.path) as conn:
             conn.execute("BEGIN IMMEDIATE")
             stamp = now().isoformat()
             for builtin, name, tint, sub in _BUILTINS:
-                if conn.execute("SELECT 1 FROM projects WHERE builtin = ?", (builtin,)).fetchone():
-                    continue
                 folder = workspace / sub if sub else workspace
+                if conn.execute("SELECT 1 FROM projects WHERE builtin = ?", (builtin,)).fetchone():
+                    conn.execute("UPDATE projects SET folder = ? WHERE builtin = ? AND folder != ?",
+                                 (str(folder), builtin, str(folder)))
+                    continue
                 # A user project may already hold the name (renamed built-in, older data): keep both apart.
                 taken = {row[0] for row in conn.execute("SELECT lower(name) FROM projects")}
                 label, number = name, 2
@@ -300,7 +305,8 @@ class BlueprintStore:
     def project_of(self, blueprint_id: str) -> str | None:
         with connection(self.path) as conn:
             row = conn.execute(
-                """SELECT COALESCE((SELECT project_id FROM blueprint_projects WHERE blueprint_id = ?),
+                """SELECT COALESCE((SELECT p.id FROM blueprint_projects AS bp JOIN projects AS p ON p.id = bp.project_id
+                                    WHERE bp.blueprint_id = ?),
                                    (SELECT id FROM projects WHERE builtin = 'workflows'))""",
                 (blueprint_id,)).fetchone()
         return row[0]

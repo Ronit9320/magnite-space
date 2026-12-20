@@ -59,8 +59,10 @@ def check_folder(path: str) -> Path:
         raise ValueError(f"{folder} is a file, not a folder")
     home = Path(app_home()).expanduser()
     workspace = home / "tool-workspace"
-    if not _same(folder, workspace) and (_same(folder, home) or _protected(folder)):
-        raise ValueError("Project folders cannot be inside Magnite's data folder. Choose another folder.")
+    # Checked where the path really leads, so a symbolic link cannot reach into the data folder.
+    for spelling in {folder, Path(os.path.realpath(folder))}:
+        if not _same(spelling, workspace) and (_same(spelling, home) or _protected(spelling)):
+            raise ValueError("Project folders cannot be inside Magnite's data folder. Choose another folder.")
     existing = folder
     while not existing.exists():
         if existing.parent == existing:
@@ -112,9 +114,18 @@ def _too_large() -> ArchiveTooLarge:
                            "archive. Move large files out of the project folder and try again.")
 
 
+def _unsafe_name(name: str) -> bool:
+    """A member name import refuses: absolute, climbing out, or not a plain file name on this system.
+    A colon or backslash is an ordinary character on macOS and Linux but not on Windows."""
+    path = PurePosixPath(name)
+    return (not name or path.is_absolute() or ".." in path.parts or "\\" in name or "\0" in name
+            or (os.name == "nt" and ":" in name))
+
+
 def folder_files(folder: Path) -> list[tuple[Path, str]]:
-    """Regular files under the folder (no symlinks, not the manifest), with their archive names."""
-    found, total = [], 0
+    """Regular files under the folder (no symlinks, not the manifest), with their archive names. Raises
+    ValueError naming files whose names an import could not restore, rather than leaving them out."""
+    found, total, unsafe = [], 0, []
     if not folder.is_dir():
         return found
     for root, dirs, files in os.walk(folder, followlinks=False):
@@ -124,16 +135,23 @@ def folder_files(folder: Path) -> list[tuple[Path, str]]:
             relative = path.relative_to(folder).as_posix()
             if relative == MANIFEST or path.is_symlink() or not path.is_file():
                 continue
+            if _unsafe_name(relative):
+                unsafe.append(relative)
+                continue
             total += path.stat().st_size
             if total > ARCHIVE_LIMIT or len(found) >= _ENTRY_LIMIT:
                 raise _too_large()
             found.append((path, "files/" + relative))
+    if unsafe:
+        shown = ", ".join(unsafe[:5]) + (f" and {len(unsafe) - 5} more" if len(unsafe) > 5 else "")
+        raise ValueError(f"Rename these files before exporting, because their names cannot be restored: {shown}")
     return found
 
 
 def write_archive(target: Path, manifest: dict, workflows: dict[str, str], folder: Path) -> None:
     files = folder_files(folder)  # Size checked before anything is written.
-    with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as archive:
+    # strict_timestamps=False: files dated before 1980 (common in unpacked archives) are stored as 1980.
+    with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED, strict_timestamps=False) as archive:
         archive.writestr(MANIFEST, json.dumps(manifest, indent=2) + "\n")
         for blueprint_id, text in workflows.items():
             archive.writestr(f"workflows/{blueprint_id}.json", text)
@@ -145,8 +163,7 @@ def _safe_member(entry: zipfile.ZipInfo) -> PurePosixPath:
     # ZipInfo turns backslashes into slashes on Windows: check the raw name first.
     name = entry.orig_filename
     path = PurePosixPath(name)
-    if (not name or path.is_absolute() or ".." in path.parts or "\\" in name or "\0" in name or ":" in name
-            or stat.S_ISLNK(entry.external_attr >> 16)):
+    if _unsafe_name(name) or stat.S_ISLNK(entry.external_attr >> 16):
         raise ValueError(f"The archive has an unsafe file name: {name!r}")
     return path
 

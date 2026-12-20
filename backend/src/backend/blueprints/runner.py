@@ -293,7 +293,7 @@ class BlueprintRunner:
                 try:
                     path = request.working_directory
                     if path is None:
-                        path = str(self._project_folder(revision.id))
+                        path = str(self.project_folder(revision.id))
                     directory = resolve_directory(path)
                 except (ValueError, OSError, RuntimeError) as exc:
                     raise Problems([Issue(code="invalid_working_directory", message=str(exc))]) from exc
@@ -319,7 +319,7 @@ class BlueprintRunner:
             (self._triggered if trigger is not None else self._executor).submit(self._work, job)
         return run
 
-    def _project_folder(self, blueprint_id: str) -> Path:
+    def project_folder(self, blueprint_id: str) -> Path:
         """Where a run without a chosen folder works: its project's folder. Runs in the built-in projects
         (My workflows, Examples) keep the tool workspace, created when missing, exactly as before projects
         existed: the seeded examples name paths such as examples/inbox from there. Any other project's folder
