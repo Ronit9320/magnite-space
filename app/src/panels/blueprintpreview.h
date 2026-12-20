@@ -71,6 +71,23 @@ public:
     void loadRun(const QString &id, Result done = {});
     void refreshHistory(const QString &id);
     void toolCapability(Result done);
+    // Projects group blueprints and give their runs a folder. Offline previews keep fixture projects in memory.
+    void refreshProjects();
+    QJsonArray projects() const;
+    QJsonObject project(const QString &id) const;
+    // The project a saved entry belongs to: its project_id, else My workflows.
+    QString projectOf(const QJsonObject &entry) const;
+    QString currentProject() const { return m_currentProject; }
+    void setCurrentProject(const QString &id);
+    void createProject(const QJsonObject &body, Result done);
+    void updateProject(const QString &id, const QJsonObject &patch, Result done);
+    void deleteProject(const QString &id, Result done);
+    void openProjectFolder(const QString &folder, Result done);
+    void loadProject(const QString &id, Result done);
+    void moveToProject(const QString &blueprintId, const QString &projectId, Result done);
+    void exportProject(const QString &id, const QString &zipPath, Result done);
+    void importProject(const QString &zipPath, Result done);
+    void templates(Result done);
     static QString modelLabel(const QString &reference);
     static void disableItem(QComboBox *combo, int index);
     void train(const QJsonObject &graph, const QString &node, const QJsonArray &examples,
@@ -108,6 +125,7 @@ signals:
     void runChanged(const QString &id);
     void optionsChanged();
     void serviceChanged();
+    void projectsChanged();
 
 private:
     BlueprintPreview(BackendClient *backend, QObject *parent, bool persist);
@@ -123,6 +141,8 @@ private:
     void reviseLocal(const QJsonObject &revision, QJsonObject editor, Result done);
     void tick();
     bool storeBlueprints(const QJsonArray &saved);
+    void seedFixtureProjects();
+    void projectCall(const QString &method, const QString &path, const QJsonObject &body, Result done);
     bool storeNodeLibrary(const QJsonArray &nodes);
     void storeRuns();
     bool advance(QJsonObject &run, qint64 now) const;
@@ -138,6 +158,9 @@ private:
     QByteArray m_draftsKey;
     QByteArray m_templatesKey;
     QJsonArray m_published;
+    QJsonArray m_projects;
+    QString m_currentProject;
+    quint64 m_projectsRequest = 0;
     QJsonArray m_datasets;
     QString m_serviceError;
     quint64 m_session = 0;

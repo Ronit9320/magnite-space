@@ -512,7 +512,10 @@ BlueprintPreview::BlueprintPreview(BackendClient *backend, QObject *parent, bool
             emit serviceChanged();
             if (!connected()) return;
             // The bundled examples are saved once per data folder; list blueprints after that.
-            request("POST", "/blueprints/examples", {}, [this](int, const QJsonDocument &) { refreshSaved(); });
+            request("POST", "/blueprints/examples", {}, [this](int, const QJsonDocument &) {
+                refreshSaved();
+                refreshProjects();
+            });
             refreshRuns("?limit=50");
             refreshRuns("?active=true");
             refreshRuns("?surface=chat&limit=20", true);
@@ -537,6 +540,7 @@ BlueprintPreview::BlueprintPreview(BackendClient *backend, QObject *parent, bool
         return;
     }
 
+    seedFixtureProjects();
     if (m_persist) {
         const QSettings settings;
         m_nodeLibrary = QJsonDocument::fromJson(settings.value(nodeLibraryKey).toByteArray()).array();

@@ -42,6 +42,8 @@
 #include <QSettings>
 #include <QStandardPaths>
 #include <QTabWidget>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QTimer>
 #include <QTemporaryDir>
 #include <QListWidget>
@@ -404,8 +406,158 @@ bool runModelBlueprintAcceptance(BlueprintPreview &session, BlueprintPanel &pane
 }
 }
 
+// ---- Projects: the client calls against a recording service, and the offline fixture projects ----
+namespace {
+
+// Answers the project routes the client calls and records each request's method, target and body.
+struct ProjectService : QTcpServer {
+    QStringList targets;           // "METHOD /path?query"
+    QHash<QString, QJsonObject> bodies;  // last body per "METHOD /path"
+    QJsonArray listing{
+        QJsonObject{{"id", "home"}, {"name", "My workflows"}, {"builtin", "workflows"}, {"tint", "orange"},
+                    {"folder", "/data/tool-workspace"}, {"folder_exists", true}, {"workflow_count", 2}},
+        QJsonObject{{"id", "examples"}, {"name", "Examples"}, {"builtin", "examples"}, {"tint", "slate"},
+                    {"folder", "/data/tool-workspace/examples"}, {"folder_exists", true}, {"workflow_count", 9}},
+        QJsonObject{{"id", "invoices"}, {"name", "Invoice sorter"}, {"builtin", QJsonValue()}, {"tint", "purple"},
+                    {"folder", "/home/you/Magnite/projects/invoice-sorter"}, {"folder_exists", true},
+                    {"workflow_count", 0}}};
+    static QByteArray reply(int status, const QJsonDocument &doc) {
+        const auto body = doc.isNull() ? QByteArray() : doc.toJson(QJsonDocument::Compact);
+        return "HTTP/1.1 " + QByteArray::number(status) + " Fixture\r\nContent-Type: application/json\r\nContent-Length: "
+               + QByteArray::number(body.size()) + "\r\nConnection: close\r\n\r\n" + body;
+    }
+    ProjectService() {
+        connect(this, &QTcpServer::newConnection, this, [this] {
+            while (auto *socket = nextPendingConnection()) {
+                connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+                auto bytes = std::make_shared<QByteArray>();
+                connect(socket, &QTcpSocket::readyRead, this, [this, socket, bytes] {
+                    bytes->append(socket->readAll());
+                    const int end = bytes->indexOf("\r\n\r\n");
+                    if (end < 0 || socket->property("answered").toBool()) return;
+                    int length = 0;
+                    for (const auto &line : bytes->left(end).split('\n'))
+                        if (line.toLower().startsWith("content-length:")) length = line.mid(15).trimmed().toInt();
+                    if (bytes->size() < end + 4 + length) return;
+                    socket->setProperty("answered", true);
+                    const auto method = QString::fromUtf8(bytes->split(' ').value(0));
+                    const auto target = QString::fromUtf8(bytes->split(' ').value(1));
+                    const auto path = target.section('?', 0, 0);
+                    const auto body = QJsonDocument::fromJson(bytes->mid(end + 4, length)).object();
+                    targets << method + ' ' + target;
+                    bodies[method + ' ' + path] = body;
+                    QByteArray answer = reply(200, QJsonDocument(QJsonArray{}));
+                    if (method == "GET" && path == "/blueprints/projects") answer = reply(200, QJsonDocument(listing));
+                    else if (method == "POST" && path == "/blueprints/projects") {
+                        auto created = body;
+                        created["id"] = "created";
+                        created["workflows"] = QJsonArray{};
+                        answer = reply(201, QJsonDocument(created));
+                    }
+                    else if (method == "POST" && path == "/blueprints/examples") answer = reply(200, QJsonDocument(QJsonObject{}));
+                    else if (method == "PUT" && path.startsWith("/blueprints/") && !path.startsWith("/blueprints/projects")) {
+                        answer = reply(200, QJsonDocument(QJsonObject{{"id", path.section('/', 2, 2)}, {"revision", 1},
+                            {"blueprint", QJsonObject{{"version", 1}, {"name", body["name"]}, {"nodes", body["nodes"]},
+                                                      {"edges", body["edges"]}}}}));
+                    }
+                    socket->write(answer);
+                    socket->disconnectFromHost();
+                });
+            }
+        });
+    }
+};
+
+int checkProjectCalls() {
+    int failures = 0;
+    auto check = [&failures](bool condition, const char *message) {
+        failures += !condition;
+        fprintf(stderr, "[blueprints] %s %s\n", condition ? "ok:" : "FAIL:", message);
+        return condition;
+    };
+    const auto waitFor = [](const std::function<bool()> &done) {
+        QElapsedTimer timer;
+        timer.start();
+        while (!done() && timer.elapsed() < 3000) pump(20);
+        return done();
+    };
+    {
+        ProjectService service;
+        service.listen(QHostAddress::LocalHost, 0);
+        BackendClient client;
+        client.setBaseUrl(QString("http://127.0.0.1:%1").arg(service.serverPort()));
+        BlueprintPreview live(client, nullptr);
+        int changes = 0;
+        QObject::connect(&live, &BlueprintPreview::projectsChanged, [&changes] { ++changes; });
+        live.refreshProjects();
+        check(waitFor([&] { return live.projects().size() == 3; })
+              && live.projects().at(0).toObject()["name"] == "My workflows" && changes > 0,
+              "refreshProjects lists the service's projects, My workflows first");
+        check(live.projectOf(QJsonObject{{"id", "x"}}) == "home"
+              && live.projectOf(QJsonObject{{"id", "x"}, {"project_id", "invoices"}}) == "invoices"
+              && live.projectOf(QJsonObject{{"id", "x"}, {"project_id", "gone"}}) == "home",
+              "a blueprint without a known project belongs to My workflows");
+
+        QJsonObject created;
+        live.createProject({{"name", "Ticket triage"}, {"tint", "green"}},
+                           [&created](const QJsonObject &reply, const QString &) { created = reply; });
+        check(waitFor([&] { return !created.isEmpty(); })
+              && service.bodies.value("POST /blueprints/projects") == QJsonObject{{"name", "Ticket triage"}, {"tint", "green"}},
+              "createProject posts the new project's fields");
+
+        live.setCurrentProject("invoices");
+        const auto graphId = BlueprintPreview::id();
+        QJsonObject published;
+        live.publish(QJsonObject{{"id", graphId}, {"name", "Sort one invoice"}, {"revision", 0}, {"nodes", QJsonArray{}},
+                                 {"edges", QJsonArray{}}},
+                     [&published](const QJsonObject &reply, const QString &) { published = reply; });
+        const auto put = "PUT /blueprints/" + graphId + "?expected_revision=0&project_id=invoices";
+        check(waitFor([&] { return !published.isEmpty(); }) && service.targets.contains(put)
+              && !service.bodies.value("PUT /blueprints/" + graphId).contains("project_id"),
+              "a new blueprint is saved into the open project, outside the graph body");
+        check(live.projectOf(published) == "invoices", "the saved blueprint reports the open project");
+
+        live.updateProject("invoices", {{"tint", "amber"}}, [](const QJsonObject &, const QString &) {});
+        live.moveToProject(graphId, "home", [](const QJsonObject &, const QString &) {});
+        live.deleteProject("invoices", [](const QJsonObject &, const QString &) {});
+        live.openProjectFolder("/home/you/elsewhere", [](const QJsonObject &, const QString &) {});
+        check(waitFor([&] {
+                  return service.targets.contains("PUT /blueprints/projects/invoices")
+                      && service.targets.contains("PUT /blueprints/" + graphId + "/project")
+                      && service.targets.contains("DELETE /blueprints/projects/invoices")
+                      && service.targets.contains("POST /blueprints/projects/open");
+              }) && service.bodies.value("PUT /blueprints/" + graphId + "/project") == QJsonObject{{"project_id", "home"}}
+              && service.bodies.value("POST /blueprints/projects/open") == QJsonObject{{"folder", "/home/you/elsewhere"}},
+              "update, move, delete and open-folder call their project routes");
+        client.abortAll();
+        client.setBaseUrl({});
+    }
+    {
+        BlueprintPreview offline(nullptr, false);
+        const auto listed = offline.projects();
+        bool missing = false;
+        for (const auto &value : listed) missing |= !value.toObject()["folder_exists"].toBool();
+        check(listed.size() == 4 && listed.at(0).toObject()["name"] == "My workflows"
+              && listed.at(2).toObject()["name"] == "Invoice sorter" && missing,
+              "offline previews list fixture projects, one with its folder missing");
+        QString duplicate, builtin;
+        offline.createProject({{"name", "invoice SORTER"}}, [&duplicate](const QJsonObject &, const QString &e) { duplicate = e; });
+        offline.deleteProject(listed.at(0).toObject()["id"].toString(),
+                              [&builtin](const QJsonObject &, const QString &e) { builtin = e; });
+        check(duplicate == "A project with that name exists" && !builtin.isEmpty() && offline.projects().size() == 4,
+              "offline previews refuse a duplicate name and deleting a built-in project");
+        QJsonObject made;
+        offline.createProject({{"name", "Ticket triage!"}}, [&made](const QJsonObject &reply, const QString &) { made = reply; });
+        check(made["folder"].toString().endsWith("/Magnite/projects/ticket-triage") && offline.projects().size() == 5,
+              "a new offline project gets a folder named from its slug");
+    }
+    return failures;
+}
+}  // namespace
+
 int runBlueprintChecks(const QString &captures) {
     int failures = 0;
+    failures += checkProjectCalls();
     auto check = [&failures](bool condition, const char *message) {
         failures += !condition;
         fprintf(stderr, "[blueprints] %s %s\n", condition ? "ok:" : "FAIL:", message);
