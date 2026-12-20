@@ -6,15 +6,20 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import sqlite3
-from typing import Annotated
+import tempfile
+from typing import Annotated, get_args
+from uuid import uuid4
+import zipfile
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 
 from fastapi import APIRouter, Header, HTTPException, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse
+from starlette.background import BackgroundTask
 from fastapi.routing import APIRoute
 
 from backend.blueprints.bindings import BindingResolver
@@ -25,7 +30,7 @@ from backend.blueprints.runtime import check_adapter, gguf_info, read_checkpoint
 from backend.blueprints.schemas import (
     SQLITE_MAX_INTEGER, Blueprint, BlueprintSummary, Contract, GenerationNode, NodeId, NodeTestRequest, Problems,
     Project, ProjectCreate, ProjectFolder, ProjectPatch, ProjectSummary, RegistryId, Revision, Run, RunRequest,
-    RunSummary, RunSurface, ValidationResult,
+    RunSummary, RunSurface, Tint, ValidationResult,
 )
 from backend.blueprints.store import BlueprintStore, RevisionConflict
 from backend.blueprints import examples
@@ -329,6 +334,10 @@ class ProjectMove(Contract):
     project_id: NodeId
 
 
+class ArchivePath(Contract):
+    path: ProjectFolder
+
+
 def _check_project(project_id: str | None) -> None:
     if project_id is not None and blueprint_runner().store.project(project_id) is None:
         raise HTTPException(404, detail="Project not found")
@@ -392,6 +401,7 @@ def _prepare(folder: Path, project_id: str, name: str) -> None:
 
 
 _NAME_EXISTS = "A project with that name exists"
+_TINTS = get_args(Tint)
 
 
 @router.get("/projects", response_model=list[ProjectSummary])
@@ -449,6 +459,88 @@ def open_project(body: FolderBody):
         raise HTTPException(409, detail=_NAME_EXISTS) from exc
     _prepare(folder, project_id, name)
     return _project_view(store.project(project_id), details=True)
+
+
+@router.post("/projects/import", response_model=Project, status_code=201)
+def import_project(body: ArchivePath):
+    """A project archive from Export project → a new project with its own folder and fresh workflow ids."""
+    store = blueprint_runner().store
+    source = Path(body.path).expanduser()
+    if not source.is_file():
+        raise HTTPException(422, detail=f"There is no file at {source}")
+    try:
+        with zipfile.ZipFile(source) as archive:
+            manifest, texts, files = project_folders.read_archive(archive)
+            fresh = {old: uuid4().hex for old in texts}
+            workflows = {}
+            for old, text in texts.items():
+                graph = json.loads(text)
+                for item in graph.get("nodes", []) if isinstance(graph, dict) else []:
+                    # Children pinned inside the archive point at their copies, first revision.
+                    if isinstance(item, dict) and item.get("kind") == "workflow" and item.get("blueprint_id") in fresh:
+                        item["blueprint_id"], item["revision"] = fresh[item["blueprint_id"]], 1
+                workflows[old] = Blueprint.model_validate(graph)
+                graph_for(workflows[old])
+            name = _free_name(str(manifest.get("name") or "").strip() or source.stem)
+            description = str(manifest.get("description") or "")[:500]
+            tint = manifest.get("tint") if manifest.get("tint") in _TINTS else "orange"
+            folder = _usable_folder(str(project_folders.free_folder(project_folders.default_parent(), name)))
+            created = False
+            project_id = None
+            try:
+                project_folders.extract_files(archive, files, folder)
+                created = True
+                project_id = store.create_project(name, description, tint, str(folder))
+                project_folders.prepare_folder(folder, project_id, name)
+                for old, blueprint in workflows.items():
+                    store.save(blueprint, fresh[old], expected_revision=0, project_id=project_id)
+            except BaseException:
+                if project_id is not None:
+                    for new in fresh.values():
+                        saved = store.revision(new)
+                        if saved is not None:
+                            store.delete(new, saved.revision)
+                    store.delete_project(project_id)
+                if created or folder.exists():
+                    shutil.rmtree(folder, ignore_errors=True)
+                raise
+    except project_folders.ArchiveTooLarge as exc:
+        raise HTTPException(413, detail=str(exc)) from exc
+    except Problems as exc:
+        raise _invalid(exc) from exc
+    except (zipfile.BadZipFile, ValidationError, ValueError, KeyError, OSError, UnicodeDecodeError) as exc:
+        reason = exc.strerror if isinstance(exc, OSError) and exc.strerror else str(exc)
+        raise HTTPException(422, detail=f"The project archive cannot be imported: {reason}") from exc
+    except sqlite3.IntegrityError as exc:
+        raise HTTPException(409, detail=_NAME_EXISTS) from exc
+    return _project_view(store.project(project_id), details=True)
+
+
+@router.post("/projects/{project_id}/export", response_class=FileResponse)
+def export_project(project_id: NodeId):
+    """A zip of the manifest, each workflow's latest revision and the folder's files (no symlinks)."""
+    store = blueprint_runner().store
+    row = _project_row(project_id)
+    workflows = {}
+    for summary in store.workflows(project_id):
+        revision = store.revision(summary.id)
+        if revision is not None:
+            workflows[summary.id] = revision.blueprint.model_dump_json(exclude_none=True)
+    manifest = {"magnite_project": 1, "id": row["id"], "name": row["name"], "description": row["description"],
+                "tint": row["tint"]}
+    handle, temporary = tempfile.mkstemp(prefix="magnite-project-", suffix=".zip")
+    os.close(handle)
+    try:
+        project_folders.write_archive(Path(temporary), manifest, workflows, Path(row["folder"]))
+    except project_folders.ArchiveTooLarge as exc:
+        os.unlink(temporary)
+        raise HTTPException(413, detail=str(exc)) from exc
+    except OSError as exc:
+        os.unlink(temporary)
+        raise HTTPException(500, detail=f"The project could not be exported: {exc.strerror or exc}") from exc
+    return FileResponse(temporary, media_type="application/zip",
+                        filename=f"{project_folders.slug(row['name'])}.zip",
+                        background=BackgroundTask(os.unlink, temporary))
 
 
 @router.get("/projects/{project_id}", response_model=Project)

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from contextlib import ExitStack
+import json
 import os
 from pathlib import Path
 import sqlite3
@@ -9,6 +10,7 @@ import stat
 import tempfile
 import time
 import unittest
+import zipfile
 from unittest.mock import patch
 
 from backend.blueprints import projects
@@ -435,6 +437,147 @@ class ProjectRouteTests(ProjectApiTestCase):
         self.assertTrue(workspace.is_dir())
         self.client.post(f"/blueprints/runs/{response.json()['id']}/cancel")
         self.approve_until_done(response)
+
+
+def child_graph(name="Child"):
+    return blueprint(
+        node("request", "input", "input", outputs={"value": STRING}),
+        node("result", "output", "output", inputs={"value": STRING}, outputs={"value": STRING}),
+        edges=[edge("request", "result")], name=name)
+
+
+def parent_graph(child):
+    return blueprint(
+        node("request", "input", "input", outputs={"value": STRING}),
+        node("call", "workflow", "run-blueprint", inputs={"request": STRING}, outputs={"result": STRING},
+             blueprint_id=child["id"], revision=child["revision"]),
+        node("result", "output", "output", inputs={"value": STRING}, outputs={"value": STRING}),
+        edges=[edge("request", "call", in_port="request"), edge("call", "result", out_port="result")],
+        name="Parent")
+
+
+class ProjectArchiveTests(ProjectApiTestCase):
+    def export(self, project_id):
+        response = self.client.post(f"/blueprints/projects/{project_id}/export")
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.headers["content-type"], "application/zip")
+        path = self.user / f"export-{project_id}.zip"
+        path.write_bytes(response.content)
+        return path
+
+    def import_zip(self, path, status=201):
+        response = self.client.post("/blueprints/projects/import", json={"path": str(path)})
+        self.assertEqual(response.status_code, status, response.text)
+        return response.json()
+
+    def test_round_trip_keeps_workflows_and_files(self):
+        project = self.create(description="Sort mail", tint="purple")
+        folder = Path(project["folder"])
+        (folder / "inbox" / "deep").mkdir(parents=True)
+        (folder / "inbox" / "deep" / "a.txt").write_text("hello")
+        (folder / "labels.csv").write_text("a,b\n")
+        child = self.save_in(project["id"], child_graph())
+        self.save_in(project["id"], parent_graph(child))
+        archive = self.export(project["id"])
+        with zipfile.ZipFile(archive) as zf:
+            names = set(zf.namelist())
+        self.assertIn("magnite-project.json", names)
+        self.assertIn("files/inbox/deep/a.txt", names)
+        self.assertNotIn("files/magnite-project.json", names)
+        self.assertIn(f"workflows/{child['id']}.json", names)
+
+        imported = self.import_zip(archive)
+        self.assertEqual((imported["name"], imported["description"], imported["tint"]),
+                         ("Ticket triage (2)", "Sort mail", "purple"))
+        self.assertNotEqual(imported["id"], project["id"])
+        new_folder = Path(imported["folder"])
+        self.assertEqual(new_folder, self.user / "Magnite" / "projects" / "ticket-triage-2")
+        self.assertEqual((new_folder / "inbox" / "deep" / "a.txt").read_text(), "hello")
+        self.assertEqual((new_folder / "labels.csv").read_text(), "a,b\n")
+        self.assertEqual(projects.read_manifest(new_folder)["id"], imported["id"])
+        self.assertEqual(sorted(w["name"] for w in imported["workflows"]), ["Child", "Parent"])
+        new_ids = {w["name"]: w["id"] for w in imported["workflows"]}
+        self.assertNotIn(child["id"], new_ids.values())
+        parent = self.client.get(f"/blueprints/{new_ids['Parent']}").json()["blueprint"]
+        call = next(n for n in parent["nodes"] if n["id"] == "call")
+        self.assertEqual((call["blueprint_id"], call["revision"]), (new_ids["Child"], 1))
+
+    def test_symlinks_are_not_exported(self):
+        project = self.create()
+        folder = Path(project["folder"])
+        (self.user / "secret.txt").write_text("outside")
+        try:
+            (folder / "link.txt").symlink_to(self.user / "secret.txt")
+        except (OSError, NotImplementedError):
+            self.skipTest("symlinks are not available")
+        with zipfile.ZipFile(self.export(project["id"])) as zf:
+            self.assertNotIn("files/link.txt", zf.namelist())
+
+    def test_too_large_a_folder_is_refused(self):
+        project = self.create()
+        (Path(project["folder"]) / "big.bin").write_bytes(b"x" * 2048)
+        with patch.object(projects, "ARCHIVE_LIMIT", 1024):
+            response = self.client.post(f"/blueprints/projects/{project['id']}/export")
+        self.assertEqual(response.status_code, 413, response.text)
+        self.assertIn("MB", response.json()["detail"])
+
+    def test_missing_project_and_missing_folder(self):
+        self.assertEqual(self.client.post("/blueprints/projects/nope/export").status_code, 404)
+        project = self.create()
+        self.save_in(project["id"], child_graph())
+        __import__("shutil").rmtree(project["folder"])
+        with zipfile.ZipFile(self.export(project["id"])) as zf:
+            self.assertEqual([n for n in zf.namelist() if n.startswith("files/")], [])
+
+    def write_zip(self, members, name="crafted.zip"):
+        path = self.user / name
+        with zipfile.ZipFile(path, "w") as zf:
+            for member, data in members.items():
+                zf.writestr(member, data)
+        return path
+
+    def manifest(self, name="Crafted"):
+        return json.dumps({"magnite_project": 1, "id": "c" * 32, "name": name})
+
+    def test_path_traversal_is_refused_and_nothing_is_written(self):
+        before = self.listing()
+        for bad in ("files/../evil.txt", "../evil.txt", "/abs/evil.txt", "files/a\\..\\evil.txt"):
+            with self.subTest(member=bad):
+                path = self.write_zip({"magnite-project.json": self.manifest(), bad: "x"})
+                response = self.import_zip(path, status=422)
+                self.assertIn("detail", response)
+        self.assertFalse((self.user / "evil.txt").exists())
+        self.assertFalse((self.user / "Magnite" / "projects" / "crafted").exists())
+        self.assertEqual(list(self.listing()), list(before))
+
+    def test_bad_archives_are_refused(self):
+        not_zip = self.user / "not.zip"
+        not_zip.write_text("plain text")
+        cases = {
+            "not a zip": not_zip,
+            "no manifest": self.write_zip({"files/a.txt": "x"}, "a.zip"),
+            "bad workflow": self.write_zip({"magnite-project.json": self.manifest(),
+                                            "workflows/x.json": "{\"version\": 1}"}, "b.zip"),
+            "missing file": self.user / "missing.zip",
+        }
+        for label, path in cases.items():
+            with self.subTest(case=label):
+                self.import_zip(path, status=422)
+        self.assertFalse((self.user / "Magnite" / "projects" / "crafted").exists())
+        self.assertNotIn("Crafted", self.listing())
+
+    def test_import_name_clash_gets_a_suffix(self):
+        self.create("Crafted")
+        imported = self.import_zip(self.write_zip({"magnite-project.json": self.manifest(),
+                                                   "files/notes/a.txt": "hi"}))
+        self.assertEqual(imported["name"], "Crafted (2)")
+        self.assertEqual((Path(imported["folder"]) / "notes" / "a.txt").read_text(), "hi")
+
+    def test_oversized_archive_is_refused(self):
+        path = self.write_zip({"magnite-project.json": self.manifest(), "files/big.bin": b"x" * 4096})
+        with patch.object(projects, "ARCHIVE_LIMIT", 1024):
+            self.import_zip(path, status=413)
+        self.assertNotIn("Crafted", self.listing())
 
 
 if __name__ == "__main__":

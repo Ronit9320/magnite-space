@@ -60,10 +60,12 @@ Source: `backend/src/backend/routes/blueprints.py`
 | POST | `/blueprints/import` | `import_blueprint` | — |
 | GET | `/blueprints/projects` | `list_projects` | — |
 | POST | `/blueprints/projects` | `create_project` | — |
+| POST | `/blueprints/projects/import` | `import_project` | — |
 | POST | `/blueprints/projects/open` | `open_project` | — |
 | DELETE | `/blueprints/projects/{project_id}` | `delete_project` | — |
 | GET | `/blueprints/projects/{project_id}` | `get_project` | — |
 | PATCH | `/blueprints/projects/{project_id}` | `patch_project` | — |
+| POST | `/blueprints/projects/{project_id}/export` | `export_project` | — |
 | GET | `/blueprints/runs` | `list_runs` | `panels/blueprintbackend.cpp` |
 | GET | `/blueprints/runs/{run_id}` | `get_run` | `panels/blueprintbackend.cpp`, `testing/toolmode_tests.cpp` |
 | POST | `/blueprints/runs/{run_id}/cancel` | `cancel_run` | `panels/blueprintbackend.cpp` |
