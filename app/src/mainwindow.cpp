@@ -563,15 +563,7 @@ void MainWindow::setupUi() {
     // Back / Forward over the panels visited; search in the middle; the model chip at the right.
     for (const auto &[name, icon, tip] : {std::tuple{"navBack", "chevron-left", "Back"},
                                           std::tuple{"navForward", "chevron-right", "Forward"}}) {
-        auto *nav = new Button(bar);
-        nav->setObjectName(name);
-        nav->setFlat(true);
-        nav->setProperty("themeIcon", icon);
-        nav->setFixedSize(32, 32);
-        nav->setIconSize(QSize(16, 16));
-        nav->setToolTip(tip);
-        nav->setAccessibleName(tip);
-        nav->setEnabled(false);
+        auto *nav = makeNavButton(bar, name, icon, tip);
         barLayout->addWidget(nav);
         (QString(name) == "navBack" ? m_navBack : m_navForward) = nav;
     }
@@ -861,13 +853,27 @@ void MainWindow::goForward() {
     m_walkingHistory = false;
 }
 
+Button *MainWindow::makeNavButton(QWidget *parent, const char *name, const char *icon, const QString &tip) {
+    auto *nav = new Button(parent);
+    nav->setObjectName(name);
+    nav->setFlat(true);
+    nav->setProperty("themeIcon", icon);
+    nav->setProperty("themeIconTone", "primary");
+    nav->setProperty("themeIconSize", 18);
+    nav->setFixedSize(32, 32);
+    nav->setIconSize(QSize(18, 18));
+    nav->setIcon(Theme::coloredIcon(icon, QColor(Theme::textPrimary()), 18));
+    nav->setToolTip(tip);
+    nav->setAccessibleName(tip);
+    nav->setEnabled(false);
+    return nav;
+}
+
 void MainWindow::syncNavButtons() {
     for (auto *nav : {m_navBack, m_navForward}) {
         if (!nav) continue;
         const bool can = nav == m_navBack ? m_panelHistory.canGoBack() : m_panelHistory.canGoForward();
-        nav->setEnabled(can);
-        nav->setIcon(Theme::coloredIcon(nav->property("themeIcon").toString(),
-                                        QColor(can ? Theme::textSecondary() : Theme::textMuted()), 16));
+        nav->setEnabled(can);   // the icon carries its own muted disabled state (Theme::coloredIcon)
     }
 }
 

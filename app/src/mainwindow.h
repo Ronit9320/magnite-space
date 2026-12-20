@@ -55,12 +55,17 @@ class AppStatusBar;
 class SearchField;
 class SearchPalette;
 
+class Button;
+
 class MainWindow : public QMainWindow {
     Q_OBJECT
 
 public:
     explicit MainWindow(QWidget *parent = nullptr);
     ~MainWindow() override;
+
+    // Title-bar back/forward button (also built by --ui-check to verify its icon states).
+    static Button *makeNavButton(QWidget *parent, const char *name, const char *icon, const QString &tip);
 
     void setSelfTestMode(bool enabled);
     void runSelfTest();

@@ -203,6 +203,10 @@ QIcon Theme::coloredIcon(const QString &lucideName, const QColor &color, int siz
     if (pm.isNull()) return QIcon();
     QIcon icon;
     icon.addPixmap(pm);
+    // Disabled icons are drawn in the muted ink, solid, so "unavailable" reads clearly (Qt's own disabled
+    // rendering washes the glyph out until it is barely there).
+    const QPixmap off = iconPixmap(lucideName, QColor(textMuted()), size, qApp->devicePixelRatio());
+    if (!off.isNull()) icon.addPixmap(off, QIcon::Disabled);
     return icon;
 }
 
@@ -355,7 +359,8 @@ void Theme::setDark(bool dark, bool animate) {
             button && button->property("themeIcon").isValid())
             button->setIcon(coloredIcon(button->property("themeIcon").toString(),
                 QColor(button->property("themeIconTone")=="error" ? statusError()
-                       : button->property("themeIconTone")=="accent" ? accentPrimary() : textSecondary()),
+                       : button->property("themeIconTone")=="accent" ? accentPrimary()
+                       : button->property("themeIconTone")=="primary" ? textPrimary() : textSecondary()),
                 button->property("themeIconSize").toInt() > 0 ? button->property("themeIconSize").toInt() : 18));
     }
     for (auto *window : updatingWindows) { window->setUpdatesEnabled(true); window->update(); }

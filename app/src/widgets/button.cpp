@@ -72,6 +72,9 @@ QRect Button::labelRect() const {
     // A flush label (a model name set as a link) starts exactly at the button's left edge, in line with the text around it.
     if (property("flushLabel").toBool()) return QRect(0,contents.top(),width(),contents.height()).intersected(rect().adjusted(0,2,0,-2));
     const int inset=isFlat() && text().isEmpty()?2:6;
+    // An icon-only button centres its icon in the whole button: the text padding from the style sheet would
+    // otherwise squeeze a 32px button's 18px icon down to a few pixels.
+    if (text().isEmpty() && !icon().isNull()) return rect().adjusted(inset,2,-inset,-2);
     return contents.intersected(rect().adjusted(inset,2,-inset,-2));
 }
 int Button::heightForWidth(int width) const {

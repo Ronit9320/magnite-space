@@ -32,6 +32,8 @@
 #include "searchitems.h"
 #include "widgets/searchpalette.h"
 #include "widgets/searchfield.h"
+#include "mainwindow.h"
+#include "widgets/button.h"
 #include "widgets/namedialog.h"
 #include "widgets/chathistorylist.h"
 #include <algorithm>
@@ -1159,6 +1161,48 @@ int runUiCheck(const QString &captures) {
     // Loading without a known end uses BusyDots; every progress bar shown must have a real range.
     IndeterminateBarWatcher barWatcher;
     qApp->installEventFilter(&barWatcher);
+    {
+        // Title bar back/forward: full-size chevrons, and a disabled state drawn in the muted ink (not Qt's faint wash).
+        QWidget bar;
+        Button *back=MainWindow::makeNavButton(&bar,"navBack","chevron-left","Back");
+        const auto ink=[](const QIcon &icon,QIcon::Mode mode) {
+            const QImage image=icon.pixmap(QSize(18,18),1.0,mode).toImage().convertToFormat(QImage::Format_ARGB32);
+            QColor best(Qt::transparent);
+            for (int y=0; y<image.height(); ++y) for (int x=0; x<image.width(); ++x) {
+                const QColor c=image.pixelColor(x,y); if (c.alpha()>best.alpha()) best=c;
+            }
+            return best;
+        };
+        const auto near=[](const QColor &a,const QColor &b) {
+            return qAbs(a.red()-b.red())<=12 && qAbs(a.green()-b.green())<=12 && qAbs(a.blue()-b.blue())<=12;
+        };
+        const QColor enabled=ink(back->icon(),QIcon::Normal), disabled=ink(back->icon(),QIcon::Disabled);
+        check(back->iconSize().width()>=18 && back->width()>=32,
+              QString("back and forward use full-size chevrons (icon %1px)").arg(back->iconSize().width()));
+        check(enabled.alpha()>=200 && near(enabled,QColor(Theme::textPrimary())),
+              "an enabled back button draws its chevron in the primary ink: "+enabled.name());
+        check(disabled.alpha()>=200 && near(disabled,QColor(Theme::textMuted())) && !near(disabled,enabled),
+              "a disabled back button draws a solid muted chevron, clearly unlike the enabled one: "+disabled.name(QColor::HexArgb));
+        // What is painted, not just the icon: an icon-only button must not squeeze its glyph into the text padding.
+        const auto glyph=[](QWidget *w) {
+            const QImage image=w->grab().toImage().convertToFormat(QImage::Format_ARGB32);
+            const QColor base=image.pixelColor(1,1);
+            QRect box;
+            for (int y=0; y<image.height(); ++y) for (int x=0; x<image.width(); ++x) {
+                const QColor c=image.pixelColor(x,y);
+                if (qAbs(c.red()-base.red())+qAbs(c.green()-base.green())+qAbs(c.blue()-base.blue())>90) box|=QRect(x,y,1,1);
+            }
+            return QSizeF(box.width()/image.devicePixelRatioF(),box.height()/image.devicePixelRatioF());
+        };
+        back->setEnabled(true); bar.resize(200,40); back->move(4,4); bar.show(); pump(40);
+        const QSizeF chevron=glyph(back);
+        check(chevron.height()>=8 && chevron.width()>=4,
+              QString("the back chevron is painted full size (%1x%2 px)").arg(chevron.width()).arg(chevron.height()));
+        auto *more=new Button(&bar); more->setFlat(true); more->setIcon(Theme::coloredIcon("ellipsis",QColor(Theme::textPrimary()),16));
+        more->setIconSize(QSize(16,16)); more->setFixedSize(28,24); more->move(60,8); more->show(); pump(40);
+        const QSizeF dots=glyph(more);
+        check(dots.width()>=10,QString("a small icon-only button paints its whole icon (ellipsis %1px wide)").arg(dots.width()));
+    }
     {
         QWidget host; auto *row=new QHBoxLayout(&host);
         auto *dots=new BusyDots(20,&host); row->addWidget(dots);
