@@ -205,10 +205,13 @@ struct Fixture : QTcpServer {
     QStringList sizesRequests;
     int sizesStatus = 200;
     int deleteStatus = 204;
+    // Models a check adds for a while (cleared again by that check).
+    QJsonArray extraModels;
     QByteArray localModelsJson() const {
         QJsonArray all{
             QJsonObject{{"id","studio/sample-model"},{"name","Sample local model"},{"source","huggingface"},{"ref","studio/sample-model"},{"architecture","llama"},{"size_mb",512},{"license","apache-2.0"}},
             QJsonObject{{"id","studio/long-model-name-for-layout-review-in-a-small-window"},{"name","Layout review"},{"source","local"},{"ref","studio/long-model-name-for-layout-review-in-a-small-window"},{"architecture","gpt2"},{"size_mb",120}}};
+        for (const auto &m : extraModels) all.append(m);
         QJsonArray shown;
         for (const auto &m : all) if (!removedModels.contains(m.toObject().value("id").toString())) shown.append(m);
         return QJsonDocument(shown).toJson(QJsonDocument::Compact);
@@ -1596,6 +1599,28 @@ int runUiCheck(const QString &captures) {
                 if (list->topLevelItem(i)->data(0, Qt::UserRole).toString() == id) { list->setCurrentItem(list->topLevelItem(i)); pump(); return true; }
             return false;
         };
+        {
+            // L1: an embedding model with a long snapshot path and a long training note. The detail pane must fit
+            // inside the Library at the widths the Library gets in the app (1280 and the 1024 minimum window).
+            fixture.extraModels = QJsonArray{QJsonObject{{"id","BAAI/bge-m3"},{"name","bge-m3"},{"source","huggingface"},{"ref","BAAI/bge-m3"},
+                {"architecture","XLMRobertaModel"},{"size_mb",2100},{"trainable",false},
+                {"path",QDir::homePath()+"/.cache/huggingface/hub/models--BAAI--bge-m3/snapshots/5617a9f61b028005a4858fdac845db406d8b39ab"},
+                {"trainable_reason","Embedding models turn text into vectors for Knowledge search; they can't be fine-tuned into a chat adapter."}}};
+            library.refreshSection("models"); pump(400);
+            library.showSection("models", "BAAI/bge-m3"); pump(200);
+            auto *detailScroll = library.findChild<QScrollArea *>("libraryDetailScroll");
+            for (int width : {998, 742}) {
+                library.resize(width, 700); pump(120);
+                const QRect pane = detailScroll ? QRect(detailScroll->mapTo(&library, QPoint(0, 0)), detailScroll->size()) : QRect();
+                const QStringList clipped = detailScroll ? TextFit::clippedText(detailScroll) : QStringList{"no detail pane"};
+                check(library.width() == width && detailScroll && detailScroll->isVisible() && pane.right() < library.width() && pane.bottom() < library.height(),
+                      QString("Library detail pane fits inside a %1px Library (Library %2px, pane right edge %3)").arg(width).arg(library.width()).arg(pane.right()));
+                check(clipped.isEmpty(), TextFit::describe(QString::number(width), "Library detail pane with a long path and note", clipped));
+            }
+            fixture.extraModels = QJsonArray{};
+            library.resize(1100, 720);
+            library.refreshSection("models"); pump(400);
+        }
         // Models
         library.showSection("models");
         pump();

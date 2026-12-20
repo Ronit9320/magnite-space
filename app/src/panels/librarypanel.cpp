@@ -159,7 +159,19 @@ const QHash<QString, QString> kLeftoverKinds = {
 // Long ids and paths wrap at their separators instead of widening the detail pane.
 QString breakable(QString value) {
     static const QRegularExpression separators("([/\\\\_.\\-])");
-    return value.replace(separators, "\\1" + QString(QChar(0x200B)));
+    value.replace(separators, "\\1" + QString(QChar(0x200B)));
+    // A long run with no separator (a snapshot hash) may still break, every 8 characters.
+    static const QRegularExpression longRun("[^\\s\\x{200B}]{16,}");
+    QString out;
+    qsizetype from = 0;
+    for (auto it = longRun.globalMatch(value); it.hasNext();) {
+        const auto match = it.next();
+        out += value.mid(from, match.capturedStart() - from);
+        const QString run = match.captured();
+        for (qsizetype i = 0; i < run.size(); i += 8) out += (i ? QString(QChar(0x200B)) : QString()) + run.mid(i, 8);
+        from = match.capturedEnd();
+    }
+    return out + value.mid(from);
 }
 
 QString capitalized(const QString &value) { return value.isEmpty() ? value : value.left(1).toUpper() + value.mid(1); }
