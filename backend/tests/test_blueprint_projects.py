@@ -7,6 +7,7 @@ from pathlib import Path
 import sqlite3
 import stat
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -14,6 +15,9 @@ from backend.blueprints import projects
 from backend.blueprints.schemas import Blueprint
 from backend.blueprints.store import BlueprintStore
 from backend.database import connection
+from backend.routes.blueprints import blueprint_runner
+from test_blueprint_triggers import inbox_graph
+from test_blueprint_workflows import WorkflowTestCase
 from test_blueprints import blueprint, edge, node
 
 STRING = {"type": "string"}
@@ -182,6 +186,255 @@ class ProjectFolderTests(unittest.TestCase):
         (folder / projects.MANIFEST).write_text("[1, 2]")
         self.assertIsNone(projects.read_manifest(folder))
         self.assertIsNone(projects.read_manifest(self.root / "missing"))
+
+
+class ProjectApiTestCase(WorkflowTestCase):
+    def setUp(self):
+        self.user = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(__import__("shutil").rmtree, self.user, True)
+        patcher = patch.dict(os.environ, {"HOME": str(self.user), "USERPROFILE": str(self.user)})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        super().setUp()
+
+    def create(self, name="Ticket triage", status=201, **fields):
+        response = self.client.post("/blueprints/projects", json={"name": name, **fields})
+        self.assertEqual(response.status_code, status, response.text)
+        return response.json()
+
+    def listing(self):
+        response = self.client.get("/blueprints/projects")
+        self.assertEqual(response.status_code, 200, response.text)
+        return {item["name"]: item for item in response.json()}
+
+    def save_in(self, project_id, graph=None):
+        response = self.client.post(f"/blueprints?project_id={project_id}", json=graph or blueprint(
+            node("request", "input", "input", outputs={"value": STRING}),
+            node("result", "output", "output", inputs={"value": STRING}, outputs={"value": STRING}),
+            edges=[edge("request", "result")]))
+        self.assertEqual(response.status_code, 201, response.text)
+        return response.json()
+
+    def approve_until_done(self, response, timeout=10):
+        self.assertEqual(response.status_code, 202, response.text)
+        path = f"/blueprints/runs/{response.json()['id']}"
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            run = self.client.get(path).json()
+            if run["status"] not in ("queued", "running"):
+                return run
+            for item in self.client.get(path + "/approvals").json():
+                if item["status"] == "pending":
+                    self.client.post(f"{path}/approvals/{item['id']}/decision", json={
+                        "decision": "approve_once", "fingerprint": item["fingerprint"]})
+            time.sleep(0.02)
+        self.fail("The run did not finish")
+
+
+class ProjectRouteTests(ProjectApiTestCase):
+    def test_builtins_are_listed_first(self):
+        names = list(self.listing())
+        self.assertEqual(names[:2], ["My workflows", "Examples"])
+        workflows = self.listing()["My workflows"]
+        self.assertEqual((workflows["builtin"], workflows["folder"]),
+                         ("workflows", str(self.home / "tool-workspace")))
+
+    def test_create_lists_and_writes_the_manifest(self):
+        created = self.create(description="Sort support mail", tint="blue")
+        folder = self.user / "Magnite" / "projects" / "ticket-triage"
+        self.assertEqual((created["folder"], created["workflows"], created["workflow_count"]),
+                         (str(folder), [], 0))
+        self.assertTrue(created["folder_exists"])
+        self.assertEqual(projects.read_manifest(folder)["id"], created["id"])
+        listed = self.listing()["Ticket triage"]
+        self.assertEqual((listed["workflow_count"], listed["tint"], listed["description"], listed["last_run"]),
+                         (0, "blue", "Sort support mail", None))
+        self.assertEqual(list(self.listing())[2], "Ticket triage")
+
+    def test_same_slug_gets_a_numbered_folder(self):
+        self.create("Ticket triage")
+        second = self.create("Ticket  triage!")
+        self.assertTrue(second["folder"].endswith("ticket-triage-2"))
+
+    def test_duplicate_name_conflicts(self):
+        self.create("Tickets")
+        response = self.client.post("/blueprints/projects", json={"name": "tickets"})
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertIn("name", response.json()["detail"])
+        self.assertEqual(self.client.post("/blueprints/projects", json={"name": "My Workflows"}).status_code, 409)
+
+    def test_bad_input_is_refused(self):
+        for body in ({"name": "  "}, {"name": "x" * 81}, {"name": "A", "tint": "pink"}, {"name": "A", "extra": 1},
+                     {"name": "A", "folder": "relative/path"}, {"name": "A", "folder": str(self.home / "models")}):
+            with self.subTest(body=body):
+                self.assertEqual(self.client.post("/blueprints/projects", json=body).status_code, 422)
+        self.assertNotIn("A", self.listing())
+
+    def test_chosen_folder_is_used(self):
+        folder = self.user / "Work" / "invoices"
+        created = self.create("Invoices", folder=str(folder))
+        self.assertEqual(created["folder"], str(folder))
+        self.assertTrue((folder / projects.MANIFEST).is_file())
+
+    def test_unknown_project_is_404(self):
+        for method, path in (("GET", "/blueprints/projects/nope"), ("PATCH", "/blueprints/projects/nope"),
+                             ("DELETE", "/blueprints/projects/nope")):
+            with self.subTest(method=method):
+                response = self.client.request(method, path, json={} if method == "PATCH" else None)
+                self.assertEqual(response.status_code, 404, response.text)
+        self.assertEqual(self.client.post("/blueprints?project_id=nope", json=blueprint(
+            node("request", "input", "input", outputs={"value": STRING}))).status_code, 404)
+
+    def test_saved_blueprint_joins_the_project_and_can_move(self):
+        project = self.create()
+        saved = self.save_in(project["id"])
+        detail = self.client.get(f"/blueprints/projects/{project['id']}").json()
+        self.assertEqual([w["id"] for w in detail["workflows"]], [saved["id"]])
+        self.assertEqual(detail["workflow_count"], 1)
+        listed = {b["id"]: b["project_id"] for b in self.client.get("/blueprints").json()}
+        self.assertEqual(listed[saved["id"]], project["id"])
+        other = self.create("Invoices")
+        moved = self.client.put(f"/blueprints/{saved['id']}/project", json={"project_id": other["id"]})
+        self.assertEqual(moved.status_code, 200, moved.text)
+        self.assertEqual(moved.json()["project_id"], other["id"])
+        self.assertEqual(self.client.get(f"/blueprints/projects/{project['id']}").json()["workflows"], [])
+        self.assertEqual(self.client.put(f"/blueprints/{saved['id']}/project", json={"project_id": "nope"}).status_code,
+                         404)
+        self.assertEqual(self.client.put("/blueprints/nope/project", json={"project_id": other["id"]}).status_code,
+                         404)
+
+    def test_new_blueprint_by_put_takes_the_project(self):
+        project = self.create()
+        blueprint_id = "a" * 32
+        response = self.client.put(f"/blueprints/{blueprint_id}?expected_revision=0&project_id={project['id']}",
+                                   json=inbox_graph())
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(blueprint_runner().store.project_of(blueprint_id), project["id"])
+
+    def test_patch_renames_and_repoints_without_copying(self):
+        project = self.create()
+        old = Path(project["folder"])
+        (old / "keep.txt").write_text("mine")
+        new = self.user / "Elsewhere" / "tickets"
+        response = self.client.patch(f"/blueprints/projects/{project['id']}",
+                                     json={"name": "Support", "tint": "green", "folder": str(new)})
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertEqual((body["name"], body["tint"], body["folder"]), ("Support", "green", str(new)))
+        self.assertEqual(projects.read_manifest(new)["name"], "Support")
+        self.assertEqual((old / "keep.txt").read_text(), "mine")
+        self.assertFalse((new / "keep.txt").exists())
+        self.create("Invoices")
+        self.assertEqual(self.client.patch(f"/blueprints/projects/{project['id']}",
+                                           json={"name": "invoices"}).status_code, 409)
+        self.assertEqual(self.client.patch(f"/blueprints/projects/{project['id']}",
+                                           json={"folder": "relative"}).status_code, 422)
+
+    def test_run_writes_into_the_project_folder(self):
+        project = self.create()
+        folder = Path(project["folder"])
+        (folder / "inbox").mkdir()
+        (folder / "inbox" / "a.txt").write_text("hello")
+        (folder / "out").mkdir()
+        saved = self.save_in(project["id"], inbox_graph())
+        run = self.approve_until_done(self.client.post(f"/blueprints/{saved['id']}/runs", json={
+            "mode": "local", "revision": saved["revision"], "inputs": {"folder": "inbox", "only": ["a.txt"]}}))
+        self.assertEqual(run["status"], "passed", run.get("error"))
+        self.assertTrue((folder / "out" / "report.json").is_file())
+        self.assertEqual(run["snapshot"]["request"]["working_directory"], str(folder))
+        listed = self.listing()["Ticket triage"]
+        self.assertEqual((listed["last_run"]["id"], listed["last_run"]["status"]), (run["id"], "passed"))
+        runs = self.client.get(f"/blueprints/runs?project_id={project['id']}").json()
+        self.assertEqual([item["id"] for item in runs], [run["id"]])
+        self.assertEqual(self.client.get("/blueprints/runs?project_id=" + self.listing()["Examples"]["id"]).json(), [])
+
+    def test_missing_folder_is_reported_and_can_be_located(self):
+        project = self.create()
+        folder = Path(project["folder"])
+        saved = self.save_in(project["id"], inbox_graph())
+        moved = self.user / "Moved" / "tickets"
+        moved.parent.mkdir()
+        folder.rename(moved)
+        self.assertFalse(self.listing()["Ticket triage"]["folder_exists"])
+        response = self.client.post(f"/blueprints/{saved['id']}/runs", json={
+            "mode": "local", "revision": saved["revision"], "inputs": {"folder": "inbox", "only": []}})
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertIn("Locate", response.json()["detail"])
+        self.assertFalse(folder.exists())  # Not recreated somewhere surprising.
+        opened = self.client.post("/blueprints/projects/open", json={"folder": str(moved)})
+        self.assertEqual(opened.status_code, 200, opened.text)
+        self.assertEqual((opened.json()["id"], opened.json()["folder"]), (project["id"], str(moved)))
+        self.assertTrue(self.listing()["Ticket triage"]["folder_exists"])
+
+    def test_open_adopts_a_folder_without_a_manifest(self):
+        folder = self.user / "Research" / "Paper notes"
+        folder.mkdir(parents=True)
+        opened = self.client.post("/blueprints/projects/open", json={"folder": str(folder)})
+        self.assertEqual(opened.status_code, 200, opened.text)
+        self.assertEqual((opened.json()["name"], opened.json()["folder"]), ("Paper notes", str(folder)))
+        self.assertEqual(projects.read_manifest(folder)["id"], opened.json()["id"])
+        again = self.client.post("/blueprints/projects/open", json={"folder": str(folder)})
+        self.assertEqual(again.json()["id"], opened.json()["id"])  # Opening twice finds the same project.
+        other = self.user / "Other" / "Paper notes"
+        other.mkdir(parents=True)
+        third = self.client.post("/blueprints/projects/open", json={"folder": str(other)})
+        self.assertEqual(third.json()["name"], "Paper notes (2)")
+        for bad in (str(self.user / "missing"), "relative", str(self.home)):
+            with self.subTest(folder=bad):
+                self.assertEqual(self.client.post("/blueprints/projects/open", json={"folder": bad}).status_code, 422)
+
+    def test_open_with_an_unknown_manifest_creates_a_project(self):
+        folder = self.user / "Shared"
+        projects.prepare_folder(folder, "f" * 32, "From a friend")
+        opened = self.client.post("/blueprints/projects/open", json={"folder": str(folder)}).json()
+        self.assertEqual(opened["name"], "From a friend")
+        self.assertEqual(projects.read_manifest(folder)["id"], opened["id"])
+
+    def test_delete_keeps_the_folder_and_moves_workflows_home(self):
+        project = self.create()
+        saved = self.save_in(project["id"])
+        response = self.client.delete(f"/blueprints/projects/{project['id']}")
+        self.assertEqual(response.status_code, 204, response.text)
+        self.assertTrue(Path(project["folder"]).is_dir())
+        workflows = self.listing()["My workflows"]["id"]
+        self.assertEqual(blueprint_runner().store.project_of(saved["id"]), workflows)
+        self.assertNotIn("Ticket triage", self.listing())
+
+    def test_builtins_cannot_be_deleted(self):
+        for name in ("My workflows", "Examples"):
+            with self.subTest(name=name):
+                response = self.client.delete(f"/blueprints/projects/{self.listing()[name]['id']}")
+                self.assertEqual(response.status_code, 409, response.text)
+
+    def test_delete_during_an_active_run_conflicts(self):
+        project = self.create()
+        folder = Path(project["folder"])
+        (folder / "inbox").mkdir()
+        (folder / "inbox" / "a.txt").write_text("hello")
+        saved = self.save_in(project["id"], inbox_graph())
+        response = self.client.post(f"/blueprints/{saved['id']}/runs", json={
+            "mode": "local", "revision": saved["revision"], "inputs": {"folder": "inbox", "only": ["a.txt"]}})
+        self.assertEqual(response.status_code, 202, response.text)
+        path = f"/blueprints/runs/{response.json()['id']}"
+        deadline = time.monotonic() + 8
+        while time.monotonic() < deadline and not self.client.get(path + "/approvals").json():
+            time.sleep(0.02)  # Waiting on an approval: the run is active.
+        conflict = self.client.delete(f"/blueprints/projects/{project['id']}")
+        self.assertEqual(conflict.status_code, 409, conflict.text)
+        self.client.post(path + "/cancel")
+        self.approve_until_done(response)
+        self.assertEqual(self.client.delete(f"/blueprints/projects/{project['id']}").status_code, 204)
+
+    def test_my_workflows_run_creates_its_folder_as_before(self):
+        saved = self.save(inbox_graph())
+        workspace = self.home / "tool-workspace"
+        __import__("shutil").rmtree(workspace, ignore_errors=True)
+        response = self.client.post(f"/blueprints/{saved['id']}/runs", json={
+            "mode": "local", "revision": saved["revision"], "inputs": {"folder": ".", "only": []}})
+        self.assertEqual(response.status_code, 202, response.text)
+        self.assertTrue(workspace.is_dir())
+        self.client.post(f"/blueprints/runs/{response.json()['id']}/cancel")
+        self.approve_until_done(response)
 
 
 if __name__ == "__main__":

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime
 import json
 import os
 from pathlib import Path
@@ -18,10 +19,12 @@ from fastapi.routing import APIRoute
 
 from backend.blueprints.bindings import BindingResolver
 from backend.blueprints.graph import graph_for
-from backend.blueprints.runner import BlueprintRunner, RunnerUnavailable, storage_message
+from backend.blueprints import projects as project_folders
+from backend.blueprints.runner import BlueprintRunner, ProjectFolderMissing, RunnerUnavailable, storage_message
 from backend.blueprints.runtime import check_adapter, gguf_info, read_checkpoint
 from backend.blueprints.schemas import (
-    SQLITE_MAX_INTEGER, Blueprint, BlueprintSummary, GenerationNode, NodeId, NodeTestRequest, Problems, RegistryId, Revision, Run, RunRequest,
+    SQLITE_MAX_INTEGER, Blueprint, BlueprintSummary, Contract, GenerationNode, NodeId, NodeTestRequest, Problems,
+    Project, ProjectCreate, ProjectFolder, ProjectPatch, ProjectSummary, RegistryId, Revision, Run, RunRequest,
     RunSummary, RunSurface, ValidationResult,
 )
 from backend.blueprints.store import BlueprintStore, RevisionConflict
@@ -64,11 +67,13 @@ _runner: BlueprintRunner | None = None
 RevisionQuery = Annotated[int | None, Query(ge=1, le=SQLITE_MAX_INTEGER)]
 Limit = Annotated[int, Query(ge=1, le=100)]
 Offset = Annotated[int, Query(ge=0, le=SQLITE_MAX_INTEGER)]
+ProjectQuery = Annotated[NodeId | None, Query()]
 
 
 def blueprint_setup() -> None:
     global _runner
     store = BlueprintStore(os.path.join(app_home(), "blueprints.db"))
+    store.ensure_builtin_projects(Path(app_home()).absolute() / "tool-workspace")
     _runner = BlueprintRunner(store, BindingResolver(_get_registry(), _get_store(), _get_datasets()))
     _runner.scheduler.start()
     TrainingHooks.dataset = lambda dataset_id: _get_datasets().get(dataset_id)
@@ -157,12 +162,13 @@ def list_blueprints(limit: Limit = 50, offset: Offset = 0):
 
 
 @router.post("", response_model=Revision, status_code=201, response_model_exclude_none=True)
-def create_blueprint(body: Blueprint):
+def create_blueprint(body: Blueprint, project_id: ProjectQuery = None):
+    _check_project(project_id)
     try:
         graph_for(body)
     except Problems as exc:
         raise _invalid(exc) from exc
-    return blueprint_runner().store.save(body)
+    return blueprint_runner().store.save(body, project_id=project_id)
 
 
 @router.post("/validate", response_model=ValidationResult, response_model_exclude_none=True)
@@ -242,19 +248,20 @@ def blueprint_checkpoint(model_id: RegistryId):
 
 
 @router.post("/import", response_model=Revision, status_code=201, response_model_exclude_none=True)
-def import_blueprint(body: Blueprint):
+def import_blueprint(body: Blueprint, project_id: ProjectQuery = None):
+    _check_project(project_id)
     runner = blueprint_runner()
     try:
         runner.validate(body)
     except Problems as exc:
         raise _invalid(exc) from exc
-    return runner.store.save(body)
+    return runner.store.save(body, project_id=project_id)
 
 
 @router.get("/runs", response_model=list[RunSummary])
 def list_runs(blueprint_id: str | None = None, limit: Limit = 50, offset: Offset = 0,
-              surface: RunSurface | None = None, active: bool = False):
-    return blueprint_runner().store.history(blueprint_id, limit, offset, surface, active)
+              surface: RunSurface | None = None, active: bool = False, project_id: ProjectQuery = None):
+    return blueprint_runner().store.history(blueprint_id, limit, offset, surface, active, project_id=project_id)
 
 
 @router.get("/runs/{run_id}", response_model=Run, response_model_exclude_none=True)
@@ -310,6 +317,197 @@ async def run_events(run_id: str, after: Offset = 0,
             await asyncio.sleep(0.2)
 
     return StreamingResponse(stream(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
+
+
+# ---- Projects: blueprints grouped with one folder on disk. Declared before /{blueprint_id}. ----
+
+class FolderBody(Contract):
+    folder: ProjectFolder
+
+
+class ProjectMove(Contract):
+    project_id: NodeId
+
+
+def _check_project(project_id: str | None) -> None:
+    if project_id is not None and blueprint_runner().store.project(project_id) is None:
+        raise HTTPException(404, detail="Project not found")
+
+
+def _project_row(project_id: str):
+    row = blueprint_runner().store.project(project_id)
+    if row is None:
+        raise HTTPException(404, detail="Project not found")
+    return row
+
+
+def _project_view(row, *, details: bool = False) -> dict:
+    store = blueprint_runner().store
+    workflows = store.workflows(row["id"])
+    runs = store.history(None, 1, 0, project_id=row["id"], tests=False)
+    # "Modified" means the project or any of its workflows.
+    updated = max([datetime.fromisoformat(row["updated_at"])] + [workflow.updated_at for workflow in workflows])
+    view = {"id": row["id"], "name": row["name"], "description": row["description"], "tint": row["tint"],
+            "folder": row["folder"], "folder_exists": Path(row["folder"]).is_dir(), "builtin": row["builtin"],
+            "workflow_count": len(workflows), "last_run": runs[0] if runs else None, "updated_at": updated}
+    if details:
+        view["workflows"] = workflows
+    return view
+
+
+def _name_taken(name: str, except_id: str | None = None) -> bool:
+    return any(row["name"].lower() == name.lower() and row["id"] != except_id
+               for row in blueprint_runner().store.projects())
+
+
+def _free_name(name: str) -> str:
+    """The name, or "name (2)", "name (3)" … when another project has it; at most 80 characters."""
+    base = name.strip()[:80] or "Project"
+    label, number = base, 2
+    while _name_taken(label):
+        suffix = f" ({number})"
+        label, number = base[:80 - len(suffix)].rstrip() + suffix, number + 1
+    return label
+
+
+def _usable_folder(path: str, project_id: str | None = None) -> Path:
+    """A checked folder that no other project's manifest claims."""
+    try:
+        folder = project_folders.check_folder(path)
+    except ValueError as exc:
+        raise HTTPException(422, detail=str(exc)) from exc
+    manifest = project_folders.read_manifest(folder) if folder.is_dir() else None
+    if manifest and manifest["id"] != project_id:
+        owner = blueprint_runner().store.project(manifest["id"])
+        if owner is not None:
+            raise HTTPException(409, detail=f"That folder belongs to the project {owner['name']}")
+    return folder
+
+
+def _prepare(folder: Path, project_id: str, name: str) -> None:
+    try:
+        project_folders.prepare_folder(folder, project_id, name)
+    except OSError as exc:
+        raise HTTPException(422, detail=f"The project folder could not be set up: {exc.strerror or exc}") from exc
+
+
+_NAME_EXISTS = "A project with that name exists"
+
+
+@router.get("/projects", response_model=list[ProjectSummary])
+def list_projects():
+    return [_project_view(row) for row in blueprint_runner().store.projects()]
+
+
+@router.post("/projects", response_model=Project, status_code=201)
+def create_project(body: ProjectCreate):
+    if body.template is not None:
+        raise HTTPException(422, detail="Templates are not available yet")
+    store = blueprint_runner().store
+    if _name_taken(body.name):
+        raise HTTPException(409, detail=_NAME_EXISTS)
+    if body.folder is not None:
+        folder = _usable_folder(body.folder)
+    else:
+        folder = _usable_folder(str(project_folders.free_folder(project_folders.default_parent(), body.name)))
+    try:
+        project_id = store.create_project(body.name, body.description, body.tint, str(folder))
+    except sqlite3.IntegrityError as exc:
+        raise HTTPException(409, detail=_NAME_EXISTS) from exc
+    try:
+        _prepare(folder, project_id, body.name)
+    except HTTPException:
+        store.delete_project(project_id)
+        raise
+    return _project_view(store.project(project_id), details=True)
+
+
+@router.post("/projects/open", response_model=Project)
+def open_project(body: FolderBody):
+    """Re-link a moved project by its manifest, or make a project for a folder that has none."""
+    store = blueprint_runner().store
+    try:
+        folder = project_folders.check_folder(body.folder)
+    except ValueError as exc:
+        raise HTTPException(422, detail=str(exc)) from exc
+    if not folder.is_dir():
+        raise HTTPException(422, detail=f"There is no folder at {folder}")
+    manifest = project_folders.read_manifest(folder)
+    row = store.project(manifest["id"]) if manifest else None
+    if row is None:
+        # The same folder opened again (or its manifest lost): the project that already points there.
+        row = next((item for item in store.projects() if project_folders.same_folder(item["folder"], folder)), None)
+    if row is not None:
+        store.update_project(row["id"], folder=str(folder))
+        if row["builtin"] is None:
+            _prepare(folder, row["id"], row["name"])
+        return _project_view(store.project(row["id"]), details=True)
+    name = _free_name((manifest or {}).get("name", "").strip() or folder.name)
+    try:
+        project_id = store.create_project(name, "", "orange", str(folder))
+    except sqlite3.IntegrityError as exc:
+        raise HTTPException(409, detail=_NAME_EXISTS) from exc
+    _prepare(folder, project_id, name)
+    return _project_view(store.project(project_id), details=True)
+
+
+@router.get("/projects/{project_id}", response_model=Project)
+def get_project(project_id: NodeId):
+    return _project_view(_project_row(project_id), details=True)
+
+
+@router.patch("/projects/{project_id}", response_model=Project)
+def patch_project(project_id: NodeId, body: ProjectPatch):
+    """Rename, describe, tint or re-point a project. A new folder is used as it is: nothing is copied."""
+    store = blueprint_runner().store
+    row = _project_row(project_id)
+    fields = body.model_dump(exclude_none=True)
+    name = fields.get("name", row["name"])
+    if "name" in fields and _name_taken(name, project_id):
+        raise HTTPException(409, detail=_NAME_EXISTS)
+    if "folder" in fields:
+        folder = _usable_folder(fields["folder"], project_id)
+        _prepare(folder, project_id, name)
+        fields["folder"] = str(folder)
+    try:
+        store.update_project(project_id, **fields)
+    except sqlite3.IntegrityError as exc:
+        raise HTTPException(409, detail=_NAME_EXISTS) from exc
+    if "name" in fields and "folder" not in fields:
+        current = Path(row["folder"])
+        manifest = project_folders.read_manifest(current)
+        if manifest and manifest["id"] == project_id:
+            try:
+                project_folders.prepare_folder(current, project_id, name)
+            except OSError:
+                pass  # The database keeps the name; the manifest is refreshed on the next change.
+    return _project_view(store.project(project_id), details=True)
+
+
+@router.delete("/projects/{project_id}", status_code=204)
+def delete_project(project_id: NodeId):
+    """Forget a project. Its folder and files stay on disk; its workflows move to My workflows."""
+    store = blueprint_runner().store
+    row = _project_row(project_id)
+    if row["builtin"] is not None:
+        raise HTTPException(409, detail=f"{row['name']} is built in and cannot be deleted")
+    if store.history(None, 1, 0, active=True, project_id=project_id):
+        raise HTTPException(409, detail="A run in this project is still going. Stop it, then delete the project.")
+    try:
+        store.delete_project(project_id)
+    except ValueError as exc:
+        raise HTTPException(409, detail=str(exc)) from exc
+    return Response(status_code=204)
+
+
+@router.put("/{blueprint_id}/project", response_model=BlueprintSummary)
+def move_to_project(blueprint_id: NodeId, body: ProjectMove):
+    store = blueprint_runner().store
+    revision = _revision(blueprint_id)
+    _project_row(body.project_id)
+    store.assign(blueprint_id, body.project_id)
+    return BlueprintSummary(id=revision.id, revision=revision.revision, updated_at=revision.updated_at,
+                            name=revision.blueprint.name, project_id=body.project_id)
 
 
 @router.get("/connections")
@@ -421,7 +619,9 @@ def get_blueprint(blueprint_id: str, revision: RevisionQuery = None):
 
 @router.put("/{blueprint_id}", response_model=Revision, response_model_exclude_none=True)
 def update_blueprint(blueprint_id: NodeId, body: Blueprint,
-                     expected_revision: Annotated[int | None, Query(ge=0, le=SQLITE_MAX_INTEGER)] = None):
+                     expected_revision: Annotated[int | None, Query(ge=0, le=SQLITE_MAX_INTEGER)] = None,
+                     project_id: ProjectQuery = None):
+    _check_project(project_id)  # Used only when this save creates the blueprint.
     try:
         graph_for(body)
     except Problems as exc:
@@ -429,7 +629,8 @@ def update_blueprint(blueprint_id: NodeId, body: Blueprint,
     try:
         if expected_revision == 0 and not re.fullmatch(r"[a-f0-9]{32}", blueprint_id):
             raise HTTPException(422, detail="A new blueprint ID must contain 32 hexadecimal characters")
-        saved = blueprint_runner().store.save(body, blueprint_id, expected_revision=expected_revision)
+        saved = blueprint_runner().store.save(body, blueprint_id, expected_revision=expected_revision,
+                                              project_id=project_id)
     except RevisionConflict as exc:
         raise HTTPException(409, detail=str(exc)) from exc
     if saved is None:
@@ -506,6 +707,8 @@ def start_run(blueprint_id: str, body: RunRequest, request: Request, surface: Ru
         return blueprint_runner().start(revision, body, surface=surface)
     except Problems as exc:
         raise _invalid(exc) from exc
+    except ProjectFolderMissing as exc:
+        raise HTTPException(409, detail=str(exc)) from exc
     except RunnerUnavailable as exc:
         raise HTTPException(503, detail=str(exc)) from exc
 

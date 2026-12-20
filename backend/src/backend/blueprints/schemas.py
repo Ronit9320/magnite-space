@@ -449,7 +449,13 @@ class Run(RunSummary):
 
 # ---- Projects: blueprints grouped with one folder on disk ----
 
-ProjectName = Annotated[Text, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
+def _not_blank(value: str) -> str:
+    if not value:
+        raise ValueError("Give the project a name")
+    return value
+
+
+ProjectName = Annotated[Text, StringConstraints(strip_whitespace=True, max_length=80), AfterValidator(_not_blank)]
 ProjectDescription = Annotated[Text, StringConstraints(max_length=500)]
 ProjectFolder = Annotated[Text, StringConstraints(min_length=1, max_length=4096)]
 Tint = Literal["orange", "purple", "blue", "green", "amber", "slate"]

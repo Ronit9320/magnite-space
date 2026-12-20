@@ -62,6 +62,13 @@ def check_folder(path: str) -> Path:
     return folder
 
 
+def same_folder(first: str | Path, second: str | Path) -> bool:
+    """One folder by identity when both exist, else by normalised spelling."""
+    if _same(Path(first), Path(second)):
+        return True
+    return os.path.normcase(os.path.abspath(first)) == os.path.normcase(os.path.abspath(second))
+
+
 def prepare_folder(path: Path, project_id: str, name: str) -> None:
     """Create the folder if needed and write (or refresh) its manifest in one replace."""
     path.mkdir(parents=True, exist_ok=True)

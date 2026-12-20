@@ -421,11 +421,17 @@ class BlueprintStore:
                 "passed": passed, "first": first}
 
     def history(self, blueprint_id: str | None, limit: int, offset: int,
-                surface: RunSurface | None = None, active: bool = False) -> list[RunSummary]:
+                surface: RunSurface | None = None, active: bool = False, *,
+                project_id: str | None = None, tests: bool = True) -> list[RunSummary]:
         clauses, params = [], []
         if blueprint_id is not None:
             clauses.append("blueprint_id = ?")
             params.append(blueprint_id)
+        if project_id is not None:
+            clauses.append(f"blueprint_id IN (SELECT id FROM ({_LATEST}) WHERE project_id = ?)")
+            params.append(project_id)
+        if not tests:
+            clauses.append("json_extract(summary, '$.test_node') IS NULL")
         if surface is not None:
             clauses.append("COALESCE(json_extract(summary, '$.surface'), 'blueprints') = ?")
             params.append(surface)
