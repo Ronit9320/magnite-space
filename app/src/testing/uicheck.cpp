@@ -1206,6 +1206,18 @@ int runChatHeaderChecks(const QString &captures) {
     auto *logo=chat.findChild<QWidget *>("conversationLogo"); auto *eyebrow=chat.findChild<QWidget *>("chatEyebrow");
     check(greeting && greeting->isVisible() && starters>=2 && starters<=3 && !(logo && logo->isVisible()) && !(eyebrow && eyebrow->isVisible()),
           QString("an empty chat shows the greeting and %1 starter prompts, without the logo or eyebrow").arg(starters));
+    {
+        // C8: the three starters stay on one row and shrink, with the Knowledge pane closed and open.
+        const auto oneRow=[&] { QSet<int> ys; int n=0; for (auto *b : chat.findChildren<QPushButton *>("promptSuggestion")) if (b->isVisible()) { ys.insert(b->mapTo(&chat,QPoint(0,0)).y()); ++n; } return n==3 && ys.size()==1; };
+        const bool closed=oneRow();
+        auto *knowledgeToggle=chat.findChild<QPushButton *>("conversationKnowledgeToggle");
+        if (knowledgeToggle) knowledgeToggle->setChecked(true);
+        chat.resize(900,760); pump(60);
+        const bool open=oneRow();
+        if (knowledgeToggle) knowledgeToggle->setChecked(false);
+        chat.resize(1100,760); pump(60);
+        check(closed && open,QString("C8: the starters keep one row with the Knowledge pane closed (%1) and open (%2)").arg(closed).arg(open));
+    }
     check(!chat.findChild<QListWidget *>("historyList") && !chat.findChild<QWidget *>("historyNew"),
           "Chat has no chat list of its own (the sidebar's Recents is the list)");
     check(!chat.findChild<QLabel *>("conversationUtilization"),"Chat leaves GPU use to the sidebar and status bar");
@@ -1229,7 +1241,61 @@ int runChatHeaderChecks(const QString &captures) {
         }
     }
     check(ordered,"the chat header holds the title, adapter, context (once known), settings and knowledge, in that order on one row");
+    {
+        // C1: plug icon and chevron on the adapter chip, sliders for settings, a divider under the header,
+        // and the title's chevron even on a new chat.
+        auto *chevron=adapter ? adapter->findChild<QLabel *>("chatAdapterChevron") : nullptr;
+        QFrame *rule=nullptr; for (auto *f : chat.findChildren<QFrame *>("hairline")) if (f->property("chatHeaderRule").toBool()) rule=f;
+        check(adapter && !adapter->icon().isNull() && adapter->property("chipIcon").toString()=="plug" && chevron && chevron->isVisibleTo(adapter) &&
+              chevron->geometry().left()>adapter->width()/2,"C1: the adapter chip has a plug icon and a chevron");
+        check(settings && settings->property("themeIcon").toString()=="sliders-horizontal","C1: model settings use the sliders icon");
+        check(rule && rule->height()==1 && header &&
+              rule->mapTo(&chat,QPoint(0,0)).y()>=header->mapTo(&chat,QPoint(0,0)).y()+header->height()-1,"C1: a divider runs under the chat header");
+        check(title && title->property("alwaysChevron").toBool(),"C1: the title shows its chevron on a new chat too");
+        auto *composerKnowledge=chat.findChild<QPushButton *>("composerKnowledgeToggle");
+        if (composerKnowledge) composerKnowledge->click();
+        pump(20);
+        const QImage icon=knowledge ? knowledge->icon().pixmap(18,18).toImage() : QImage(); QColor ink;
+        for (int y=0;y<icon.height() && !ink.isValid();++y) for (int x=0;x<icon.width();++x) if (icon.pixelColor(x,y).alpha()>200) { ink=icon.pixelColor(x,y); break; }
+        const QColor accent(Theme::accentPrimary());
+        check(ink.isValid() && qAbs(ink.red()-accent.red())+qAbs(ink.green()-accent.green())+qAbs(ink.blue()-accent.blue())<=24,
+              "C1: the header's Knowledge icon turns orange while Knowledge is on");
+        if (composerKnowledge) composerKnowledge->click();
+        pump(20);
+    }
     check(title && title->text()=="New chat" && !title->isEnabled(),"a new, unsaved chat is titled New chat with nothing to rename");
+    {
+        // C2, C4: the composer's bottom row: paperclip, Knowledge chip, Chat | Tool mode, the hint and a round send;
+        // nothing under the composer but problems.
+        auto *composer=chat.findChild<QWidget *>("chatComposer");
+        auto *attach=composer ? composer->findChild<QPushButton *>("composerAttach") : nullptr;
+        auto *knowledgeChip=composer ? composer->findChild<QPushButton *>("composerKnowledgeToggle") : nullptr;
+        QPushButton *chatMode=nullptr, *toolMode=nullptr;
+        if (composer) for (auto *b : composer->findChildren<QPushButton *>("conversationMode")) (b->text()=="Chat" ? chatMode : toolMode)=b;
+        auto *hint=composer ? composer->findChild<QLabel *>("composerHint") : nullptr;
+        auto *send=composer ? composer->findChild<QPushButton *>("primaryBtn") : nullptr;
+        bool rowOk=attach && knowledgeChip && chatMode && toolMode && hint && send;
+        if (rowOk) {
+            QList<QWidget *> row{attach,knowledgeChip,chatMode,toolMode,hint,send}; int x=-1;
+            for (auto *w : row) { const int left=w->mapTo(composer,QPoint(0,0)).x(); rowOk&=w->isVisible() && left>x; x=left+w->width()-1; }
+        }
+        check(rowOk && attach->property("themeIcon").toString()=="paperclip" && knowledgeChip->text()=="Knowledge off" &&
+              hint->text()=="Shift+Enter for a new line" && send->text().isEmpty() && send->width()==send->height() && send->accessibleName()=="Send",
+              QString("C2: paperclip, Knowledge chip, Chat | Tool mode, the hint and a round send share the composer's row (%1 %2 %3 %4 %5 %6, row %7, send %8x%9)")
+                  .arg(attach!=nullptr).arg(knowledgeChip!=nullptr).arg(chatMode!=nullptr).arg(toolMode!=nullptr).arg(hint!=nullptr).arg(send!=nullptr)
+                  .arg(rowOk).arg(send?send->width():0).arg(send?send->height():0));
+        bool hintLines=false;
+        for (auto *label : chat.findChildren<QLabel *>())
+            if (label->isVisible() && (label->text().startsWith("Enter to send") || label->text()=="Ready." || label->text().startsWith("No inference engine")))
+                hintLines=true;
+        check(!hintLines,"C4: no hint or Ready lines under the composer");
+        if (knowledgeChip) knowledgeChip->click();
+        pump(20);
+        check(knowledgeChip && knowledgeChip->text()=="Knowledge on" && knowledgeChip->property("outlined").toString()=="accent",
+              "C2: the Knowledge chip reads Knowledge on with an accent outline");
+        if (knowledgeChip) knowledgeChip->click();
+        pump(20);
+    }
     check(adapter && adapter->text()=="No adapter","the adapter chip says when no adapter is in use");
     if (adapter) adapter->click();
     check(adapters==1,"the adapter chip opens the adapters");
@@ -3790,11 +3856,18 @@ int runUiCheck(const QString &captures) {
         check(picker->findChildren<QLineEdit *>().size() <= 1 && !qobject_cast<QComboBox *>(static_cast<QWidget *>(picker)),
               "the composer's model picker has no text field of its own");
         chat.activateWindow();
+        // C3, C5: with a model loaded the composer has no picker; the list drops from the title bar's chip,
+        // and the message box offers to reply to that model.
+        auto *chip=new QPushButton("chip",&chat); chip->setGeometry(chat.width()-200,4,180,30); chip->show();
+        chat.setModelPickerAnchor(chip); pump();
+        auto *input=chat.findChild<QPlainTextEdit *>("chatInput");
+        check(!picker->isVisible() && input && input->placeholderText()=="Reply to Sample local model…",
+              "C3/C5: a loaded model leaves the composer without a picker and the box reads Reply to Sample local model…: "+(input?input->placeholderText():QString()));
         picker->showPopup(); pump();
         auto *popup = picker->popup();
         auto *list = popup ? popup->findChild<QListWidget *>("modelPickerList") : nullptr;
-        check(popup && popup->isVisible() && popup->geometry().bottom() < picker->mapToGlobal(QPoint()).y(),
-              "the model list opens upward, above the composer");
+        check(popup && popup->isVisible() && popup->geometry().top() >= chip->mapToGlobal(QPoint(0,chip->height())).y(),
+              "C3: the model list drops down from the title bar's model chip");
         bool marked = false;
         if (list) for (int i = 0; i < list->count(); ++i)
             marked |= list->item(i)->text() == "Sample local model" && list->item(i)->data(Qt::AccessibleDescriptionRole).toString() == "Loaded";
@@ -3803,6 +3876,7 @@ int runUiCheck(const QString &captures) {
         picker->hidePopup(); pump();
         auto *focus = chat.window()->focusWidget();
         check(!qobject_cast<QLineEdit *>(focus) || !picker->isAncestorOf(focus), "closing the list leaves no cursor in the picker");
+        chat.setModelPickerAnchor(nullptr); delete chip;
     }
     {
         // On its own: the arrow keys move through the list from the filter, Enter picks, and a filter
@@ -3861,20 +3935,21 @@ int runUiCheck(const QString &captures) {
         auto *drawerToggle = panel.findChild<QPushButton *>("conversationKnowledgeToggle");
         auto *composer = panel.findChild<QWidget *>("chatComposer");
         const auto tinted = [&](const QString &token) {   // the icon's strokes are drawn in this colour
-            const QImage image = icon->icon().pixmap(18, 18).toImage();
+            const QImage image = icon->icon().pixmap(14, 14).toImage();
             const QColor want(token); int hits = 0;
             for (int y = 0; y < image.height(); ++y) for (int x = 0; x < image.width(); ++x) {
                 const QColor c = image.pixelColor(x, y);
                 if (c.alpha() > 200 && qAbs(c.red() - want.red()) < 12 && qAbs(c.green() - want.green()) < 12 && qAbs(c.blue() - want.blue()) < 12) ++hits;
             }
-            return hits > 4;
+            return hits > 3;
         };
         const auto drawerClosed = [&] { return drawer && !drawer->isVisibleTo(&panel) && drawerToggle && !drawerToggle->isChecked(); };
-        bool onlyIcon = icon && composer && icon->text().isEmpty() && composer->isAncestorOf(icon) && icon->isVisibleTo(&panel);
+        // Rewritten for C2: the icon became a "Knowledge on/off" chip; it is still the composer's only Knowledge control.
+        bool onlyChip = icon && composer && icon->text().startsWith("Knowledge") && composer->isAncestorOf(icon) && icon->isVisibleTo(&panel);
         if (composer) for (auto *button : composer->findChildren<QAbstractButton *>())
-            onlyIcon &= !button->isVisibleTo(&panel) || !button->text().contains("nowledge");
-        check(onlyIcon && drawerSwitch && !composer->isAncestorOf(drawerSwitch),
-              "the composer shows Knowledge only as a database icon; the switch lives in the drawer");
+            onlyChip &= button == icon || !button->isVisibleTo(&panel) || !button->text().contains("nowledge");
+        check(onlyChip && drawerSwitch && !composer->isAncestorOf(drawerSwitch),
+              "the composer shows Knowledge as one chip; the switch lives in the drawer");
 
         panel.openChat(withoutKnowledge); pump();
         check(!drawerSwitch->isChecked() && tinted(Theme::textSecondary()) && !tinted(Theme::accentPrimary())
@@ -3962,7 +4037,7 @@ int runUiCheck(const QString &captures) {
         chat.reloadContextSettings(); chat.show(); pump();
         auto *ring=chat.findChild<QWidget *>("contextRing"); auto *bar=chat.findChild<QWidget *>("contextBar"); auto *banner=chat.findChild<QWidget *>("contextBanner");
         auto *input=chat.findChild<QPlainTextEdit *>("chatInput"); auto *statusLine=chat.findChild<QLabel *>("statusLabel");
-        auto *tokensSpin=chat.findChild<QSpinBox *>(); auto *sendButton=button(&chat,"Send  ↑");
+        auto *tokensSpin=chat.findChild<QSpinBox *>(); auto *sendButton=chat.findChild<QPushButton *>("primaryBtn");
         check(ring && bar && banner && input && statusLine && tokensSpin && sendButton,"chat panel hosts the context meter pieces");
         if (ring && bar && banner && input && statusLine && tokensSpin && sendButton) {
             auto lastUsage=[&fixture]() { return QJsonDocument::fromJson(fixture.usageRequests.value(fixture.usageRequests.size()-1).toUtf8()).object(); };
@@ -4050,7 +4125,7 @@ int runUiCheck(const QString &captures) {
         QMetaObject::invokeMethod(&chat,"onClearChat",Qt::DirectConnection);
         chat.show(); pump();
         auto *input=chat.findChild<QPlainTextEdit *>("chatInput"); auto *statusLine=chat.findChild<QLabel *>("statusLabel");
-        auto *sendButton=button(&chat,"Send  ↑"); auto *stopButton=button(&chat,"Stop"); auto *ring=chat.findChild<QWidget *>("contextRing");
+        auto *sendButton=chat.findChild<QPushButton *>("primaryBtn"); auto *stopButton=button(&chat,"Stop"); auto *ring=chat.findChild<QWidget *>("contextRing");
         auto *tokensSpin=chat.findChild<QSpinBox *>();
         check(input && statusLine && sendButton && stopButton && ring && tokensSpin,"compaction checks can find the chat controls");
         if (input && statusLine && sendButton && stopButton && ring && tokensSpin) {
@@ -4061,7 +4136,7 @@ int runUiCheck(const QString &captures) {
             auto sendAndWait=[&](const QString &text) {
                 const int n=fixture.chatRequests.size();
                 input->setPlainText(text); pump(20); sendButton->click();
-                const bool sent=waitUntil([&]{ return fixture.chatRequests.size()>n && sendButton->text()=="Send  ↑"; });
+                const bool sent=waitUntil([&]{ return fixture.chatRequests.size()>n && sendButton->accessibleName()=="Send"; });
                 pump(150); return sent;
             };
             auto json=[](const QStringList &list) { return QJsonDocument::fromJson(list.value(list.size()-1).toUtf8()).object(); };
@@ -4223,7 +4298,7 @@ int runUiCheck(const QString &captures) {
             auto sendKey=[](QWidget *target,int key,Qt::KeyboardModifiers modifiers=Qt::NoModifier) { QKeyEvent press(QEvent::KeyPress,key,modifiers); QApplication::sendEvent(target,&press); };
             auto openEditor=[&](int index) { const auto all=rows(); if (index>=all.size() || !pencilOf(all.at(index))) return false; pencilOf(all.at(index))->click(); pump(40); return all.at(index)->isEditing(); };
             auto saveEdit=[&](int index,const QString &text) { auto *row=rows().at(index); boxOf(row)->setPlainText(text); row->findChild<QPushButton *>("editSave")->click(); };
-            auto waitDone=[&](int requestsBefore) { return waitUntil([&]{ return fixture.chatRequests.size()>requestsBefore && sendButton->text()=="Send  ↑"; }) && (pump(150),true); };
+            auto waitDone=[&](int requestsBefore) { return waitUntil([&]{ return fixture.chatRequests.size()>requestsBefore && sendButton->accessibleName()=="Send"; }) && (pump(150),true); };
             auto messagesOf=[](const QString &body) { return QJsonDocument::fromJson(body.toUtf8()).object().value("messages").toArray(); };
             auto mentions=[](const QJsonArray &messages,const QString &text) { for (const auto &m : messages) if (m.toObject().value("content").toString().contains(text)) return true; return false; };
 
@@ -4330,13 +4405,13 @@ int runUiCheck(const QString &captures) {
 
             // Pencils follow the streaming state.
             fixture.holdChat=true; input->setPlainText("stream me"); pump(20); sendButton->click();
-            check(waitUntil([&]{ return fixture.chatSocket && sendButton->text()=="Responding…"; }),"a held reply is streaming");
+            check(waitUntil([&]{ return fixture.chatSocket && sendButton->accessibleName()=="Responding…"; }),"a held reply is streaming");
             {
                 bool off=true; for (auto *row : rows()) if (auto *p=pencilOf(row)) off&=!p->isEnabled();
                 check(off,"pencils are disabled while a reply is streaming");
             }
             fixture.holdChat=false; if (fixture.chatSocket) { fixture.chatSocket->disconnectFromHost(); fixture.chatSocket.clear(); }
-            waitUntil([&]{ return sendButton->text()=="Send  ↑"; }); pump(200);
+            waitUntil([&]{ return sendButton->accessibleName()=="Send"; }); pump(200);
             {
                 bool on=true; for (auto *row : rows()) if (auto *p=pencilOf(row)) on&=p->isEnabled();
                 check(on,"pencils are enabled again once the reply ends");
@@ -4402,9 +4477,9 @@ int runUiCheck(const QString &captures) {
                 auto switchers=[&chat]() { QList<VersionSwitcher *> shown; for (auto *sw : chat.findChildren<VersionSwitcher *>()) if (!sw->isHidden()) shown << sw; return shown; };
                 auto allOff=[&]() { auto all=switchers(); if (all.isEmpty()) return false; for (auto *sw : all) if (sw->findChild<QPushButton *>("versionPrev")->isEnabled() || sw->findChild<QPushButton *>("versionNext")->isEnabled()) return false; return true; };
                 fixture.holdChat=true; input->setPlainText("hold me"); pump(20); sendButton->click();
-                check(waitUntil([&]{ return fixture.chatSocket && sendButton->text()=="Responding…"; }) && allOff(),"arrows are disabled while a reply is streaming");
+                check(waitUntil([&]{ return fixture.chatSocket && sendButton->accessibleName()=="Responding…"; }) && allOff(),"arrows are disabled while a reply is streaming");
                 fixture.holdChat=false; if (fixture.chatSocket) { fixture.chatSocket->disconnectFromHost(); fixture.chatSocket.clear(); }
-                waitUntil([&]{ return sendButton->text()=="Send  ↑"; }); pump(200);
+                waitUntil([&]{ return sendButton->accessibleName()=="Send"; }); pump(200);
                 check(!allOff() && !switchers().isEmpty(),"arrows work again once the reply ends");
 
                 fixture.usageUsed=3600; fixture.holdCompact=true; fixture.heldCompactSocket.clear();
@@ -4468,6 +4543,14 @@ int runUiCheck(const QString &captures) {
                 QApplication::clipboard()->setText("before");
                 copy->click(); pump(20);
                 check(QApplication::clipboard()->text()==row->bubble()->text() && copy->toolTip()=="Copied","copy puts the reply on the clipboard and confirms");
+                // C6: the model and its speed, right-aligned in the reply's action row.
+                auto *meta=row->findChild<QLabel *>("replyMeta");
+                const auto actionsBox=row->findChild<QWidget *>("replyActions");
+                check(ChatPanel::replyMetaText("Qwen3-0.6B",42,1.0)=="Qwen3-0.6B · 41 tok/s" && ChatPanel::replyMetaText("Qwen3-0.6B",1,0)=="Qwen3-0.6B",
+                      "C6: the reply's speed counts the streamed pieces after the first over the time they took");
+                check(meta && meta->isVisibleTo(row) && meta->text().startsWith("Sample local model") && actionsBox &&
+                      meta->mapTo(actionsBox,QPoint(meta->width(),0)).x()>=actionsBox->width()-4,
+                      "C6: a reply names its model and speed at the right of its actions: "+(meta?meta->text():QString()));
                 if (!captures.isEmpty()) { QDir().mkpath(captures); chat.grab().save(QDir(captures).filePath("chat-reply-actions.png")); }
             }
             input->setPlainText("retry draft"); pump(20);
@@ -4497,25 +4580,25 @@ int runUiCheck(const QString &captures) {
             check(waitUntil([&]{ return !fixture.usageRequests.isEmpty(); }) && messagesOf(fixture.usageRequests.last()).size()==3,"the usage request during a retry excludes the old reply");
             { bool off=true; for (auto *sw : chat.findChildren<VersionSwitcher *>()) if (!sw->isHidden()) off&=!sw->findChild<QPushButton *>("versionNext")->isEnabled() && !sw->findChild<QPushButton *>("versionPrev")->isEnabled(); check(off,"version arrows are off while a retry streams"); }
             fixture.holdChat=false; if (fixture.chatSocket) { fixture.chatSocket->write("data: {\"done\":true}\n\n"); fixture.chatSocket->disconnectFromHost(); fixture.chatSocket.clear(); }
-            waitUntil([&]{ return sendButton->text()=="Send  ↑"; }); pump(200);
+            waitUntil([&]{ return sendButton->accessibleName()=="Send"; }); pump(200);
             check(rows().size()==4 && versionOf(rows().last())=="3 / 3" && rows().last()->bubble()->text().contains("streaming retry"),"the finished retry is the third version of the reply");
 
             // A retry that gives nothing back keeps the previous reply.
             fixture.chatEmpty=true;
             clickRetry(rows().last());
-            waitUntil([&]{ return sendButton->text()=="Send  ↑" && fixture.chatRequests.size()>beforeRetry+1 && status().contains("Retry failed"); }); pump(150);
+            waitUntil([&]{ return sendButton->accessibleName()=="Send" && fixture.chatRequests.size()>beforeRetry+1 && status().contains("Retry failed"); }); pump(150);
             check(rows().size()==4 && versionOf(rows().last())=="3 / 3" && rows().last()->bubble()->text().contains("streaming retry") && status().contains("Retry failed"),"a retry that returns no text keeps the previous reply and its count");
             fixture.chatEmpty=false;
             fixture.chatStatus=500; fixture.usageStatus=409; const int errorsBefore=fixture.chatRequests.size();
             clickRetry(rows().last());
-            waitUntil([&]{ return fixture.chatRequests.size()>errorsBefore && sendButton->text()=="Send  ↑"; }); pump(150);
+            waitUntil([&]{ return fixture.chatRequests.size()>errorsBefore && sendButton->accessibleName()=="Send"; }); pump(150);
             check(rows().size()==4 && versionOf(rows().last())=="3 / 3" && rows().last()->bubble()->text().contains("streaming retry"),"a failed retry request (no model loaded) keeps the previous reply");
             fixture.chatStatus=200; fixture.usageStatus=200;
 
             // Stop before any text, then after some text.
             fixture.chatEmpty=true; fixture.holdChat=true; fixture.chatSocket.clear();
             clickRetry(rows().last());
-            check(waitUntil([&]{ return fixture.chatSocket && sendButton->text()=="Responding…"; }),"a silent retry is held open");
+            check(waitUntil([&]{ return fixture.chatSocket && sendButton->accessibleName()=="Responding…"; }),"a silent retry is held open");
             stopButton->click(); pump(300);
             check(rows().size()==4 && versionOf(rows().last())=="3 / 3" && rows().last()->bubble()->text().contains("streaming retry") && retryOn().size()==1,"Stop before any text keeps the previous reply");
             fixture.chatSocket.clear(); fixture.chatEmpty=false; fixture.chatReply="partial retry";
@@ -4537,7 +4620,7 @@ int runUiCheck(const QString &captures) {
             // Clearing the chat while a retry streams.
             fixture.chatReply="held again"; fixture.holdChat=true; fixture.chatSocket.clear();
             clickRetry(rows().last());
-            check(waitUntil([&]{ return fixture.chatSocket && sendButton->text()=="Responding…"; }),"a retry is streaming before the chat is cleared");
+            check(waitUntil([&]{ return fixture.chatSocket && sendButton->accessibleName()=="Responding…"; }),"a retry is streaming before the chat is cleared");
             QMetaObject::invokeMethod(&chat,"onClearChat",Qt::DirectConnection); pump(150);
             fixture.holdChat=false; if (fixture.chatSocket) { fixture.chatSocket->disconnectFromHost(); fixture.chatSocket.clear(); } pump(150);
             input->setPlainText("after retry clear"); pump(20);
@@ -4640,7 +4723,7 @@ int runUiCheck(const QString &captures) {
             fixture.usageUsed=3600; fixture.chatEmpty=true;
             const int beforeFailedRetry=fixture.chatRequests.size();
             clickRetry(rows().last());
-            waitUntil([&]{ return fixture.compactRequests.size()==1 && fixture.chatRequests.size()>beforeFailedRetry && sendButton->text()=="Send  ↑"; }); pump(250);
+            waitUntil([&]{ return fixture.compactRequests.size()==1 && fixture.chatRequests.size()>beforeFailedRetry && sendButton->accessibleName()=="Send"; }); pump(250);
             check(fixture.compactRequests.size()==1 && rows().size()==10 && dividers().isEmpty() && versionOf(rows().last()).isEmpty(),"a retry that compacts and then returns nothing leaves the conversation as it was");
             fixture.chatEmpty=false; fixture.usageUsed=1000; fixture.chatReply="after failed retry";
             check(sendAndWait("f6"),"a message is sent after the failed retry");
@@ -4667,7 +4750,7 @@ int runUiCheck(const QString &captures) {
             fixture.chatStatus=500; fixture.usageStatus=409; fixture.usageUsed=1000;
             const int beforeNoReply=fixture.chatRequests.size();
             input->setPlainText("no reply yet"); pump(20); sendButton->click();
-            waitUntil([&]{ return fixture.chatRequests.size()>beforeNoReply && sendButton->text()=="Send  ↑"; }); pump(250);
+            waitUntil([&]{ return fixture.chatRequests.size()>beforeNoReply && sendButton->accessibleName()=="Send"; }); pump(250);
             fixture.chatStatus=200; fixture.usageStatus=200; fixture.chatReply="finally";
             check(openEditor(0),"the unanswered message can be opened for editing");
             rows().at(0)->findChild<QPushButton *>("editSave")->click();
@@ -4706,7 +4789,7 @@ int runUiCheck(const QString &captures) {
 
                 // The first message creates the file at once; a half-streamed reply is not saved.
                 fixture.holdChat=true; input->setPlainText("history one"); pump(20); sendButton->click();
-                check(waitUntil([&]{ return fixture.chatSocket && sendButton->text()=="Responding…"; }),"history: the first reply is streaming");
+                check(waitUntil([&]{ return fixture.chatSocket && sendButton->accessibleName()=="Responding…"; }),"history: the first reply is streaming");
                 const QString id1=chat.currentChatId();
                 check(!id1.isEmpty() && chatFiles()==QStringList({id1+".json"}) && savedTexts(id1)==QStringList({"history one"}) && announced.size()==2 && announced.last()==id1,"history: the first message creates the chat file at once, ending at the user's message");
                 pump(400);
@@ -4767,7 +4850,7 @@ int runUiCheck(const QString &captures) {
                 const QString id2=chat.currentChatId();
                 check(!id2.isEmpty() && id2!=id1 && history.list().at(0).id==id2,"history: the newest chat is listed first");
                 fixture.holdChat=true; input->setPlainText("busy one"); pump(20); sendButton->click();
-                check(waitUntil([&]{ return fixture.chatSocket && sendButton->text()=="Responding…"; }) && chat.isBusy(),"history: a reply is streaming and the chat is busy");
+                check(waitUntil([&]{ return fixture.chatSocket && sendButton->accessibleName()=="Responding…"; }) && chat.isBusy(),"history: a reply is streaming and the chat is busy");
                 const QStringList rowsBusy=texts();
                 check(!chat.openChat(id1) && chat.currentChatId()==id2 && texts()==rowsBusy,"history: a chat cannot be opened while a reply streams");
                 check(!chat.deleteChat(id2) && history.list().size()==2 && !chat.renameChat(id2,"nope"),"history: the busy chat can neither be deleted nor renamed");
@@ -4861,9 +4944,10 @@ int runUiCheck(const QString &captures) {
                 auto blank=[&]() { QMetaObject::invokeMethod(&chat,"onClearChat",Qt::DirectConnection); pump(40); };
                 blank();
                 check(Greeting::variants(9,"Archit").contains(greeting()) && !greeting().contains("Your model. Your way.") && chat.findChild<QLabel *>("emptyConversation")->isVisible(),"greeting: a blank chat greets by name for the time of day");
-                bool repeated=false; QString previous=greeting();
-                for (int i=0;i<12;++i) { blank(); repeated|=greeting()==previous; previous=greeting(); }
-                check(!repeated,"greeting: a new blank chat never repeats the previous wording");
+                // C7 (rewritten): a blank chat greets exactly as Home does for the same hour, every time.
+                bool same=true;
+                for (int i=0;i<4;++i) { blank(); same&=greeting()==Greeting::variants(9,"Archit").first(); }
+                check(same,"C7: a blank chat's greeting matches Home's for the same hour: "+greeting());
                 blank(); const QString fixedText=greeting();
                 QMetaObject::invokeMethod(&chat,"redrawForTest",Qt::DirectConnection); chat.resize(900,640); Theme::setDark(!Theme::isDark()); pump(60); Theme::setDark(!Theme::isDark()); pump(60);
                 check(greeting()==fixedText,"greeting: the wording stays put while the blank chat is on screen (redraw, resize, theme change)");
@@ -4902,9 +4986,10 @@ int runUiCheck(const QString &captures) {
                     blank(); fixture.chatReply="hi";
                     check(sendAndWait("greet me"),"greeting: a chat to reopen is sent");
                     const QString greetId=chat.currentChatId();
-                    bool repeated2=false;
-                    for (int i=0;i<30;++i) { blank(); const QString shown=greeting(); chat.openChat(greetId); blank(); repeated2|=greeting()==shown; }
-                    check(!repeated2,"greeting: opening a saved chat between two blank chats does not make the greeting repeat");
+                    // Rewritten for C7: the greeting is Home's wording, before and after reopening a saved chat.
+                    blank(); const QString before=greeting(); chat.openChat(greetId); blank();
+                    check(greeting()==before && Greeting::variants(hour,"Archit").contains(greeting()),
+                          "C7: opening a saved chat between two blank chats keeps Home's greeting");
                     chat.setChatStore(nullptr); blank();
                 }
                 chat.setHourProviderForTest({}); QSettings().remove("profile/name");
@@ -6110,6 +6195,13 @@ int runUiCheck(const QString &captures) {
         meter.setAutoCompact(0); check(!meter.warningText().contains("will compact",Qt::CaseInsensitive) && meter.warningText().contains("fail",Qt::CaseInsensitive),"critical warning says the next message may fail when auto-compact is off");
         meter.setUsage(0,5000,2048,true);
         check(meter.warningText()=="Reduce Response tokens","reserve larger than the window asks to reduce Response tokens");
+        meter.setStyle(Style::Ring); meter.setUsage(3100,256,8192,true); pump();
+        {
+            auto *text=meter.ring()->findChild<QLabel *>("contextRingText");
+            check(text && text->text()=="3.1k / 8.2k","C1: the context ring reads its use beside the dial: "+(text?text->text():QString()));
+            meter.setUsage(3100,256,8192,false); pump();
+            check(text && text->text()=="~3.1k / 8.2k","C1: an estimated use is marked ~: "+(text?text->text():QString()));
+        }
         meter.setStyle(Style::Ring); meter.setUsage(1400,256,4096,true); pump();
         check(meter.ring()->isVisible() && !meter.bar()->isVisible() && !meter.banner()->isVisible(),"Ring style shows only the ring");
         check(meter.remaining()==2440 && meter.ring()->toolTip().startsWith("60% of context left") && meter.ring()->toolTip().contains("2,440 of 4,096 tokens left") &&

@@ -55,6 +55,14 @@ QString usageText(int used, int reserved, int limit, bool exact) {
     return QString("%1%2 / %3 tokens").arg(exact ? "" : "~", grouped(used), grouped(limit));
 }
 
+QString compactTokens(int tokens) {
+    if (tokens < 1000) return QString::number(qMax(0, tokens));
+    if (tokens >= 10000) return QString::number(qRound(tokens / 1000.0)) + "k";
+    QString value = QString::number(tokens / 1000.0, 'f', 1);
+    if (value.endsWith(".0")) value.chop(2);
+    return value + "k";
+}
+
 }  // namespace ContextMeterLogic
 
 namespace {
@@ -128,8 +136,19 @@ protected:
 }  // namespace
 
 ContextMeter::ContextMeter(QObject *parent) : QObject(parent) {
-    m_ring = new FillWidget(true);
-    m_ring->setObjectName("contextRing");
+    // The ring is a small chip: the dial, then the use as "3.1k / 8k" (C1).
+    auto *ring = new QFrame;
+    ring->setObjectName("contextRing");
+    auto *ringLayout = new QHBoxLayout(ring);
+    ringLayout->setContentsMargins(8, 2, 10, 2);
+    ringLayout->setSpacing(6);
+    m_dial = new FillWidget(true, ring);
+    m_dial->setObjectName("contextRingDial");
+    ringLayout->addWidget(m_dial);
+    m_ringText = new QLabel(ring);
+    m_ringText->setObjectName("contextRingText");
+    ringLayout->addWidget(m_ringText);
+    m_ring = ring;
 
     m_bar = new QWidget;
     m_bar->setObjectName("contextBar");
@@ -230,7 +249,9 @@ void ContextMeter::refresh() {
     if (m_hasUsage) {
         const double f = fill();
         const Level lv = level();
-        static_cast<FillWidget *>(m_ring.data())->setFill(f, lv);
+        static_cast<FillWidget *>(m_dial)->setFill(f, lv);
+        m_ringText->setText((m_exact ? QString() : QStringLiteral("~")) + ContextMeterLogic::compactTokens(m_used) + " / " +
+                            ContextMeterLogic::compactTokens(m_limit));
         if (auto *track = m_bar->findChild<QWidget *>("contextBarTrack")) static_cast<FillWidget *>(track)->setFill(f, lv);
         // Hovering answers "how much room is left?" first; what is used and reserved follows.
         const QString estimate = m_exact ? QString() : QStringLiteral("~");
@@ -244,6 +265,7 @@ void ContextMeter::refresh() {
         m_bannerText->setText(warningText());
     } else {
         m_ring->setToolTip(QString());
+        m_ringText->clear();
         m_barText->clear();
         m_bannerText->clear();
     }

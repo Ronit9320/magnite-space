@@ -14,6 +14,7 @@
 #include "panels/chatstore.h"
 #include "panels/ragpanel.h"
 #include "theme.h"
+#include "widgets/uikit.h"
 #include "widgets/edgescrollbar.h"
 #include "panels/greeting.h"
 
@@ -70,6 +71,7 @@ public:
         setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
         setCursor(Qt::PointingHandCursor);
         setFixedHeight(30);
+        setProperty("alwaysChevron", true);
     }
     void setTitle(const QString &title) {
         m_title = title;
@@ -103,10 +105,9 @@ protected:
         painter.setFont(font());
         const QRect textBox(kPad, 0, width() - 2 * kPad - kGap - kChevron, height());
         painter.drawText(textBox, Qt::AlignVCenter | Qt::AlignLeft, text());
-        if (isEnabled()) {
-            const QRect chevron(width() - kPad - kChevron, (height() - kChevron) / 2, kChevron, kChevron);
-            Theme::coloredIcon("chevron-down", QColor(Theme::textMuted()), kChevron).paint(&painter, chevron);
-        }
+        // C1: the chevron shows on a new chat too (muted further while there is nothing to rename).
+        const QRect chevron(width() - kPad - kChevron, (height() - kChevron) / 2, kChevron, kChevron);
+        Theme::coloredIcon("chevron-down", QColor(Theme::textMuted()), kChevron).paint(&painter, chevron);
     }
 
 private:
@@ -160,7 +161,8 @@ ChatPanel::ChatPanel(QWidget *parent)
 void ChatPanel::showBlankChat() {
     const int hour = m_hourProvider ? m_hourProvider() : QTime::currentTime().hour();
     m_greetingName = Greeting::userName();
-    m_greeting = Greeting::pick(Greeting::variants(hour, m_greetingName), m_greeting, int(QRandomGenerator::global()->generate() & 0x7fffffff));
+    // C7: the same wording Home shows for this hour.
+    m_greeting = Greeting::variants(hour, m_greetingName).first();
     m_emptyConversation->setText(m_greeting);
 }
 
@@ -185,7 +187,7 @@ void ChatPanel::setupUi() {
         modeBar->addWidget(button);
     }
     modeBar->addStretch();
-    m_modeBar->hide();   // placed under the active composer by placeModeBar() once the run panels exist
+    m_modeBar->hide();   // placed in the composer row by placeModeBar() (Tool mode moves it under its own composer)
 
     // One header row: the chat's title (rename, pin, delete), its adapter, context use, model
     // settings and Knowledge. The ring joins once the context meter exists (below).
@@ -205,6 +207,22 @@ void ChatPanel::setupUi() {
     m_adapterChip->setObjectName("chatAdapterChip");
     m_adapterChip->setToolTip("Adapters for this model");
     m_adapterChip->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    // C1: a plug before the adapter's name and a chevron after it (the QSS right padding leaves its room).
+    m_adapterChip->setProperty("chipIcon", "plug");
+    m_adapterChip->setProperty("themeIcon", "plug");
+    m_adapterChip->setIcon(Theme::coloredIcon("plug", QColor(Theme::textSecondary()), 14));
+    m_adapterChip->setIconSize(QSize(14, 14));
+    {
+        auto *row = new QHBoxLayout(m_adapterChip);
+        row->setContentsMargins(0, 0, 8, 0);
+        row->addStretch(1);
+        auto *chevron = new QLabel(m_adapterChip);
+        chevron->setObjectName("chatAdapterChevron");
+        chevron->setFixedSize(12, 12);
+        chevron->setAttribute(Qt::WA_TransparentForMouseEvents);
+        chevron->setPixmap(Theme::coloredIcon("chevron-down", QColor(Theme::textMuted()), 12).pixmap(12, 12));
+        row->addWidget(chevron);
+    }
     connect(m_adapterChip, &QPushButton::clicked, this, &ChatPanel::adaptersRequested);
     // The model choice lives in the composer, beside Send (placeModelPicker); picking a model loads it.
     m_modelPicker = new ModelPicker(this);
@@ -216,7 +234,7 @@ void ChatPanel::setupUi() {
     connect(m_modelPicker, &ModelPicker::unloadRequested, this, &ChatPanel::onUnloadModel);
     toolbar->addStretch(1);
     toolbar->addWidget(m_adapterChip);
-    m_settingsToggle = toolbarIcon(this, "Model settings", "settings");
+    m_settingsToggle = toolbarIcon(this, "Model settings", "sliders-horizontal");
     m_settingsToggle->setObjectName("chatSettingsButton");
     m_settingsToggle->setCheckable(true);
     toolbar->addWidget(m_settingsToggle);
@@ -226,6 +244,10 @@ void ChatPanel::setupUi() {
     toolbar->addWidget(m_knowledgeToggle);
     m_knowledgeToggle->hide();
     contentLayout()->addWidget(m_modelToolbar);
+    // C1: a divider under the header.
+    auto *headerRule = UiKit::hairline(Qt::Horizontal, this);
+    headerRule->setProperty("chatHeaderRule", true);
+    contentLayout()->addWidget(headerRule);
     m_toolModelStatus = new QLabel(this);
     m_toolModelStatus->setObjectName("cardMeta");
     m_toolModelStatus->setTextFormat(Qt::PlainText);
@@ -330,9 +352,10 @@ void ChatPanel::setupUi() {
     // A flow keeps the three cards on one row when there is room and moves
     // one down when an open drawer narrows the column, instead of squeezing labels.
     auto *suggestionHost = new QWidget(m_welcome);
-    auto *suggestions = new FlowLayout(suggestionHost, 10, 10);
+    // C8: the three starters share one row and shrink with it (their text wraps), Knowledge pane open or not.
+    auto *suggestions = new QHBoxLayout(suggestionHost);
     suggestions->setContentsMargins(0, 0, 0, 0);
-    suggestions->setColumnMinimumWidth(150);
+    suggestions->setSpacing(10);
     struct WorkspaceAction {
         QString label;
         QString description;
@@ -405,9 +428,22 @@ void ChatPanel::setupUi() {
     m_ragCheck->setAccessibleName("Use in this conversation");
     m_ragCheck->setToolTip("Include matching passages from documents in your Knowledge workspace.");
     m_ragCheck->hide();
-    m_composerKnowledge = toolbarIcon(this, "Knowledge off", "database");
+    // C2: a "Knowledge on" chip, outlined in the accent while on.
+    m_composerKnowledge = new Button("Knowledge off", this);
     m_composerKnowledge->setObjectName("composerKnowledgeToggle");
+    m_composerKnowledge->setFlat(true);
+    m_composerKnowledge->setCursor(Qt::PointingHandCursor);
+    m_composerKnowledge->setIconSize(QSize(14, 14));
+    m_composerKnowledge->setProperty("themeIcon", "database");
+    m_composerKnowledge->setProperty("themeIconSize", 14);
+    m_composerKnowledge->setFixedHeight(30);
     actions->addWidget(m_composerKnowledge);
+    // C2: Chat | Tool mode sit in the composer's own row (placeModeBar puts the switch here in Chat).
+    m_chatModeSlot = new QWidget(this);
+    m_chatModeSlot->setObjectName("chatModeSlot");
+    auto *modeSlot = new QHBoxLayout(m_chatModeSlot);
+    modeSlot->setContentsMargins(4, 0, 0, 0);
+    actions->addWidget(m_chatModeSlot);
     connect(m_composerKnowledge, &QPushButton::clicked, m_ragCheck, &QCheckBox::toggle);
     connect(m_ragCheck, &QCheckBox::toggled, this, &ChatPanel::updateKnowledgeContext);
     updateKnowledgeContext();
@@ -426,11 +462,20 @@ void ChatPanel::setupUi() {
     m_stopButton->hide();   // only shown while there is something to stop (see eventFilter)
     m_stopButton->installEventFilter(this);
     actions->addWidget(m_stopButton);
-    m_sendButton = new Button("Send  ↑", this);
+    // C2: a quiet hint, then a round accent send button. Its accessible name says Send or Responding….
+    auto *composerHint = new QLabel("Shift+Enter for a new line", this);
+    composerHint->setObjectName("composerHint");
+    actions->addWidget(composerHint);
+    m_sendButton = new Button(this);
     m_sendButton->setObjectName("primaryBtn");
+    m_sendButton->setProperty("roundSend", true);
+    m_sendButton->setFixedSize(32, 32);
+    m_sendButton->setIconSize(QSize(16, 16));
+    setSendState(false);
     actions->addWidget(m_sendButton);
     composer->addLayout(actions);
     placeModelPicker(0);
+    placeModeBar(m_chatModeSlot);   // C2: the Chat | Tool switch lives in this row from the start
     conversation->addWidget(m_meter->banner());
     conversation->addWidget(composer->parentWidget());
     conversation->addWidget(m_meter->bar());
@@ -439,11 +484,7 @@ void ChatPanel::setupUi() {
     chatFooter->setContentsMargins(0, 0, 0, 0);
     m_chatFooter->hide();
     conversation->addWidget(m_chatFooter);
-    auto *shortcutHint = new QLabel("Enter to send · Shift+Enter for a new line", this);
-    shortcutHint->setProperty("chatShortcutHint",true);
-    shortcutHint->setAlignment(Qt::AlignCenter);
-    shortcutHint->setObjectName("cardMeta");
-    conversation->addWidget(shortcutHint);
+    // C4: no hint lines under the composer; the status line shows only problems (setStatus).
     m_statusLabel = new QLabel(this);
     m_statusLabel->setObjectName("statusLabel");
     m_statusLabel->setTextFormat(Qt::PlainText);
@@ -559,6 +600,8 @@ bool ChatPanel::eventFilter(QObject *watched, QEvent *event) {
 void ChatPanel::setAppState(AppState *state) {
     m_appState = state;
 }
+
+void ChatPanel::setModelPickerAnchor(QWidget *anchor) { m_modelPicker->setAnchor(anchor); }
 
 void ChatPanel::openModelPicker() {
     if (!m_modelPicker->isEnabled()) return;
@@ -827,6 +870,7 @@ MessageRow *ChatPanel::makeRow(ChatBubble::Role role, ChatTree::NodeId node, con
     connect(row, &MessageRow::editCancelled, this, [this]() { updateActions(); });
     if (role == ChatBubble::User) row->setAttachments(Attachments::fromJsonArray(m_tree.attachments(node)));
     addCitations(row, m_tree.citations(node));
+    if (m_replyMeta.contains(node)) row->setReplyMeta(m_replyMeta.value(node));
     return row;
 }
 
@@ -1111,7 +1155,9 @@ void ChatPanel::startSend(const PendingSend &send) {
     m_activity->setActivity(StudioCanvas::Chat);
     m_activity->setMotionEnabled(!QSettings().value("appearance/studio3ReducedMotion",false).toBool());
     m_activity->show();
-    m_sendButton->setText("Responding…");
+    setSendState(true);
+    m_streamPieces = 0;
+    m_streamClock.invalidate();
     if (!QSettings().value("appearance/studio3ReducedMotion",false).toBool()) m_cursorTimer->start();
     m_sendButton->setEnabled(false);
     m_stopButton->setEnabled(true);
@@ -1142,17 +1188,20 @@ void ChatPanel::startSend(const PendingSend &send) {
             if (event["sources"].isArray()) m_pendingSources = event["sources"].toArray();
             const QString delta = event.value("delta").toString();
             if (!delta.isEmpty()) {
+                // C6: the reply's speed, measured from its first streamed piece (each is about a token).
+                if (m_streamPieces++ == 0) m_streamClock.start();
                 m_pendingResponse += delta;
                 updateStreamingBubble(m_pendingResponse, true);
             }
             if (event.value("done").toBool()) {
                 updateStreamingBubble(m_pendingResponse, false);
                 const bool committed = commitReply();
+                if (committed) noteReplySpeed();
                 const bool retryFailed = !committed && m_streamKind == PendingSend::Retry;
                 m_streamBubble = nullptr;
                 m_streaming = false;
                 m_activity->hide();
-                m_sendButton->setText("Send  ↑");
+                setSendState(false);
                 m_cursorTimer->stop();
                 m_cursorVisible = false;
                 updateActions();
@@ -1180,7 +1229,7 @@ void ChatPanel::startSend(const PendingSend &send) {
                 m_streamBubble = nullptr;
                 m_streaming = false;
                 m_activity->hide();
-                m_sendButton->setText("Send  ↑");
+                setSendState(false);
                 m_cursorTimer->stop();
                 m_cursorVisible = false;
                 updateActions();
@@ -1203,7 +1252,7 @@ void ChatPanel::onStop() {
     m_streamBubble = nullptr;
     m_streaming = false;
     m_activity->hide();
-    m_sendButton->setText("Send  ↑");
+    setSendState(false);
     m_cursorTimer->stop();
     m_cursorVisible = false;
     updateActions();
@@ -1267,7 +1316,7 @@ void ChatPanel::resetConversation(bool showBlank) {
     // Tear down streaming state.
     m_streaming = false;
     m_activity->hide();
-    m_sendButton->setText("Send  ↑");
+    setSendState(false);
     m_cursorTimer->stop();
     m_cursorVisible = false;
     m_streamBubble = nullptr;
@@ -1394,12 +1443,23 @@ void ChatPanel::changeEvent(QEvent *event) {
 void ChatPanel::addCitations(MessageRow *row, const QJsonArray &sources) {
     if (sources.isEmpty()) return;
     auto *citations = new FlowLayout;
-    citations->setContentsMargins(0, 0, 0, 0);
-    qobject_cast<QVBoxLayout *>(row->layout())->addLayout(citations);
+    citations->setContentsMargins(15, 0, 0, 0);
+    // C6: the sources sit under the reply's text, above its actions.
+    auto *column = qobject_cast<QVBoxLayout *>(row->layout());
+    auto *actions = row->findChild<QWidget *>("replyActions");
+    const int at = actions ? column->indexOf(actions) : -1;
+    if (at >= 0) column->insertLayout(at, citations);
+    else column->addLayout(citations);
     for (const auto &value : sources) {
         const auto source = value.toObject();
         const QString title = source["document_name"].toString();
         auto *chip = new Button(title, row);
+        chip->setObjectName("sourceChip");
+        chip->setProperty("themeIcon", "file-text");
+        chip->setIcon(Theme::coloredIcon("file-text", QColor(Theme::textSecondary()), 14));
+        chip->setIconSize(QSize(14, 14));
+        chip->setFlat(true);
+        chip->setProperty("outlined", true);
         chip->setProperty("wordWrap", true);
         chip->setMaximumWidth(250);
         chip->setToolTip(title);
@@ -1426,9 +1486,16 @@ void ChatPanel::updateKnowledgeContext() {
     const bool enabled = m_ragCheck->isChecked();
     const int count = m_knowledge ? m_knowledge->enabledSourceCount() : 0;
     // On: the accent; off: the quiet toolbar tone. The tone is kept as a property so a theme change repaints it.
-    m_composerKnowledge->setProperty("themeIconTone", enabled ? QVariant("accent") : QVariant());
     m_composerKnowledge->setIcon(Theme::coloredIcon("database",
-        QColor(enabled ? Theme::accentPrimary() : Theme::textSecondary()), 18));
+        QColor(enabled ? Theme::accentPrimary() : Theme::textSecondary()), 14));
+    m_composerKnowledge->setProperty("themeIconTone", enabled ? QVariant("accent") : QVariant());
+    m_composerKnowledge->setText(enabled ? "Knowledge on" : "Knowledge off");
+    m_composerKnowledge->setProperty("outlined", enabled ? QVariant("accent") : QVariant(true));
+    m_composerKnowledge->setProperty("accentInk", enabled);
+    m_composerKnowledge->update();
+    // C1: the header's Knowledge icon says the same.
+    m_knowledgeToggle->setProperty("themeIconTone", enabled ? QVariant("accent") : QVariant());
+    m_knowledgeToggle->setIcon(Theme::coloredIcon("database", QColor(enabled ? Theme::accentPrimary() : Theme::textSecondary()), 18));
     const QString sources = !m_knowledge ? QString()
         : count == 0 ? QString(" · select sources") : count == 1 ? QString(" · 1 source") : QString(" · %1 sources").arg(count);
     const QString state = enabled ? "Knowledge on" + sources : QString("Knowledge off");
@@ -1455,7 +1522,7 @@ void ChatPanel::restoreKnowledge() {
 void ChatPanel::setRunPanels(ConversationRunPanel *tool) {
     m_toolMode = tool;
     m_chatContents->addWidget(tool);
-    placeModeBar(m_chatFooter);
+    placeModeBar(m_chatModeSlot);
     connect(m_modes, &QButtonGroup::idClicked, this, [this](int mode) { showMode(mode); });
     connect(tool, &ConversationRunPanel::activityChanged, this, &ChatPanel::updateActions);
 }
@@ -1464,8 +1531,9 @@ void ChatPanel::showMode(int mode) {
     if (mode >= m_chatContents->count()) return;
     m_modes->button(mode)->setChecked(true);
     m_chatContents->setCurrentIndex(mode);
-    placeModeBar(mode == 1 ? m_toolMode->composerFooter() : m_chatFooter);
+    placeModeBar(mode == 1 ? m_toolMode->composerFooter() : m_chatModeSlot);
     placeModelPicker(mode);
+    updateActions();
     m_toolModelStatus->setVisible(mode == 1 && !m_toolModelStatus->text().isEmpty());
     m_knowledgeToggle->setVisible(mode == 0 && m_knowledge);
     if (mode != 0) m_knowledgeToggle->setChecked(false);
@@ -1477,6 +1545,31 @@ void ChatPanel::showMode(int mode) {
 }
 
 // One row of mode buttons follows the visible mode, sitting right under that mode's composer.
+QString ChatPanel::replyMetaText(const QString &model, int pieces, double seconds) {
+    QString meta = model;
+    if (pieces > 1 && seconds >= 0.05)
+        meta += (meta.isEmpty() ? QString() : QStringLiteral(" · ")) + QString("%1 tok/s").arg(qRound((pieces - 1) / seconds));
+    return meta;
+}
+
+void ChatPanel::noteReplySpeed() {
+    const ChatTree::NodeId node = m_tree.lastOnPath();
+    if (node == ChatTree::kRoot || m_tree.role(node) != "assistant") return;
+    const double seconds = m_streamPieces > 1 && m_streamClock.isValid() ? m_streamClock.elapsed() / 1000.0 : 0;
+    const QString meta = replyMetaText(m_modelLoaded ? modelLabel(m_loadedRef) : QString(), m_streamPieces, seconds);
+    if (meta.isEmpty()) return;
+    m_replyMeta.insert(node, meta);   // this session only; chat files do not record it
+    if (auto *row = rowForNode(node)) row->setReplyMeta(meta);
+}
+
+void ChatPanel::setSendState(bool responding) {
+    m_sendButton->setAccessibleName(responding ? "Responding…" : "Send");
+    m_sendButton->setToolTip(responding ? "Responding…" : "Send (Enter)");
+    QIcon arrow = Theme::coloredIcon("arrow-up", QColor(Theme::accentText()), 16);
+    arrow.addPixmap(Theme::coloredIcon("arrow-up", QColor(Theme::textMuted()), 16).pixmap(16, 16), QIcon::Disabled);
+    m_sendButton->setIcon(arrow);
+}
+
 void ChatPanel::placeModeBar(QWidget *footer) {
     if (!footer || m_modeBar->parentWidget() == footer) return;
     auto *previous = m_modeBar->parentWidget();
@@ -1728,6 +1821,12 @@ void ChatPanel::updateActions() {
         m_modelPicker->setDisplay(m_modelLoaded ? modelLabel(m_loadedRef) : QStringLiteral("Choose a model"), !m_modelLoaded);
         break;
     }
+    // C3: in Chat the title bar's model chip changes the model, so the composer drops its picker once one is
+    // loaded; until then choosing one is the composer's next step. Tool mode keeps its picker.
+    const bool chatMode = m_chatContents->currentIndex() == 0;
+    if (chatMode) m_modelPicker->setVisible(!m_modelLoaded || m_modelOperation != ModelOperation::Idle);
+    // C5: "Reply to Qwen3-0.6B…" in a conversation with a model.
+    m_input->setPlaceholderText(m_modelLoaded ? QString("Reply to %1…").arg(modelLabel(m_loadedRef)) : QString("Enter a prompt to test the loaded model…"));
     m_engineCombo->setEnabled(!busy && !toolBusy);
     m_input->setReadOnly(m_preparing);
     refreshRows();
@@ -1741,6 +1840,8 @@ void ChatPanel::updateActions() {
 void ChatPanel::setStatus(const QString &text, const QString &tone) {
     m_statusLabel->setText(text);
     applyStatusTone(m_statusLabel, tone);
+    // C4: routine states ("Ready.", "Engine ready.") stay out of sight; errors and warnings show.
+    m_statusLabel->setVisible(!text.isEmpty() && (tone == "error" || tone == "warning" || tone == "warn"));
     m_toolModelStatus->setText(tone == "error" ? text : QString{});
     m_toolModelStatus->setVisible(m_chatContents->currentIndex() == 1 && !m_toolModelStatus->text().isEmpty());
     applyStatusTone(m_toolModelStatus, tone);

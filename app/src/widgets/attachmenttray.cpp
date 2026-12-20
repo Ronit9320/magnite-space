@@ -109,8 +109,8 @@ AttachmentTray::AttachmentTray(Mode mode, QWidget *parent) : QObject(parent), m_
     m_button = new QPushButton(parent);
     m_button->setObjectName("composerAttach");
     m_button->setProperty("conversationIcon", true);
-    m_button->setProperty("themeIcon", "plus");
-    m_button->setIcon(Theme::coloredIcon("plus", QColor(Theme::textSecondary()), 18));
+    m_button->setProperty("themeIcon", "paperclip");   // C2: a paperclip, as in the mockup
+    m_button->setIcon(Theme::coloredIcon("paperclip", QColor(Theme::textSecondary()), 18));
     m_button->setIconSize(QSize(18, 18));
     m_button->setFixedSize(34, 34);
     m_button->setCursor(Qt::PointingHandCursor);

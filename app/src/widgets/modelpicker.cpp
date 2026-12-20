@@ -174,6 +174,16 @@ void ModelPicker::place() {
     m_popup->adjustSize();
     const QSize size = m_popup->sizeHint().expandedTo(QSize(width, 0));
     // Right edge in line with the button, opening upward over the conversation; below if there is no room.
+    // Without a visible button of its own (Chat with a model loaded), it drops down from the anchor instead.
+    if (!isVisible() && m_anchor && m_anchor->isVisible()) {
+        const QScreen *screen = m_anchor->screen();
+        const QRect bounds = screen ? screen->availableGeometry() : QRect();
+        QPoint at = m_anchor->mapToGlobal(QPoint(m_anchor->width() - size.width(), m_anchor->height() + kGap));
+        if (bounds.isValid()) at.setX(qBound(bounds.left(), at.x(), qMax(bounds.left(), bounds.right() - size.width())));
+        m_popup->resize(size);
+        m_popup->move(at);
+        return;
+    }
     QPoint at = mapToGlobal(QPoint(this->width() - size.width(), -size.height() - kGap));
     const QScreen *screen = this->screen();
     const QRect bounds = screen ? screen->availableGeometry() : QRect(at, size);

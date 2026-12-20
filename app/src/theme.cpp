@@ -541,7 +541,7 @@ int Theme::selfCheck() {
         "file-up", "file-down", "send", "circle-stop", "chevron-up", "chevron-down",
         "pencil", "chevron-left", "chevron-right", "copy", "check", "expand", "shrink", "brain", "user", "info",
         "x", "file-text", "arrow-up", "bookmark", "panel-left", "chart-line", "workflow", "chevrons-up-down",
-        "list-filter", "keyboard", "circle-help", "sparkles"};
+        "list-filter", "keyboard", "circle-help", "sparkles", "plug", "paperclip"};
     for (const char *name : kIcons) {
         const QString hit = QStringLiteral(":/icons/%1.svg").arg(QString::fromLatin1(name));
         const QString svg = loadText(hit);

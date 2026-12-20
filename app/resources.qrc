@@ -96,6 +96,8 @@
         <file alias="icons/keyboard.svg">resources/icons/keyboard.svg</file>
         <file alias="icons/circle-help.svg">resources/icons/circle-help.svg</file>
         <file alias="icons/sparkles.svg">resources/icons/sparkles.svg</file>
+        <file alias="icons/plug.svg">resources/icons/plug.svg</file>
+        <file alias="icons/paperclip.svg">resources/icons/paperclip.svg</file>
         <file alias="icons/sliders-horizontal.svg">resources/icons/sliders-horizontal.svg</file>
         <file alias="icons/palette.svg">resources/icons/palette.svg</file>
         <file alias="icons/hard-drive.svg">resources/icons/hard-drive.svg</file>

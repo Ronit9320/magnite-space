@@ -624,6 +624,7 @@ void MainWindow::setupUi() {
     connect(m_searchField, &SearchField::activated, this, &MainWindow::openSearch);
     m_modelChip = new ModelChip(m_appState, bar);
     barLayout->addWidget(m_modelChip);
+    m_chatPanel->setModelPickerAnchor(m_modelChip);   // C3: with a model loaded the list drops from the chip
     connect(m_modelChip, &ModelChip::pickRequested, this, [this] { switchPanel(PanelChat); m_chatPanel->openModelPicker(); });
     connect(m_modelChip, &ModelChip::unloadRequested, m_chatPanel, &ChatPanel::unloadModel);
     connect(m_modelChip, &ModelChip::adapterRequested, this, [this] { openModels(ModelsTab::Library, "adapters"); });

@@ -615,7 +615,7 @@ void MainWindow::chatErrorSelfTest(std::shared_ptr<int> failures,
                                  scenario == 1 ? status.contains("audit HTTP failure") :
                                  scenario == 3 ? status.contains("unexpectedly") : status.contains("error");
             const bool activityStopped = probe->findChild<QWidget *>("chatActivity")->isHidden()
-                && send->text() == QStringLiteral("Send  ↑");
+                && send->accessibleName() == QStringLiteral("Send");
             probe->findChild<QPlainTextEdit *>("chatInput")->setPlainText("Retry message");
             const bool ok = ready && visible && activityStopped && send->isEnabled();
             if (!ok) ++*failures;
