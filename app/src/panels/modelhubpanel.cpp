@@ -198,10 +198,10 @@ void clearLayout(QLayout *layout) {
 }
 
 // A page body with the workspace's side margins (the list page draws its own full-width lines instead).
-QWidget *padded(QWidget *body, QWidget *parent, int top = 16) {
+QWidget *padded(QWidget *body, QWidget *parent, int top = 16, int side = 24) {
     auto *box = new QWidget(parent);
     auto *layout = new QVBoxLayout(box);
-    layout->setContentsMargins(24, top, 24, 0);
+    layout->setContentsMargins(side, top, side, 0);
     layout->setSpacing(0);
     layout->addWidget(body);
     return box;
@@ -237,7 +237,7 @@ ModelHubPanel::ModelHubPanel(QWidget *parent)
     m_detailLayout = new QVBoxLayout(m_details);
     m_detailLayout->setContentsMargins(0, 0, 0, 16);
     m_detailLayout->setSpacing(18);
-    m_pages->addWidget(scrollPage(padded(m_details, m_pages), m_pages));
+    m_pages->addWidget(scrollPage(padded(m_details, m_pages, 0, 0), m_pages));   // the page draws its own insets
     m_datasetView = new DatasetHubView(m_pages);
     m_pages->addWidget(scrollPage(padded(m_datasetView, m_pages, 12), m_pages));
     connect(m_datasetView, &DatasetHubView::datasetsChanged, this, &ModelHubPanel::datasetsChanged);
@@ -274,13 +274,18 @@ ModelHubPanel::ModelHubPanel(QWidget *parent)
     toolbar->addStretch(0);   // takes the row when the model tools are hidden (a model's page, Datasets)
     const int pagesAt = contentLayout()->indexOf(m_pages);
     contentLayout()->insertWidget(pagesAt, toolbarBox);
-    contentLayout()->insertWidget(pagesAt + 1, UiKit::hairline(Qt::Horizontal, this));
+    m_toolbar = toolbarBox;
+    m_toolbarRule = UiKit::hairline(Qt::Horizontal, this);
+    contentLayout()->insertWidget(pagesAt + 1, m_toolbarRule);
     connect(m_viewTabs, &QButtonGroup::idClicked, this, [this](int id) { if (id == 1) showDatasets(); else showModels(); });
     // Opening a model page from elsewhere (Library, search) is the Models view again.
     connect(m_pages, &QStackedWidget::currentChanged, this, [this](int index) {
         if (auto *tab = m_viewTabs->button(index == 2 ? 1 : 0)) tab->setChecked(true);
         if (index != 2) m_modelsPage = index;
         m_modelTools->setVisible(index == 0);
+        // MD1: a model's page has no Models | Datasets switch or search; its header starts under the Models header.
+        m_toolbar->setVisible(index != 1);
+        m_toolbarRule->setVisible(index != 1);
         m_status->setVisible(index != 2 && !m_status->text().isEmpty());
     });
     m_downloadStrip = new QFrame(this);
@@ -445,11 +450,14 @@ void ModelHubPanel::setupDiscovery() {
     m_compareTray = new QFrame(m_discovery);
     m_compareTray->setObjectName("hubCompareTray");
     auto *compare = new QHBoxLayout(m_compareTray);
+    compare->setContentsMargins(24, 10, 24, 10);   // MD9: kept, as a full-width strip with a divider above
     m_compareCount = label({}, "hubMeta", m_compareTray);
     m_compareButton = new Button("Compare models", m_compareTray);
     m_compareButton->setObjectName("hubCompareModels");
     auto *clear = new Button("Clear comparison", m_compareTray);
     clear->setObjectName("hubClearComparison");
+    clear->setProperty("outlined", true);
+    m_compareButton->setProperty("outlined", true);
     compare->addWidget(m_compareCount, 1);
     compare->addWidget(m_compareButton);
     compare->addWidget(clear);
@@ -589,7 +597,12 @@ void ModelHubPanel::openFilters() {
     if (!m_telemetry.isEmpty()) {
         QStringList parts{known(m_telemetry.value("device").toString())};
         if (m_telemetry.value("total_bytes").toDouble() > 0)
-            parts << bytes(m_telemetry.value("total_bytes")) + (m_telemetry.value("kind").toString() == "VRAM" ? QStringLiteral(" VRAM") : QStringLiteral(" memory"));
+        {   // One plain word for the memory: "VRAM", "unified" (Apple's Unified/system RAM), "RAM", or "memory".
+            const QString kind = m_telemetry.value("kind").toString();
+            const QString word = kind == "VRAM" ? QStringLiteral(" VRAM") : kind.contains("unified", Qt::CaseInsensitive) ? QStringLiteral(" unified")
+                               : kind.contains("RAM", Qt::CaseInsensitive) ? QStringLiteral(" RAM") : QStringLiteral(" memory");
+            parts << bytes(m_telemetry.value("total_bytes")) + word;
+        }
         if (availableMemory() > 0) parts << ModelCard::formatBytes(static_cast<qint64>(availableMemory())) + " free now";
         hardware = parts.join(" · ");
     }
@@ -1008,6 +1021,11 @@ void ModelHubPanel::openDetails(const QString &repo) {
         m_detailLoading = false;
         if (code == 200 && document.isObject()) {
             m_detailData = document.object();
+            // Keep what the list knew and this reply leaves out (when the repository last changed, whether it is local).
+            for (const auto &model : m_models)
+                if (repoId(model) == repo)
+                    for (auto it = model.constBegin(); it != model.constEnd(); ++it)
+                        if (!m_detailData.contains(it.key())) m_detailData[it.key()] = it.value();
             m_metadata.insert(repo, m_detailData);
             for (auto &model : m_models) if (repoId(model) == repo) model = m_detailData;
         } else {
@@ -1065,23 +1083,33 @@ void ModelHubPanel::renderDetails() {
     m_variantTable = nullptr;
 
     // ---- Heading: Back and the page's actions, the name with its fit, one line of facts.
-    m_page = new HubDetailPage(m_returnTo.isEmpty() ? "← Back to models" : "← Back to " + m_returnTo, m_details);
+    m_page = new HubDetailPage(m_returnTo.isEmpty() ? QStringLiteral("Results") : m_returnTo, m_details);
     connect(m_page->backButton(), &QPushButton::clicked, this, &ModelHubPanel::goBack);
     auto *openHub = new Button("Hugging Face", m_page);
     openHub->setObjectName("hubOpenHub");
+    openHub->setProperty("outlined", true);
+    openHub->setProperty("themeIcon", "external-link");
+    openHub->setIcon(Theme::coloredIcon("external-link", QColor(Theme::textSecondary()), 14));
     openHub->setAccessibleName("Open " + m_detailRepo + " on Hugging Face");
     openHub->setToolTip("The publisher’s model card on huggingface.co");
     connect(openHub, &QPushButton::clicked, this, [this] { QDesktopServices::openUrl(publisherUrl(m_detailRepo)); });
     m_page->addAction(openHub);
-    auto *compare = new Button(m_compared.contains(m_detailRepo) ? "Added to comparison" : "Compare", m_page);
+    // Compare keeps its word; while the model is in the comparison it has an accent outline and text.
+    auto *compare = new Button("Compare", m_page);
     compare->setObjectName("hubDetailCompare");
     compare->setCheckable(true);
-    compare->setChecked(m_compared.contains(m_detailRepo));
-    connect(compare, &QPushButton::clicked, this, [this, compare](bool checked) {
+    const auto markCompared = [compare](bool on) {
+        compare->setChecked(on);
+        compare->setProperty("outlined", on ? QVariant("accent") : QVariant(true));
+        compare->setProperty("accentInk", on);
+        compare->setAccessibleName(on ? "Remove from comparison" : "Add to comparison");
+        compare->update();
+    };
+    markCompared(m_compared.contains(m_detailRepo));
+    connect(compare, &QPushButton::clicked, this, [this, compare, markCompared](bool checked) {
         toggleComparison(m_detailRepo, checked);
         const QSignalBlocker block(compare);
-        compare->setChecked(m_compared.contains(m_detailRepo));
-        compare->setText(compare->isChecked() ? "Added to comparison" : "Compare");
+        markCompared(m_compared.contains(m_detailRepo));
     });
     QTimer::singleShot(0, this, &ModelHubPanel::updateCompareAvailability);
     m_page->addAction(compare);
@@ -1093,18 +1121,24 @@ void ModelHubPanel::renderDetails() {
     m_detailAction = new Button({}, m_page);
     m_detailAction->setObjectName("hubDownloadModel");
     m_detailAction->setProperty("primary", true);
-    m_page->addAction(m_detailAction);
     m_page->setTitle(m_detailRepo.section('/', 1), m_detailRepo);
-    m_detailFit = label({}, "hubFitBadge", m_page);
-    m_detailFit->setWordWrap(false);
-    m_detailFit->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    m_detailFit = UiKit::badge({}, "muted", m_page);   // MD3: an outlined Fits / Tight / Too big
     m_detailFit->hide();
     m_page->addBadge(m_detailFit);
-    if (m_detailData.value("downloaded").toBool()) m_page->addBadge(pill("In library", m_page, "hubLocalPill"));
+    if (m_detailData.value("downloaded").toBool()) {
+        auto *local = UiKit::tag("In library", "ok", m_page);
+        local->setObjectName("hubLocalPill");
+        local->setToolTip("In library");
+        m_page->addBadge(local);
+    }
     QStringList facts{m_detailRepo.section('/', 0, 0)};
     if (!taskName(m_detailData).isEmpty()) facts << taskName(m_detailData);
     if (!m_detailData.value("license").toString().isEmpty()) facts << m_detailData.value("license").toString();
     if (m_detailData.value("gated").toBool()) facts << "access on request";
+    QString modified = m_detailData.value("last_modified").toString();
+    if (modified.isEmpty())   // the page's own reply may leave it out; the list row had it
+        for (const auto &entry : m_models) if (repoId(entry) == m_detailRepo) modified = entry.value("last_modified").toString();
+    if (const auto changed = QDateTime::fromString(modified, Qt::ISODate); changed.isValid()) facts << "updated " + agoText(changed);
     m_page->setMeta(facts.join(" · "));
 
     // While this model downloads (or waits in the queue) its page shows the live progress.
@@ -1145,6 +1179,38 @@ void ModelHubPanel::renderDetails() {
     }
     m_tabs = m_page->tabs();
     const auto inventory = m_detailData.value("files").toArray();
+    // MD2: the variant to download sits in the header beside Download ("Whole repository" first, then each GGUF file).
+    m_weight = new ComboBox(m_page);
+    m_weight->setObjectName("hubEstimateWeight");
+    m_weight->setAccessibleName("Weight variant");
+    m_weight->addItem("Whole repository", -1.0);
+    QList<QPair<QString, double>> variants;
+    for (const auto &entry : inventory) {
+        const auto file = entry.toObject();
+        const auto path = file.value("path").toString();
+        if (ModelFacts::isVariantFile(path)) {
+            const auto quant = ModelFacts::quantLabel(path);
+            const QString title = (quant.isEmpty() ? path.section('/', -1) : quant) + " · " + bytes(file.value("size_bytes"));
+            m_weight->addItem(title, file.value("size_bytes").toDouble(-1));
+            m_weight->setItemData(m_weight->count() - 1, path, Qt::ToolTipRole);
+            variants.append({path, file.value("size_bytes").toDouble(-1)});
+        }
+    }
+    const int weightIndex = m_weight->findText(previousWeight);
+    if (weightIndex >= 0 && (hadWeightChoices || m_weight->count() == 1)) m_weight->setCurrentIndex(weightIndex);
+    else if (m_weight->count() > 1) m_weight->setCurrentIndex(1 + ModelFacts::preferredVariant(variants));
+    m_weight->setVisible(m_weight->count() > 1);   // a repository without GGUF files has nothing to choose
+    m_page->addAction(m_weight);
+    m_variantDownload = new Button("Download", m_page);
+    m_variantDownload->setObjectName("hubDownloadVariant");
+    m_variantDownload->setProperty("primary", true);
+    m_variantDownload->setProperty("themeIcon", "download");
+    m_variantDownload->setProperty("themeIconTone", "onAccent");
+    m_variantDownload->setIcon(Theme::coloredIcon("download", QColor(Theme::accentText()), 14));
+    m_variantDownload->setToolTip("Download only the selected GGUF file instead of the whole repository");
+    connect(m_variantDownload, &QPushButton::clicked, this, &ModelHubPanel::startVariantDownload);
+    m_page->addAction(m_variantDownload);
+    m_page->addAction(m_detailAction);
 
     // ---- Overview: what it is and its variants on the left; the facts and this computer's estimate on the right.
     auto *overview = m_page->addTab("Overview");
@@ -1161,21 +1227,46 @@ void ModelHubPanel::renderDetails() {
         auto *head = new QHBoxLayout;
         const QString device = m_telemetry.value("device").toString();
         head->addWidget(label(device.isEmpty() ? QStringLiteral("Weight variants") : "Weight variants on your " + device, "hubSectionTitle", variants->parentWidget()), 1);
-        auto *at = label({}, "hubSmallMeta", variants->parentWidget());
-        at->setObjectName("hubVariantContext");
-        at->setWordWrap(false);
-        at->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
-        head->addWidget(at);
+        // The context the memory column assumes: a compact picker in the card's header (it was in "Your local setup").
+        m_context = new ComboBox(variants->parentWidget());
+        m_context->setObjectName("hubEstimateContext");
+        m_context->setAccessibleName("Context for the memory estimate");
+        const int maximum = m_detailData.value("context_length").toInt();
+        for (const int context : {2048, 4096, 8192, 16384, 32768})
+            if (maximum <= 0 || context <= maximum) m_context->addItem("Memory at " + QString::number(context / 1024) + "K context", context);
+        if (m_context->count() == 0 && maximum > 0) m_context->addItem("Memory at " + QString::number(maximum) + " tokens", maximum);
+        const int contextIndex = m_context->findData(previousContext);
+        m_context->setCurrentIndex(contextIndex >= 0 ? contextIndex : std::min(1, m_context->count() - 1));
+        head->addWidget(m_context);
         variants->addLayout(head);
         variants->parentWidget()->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Maximum);
-        m_variantTable = table({"Variant", "Download", "Memory", "Fit"}, variants->parentWidget());
+        m_variantTable = table({"Variant", "Download", "Memory", "Quality", "Fit"}, variants->parentWidget());
+        UiKit::eyebrowHeader(m_variantTable->horizontalHeader());
         m_variantTable->setObjectName("hubVariantTable");
         m_variantTable->setMinimumHeight(0);
         m_variantTable->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         m_variantTable->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         m_variantTable->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
-        for (int column = 1; column < 4; ++column) m_variantTable->horizontalHeader()->setSectionResizeMode(column, QHeaderView::ResizeToContents);
+        for (int column = 1; column < 5; ++column) m_variantTable->horizontalHeader()->setSectionResizeMode(column, QHeaderView::ResizeToContents);
+        m_variantTable->horizontalHeaderItem(4)->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
         variants->addWidget(m_variantTable);
+        // The estimate for the chosen variant: its verdict, the total and what it assumes.
+        auto *estimate = new QHBoxLayout;
+        estimate->setSpacing(8);
+        m_memoryStatus = label("MEMORY ESTIMATE", "hubEstimateStatus", variants->parentWidget());
+        m_memoryStatus->setWordWrap(false);
+        estimate->addWidget(m_memoryStatus);
+        m_estimate = label({}, "hubMemoryValue", variants->parentWidget());
+        m_estimate->setObjectName("hubMemoryEstimate");
+        m_estimate->setWordWrap(false);
+        for (auto *part : {m_memoryStatus, m_estimate}) part->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Preferred);   // as wide as their text
+        estimate->addWidget(m_estimate);
+        estimate->addStretch(1);
+        variants->addLayout(estimate);
+        m_estimateDetail = label({}, "hubSmallMeta", variants->parentWidget());
+        variants->addWidget(m_estimateDetail);
+        m_memoryBar = new MemoryBreakdown(variants->parentWidget());
+        m_memoryBar->hide();   // the verdict and total say it; the bar went with the local-setup card (MD7)
         main->addWidget(variants->parentWidget());
     }
     if (const auto uses = goodFor(m_detailData); !uses.isEmpty()) {
@@ -1199,11 +1290,15 @@ void ModelHubPanel::renderDetails() {
     railLayout->setContentsMargins(0, 0, 0, 0);
     railLayout->setSpacing(18);
     {
-        auto *glance = surface(rail, "At a glance");
+        // MD6: a flat column: the heading, then one row per fact with the value at the right and a divider under it.
+        auto *glanceBox = new QWidget(rail);
+        glanceBox->setObjectName("hubGlance");
+        auto *glance = new QVBoxLayout(glanceBox);
+        glance->setContentsMargins(0, 0, 0, 0);
         glance->setSpacing(0);
-        auto *grid = new QGridLayout;
-        grid->setHorizontalSpacing(12);
-        grid->setVerticalSpacing(8);
+        auto *glanceTitle = label("At a glance", "hubGlanceTitle", glanceBox);
+        glanceTitle->setContentsMargins(0, 0, 0, 8);
+        glance->addWidget(glanceTitle);
         const QStringList formats = [&] {
             QStringList names;
             for (const auto &value : m_detailData.value("formats").toArray())
@@ -1220,90 +1315,32 @@ void ModelHubPanel::renderDetails() {
             {"Downloads", countLabel(m_detailData.value("downloads").toDouble()) + " / month"},
             {"Likes", countLabel(m_detailData.value("likes").toDouble())}};
         for (int row = 0; row < rows.size(); ++row) {
-            auto *key = label(rows[row].first, "hubGlanceKey", glance->parentWidget());
+            auto *line = new QWidget(glanceBox);
+            line->setObjectName("hubGlanceRow");
+            UiKit::setRowDivider(line);
+            auto *lineLayout = new QHBoxLayout(line);
+            lineLayout->setContentsMargins(0, 8, 0, 8);
+            lineLayout->setSpacing(12);
+            auto *key = label(rows[row].first, "hubGlanceKey", line);
             key->setWordWrap(false);
             key->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
-            grid->addWidget(key, row, 0, Qt::AlignTop);
-            auto *value = label(rows[row].second, "hubValue", glance->parentWidget());
+            lineLayout->addWidget(key, 0, Qt::AlignTop);
+            auto *value = label(rows[row].second, "hubValue", line);
             value->setTextInteractionFlags(Qt::TextSelectableByMouse);
+            value->setAlignment(Qt::AlignRight | Qt::AlignTop);
             value->setProperty("unknown", rows[row].second.startsWith("Not reported"));
-            grid->addWidget(value, row, 1);
+            lineLayout->addWidget(value, 1);
+            glance->addWidget(line);
         }
-        grid->setColumnStretch(1, 1);
-        glance->addLayout(grid);
-        railLayout->addWidget(glance->parentWidget());
+        railLayout->addWidget(glanceBox);
     }
-    auto *setup = surface(rail);
-    m_memoryStatus = label("MEMORY ESTIMATE", "hubEstimateStatus", setup->parentWidget());
-    setup->addWidget(label("Your local setup", "hubSectionTitle", setup->parentWidget()));
-    m_detailDevice = label(known(m_telemetry.value("device").toString()), "hubSmallMeta", setup->parentWidget());
-    // The device text has the rail's full width (two clean lines); the link sits under it, in line with the text.
-    auto *deviceRow = new QVBoxLayout;
-    deviceRow->setSpacing(4);
-    deviceRow->addWidget(m_detailDevice);
-    auto *device = new Button("Device details →", setup->parentWidget());
-    device->setFlat(true);
-    device->setObjectName("hubTextLink");
-    device->setProperty("flushLabel", true);
-    device->setProperty("leftAligned", true);
-    connect(device, &QPushButton::clicked, this, &ModelHubPanel::showDeviceDetails);
-    deviceRow->addWidget(device, 0, Qt::AlignLeft);
-    setup->addLayout(deviceRow);
-    m_weight = new ComboBox(setup->parentWidget());
-    m_weight->setObjectName("hubEstimateWeight");
-    m_weight->addItem("FP16 parameter estimate", -1.0);
-    QList<QPair<QString, double>> variants;
-    for (const auto &entry : inventory) {
-        const auto file = entry.toObject();
-        const auto path = file.value("path").toString();
-        if (ModelFacts::isVariantFile(path)) {
-            const auto quant = ModelFacts::quantLabel(path);
-            const QString title = (quant.isEmpty() ? path.section('/', -1) : quant) + " · " + bytes(file.value("size_bytes"));
-            m_weight->addItem(title, file.value("size_bytes").toDouble(-1));
-            m_weight->setItemData(m_weight->count() - 1, path, Qt::ToolTipRole);
-            variants.append({path, file.value("size_bytes").toDouble(-1)});
-        }
-    }
-    const int weightIndex = m_weight->findText(previousWeight);
-    if (weightIndex >= 0 && (hadWeightChoices || m_weight->count() == 1)) m_weight->setCurrentIndex(weightIndex);
-    else if (m_weight->count() > 1) m_weight->setCurrentIndex(1 + ModelFacts::preferredVariant(variants));
-    Surface::field(setup, "Weight variant", m_weight);
-    m_variantDownload = new Button("Download this variant", setup->parentWidget());
-    m_variantDownload->setObjectName("hubDownloadVariant");
-    m_variantDownload->setToolTip("Download only the selected GGUF file instead of the whole repository");
-    setup->addWidget(m_variantDownload, 0, Qt::AlignLeft);
-    connect(m_variantDownload, &QPushButton::clicked, this, &ModelHubPanel::startVariantDownload);
-    connect(m_weight, &QComboBox::currentIndexChanged, this, &ModelHubPanel::updateVariantAction);
-    m_context = new ComboBox(setup->parentWidget());
-    m_context->setObjectName("hubEstimateContext");
-    const int maximum = m_detailData.value("context_length").toInt();
-    for (const int context : {2048, 4096, 8192, 16384, 32768})
-        if (maximum <= 0 || context <= maximum) m_context->addItem(QString::number(context / 1024) + "K tokens", context);
-    if (m_context->count() == 0 && maximum > 0) m_context->addItem(QString::number(maximum) + " tokens", maximum);
-    const int contextIndex = m_context->findData(previousContext);
-    m_context->setCurrentIndex(contextIndex >= 0 ? contextIndex : std::min(1, m_context->count() - 1));
-    Surface::field(setup, "Context", m_context);
-    setup->addSpacing(2);
-    setup->addWidget(label("Estimated weights + KV cache", "hubSmallMeta", setup->parentWidget()));
-    m_estimate = label({}, "hubMemoryValue", setup->parentWidget());
-    m_estimate->setObjectName("hubMemoryEstimate");
-    setup->addWidget(m_estimate);
-    m_memoryBar = new MemoryBreakdown(setup->parentWidget());
-    setup->addWidget(m_memoryBar);
-    auto *legend = new QHBoxLayout;
-    legend->addWidget(label("■ Weights", "hubWeightKey", setup->parentWidget()));
-    legend->addWidget(label("■ KV cache", "hubCacheKey", setup->parentWidget()));
-    setup->addLayout(legend);
-    m_estimateDetail = label({}, "hubSmallMeta", setup->parentWidget());
-    setup->addWidget(m_memoryStatus);
-    setup->addWidget(m_estimateDetail);
     connect(m_detailAction, &QPushButton::clicked, this, [this] {
         if (m_detailData.value("downloaded").toBool()) emit loadRequested(localId(m_detailRepo));
         else startDownload();
     });
+    connect(m_weight, &QComboBox::currentIndexChanged, this, &ModelHubPanel::updateVariantAction);
     connect(m_weight, &QComboBox::currentIndexChanged, this, &ModelHubPanel::updateEstimate);
     connect(m_context, &QComboBox::currentIndexChanged, this, &ModelHubPanel::updateEstimate);
-    railLayout->addWidget(setup->parentWidget());
     auto *source = surface(rail, "Provenance");
     const QString revision = m_detailData.value("revision").toString();
     addSpec(source, "Revision", revision.isEmpty() ? "Not reported" : revision.left(12));
@@ -1586,21 +1623,32 @@ void ModelHubPanel::updateVariantTable() {
     m_variantTable->setRowCount(rows.isEmpty() ? 1 : rows.size());
     if (rows.isEmpty()) {
         m_variantTable->setItem(0, 0, new QTableWidgetItem("No weight files or parameter count reported"));
-        for (int column = 1; column < 4; ++column) m_variantTable->setItem(0, column, new QTableWidgetItem("—"));
+        for (int column = 1; column < 5; ++column) m_variantTable->setItem(0, column, new QTableWidgetItem("—"));
     }
+    // MD5: mono variant names, a quality word from the quant, the fit at the right, the chosen variant highlighted.
+    const QString chosen = m_weight && m_weight->currentIndex() > 0 ? m_weight->currentText().section(" · ", 0, 0) : QString();
+    QFont mono(Theme::monoFont());
+    mono.setPixelSize(qMax(11, fontInfo().pixelSize() - 1));
     for (int row = 0; row < rows.size(); ++row) {
         const double size = rows[row].second;
         const double memory = size > 0 ? size + cache : 0;
         auto fit = ModelFacts::memoryFit(memory, available);
         if (!cacheKnown && fit != ModelFacts::Fit::TooLarge) fit = ModelFacts::Fit::Unknown;
-        m_variantTable->setItem(row, 0, new QTableWidgetItem(rows[row].first));
+        auto *name = new QTableWidgetItem(rows[row].first);
+        name->setFont(mono);
+        m_variantTable->setItem(row, 0, name);
         m_variantTable->setItem(row, 1, new QTableWidgetItem(size > 0 ? ModelCard::formatBytes(static_cast<qint64>(size)) : QStringLiteral("—")));
         m_variantTable->setItem(row, 2, new QTableWidgetItem(memory > 0 ? (cacheKnown ? "" : "≥ ") + ModelCard::formatBytes(static_cast<qint64>(memory)) : QStringLiteral("—")));
         auto *verdict = new QTableWidgetItem(fitWord(fit));
         const QString state = fitState(fit);
         verdict->setForeground(QColor(state == "ok" ? Theme::statusSuccess() : state == "warn" ? Theme::statusWarning()
                                       : state == "error" ? Theme::statusError() : Theme::textMuted()));
-        m_variantTable->setItem(row, 3, verdict);
+        verdict->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        const QString quality = ModelFacts::quantQuality(rows[row].first);
+        m_variantTable->setItem(row, 3, new QTableWidgetItem(quality.isEmpty() ? QStringLiteral("—") : quality));
+        m_variantTable->setItem(row, 4, verdict);
+        if (!chosen.isEmpty() && rows[row].first == chosen)
+            for (int column = 0; column < 5; ++column) m_variantTable->item(row, column)->setBackground(QColor(Theme::surfaceFillHover()));
     }
     m_variantTable->resizeRowsToContents();
     m_variantTable->setFixedHeight(m_variantTable->horizontalHeader()->sizeHint().height() + m_variantTable->verticalHeader()->length() + 4);
@@ -1650,12 +1698,9 @@ void ModelHubPanel::updateEstimate() {
     m_memoryStatus->style()->polish(m_memoryStatus);
     m_estimateDetail->setText(explanation);
     if (m_detailFit) {
-        m_detailFit->setText(fitWord(fit));
+        UiKit::setBadge(m_detailFit, fitWord(fit), fit == ModelFacts::Fit::Unknown ? QStringLiteral("muted") : fitState(fit));
         m_detailFit->setVisible(fit != ModelFacts::Fit::Unknown);
-        m_detailFit->setProperty("state", fitState(fit));
-        m_detailFit->setToolTip(ModelFacts::fitText(fit, gpu) + " with the selected weights at " + m_context->currentText());
-        m_detailFit->style()->unpolish(m_detailFit);
-        m_detailFit->style()->polish(m_detailFit);
+        m_detailFit->setToolTip(ModelFacts::fitText(fit, gpu) + " with the selected weights at " + m_context->currentText().section(' ', 2, 2) + " context");
     }
     bar->setValues(weightBytes, cache, capacity);
     bar->setAccessibleDescription(QString("Weights %1, KV cache %2, device capacity %3").arg(ModelCard::formatBytes(static_cast<qint64>(weightBytes)), cacheKnown ? ModelCard::formatBytes(static_cast<qint64>(cache)) : "unknown", bytes(m_telemetry.value("total_bytes"))));
@@ -1822,8 +1867,16 @@ void ModelHubPanel::startDownload() {
 void ModelHubPanel::updateVariantAction() {
     if (!m_variantDownload || !m_weight) return;
     const QString file = m_weight->currentIndex() > 0 ? m_weight->currentData(Qt::ToolTipRole).toString() : QString();
-    m_variantDownload->setVisible(!file.isEmpty() && !downloading(m_detailRepo));
+    const bool local = m_detailData.value("downloaded").toBool();
+    // One orange action in the header: the chosen file's "Download  2.5 GB", or the repository's own action
+    // (Download repository, Queue download, Load in Conversation) when the whole repository is chosen or it is local.
+    const bool variant = !file.isEmpty() && !downloading(m_detailRepo) && !local;
+    m_variantDownload->setVisible(variant);
     m_variantDownload->setEnabled(!m_deleting && !m_detailLoading && m_detailError.isEmpty());
+    const double size = m_weight->currentData().toDouble();
+    m_variantDownload->setText(size > 0 ? "Download  " + ModelCard::formatBytes(static_cast<qint64>(size)) : QStringLiteral("Download"));
+    m_variantDownload->setAccessibleName("Download " + m_weight->currentText().section(" · ", 0, 0));
+    if (m_detailAction && variant) m_detailAction->setVisible(false);
 }
 
 void ModelHubPanel::startVariantDownload() {

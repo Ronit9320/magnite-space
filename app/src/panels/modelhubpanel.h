@@ -141,6 +141,8 @@ private:
     QLabel *m_resultCount = nullptr;
     EmptyState *m_empty = nullptr;
     QWidget *m_listRule = nullptr;
+    QWidget *m_toolbar = nullptr;
+    QWidget *m_toolbarRule = nullptr;
     QWidget *m_listHeader = nullptr;
     QWidget *m_rowHost = nullptr;
     QVBoxLayout *m_rows = nullptr;

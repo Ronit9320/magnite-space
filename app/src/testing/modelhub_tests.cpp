@@ -7,6 +7,7 @@
 #include "download_manager.h"
 #include "backend_client.h"
 #include "theme.h"
+#include "modelfacts.h"
 #include "panels/hubui.h"
 #include "widgets/button.h"
 #include "widgets/toggleswitch.h"
@@ -577,18 +578,69 @@ int runModelHubChecks(const QString &directory) {
               "a model page has Overview, Files and variants, Specifications, Evaluations and Similar models: " + names.join(", "));
         auto *openHub = hub.findChild<QPushButton *>("hubOpenHub");
         auto *compareAction = hub.findChild<QPushButton *>("hubDetailCompare");
-        auto *download = hub.findChild<QPushButton *>("hubDownloadModel");
-        const auto top = [&hub](QWidget *w) { return w ? w->mapTo(&hub, QPoint()).y() : -1; };
-        check(openHub && openHub->text() == "Hugging Face" && compareAction && download &&
-              qAbs(top(openHub) - top(download)) < 8 && qAbs(top(compareAction) - top(download)) < 8,
-              "the page header offers Hugging Face, Compare and Download side by side");
+        // The header's orange action is the chosen file's Download (or the repository's own action).
+        QPushButton *download = hub.findChild<QPushButton *>("hubDownloadVariant");
+        if (!download || !download->isVisibleTo(&hub)) download = hub.findChild<QPushButton *>("hubDownloadModel");
+        auto *variant = hub.findChild<QComboBox *>("hubEstimateWeight");
+        const auto top = [&hub](QWidget *w) { return w ? w->mapTo(&hub, QPoint()).y() + w->height() / 2 : -1; };
+        check(openHub && openHub->text() == "Hugging Face" && compareAction && compareAction->text() == "Compare" && download &&
+              variant && variant->isVisibleTo(&hub) && download->isVisibleTo(&hub) && download->property("primary").toBool() &&
+              qAbs(top(openHub) - top(download)) <= 2 && qAbs(top(compareAction) - top(download)) <= 2 && qAbs(top(variant) - top(download)) <= 2 &&
+              openHub->property("themeIcon").toString() == "external-link" && download->text().startsWith("Download  "),
+              "the page header has Hugging Face, Compare, the variant picker and \"Download  <size>\" in one row (MD2): " + (download ? download->text() : QString()));
+        {   // MD1, MD3, MD4, MD7.
+            auto *toolbar = hub.findChild<QWidget *>("hubToolbar");
+            auto *back = hub.findChild<QPushButton *>("hubBack");
+            auto *title = hub.findChild<QLabel *>("hubDetailTitle");
+            auto *meta = hub.findChild<QLabel *>("hubDetailMeta");
+            check(toolbar && !toolbar->isVisibleTo(&hub) && back && back->text() == "Results" && !back->icon().isNull(),
+                  "a model's page hides the Models | Datasets switch and goes back with ‹ Results (MD1)");
+            QLabel *fit = nullptr;
+            for (auto *badge : hub.findChildren<QLabel *>("statusBadge")) if (badge->isVisibleTo(&hub) && title && badge->parentWidget() == title->parentWidget()) fit = badge;
+            check(title && QFontInfo(title->font()).pixelSize() <= 26 && fit && meta && meta->accessibleName().contains("updated 3mo ago"),
+                  "the title is page-title size with an outlined fit badge, and the meta line ends with when it was updated (MD3): " +
+                  (meta ? meta->accessibleName() : QString()));
+            bool setupCard = false;
+            for (auto *label : hub.findChildren<QLabel *>()) setupCard |= label->isVisibleTo(&hub) && label->text() == "Your local setup";
+            check(!setupCard && tabs && tabs->property("fullRule").toBool(), "no Your local setup card, and the tabs sit on a full-width divider (MD4, MD7)");
+            auto *estimate = hub.findChild<QLabel *>("hubMemoryEstimate");
+            auto *verdict = hub.findChild<QLabel *>("hubEstimateStatus");
+            auto *variantTable = hub.findChild<QTableWidget *>("hubVariantTable");
+            const auto below = [&](QWidget *w) { return w && variantTable && w->mapTo(&hub, QPoint()).y() >= variantTable->mapTo(&hub, QPoint(0, variantTable->height())).y(); };
+            check(estimate && verdict && estimate->isVisibleTo(&hub) && verdict->isVisibleTo(&hub) && !estimate->text().isEmpty() && !verdict->text().isEmpty() &&
+                  below(estimate) && below(verdict) && estimate->width() >= estimate->fontMetrics().horizontalAdvance(estimate->text()) &&
+                  verdict->width() >= verdict->fontMetrics().horizontalAdvance(verdict->text()),
+                  QString("the variant card says the chosen variant's memory verdict and total under its table (MD7): %1 / %2 at %3,%4 h%5")
+                      .arg(verdict ? verdict->text() : QString(), estimate ? estimate->text() : QString())
+                      .arg(estimate ? estimate->mapTo(&hub, QPoint()).y() : -1).arg(variantTable ? variantTable->mapTo(&hub, QPoint(0, variantTable->height())).y() : -1)
+                      .arg(estimate ? estimate->height() : -1));
+        }
         if (tabs) tabs->setCurrentIndex(0);
         pump(60);
         auto *variants = hub.findChild<QTableWidget *>("hubVariantTable");
         QStringList headers;
         for (int i = 0; variants && i < variants->columnCount(); ++i) headers << variants->horizontalHeaderItem(i)->text();
-        check(variants && variants->isVisibleTo(&hub) && headers == QStringList{"Variant", "Download", "Memory", "Fit"} && variants->rowCount() > 0,
-              "Overview lists the weight variants with memory and fit: " + headers.join(", "));
+        check(variants && variants->isVisibleTo(&hub) && headers == QStringList{"Variant", "Download", "Memory", "Quality", "Fit"} && variants->rowCount() > 0,
+              "Overview lists the weight variants with memory, quality and fit: " + headers.join(", "));
+        if (variants && variants->rowCount() > 0) {   // MD5
+            auto *name = variants->item(0, 0);
+            check(name && QFontInfo(name->font()).family() == QFontInfo(QFont(Theme::monoFont())).family() && variants->item(0, 3)->text() == "Good" &&
+                  variants->item(0, 0)->background().color() == QColor(Theme::surfaceFillHover()),
+                  "variant names are mono, Quality reads Good for Q4_K_M, and the chosen variant's row is highlighted (MD5)");
+        }
+        check(ModelFacts::quantQuality("Q4_K_M") == "Good" && ModelFacts::quantQuality("Q5_K_M") == "Better" && ModelFacts::quantQuality("Q8_0") == "Near original" &&
+              ModelFacts::quantQuality("F16") == "Original" && ModelFacts::quantQuality("UD-Q4_K_XL") == "Good" && ModelFacts::quantQuality("IQ2_XS") == "Low" &&
+              ModelFacts::quantQuality("model.safetensors").isEmpty(), "quality words follow the quant: Q4 Good, Q5 Better, Q8 Near original, F16 Original");
+        {   // MD6: flat rows with a divider under each and the value at the right.
+            bool flat = true; int count = 0;
+            for (auto *row : hub.findChildren<QWidget *>("hubGlanceRow")) {
+                if (!row->isVisibleTo(&hub)) continue;
+                ++count;
+                auto *value = row->findChild<QLabel *>("hubValue");
+                flat &= row->property("rowDivider").toBool() && value && (value->alignment() & Qt::AlignRight) && value->geometry().right() >= row->width() - 2;
+            }
+            check(count >= 8 && flat, QString("At a glance is %1 flat rows, values at the right, divided (MD6)").arg(count));
+        }
         QStringList goodFor, glance;
         for (auto *chip : hub.findChildren<QLabel *>("hubGoodFor")) if (chip->isVisibleTo(&hub)) goodFor << chip->text();
         for (auto *label : hub.findChildren<QLabel *>("hubGlanceKey")) if (label->isVisibleTo(&hub)) glance << label->text();
@@ -840,14 +892,14 @@ int runModelHubChecks(const QString &directory) {
             for (auto *button : hub.findChildren<QPushButton *>("hubBack")) if (button->isVisible()) back = button;
             return back;
         };
-        waitFor([&] { return visibleBack() && back->text() == "← Back to Library"; });
-        check(back && back->text() == "← Back to Library", "a model page opened from the Library offers Back to Library");
+        waitFor([&] { return visibleBack() && back->text() == "Library"; });
+        check(back && back->text() == "Library", "a model page opened from the Library goes back with ‹ Library");
         if (back) back->click();
         pump(80);
         check(returned == 1, "Back to Library asks to return to the Library");
         hub.revealRepository("test/model-1");
-        waitFor([&] { return visibleBack() && back->text() == "← Back to models"; });
-        check(back && back->text() == "← Back to models", "a page opened in the Hub itself keeps Back to models");
+        waitFor([&] { return visibleBack() && back->text() == "Results"; });
+        check(back && back->text() == "Results", "a page opened in the Hub itself goes back with ‹ Results");
         if (back) back->click();
         pump(80);
         check(returned == 1, "Back to models stays in the Hub");

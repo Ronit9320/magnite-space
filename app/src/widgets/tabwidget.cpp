@@ -96,3 +96,12 @@ void SegmentedTabBar::paintEvent(QPaintEvent *) {
     }
 }
 TabWidget::TabWidget(QWidget *parent) : QTabWidget(parent) { setTabBar(new SegmentedTabBar(this)); }
+void TabWidget::paintEvent(QPaintEvent *event) {
+    QTabWidget::paintEvent(event);
+    if (!property("fullRule").toBool() || !tabBar()->isVisible()) return;
+    // A divider under the tabs across the whole widget, not only under the tab bar (the bar may be inset).
+    QPainter painter(this);
+    painter.setPen(QPen(QColor(Theme::divider()),1));
+    const int y=tabBar()->geometry().bottom();
+    painter.drawLine(0,y,width(),y);
+}

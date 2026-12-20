@@ -60,6 +60,7 @@
         <file alias="icons/database.svg">resources/icons/database.svg</file>
         <file alias="icons/user.svg">resources/icons/user.svg</file>
         <file alias="icons/download.svg">resources/icons/download.svg</file>
+        <file alias="icons/external-link.svg">resources/icons/external-link.svg</file>
         <file alias="icons/file-down.svg">resources/icons/file-down.svg</file>
         <file alias="icons/file-text.svg">resources/icons/file-text.svg</file>
         <file alias="icons/file-up.svg">resources/icons/file-up.svg</file>

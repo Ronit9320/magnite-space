@@ -27,4 +27,6 @@ class TabWidget : public QTabWidget {
     Q_OBJECT
 public:
     explicit TabWidget(QWidget *parent=nullptr);
+protected:
+    void paintEvent(QPaintEvent *event) override;   // property "fullRule": a divider under the tabs, edge to edge
 };

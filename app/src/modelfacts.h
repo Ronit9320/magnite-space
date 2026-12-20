@@ -26,6 +26,25 @@ inline QString quantLabel(const QString &path) {
     return found.toUpper();
 }
 
+// How close a quantisation stays to the original weights, in a word for the variant table:
+// "Original" (F16, BF16, F32), "Near original" (8-bit), "Very good" (6-bit), "Better" (5-bit), "Good" (4-bit),
+// "Fair" (3-bit), "Low" (2-bit and below). Empty when the name carries no known quant.
+inline QString quantQuality(const QString &quant) {
+    const QString q = quant.toUpper().remove(QStringLiteral("UD-"));
+    if (q == QStringLiteral("F16") || q == QStringLiteral("BF16") || q == QStringLiteral("F32")) return QStringLiteral("Original");
+    static const QRegularExpression bits(QStringLiteral("^I?Q(\\d)"));
+    const auto match = bits.match(q);
+    if (!match.hasMatch()) return {};
+    switch (match.captured(1).toInt()) {
+        case 8: return QStringLiteral("Near original");
+        case 6: return QStringLiteral("Very good");
+        case 5: return QStringLiteral("Better");
+        case 4: return QStringLiteral("Good");
+        case 3: return QStringLiteral("Fair");
+        default: return QStringLiteral("Low");
+    }
+}
+
 // Single-file GGUF variants: no projector files, and no shards (one shard is not the variant's size).
 inline bool isVariantFile(const QString &path) {
     static const QRegularExpression shard(QStringLiteral("-\\d{5}-of-\\d{5}"));

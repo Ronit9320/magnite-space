@@ -1304,22 +1304,24 @@ void deviceWordingChecks() {
         for (auto *label : hub.findChildren<QLabel *>()) if (label->isVisibleTo(&hub)) texts << label->text();
         return texts;
     };
-    check(waitFor([&] { return visible().contains("Apple M1"); }), "the header names the chip: " + visible().filter("M1").join(" | "));
-    check(visible().filter("SYSTEM").isEmpty() && visible().filter("Local system").isEmpty(), "no runtime jargon: " + visible().filter("SYSTEM").join(" | "));
-    check(visible().contains("8.0 GB unified") && visible().contains("3.0 GB free"), "the header line reads size and free memory: " + visible().filter("GB").join(" | "));
-    check(hub.findChild<QProgressBar *>("hubDeviceUsage")->toolTip() == "5.0 GB of 8.0 GB unified memory in use", "the meter explains itself as a sentence");
-    {   // A status line on the list's summary row, not a card, and whole at the narrowest page.
-        auto *count = hubResultCount(hub);
-        auto *strip = hub.findChild<QWidget *>("hubDeviceStrip");
-        auto centre = [&hub](QWidget *w) { return w->mapTo(&hub, w->rect().center()).y(); };
-        check(!hub.findChild<QFrame *>("hubDeviceCard") && !hub.findChild<QLabel *>("hubPageTitle"), "the device card and the page title are gone");
-        check(count && strip && qAbs(centre(count) - centre(strip)) < 12, "the device line sits on the result count's row");
-        hub.resize(800, 850);
-        pump(150);
-        check(strip && strip->width() >= strip->sizeHint().width(), "at the narrowest page the line stays whole");
-        hub.resize(1180, 850);
-        pump(150);
-    }
+    // The hardware line lives in the Filters dialog now (D3): it names the chip and reads size and free memory.
+    QString hardware;
+    bool stripShown = true;
+    check(waitFor([&] { return hub.findChild<QProgressBar *>("hubDeviceUsage")->toolTip() == "5.0 GB of 8.0 GB unified memory in use"; }),
+          "the readings arrive (the meter explains itself as a sentence)");
+    stripShown = hub.findChild<QWidget *>("hubDeviceStrip")->isVisibleTo(&hub);
+    QTimer::singleShot(120, [&hardware] {
+        auto *dialog = QApplication::activeModalWidget();
+        if (!dialog) return;
+        if (auto *line = dialog->findChild<QPushButton *>("hubFilterDevice")) hardware = line->text();
+        static_cast<QDialog *>(dialog)->reject();
+    });
+    hub.findChild<QPushButton *>("hubFilters")->click();
+    check(!stripShown, "Discover's summary line has no device strip (D3)");
+    check(hardware.contains("Apple M1"), "the Filters dialog's hardware line names the chip: " + hardware);
+    check(!hardware.contains("SYSTEM") && !hardware.contains("Local system"), "no runtime jargon: " + hardware);
+    check(hardware.contains("8.0 GB unified") && hardware.contains("3.0 GB free"), "the hardware line reads size and free memory, unified in a word: " + hardware);
+    check(!hub.findChild<QFrame *>("hubDeviceCard") && !hub.findChild<QLabel *>("hubPageTitle"), "the device card and the page title are gone");
     QStringList dialogTexts;
     QTimer::singleShot(150, [&dialogTexts] {
         auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
@@ -1327,7 +1329,14 @@ void deviceWordingChecks() {
         for (auto *label : dialog->findChildren<QLabel *>()) if (label->isVisibleTo(dialog)) dialogTexts << label->text();
         dialog->reject();
     });
-    hub.findChild<QPushButton *>("hubDeviceDetails")->click();
+    {   // The hardware line in the Filters dialog opens the details.
+        QTimer::singleShot(120, [] {
+            auto *filters = QApplication::activeModalWidget();
+            if (auto *line = filters ? filters->findChild<QPushButton *>("hubFilterDevice") : nullptr) line->click();
+            if (filters) static_cast<QDialog *>(filters)->reject();
+        });
+        hub.findChild<QPushButton *>("hubFilters")->click();
+    }
     check(dialogTexts.contains("Chip") && dialogTexts.contains("Apple M1"), "the details name the chip: " + dialogTexts.join(" | "));
     check(dialogTexts.filter("Not reported").isEmpty(), "unreported readings are left out: " + dialogTexts.join(" | "));
     check(!dialogTexts.contains("Runtime") && dialogTexts.filter("SYSTEM").isEmpty(), "no SYSTEM runtime row: " + dialogTexts.join(" | "));
@@ -1359,9 +1368,10 @@ void cardFitChecks() {
     auto fit = [&hub](const QString &repo) {
         for (auto *frame : hub.findChildren<QWidget *>("hubModelRow"))
             if (frame->property("repo").toString() == repo) {
-                auto *badge = frame->findChild<QLabel *>("hubFitBadge");
+                QLabel *badge = nullptr;
+                for (auto *label : frame->findChildren<QLabel *>()) if (label->property("hubFit").toBool()) badge = label;
                 if (!badge) return QString("missing");
-                return badge->text() + " | " + badge->toolTip().section(". Estimated", 0, 0) + " | " + badge->property("state").toString();
+                return badge->text() + " | " + badge->toolTip().section(". Estimated", 0, 0) + " | " + badge->property("tone").toString();
             }
         return QString("no row");
     };
@@ -1372,11 +1382,15 @@ void cardFitChecks() {
           "too large in FP16 points at a 4-bit GGUF: " + fit("org/Big"));
     check(fit("org/Huge-GGUF").startsWith("Too big | Needs about " + formatBytes(5760000000) + " at 4-bit"), "a GGUF repository is estimated at 4-bit: " + fit("org/Huge-GGUF"));
     check(fit("org/Mystery").startsWith("— | Not enough is known"), "no parameter count, no verdict: " + fit("org/Mystery"));
-    {   // The backend's memory names read as one plain word, and the meter keeps its slim height.
-        QStringList line;
-        for (auto *text : hub.findChild<QWidget *>("hubDeviceStrip")->findChildren<QLabel *>()) if (text->isVisibleTo(&hub)) line << text->text();
-        check(line.contains("8.0 GB unified"), "Apple's Unified/system RAM reads as unified: " + line.join(" | "));
-        check(hub.findChild<QProgressBar *>("hubDeviceUsage")->height() == 4, "the memory meter stays 4 px tall");
+    {   // The backend's memory names read as one plain word (in the Filters dialog's hardware line).
+        QString line;
+        QTimer::singleShot(120, [&line] {
+            auto *dialog = QApplication::activeModalWidget();
+            if (auto *device = dialog ? dialog->findChild<QPushButton *>("hubFilterDevice") : nullptr) line = device->text();
+            if (dialog) static_cast<QDialog *>(dialog)->reject();
+        });
+        hub.findChild<QPushButton *>("hubFilters")->click();
+        check(line.contains("8.0 GB unified"), "Apple's Unified/system RAM reads as unified: " + line);
     }
     // New readings update the cards in place.
     fixture.routes["/training/telemetry"] = telemetry(1e9);   // 7.0 GB free
@@ -1404,18 +1418,25 @@ void compareChecks() {
     hub.resize(1180, 850);
     hub.setBackendClient(&client);
     hub.show();
-    auto compareButton = [&hub](const QString &repo) -> QPushButton * {
-        for (auto *button : hub.findChildren<QPushButton *>("hubCardCompare"))
-            if (button->property("hubRepo").toString() == repo && button->isVisibleTo(&hub)) return button;
-        return nullptr;
+    // Compare lives on a model's page (D4): open the page, use its Compare, come back.
+    const auto pageCompare = [&hub](const QString &repo) -> QPushButton * {
+        hub.revealRepository(repo);
+        waitFor([&hub] { auto *c = hub.findChild<QPushButton *>("hubDetailCompare"); return c && c->isVisibleTo(&hub); });
+        pump(80);
+        return hub.findChild<QPushButton *>("hubDetailCompare");
     };
-    check(waitFor([&] { return compareButton("org/m3") != nullptr; }), "four rows load");
-    for (int i = 0; i < 3; ++i) if (auto *button = compareButton(QString("org/m%1").arg(i))) button->click();
-    pump(50);
-    auto *fourth = compareButton("org/m3");
+    const auto backToList = [&hub] { if (auto *back = hub.findChild<QAbstractButton *>("hubBack")) back->click(); pump(60); };
+    const auto rowShown = [&hub](const QString &repo) {
+        for (auto *row : hub.findChildren<QWidget *>("hubModelRow")) if (row->property("repo").toString() == repo && row->isVisibleTo(&hub)) return true;
+        return false;
+    };
+    check(waitFor([&] { return rowShown("org/m3"); }), "four rows load");
+    for (int i = 0; i < 3; ++i) { if (auto *button = pageCompare(QString("org/m%1").arg(i))) button->click(); backToList(); }
+    auto *fourth = pageCompare("org/m3");
     check(fourth && !fourth->isEnabled() && fourth->toolTip().contains("three"), "the fourth Compare is disabled with the reason: " + (fourth ? fourth->toolTip() : QString()));
     if (fourth) fourth->click();
     pump(30);
+    backToList();
     QStringList shown;
     QTimer::singleShot(150, [&shown, &hub] {
         auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
@@ -1438,7 +1459,9 @@ void compareChecks() {
     QStringList visible;
     for (auto *label : hub.findChildren<QLabel *>()) if (label->isVisibleTo(&hub)) visible << label->text();
     check(visible.filter("Compare up to three").isEmpty(), "clearing the comparison clears its message: " + visible.filter("Compare up").join(" | "));
-    check(compareButton("org/m3") && compareButton("org/m3")->isEnabled(), "after clearing, every card can be compared again");
+    auto *again = pageCompare("org/m3");
+    check(again && again->isEnabled(), "after clearing, every model can be compared again");
+    backToList();
 }
 }  // namespace
 
@@ -1713,7 +1736,7 @@ void datasetHubViewChecks() {
             if (label->text() == "Needs access" && label->isVisible()) return true;
         return false; }), "a gated dataset says it needs access");
     const auto qa = rowTexts("org/qa");
-    for (const auto &wanted : {"QA pairs", "org · Question answering", "10K–100K", "1.2K"})
+    for (const auto &wanted : {"QA pairs", "org · Question answering", "10K–100K", "1.2k"})
         check(qa.contains(wanted), QString("the row shows ") + wanted + ": " + qa.join(" | "));
     const auto chat = rowTexts("HuggingFaceH4/ultrachat_200k");
     for (const auto &wanted : {"Chat conversations", "207,865", "Ready to train", "HuggingFaceH4 · Text generation"})
