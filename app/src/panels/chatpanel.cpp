@@ -189,10 +189,25 @@ void ChatPanel::setupUi() {
     modeBar->addStretch();
     m_modeBar->hide();   // placed in the composer row by placeModeBar() (Tool mode moves it under its own composer)
 
+    // K1: the chat column (header, divider, conversation) keeps the page padding; the drawers sit beside it,
+    // flush with the page's edges, so the Knowledge pane runs the full height.
+    static_cast<QBoxLayout *>(layout())->setContentsMargins(0, 0, 0, 0);
+    m_shell = new QHBoxLayout;
+    m_shell->setContentsMargins(0, 0, 0, 0);
+    m_shell->setSpacing(0);
+    contentLayout()->addLayout(m_shell, 1);
+    auto *chatColumn = new QWidget(this);
+    chatColumn->setObjectName("chatColumn");
+    m_column = new QVBoxLayout(chatColumn);
+    m_column->setContentsMargins(32, 18, 32, 20);
+    m_column->setSpacing(8);
+    m_shell->addWidget(chatColumn, 1);
+
     // One header row: the chat's title (rename, pin, delete), its adapter, context use, model
     // settings and Knowledge. The ring joins once the context meter exists (below).
     m_modelToolbar = new QWidget(this);
     m_modelToolbar->setObjectName("chatHeader");
+    m_modelToolbar->setFixedHeight(kHeaderHeight);
     auto *toolbar = new QHBoxLayout(m_modelToolbar);
     m_headerLayout = toolbar;
     toolbar->setContentsMargins(0, 0, 0, 0);
@@ -243,23 +258,23 @@ void ChatPanel::setupUi() {
     m_knowledgeToggle->setCheckable(true);
     toolbar->addWidget(m_knowledgeToggle);
     m_knowledgeToggle->hide();
-    contentLayout()->addWidget(m_modelToolbar);
+    m_column->addWidget(m_modelToolbar);
     // C1: a divider under the header.
     auto *headerRule = UiKit::hairline(Qt::Horizontal, this);
     headerRule->setProperty("chatHeaderRule", true);
-    contentLayout()->addWidget(headerRule);
+    m_column->addWidget(headerRule);
     m_toolModelStatus = new QLabel(this);
     m_toolModelStatus->setObjectName("cardMeta");
     m_toolModelStatus->setTextFormat(Qt::PlainText);
     m_toolModelStatus->setWordWrap(true);
     m_toolModelStatus->hide();
-    contentLayout()->addWidget(m_toolModelStatus);
+    m_column->addWidget(m_toolModelStatus);
     m_chatAdapter = new QLabel(this);
     m_chatAdapter->setObjectName("cardMeta");
     m_chatAdapter->setTextFormat(Qt::PlainText);
     m_chatAdapter->setWordWrap(true);
     m_chatAdapter->hide();
-    contentLayout()->addWidget(m_chatAdapter);
+    m_column->addWidget(m_chatAdapter);
 
     connect(m_settingsToggle, &QPushButton::toggled, this, [this](bool open) {
         if (open) m_knowledgeToggle->setChecked(false);
@@ -270,7 +285,7 @@ void ChatPanel::setupUi() {
 
     m_workspace = new QHBoxLayout;
     m_workspace->setSpacing(12);
-    contentLayout()->addLayout(m_workspace, 1);
+    m_column->addLayout(m_workspace, 1);
     m_chatContents = new QStackedWidget(this);
     auto *regularChat = new QWidget;
     auto *layout = new QVBoxLayout(regularChat);
@@ -1344,17 +1359,23 @@ QVBoxLayout *ChatPanel::addDrawer(const QString &title, const QString &name, QPu
     auto *drawer = new QFrame(this);
     drawer->setObjectName(name);
     drawer->setProperty("conversationDrawer", true);
+    drawer->setProperty("leftDivider", true);   // K1: a full-height divider on its left
     drawer->setFixedWidth(316);
     auto *body = new QVBoxLayout(drawer);
-    body->setContentsMargins(14, 12, 14, 12);
-    auto *header = new QHBoxLayout;
+    // The top margin matches the chat column's, so the pane's title sits in line with the chat's title.
+    body->setContentsMargins(20, 18, 16, 18);
+    // The header row is as tall as the chat's, so the two titles line up (K1).
+    auto *headerRow = new QWidget(drawer);
+    headerRow->setFixedHeight(kHeaderHeight);
+    auto *header = new QHBoxLayout(headerRow);
+    header->setContentsMargins(0, 0, 0, 0);
     auto *label = new QLabel(title, drawer);
     label->setObjectName("hubSectionTitle");
     header->addWidget(label, 1);
     auto *close = toolbarIcon(drawer, "Close " + title, "window-close");
     header->addWidget(close);
-    body->addLayout(header);
-    m_workspace->addWidget(drawer);
+    body->addWidget(headerRow);
+    m_shell->addWidget(drawer);
     drawer->hide();
     connect(toggle, &QPushButton::toggled, drawer, &QWidget::setVisible);
     connect(close, &QPushButton::clicked, this, [toggle] {
@@ -1376,7 +1397,7 @@ void ChatPanel::setKnowledgePanel(RagPanel *panel) {
     useRow->setSpacing(10);
     auto *useCopy = new QVBoxLayout;
     useCopy->setSpacing(2);
-    auto *useTitle = new QLabel("Use in this conversation", use);
+    auto *useTitle = new QLabel("Use in this chat", use);
     useTitle->setObjectName("ragSectionTitle");
     useCopy->addWidget(useTitle);
     m_knowledgeUseHint = new QLabel(use);
@@ -1391,12 +1412,15 @@ void ChatPanel::setKnowledgePanel(RagPanel *panel) {
     body->addWidget(use);
     body->addSpacing(6);
     const auto describeUse = [this] {
-        m_knowledgeUseHint->setText(m_ragCheck->isChecked()
+        // K2: one line under the switch, the same whether it is on or off.
+        m_knowledgeUseHint->setText("Replies quote matching passages");
+        m_knowledgeUseHint->setToolTip(m_ragCheck->isChecked()
             ? "Matching passages are added to each prompt and shown with the reply."
-            : "Off. Replies use only the model and this conversation.");
+            : "Off. Replies use only the model and this chat.");
     };
     describeUse();
     connect(m_ragCheck, &QCheckBox::toggled, this, describeUse);
+    panel->setCompact(true);   // K3–K5: sources as plain rows, Add files, one question box
     auto *scroll = new QScrollArea(body->parentWidget());
     scroll->setFrameShape(QFrame::NoFrame);
     scroll->setWidgetResizable(true);
@@ -1405,9 +1429,13 @@ void ChatPanel::setKnowledgePanel(RagPanel *panel) {
     panel->setAutoFillBackground(false);
     body->addWidget(scroll, 1);
     // Sources are managed in Models › Library › Knowledge; this pane keeps the per-chat switch and quick add.
-    auto *manage = new Button("Manage in Models › Knowledge", body->parentWidget());
+    // K6: an accent link at the bottom of the pane.
+    auto *manage = new Button(QString("Manage sources and retrieval in Models › Knowledge %1").arg(QChar(0x2192)), body->parentWidget());
     manage->setObjectName("knowledgeManageLink");
     manage->setFlat(true);
+    manage->setProperty("accentInk", true);
+    manage->setProperty("wordWrap", true);
+    manage->setProperty("leftAligned", true);
     connect(manage, &QPushButton::clicked, this, &ChatPanel::manageKnowledgeRequested);
     body->addWidget(manage, 0, Qt::AlignLeft);
     m_knowledgeToggle->show();

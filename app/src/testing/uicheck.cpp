@@ -1265,6 +1265,32 @@ int runChatHeaderChecks(const QString &captures) {
     }
     check(title && title->text()=="New chat" && !title->isEnabled(),"a new, unsaved chat is titled New chat with nothing to rename");
     {
+        // K1, K2, K6: the Knowledge pane runs the full height at the right with a divider on its left, its header in
+        // line with the chat header; a bordered "Use in this chat" card; a footer link at the bottom.
+        auto *toggle=chat.findChild<QPushButton *>("conversationKnowledgeToggle");
+        if (toggle) toggle->setChecked(true);
+        pump(60);
+        auto *pane=chat.findChild<QFrame *>("conversationKnowledge");
+        auto *paneTitle=pane ? pane->findChild<QLabel *>("hubSectionTitle") : nullptr;
+        auto *useCard=pane ? pane->findChild<QFrame *>("knowledgeUseCard") : nullptr;
+        QLabel *useTitle=nullptr, *useHint=nullptr;
+        if (useCard) for (auto *l : useCard->findChildren<QLabel *>()) { if (l->text()=="Use in this chat") useTitle=l; if (l->text()=="Replies quote matching passages") useHint=l; }
+        auto *manage=pane ? pane->findChild<QPushButton *>("knowledgeManageLink") : nullptr;
+        const QRect box=pane ? QRect(pane->mapTo(&chat,QPoint(0,0)),pane->size()) : QRect();
+        const int headerTop=header ? header->mapTo(&chat,QPoint(0,0)).y() : -1;
+        const int titleTop=paneTitle ? paneTitle->mapTo(&chat,QPoint(0,0)).y()+paneTitle->height()/2 : -100;
+        const int chatTitleMid=title ? title->mapTo(&chat,QPoint(0,0)).y()+title->height()/2 : 100;
+        check(pane && box.top()==0 && box.bottom()==chat.height()-1 && box.right()==chat.width()-1 && pane->property("leftDivider").toBool() &&
+              qAbs(titleTop-chatTitleMid)<=4 && headerTop>=0,
+              QString("K1: the Knowledge pane runs full height at the right with its title in line with the chat's (%1,%2 %3x%4)").arg(box.x()).arg(box.y()).arg(box.width()).arg(box.height()));
+        check(useCard && useTitle && useHint,"K2: a bordered Use in this chat card says replies quote matching passages");
+        check(manage && manage->text().startsWith("Manage sources and retrieval in Models") && manage->mapTo(pane,QPoint(0,manage->height())).y()>=pane->height()-24,
+              "K6: the footer link to Models › Knowledge sits at the bottom of the pane");
+        if (!captures.isEmpty()) { QDir().mkpath(captures); chat.grab().save(QDir(captures).filePath("chat-knowledge-pane.png")); }
+        if (toggle) toggle->setChecked(false);
+        pump(40);
+    }
+    {
         // C2, C4: the composer's bottom row: paperclip, Knowledge chip, Chat | Tool mode, the hint and a round send;
         // nothing under the composer but problems.
         auto *composer=chat.findChild<QWidget *>("chatComposer");
@@ -3476,6 +3502,40 @@ int runUiCheck(const QString &captures) {
         check(!docs[1]->isCardSelected(),"keyboard document deselection");
         bool literal=false; for (auto *label:docs[1]->findChildren<QLabel *>()) if(label->text().startsWith("<b>")) literal=label->textFormat()==Qt::PlainText;
         check(literal,"filenames display literally");
+    }
+    {
+        // K3–K5: the chat's compact pane: a SOURCES heading with the count, rows of icon, name and passages,
+        // an outlined full-width Add files, and one "Try a question" box with no Search button.
+        RagPanel compact; compact.setCompact(true); compact.setBackendClient(&client);
+        compact.resize(316,640); compact.show(); compact.refresh();
+        waitUntil([&]{ return compact.findChildren<RagDocCard *>().size()==2; },3000); pump(60);
+        auto *eyebrow=compact.findChild<QLabel *>("ragSourcesTitle");
+        auto *on=compact.findChild<QLabel *>("ragSourcesOn");
+        auto rows=compact.findChildren<RagDocCard *>();
+        bool rowsOk=rows.size()==2;
+        for (auto *row : rows) {
+            auto *passages=row->findChild<QLabel *>("ragSourcePassages");
+            rowsOk&=row->sourceToggle() && !row->sourceToggle()->isVisibleTo(row) && passages && passages->isVisibleTo(row) &&
+                    passages->text().endsWith("passages") && passages->mapTo(row,QPoint(passages->width(),0)).x()>=row->width()-20;
+        }
+        check(eyebrow && eyebrow->text()=="SOURCES" && on && on->text()=="2 ON" && rowsOk,
+              "K3: SOURCES with 2 ON, and each source row has its name and passages at the right, without a switch");
+        auto *add=compact.findChild<QPushButton *>("ragAddFiles");
+        const QImage plus=add ? add->icon().pixmap(14,14).toImage() : QImage(); QColor plusInk;
+        for (int y=0;y<plus.height() && !plusInk.isValid();++y) for (int x=0;x<plus.width();++x) if (plus.pixelColor(x,y).alpha()>200) { plusInk=plus.pixelColor(x,y); break; }
+        const QColor secondary(Theme::textSecondary());
+        check(plusInk.isValid() && qAbs(plusInk.red()-secondary.red())+qAbs(plusInk.green()-secondary.green())+qAbs(plusInk.blue()-secondary.blue())<=24,
+              "K4: the Add files plus is drawn in the secondary text colour, not the old accent button's dark ink");
+        check(add && add->isVisibleTo(&compact) && add->text()=="Add files" && add->property("outlined").toBool() &&
+              add->width()>=compact.width()-48,"K4: Add files is an outlined, full-width button");
+        auto *queryBox=compact.findChild<QLineEdit *>("documentQuery");
+        bool searchVisible=false; for (auto *b : compact.findChildren<QPushButton *>()) searchVisible|=b->isVisibleTo(&compact) && b->text()=="Search";
+        bool removeVisible=false; for (auto *b : compact.findChildren<QPushButton *>()) removeVisible|=b->isVisibleTo(&compact) && (b->text()=="Remove" || b->text()=="Clear all" || b->text()=="Retrieval settings");
+        check(queryBox && queryBox->placeholderText()=="Try a question" && !searchVisible && !removeVisible && compact.documentScope().isNull() &&
+              compact.enabledSourceCount()==2,"K5: one Try a question box, no Search, Remove, Clear all or settings; every source is on");
+        compact.setDocumentScope(QJsonArray{rows.value(0) ? rows.value(0)->id() : QString()});
+        check(compact.documentScope().isNull(),"K3: the compact pane keeps every source on (a chat's saved scope is not applied)");
+        if (!captures.isEmpty()) { QDir().mkpath(captures); compact.grab().save(QDir(captures).filePath("knowledge-compact.png")); }
     }
     QTimer::singleShot(0,[](){ for(auto *widget:QApplication::topLevelWidgets()) if(auto *dialog=qobject_cast<QDialog *>(widget); dialog && dialog->objectName()=="appMessageDialog") dialog->reject(); });
     QMetaObject::invokeMethod(&knowledge,"onClearAll"); pump();

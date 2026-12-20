@@ -18,6 +18,7 @@ class QPushButton;
 class QScrollArea;
 class QSpinBox;
 class QVBoxLayout;
+class QHBoxLayout;
 class QWidget;
 class BackendClient;
 class RagDocCard;
@@ -37,6 +38,9 @@ public:
     QJsonValue documentScope() const { return m_documentScope; }
     void setDocumentScope(const QJsonValue &scope);
     int enabledSourceCount() const;
+    // The chat's Knowledge pane: sources as plain rows (every one on), Add files under them, one question
+    // box; removing, clearing and retrieval settings stay in Models › Knowledge. One-way, set before use.
+    void setCompact(bool compact);
     // Index these files (what "Add files…" does after its dialog); public for the UI checks.
     void ingestFiles(const QStringList &files);
 
@@ -127,6 +131,16 @@ private:
     quint64 m_collectionRevision = 0;
     QPushButton *m_queryButton = nullptr;
     QJsonValue m_documentScope;
+    bool m_compact = false;
+    QVBoxLayout *m_documentsCard = nullptr;
+    QVBoxLayout *m_tryCard = nullptr;
+    QHBoxLayout *m_documentsHead = nullptr;
+    QLabel *m_documentsTitle = nullptr;
+    QLabel *m_tryTitle = nullptr;
+    QLabel *m_sourcesOn = nullptr;
+    QWidget *m_settingsToggle = nullptr;
+    QWidget *m_settingsBox = nullptr;
+    void updateCompactCount();
     QStringList m_knownDocIds;      // the documents the last listing showed, to tell new ones from narrowed-out ones
     QTimer *m_configTimer = nullptr;
 };

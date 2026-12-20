@@ -218,7 +218,7 @@ QLabel#attachmentChipMeta { color: @textMuted; font-size: 11px; background: tran
 QLabel#attachmentChipIcon { background: transparent; }
 QPushButton#attachmentChipRemove { border-radius: 6px; }
 QLabel#conversationUtilization { color: @textSecondary; font-family: @monoFont; font-size: 11px; }
-QFrame[conversationDrawer="true"] { background: @surfaceFill; border: none; border-radius: 10px; }
+QFrame[conversationDrawer="true"] { background: @sidebarFill; border: none; border-left: 1px solid @divider; border-radius: 0; }
 QPushButton#conversationMode { background: transparent; color: @textSecondary; border: 1px solid transparent; padding: 6px 14px; }
 QPushButton#conversationMode:hover { background: @surfaceFillHover; color: @textPrimary; }
 QPushButton#conversationMode:checked { background: @surfaceFillActive; border-color: transparent; color: @textPrimary; }
@@ -1081,3 +1081,10 @@ QWidget#chatModeSlot { background: transparent; }
 /* The round send keeps its 32px square through re-polishes (content box plus the 1px border). */
 QPushButton#primaryBtn[roundSend="true"] { padding: 0; min-height: 30px; max-height: 30px; min-width: 30px; max-width: 30px; }
 QLabel#replyMeta { background: transparent; color: @textMuted; font-size: 12px; }
+/* The chat's Knowledge pane (K2–K5). */
+QFrame#knowledgeUseCard { background: transparent; border: 1px solid @controlBorder; border-radius: 10px; }
+QFrame#ragDocumentsCard[flatCard="true"], QFrame#ragTryCard[flatCard="true"] { background: transparent; border: none; }
+QFrame#ragDocCard[compact="true"] { background: transparent; border: none; }
+QLabel#ragSourcePassages { background: transparent; color: @textMuted; font-size: 12px; }
+/* The pane's footer link wraps to two lines and keeps both (K6). */
+QPushButton#knowledgeManageLink { padding: 2px 0; min-height: 36px; text-align: left; background: transparent; }

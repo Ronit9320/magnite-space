@@ -251,7 +251,10 @@ private:
     ConversationRunPanel *m_toolMode = nullptr;
     QPlainTextEdit *m_input;
     AttachmentTray *m_attachments = nullptr;
-    QWidget *m_chatModeSlot = nullptr;   // the Chat | Tool switch's place in the composer row
+    QWidget *m_chatModeSlot = nullptr;
+    static constexpr int kHeaderHeight = 36;   // the chat header and the drawers' headers
+    QHBoxLayout *m_shell = nullptr;    // the chat column, then the drawers at full height
+    QVBoxLayout *m_column = nullptr;   // header, divider and conversation, with the page padding   // the Chat | Tool switch's place in the composer row
     void setSendState(bool responding);
     void noteReplySpeed();
     int m_streamPieces = 0;
