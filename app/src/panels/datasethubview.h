@@ -65,6 +65,8 @@ private:
     QWidget *m_discover = nullptr;
     QLineEdit *m_search = nullptr;
     QTimer *m_searchDelay = nullptr;
+    QLabel *m_resultNote = nullptr;
+    QWidget *m_listRule = nullptr;
     QLabel *m_resultCount = nullptr;
     QLabel *m_status = nullptr;
     QWidget *m_downloadsBox = nullptr;

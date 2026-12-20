@@ -239,9 +239,12 @@ ModelHubPanel::ModelHubPanel(QWidget *parent)
     m_detailLayout->setSpacing(18);
     m_pages->addWidget(scrollPage(padded(m_details, m_pages, 0, 0), m_pages));   // the page draws its own insets
     m_datasetView = new DatasetHubView(m_pages);
-    m_pages->addWidget(scrollPage(padded(m_datasetView, m_pages, 12), m_pages));
+    m_pages->addWidget(scrollPage(padded(m_datasetView, m_pages, 12, 0), m_pages));   // rows and dividers run edge to edge
     connect(m_datasetView, &DatasetHubView::datasetsChanged, this, &ModelHubPanel::datasetsChanged);
     connect(m_datasetView, &DatasetHubView::pageChanged, this, [this] {
+        // A dataset's page, like a model's, starts right under the Models header (MD1, DS3).
+        const bool page = m_pages->currentIndex() == 1 || (m_pages->currentIndex() == 2 && m_datasetView->showingDetails());
+        if (m_toolbar) { m_toolbar->setVisible(!page); m_toolbarRule->setVisible(!page); }
         if (auto *scroll = qobject_cast<QScrollArea *>(m_pages->widget(2))) scroll->verticalScrollBar()->setValue(0);
     });
     // One toolbar over both lists: Models | Datasets, then the model list's search, sort and Filters.
@@ -284,8 +287,9 @@ ModelHubPanel::ModelHubPanel(QWidget *parent)
         if (index != 2) m_modelsPage = index;
         m_modelTools->setVisible(index == 0);
         // MD1: a model's page has no Models | Datasets switch or search; its header starts under the Models header.
-        m_toolbar->setVisible(index != 1);
-        m_toolbarRule->setVisible(index != 1);
+        const bool page = index == 1 || (index == 2 && m_datasetView->showingDetails());
+        m_toolbar->setVisible(!page);
+        m_toolbarRule->setVisible(!page);
         m_status->setVisible(index != 2 && !m_status->text().isEmpty());
     });
     m_downloadStrip = new QFrame(this);

@@ -1763,6 +1763,32 @@ void datasetHubViewChecks() {
         for (auto *label : frame->findChildren<QLabel *>()) allRowText << label->text();
     check(!allRowText.join("").contains(QChar(0x2713)), "rows use words, not check marks");
     capture(&hub, "hub-datasets");
+    {   // E11 (DS1, DS2): divided rows, Needs access right after the name, status as outlined badges at the right, count at the right.
+        bool divided = true; QStringList badges; bool rightAligned = true;
+        for (auto *frame : hub.findChildren<QFrame *>("datasetHubRow")) {
+            divided &= frame->property("rowDivider").toBool();
+            for (auto *badge : frame->findChildren<QLabel *>("statusBadge"))
+                if (badge->property("datasetStatus").toBool()) {
+                    badges << badge->text() + ":" + badge->property("tone").toString();
+                    rightAligned &= badge->parentWidget() && badge->geometry().right() >= badge->parentWidget()->width() - 2;
+                }
+        }
+        check(divided && rightAligned && badges.contains("In library:ok") && badges.contains("Ready to train:muted"),
+              "dataset rows are divided and their status is an outlined badge at the right (DS1): " + badges.join(", "));
+        QLabel *gated = nullptr, *qaName = nullptr;
+        for (auto *frame : hub.findChildren<QFrame *>("datasetHubRow"))
+            if (frame->property("repo").toString() == "org/qa") {
+                qaName = frame->findChild<QLabel *>("hubModelName");
+                for (auto *label : frame->findChildren<QLabel *>("hubPill")) if (label->text() == "Needs access") gated = label;
+            }
+        check(gated && qaName && gated->mapTo(qaName->parentWidget(), QPoint()).x() - qaName->geometry().right() <= 12,
+              "Needs access sits right after the dataset's name");
+        auto *count = view->findChild<QLabel *>("datasetResultCount");
+        auto *note = view->findChild<QLabel *>("datasetResultNote");
+        check(count && note && count->text() == "3 datasets" && count->mapTo(view, QPoint(count->width(), 0)).x() >= view->width() - 30 &&
+              note->mapTo(view, QPoint()).x() <= 30 && view->findChild<QLineEdit *>("datasetSearch")->placeholderText() == "Search datasets: alpaca, ultrachat, support…",
+              "the summary line has what the list holds on the left and the count on the right (DS2): " + (count ? count->text() : QString()));
+    }
     QFrame *qaRow = nullptr;
     for (auto *frame : hub.findChildren<QFrame *>("datasetHubRow")) if (frame->property("repo").toString() == "org/qa") qaRow = frame;
     check(qaRow != nullptr, "the row names the dataset by its card title");
@@ -1814,6 +1840,17 @@ void datasetHubViewChecks() {
     for (const auto &wanted : {"Row 1", "question", "Capital of France?", "Paris", "chat", "User", "And of Italy?", "Assistant", "Rome", "and 2 more turns"})
         check(recordTexts.contains(wanted), QString("a first row shows ") + wanted + ": " + recordTexts.join(" | "));
     capture(&hub, "hub-dataset-page");
+    {   // E11 (DS3): the page's tabs, header actions and back link.
+        auto *tabs = view->findChild<QTabWidget *>("hubDetailTabs");
+        QStringList names;
+        for (int i = 0; tabs && i < tabs->count(); ++i) names << tabs->tabText(i);
+        auto *download = view->findChild<QPushButton *>("datasetDetailDownload");
+        QPushButton *back = nullptr;
+        for (auto *button : view->findChildren<QPushButton *>("hubBack")) if (button->isVisible()) back = button;
+        check(names == QStringList{"Overview", "Splits and columns", "First rows", "Dataset card"} && download && download->text() == "Download for training" &&
+              download->property("primary").toBool() && back && back->text() == "Results" && !hub.findChild<QWidget *>("hubToolbar")->isVisibleTo(&hub),
+              "a dataset page has Overview, Splits and columns, First rows, Dataset card, Download for training and ‹ Results (DS3): " + names.join(", "));
+    }
     auto *readme = view->findChild<QTextBrowser *>("datasetReadme");
     check(readme && readme->toPlainText().startsWith("Hand-written questions."),
           "the dataset card is a text view that paints only what is on screen, not one large label");

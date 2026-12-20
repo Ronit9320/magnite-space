@@ -1022,9 +1022,8 @@ QPushButton#libraryPrimary[destructive="true"] { color: @dangerText; background:
 QPushButton#libraryPrimary[destructive="true"]:hover { background: @dangerHover; }
 
 /* Discover (Models › Discover): rows under column heads, the Filters dialog and the detail pages. */
-QFrame#datasetHubRow { background: transparent; border: 1px solid transparent; border-radius: 8px; }
-QFrame#hubModelRow { background: transparent; border: none; border-bottom: 1px solid @divider; border-radius: 0; }
-QFrame#hubModelRow:focus { border: 1px solid @accentLabel; }
+QFrame#hubModelRow, QFrame#datasetHubRow { background: transparent; border: none; border-bottom: 1px solid @divider; border-radius: 0; }
+QFrame#hubModelRow:focus, QFrame#datasetHubRow:focus { border: 1px solid @accentLabel; }
 QWidget#hubKind { border: 1px solid @controlBorder; border-radius: 10px; }
 QFrame#hubModelRow:hover, QFrame#datasetHubRow:hover { background: @surfaceFillHover; }
 QFrame#hubModelRow[selected="true"], QFrame#datasetHubRow[selected="true"] { background: @surfaceFill; }
