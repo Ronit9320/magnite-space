@@ -1826,9 +1826,44 @@ int runUiCheck(const QString &captures) {
         const bool discoverShown=models.currentTab()==ModelsTab::Discover && discover->isVisible() && tabs->currentIndex()==1;
         tabs->setCurrentIndex(2); pump(20);
         check(discoverShown && models.currentTab()==ModelsTab::Downloads && downloads->isVisible(),"Models tabs switch by code and by the tab bar");
-        models.setDownloadCount(2); const QString badge=tabs->tabText(2);
-        models.setDownloadCount(0);
-        check(badge=="Downloads · 2" && tabs->tabText(2)=="Downloads","the Downloads tab counts downloads only while they run");
+        auto *segmented=qobject_cast<SegmentedTabBar *>(tabs);
+        models.setDownloadCount(2); pump(20);
+        const QString badge=segmented?segmented->tabBadge(2):QString(); const int wideTab=tabs->tabRect(2).width();
+        bool orange=false;
+        {   // M2: the count is an orange pill inside the tab.
+            const QImage image=tabs->grab().toImage(); const qreal dpr=image.devicePixelRatio();
+            const QRect tab=tabs->tabRect(2); const QColor accent(Theme::accentPrimary());
+            for (int y=int(tab.top()*dpr);y<int(tab.bottom()*dpr);++y) for (int x=int(tab.left()*dpr);x<int(tab.right()*dpr);++x) {
+                const QColor c=image.pixelColor(x,y);
+                orange|=qAbs(c.red()-accent.red())<12 && qAbs(c.green()-accent.green())<12 && qAbs(c.blue()-accent.blue())<12;
+            }
+        }
+        models.setDownloadCount(0); pump(20);
+        check(badge=="2" && tabs->tabText(2)=="Downloads" && segmented->tabBadge(2).isEmpty() && tabs->tabRect(2).width()<wideTab && orange,
+              QString("the Downloads tab shows an orange count while downloads run, and none at 0 (M2): badge %1, width %2 -> %3, orange %4")
+                  .arg(badge).arg(wideTab).arg(tabs->tabRect(2).width()).arg(orange));
+        // M1: one header row: "Models", the bordered switch, the open tab's action on the right, a divider under it.
+        auto *title=models.findChild<QLabel *>("modelsTitle");
+        auto *header=models.findChild<QWidget *>("modelsHeader");
+        auto *import=new QPushButton("Import…"); auto *clear=new QPushButton("Clear history");
+        models.setHeaderAction(ModelsTab::Library,import); models.setHeaderAction(ModelsTab::Downloads,clear);
+        models.setCurrentTab(ModelsTab::Library); pump(20);
+        const auto centreY=[&](QWidget *w) { return w->mapTo(&models,w->rect().center()).y(); };
+        const bool oneRow=title && header && title->text()=="Models" && qAbs(centreY(title)-centreY(tabs))<=2 && qAbs(centreY(import)-centreY(tabs))<=2 &&
+                          title->geometry().right()<tabs->geometry().left() && import->mapTo(&models,QPoint(0,0)).x()>tabs->mapTo(&models,QPoint(tabs->width(),0)).x()+100;
+        const bool libraryAction=import->isVisible() && !clear->isVisible();
+        models.setCurrentTab(ModelsTab::Discover); pump(20);
+        const bool discoverNone=!import->isVisible() && !clear->isVisible();
+        models.setCurrentTab(ModelsTab::Downloads); pump(20);
+        const bool downloadsAction=clear->isVisible() && !import->isVisible();
+        bool rule=false;
+        for (auto *line : models.findChildren<QFrame *>("hairline"))
+            rule|=line->isVisible() && line->width()>=models.width()-1 && qAbs(line->mapTo(&models,QPoint(0,0)).y()-(header?header->geometry().bottom()+1:-9))<=1;
+        check(oneRow && libraryAction && discoverNone && downloadsAction && rule,
+              QString("[row %1 library %2 discover %3 downloads %4 rule %5] ").arg(oneRow).arg(libraryAction).arg(discoverNone).arg(downloadsAction).arg(rule) +
+              "Models has one header row: title, switch, the tab's own action at the right (Library Import…, Downloads Clear history, none on Discover), and a divider under it (M1, DL5)");
+        check(tabs->property("outlined").toBool(),"the Library | Discover | Downloads switch is bordered");
+        if (!captures.isEmpty()) { QDir().mkpath(captures); models.grab().save(QDir(captures).filePath("models-header.png")); }
     }
     check(TrainingTime::duration(0)=="0s" && TrainingTime::duration(59)=="59s" &&
           TrainingTime::duration(60)=="1m 0s" && TrainingTime::duration(3599)=="59m 59s",
@@ -1981,6 +2016,150 @@ int runUiCheck(const QString &captures) {
             library.resize(1100, 720);
             library.refreshSection("models"); pump(400);
         }
+        {
+            // E2–E4 (L2–L11): three panes split by full-height lines, the storage card at the bottom of the
+            // sections, a one-line list header, the table's columns and status, and the detail pane's layout.
+            fixture.extraModels = QJsonArray{
+                QJsonObject{{"id","Qwen/Qwen3-0.6B-GGUF"},{"name","Qwen3-0.6B"},{"source","huggingface"},{"ref","Qwen/Qwen3-0.6B-GGUF"},
+                            {"size_mb",640},{"license","apache-2.0"},{"path","/models/Qwen3-0.6B-Q8_0.gguf"}},
+                QJsonObject{{"id","HuggingFaceTB/SmolLM2-135M-Instruct"},{"name","SmolLM2-135M-Instruct"},{"source","huggingface"},
+                            {"ref","HuggingFaceTB/SmolLM2-135M-Instruct"},{"size_mb",270},{"path","/models/smollm2"}}};
+            library.resize(1100, 720);
+            library.refreshSection("models"); pump(400);
+            library.showSection("models", "Qwen/Qwen3-0.6B-GGUF"); pump(200);
+            QList<QFrame *> vertical;
+            for (auto *line : library.findChildren<QFrame *>("hairline"))
+                if (line->isVisible() && line->height() > line->width() && line->height() >= library.height() - 2) vertical << line;
+            auto *side = library.findChild<QWidget *>("librarySide");
+            auto *detailScroll = library.findChild<QScrollArea *>("libraryDetailScroll");
+            const int sideRight = side ? side->mapTo(&library, QPoint(side->width(), 0)).x() : -1;
+            const int detailLeft = detailScroll ? detailScroll->mapTo(&library, QPoint(0, 0)).x() : -1;
+            bool betweenSections = false, beforeDetail = false;
+            for (auto *line : vertical) {
+                const int x = line->mapTo(&library, QPoint(0, 0)).x();
+                betweenSections |= qAbs(x - sideRight) <= 1;
+                beforeDetail |= qAbs(x + line->width() - detailLeft) <= 1;
+            }
+            check(betweenSections && beforeDetail, QString("full-height divider lines split sections | items | detail (%1 vertical lines) (L2)").arg(vertical.size()));
+            auto *listHeader = library.findChild<QWidget *>("libraryListHeader");
+            bool underHeader = false;
+            for (auto *line : library.findChildren<QFrame *>("hairline"))
+                underHeader |= line->isVisible() && line->width() > line->height() && listHeader &&
+                               qAbs(line->mapTo(&library, QPoint(0, 0)).y() - listHeader->mapTo(&library, QPoint(0, listHeader->height())).y()) <= 1;
+            check(underHeader, "a divider line runs under the list header (L2)");
+            {
+                // No card fill behind the panes: the detail pane shows the page colour.
+                const QImage image = library.grab().toImage();
+                const qreal dpr = image.devicePixelRatio();
+                const QColor page = image.pixelColor(int((library.width() / 2) * dpr), int((library.height() - 20) * dpr));
+                const QColor pane = detailScroll ? image.pixelColor(int((detailLeft + 8) * dpr), int((library.height() - 20) * dpr)) : QColor();
+                check(pane == page, "the detail pane sits on the page colour, not a floating card (L2): " + pane.name() + " vs " + page.name());
+            }
+            auto *title = library.findChild<QLabel *>("libraryListTitle");
+            auto *count = library.findChild<QLabel *>("libraryListCount");
+            auto *filter = library.findChild<QLineEdit *>("librarySearch");
+            const auto midY = [&](QWidget *w) { return w ? w->mapTo(&library, w->rect().center()).y() : -99; };
+            check(title && count && filter && title->text() == "Models" && count->text() == "4 on this computer" && count->isVisible() &&
+                  qAbs(midY(title) - midY(count)) <= 2 && qAbs(midY(filter) - midY(title)) <= 2 && filter->width() <= 200 &&
+                  count->mapTo(&library, QPoint(0, 0)).x() - title->mapTo(&library, QPoint(title->width(), 0)).x() <= 14 &&
+                  filter->placeholderText() == "Filter",
+                  "the list header reads \"Models  4 on this computer\" on one line with a compact Filter at the right (L5): " + (count ? count->text() : QString()));
+            check(library.headerAction() == library.findChild<QPushButton *>("libraryAction") && library.headerAction()->property("outlined").toBool() &&
+                  !library.headerAction()->property("primary").toBool(),
+                  "the section's action is an outlined button the Models header can take, not an orange button in the list (L5, M1)");
+            library.setStorage(QJsonObject{{"workspace", QJsonObject{{"bytes", 1.6e9}}}, {"models", QJsonObject{{"bytes", 20.0e9}}},
+                                           {"free_bytes", 412.0e9}, {"data_directory", QDir::homePath() + "/.magnite"}});
+            pump(40);
+            auto *storage = library.findChild<QFrame *>("libraryStorage");
+            auto *use = library.findChild<QLabel *>("libraryStorageUse");
+            auto *folder = library.findChild<QLabel *>("libraryStorageFolder");
+            auto *bar = library.findChild<QProgressBar *>("libraryStorageBar");
+            const QString expectedUse = "21.6 GB used · 412 GB free";
+            check(storage && storage->isVisible() && side && storage->mapTo(side, QPoint(0, storage->height())).y() >= side->height() - 16 &&
+                  use && use->text() == expectedUse && use->height() < 2 * use->fontMetrics().height() && bar && bar->isVisible() && bar->value() > 0 && folder && folder->text() == "~/.magnite" &&
+                  QFontInfo(folder->font()).family() == QFontInfo(QFont(Theme::monoFont())).family(),
+                  "storage is a card pinned at the bottom of the sections with a bar, \"" + expectedUse + "\" and a mono ~/.magnite (L4): " +
+                  (use ? use->text() : QString()) + " | " + (folder ? folder->text() : QString()));
+            QStringList headers;
+            for (int column = 0; list && column < 5; ++column) headers << list->headerItem()->text(column);
+            check(headers == QStringList{"Model", "Format", "Size", "Last used", "Status"},
+                  "the Models columns are MODEL / FORMAT / SIZE / LAST USED / STATUS (L6): " + headers.join(", "));
+            const auto itemFor = [&](const QString &id) -> QTreeWidgetItem * {
+                for (int i = 0; list && i < list->topLevelItemCount(); ++i)
+                    if (list->topLevelItem(i)->data(0, Qt::UserRole).toString() == id) return list->topLevelItem(i);
+                return nullptr;
+            };
+            auto *qwen = itemFor("Qwen/Qwen3-0.6B-GGUF");
+            auto *smol = itemFor("HuggingFaceTB/SmolLM2-135M-Instruct");
+            check(qwen && qwen->text(1) == "GGUF Q8_0" && qwen->data(0, Qt::UserRole + 1).toString() == "Qwen/Qwen3-0.6B-GGUF" &&
+                  smol && smol->data(0, Qt::UserRole + 1).toString() == "HuggingFaceTB",
+                  "Format shows the quant and the second line is the repo id, or only the publisher when the name is the repo's (L6, L7)");
+            library.setLoadedModel("Qwen/Qwen3-0.6B-GGUF"); pump(40);
+            qwen = itemFor("Qwen/Qwen3-0.6B-GGUF");
+            const bool now = qwen && qwen->text(3) == "Now" && qwen->text(4) == "Loaded";
+            library.setLoadedModel({}); pump(40);
+            qwen = itemFor("Qwen/Qwen3-0.6B-GGUF");
+            check(now && qwen && qwen->text(3) == "Just now" && itemFor("HuggingFaceTB/SmolLM2-135M-Instruct")->text(3) == "—",
+                  "Last used reads Now while loaded, then when it was last loaded; never-loaded models show — (L6)");
+            library.setLoadedModel("Qwen/Qwen3-0.6B-GGUF"); pump(40);
+            {
+                // L8, L9: a 3px accent edge on the selected row; the status at the right edge in its tone, with no dot.
+                library.showSection("models", "Qwen/Qwen3-0.6B-GGUF"); pump(80);
+                qwen = itemFor("Qwen/Qwen3-0.6B-GGUF");
+                const QImage image = list ? list->viewport()->grab().toImage() : QImage();
+                const qreal dpr = image.devicePixelRatio();
+                const QRect row = qwen ? list->visualItemRect(qwen) : QRect();
+                const QColor edge = image.pixelColor(int(1 * dpr), int(row.center().y() * dpr));
+                const QRect status = qwen ? list->visualRect(list->indexFromItem(qwen, 4)) : QRect();
+                const QColor green(Theme::statusSuccess());
+                int left = 1 << 30, right = -1;
+                for (int y = int(status.top() * dpr); y < int(status.bottom() * dpr); ++y)
+                    for (int x = int(status.left() * dpr); x < int(status.right() * dpr); ++x) {
+                        const QColor c = image.pixelColor(x, y);
+                        if (qAbs(c.red() - green.red()) < 40 && qAbs(c.green() - green.green()) < 40 && qAbs(c.blue() - green.blue()) < 40) { left = qMin(left, x); right = qMax(right, x); }
+                    }
+                check(qAbs(edge.red() - QColor(Theme::accentPrimary()).red()) < 12 && qAbs(edge.green() - QColor(Theme::accentPrimary()).green()) < 12,
+                      "the selected row has an accent edge at its left (L8): " + edge.name());
+                check(right > 0 && right >= int((status.right() - 24) * dpr) && left > int((status.left() + 16) * dpr),
+                      QString("the Loaded status sits at the right edge in green, with no dot before it (L9): %1..%2 in %3..%4")
+                          .arg(left).arg(right).arg(int(status.left() * dpr)).arg(int(status.right() * dpr)));
+                if (!captures.isEmpty()) { QDir().mkpath(captures); library.grab().save(QDir(captures).filePath("library-design.png")); }
+            }
+            {
+                // L10, L11: the actions in one row (main, New chat, ⋯); View in Discover and Show in folder only in the menu;
+                // key/value rows right-aligned with dividers.
+                auto *main = detailButton("libraryPrimary");
+                auto *second = detailButton("librarySecondary");
+                auto *more = detailButton("libraryMore");
+                check(main && second && more && main->text() == "Unload" && second->text() == "New chat" && more->isVisible() &&
+                      qAbs(midY(main) - midY(second)) <= 1 && qAbs(midY(main) - midY(more)) <= 1 && main->width() > second->width(),
+                      "the detail pane's actions are one row: a wide Unload, New chat and ⋯ (L10)");
+                bool stray = false;
+                for (auto *button : detail->findChildren<QPushButton *>())
+                    stray |= button->isVisible() && QStringList{"View in Discover", "Show in folder"}.contains(button->text());
+                QStringList entries;
+                for (auto *action : more->menu()->actions()) if (action->isVisible() && !action->isSeparator()) entries << action->text();
+                check(!stray && entries.contains("View in Discover"), "View in Discover and Show in folder sit in the ⋯ menu, not loose in the pane (L11): " + entries.join(", "));
+                QString chatWith;
+                auto chatConnection = QObject::connect(&library, &LibraryPanel::chatRequested, &library, [&](const QString &id) { chatWith = id; });
+                second->click();
+                QObject::disconnect(chatConnection);
+                check(chatWith == "Qwen/Qwen3-0.6B-GGUF", "New chat in the detail pane asks for a chat with that model");
+                QStringList keys; bool rightAligned = true, divided = true;
+                for (auto *fact : detail->findChildren<QWidget *>("libraryFact")) {
+                    if (!fact->isVisible()) continue;
+                    keys << fact->findChild<QLabel *>("libraryFactKey")->text();
+                    auto *value = fact->findChild<QLabel *>("libraryFactValue");
+                    rightAligned &= (value->alignment() & Qt::AlignRight) && value->geometry().right() >= fact->width() - 2;
+                    divided &= fact->property("rowDivider").toBool();
+                }
+                check(keys == QStringList{"Engine", "File", "Adapters that fit", "Source"} && rightAligned && divided,
+                      "the detail pane lists Engine, File, Adapters that fit and Source, values at the right, a divider under each (L10): " + keys.join(", "));
+            }
+            library.setLoadedModel({});
+            fixture.extraModels = QJsonArray{};
+            library.refreshSection("models"); pump(400);
+        }
         // Models
         library.showSection("models");
         pump();
@@ -2011,18 +2190,32 @@ int runUiCheck(const QString &captures) {
                 for (int y = 0; y < image.height(); ++y) for (int x = 0; x < image.width(); ++x) if (image.pixelColor(x, y).alpha() > 0) return true;
                 return false;
             };
-            check(drawn(detailButton("libraryDelete")) && drawn(detailButton("libraryPin")), "the detail pane's Delete and Pin draw their icons");
+                Q_UNUSED(drawn);
+            auto *more = detailButton("libraryMore");
+            auto *menu = more ? more->menu() : nullptr;
+            const auto iconDrawn = [](QAction *action) {
+                if (!action) return false;
+                const QImage image = action->icon().pixmap(16, 16).toImage();
+                for (int y = 0; y < image.height(); ++y) for (int x = 0; x < image.width(); ++x) if (image.pixelColor(x, y).alpha() > 0) return true;
+                return false;
+            };
+            check(menu && iconDrawn(menu->findChild<QAction *>("libraryDelete")) && iconDrawn(menu->findChild<QAction *>("libraryPin")),
+                  "the detail pane's ⋯ menu draws Delete and Pin with their icons");
         }
+        const auto menuAction = [&](const QString &name) -> QAction * {
+            auto *more = detailButton("libraryMore");
+            return more && more->menu() ? more->menu()->findChild<QAction *>(name) : nullptr;
+        };
         QStringList opened;
         QObject::connect(&library, &LibraryPanel::openModelRequested, &library, [&](const QString &repo) { opened << repo; });
-        if (auto *discover = detailButton("libraryDiscoverLink")) discover->click();
+        if (auto *discover = menuAction("libraryDiscoverLink"); discover && discover->isVisible()) discover->trigger();
         check(opened == QStringList{"studio/sample-model"}, "a Hugging Face model's detail opens its Discover page");
         {
-            auto *pin = detailButton("libraryPin");
+            auto *pin = menuAction("libraryPin");
             const bool before = pin && pin->property("pinned").toBool();
-            if (pin) pin->click();
+            if (pin) pin->trigger();
             pump();
-            pin = detailButton("libraryPin");
+            pin = menuAction("libraryPin");
             check(pin && pin->property("pinned").toBool() != before && rowNames().value(0) == "Sample local model",
                   "Pin in the detail pane pins the model and keeps it at the top");
             const auto saved = QJsonDocument::fromJson(QSettings().value("library/organization").toByteArray()).object();
@@ -2030,7 +2223,7 @@ int runUiCheck(const QString &captures) {
                   saved["collections"].toObject().contains("project:Local assistant") &&
                   saved["items"].toObject()["model:studio/sample-model"].toObject()["folder"].toString() == "Chat models",
                   "pinning keeps the stored projects, folders and assignments untouched");
-            if (pin) pin->click();
+            if (pin) pin->trigger();
             pump();
         }
         // Adapters
@@ -2059,11 +2252,28 @@ int runUiCheck(const QString &captures) {
             QString wanted;
             QObject::connect(&linked, &LibraryPanel::openModelRequested, &linked, [&](const QString &repo) { wanted = repo; });
             auto *linkedDetail = linked.findChild<QWidget *>("libraryDetail");
-            auto *find = linkedDetail ? linkedDetail->findChild<QPushButton *>("libraryFindBase") : nullptr;
-            if (find && !find->isHidden()) find->click();
+            auto *find = linkedDetail ? linkedDetail->findChild<QAction *>("libraryFindBase") : nullptr;
+            if (find && find->isVisible()) find->trigger();
             linked.showSection("adapters", "own");
-            check(wanted == "org/llama" && find && find->isHidden(),
+            check(wanted == "org/llama" && find && !find->isVisible(),
                   "a linked adapter without its base model offers Find base model for that repo; an own adapter does not");
+        }
+        {
+            // E5 (L12, Review Focus 4): an empty section keeps the three panes and shows its empty line in the middle one.
+            LibraryPanel bare(new ModelsPanel);
+            bare.resize(1100, 720); bare.show(); pump(40);
+            bool inLayout = true; QStringList empties;
+            for (const QString section : {"models", "adapters", "datasets", "knowledge", "other"}) {
+                bare.showSection(section); pump(20);
+                auto *empty = bare.findChild<QLabel *>("libraryEmpty");
+                auto *centre = bare.findChild<QWidget *>("libraryCentre");
+                auto *side = bare.findChild<QWidget *>("librarySide");
+                inLayout &= empty && empty->isVisible() && centre && empty->parentWidget() == centre && side && side->isVisible() &&
+                            !bare.findChild<QScrollArea *>("libraryDetailScroll")->isVisible();
+                if (empty) empties << empty->text();
+            }
+            check(inLayout, "each empty Library section shows its empty line in the middle pane, beside the sections: " + empties.join(" | "));
+            if (!captures.isEmpty()) { bare.showSection("adapters"); pump(20); bare.grab().save(QDir(captures).filePath("library-empty.png")); }
         }
         // Datasets
         library.showSection("datasets");
@@ -2114,14 +2324,14 @@ int runUiCheck(const QString &captures) {
         check(selectRow("linked:lnk-model") && detailButton("libraryPrimary") && detailButton("libraryPrimary")->text() == "Open in Library",
               "a linked model offers Open in Library");
         // Section actions and empty selection
-        const QStringList actions{"Import model…", "Import adapter…", "Import dataset…", "Add files…", "Scan again"};
+        const QStringList actions{"Import…", "Import…", "Import…", "Add files…", "Scan again"};
         bool actionsRight = true;
         for (int i = 0; i < actions.size(); ++i) {
             library.showSection(QStringList{"models", "adapters", "datasets", "knowledge", "other"}[i]);
             auto *action = library.findChild<QPushButton *>("libraryAction");
             actionsRight &= action && action->isVisible() && action->text() == actions[i];
         }
-        check(actionsRight, "each section's main button names its own action (Import model…, Import adapter…, Import dataset…, Add files…, Scan again)");
+        check(actionsRight, "each section's main button names its action, the tooltip says what it imports (Import…, Add files…, Scan again)");
         {
             // Text fit at a small window width, every interface size, every section.
             const int storedSize = QSettings().value("appearance/interfaceSize", 1).toInt();
@@ -2204,7 +2414,7 @@ int runUiCheck(const QString &captures) {
                 pump();
                 const QString title = section == "models" ? "Import model" : "Import adapter";
                 armDialog(title, "Cancel");
-                check(clickVisible(&library, title + "…"), title + " opens its own rounded form");
+                check(clickVisible(&library, "Import…"), title + " opens its own rounded form");
                 pump();
             }
             library.hide();

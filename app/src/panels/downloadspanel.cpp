@@ -193,6 +193,8 @@ DownloadsPanel::DownloadsPanel(DownloadManager *downloads, QWidget *parent)
     rebuild();
 }
 
+QWidget *DownloadsPanel::headerAction() const { return m_clearHistory; }
+
 void DownloadsPanel::useAsTab() {
     // In Models › Downloads the tab names the page and nothing closes it.
     m_title->hide();

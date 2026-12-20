@@ -12,8 +12,12 @@ class BusyMessage;
 class Button;
 class DeviceFilesView;
 class ModelsPanel;
+class ProgressBar;
+class QAction;
+class QFrame;
 class QGridLayout;
 class QHBoxLayout;
+class QMenu;
 class QLabel;
 class QLineEdit;
 class QListWidget;
@@ -41,11 +45,15 @@ public:
     QString currentSection() const { return m_section; }
     QString revealedId() const { return m_reveal.value(m_section); }
     QString selectedId() const;
+    // The open section's main action (Import…, Add files…, Scan again). The Models header shows it.
+    QWidget *headerAction() const;
 
     void refresh();                                   // every section
     void refreshSection(const QString &section);
     // Replaces a section's items (what its backend list returned). Public for the checks.
     void setSectionData(const QString &section, const QJsonArray &items);
+    // The /system/storage reading for the storage card. Public for the checks.
+    void setStorage(const QJsonObject &values);
     // The model loaded for Chat (empty: none); its row shows Loaded and Unload.
     void setLoadedModel(const QString &id);
     // Knowledge: index these files, one at a time, with "Indexing <file>…" while each runs.
@@ -60,6 +68,7 @@ signals:
     void organizationChanged();                       // the stored record changed (pins, activity)
     void openModelRequested(const QString &repo);     // a model's or base model's Discover page
     void runDetailsRequested(const QString &jobId);
+    void chatRequested(const QString &modelId);       // New chat with this model (loading it first)
     void unloadRequested();
     void adapterActivated();                          // the active adapter changed
     void adapterActivity(const QString &name, const QString &action, const QString &status);
@@ -71,6 +80,7 @@ signals:
 
 protected:
     void changeEvent(QEvent *event) override;
+    bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
     struct Row {
@@ -92,6 +102,8 @@ private:
     void renderDetail();
     void renderSections();
     void fitSections();
+    void fitColumns();
+    void layoutActions();
     void act(const QString &action);
     void setStatus(const QString &text, const QString &tone = {});
     void save();
@@ -129,12 +141,20 @@ private:
     QHBoxLayout *m_chips;
     Button *m_primary;
     Button *m_secondary;
-    Button *m_pin;
-    Button *m_delete;
-    Button *m_findBase;
-    Button *m_export;
-    Button *m_discoverLink;
-    QGridLayout *m_facts;
+    Button *m_more;
+    QMenu *m_moreMenu;
+    QAction *m_pin;
+    QAction *m_delete;
+    QAction *m_findBase;
+    QAction *m_export;
+    QAction *m_discoverLink;
+    QAction *m_showFolder;
+    QVBoxLayout *m_facts;
+    QGridLayout *m_actions = nullptr;
+    QWidget *m_detailRule;
+    QFrame *m_storageCard;
+    ProgressBar *m_storageBar;
+    QLabel *m_storageFolder;
     QLabel *m_note;
     QString m_section = "models";
     QHash<QString, QJsonArray> m_data;

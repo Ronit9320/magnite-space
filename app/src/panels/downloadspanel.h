@@ -19,6 +19,8 @@ class DownloadsPanel : public BasePanel {
 public:
     explicit DownloadsPanel(DownloadManager *downloads, QWidget *parent = nullptr);
     void useAsTab();
+    // "Clear history", which the Models header shows (it is visible only while there is history).
+    QWidget *headerAction() const;
 
 signals:
     void openRepository(const QString &repo);
