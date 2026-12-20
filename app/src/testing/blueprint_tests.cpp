@@ -2354,6 +2354,89 @@ int runLiveBlueprintChecks(const QString &captures) {
         pump();
     }
 
+    {
+        // A project made from template A: its workflow runs inside the project, and deleting the project keeps its folder.
+        // Outside MAGNITE_HOME: the service refuses project folders inside its own data folder.
+        QTemporaryDir projects;
+        const auto folder = QDir(projects.path()).filePath("live-project");
+        auto created = std::make_shared<QJsonObject>();
+        auto createError = std::make_shared<QString>();
+        session.createProject({{"name", "Live project"}, {"folder", folder}, {"template", "a"}},
+            [created, createError](const QJsonObject &project, const QString &error) {
+                *created = project.isEmpty() ? QJsonObject{{"failed", true}} : project;
+                *createError = error;
+            });
+        until([&] { return !created->isEmpty(); }, 20000);
+        const auto projectId = (*created)["id"].toString();
+        const auto workflows = (*created)["workflows"].toArray();
+        if (check(!projectId.isEmpty() && workflows.size() == 1 && QFile::exists(folder + "/examples/documents/report.md"),
+                  qUtf8Printable("a project from template A has its workflow and sample files " + *createError))) {
+            auto workflow = workflows.first().toObject();
+            const auto post = [&](const QString &path, const QJsonObject &body) {
+                auto reply = std::make_shared<QJsonObject>();
+                session.api("POST", path, body, [reply](const QJsonObject &value, const QString &error) {
+                    *reply = value.isEmpty() ? QJsonObject{{"error", error}} : value;
+                });
+                until([&] { return !reply->isEmpty(); }, 10000);
+                return *reply;
+            };
+            const QJsonObject inputs{{"folder", folder + "/examples/documents"}, {"pattern", "report.md"}};
+            auto started = post("/blueprints/" + workflow["id"].toString() + "/runs",
+                                {{"revision", workflow["revision"]}, {"mode", "local"}, {"inputs", inputs}});
+            if (started["error"].toString().contains("checkpoint")) {
+                // A clean profile has no model for example A's Summarize node. A model-free workflow in the same
+                // project still proves that a run belongs to its project.
+                fprintf(stderr, "[blueprints-live] note: example A needs a local model here; running a model-free workflow\n");
+                const QJsonObject text{{"type", "string"}};
+                workflow = post("/blueprints?project_id=" + projectId, {{"version", 1}, {"name", "Echo"}, {"nodes", QJsonArray{
+                    QJsonObject{{"id", "say"}, {"kind", "input"}, {"operation", "input"}, {"name", "Say"},
+                                {"inputs", QJsonObject{}}, {"outputs", QJsonObject{{"value", text}}}},
+                    QJsonObject{{"id", "result"}, {"kind", "output"}, {"operation", "output"}, {"name", "Result"},
+                                {"inputs", QJsonObject{{"value", text}}}, {"outputs", QJsonObject{{"value", text}}}}}},
+                    {"edges", QJsonArray{QJsonObject{{"source", QJsonObject{{"node", "say"}, {"port", "value"}}},
+                                                     {"target", QJsonObject{{"node", "result"}, {"port", "value"}}}}}}});
+                started = post("/blueprints/" + workflow["id"].toString() + "/runs",
+                               {{"revision", workflow["revision"]}, {"mode", "local"}, {"inputs", QJsonObject{{"say", "hello"}}}});
+            }
+            const auto runId = started["id"].toString();
+            check(!runId.isEmpty(), qUtf8Printable("a workflow starts a run in the project " + started["error"].toString()));
+            auto listed = std::make_shared<QJsonArray>();
+            until([&] {
+                auto answered = std::make_shared<bool>(false);
+                session.api("GET", "/blueprints/runs?limit=20&project_id=" + projectId, {},
+                    [listed, answered](const QJsonObject &reply, const QString &) {
+                        *listed = reply["items"].toArray();
+                        *answered = true;
+                    });
+                until([&] { return *answered; }, 3000);
+                return !listed->isEmpty() && (*listed)[0].toObject()["status"].toString() != "running"
+                       && (*listed)[0].toObject()["status"].toString() != "queued";
+            }, 60000);
+            check(!runId.isEmpty() && !listed->isEmpty() && (*listed)[0].toObject()["id"].toString() == runId,
+                  "the run is listed under the project");
+            session.refreshProjects();
+            session.refreshSaved();
+            panel.resize(1280, 800);
+            Theme::setDark(true);
+            until([&] { return !session.project(projectId).isEmpty(); });
+            panel.openProject(projectId);
+            pump(60);
+            panel.openBlueprint(workflow["id"].toString());
+            auto *runs = panel.findChild<QListWidget *>("projectRuns");
+            check(until([&] { return runs && runs->isVisible() && runs->count() > 0; }, 10000),
+                  "the open project's explorer lists the run");
+            capture(panel, "live-open-project-dark");
+            auto deleted = std::make_shared<std::optional<QString>>();
+            session.deleteProject(projectId, [deleted](const QJsonObject &, const QString &error) { *deleted = error; });
+            until([&] { return deleted->has_value(); }, 10000);
+            check(deleted->has_value() && (*deleted)->isEmpty() && QFile::exists(folder + "/examples/documents/report.md")
+                      && QFile::exists(folder + "/magnite-project.json"),
+                  "deleting the project keeps its folder and files");
+            session.refreshProjects();
+            check(until([&] { return session.project(projectId).isEmpty(); }), "the deleted project leaves the list");
+        }
+    }
+
     client.abortAll();
     client.setBaseUrl({});
     manager.stop();

@@ -582,8 +582,15 @@ bool BlueprintPreview::saveBlueprint(const QJsonObject &blueprint) {
     const auto key = blueprint["id"].toString();
     int index = 0;
     while (index < saved.size() && saved.at(index).toObject()["id"].toString() != key) ++index;
-    if (index == saved.size()) saved.prepend(blueprint);
-    else saved.replace(index, blueprint);
+    // A blueprint stays in its project: a saved one keeps the project it had, a new one joins the open project.
+    auto entry = blueprint;
+    if (!entry.contains("project_id")) {
+        const auto previous = index < saved.size() ? saved.at(index).toObject()["project_id"].toString() : QString();
+        const auto project = index < saved.size() ? previous : m_currentProject;
+        if (!project.isEmpty()) entry["project_id"] = project;
+    }
+    if (index == saved.size()) saved.prepend(entry);
+    else saved.replace(index, entry);
     return storeBlueprints(saved);
 }
 

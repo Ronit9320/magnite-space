@@ -4,6 +4,7 @@
 #include "backend_client.h"
 #include "panels/blueprintbindingfields.h"
 #include "panels/blueprintdetails.h"
+#include "panels/blueprintexplorer.h"
 #include "panels/blueprintinspector.h"
 #include "panels/hubdetailpage.h"
 #include "panels/blueprintlibrarydock.h"
@@ -2706,6 +2707,106 @@ void checkNewProject(BlueprintPreview &preview, const QString &captures) {
     pump(30);
 }
 
+// The open project: a breadcrumb and workflow tabs over the editor, the explorer beside it listing only this
+// project's workflows, Projects back to the launcher, and a workflow moved away leaving the explorer.
+void checkOpenProject(BlueprintPreview &preview, const QString &captures) {
+    const bool original = Theme::isDark();
+    preview.setCurrentProject("fixture-invoices");
+    auto sorter = preview.example();
+    const auto sorterId = BlueprintPreview::id();
+    sorter["id"] = sorterId;
+    sorter["name"] = "Sort invoices";
+    preview.saveBlueprint(sorter);
+    const auto renameId = BlueprintPreview::id();
+    preview.saveBlueprint(QJsonObject{{"id", renameId}, {"revision", 1}, {"name", "Rename files"},
+                                      {"nodes", QJsonArray{}}, {"edges", QJsonArray{}}});
+    preview.setCurrentProject({});
+    BlueprintPanel panel(&preview);
+    panel.resize(1280, 800);
+    panel.show();
+    pump(60);
+    panel.openProject("fixture-invoices");
+    pump(60);
+    panel.openBlueprint(sorterId);
+    pump(120);
+    auto *explorer = panel.findChild<BlueprintExplorer *>("projectExplorer");
+    auto *crumb = panel.findChild<QPushButton *>("projectCrumb");
+    auto *tabs = panel.findChild<QTabBar *>("projectWorkflowTabs");
+    const auto listed = [&] {
+        QStringList names;
+        if (auto *list = explorer ? explorer->findChild<QListWidget *>("projectWorkflows") : nullptr)
+            for (int i = 0; i < list->count(); ++i) names << list->item(i)->text();
+        names.sort();
+        return names;
+    };
+    check(explorer && explorer->isVisible() && crumb && crumb->isVisible() && crumb->text() == "Invoice sorter",
+          "an open workflow shows the project's breadcrumb and explorer");
+    check(listed() == QStringList{"Rename files", "Sort invoices"},
+          qUtf8Printable("the explorer lists only the project's workflows: " + listed().join(", ")));
+    check(tabs && tabs->isVisible() && tabs->count() == 1 && tabs->tabText(0) == "Sort invoices",
+          "the open workflow has a tab");
+    if (!explorer || !tabs) return;
+    auto *list = explorer->findChild<QListWidget *>("projectWorkflows");
+    for (int i = 0; list && i < list->count(); ++i)
+        if (list->item(i)->text() == "Rename files") emit list->itemActivated(list->item(i));
+    pump(120);
+    check(tabs->count() == 2 && tabs->tabText(tabs->currentIndex()) == "Rename files",
+          "choosing a workflow in the explorer opens it in a second tab");
+    tabs->setCurrentIndex(0);
+    pump(80);
+    check(visibleText(panel, "Sort invoices") && tabs->tabText(tabs->currentIndex()) == "Sort invoices",
+          "a workflow tab switches the canvas back");
+    if (!captures.isEmpty()) {
+        QDir().mkpath(captures);
+        for (const bool dark : {true, false}) {
+            Theme::setDark(dark);
+            pump(150);
+            panel.grab().save(QDir(captures).filePath(QString("blueprints-open-project-%1.png").arg(dark ? "dark" : "light")));
+        }
+        Theme::setDark(original);
+    }
+    auto *closeFirst = qobject_cast<QAbstractButton *>(tabs->tabButton(0, QTabBar::RightSide));
+    check(closeFirst && closeFirst->objectName() == "projectTabClose" && closeFirst->accessibleName() == "Close Sort invoices",
+          "each workflow tab has a themed close button named for its workflow");
+    if (closeFirst) closeFirst->click();
+    pump(80);
+    check(tabs->count() == 1 && tabs->tabText(0) == "Rename files" && visibleText(panel, "Rename files"),
+          "closing the current tab opens the next one");
+
+    preview.moveToProject(renameId, "fixture-reports", [](const QJsonObject &, const QString &) {});
+    pump(80);
+    check(listed() == QStringList{"Sort invoices"}, qUtf8Printable("a workflow moved to another project leaves the explorer: "
+                                                                   + listed().join(", ")));
+
+    const auto *missing = explorer->findChild<QLabel *>("projectFilesMissing");
+    const auto *reveal = explorer->findChild<QWidget *>("projectFilesReveal");
+    check(missing && missing->isVisible() && missing->text().contains("~/Magnite/projects/invoice-sorter") && reveal
+              && !reveal->isVisible(),
+          "a missing project folder is named from ~ and offers no Show in folder");
+
+    panel.resize(1000, 800);
+    pump(80);
+    check(!explorer->isVisible() && crumb->isVisible() && tabs->isVisible(),
+          "a narrow panel hides the explorer but keeps the breadcrumb and tabs");
+    panel.resize(1280, 800);
+    pump(80);
+    check(explorer->isVisible(), "widening the panel brings the explorer back");
+
+    QPushButton *back = nullptr;
+    for (auto *button : panel.findChildren<QPushButton *>("projectBack")) if (button->isVisible()) back = button;
+    if (back) back->click();
+    pump(80);
+    auto *launcher = panel.findChild<QWidget *>("projectLauncher");
+    auto *projects = panel.findChild<QTreeWidget *>("projectList");
+    check(back && launcher && launcher->isVisible() && projects && projects->currentItem()
+              && projects->currentItem()->data(0, Qt::AccessibleTextRole) == "Invoice sorter",
+          "Projects returns to the launcher with the same project selected");
+    preview.deleteBlueprint(sorterId);
+    preview.deleteBlueprint(renameId);
+    preview.setCurrentProject({});
+    pump(30);
+}
+
 int runBlueprintEditorChecks(const QString &captures) {
     g_failures = 0;
     const bool original = Theme::isDark();
@@ -2714,6 +2815,7 @@ int runBlueprintEditorChecks(const QString &captures) {
     checkStyle();
     checkLauncher(preview, captures);
     checkNewProject(preview, captures);
+    checkOpenProject(preview, captures);
     checkScene(preview);
     checkView(preview);
     checkConnecting(preview);

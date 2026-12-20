@@ -33,7 +33,9 @@ class QVBoxLayout;
 
 class ConversationRunPanel;
 
+class BlueprintExplorer;
 class BlueprintLauncher;
+class QTabBar;
 
 class BlueprintPanel : public QWidget {
     Q_OBJECT
@@ -56,6 +58,7 @@ public:
 
 protected:
     void changeEvent(QEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
     void showEvent(QShowEvent *event) override;
     bool eventFilter(QObject *watched, QEvent *event) override;
 
@@ -63,6 +66,9 @@ private:
     void showRecentRuns();
     void setupLibrary(QVBoxLayout *page);
     void newProject(const QString &templateId);
+    // Shows the project bar and explorer for the open project, with a tab for the open workflow.
+    void syncProject();
+    void closeWorkflowTab(int index);
     void refreshLibrary();
     void showBlueprint(const QJsonObject &graph);
     void showRun(const QString &id, const QJsonObject &run);
@@ -147,6 +153,12 @@ private:
     QWidget *m_launcherPage = nullptr;
     BlueprintLauncher *m_launcher = nullptr;
     QLabel *m_libraryTitle = nullptr;
+    // The open project around the editor: breadcrumb and workflow tabs above it, the explorer beside it.
+    QWidget *m_projectBar = nullptr;
+    Button *m_projectCrumb = nullptr;
+    QTabBar *m_workflowTabs = nullptr;
+    BlueprintExplorer *m_explorer = nullptr;
+    QWidget *m_explorerColumn = nullptr;
     QWidget *m_libraryTools = nullptr;
     QLineEdit *m_librarySearch = nullptr;
     ComboBox *m_libraryFilter = nullptr;

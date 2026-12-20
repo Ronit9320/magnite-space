@@ -849,6 +849,26 @@ QToolButton#projectTint { background: transparent; border: 2px solid transparent
 QToolButton#projectTint:hover { border-color: @divider; }
 QToolButton#projectTint:checked { border-color: @textPrimary; }
 QLabel#projectGraphEmpty { background: @canvasBackground; border: 1px solid @divider; border-radius: 8px; font-size: 12px; color: @textMuted; }
+/* The open project: breadcrumb, workflow tabs and the explorer beside the canvas. */
+QWidget#projectBar { background: transparent; }
+QLabel#projectCrumbSeparator { font-size: 14px; color: @textMuted; }
+QPushButton#projectCrumb { font-family: @headingFont; font-size: 14px; font-weight: 600; color: @textPrimary; }
+QTabBar#projectWorkflowTabs::tab { font-size: 13px; padding: 6px 10px 6px 14px; margin-right: 4px; border-radius: 6px; min-width: 0; }
+QTabBar#projectWorkflowTabs::tab:selected { background: @surfaceFill; color: @textPrimary; }
+QTabBar#projectWorkflowTabs::tab:hover:!selected { background: @surfaceFillHover; }
+QWidget#projectExplorer QListWidget { background: transparent; border: none; outline: 0; font-size: 13px; color: @textSecondary; }
+QWidget#projectExplorer QListWidget::item { padding: 6px 8px; border-radius: 6px; }
+QWidget#projectExplorer QListWidget::item:hover { background: @surfaceFillHover; }
+QWidget#projectExplorer QListWidget::item:selected { background: @surfaceFill; color: @textPrimary; }
+QTreeView#projectFiles { background: transparent; border: none; outline: 0; font-size: 13px; color: @textSecondary; }
+QTreeView#projectFiles::item { padding: 3px 0; }
+QTreeView#projectFiles::item:hover { background: @surfaceFillHover; }
+QTreeView#projectFiles::item:selected { background: @surfaceFill; color: @textPrimary; }
+QLabel#projectRunName { font-size: 13px; color: @textSecondary; }
+QLabel#projectRunStatus { font-size: 12px; color: @textMuted; }
+QLabel#projectRunStatus[tone="success"] { color: @statusSuccess; }
+QLabel#projectRunStatus[tone="error"] { color: @statusError; }
+QLabel#projectRunStatus[tone="warning"] { color: @statusWarning; }
 /* Node library dock: family chips, grouped rows, and the In this workflow list. */
 QPushButton#blueprintLibraryChip { font-size: 11px; padding: 2px 4px; min-height: 16px; min-width: 0; border-radius: 9px; }
 QPushButton#blueprintLibraryChip:checked { background: @surfaceFillActive; color: @textPrimary; }
