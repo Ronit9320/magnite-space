@@ -260,6 +260,7 @@ struct Fixture : QTcpServer {
     bool omitTrainingHistory = false;
     bool serveActiveTraining = false;
     bool designPreview = false;
+    QString pastRunName;   // set by a check to give the finished design-preview run a long name
     bool packageInstallRunning = false;
     bool hubSignedIn = false;
     bool emptyTrainingJobs = false;
@@ -400,6 +401,7 @@ struct Fixture : QTcpServer {
                         QJsonArray jobs{past,older};
                         if (designPreview) {
                             past["name"]="support-assistant-v2"; past["loss"]=0.612; older["name"]="support-assistant-v1"; older["loss"]=0.784;
+                            if (!pastRunName.isEmpty()) past["name"]=pastRunName;
                             auto writing=past; writing["id"]="writing-job"; writing["name"]="writing-style-v1"; writing["base_model"]="SmolLM2-1.7B"; writing["loss"]=0.559;
                             jobs=QJsonArray{trainingJob(),past,older,writing};
                         } else if (serveActiveTraining || includeSubmittedTraining) jobs.append(trainingJob());
@@ -2016,6 +2018,44 @@ int runUiCheck(const QString &captures) {
             pollTraining(training);
             check(badge->text().contains("Completed"),"live polling does not replace a selected finished run");
             selectRunRow(runs,"fixture-job");
+            {
+                // The app's Training panel at a 1280x820 window: 1280 minus the sidebar, 820 minus title and status bars.
+                training.resize(1062,740); pump(400);
+                // TR10: the chart and the event log fit the middle column; it does not scroll at this size.
+                auto *logCard=training.findChild<QWidget *>("trainingLogCard");
+                const int logBottom=logCard ? logCard->mapTo(runScroll->viewport(),QPoint(0,logCard->height())).y() : 99999;
+                check(runScroll->verticalScrollBar()->maximum()==0 && logBottom<=runScroll->viewport()->height(),
+                      QString("the run view fits a 740px-high panel without scrolling (scroll range %1, log ends at %2 of %3)")
+                          .arg(runScroll->verticalScrollBar()->maximum()).arg(logBottom).arg(runScroll->viewport()->height())
+                      +[&] { QStringList parts; for (auto *child : view->findChildren<QWidget *>(QString(),Qt::FindDirectChildrenOnly))
+                                 if (child->isVisible()) parts << QString("%1 %2h/min%3").arg(child->objectName()).arg(child->height()).arg(child->minimumSizeHint().height());
+                             return " — "+parts.join(", "); }());
+                // TR4: every chart tab shows its whole name.
+                QStringList cut;
+                for (int i=0;i<metrics->count();++i)
+                    if (metrics->tabRect(i).width()<metrics->fontMetrics().horizontalAdvance(metrics->tabText(i))+16) cut << metrics->tabText(i);
+                check(cut.isEmpty(),"chart tabs show their whole names: "+cut.join(", "));
+                // TR1: a long run name stays on one line, elided with a tooltip; the line under it gets the full width.
+                fixture.pastRunName="selftest-adapter-with-a-very-long-name-for-elision";
+                {
+                    TrainingPanel longRuns; longRuns.resize(1062,740); longRuns.setBackendClient(&client); longRuns.show(); pump(900);
+                    auto *longList=longRuns.findChild<QListWidget *>("trainingRuns");
+                    if (longList) selectRunRow(longList,"past-job");
+                    pump(200);
+                    auto *longTitle=longRuns.findChild<QLabel *>("trainingRunTitle");
+                    auto *meta=longRuns.findChild<QLabel *>("trainingRunMeta");
+                    const int line=longTitle ? longTitle->fontMetrics().lineSpacing() : 0;
+                    // The title keeps its whole text (shown as the tooltip when cut) and paints it elided.
+                    const bool elided=longTitle && longTitle->fontMetrics().horizontalAdvance(longTitle->text())>longTitle->contentsRect().width();
+                    check(longTitle && longTitle->height()<=line*3/2 && elided && longTitle->text()==fixture.pastRunName && !longTitle->wordWrap(),
+                          QString("a long run name stays on one line and is elided (%1px for a %2px line): %3")
+                              .arg(longTitle?longTitle->height():0).arg(line).arg(longTitle?longTitle->text():QString()));
+                    check(longTitle && meta && meta->width()>=longTitle->width(),
+                          QString("the run's line under the title gets at least the title's width (%1 vs %2)").arg(meta?meta->width():0).arg(longTitle?longTitle->width():0));
+                }
+                fixture.pastRunName.clear();
+                training.resize(1245,900); pump(400);
+            }
             {
                 const auto statLabels=training.findChildren<QLabel *>("trainingStatLabel");
                 bool level=statLabels.size()==4;
