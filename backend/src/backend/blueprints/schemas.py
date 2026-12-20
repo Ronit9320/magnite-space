@@ -280,6 +280,7 @@ class BlueprintSummary(BaseModel):
     revision: int
     updated_at: datetime
     name: str
+    project_id: str | None = None
 
 
 class Issue(BaseModel):
@@ -444,3 +445,43 @@ class Run(RunSummary):
     snapshot: RunSnapshot
     steps: list[Step]
     results: dict[NodeId, Value] = Field(default_factory=dict)
+
+
+# ---- Projects: blueprints grouped with one folder on disk ----
+
+ProjectName = Annotated[Text, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
+ProjectDescription = Annotated[Text, StringConstraints(max_length=500)]
+ProjectFolder = Annotated[Text, StringConstraints(min_length=1, max_length=4096)]
+Tint = Literal["orange", "purple", "blue", "green", "amber", "slate"]
+
+
+class ProjectSummary(BaseModel):
+    id: str
+    name: str
+    description: str = ""
+    tint: Tint
+    folder: str
+    folder_exists: bool
+    builtin: Literal["workflows", "examples"] | None = None
+    workflow_count: int
+    last_run: RunSummary | None = None
+    updated_at: datetime
+
+
+class Project(ProjectSummary):
+    workflows: list[BlueprintSummary]
+
+
+class ProjectCreate(Contract):
+    name: ProjectName
+    description: ProjectDescription = ""
+    tint: Tint = "orange"
+    folder: ProjectFolder | None = None
+    template: Literal["a", "b", "c"] | None = None
+
+
+class ProjectPatch(Contract):
+    name: ProjectName | None = None
+    description: ProjectDescription | None = None
+    tint: Tint | None = None
+    folder: ProjectFolder | None = None

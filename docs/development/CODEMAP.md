@@ -281,12 +281,12 @@ and ui-check suites in `app/src/testing/`.
 | `backend.blueprints.order` | `live_blueprint_benchmark.py`, `order_blueprint_fixture.py` |
 | `backend.blueprints.runner` | `test_blueprints.py`, `test_tool_approvals.py` |
 | `backend.blueprints.runtime` | `test_blueprint_gguf.py` |
-| `backend.blueprints.schemas` | `test_blueprint_constrain.py`, `test_blueprint_data.py`, `test_blueprint_examples.py`, `test_blueprint_flow.py`, `test_blueprint_gguf.py`, `test_blueprint_workflows.py`, `test_blueprints.py` |
-| `backend.blueprints.store` | `test_blueprints.py`, `test_tool_approvals.py`, `test_usage_stats.py` |
+| `backend.blueprints.schemas` | `test_blueprint_constrain.py`, `test_blueprint_data.py`, `test_blueprint_examples.py`, `test_blueprint_flow.py`, `test_blueprint_gguf.py`, `test_blueprint_projects.py`, `test_blueprint_workflows.py`, `test_blueprints.py` |
+| `backend.blueprints.store` | `test_blueprint_projects.py`, `test_blueprints.py`, `test_tool_approvals.py`, `test_usage_stats.py` |
 | `backend.blueprints.training` | `test_blueprints.py` |
 | `backend.blueprints.triggers` | `test_blueprint_triggers.py` |
 | `backend.blueprints.wired` | — |
-| `backend.database` | `test_blueprints.py`, `test_database.py`, `test_startup_and_shutdown.py`, `test_tool_approvals.py`, `test_training_persistence.py`, `test_training_worker.py`, `test_usage_stats.py` |
+| `backend.database` | `test_blueprint_projects.py`, `test_blueprints.py`, `test_database.py`, `test_startup_and_shutdown.py`, `test_tool_approvals.py`, `test_training_persistence.py`, `test_training_worker.py`, `test_usage_stats.py` |
 | `backend.hub_account` | `test_hub_account.py` |
 | `backend.inference` | `test_runtime_packages.py` |
 | `backend.inference.context` | `test_context_window.py` |
