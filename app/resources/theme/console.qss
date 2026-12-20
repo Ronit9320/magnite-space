@@ -16,13 +16,16 @@ QDialog { background: @canvasBackground; }
 QWidget#startupPage { background: @canvasBackground; }
 QLabel#startupStatus { color: @textSecondary; }
 QLabel { background: transparent; border: none; }
-QWidget#sidebar { background: @insetBackground; border: none; border-right: 1px solid @divider; }
+QWidget#sidebar { background: @sidebarFill; border: none; border-right: 1px solid @divider; }
 QPushButton#globalSearch { padding: 0; }
 QLabel#globalSearchPlaceholder { background: transparent; color: @textMuted; font-size: 13px; }
-QLabel#globalSearchHint { background: transparent; color: @textMuted; font-size: 11px; }
-QPushButton#modelChip { padding: 0 12px; font-size: 13px; }
+QPushButton#modelChip { padding: 0; }
+QLabel#modelChipName { background: transparent; color: @textPrimary; font-size: 13px; font-weight: 500; }
+QLabel#modelChipEngine { background: transparent; color: @textMuted; font-size: 13px; }
+QPushButton#modelChip[modelState="0"] QLabel#modelChipName { color: @textSecondary; }
 QWidget#appStatusBar { background: @canvasBackground; border-top: 1px solid @divider; }
 QPushButton#statusItem { padding: 0 6px; font-size: 12px; color: @textSecondary; }
+QPushButton#statusItem[statusKind="gpu"] { font-family: @monoFont; font-size: 11px; }
 QPushButton#statusRestart { padding: 0 10px; font-size: 12px; }
 QLabel#studioTag { font-size: 11px; font-weight: 500; letter-spacing: 1px; font-family: @bodyFont; color: @textMuted; }
 QLabel#heroKicker { font-size: 12px; font-weight: 500; letter-spacing: 1px; }
@@ -31,15 +34,20 @@ QPushButton:hover { background: @fieldFillHover; border-color: transparent; }
 QPushButton:pressed { background: @surfaceFillActive; }
 QPushButton:focus { background: @fieldFillHover; }
 QPushButton:disabled { color: @textMuted; background: @insetBackground; border-color: transparent; }
-QPushButton#navBtn { padding: 8px 10px; border: 1px solid transparent; background: transparent; text-align: left; border-radius: 8px; color: @textSecondary; }
+QPushButton#navBtn { padding: 4px 10px; min-height: 0; border: 1px solid transparent; background: transparent; text-align: left; border-radius: 8px; color: @textSecondary; }
 QPushButton#navBtn:hover { background: @surfaceFillHover; }
-QPushButton#navBtn:checked { background: @insetBackground; color: @accentLabel; }
+QPushButton#navBtn:checked { background: @surfaceFillActive; color: @textPrimary; }
 QPushButton#navBtn:pressed { background: @surfaceFillActive; }
 QWidget#sidebar[collapsed="true"] QPushButton#navBtn { padding: 0; text-align: center; }
 QPushButton#sidebarToggle { padding: 0; border: 1px solid transparent; border-radius: 8px; background: @surfaceFill; }
 QPushButton#sidebarToggle:hover { background: @surfaceFillHover; }
 QPushButton#sidebarToggle:pressed { background: @surfaceFillActive; }
-QPushButton#sidebarNewChat { padding: 0; min-height: 0; }
+/* Sidebar rows keep their height through every re-polish: QSS min-height would otherwise reset setFixedHeight.
+   Heights here are the content box; the 1px border on each side brings them to 34, 36, 76 and 44px. */
+QPushButton#sidebarNewChat { padding: 0; min-height: 32px; max-height: 32px; }
+QWidget#sidebar[collapsed="true"] QPushButton#sidebarNewChat { min-height: 34px; max-height: 34px; min-width: 34px; max-width: 34px; }
+QPushButton#sidebarHardware { padding: 0; min-height: 74px; max-height: 74px; }
+QPushButton#profileButton { padding: 0; min-height: 42px; max-height: 42px; }
 QFrame#sidebarDivider { background: @divider; border: none; min-height: 1px; max-height: 1px; }
 QPushButton#primaryBtn { background: @accentPrimary; color: @accentText; border-color: @accentPrimary; }
 QPushButton#cardPrimary { background: @accentPrimary; color: @accentText; border-color: @accentPrimary; }
@@ -346,11 +354,12 @@ QWidget#trainingPage QFrame#trainingStatsFrame { border: none; border-top: 1px s
 QWidget#trainingPage QFrame#trainingDeviceFrame { border: none; border-bottom: 1px solid @divider; }
 QWidget#trainingPage QLabel#trainingRecipeMark { background: @insetBackground; border: 1px solid transparent; border-radius: 5px; }
 /* Shared shell proportions from the approved preview; collapse motion is unchanged. */
-QWidget#sidebar { background: @canvasBackground; }
 QLabel#profileAvatar { background: @accentSelectedFill; color: @accentLabel; border-radius: 14px; font-size: 13px; font-weight: 500; }
 QLabel#profileButtonName { background: transparent; font-size: 13px; color: @textPrimary; }
 QLabel#profileButtonHint { background: transparent; font-size: 11px; color: @textMuted; }
-QLabel#sidebarHardwareText { background: transparent; font-size: 11px; color: @textSecondary; }
+QLabel#sidebarHardwareDevice { background: transparent; font-size: 12px; color: @textPrimary; }
+QLabel#sidebarHardwareTemp, QLabel#sidebarGpuValue, QLabel#sidebarMemoryValue { background: transparent; font-family: @monoFont; font-size: 11px; color: @textSecondary; }
+QLabel#sidebarMeterLabel { background: transparent; font-size: 11px; color: @textMuted; }
 QWidget#trainingPage QLabel#trainingStatValue[compact="true"], QWidget#trainingPage QLabel#trainingStatAccent[compact="true"] { font-size: 24px; }
 QDialog#trainingNewRun QLabel#trainingDialogTitle { font-family: @headingFont; font-size: @dialogTitlePxpx; font-weight: 600; }
 QDialog#trainingNewRun QLabel#trainingEyebrow { font-size: 11px; letter-spacing: 1px; color: @textMuted; }
@@ -1049,3 +1058,14 @@ QLabel#statusTag[tone="accent"] { color: @accentLabel; background: @accentSurfac
 QLabel#keycap { font-family: @monoFont; font-size: 11px; color: @textSecondary; background: @keycapFill; border-radius: 4px; padding: 1px 5px; }
 /* Headings that are also titles elsewhere (Downloads groups use the hub section title): the small caps win. */
 QLabel#hubSectionTitle[eyebrow="true"] { font-family: @bodyFont; color: @textMuted; font-size: @eyebrowFontPxpx; font-weight: 500; letter-spacing: @eyebrowTrackingPxpx; }
+/* Shell title bar: the logo, the wordmark and the sidebar toggle sit over the sidebar column. */
+QLabel#titleWordmark { font-family: @headingFont; font-size: 16px; font-weight: 600; color: @brandText; background: transparent; }
+/* Sidebar nav counts (Models 6, Training ● 1) and the New chat button's key. */
+QLabel#navCount { background: transparent; color: @textMuted; font-size: 12px; }
+QLabel#navLiveDot { background: transparent; }
+QLabel#keycap[onAccent="true"] { color: @accentText; background: transparent; }
+/* Profile menu header (P1). */
+QWidget#profileMenuHeader { background: transparent; }
+QLabel#profileMenuName { background: transparent; color: @textPrimary; font-size: 13px; font-weight: 500; }
+QLabel#profileMenuDetail { background: transparent; color: @textMuted; font-size: 12px; }
+QMenu#profileMenu { border: 1px solid @divider; border-radius: 10px; }

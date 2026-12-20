@@ -8,6 +8,9 @@ namespace Shortcuts {
 inline QKeySequence settings() {
     return QKeySequence(Qt::CTRL | Qt::Key_Comma);
 }
+inline QKeySequence keyboardShortcuts() {
+    return QKeySequence(Qt::CTRL | Qt::Key_Slash);
+}
 inline QKeySequence newChat() {
     return QKeySequence(QKeySequence::New);
 }

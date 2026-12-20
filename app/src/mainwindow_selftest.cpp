@@ -3,6 +3,7 @@
 #include "mainwindow.h"
 #include "panels/librarypanel.h"
 #include "panels/homepanel.h"
+#include <QLabel>
 #include <QDialog>
 #include <QPlainTextEdit>
 #include "widgets/clickfeedback.h"
@@ -297,6 +298,46 @@ void MainWindow::runSelfTest() {
                    qUtf8Printable("title bar is reachable by keyboard: " + order.join(" > ")));
         }
 
+        {
+            // T1, B1: the title bar and the status bar span the window; the sidebar sits between them.
+            auto *titleBar = findChild<QWidget *>("workspaceBar");
+            auto *status = findChild<QWidget *>("appStatusBar");
+            auto *root = centralWidget();
+            auto at = [this](QWidget *w) { return QRect(w->mapTo(this, QPoint(0, 0)), w->size()); };
+            checkC(titleBar && status && at(titleBar).x() == 0 && titleBar->width() == root->width() &&
+                   at(status).x() == 0 && status->width() == root->width() &&
+                   at(m_sidebar).top() >= at(titleBar).bottom() && at(m_sidebar).bottom() < at(status).top(),
+                   "T1/B1: title bar and status bar span the window; the sidebar sits between them");
+            // T2: logo, wordmark, sidebar toggle, back, forward from the left.
+            QList<QWidget *> cluster;
+            for (const char *name : {"titleLogo", "titleWordmark", "sidebarToggle", "navBack", "navForward"})
+                cluster << (titleBar ? titleBar->findChild<QWidget *>(name) : nullptr);
+            bool ordered = !cluster.contains(nullptr);
+            for (int i = 0; ordered && i + 1 < cluster.size(); ++i) ordered = at(cluster[i]).right() < at(cluster[i + 1]).left();
+            auto *wordmark = titleBar ? titleBar->findChild<QLabel *>("titleWordmark") : nullptr;
+            checkC(ordered && wordmark && wordmark->text() == "magnite" && cluster[0]->width() <= 24 &&
+                   at(cluster[2]).right() <= at(m_sidebar).right() + 8,
+                   "T2: logo, magnite, sidebar toggle, back and forward lead the title bar; the toggle ends over the sidebar");
+#ifndef Q_OS_MACOS
+            // T6: a short vertical divider between the model chip and the window controls.
+            QWidget *divider = nullptr;
+            for (auto *w : findChildren<QWidget *>("hairline")) if (w->property("titleControlsDivider").toBool()) divider = w;
+            auto *chip = findChild<QWidget *>("modelChip");
+            auto *minimize = findChild<QWidget *>("windowMinimize");
+            bool inked = false;
+            if (divider && titleBar) {
+                const QImage bar = titleBar->grab().toImage();
+                const qreal dpr = bar.devicePixelRatio();
+                const QPoint mid = divider->mapTo(titleBar, QPoint(0, divider->height() / 2));
+                const QColor line = bar.pixelColor(qRound(mid.x() * dpr), qRound(mid.y() * dpr));
+                const QColor back = bar.pixelColor(qRound((mid.x() + 4) * dpr), qRound(mid.y() * dpr));
+                const QColor want(Theme::divider());
+                inked = qAbs(line.red() - want.red()) + qAbs(line.green() - want.green()) + qAbs(line.blue() - want.blue()) <= 24 && line != back;
+            }
+            checkC(divider && chip && minimize && divider->width() == 1 && at(divider).left() > at(chip).right() &&
+                   at(divider).right() < at(minimize).left() && inked, "T6: a visible divider sits between the model chip and the window controls");
+#endif
+        }
         // Overview shortcuts are native buttons: keyboard activation must navigate.
         const auto tiles = m_modelsPanel->findChildren<OverviewTile *>();
         checkC(tiles.size() == 4, "four accessible overview shortcuts");
@@ -405,7 +446,7 @@ void MainWindow::runSelfTest() {
             const SidebarState storedSidebar = SidebarState::load();
             m_sidebar->setAnimationsEnabled(false);
             m_sidebar->setCollapsed(false);   // start from expanded whatever was stored
-            auto *toggle = m_sidebar->findChild<QPushButton *>("sidebarToggle");
+            auto *toggle = findChild<QPushButton *>("sidebarToggle");
             auto *plus = m_sidebar->findChild<QPushButton *>("sidebarNewChat");
             auto *listNew = m_history->findChild<QPushButton *>("historyNew");
             checkC(toggle && plus && listNew && m_sidebar->width() == SidebarState::kExpandedWidth, "sidebar: the real window has the toggle, the + and the New chat row");

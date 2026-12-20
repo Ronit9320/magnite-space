@@ -61,6 +61,10 @@ public:
     QString summaryText() const;
 
 signals:
+    // The /stats reading arrived (the sidebar shows the model count from it).
+    void statsChanged(const QJsonObject &stats);
+    // The /storage reading arrived (the profile menu names the data folder from it).
+    void storageChanged(const QJsonObject &storage);
     void promptSubmitted(const QString &text, bool toolMode);
     void newRunRequested();
     void findModelRequested();

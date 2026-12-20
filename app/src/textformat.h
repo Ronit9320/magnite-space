@@ -38,3 +38,27 @@ inline QString displayClock(const QDateTime &time) {
 inline QString memoryUse(double usedBytes, double totalBytes) {
     return formatBytes(static_cast<qint64>(usedBytes)) + QStringLiteral(" of ") + formatBytes(static_cast<qint64>(totalBytes));
 }
+
+// A size in the few characters a meter has room for: "7.3G", "12G", "512M".
+inline QString compactSize(double bytes) {
+    if (bytes < 1e9) return QString::number(qRound(qMax(0.0, bytes) / 1e6)) + QStringLiteral("M");
+    const double gb = bytes / 1e9;
+    return QString::number(gb, 'f', gb < 10 ? 1 : 0) + QStringLiteral("G");
+}
+
+// Memory in use as a short pair for the status bar: "7.3/12 GB" (or "512 MB/6.4 GB" below 0.1 GB).
+inline QString memoryShort(double usedBytes, double totalBytes) {
+    const auto gb = [](double bytes) {
+        const double value = bytes / 1e9;
+        return value >= 10 || qFuzzyCompare(value, qRound(value) + 0.0) ? QString::number(qRound(value)) : QString::number(value, 'f', 1);
+    };
+    const QString used = usedBytes < 1e8 ? QString::number(qRound(qMax(0.0, usedBytes) / 1e6)) + QStringLiteral(" MB") : gb(usedBytes);
+    return used + QStringLiteral("/") + gb(totalBytes) + QStringLiteral(" GB");
+}
+
+// A GPU's model without the vendor's marketing words: "NVIDIA GeForce RTX 3060 Laptop GPU" -> "RTX 3060".
+inline QString shortDeviceName(QString name) {
+    for (const char *word : {"NVIDIA ", "GeForce ", "AMD ", "Intel(R) ", "(R)", "(TM)", " Laptop GPU", " GPU"})
+        name.remove(QString::fromLatin1(word), Qt::CaseInsensitive);
+    return name.simplified();
+}

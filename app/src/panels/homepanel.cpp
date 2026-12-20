@@ -264,9 +264,9 @@ HomePanel::HomePanel(BackendClient *client, AppState *state, QWidget *parent)
         connect(button, &QPushButton::clicked, this, signal);
         actionRow->addWidget(button);
     };
-    action("New training run", "graduation-cap", &HomePanel::newRunRequested);
+    action("New training run", "chart-line", &HomePanel::newRunRequested);
     action("Find a model", "search", &HomePanel::findModelRequested);
-    action("New blueprint", "layers", &HomePanel::newBlueprintRequested);
+    action("New blueprint", "workflow", &HomePanel::newBlueprintRequested);
     header->addWidget(actions, 0, Qt::AlignBottom);
     page->addLayout(header);
 
@@ -526,11 +526,13 @@ void HomePanel::setTelemetry(const QJsonObject &telemetry) {
 void HomePanel::applyStats(const QJsonObject &stats) {
     m_stats = stats;
     renderMachine();
+    emit statsChanged(stats);
 }
 
 void HomePanel::applyStorage(const QJsonObject &storage) {
     m_storage = storage;
     renderMachine();
+    emit storageChanged(storage);
 }
 
 void HomePanel::refreshMachine() {
@@ -745,7 +747,7 @@ QPushButton *HomePanel::makeCard(const QString &key) {
 void HomePanel::fillCard(QPushButton *card, const Card &content) {
     card->setProperty("target", content.target);
     const QString key = card->property("card").toString();
-    const QString iconName = key == "training" ? "activity" : key == "chat" ? "message-circle" : key == "download" ? "download" : "layers";
+    const QString iconName = key == "training" ? "activity" : key == "chat" ? "message-circle" : key == "download" ? "download" : "workflow";
     auto *icon = card->findChild<QLabel *>("homeCardIcon");
     icon->setPixmap(Theme::coloredIcon(iconName, QColor(content.tone == "live" ? Theme::statusSuccess() : Theme::textSecondary()), 14).pixmap(14, 14));
     auto *kind = card->findChild<QLabel *>("homeCardKind");

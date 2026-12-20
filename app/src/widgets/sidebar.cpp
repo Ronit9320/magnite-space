@@ -3,15 +3,19 @@
 
 #include "theme.h"
 #include "widgets/appstatusbar.h"
-#include "widgets/brandmark.h"
 #include "widgets/button.h"
 #include "widgets/chathistorylist.h"
 #include "widgets/profilemenu.h"
 #include "widgets/progressbar.h"
 #include "widgets/sidebarstate.h"
+#include "widgets/uikit.h"
+#include "textformat.h"
 
 #include <QBoxLayout>
 #include <QLabel>
+#include <QGridLayout>
+#include <QPainter>
+#include <QHBoxLayout>
 #include <QFrame>
 #include <QJsonObject>
 #include <QPushButton>
@@ -30,37 +34,33 @@ Sidebar::Sidebar(const QList<NavItem> &workspaces, int chatPanel, QWidget *paren
 
     auto *layout = new QVBoxLayout(this);
     m_layout = layout;
-    layout->setContentsMargins(14, 20, 14, 16);
+    layout->setContentsMargins(14, 12, 14, 16);
     layout->setSpacing(6);
-    auto *brand = new QVBoxLayout();
-    layout->addLayout(brand);
+    // S1: New chat leads the menu, an accent button with its shortcut drawn as a key.
+    m_newChat = new Button(this);
+    m_newChat->setObjectName("sidebarNewChat");
+    m_newChat->setProperty("primary", true);
+    m_newChat->setProperty("leftAligned", true);
+    m_newChat->setText("New chat");
+    m_newChat->setAccessibleName("New chat");
+    m_newChat->setToolTip("New chat · " + Shortcuts::label(Shortcuts::newChat()));
+    m_newChat->setCursor(Qt::PointingHandCursor);
+    m_newChat->setFixedHeight(kNewChatHeight);
+    // A fixed row: Button's height-for-width would size it to its text and squeeze it in the column.
+    m_newChat->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    {
+        auto *row = new QHBoxLayout(m_newChat);
+        row->setContentsMargins(0, 0, 8, 0);
+        row->addStretch(1);
+        m_newChatKeys = UiKit::keycap(Shortcuts::label(Shortcuts::newChat()).replace('+', ' '), m_newChat);
+        m_newChatKeys->setProperty("onAccent", true);
+        m_newChatKeys->setAttribute(Qt::WA_TransparentForMouseEvents);
+        row->addWidget(m_newChatKeys);
+    }
+    connect(m_newChat, &QPushButton::clicked, this, &Sidebar::newChatRequested);
+    layout->addWidget(m_newChat);
+    layout->addSpacing(6);
 
-    // The logo and the collapse button share one row when expanded and stack when collapsed.
-    m_top = new QBoxLayout(QBoxLayout::LeftToRight);
-    m_top->setSpacing(6);
-    brand->addLayout(m_top);
-    m_seal = new BrandSymbol(this);
-    m_seal->setFixedSize(30, 30);
-    const QString brandTooltip = "Magnite Space · Intelligence on your own terms";
-    m_seal->setToolTip(brandTooltip);
-    m_toggle = new QPushButton(this);
-    m_toggle->setObjectName("sidebarToggle");
-    m_toggle->setFixedSize(24, 28);   // a usable hit area that still fits beside the 158px wordmark
-    m_toggle->setCursor(Qt::PointingHandCursor);
-    connect(m_toggle, &QPushButton::clicked, this, &Sidebar::toggle);
-    m_top->addWidget(m_seal);
-    // Expanded, this pushes the toggle to the right edge; collapsed (stacked) it must not take height.
-    m_topGap = new QSpacerItem(0, 0, QSizePolicy::Expanding, QSizePolicy::Minimum);
-    m_top->addSpacerItem(m_topGap);
-    m_top->addWidget(m_toggle, 0, Qt::AlignTop);
-    m_wordmark = new BrandLockup(158, this);
-    m_wordmark->setObjectName("logoLabel");
-    m_wordmark->setFixedHeight(35);
-    m_wordmark->setToolTip(brandTooltip);
-    m_top->insertWidget(1,m_wordmark);
-
-    m_gap = new QSpacerItem(0, 24, QSizePolicy::Minimum, QSizePolicy::Fixed);
-    layout->addSpacerItem(m_gap);
     auto *navigation = new QVBoxLayout();
     m_navigation = navigation;
     navigation->setSpacing(kExpandedNavSpacing);
@@ -71,54 +71,60 @@ Sidebar::Sidebar(const QList<NavItem> &workspaces, int chatPanel, QWidget *paren
         navigation->addWidget(button);
         if (item.panel == m_chatPanel) m_chatButton = button;
     }
-    // A hairline between the workspaces and Recents, kept in the collapsed strip too.
-    auto *divider = new QFrame(this);
-    divider->setObjectName("sidebarDivider");
-    divider->setFixedHeight(1);
-    navigation->addSpacing(kDividerGap);
-    navigation->addWidget(divider);
-    navigation->addSpacing(kDividerGap);
-    // Collapsed, a small + stands in for Recents' New chat row.
-    m_newChat = new Button(this);
-    m_newChat->setObjectName("sidebarNewChat");
-    m_newChat->setFlat(true);   // an icon like the workspace items: no box until hovered
-    m_newChat->setProperty("quietFocus", true);
-    m_newChat->setFixedSize(kExpandedNewChat, kExpandedNewChat);
-    m_newChat->setToolTip("New chat");
-    m_newChat->setAccessibleName("New chat");
-    m_newChat->setCursor(Qt::PointingHandCursor);
-    connect(m_newChat, &QPushButton::clicked, this, &Sidebar::newChatRequested);
-    navigation->addWidget(m_newChat, 0, Qt::AlignHCenter);
+    // Recents follows the workspaces with air but no divider (S6).
+    navigation->addSpacing(kRecentsGap);
     m_history = new ChatHistoryList(this);
     m_history->useConversationWorkspace();
     navigation->addWidget(m_history, 1);
     navigation->addStretch();   // collapsed, the hidden list leaves its height here so the icons stay at the top
-    // The + turns accent while a new, unsaved conversation is the open one.
+    // A different chat opening re-tints the list.
     connect(m_history, &ChatHistoryList::openChanged, this, &Sidebar::refreshIcons);
 
-    // Footer: this computer's GPU (or CPU) and memory at a glance, then the profile menu.
+    // Footer (S9): a bordered card with this computer's GPU and its temperature, then GPU use and memory
+    // as two small meters with mono readings; then the profile menu.
     m_hardware = new Button(this);
     m_hardware->setObjectName("sidebarHardware");
     m_hardware->setFlat(true);
-    m_hardware->setProperty("leftAligned", true);
+    m_hardware->setProperty("outlined", true);
     m_hardware->setCursor(Qt::PointingHandCursor);
-    m_hardware->setFixedHeight(40);
+    m_hardware->setFixedHeight(76);
+    m_hardware->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);   // no height-for-width (see New chat)
     connect(m_hardware, &QPushButton::clicked, this, &Sidebar::hardwareRequested);
-    auto *hardwareBody = new QVBoxLayout(m_hardware);
-    hardwareBody->setContentsMargins(8, 4, 8, 6);
-    hardwareBody->setSpacing(4);
-    auto *hardwareText = new QLabel(m_hardware);
-    hardwareText->setObjectName("sidebarHardwareText");
-    hardwareText->setAttribute(Qt::WA_TransparentForMouseEvents);
-    hardwareText->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    hardwareBody->addWidget(hardwareText);
-    m_hardwareMeter = new ProgressBar(m_hardware);
-    m_hardwareMeter->setObjectName("sidebarHardwareMeter");
-    m_hardwareMeter->setTextVisible(false);
-    m_hardwareMeter->setFixedHeight(4);
-    m_hardwareMeter->setRange(0, 100);
-    m_hardwareMeter->setAttribute(Qt::WA_TransparentForMouseEvents);
-    hardwareBody->addWidget(m_hardwareMeter);
+    auto *hardwareBody = new QGridLayout(m_hardware);
+    hardwareBody->setContentsMargins(12, 8, 12, 8);
+    hardwareBody->setHorizontalSpacing(8);
+    hardwareBody->setVerticalSpacing(5);
+    const auto part = [this](const char *name) {
+        auto *label = new QLabel(m_hardware);
+        label->setObjectName(name);
+        label->setAttribute(Qt::WA_TransparentForMouseEvents);
+        return label;
+    };
+    auto *device = part("sidebarHardwareDevice");
+    device->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    auto *temperature = part("sidebarHardwareTemp");
+    temperature->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    hardwareBody->addWidget(device, 0, 0, 1, 2);
+    hardwareBody->addWidget(temperature, 0, 2);
+    const auto meterRow = [&](int row, const char *caption, const char *barName, const char *valueName, ProgressBar **bar) {
+        auto *label = part("sidebarMeterLabel");
+        label->setText(caption);
+        *bar = new ProgressBar(m_hardware);
+        (*bar)->setObjectName(barName);
+        (*bar)->setTextVisible(false);
+        (*bar)->setFixedHeight(4);
+        (*bar)->setRange(0, 100);
+        (*bar)->setAttribute(Qt::WA_TransparentForMouseEvents);
+        auto *value = part(valueName);
+        value->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        value->setMinimumWidth(34);
+        hardwareBody->addWidget(label, row, 0);
+        hardwareBody->addWidget(*bar, row, 1, Qt::AlignVCenter);
+        hardwareBody->addWidget(value, row, 2);
+    };
+    meterRow(1, "GPU", "sidebarGpuMeter", "sidebarGpuValue", &m_gpuMeter);
+    meterRow(2, "VRAM", "sidebarHardwareMeter", "sidebarMemoryValue", &m_hardwareMeter);
+    hardwareBody->setColumnStretch(1, 1);
     m_profile = new ProfileMenu(this);
     auto *footer = new QVBoxLayout;
     footer->setSpacing(4);
@@ -152,13 +158,50 @@ QPushButton *Sidebar::makeNavButton(const NavItem &item) {
     button->setProperty("panel", item.panel);
     button->setProperty("label", item.label);
     connect(button, &QPushButton::clicked, this, [this, item]() { emit panelRequested(item.panel); });
-    button->setMinimumHeight(kExpandedNavHeight);
+    button->setFixedHeight(kExpandedNavHeight);
+    {   // S4: a count at the right edge (Models 6), with a green dot while something runs (Training ● 1).
+        auto *row = new QHBoxLayout(button);
+        row->setContentsMargins(0, 0, 10, 0);
+        row->setSpacing(6);
+        row->addStretch(1);
+        auto *dot = new QLabel(button);
+        dot->setObjectName("navLiveDot");
+        dot->setFixedSize(6, 6);
+        dot->hide();
+        auto *count = new QLabel(button);
+        count->setObjectName("navCount");
+        count->hide();
+        for (auto *label : {dot, count}) { label->setAttribute(Qt::WA_TransparentForMouseEvents); row->addWidget(label, 0, Qt::AlignVCenter); }
+    }
     if (item.panel <= 8) {   // Ctrl+1…Ctrl+9
         auto *shortcut = new QShortcut(Shortcuts::workspace(item.panel), this);
         connect(shortcut, &QShortcut::activated, button, &QPushButton::click);
     }
     m_buttons.append(button);
     return button;
+}
+
+void Sidebar::setNavCount(int panel, int count, bool live) {
+    for (auto *button : m_buttons) {
+        if (button->property("panel").toInt() != panel) continue;
+        button->setProperty("navCount", count);
+        button->setProperty("navLive", live);
+    }
+    updateCounts();
+}
+
+void Sidebar::updateCounts() {
+    for (auto *button : m_buttons) {
+        const int count = button->property("navCount").toInt();
+        const bool live = button->property("navLive").toBool();
+        const bool shown = m_state.showLabels() && count > 0;
+        auto *label = button->findChild<QLabel *>("navCount");
+        label->setText(QString::number(count));
+        label->setVisible(shown);
+        button->findChild<QLabel *>("navLiveDot")->setVisible(shown && live);
+        const QString label0 = button->property("label").toString();
+        button->setAccessibleName(count > 0 ? QString("%1, %2%3").arg(label0).arg(count).arg(live ? " running" : "") : label0);
+    }
 }
 
 void Sidebar::setCurrentPanel(int panel) {
@@ -175,7 +218,7 @@ void Sidebar::setCollapsed(bool collapsed, bool animate) {
     // (window()->focusWidget() is where focus really is; this widget's own focusWidget() can be a stale memory.)
     QWidget *focused = window()->focusWidget();
     if (collapsed && m_history && focused && m_history->isAncestorOf(focused))
-        (m_chatButton ? m_chatButton : m_toggle)->setFocus();
+        if (m_chatButton) m_chatButton->setFocus();
     m_state.setCollapsed(collapsed);
     applyToggle();
     if (!animate) {
@@ -214,26 +257,46 @@ void Sidebar::slideTo(int width, bool animate) {
     m_slide->start();
 }
 
+void Sidebar::bindToggle(QPushButton *toggle) {
+    m_toggle = toggle;
+    connect(toggle, &QPushButton::clicked, this, &Sidebar::toggle);
+    applyToggle();
+}
+
 void Sidebar::applyToggle() {
+    // The toggle lives in the title bar; it names what a click will do.
+    if (!m_toggle) return;
     m_toggle->setToolTip(m_state.collapsed() ? tr("Expand sidebar") : m_state.toggleTooltip());
     m_toggle->setAccessibleName(m_state.collapsed() ? "Expand sidebar" : "Collapse sidebar");
-    m_toggle->setIcon(Theme::coloredIcon(m_state.collapsed() ? "chevron-right" : "chevron-left", QColor(Theme::textSecondary()), 14));
-    m_toggle->setIconSize(QSize(14, 14));
+    m_toggle->setIcon(Theme::coloredIcon("panel-left", QColor(Theme::textSecondary()), 18));
+    m_toggle->setIconSize(QSize(18, 18));
 }
 
 void Sidebar::updateExtras() {
     // Recents shows under the workspaces whichever one is open; collapsed, the + stands in for it.
     if (m_history) m_history->setVisible(m_state.showHistory(true));
-    if (m_newChat) m_newChat->setVisible(m_state.showNewChatButton(true));
 }
 
 void Sidebar::setHardware(const QJsonObject &telemetry) {
     const QString text = AppStatusBar::hardwareText(telemetry);
+    const auto label = [this](const char *name) { return m_hardware->findChild<QLabel *>(name); };
+    const bool cpu = !telemetry["utilization_percent"].isDouble() && telemetry["cpu_percent"].isDouble();
+    const double percent = telemetry[cpu ? "cpu_percent" : "utilization_percent"].toDouble(-1);
     const double used = telemetry["used_bytes"].toDouble(-1), total = telemetry["total_bytes"].toDouble(-1);
-    m_hardware->findChild<QLabel *>("sidebarHardwareText")->setText(text);
+    const bool hasMemory = used >= 0 && total > 0;
+    const QString device = shortDeviceName(telemetry["device"].toString());
+    label("sidebarHardwareDevice")->setText(device.isEmpty() ? (cpu ? QStringLiteral("CPU") : QStringLiteral("GPU")) : device);
+    const QJsonValue temperature = telemetry["temperature_c"];
+    label("sidebarHardwareTemp")->setText(temperature.isDouble() ? QString::number(qRound(temperature.toDouble())) + QStringLiteral("°C") : QString());
+    label("sidebarHardwareTemp")->setVisible(temperature.isDouble());
+    m_hardware->findChildren<QLabel *>("sidebarMeterLabel").value(0)->setText(cpu ? QStringLiteral("CPU") : QStringLiteral("GPU"));
+    m_hardware->findChildren<QLabel *>("sidebarMeterLabel").value(1)->setText(telemetry["kind"].toString(cpu ? "RAM" : "VRAM"));
+    label("sidebarGpuValue")->setText(percent >= 0 ? QString::number(qRound(qMin(percent, 100.0))) + QStringLiteral("%") : QStringLiteral("—"));
+    m_gpuMeter->setValue(percent >= 0 ? qBound(0, qRound(percent), 100) : 0);
+    label("sidebarMemoryValue")->setText(hasMemory ? compactSize(used) : QStringLiteral("—"));
+    label("sidebarMemoryValue")->setToolTip(hasMemory ? memoryUse(used, total) : QString());
     // Memory in use is a real share of the total, so it is a determinate bar.
-    m_hardwareMeter->setValue(used >= 0 && total > 0 ? qBound(0, qRound(used * 100 / total), 100) : 0);
-    m_hardwareMeter->setVisible(used >= 0 && total > 0);
+    m_hardwareMeter->setValue(hasMemory ? qBound(0, qRound(used * 100 / total), 100) : 0);
     const QString detail = telemetry["device"].toString();
     m_hardware->setToolTip((detail.isEmpty() ? text : detail + " · " + text) + "\nShow hardware details");
     m_hardware->setAccessibleName(text + ", show hardware details");
@@ -242,31 +305,24 @@ void Sidebar::setHardware(const QJsonObject &telemetry) {
 void Sidebar::applyPresentation() {
     const bool collapsed = m_state.collapsed();
     setProperty("collapsed", collapsed);
-    m_layout->setContentsMargins(collapsed ? 8 : 14, collapsed ? 16 : 20, collapsed ? 8 : 14, collapsed ? 16 : 16);
+    m_layout->setContentsMargins(collapsed ? 8 : 14, 12, collapsed ? 8 : 14, 16);
     m_navigation->setSpacing(collapsed ? kCollapsedNavSpacing : kExpandedNavSpacing);
-    m_top->setSpacing(collapsed ? 14 : 6);
-    m_gap->changeSize(0, collapsed ? 20 : 24, QSizePolicy::Minimum, QSizePolicy::Fixed);
-    m_top->setDirection(collapsed ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
-    if (collapsed) m_topGap->changeSize(0, 6, QSizePolicy::Minimum, QSizePolicy::Fixed);
-    else m_topGap->changeSize(0, 0, QSizePolicy::Expanding, QSizePolicy::Minimum);
-    m_top->setAlignment(m_seal, collapsed ? Qt::AlignHCenter : Qt::Alignment());
-    m_top->setAlignment(m_toggle, collapsed ? Qt::AlignHCenter : Qt::AlignTop);
-    m_seal->setVisible(collapsed);
-    m_wordmark->setVisible(m_state.showLabels());
     m_hardware->setVisible(m_state.showLabels());
     m_profile->setCompact(collapsed);
     for (auto *button : m_buttons) {
         const QString label = button->property("label").toString();
         button->setText(m_state.showLabels() ? label : QString());
-        button->setAccessibleName(label);
         const int panel = button->property("panel").toInt();
         button->setToolTip(collapsed || panel > 8 ? label : label + " · " + Shortcuts::label(Shortcuts::workspace(panel)));
-        button->setMinimumHeight(collapsed ? kCollapsedNavHeight : kExpandedNavHeight);
+        button->setFixedHeight(collapsed ? kCollapsedNavHeight : kExpandedNavHeight);
     }
-    if (m_newChat) {
-        const int side = collapsed ? kCollapsedNewChat : kExpandedNewChat;
-        m_newChat->setFixedSize(side, side);
-    }
+    updateCounts();
+    // Collapsed, New chat shrinks to a square + at the top of the strip.
+    m_newChat->setText(collapsed ? QString() : QStringLiteral("New chat"));
+    m_newChatKeys->setVisible(!collapsed);
+    if (collapsed) m_newChat->setFixedSize(kCollapsedNewChat, kCollapsedNewChat);
+    else { m_newChat->setMinimumWidth(0); m_newChat->setMaximumWidth(QWIDGETSIZE_MAX); m_newChat->setFixedHeight(kNewChatHeight); }
+    m_layout->setAlignment(m_newChat, collapsed ? Qt::AlignHCenter : Qt::Alignment());
     updateExtras();
     // Dynamic-property rules (QWidget#sidebar[collapsed="true"] ...) apply to the children too.
     style()->unpolish(this);
@@ -291,12 +347,22 @@ void Sidebar::refreshIcons() {
     applyToggle();
     if (m_newChat) {
         const int plus = m_state.collapsed() ? kCollapsedPlus : kExpandedPlus;
-        // Tinted like the workspace icons: secondary when idle, accent while a new conversation is open.
-        const bool selected = m_current == m_chatPanel && m_history && !m_history->hasOpenChat();
-        const QColor tone(!m_newChat->isEnabled() ? Theme::textMuted() : selected ? Theme::accentPrimary() : Theme::textSecondary());
-        m_newChat->setProperty("selected", selected);
+        const QColor tone(m_newChat->isEnabled() ? Theme::accentText() : Theme::textMuted());
         m_newChat->setIcon(Theme::coloredIcon("plus", tone, plus));
         m_newChat->setIconSize(QSize(plus, plus));
+    }
+    for (auto *button : m_buttons) {
+        const qreal dpr = devicePixelRatioF();
+        QPixmap dot(QSize(6, 6) * dpr);
+        dot.setDevicePixelRatio(dpr);
+        dot.fill(Qt::transparent);
+        QPainter painter(&dot);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(QColor(Theme::statusSuccess()));
+        painter.drawEllipse(QRectF(0, 0, 6, 6));
+        painter.end();
+        button->findChild<QLabel *>("navLiveDot")->setPixmap(dot);
     }
     if (m_history) m_history->refreshIcons();
 }

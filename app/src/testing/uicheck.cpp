@@ -56,6 +56,7 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QWheelEvent>
+#include <QWidgetAction>
 #include <QAbstractItemView>
 #include <QStyleOptionViewItem>
 #include <QCheckBox>
@@ -1422,9 +1423,40 @@ int runUiCheck(const QString &captures) {
         check(chip->toolTip().contains("not enough GPU memory"),"a failed load explains itself on the chip");
         const QString longId="organisation-with-a-long-name/Some-Model-Instruct-v3.1-70B-GGUF-Q4_K_M-long";
         state.modelLoaded({longId,"llama.cpp","",-1}); pump(20);
+        auto *chipName=chip->findChild<QLabel *>("modelChipName");
         check(chip->width()<=chip->maximumWidth() && TextFit::clippedText(&bar).isEmpty() && chip->toolTip().contains(longId) &&
-              chip->text().contains(QChar(0x2026)),
+              chipName && chipName->text().contains(QChar(0x2026)),
               "model chip elides long names and keeps them in the tooltip");
+        {
+            // T5: loaded reads "● Qwen3-0.6B  llama.cpp ⌄": the engine is a separate muted label, a chevron on the right, a border.
+            state.modelLoaded({"Qwen3-0.6B","llama.cpp","",-1}); pump(20);
+            auto *engine=chip->findChild<QLabel *>("modelChipEngine");
+            auto *chevron=chip->findChild<QLabel *>("modelChipChevron");
+            const bool parts=chipName && engine && chevron && chipName->text()=="Qwen3-0.6B" && engine->text()=="llama.cpp" &&
+                             engine->isVisibleTo(chip) && chevron->isVisibleTo(chip) &&
+                             chipName->geometry().right()<engine->geometry().left() && engine->geometry().right()<chevron->geometry().left();
+            check(parts && engine->palette().color(QPalette::WindowText)==QColor(Theme::textMuted()) &&
+                  chipName->palette().color(QPalette::WindowText)==QColor(Theme::textPrimary()),
+                  "T5: the loaded chip shows the name, the engine muted beside it and a chevron on the right");
+            const QString seventy=QString("org/")+QString(66,QChar('m'));
+            state.modelLoaded({seventy,"llama.cpp","",-1}); pump(20);
+            check(TextFit::clippedText(&bar).isEmpty() && chip->width()<=chip->maximumWidth() && engine->isVisibleTo(chip),
+                  "T5: a 70-character model name still fits the chip with its engine");
+            state.modelLoaded({"Qwen3-0.6B","llama.cpp","",-1}); pump(20);
+        }
+        // T4, T5: the search field and the chip have a visible one-pixel outline.
+        auto outlined=[&](QWidget *w) {
+            // The 1px line is antialiased across two device rows at 1x, so take the row nearest the border colour
+            // and ask that it sits much closer to it than the field's fill does.
+            // Grabbed from the parent, so the antialiased edge is blended over the bar rather than left half transparent.
+            const QImage img=w->parentWidget()->grab(w->geometry()).toImage(); const qreal dpr=img.devicePixelRatio();
+            const QColor border(Theme::controlBorder());
+            const auto distance=[&](const QColor &c) { return qAbs(c.red()-border.red())+qAbs(c.green()-border.green())+qAbs(c.blue()-border.blue()); };
+            const int x=qRound(w->width()/2*dpr);
+            int best=1000; for (int y=0; y<=int(std::ceil(2*dpr)); ++y) best=qMin(best,distance(img.pixelColor(x,y)));
+            const int fill=distance(img.pixelColor(x,qRound(5*dpr)));   // inside the frame, above the label
+            return best<=60 || best*10<=fill*6;
+        };
         QStringList actions; for (auto *action : chip->menuForState()->actions()) if (!action->isSeparator()) actions << action->text();
         check(actions==QStringList{"Switch model…","Adapter…","Engine","Unload"},"loaded model chip menu: "+actions.join(", "));
         int picks=0; QObject::connect(chip,&ModelChip::pickRequested,[&picks] { ++picks; });
@@ -1437,6 +1469,18 @@ int runUiCheck(const QString &captures) {
         check(search->objectName()=="globalSearch" && search->placeholderText()=="Search chats, models, adapters, runs, blueprints…" &&
               search->accessibleName().contains("Ctrl+K") && activated==2,
               "search field names what it finds, its shortcut, and activates by click or keyboard");
+        {
+            auto *cap=search->findChild<QLabel *>("keycap");
+            check(cap && cap->text()=="Ctrl K" && cap->isVisibleTo(search) && QFontInfo(cap->font()).family()==Theme::monoFont(),
+                  "T4: the search field draws Ctrl K as a mono keycap");
+            const bool wasDarkBar=Theme::isDark();
+            for (bool dark : {true,false}) {
+                Theme::setDark(dark); bar.setStyleSheet(Theme::qss()); pump(20);
+                check(outlined(search) && outlined(chip), QString("T4/T5: the search field and the model chip are outlined (%1)").arg(dark?"dark":"light"));
+                if (!captures.isEmpty()) { QDir().mkpath(captures); bar.grab().save(QDir(captures).filePath(dark?"titlebar-chip-dark.png":"titlebar-chip-light.png")); }
+            }
+            Theme::setDark(wasDarkBar); bar.setStyleSheet(QString()); pump(20);
+        }
 
         PanelHistory history;
         const bool emptyAtStart=!history.canGoBack() && !history.canGoForward();
@@ -1456,7 +1500,7 @@ int runUiCheck(const QString &captures) {
         AppState state; AppStatusBar bar(&state); bar.resize(1280,28); bar.show(); pump(20);
         const QString starting=bar.itemText("backend");
         state.setBackend(AppState::Backend::Ready);
-        check(starting=="Starting the local service…" && bar.itemText("backend")=="Ready" && bar.height()==28 && bar.objectName()=="appStatusBar",
+        check(starting=="Starting the local service…" && bar.itemText("backend")=="Backend ready" && bar.height()==28 && bar.objectName()=="appStatusBar",
               "status bar names the local service state");
         check(bar.visibleItems()==QStringList{"backend","model","gpu","version"} && bar.itemText("model")=="No model loaded",
               "an idle status bar lists the service, the model, hardware and the version: "+bar.visibleItems().join(","));
@@ -1484,7 +1528,35 @@ int runUiCheck(const QString &captures) {
         check(bar.itemText("training")=="support-tone-v2 · step 42/100","a training run reads its step in the status bar");
         state.removeActivity("training:r1");
         bar.applyTelemetry(QJsonObject{{"utilization_percent",94},{"used_bytes",7.3e9},{"total_bytes",12e9},{"kind","VRAM"}});
-        check(bar.itemText("gpu")=="GPU 94% · VRAM 7.3 GB of 12.0 GB","status bar reads GPU use and VRAM: "+bar.itemText("gpu"));
+        check(bar.itemText("gpu")=="GPU 94% · VRAM 7.3/12 GB" && bar.itemTooltip("gpu").contains("7.3 GB of 12.0 GB"),
+              "B4: status bar reads GPU use and VRAM compactly, the full reading in its tooltip: "+bar.itemText("gpu"));
+        {
+            // B2, B4: dots before the backend and the activities (green ready and training, orange download);
+            // the hardware reading is mono and sits right before the version.
+            state.setBackend(AppState::Backend::Ready);
+            state.upsertActivity({"training:r1","training","support-tone-v2","step 42/100",42});
+            state.upsertActivity({"dl:y","download","Llama-3.2-3B","Running",61}); pump(20);
+            const auto dotColour=[&](const QString &kind) {
+                for (auto *item : bar.findChildren<QPushButton *>("statusItem")) if (item->property("statusKind")==kind && !item->isHidden()) {
+                    const QImage img=item->icon().pixmap(QSize(8,8)).toImage();
+                    return img.pixelColor(img.width()/2,img.height()/2);
+                }
+                return QColor();
+            };
+            const auto near=[](const QColor &a,const QString &b) { const QColor c(b); return a.isValid() && qAbs(a.red()-c.red())+qAbs(a.green()-c.green())+qAbs(a.blue()-c.blue())<=24; };
+            check(near(dotColour("backend"),Theme::statusSuccess()) && near(dotColour("training"),Theme::statusSuccess()) &&
+                  near(dotColour("download"),Theme::accentPrimary()),"B2/B4: green dots on Backend ready and training, an orange one on a download");
+            QPushButton *gpu=nullptr, *version=nullptr;
+            for (auto *item : bar.findChildren<QPushButton *>("statusItem")) {
+                if (item->property("statusKind")=="gpu") gpu=item;
+                if (item->property("statusKind")=="version") version=item;
+            }
+            check(gpu && version && QFontInfo(gpu->font()).family()==Theme::monoFont() && gpu->geometry().right()<version->geometry().left() &&
+                  version->geometry().left()-gpu->geometry().right()<=16 && gpu->geometry().left()>bar.width()/2,
+                  "B4: the hardware reading is mono, right-aligned just before the version");
+            if (!captures.isEmpty()) { QDir().mkpath(captures); bar.grab().save(QDir(captures).filePath("statusbar.png")); }
+            state.removeActivity("training:r1"); state.removeActivity("dl:y"); pump(20);
+        }
         {
             // One memory reading: a small amount in use reads the same in the status bar, on Home and in Training
             // (the status bar used to round 11.5 MB down to "0/6.4 GB").
@@ -1494,7 +1566,7 @@ int runUiCheck(const QString &captures) {
             QString homeText;
             for (auto *value : home.findChildren<QLabel *>("homeMeterValue")) if (value->text().contains(" of ")) homeText=value->text();
             check(memoryUse(11.5e6,6.4e9)=="11.5 MB of 6.4 GB","memoryUse names both sides with their own unit: "+memoryUse(11.5e6,6.4e9));
-            check(bar.itemText("gpu").endsWith("VRAM 11.5 MB of 6.4 GB") && homeText=="11.5 MB of 6.4 GB" &&
+            check(bar.itemTooltip("gpu").contains("11.5 MB of 6.4 GB") && bar.itemText("gpu").endsWith("VRAM 12 MB/6.4 GB") && homeText=="11.5 MB of 6.4 GB" &&
                   training.computeText("memory")=="11.5 MB of 6.4 GB",
                   "VRAM reads the same in the status bar, Home and Training: "+bar.itemText("gpu")+" | "+homeText+" | "+training.computeText("memory"));
         }
@@ -1987,8 +2059,8 @@ int runUiCheck(const QString &captures) {
             sectioned.setChats(chats,"");
             auto *rows=sectioned.findChild<QListWidget *>("historyList");
             const auto texts=[rows]{ QStringList t; for(int i=0;rows && i<rows->count();++i) t<<rows->item(i)->text(); return t; };
-            check(texts()==QStringList({"Pinned","Alpha","Gamma","Projects","Atlas","Alpha","Beta","Chats","Delta"}),
-                  "Conversations: a pinned project chat also stays under its project; a pinned chat outside projects is listed once; Chats hold the rest");
+            check(texts()==QStringList({"Pinned","Alpha","Gamma","Projects","Atlas","Alpha","Beta","Recent","Delta"}),
+                  "Conversations: a pinned project chat also stays under its project; a pinned chat outside projects is listed once; Recent holds the rest");
             if(rows){
                 const auto kind=[rows](int r){ return rows->item(r)->data(ChatHistoryList::kKindRole).toInt(); };
                 check(kind(0)==ChatHistoryList::SectionRow && kind(1)==ChatHistoryList::ChatRow && kind(4)==ChatHistoryList::ProjectRow &&
@@ -2002,12 +2074,12 @@ int runUiCheck(const QString &captures) {
             }
             {
                 const QDateTime t0=QDateTime::currentDateTimeUtc();
-                const QString lastYear=QLocale(QLocale::English).toString(t0.addYears(-1).toLocalTime().date(),"MMM yyyy");
                 check(ChatHistoryList::relativeAge(t0.addSecs(-20),t0)=="now" && ChatHistoryList::relativeAge(t0.addSecs(-5*60),t0)=="5m" &&
                       ChatHistoryList::relativeAge(t0.addSecs(-3*3600),t0)=="3h" && ChatHistoryList::relativeAge(t0.addDays(-2),t0)=="2d" &&
-                      ChatHistoryList::relativeAge(t0.addYears(-1),t0)==lastYear && ChatHistoryList::relativeAge(QDateTime(),t0).isEmpty() &&
+                      ChatHistoryList::relativeAge(t0.addDays(-15),t0)=="2w" && ChatHistoryList::relativeAge(t0.addDays(-95),t0)=="3mo" &&
+                      ChatHistoryList::relativeAge(t0.addDays(-400),t0)=="1y" && ChatHistoryList::relativeAge(QDateTime(),t0).isEmpty() &&
                       ChatHistoryList::relativeAge(t0.addSecs(120),t0)=="now",
-                      "Conversations: ages read now, 5m, 3h, 2d, then a month; a missing or future time is blank or now");
+                      "S7: ages stay short: now, 5m, 3h, 2d, 2w, 3mo, 1y; a missing or future time is blank or now");
             }
             if(rows){   // the ⋯ at a chat row's right edge opens its menu and does not open the chat
                 QStringList opened; QObject::connect(&sectioned,&ChatHistoryList::openRequested,&sectioned,[&](const QString &id){ opened<<id; });
@@ -2023,10 +2095,10 @@ int runUiCheck(const QString &captures) {
             }
             if(rows){
                 emit rows->itemClicked(rows->item(0));
-                check(texts()==QStringList({"Pinned","Projects","Atlas","Alpha","Beta","Chats","Delta"}),"Conversations: clicking a section heading folds it");
+                check(texts()==QStringList({"Pinned","Projects","Atlas","Alpha","Beta","Recent","Delta"}),"Conversations: clicking a section heading folds it");
                 ChatHistoryList again; again.useConversationWorkspace(); again.setChats(chats,"");
                 auto *againRows=again.findChild<QListWidget *>("historyList");
-                check(againRows && againRows->count()==4 && againRows->item(0)->text()=="Pinned" && againRows->item(1)->text()=="Chats","Conversations: a folded section stays folded after a restart");
+                check(againRows && againRows->count()==4 && againRows->item(0)->text()=="Pinned" && againRows->item(1)->text()=="Recent","Conversations: a folded section stays folded after a restart");
                 emit rows->itemClicked(rows->item(0));
                 check(rows->count()==9,"Conversations: clicking the heading again unfolds it");
             }
@@ -5212,7 +5284,7 @@ int runUiCheck(const QString &captures) {
         // The sidebar widget, expanded: the left menu as the main window used to build it inline.
         const bool wasDark=Theme::isDark();
         QSettings().remove(SidebarState::kSettingsKey);
-        const QList<Sidebar::NavItem> items={{"Home","house",0},{"Chat","message-circle",1},{"Models","box",2},{"Training","graduation-cap",3},{"Blueprints","layers",4}};
+        const QList<Sidebar::NavItem> items={{"Home","house",0},{"Chat","message-circle",1},{"Models","box",2},{"Training","chart-line",3},{"Blueprints","workflow",4}};
         Sidebar sidebar(items,1);
         QList<int> requested; QObject::connect(&sidebar,&Sidebar::panelRequested,[&](int panel){ requested<<panel; });
         QList<ChatSummary> saved; for (int i=0;i<7;++i) saved.append({QString("00000000-0000-4000-8000-00000000000%1").arg(i),QString("Chat %1").arg(i),false,QDateTime::currentDateTime(),QDateTime::currentDateTime()});
@@ -5247,29 +5319,67 @@ int runUiCheck(const QString &captures) {
         sidebar.setCurrentPanel(3);
         bool onlyTraining=true; for (auto it=nav.begin();it!=nav.end();++it) onlyTraining&=it.value()->isChecked()==(it.key()==3);
         check(onlyTraining&&sidebar.history()->isVisibleTo(&sidebar),"sidebar: Recents stays visible whichever workspace is open");
-        auto *lockup=sidebar.findChild<QWidget *>("logoLabel");
-        auto *toggle=sidebar.findChild<QWidget *>("sidebarToggle");
-        check(lockup && toggle && lockup->isVisibleTo(&sidebar) && !sidebar.brandSeal()->isVisibleTo(&sidebar) &&
-              lockup->accessibleName()=="Magnite Space" && lockup->focusPolicy()==Qt::NoFocus &&
-              sidebar.rect().contains(lockup->geometry()) && lockup->geometry().right()<toggle->geometry().left(),
-              "sidebar: the horizontal lockup fits beside the collapse button and stays out of keyboard navigation");
+        check(!sidebar.findChild<QWidget *>("logoLabel") && !sidebar.findChild<QWidget *>("sidebarToggle") &&
+              [&]{ for (auto *w : sidebar.findChildren<QWidget *>()) if (w->accessibleName()=="Magnite Space logo") return false; return true; }(),
+              "sidebar: no logo or collapse button of its own (T2: they sit in the title bar)");
         bool iconsOk=true;
         for (bool dark : {true,false}) {
             Theme::setDark(dark); sidebar.refreshIcons();
             iconsOk&=nav[1]->icon().pixmap(18,18).toImage()!=nav[0]->icon().pixmap(18,18).toImage();
-            if (lockup) {
-                pump();
-                const auto image=lockup->grab().toImage();
-                const QColor text(Theme::brandText());
-                bool hasWordmark=false;
-                for (int y=0; y<image.height() && !hasWordmark; ++y)
-                    for (int x=image.width()*2/3; x<image.width(); ++x)
-                        if (image.pixelColor(x,y)==text) { hasWordmark=true; break; }
-                check(hasWordmark, QString("sidebar: the Space wordmark uses the %1 theme color").arg(dark?"dark":"light"));
-                capture(&sidebar, dark?"brand-sidebar-dark":"brand-sidebar-light");
-            }
+            pump();
+            capture(&sidebar, dark?"brand-sidebar-dark":"brand-sidebar-light");
         }
         check(iconsOk,"sidebar: the open workspace's icon is tinted differently in both themes");
+        {
+            // S1: an orange New chat button with a Ctrl N keycap leads the sidebar; Recents has no New conversation row.
+            sidebar.setCurrentPanel(1); pump();
+            auto *newChat=sidebar.findChild<QPushButton *>("sidebarNewChat");
+            auto *cap=newChat ? newChat->findChild<QLabel *>("keycap") : nullptr;
+            int asked=0; auto c=QObject::connect(&sidebar,&Sidebar::newChatRequested,[&]{ ++asked; });
+            if (newChat) newChat->click();
+            QObject::disconnect(c);
+            bool first=newChat && newChat->isVisibleTo(&sidebar);
+            for (auto *b : nav) first&=newChat && newChat->geometry().bottom()<b->geometry().top();
+            auto *listNew=sidebar.history()->findChild<QPushButton *>("historyNew");
+            check(first && newChat->height()==34 && newChat->text()=="New chat" && newChat->property("primary").toBool() && cap && cap->text()=="Ctrl N" &&
+                  asked==1 && !(listNew && listNew->isVisibleTo(&sidebar)),
+                  "S1: an orange New chat button with a Ctrl N keycap sits above the nav and starts a chat; the New conversation row is gone");
+            // S2: nav rows at most 30px high.
+            bool compact=true; for (auto *b : nav) compact&=b->height()<=30 && b->height()>=26;
+            check(compact,QString("S2: nav rows are at most 30px high (%1px)").arg(nav[0]->height()));
+            // S3: the open row is filled with surfaceFillActive, its text primary, its icon accent.
+            const QImage shot=sidebar.grab().toImage(); const qreal dpr=shot.devicePixelRatio();
+            const QRect r=nav[1]->geometry();
+            const QColor fill=shot.pixelColor(qRound((r.right()-6)*dpr),qRound(r.center().y()*dpr));
+            const QColor want(Theme::surfaceFillActive());
+            const QColor ink(Theme::textPrimary()); bool primaryInk=false;
+            for (int x=qRound((r.left()+36)*dpr); x<qRound((r.left()+80)*dpr) && !primaryInk; ++x)
+                for (int y=qRound(r.top()*dpr); y<qRound(r.bottom()*dpr); ++y) {
+                    const QColor c=shot.pixelColor(x,y);
+                    if (qAbs(c.red()-ink.red())+qAbs(c.green()-ink.green())+qAbs(c.blue()-ink.blue())<=40) { primaryInk=true; break; }
+                }
+            check(qAbs(fill.red()-want.red())+qAbs(fill.green()-want.green())+qAbs(fill.blue()-want.blue())<=12 && primaryInk,
+                  "S3: the open nav row has a filled background and primary text");
+            // S4: counts, right-aligned and muted; Training shows a green dot while a run is live.
+            sidebar.setNavCount(2,6,false); sidebar.setNavCount(3,1,true); sidebar.setNavCount(0,0,false); pump();
+            auto *models=nav[2]->findChild<QLabel *>("navCount"); auto *training=nav[3]->findChild<QLabel *>("navCount");
+            auto *dot=nav[3]->findChild<QLabel *>("navLiveDot"); auto *home=nav[0]->findChild<QLabel *>("navCount");
+            check(models && training && dot && models->text()=="6" && training->text()=="1" && dot->isVisibleTo(nav[3]) &&
+                  !nav[2]->findChild<QLabel *>("navLiveDot")->isVisibleTo(nav[2]) && !(home && home->isVisibleTo(nav[0])) &&
+                  models->palette().color(QPalette::WindowText)==QColor(Theme::textMuted()) &&
+                  models->mapTo(nav[2],QPoint(models->width(),0)).x()>=nav[2]->width()-14,
+                  "S4: Models 6 and Training \u25cf 1, right-aligned and muted; nothing on Home");
+            sidebar.setNavCount(3,0,false); pump();
+            check(!training->isVisibleTo(nav[3]) && !dot->isVisibleTo(nav[3]),"S4: no live run hides Training's count");
+            // S11: the sidebar's own fill, with a full-height divider at its right edge.
+            const QColor back=shot.pixelColor(qRound(4*dpr),qRound((sidebar.height()/2)*dpr));
+            const QColor edge=shot.pixelColor(int((sidebar.width()-0.5)*dpr),qRound((sidebar.height()/2)*dpr));
+            const QColor side(Theme::sidebarFill()), line(Theme::divider());
+            check(qAbs(back.red()-side.red())+qAbs(back.green()-side.green())+qAbs(back.blue()-side.blue())<=6 &&
+                  qAbs(edge.red()-line.red())+qAbs(edge.green()-line.green())+qAbs(edge.blue()-line.blue())<=24,
+                  "S11: the sidebar uses its own fill with a divider along its right edge");
+            if (!captures.isEmpty()) { QDir().mkpath(captures); sidebar.grab().save(QDir(captures).filePath(Theme::isDark()?"sidebar-nav-dark.png":"sidebar-nav-light.png")); }
+        }
         sidebar.setCurrentPanel(1); pump();
         auto *profile=sidebar.findChild<QPushButton *>("profileButton");
         auto *hardware=sidebar.findChild<QPushButton *>("sidebarHardware");
@@ -5280,8 +5390,6 @@ int runUiCheck(const QString &captures) {
             if (i+1<column.size()) fits&=column[i]->geometry().bottom()<column[i+1]->geometry().top();
         }
         check(fits,"sidebar: everything fits 220x680 with a populated Recents, the hardware meter and the profile, nothing overlapping");
-        check(dynamic_cast<BrandSymbol *>(sidebar.brandSeal()) != nullptr && sidebar.brandSeal()->focusPolicy() == Qt::NoFocus,
-              "sidebar: the logo uses static artwork and stays out of keyboard navigation");
         Theme::setDark(wasDark);
     }
     {
@@ -5345,7 +5453,7 @@ int runUiCheck(const QString &captures) {
         const bool wasDark=Theme::isDark();
         const QString key=SidebarState::kSettingsKey;
         QSettings().remove(key);
-        const QList<Sidebar::NavItem> items={{"Home","house",0},{"Chat","message-circle",1},{"Models","box",2},{"Training","graduation-cap",3},{"Blueprints","layers",4}};
+        const QList<Sidebar::NavItem> items={{"Home","house",0},{"Chat","message-circle",1},{"Models","box",2},{"Training","chart-line",3},{"Blueprints","workflow",4}};
         const QStringList labels={"Home","Chat","Models","Training","Blueprints"};
         Sidebar strip(items,1);
         QList<ChatSummary> saved; for (int i=0;i<3;++i) saved.append({QString("00000000-0000-4000-8000-00000000000%1").arg(i),QString("Chat %1").arg(i),false,QDateTime::currentDateTime(),QDateTime::currentDateTime()});
@@ -5354,8 +5462,9 @@ int runUiCheck(const QString &captures) {
         int collapsedSignals=0; bool lastCollapsed=false;
         QObject::connect(&strip,&Sidebar::collapsedChanged,[&](bool c){ ++collapsedSignals; lastCollapsed=c; });
         auto nav=[&]{ QMap<int,QPushButton *> out; for (auto *b : strip.findChildren<QPushButton *>("navBtn")) out.insert(b->property("panel").toInt(),b); return out; };
-        auto *toggle=strip.findChild<QPushButton *>("sidebarToggle");
-        check(toggle&&!strip.isCollapsed()&&strip.width()==SidebarState::kExpandedWidth&&toggle->toolTip()=="Collapse sidebar \u00b7 Ctrl+B"&&toggle->accessibleName()=="Collapse sidebar","sidebar: the expanded toggle offers to collapse");
+        QPushButton toggleButton; strip.bindToggle(&toggleButton);
+        auto *toggle=&toggleButton;
+        check(!strip.isCollapsed()&&strip.width()==SidebarState::kExpandedWidth&&toggle->toolTip()=="Collapse sidebar \u00b7 Ctrl+B"&&toggle->accessibleName()=="Collapse sidebar","sidebar: the expanded toggle offers to collapse");
         strip.setCollapsed(true); pump();
         auto buttons=nav();
         bool strippedOk=strip.width()==52&&strip.minimumWidth()==52&&strip.maximumWidth()==52&&buttons.size()==5;
@@ -5364,32 +5473,31 @@ int runUiCheck(const QString &captures) {
                        buttons[i]->toolTip()==labels[i];
         }
         check(strippedOk,"sidebar: collapsing makes a 52px icon strip; the labels stay as tooltips and accessible names");
-        bool hidden=!strip.findChild<QWidget *>("logoLabel")->isVisibleTo(&strip);
+        bool hidden=true;
         auto *stripProfile=strip.findChild<QPushButton *>("profileButton");
         auto *avatar=strip.findChild<QLabel *>("profileAvatar");
         hidden&=!strip.findChild<QWidget *>("sidebarHardware")->isVisibleTo(&strip);
-        check(hidden&&strip.brandSeal()->width()<=32&&strip.brandSeal()->isVisibleTo(&strip),"sidebar: the strip hides the wordmark and the hardware meter and shrinks the logo to a small mark");
+        check(hidden,"sidebar: the strip hides the hardware meter");
         check(stripProfile&&avatar&&avatar->isVisibleTo(&strip)&&!strip.findChild<QLabel *>("profileButtonName")->isVisibleTo(&strip)&&
               strip.rect().contains(stripProfile->geometry()),"sidebar: the collapsed rail keeps the profile avatar");
         {
-            // The collapsed strip stacks logo, toggle and icons at the top instead of spreading them down the column.
-            auto firstNav=nav(); auto *seal=strip.brandSeal();
-            check(toggle->geometry().top()-seal->geometry().bottom()<=40 && firstNav[0]->geometry().top()-toggle->geometry().bottom()<=64,
-                  "sidebar: collapsed, the toggle and the icons stay at the top under the logo");
+            // The collapsed strip keeps its icons at the top instead of spreading them down the column.
+            auto firstNav=nav();
+            check(firstNav[0]->geometry().top()<=64,"sidebar: collapsed, the icons stay at the top");
         }
         strip.setCurrentPanel(1);
         check(!strip.history()->isVisibleTo(&strip),"sidebar: Recents stays hidden while collapsed even on Chat");
         check(toggle->toolTip()=="Expand sidebar"&&toggle->accessibleName()=="Expand sidebar"&&collapsedSignals==1&&lastCollapsed,"sidebar: the collapsed toggle offers to expand and the change is announced once");
         strip.setCollapsed(false); pump();
-        buttons=nav(); bool backOk=strip.width()==SidebarState::kExpandedWidth&&strip.history()->isVisibleTo(&strip)&&strip.findChild<QWidget *>("logoLabel")->isVisibleTo(&strip)&&!strip.brandSeal()->isVisibleTo(&strip);
+        buttons=nav(); bool backOk=strip.width()==SidebarState::kExpandedWidth&&strip.history()->isVisibleTo(&strip);
         for (int i=0;i<5&&backOk;++i) backOk=buttons[i]->text()==labels[i];
-        check(backOk,"sidebar: expanding brings back the text, the logo, the wordmark and the chat list");
+        check(backOk,"sidebar: expanding brings back the text and the chat list");
         strip.setCollapsed(true); pump();
         for (bool dark : {true,false}) {
             Theme::setDark(dark); strip.refreshIcons(); pump();
             buttons=nav(); strip.setCurrentPanel(1);
             strip.resize(52,680); pump();
-            QList<QWidget *> column={strip.brandSeal(),toggle}; for (int i=0;i<5;++i) column<<buttons[i];
+            QList<QWidget *> column; for (int i=0;i<5;++i) column<<buttons[i];
             column<<strip.findChild<QWidget *>("profileButton");
             bool fits=true; for (int i=0;i<column.size();++i) {
                 fits&=strip.rect().contains(column[i]->geometry());
@@ -5422,10 +5530,9 @@ int runUiCheck(const QString &captures) {
         }
         Theme::setDark(wasDark);
         strip.setCollapsed(false); collapsedSignals=0; QSettings().remove(key);
-        const QImage openChevron=toggle->icon().pixmap(14,14).toImage();
         toggle->click(); pump();
         check(strip.isCollapsed()&&collapsedSignals==1&&QSettings().value(key).toBool()&&strip.width()==52,"sidebar: clicking the toggle collapses, announces it and stores the choice");
-        check(toggle->icon().pixmap(14,14).toImage()!=openChevron,"sidebar: the toggle's arrow flips with the state");
+        check(toggle->toolTip()=="Expand sidebar","sidebar: the toggle's tooltip follows the state");
         toggle->click(); pump();
         check(!strip.isCollapsed()&&!QSettings().value(key).toBool()&&strip.width()==SidebarState::kExpandedWidth,"sidebar: clicking again expands and stores the choice");
         QShortcut *ctrlB=nullptr; for (auto *sc : strip.findChildren<QShortcut *>()) if (sc->key().toString()=="Ctrl+B") ctrlB=sc;
@@ -5449,7 +5556,7 @@ int runUiCheck(const QString &captures) {
         // The + under Playground, the busy state, focus and the slide.
         const QString key=SidebarState::kSettingsKey, reducedKey="appearance/studio3ReducedMotion";
         QSettings().remove(key); QSettings().remove(reducedKey);
-        const QList<Sidebar::NavItem> items={{"Home","house",0},{"Chat","message-circle",1},{"Models","box",2},{"Training","graduation-cap",3},{"Blueprints","layers",4}};
+        const QList<Sidebar::NavItem> items={{"Home","house",0},{"Chat","message-circle",1},{"Models","box",2},{"Training","chart-line",3},{"Blueprints","workflow",4}};
         Sidebar bar(items,1);
         bar.setAnimationsEnabled(false);
         QList<ChatSummary> saved; for (int i=0;i<3;++i) saved.append({QString("00000000-0000-4000-8000-00000000000%1").arg(i),QString("Chat %1").arg(i),false,QDateTime::currentDateTime(),QDateTime::currentDateTime()});
@@ -5460,23 +5567,18 @@ int runUiCheck(const QString &captures) {
         bool matrix=plus!=nullptr;
         for (bool collapsed : {false,true}) for (int panel : {1,3}) {
             bar.setCollapsed(collapsed); bar.setCurrentPanel(panel);
-            matrix&=plus&&plus->isVisibleTo(&bar)==collapsed;
+            matrix&=plus&&plus->isVisibleTo(&bar);
         }
-        check(matrix,"sidebar: the + stands in for Recents only while collapsed, on any workspace");
+        check(matrix,"S1: New chat shows expanded and collapsed, on any workspace");
         bar.setCollapsed(true); bar.setCurrentPanel(1); pump();
         auto buttons=nav();
-        const QRect pr=plus->geometry(), last=buttons[4]->geometry(), profile=bar.findChild<QWidget *>("profileButton")->geometry();
-        check(plus->toolTip()=="New chat"&&plus->accessibleName()=="New chat"&&pr.top()>last.bottom()&&pr.bottom()<profile.top()&&qAbs(pr.center().x()-bar.width()/2)<=2,"sidebar: the + sits under the workspaces, centred, named New chat");
+        const QRect pr=plus->geometry(), first=buttons[0]->geometry();
+        check(plus->accessibleName()=="New chat"&&plus->text().isEmpty()&&!plus->icon().isNull()&&plus->property("primary").toBool()&&
+              pr.bottom()<first.top()&&qAbs(pr.center().x()-bar.width()/2)<=2&&pr.width()<=40,
+              "S1: collapsed, New chat is an orange + square, centred above the workspaces");
         int asked=0; QObject::connect(&bar,&Sidebar::newChatRequested,[&]{ ++asked; });
         plus->click();
         check(asked==1,"sidebar: the + asks for a new chat");
-        check(plus->isFlat()&&plus->property("selected").toBool(),"sidebar: the + is a plain icon, accent while a new conversation is open");
-        bar.history()->setChats(saved,saved.first().id); pump();
-        check(!plus->property("selected").toBool(),"sidebar: the + goes back to the plain tint once a saved chat is open");
-        bar.history()->setChats(saved,QString()); pump();
-        check(plus->property("selected").toBool(),"sidebar: starting a new conversation makes the + accent again");
-        bar.setCurrentPanel(3); pump();
-        check(!plus->property("selected").toBool(),"sidebar: the + is not accent on another workspace");
         bar.setCurrentPanel(1); pump();
         {
             // A dialog's close button takes focus when the dialog opens; that must not fill it.
@@ -5529,11 +5631,11 @@ int runUiCheck(const QString &captures) {
         check(!bar.isCollapsed()&&bar.width()==52,"sidebar: expanding starts from the strip width");
         check(waitUntil([&]{ return bar.width()==SidebarState::kExpandedWidth&&bar.maximumWidth()==SidebarState::kExpandedWidth; },1000),"sidebar: expanding slides up to exactly 220px");
         bool textBack=true; for (auto *b : bar.findChildren<QPushButton *>("navBtn")) textBack&=!b->text().isEmpty();
-        check(textBack&&bar.findChild<QWidget *>("logoLabel")->isVisibleTo(&bar),"sidebar: the text and wordmark are back once the slide ends");
+        check(textBack,"sidebar: the text is back once the slide ends");
         bar.toggle(); bar.toggle(); pump(300);
-        bool looksExpanded=bar.width()==SidebarState::kExpandedWidth&&!bar.isCollapsed()&&!QSettings().value(key).toBool()&&bar.property("collapsed")==false&&!bar.brandSeal()->isVisibleTo(&bar)&&bar.findChild<QWidget *>("logoLabel")->isVisibleTo(&bar);
+        bool looksExpanded=bar.width()==SidebarState::kExpandedWidth&&!bar.isCollapsed()&&!QSettings().value(key).toBool()&&bar.property("collapsed")==false;
         for (auto *b : bar.findChildren<QPushButton *>("navBtn")) looksExpanded&=!b->text().isEmpty();
-        check(looksExpanded,"sidebar: two quick toggles end expanded, 220px, drawn expanded (text, wordmark, full logo), stored as expanded");
+        check(looksExpanded,"sidebar: two quick toggles end expanded, 220px, drawn expanded, stored as expanded");
         bar.toggle(); bar.toggle(); bar.toggle();
         check(waitUntil([&]{ return bar.width()==52; },1000)&&bar.isCollapsed()&&QSettings().value(key).toBool(),"sidebar: three quick toggles end collapsed, 52px, stored as collapsed");
         QSettings().setValue(reducedKey,true);
@@ -5544,7 +5646,7 @@ int runUiCheck(const QString &captures) {
     {
         // Footer: the profile menu (keyboard driven), the hardware meter, and Recents rows.
         QSettings().remove(SidebarState::kSettingsKey);
-        const QList<Sidebar::NavItem> items={{"Home","house",0},{"Chat","message-circle",1},{"Models","box",2},{"Training","graduation-cap",3},{"Blueprints","layers",4}};
+        const QList<Sidebar::NavItem> items={{"Home","house",0},{"Chat","message-circle",1},{"Models","box",2},{"Training","chart-line",3},{"Blueprints","workflow",4}};
         Sidebar bar(items,1); bar.setAnimationsEnabled(false);
         bar.resize(SidebarState::kExpandedWidth,680); bar.show(); pump();
         auto *profile=bar.profile();
@@ -5554,7 +5656,7 @@ int runUiCheck(const QString &captures) {
               bar.findChild<QLabel *>("profileButtonHint")->text()=="Settings and help","profile button shows the profile name over Settings and help");
         profile->setProfileName(QString());
         check(name->text()=="Profile","profile button reads Profile when no name is set");
-        QStringList actions; for (auto *action : profile->menu()->actions()) if (!action->isSeparator()) actions<<action->text();
+        QStringList actions; for (auto *action : profile->menu()->actions()) if (!action->isSeparator() && !qobject_cast<QWidgetAction *>(action)) actions<<action->text().section('\t',0,0);
         const QStringList expected{"Settings","Theme","Keyboard shortcuts","Help and docs","What's new","Check for updates","About Magnite"};
         key(profile,Qt::Key_Return); pump(40);
         const bool opened=profile->menu()->isVisible();
@@ -5563,16 +5665,74 @@ int runUiCheck(const QString &captures) {
         int help=0; QString theme;
         QObject::connect(profile,&ProfileMenu::helpRequested,[&help] { ++help; });
         QObject::connect(profile,&ProfileMenu::themeRequested,[&theme](const QString &mode) { theme=mode; });
-        for (auto *action : profile->menu()->actions()) if (action->text()=="Help and docs") action->trigger();
+        for (auto *action : profile->menu()->actions()) if (action->text().section('\t',0,0)=="Help and docs") action->trigger();
         for (auto *action : profile->menu()->actions()) if (action->menu()) for (auto *mode : action->menu()->actions()) if (mode->text()=="Dark") mode->trigger();
         check(help==1 && theme=="dark","Help and docs and Theme reach the window");
-        bar.setHardware(QJsonObject{{"utilization_percent",12},{"used_bytes",3.1e9},{"total_bytes",8e9},{"kind","VRAM"},{"device","RTX 4060"}});
+        {
+            // P1–P5: the header, an icon on every item, the hints, the divider between groups, and where it opens.
+            const QString wasMode=QSettings().value("appearance/themeMode").toString();
+            QSettings().setValue("appearance/themeMode","dark");
+            profile->setProfileName("Guardian");
+            profile->setDataDirectory(QDir::homePath()+"/.magnite");
+            profile->openMenu(); pump(60);
+            QMenu *menu=profile->menu();
+            const auto all=menu->actions();
+            auto *header=qobject_cast<QWidgetAction *>(all.value(0));
+            QLabel *headName=header ? header->defaultWidget()->findChild<QLabel *>("profileMenuName") : nullptr;
+            QLabel *headDetail=header ? header->defaultWidget()->findChild<QLabel *>("profileMenuDetail") : nullptr;
+            check(headName && headDetail && headName->text()=="Guardian" && headDetail->text()=="Local profile · ~/.magnite" && all.value(1)->isSeparator(),
+                  "P1: the menu opens with the name and Local profile · ~/.magnite over a divider");
+            bool icons=true; QMap<QString,QString> hints; int keyboardAt=-1;
+            for (int i=0;i<all.size();++i) {
+                auto *action=all[i]; if (action->isSeparator() || action==header) continue;
+                icons&=!action->icon().isNull();
+                hints.insert(action->text().section('\t',0,0),action->text().section('\t',1));
+                if (action->text().startsWith("Keyboard shortcuts")) keyboardAt=i;
+            }
+            QString version=QCoreApplication::applicationVersion().section('-',0,0).section('.',0,1);
+            if (version.startsWith('v')) version.remove(0,1);
+            version="v"+version;
+            const bool oneV=version.count('v')==1 && version.size()>1 && version[1].isDigit();
+            check(icons,"P2: every menu item has an icon");
+            check(hints.value("Settings")=="Ctrl ," && hints.value("Theme")=="Dark" && hints.value("Keyboard shortcuts")=="Ctrl /" &&
+                  hints.value("Help and docs")=="F1" && hints.value("What's new")==version && oneV,
+                  "P3: hints read Ctrl , · Dark · Ctrl / · F1 · "+version);
+            check(keyboardAt>0 && all.value(keyboardAt+1) && all.value(keyboardAt+1)->isSeparator(),"P4: a divider parts the Settings group from the Help group");
+            const QRect row(profile->mapToGlobal(QPoint(0,0)),profile->size());
+            auto *card=bar.findChild<QWidget *>("sidebarHardware");
+            const int natural=[&]{ const int w=menu->width(); menu->setMinimumWidth(0); menu->setMaximumWidth(QWIDGETSIZE_MAX); const int hint=menu->sizeHint().width(); menu->setFixedWidth(w); return hint; }();
+            check(menu->isVisible() && menu->geometry().bottom()<=row.top() && menu->width()>=card->width() && menu->width()>=natural &&
+                  menu->geometry().left()==card->mapToGlobal(QPoint(0,0)).x(),
+                  QString("P5: the menu opens above the profile row, lined up with the hardware card, never narrower than it or its hints (%1 vs card %2, needs %3)")
+                      .arg(menu->width()).arg(card->width()).arg(natural));
+            if (!captures.isEmpty()) { QDir().mkpath(captures); menu->grab().save(QDir(captures).filePath("profile-menu.png")); }
+            menu->hide(); pump(20);
+            QSettings().setValue("appearance/themeMode",wasMode);
+        }
+        bar.setHardware(QJsonObject{{"utilization_percent",94},{"used_bytes",7.3e9},{"total_bytes",12e9},{"kind","VRAM"},
+                                    {"device","NVIDIA GeForce RTX 3060 Laptop GPU"},{"temperature_c",68}});
         auto *hardware=bar.findChild<QPushButton *>("sidebarHardware");
-        auto *meter=bar.findChild<QProgressBar *>("sidebarHardwareMeter");
+        auto *gpuBar=bar.findChild<QProgressBar *>("sidebarGpuMeter");
+        auto *memoryBar=bar.findChild<QProgressBar *>("sidebarHardwareMeter");
+        const auto text=[&](const char *name) { auto *l=bar.findChild<QLabel *>(name); return l && l->isVisibleTo(&bar) ? l->text() : QString(); };
         int asked=0; QObject::connect(&bar,&Sidebar::hardwareRequested,[&asked] { ++asked; });
         if (hardware) hardware->click();
-        check(hardware && bar.findChild<QLabel *>("sidebarHardwareText")->text()=="GPU 12% · VRAM 3.1 GB of 8.0 GB" && meter && meter->value()==39 &&
-              hardware->toolTip().contains("RTX 4060") && asked==1,"the sidebar hardware meter reads GPU use and memory and opens the details");
+        auto *gpuValue=bar.findChild<QLabel *>("sidebarGpuValue");
+        check(hardware && hardware->height()==76 && hardware->property("outlined").toBool() && text("sidebarHardwareDevice")=="RTX 3060" && text("sidebarHardwareTemp")=="68°C" &&
+              text("sidebarGpuValue")=="94%" && text("sidebarMemoryValue")=="7.3G" && gpuBar && gpuBar->value()==94 &&
+              memoryBar && memoryBar->value()==61 && gpuValue && QFontInfo(gpuValue->font()).family()==Theme::monoFont() &&
+              bar.findChild<QLabel *>("sidebarMemoryValue")->toolTip()=="7.3 GB of 12.0 GB" && hardware->toolTip().contains("RTX 3060") && asked==1,
+              "S9: a bordered card reads RTX 3060 68°C, GPU 94% and VRAM 7.3G (mono) and opens the details");
+        bar.setHardware(QJsonObject{{"utilization_percent",5},{"used_bytes",1.0e9},{"total_bytes",8e9},{"device","Radeon RX 7600"}});
+        check(text("sidebarHardwareTemp").isEmpty() && text("sidebarHardwareDevice")=="Radeon RX 7600","S9: no temperature reading hides the temperature");
+        {
+            // S10: the profile row has a tinted round avatar and an up-down chevron at the right.
+            auto *chevrons=bar.findChild<QLabel *>("profileChevrons");
+            auto *avatar=bar.findChild<QLabel *>("profileAvatar");
+            check(chevrons && chevrons->isVisibleTo(&bar) && avatar && chevrons->geometry().left()>avatar->geometry().right() &&
+                  profile->width()-chevrons->geometry().right()<=16,"S10: the profile row ends with an up-down chevron");
+            if (!captures.isEmpty()) { QDir().mkpath(captures); bar.grab().save(QDir(captures).filePath("sidebar-footer.png")); }
+        }
         const QString longTitle="A very long conversation title about comparing support tone adapters v1 and v2 in detail";
         QList<ChatSummary> chats{{"00000000-0000-4000-8000-000000000001",longTitle,false,QDateTime::currentDateTime(),QDateTime::currentDateTime()}};
         bar.history()->setChats(chats,QString()); pump();
@@ -5593,7 +5753,7 @@ int runUiCheck(const QString &captures) {
             check(liveRow && liveRow->data(ChatHistoryList::kRecentKindRole).toString()=="run" && liveRow->data(ChatHistoryList::kLiveRole).toBool() &&
                   liveRow->data(ChatHistoryList::kMetaRole).toString()=="42%","a live run row carries its kind, live state and percent");
             QStringList headings; for (int i=0;list && i<list->count();++i) if (!list->item(i)->data(ChatHistoryList::kSectionKeyRole).toString().isEmpty()) headings << list->item(i)->text();
-            check(headings.contains("Chats and runs"),"the group holding runs is labelled Chats and runs: "+headings.join(","));
+            check(headings.isEmpty(),"S6: Recents is one flat list with no sub-heading: "+headings.join(","));
             QString openedKind,openedId; int chatOpens=0;
             QObject::connect(bar.history(),&ChatHistoryList::itemOpenRequested,[&](const QString &kind,const QString &id) { openedKind=kind; openedId=id; });
             QObject::connect(bar.history(),&ChatHistoryList::openRequested,[&chatOpens](const QString &) { ++chatOpens; });
@@ -5601,7 +5761,34 @@ int runUiCheck(const QString &captures) {
             check(openedKind=="run" && openedId=="run-live" && chatOpens==0,"clicking a run in Recents asks to open that run, not a chat");
             bar.history()->setExtraItems({}); pump();
         }
-        check(bar.findChild<QLabel *>("hubSectionTitle") && bar.findChild<QLabel *>("hubSectionTitle")->text()=="Recents","the chat list is titled Recents");
+        {
+            // S7, S8: chats, runs and blueprints mixed by recency; a live run reads 42%, the rest short ages;
+            // runs or blueprints of the same name are listed once (the newest).
+            const QDateTime now=QDateTime::currentDateTimeUtc();
+            bar.history()->setChats({{"c1","Summarise release notes",false,now.addSecs(-2*3600),now.addSecs(-2*3600)},
+                                     {"c2","Handbook Q&A",false,now.addSecs(-5*3600),now.addSecs(-5*3600)}},QString());
+            bar.history()->setExtraItems({{"r1","run","support-tone-v2","42%",true,now},
+                                          {"b1","blueprint","Rename invoice files","",false,now.addDays(-1)},
+                                          {"r2","run","selftest-adapter","",false,now.addDays(-4)},
+                                          {"r3","run","selftest-adapter","",false,now.addDays(-9)}});
+            pump();
+            QStringList ids, ages;
+            for (int i=0;list && i<list->count();++i) {
+                const auto *item=list->item(i); if (item->data(Qt::UserRole).toString().isEmpty()) continue;
+                ids << item->data(Qt::UserRole).toString();
+                ages << (item->data(ChatHistoryList::kLiveRole).toBool() ? item->data(ChatHistoryList::kMetaRole).toString()
+                                                                         : ChatHistoryList::relativeAge(item->data(ChatHistoryList::kUpdatedRole).toDateTime(),now));
+            }
+            check(ids==QStringList{"r1","c1","c2","b1","r2"} && ages==QStringList{"42%","2h","5h","1d","4d"},
+                  "S7/S8: Recents mixes chats, runs and blueprints newest first with short metas: "+ids.join(",")+" / "+ages.join(","));
+            if (!captures.isEmpty()) { QDir().mkpath(captures); bar.grab().save(QDir(captures).filePath("sidebar-recents.png")); }
+            bar.history()->setExtraItems({}); bar.history()->setChats(chats,QString()); pump();
+        }
+        auto *recentsTitle=bar.findChild<QLabel *>("hubSectionTitle");
+        auto *filter=bar.findChild<QPushButton *>("conversationSearchToggle");
+        check(recentsTitle && recentsTitle->accessibleName()=="Recents" && recentsTitle->text()=="RECENTS" && recentsTitle->property("eyebrow").toBool() &&
+              filter && filter->toolTip()=="Filter recents" && !bar.findChild<QFrame *>("sidebarDivider"),
+              "S6: the list is headed by a small-caps RECENTS with a filter button and no divider above it");
     }
     {
         // The first-launch question.

@@ -1,6 +1,7 @@
 #include "widgets/chathistorylist.h"
 
 #include "theme.h"
+#include "widgets/uikit.h"
 #include "widgets/button.h"
 
 #include "widgets/shortcuts.h"
@@ -152,7 +153,7 @@ public:
             }
         }
         // The kind icon: Recents will also hold training runs and blueprint projects.
-        static const QHash<QString, QString> kindIcons{{"chat", "message-circle"}, {"run", "graduation-cap"}, {"blueprint", "layers"}};
+        static const QHash<QString, QString> kindIcons{{"chat", "message-circle"}, {"run", "chart-line"}, {"blueprint", "workflow"}};
         icon(kindIcons.value(recentKind.isEmpty() ? QStringLiteral("chat") : recentKind, QStringLiteral("message-circle")),
              QColor(Theme::textMuted()), kKindIcon)
             .paint(painter, QRect(left, pill.center().y() - kKindIcon / 2, kKindIcon, kKindIcon));
@@ -182,11 +183,11 @@ QString ChatHistoryList::relativeAge(const QDateTime &when, const QDateTime &now
     if (seconds < 60) return QStringLiteral("now");
     if (seconds < 3600) return QStringLiteral("%1m").arg(seconds / 60);
     if (seconds < 86400) return QStringLiteral("%1h").arg(seconds / 3600);
-    if (seconds < 7 * 86400) return QStringLiteral("%1d").arg(seconds / 86400);
-    const QDate date = when.toLocalTime().date();
-    const QLocale english(QLocale::English);   // the rest of the UI is English; keep month names in step
-    return date.year() == now.toLocalTime().date().year() ? english.toString(date, QStringLiteral("MMM d"))
-                                                          : english.toString(date, QStringLiteral("MMM yyyy"));
+    const qint64 days = seconds / 86400;
+    if (days < 14) return QStringLiteral("%1d").arg(days);
+    if (days < 60) return QStringLiteral("%1w").arg(days / 7);
+    if (days < 365) return QStringLiteral("%1mo").arg(days / 30);
+    return QStringLiteral("%1y").arg(days / 365);
 }
 
 ChatHistoryList::ChatHistoryList(QWidget *parent)
@@ -248,7 +249,7 @@ ChatHistoryList::ChatHistoryList(QWidget *parent)
 
 void ChatHistoryList::refreshIcons() {
     if (m_searchToggle)
-        m_searchToggle->setIcon(Theme::coloredIcon("search", QColor(Theme::textSecondary()), 16));
+        m_searchToggle->setIcon(Theme::coloredIcon("list-filter", QColor(Theme::textSecondary()), 16));
     m_new->setIcon(Theme::coloredIcon("plus", QColor(m_new->isEnabled() ? Theme::accentLabel() : Theme::textMuted()), 14));
     if (m_search) {   // the Conversations rows draw their own icons in the current theme
         if (m_list) m_list->viewport()->update();
@@ -292,6 +293,7 @@ void ChatHistoryList::useConversationWorkspace() {
     auto *box = qobject_cast<QVBoxLayout *>(layout());
     auto *heading = new QLabel("Recents", this);
     heading->setObjectName("hubSectionTitle");
+    UiKit::makeEyebrow(heading);   // S6: a small-caps RECENTS like the other section headings
     auto *header = new QHBoxLayout;
     header->setContentsMargins(kPad, 0, 0, 4);   // the title lines up with the rows' text
     header->addWidget(heading, 1);
@@ -301,10 +303,12 @@ void ChatHistoryList::useConversationWorkspace() {
     m_searchToggle->setCheckable(true);
     m_searchToggle->setFixedSize(30, 30);
     m_searchToggle->setIconSize(QSize(16, 16));
-    m_searchToggle->setAccessibleName("Search conversations");
-    m_searchToggle->setToolTip("Search conversations");
+    m_searchToggle->setAccessibleName("Filter recents");
+    m_searchToggle->setToolTip("Filter recents");
     header->addWidget(m_searchToggle);
     box->insertLayout(0, header);
+    // The sidebar's own New chat button leads the menu (S1), so Recents has no New conversation row.
+    m_new->setVisible(false);
     m_new->setProperty("conversationAction", true);
     m_new->setText("New conversation");
     m_new->setAccessibleName("New conversation");
@@ -328,8 +332,8 @@ void ChatHistoryList::useConversationWorkspace() {
     connect(m_ageTimer, &QTimer::timeout, this, [this] { if (m_list->isVisible()) m_list->viewport()->update(); });
     m_ageTimer->start();
     m_search = new QLineEdit(this);
-    m_search->setPlaceholderText("Search conversations");
-    m_search->setAccessibleName("Search conversations");
+    m_search->setPlaceholderText("Filter recents");
+    m_search->setAccessibleName("Filter recents");
     m_search->setClearButtonEnabled(true);
     m_search->hide();
     m_search->installEventFilter(this);
@@ -446,14 +450,21 @@ void ChatHistoryList::rebuild() {
             }
         }
         // Runs (and later projects) join the chats here, newest first.
+        // S8: runs and blueprints of the same name are listed once, the newest (Training lists every run).
         QList<RecentItem> extras;
-        for (const auto &extra : m_extraItems)
-            if (extra.title.contains(query, Qt::CaseInsensitive)) extras.append(extra);
+        QSet<QString> named;
+        QList<RecentItem> sorted = m_extraItems;
+        std::stable_sort(sorted.begin(), sorted.end(), [](const RecentItem &a, const RecentItem &b) { return a.updated > b.updated; });
+        for (const auto &extra : sorted)
+            if (extra.title.contains(query, Qt::CaseInsensitive) && !named.contains(extra.kind + '\n' + extra.title)) {
+                named.insert(extra.kind + '\n' + extra.title);
+                extras.append(extra);
+            }
         if (!other.isEmpty() || !extras.isEmpty()) {
-            const bool runs = std::any_of(extras.cbegin(), extras.cend(), [](const RecentItem &e) { return e.kind == QStringLiteral("run"); });
-            addHeading("recents", runs ? "Chats and runs" : "Chats", false);
-            if (open("recents")) {
-                std::stable_sort(extras.begin(), extras.end(), [](const RecentItem &a, const RecentItem &b) { return a.updated > b.updated; });
+            // S6: one flat list; a label only parts it from Pinned or Projects when those are shown.
+            const bool grouped = !pinned.isEmpty() || !projects.isEmpty();
+            if (grouped) addHeading("recents", "Recent", false);
+            if (!grouped || open("recents")) {
                 int next = 0;
                 const auto addExtra = [this](const RecentItem &extra) {
                     auto *item = new QListWidgetItem(extra.title, m_list);

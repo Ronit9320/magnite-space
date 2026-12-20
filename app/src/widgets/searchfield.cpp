@@ -1,5 +1,6 @@
 #include "widgets/searchfield.h"
 #include "theme.h"
+#include "widgets/uikit.h"
 
 #include <QEvent>
 #include <QHBoxLayout>
@@ -8,8 +9,9 @@
 
 SearchField::SearchField(QWidget *parent)
     : Button(parent), m_placeholder(new QLabel(tr("Search chats, models, adapters, runs, blueprints…"), this)),
-      m_hint(new QLabel(tr("Ctrl K"), this)), m_icon(new QLabel(this)) {
+      m_hint(UiKit::keycap(tr("Ctrl K"), this)), m_icon(new QLabel(this)) {
     setObjectName("globalSearch");
+    setProperty("outlined", true);
     setCursor(Qt::PointingHandCursor);
     setFocusPolicy(Qt::StrongFocus);
     setFixedHeight(32);
@@ -20,7 +22,6 @@ SearchField::SearchField(QWidget *parent)
     setToolTip(tr("Search chats, models, adapters, runs and blueprints (Ctrl+K)"));
     m_placeholder->setObjectName("globalSearchPlaceholder");
     m_placeholder->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    m_hint->setObjectName("globalSearchHint");
     for (auto *label : {m_placeholder, m_hint}) label->setAttribute(Qt::WA_TransparentForMouseEvents);
     auto *row = new QHBoxLayout(this);
     row->setContentsMargins(12, 0, 10, 0);

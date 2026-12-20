@@ -126,9 +126,10 @@ void Button::paintEvent(QPaintEvent *) {
     const bool card = name == "docsCard" || name == "overviewTile" || name == "promptSuggestion";
     QColor base(primary?Theme::accentPrimary():danger?Theme::dangerFill():Theme::fieldFill());
     QColor hover(primary?Theme::accentHover():danger?Theme::dangerHover():Theme::fieldFillHover());
-    QColor border(Qt::transparent);  // no outline: the fill sets the button apart
+    // No outline: the fill sets the button apart. "outlined" fields (the title bar's search and model chip) keep a hairline.
+    QColor border(property("outlined").toBool() ? QColor(Theme::controlBorder()) : QColor(Qt::transparent));
     QColor ink(primary?Theme::accentText():danger?Theme::dangerText():Theme::textPrimary());
-    if (ghost) { base.setAlpha(0); border.setAlpha(0); }
+    if (ghost) { base.setAlpha(0); if (!property("outlined").toBool()) border.setAlpha(0); }
     QColor fill=mix(base,hover,m_hover->value());
     if (isDown()) fill=QColor(primary?Theme::accentActive():danger?Theme::dangerHover():Theme::surfaceFillActive());
     if (isCheckable() && isChecked()) { fill=QColor(primary?Theme::accentActive():Theme::surfaceFillActive()); }
