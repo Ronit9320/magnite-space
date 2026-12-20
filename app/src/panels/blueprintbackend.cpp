@@ -1146,9 +1146,7 @@ void BlueprintPreview::bindTraining(const QJsonObject &graph, const QString &nod
 
 // ---- Projects ----
 
-namespace {
-
-QString projectSlug(const QString &name) {
+QString BlueprintPreview::projectSlug(const QString &name) {
     static const QRegularExpression outside("[^a-z0-9]+");
     auto slug = name.toLower().replace(outside, "-");
     while (slug.startsWith('-')) slug.remove(0, 1);
@@ -1157,6 +1155,8 @@ QString projectSlug(const QString &name) {
     while (slug.endsWith('-')) slug.chop(1);
     return slug.isEmpty() ? QString("project") : slug;
 }
+
+namespace {
 
 QString projectPath(const QString &id) { return "/blueprints/projects/" + segment(id); }
 

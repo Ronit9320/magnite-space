@@ -37,16 +37,6 @@ namespace {
 
 constexpr int kIdRole = Qt::UserRole + 1;
 
-// A project's tint as one of the theme's existing tones, so it follows dark and light.
-QColor tintColor(const QString &tint) {
-    if (tint == "purple") return QColor(Theme::blueprintFamilyTools());
-    if (tint == "blue") return QColor(Theme::comparisonSeries());
-    if (tint == "green") return QColor(Theme::statusSuccess());
-    if (tint == "amber") return QColor(Theme::statusWarning());
-    if (tint == "slate") return QColor(Theme::textMuted());
-    return QColor(Theme::accentLabel());
-}
-
 QColor runColor(const QString &status) {
     if (status == "passed" || status == "completed") return QColor(Theme::statusSuccess());
     if (status == "failed" || status == "denied" || status == "expired") return QColor(Theme::statusError());
@@ -65,7 +55,7 @@ protected:
     void paintEvent(QPaintEvent *) override {
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing);
-        const auto tone = tintColor(m_tint);
+        const auto tone = BlueprintLauncher::tintColor(m_tint);
         painter.setPen(Qt::NoPen);
         painter.setBrush(QColor(Theme::statusSurface(tone.name())));
         painter.drawRoundedRect(rect(), 8, 8);
@@ -305,6 +295,16 @@ BlueprintLauncher::BlueprintLauncher(BlueprintPreview *preview, QWidget *parent)
     });
     connect(m_preview, &BlueprintPreview::projectsChanged, this, &BlueprintLauncher::refresh);
     refresh();
+}
+
+// A project's tint as one of the theme's existing tones, so it follows dark and light.
+QColor BlueprintLauncher::tintColor(const QString &tint) {
+    if (tint == "purple") return QColor(Theme::blueprintFamilyTools());
+    if (tint == "blue") return QColor(Theme::comparisonSeries());
+    if (tint == "green") return QColor(Theme::statusSuccess());
+    if (tint == "amber") return QColor(Theme::statusWarning());
+    if (tint == "slate") return QColor(Theme::textMuted());
+    return QColor(Theme::accentLabel());
 }
 
 QString BlueprintLauncher::selected() const { return m_selected; }

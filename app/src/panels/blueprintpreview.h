@@ -73,6 +73,8 @@ public:
     void toolCapability(Result done);
     // Projects group blueprints and give their runs a folder. Offline previews keep fixture projects in memory.
     void refreshProjects();
+    // A project folder name from its name, as the service makes it: lowercase a-z0-9 runs joined by "-", 60 at most.
+    static QString projectSlug(const QString &name);
     QJsonArray projects() const;
     QJsonObject project(const QString &id) const;
     // The project a saved entry belongs to: its project_id, else My workflows.

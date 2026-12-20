@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QColor>
 #include <QJsonObject>
 #include <QWidget>
 
@@ -25,6 +26,8 @@ public:
     void refresh();
     QString selected() const;
     void select(const QString &id);
+    // The six project tints (orange, purple, blue, green, amber, slate) as theme tones.
+    static QColor tintColor(const QString &tint);
 
 signals:
     void openRequested(const QString &id);

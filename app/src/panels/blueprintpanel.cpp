@@ -1,5 +1,6 @@
 #include "panels/blueprintpanel.h"
 #include "panels/blueprintlauncher.h"
+#include "panels/blueprintnewproject.h"
 #include "panels/blueprintui.h"
 
 #include "attachments.h"
@@ -208,7 +209,15 @@ void BlueprintPanel::openProject(const QString &id) {
     showLibrary();
 }
 
-void BlueprintPanel::newProject(const QString &) {}
+void BlueprintPanel::newProject(const QString &templateId) {
+    auto *dialog = new BlueprintNewProjectDialog(m_preview, templateId, this);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    connect(dialog, &BlueprintNewProjectDialog::created, this, [this](const QJsonObject &project) {
+        m_launcher->refresh();
+        openProject(project["id"].toString());
+    });
+    dialog->open();
+}
 
 void BlueprintPanel::showLibrary() {
     ++m_navigation;

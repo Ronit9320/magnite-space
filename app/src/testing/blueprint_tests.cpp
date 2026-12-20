@@ -6,6 +6,7 @@
 #include "panels/blueprintautomation.h"
 #include "panels/blueprintconnections.h"
 #include "panels/blueprintnodefields.h"
+#include "panels/blueprintnewproject.h"
 #include "panels/blueprintpanel.h"
 #include "panels/blueprintpreview.h"
 #include "panels/blueprinttopbar.h"
@@ -448,6 +449,14 @@ struct ProjectService : QTcpServer {
                     bodies[method + ' ' + path] = body;
                     QByteArray answer = reply(200, QJsonDocument(QJsonArray{}));
                     if (method == "GET" && path == "/blueprints/projects") answer = reply(200, QJsonDocument(listing));
+                    else if (method == "GET" && path == "/blueprints/projects/templates")
+                        answer = reply(200, QJsonDocument(QJsonArray{QJsonObject{{"id", "a"}, {"name", "Summarize one file"}},
+                                                                     QJsonObject{{"id", "b"}, {"name", "Literature table"}},
+                                                                     QJsonObject{{"id", "c"}, {"name", "Support inbox triage"}}}));
+                    else if (method == "POST" && path == "/blueprints/projects" && body["name"] == "Taken")
+                        answer = reply(409, QJsonDocument(QJsonObject{{"detail", "A project with that name exists"}}));
+                    else if (method == "POST" && path == "/blueprints/projects" && body["name"] == "Claimed folder")
+                        answer = reply(409, QJsonDocument(QJsonObject{{"detail", "That folder belongs to the project Examples"}}));
                     else if (method == "POST" && path == "/blueprints/projects") {
                         auto created = body;
                         created["id"] = "created";
@@ -504,6 +513,43 @@ int checkProjectCalls() {
         check(waitFor([&] { return !created.isEmpty(); })
               && service.bodies.value("POST /blueprints/projects") == QJsonObject{{"name", "Ticket triage"}, {"tint", "green"}},
               "createProject posts the new project's fields");
+        {
+            // The New project dialog posts exactly the ProjectCreate fields, and puts a refusal under its field.
+            BlueprintNewProjectDialog dialog(&live, "b");
+            dialog.show();
+            pump();
+            auto *name = dialog.findChild<QLineEdit *>("projectNameField");
+            auto *folder = dialog.findChild<QLineEdit *>("projectFolderField");
+            auto *description = dialog.findChild<QPlainTextEdit *>("projectDescriptionField");
+            auto *submit = dialog.findChild<QPushButton *>("projectCreate");
+            auto *nameError = dialog.findChild<QLabel *>("projectNameError");
+            auto *folderError = dialog.findChild<QLabel *>("projectFolderError");
+            if (name && folder && description && submit && nameError && folderError) {
+                name->setText("Taken");
+                submit->click();
+                check(waitFor([&] { return nameError->isVisible(); }) && nameError->text() == "A project with that name exists"
+                          && !folderError->isVisible() && dialog.isVisible(),
+                      "the service's 409 for a taken name shows under the name field");
+                name->setText("Claimed folder");
+                submit->click();
+                check(waitFor([&] { return folderError->isVisible(); }) && !nameError->isVisible()
+                          && folderError->text() == "That folder belongs to the project Examples",
+                      "a refused folder shows under the folder field");
+                name->setText("Papers");
+                folder->setText("/data/projects/papers");
+                emit folder->textEdited(folder->text());
+                description->setPlainText("Reading list");
+                service.bodies.remove("POST /blueprints/projects");
+                submit->click();
+                check(waitFor([&] { return !dialog.isVisible(); })
+                          && service.bodies.value("POST /blueprints/projects")
+                                 == QJsonObject{{"name", "Papers"}, {"description", "Reading list"}, {"tint", "orange"},
+                                                {"folder", "/data/projects/papers"}, {"template", "b"}},
+                      "the New project dialog posts the ProjectCreate fields and closes");
+            } else {
+                check(false, "the New project dialog has its fields");
+            }
+        }
 
         live.setCurrentProject("invoices");
         const auto graphId = BlueprintPreview::id();

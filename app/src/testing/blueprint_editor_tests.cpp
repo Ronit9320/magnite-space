@@ -7,12 +7,14 @@
 #include "panels/blueprintinspector.h"
 #include "panels/hubdetailpage.h"
 #include "panels/blueprintlibrarydock.h"
+#include "panels/blueprintnewproject.h"
 #include "panels/blueprintnodefields.h"
 #include "panels/blueprintpanel.h"
 #include "panels/blueprintquickadd.h"
 #include "panels/blueprintpreview.h"
 #include "panels/blueprinttopbar.h"
 #include "testing/blueprint_test_support.h"
+#include "testing/dialogchrome.h"
 #include "testing/textfit.h"
 #include "theme.h"
 #include "widgets/blueprintminimap.h"
@@ -2578,7 +2580,8 @@ void checkLauncher(BlueprintPreview &preview, const QString &captures) {
     pump(30);
     key(list, Qt::Key_Return);
     pump(60);
-    auto *back = panel.findChild<QPushButton *>("projectBack");
+    QPushButton *back = nullptr;
+    for (auto *button : panel.findChildren<QPushButton *>("projectBack")) if (button->isVisible()) back = button;
     check(preview.currentProject() == "fixture-invoices" && !launcher->isVisible() && back && back->isVisible()
               && visibleText(panel, "Invoice sorter"),
           "Enter opens the selected project");
@@ -2589,6 +2592,120 @@ void checkLauncher(BlueprintPreview &preview, const QString &captures) {
     preview.setCurrentProject({});
 }
 
+// New project: the folder follows the name's slug until edited, Create waits for a name, a refused name is
+// explained under the name field, a template chosen on the Templates tab is preselected, and Create opens it.
+void checkNewProject(BlueprintPreview &preview, const QString &captures) {
+    const bool original = Theme::isDark();
+    preview.setCurrentProject({});
+    BlueprintPanel panel(&preview);
+    panel.resize(1120, 720);
+    panel.show();
+    pump(60);
+    const auto dialog = [&]() -> BlueprintNewProjectDialog * {
+        for (auto *found : panel.findChildren<BlueprintNewProjectDialog *>("blueprintNewProject"))
+            if (found->isVisible()) return found;
+        return nullptr;
+    };
+    if (auto *create = panel.findChild<QPushButton *>("projectNew")) create->click();
+    pump(60);
+    auto *form = dialog();
+    check(form != nullptr, "New project opens the New project dialog");
+    if (!form) return;
+    auto *name = form->findChild<QLineEdit *>("projectNameField");
+    auto *folder = form->findChild<QLineEdit *>("projectFolderField");
+    auto *description = form->findChild<QPlainTextEdit *>("projectDescriptionField");
+    auto *templates = form->findChild<QComboBox *>("projectTemplate");
+    auto *submit = form->findChild<QPushButton *>("projectCreate");
+    auto *nameError = form->findChild<QLabel *>("projectNameError");
+    check(name && folder && description && templates && submit && nameError && form->findChild<QPushButton *>("projectBrowse"),
+          "the dialog has name, description, folder with Browse…, template and Create");
+    if (!name || !folder || !description || !templates || !submit || !nameError) return;
+    QStringList tints;
+    for (auto *swatch : form->findChildren<QAbstractButton *>("projectTint")) tints << swatch->property("tint").toString();
+    check(tints == QStringList{"orange", "purple", "blue", "green", "amber", "slate"}, qUtf8Printable("the dialog offers the six tints: " + tints.join(", ")));
+    check(!submit->isEnabled(), "Create waits for a name");
+    name->setText("Quarterly reports 2027");
+    pump();
+    check(folder->text() == "~/Magnite/projects/quarterly-reports-2027" && submit->isEnabled(),
+          qUtf8Printable("the folder follows the name's slug and Create is enabled: " + folder->text()));
+    check(name->maxLength() == 80, "a project name holds at most 80 characters");
+    QStringList choices;
+    for (int i = 0; i < templates->count(); ++i) choices << templates->itemText(i);
+    check(choices.size() == 4 && choices.first() == "None" && templates->currentIndex() == 0,
+          qUtf8Printable("the template list is None and the three examples, None chosen: " + choices.join(", ")));
+    check(DialogChrome::problem(form, form->findChild<QLabel *>("hubDialogTitle"), submit).isEmpty(),
+          qUtf8Printable("the New project dialog has the small title and both dividers: "
+                         + DialogChrome::problem(form, form->findChild<QLabel *>("hubDialogTitle"), submit)));
+    check(TextFit::clippedText(form).isEmpty(), qUtf8Printable(TextFit::describe("Default", "New project", TextFit::clippedText(form))));
+
+    name->setText("Invoice sorter");
+    pump();
+    submit->click();
+    pump(60);
+    const int nameBottom = name->mapTo(form, QPoint(0, name->height())).y();
+    const int errorTop = nameError->mapTo(form, QPoint(0, 0)).y();
+    check(dialog() == form && nameError->isVisible() && nameError->text() == "A project with that name exists"
+              && errorTop >= nameBottom && errorTop < description->mapTo(form, QPoint(0, 0)).y(),
+          "a name already taken is explained under the name field and the dialog stays open");
+    name->setText("Invoice sorter 2");
+    pump();
+    check(!nameError->isVisible(), "changing the name clears its error");
+
+    folder->setText("~/Work/reports");
+    folder->setModified(true);
+    emit folder->textEdited(folder->text());
+    name->setText("Weekly report");
+    pump();
+    check(folder->text() == "~/Work/reports", "a folder typed by hand stays when the name changes");
+    description->setPlainText("Summarizes the week's tickets.");
+    for (auto *swatch : form->findChildren<QAbstractButton *>("projectTint"))
+        if (swatch->property("tint") == "green") swatch->click();
+    check(form->body() == QJsonObject{{"name", "Weekly report"}, {"description", "Summarizes the week's tickets."},
+                                      {"tint", "green"}, {"folder", QDir::homePath() + "/Work/reports"}},
+          "Create sends the name, description, tint and folder with ~ expanded");
+    if (!captures.isEmpty()) {
+        QDir().mkpath(captures);
+        for (const bool dark : {true, false}) {
+            Theme::setDark(dark);
+            pump(80);
+            form->grab().save(QDir(captures).filePath(QString("blueprints-new-project-%1.png").arg(dark ? "dark" : "light")));
+        }
+        Theme::setDark(original);
+    }
+    submit->click();
+    pump(80);
+    QString madeId;
+    for (const auto &value : preview.projects())
+        if (value.toObject()["name"] == "Weekly report") madeId = value.toObject()["id"].toString();
+    const auto made = preview.project(madeId);
+    check(!dialog() && made["tint"] == "green" && made["description"] == "Summarizes the week's tickets."
+              && made["folder"] == QDir::homePath() + "/Work/reports",
+          "Create makes the project and closes the dialog");
+    QPushButton *back = nullptr;
+    for (auto *button : panel.findChildren<QPushButton *>("projectBack")) if (button->isVisible()) back = button;
+    check(!madeId.isEmpty() && preview.currentProject() == madeId && back && back->isVisible(), "the new project opens");
+
+    if (back) back->click();
+    pump(60);
+    if (auto *tabs = panel.findChild<QTabBar *>("projectTabs")) tabs->setCurrentIndex(1);
+    pump(60);
+    QPushButton *fromB = nullptr;
+    for (auto *button : panel.findChildren<QPushButton *>("projectFromTemplate"))
+        if (button->isVisible() && button->accessibleName() == "New project from Literature table") fromB = button;
+    if (fromB) fromB->click();
+    pump(60);
+    form = dialog();
+    auto *chosen = form ? form->findChild<QComboBox *>("projectTemplate") : nullptr;
+    check(chosen && chosen->currentData().toString() == "b", "New project from this preselects that template");
+    if (auto *field = form ? form->findChild<QLineEdit *>("projectNameField") : nullptr) field->setText("Papers");
+    check(form && form->body()["template"] == "b", "Create sends the chosen template");
+    if (form) form->reject();
+    pump(30);
+    if (!madeId.isEmpty()) preview.deleteProject(madeId, [](const QJsonObject &, const QString &) {});
+    preview.setCurrentProject({});
+    pump(30);
+}
+
 int runBlueprintEditorChecks(const QString &captures) {
     g_failures = 0;
     const bool original = Theme::isDark();
@@ -2596,6 +2713,7 @@ int runBlueprintEditorChecks(const QString &captures) {
     BlueprintPreview preview(nullptr, false);
     checkStyle();
     checkLauncher(preview, captures);
+    checkNewProject(preview, captures);
     checkScene(preview);
     checkView(preview);
     checkConnecting(preview);
