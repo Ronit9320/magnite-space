@@ -137,6 +137,8 @@ private:
     QWidget *m_continue = nullptr;
     QGridLayout *m_continueGrid = nullptr;
     QWidget *m_machine = nullptr;
+    class QBoxLayout *m_lower = nullptr;   // Recent activity | This machine, stacked when narrow
+    bool m_stacked = false;
     QWidget *m_tiles = nullptr;
     QLabel *m_device = nullptr;
     QLabel *m_machineValues[3] = {};

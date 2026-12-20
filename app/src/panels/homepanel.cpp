@@ -25,6 +25,7 @@
 #include <algorithm>
 #include <cmath>
 #include <utility>
+#include <QBoxLayout>
 #include <QHBoxLayout>
 #include <QIcon>
 #include <QJsonDocument>
@@ -40,10 +41,11 @@ namespace {
 
 constexpr int kColumnWidth = 1600;   // Home grows with the window up to this, then centres
 constexpr int kMachineWidth = 300;
+constexpr int kStackBelow = 860;      // panel width under which This machine moves below Recent activity
 constexpr int kActivityRows = 6;      // at least this many rows; a taller window shows more
 constexpr int kActivityKept = 30;     // rows kept to fill a tall window
 constexpr int kRowHeight = 40;
-constexpr int kCardColumns = 4;       // Continue cards share one row, up to four
+constexpr int kCardColumns = 3;       // Continue cards: three to a row (a fourth wraps), so Home fits a 1024px window
 
 // A one-line label that shows as much of its text as fits, ending in "…", with the whole text as its tooltip.
 class ElideLabel : public QLabel {
@@ -243,6 +245,7 @@ HomePanel::HomePanel(BackendClient *client, AppState *state, QWidget *parent)
     greeting->setSpacing(6);
     m_greeting = label({}, "homeGreeting", column);
     m_greeting->setAccessibleName("Greeting");
+    m_greeting->setWordWrap(true);   // a long name wraps instead of widening Home past a 1024px window
     m_summary = label({}, "homeSummary", column);
     m_summary->setWordWrap(true);
     greeting->addWidget(m_greeting);
@@ -337,8 +340,9 @@ HomePanel::HomePanel(BackendClient *client, AppState *state, QWidget *parent)
     page->addWidget(m_continue);
 
     // Recent activity beside this machine.
-    auto *lower = new QHBoxLayout;
+    auto *lower = new QBoxLayout(QBoxLayout::LeftToRight);
     lower->setSpacing(12);
+    m_lower = lower;
     m_activitySection = new QFrame(column);
     m_activitySection->setObjectName("homeActivity");
     auto *activity = new QVBoxLayout(m_activitySection);
@@ -599,6 +603,14 @@ void HomePanel::showEvent(QShowEvent *event) {
 
 void HomePanel::resizeEvent(QResizeEvent *event) {
     BasePanel::resizeEvent(event);
+    // Too narrow for Recent activity and This machine side by side (a 1024px window): This machine goes under it,
+    // so Home never scrolls sideways.
+    const bool stack = width() < kStackBelow;
+    if (stack != m_stacked) {
+        m_stacked = stack;
+        m_lower->setDirection(stack ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
+        render();
+    }
     scheduleRowFit();
 }
 
@@ -934,8 +946,8 @@ void HomePanel::renderActivity() {
         identity << row.category + '|' + row.target + '|' + row.name + '|' + row.kind + '|' + row.tone + '|' + ageText(row.time);
     m_activitySection->setVisible(any);
     // Alone, this machine spans the column; beside the activity list it keeps a fixed width.
-    m_machine->setMinimumWidth(any ? kMachineWidth : 0);
-    m_machine->setMaximumWidth(any ? kMachineWidth : QWIDGETSIZE_MAX);
+    m_machine->setMinimumWidth(any && !m_stacked ? kMachineWidth : 0);
+    m_machine->setMaximumWidth(any && !m_stacked ? kMachineWidth : QWIDGETSIZE_MAX);
     if (identity == m_shownRows && m_activityRows->count() == rows.size()) return;
     m_shownRows = identity;
     while (auto *item = m_activityRows->takeAt(0)) {

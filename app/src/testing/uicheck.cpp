@@ -887,6 +887,29 @@ int runHomeChecks(const QString &captures) {
             home.setTelemetry(QJsonObject{{"used_bytes",7.3e9},{"total_bytes",12e9},{"kind","VRAM"},{"device","NVIDIA GeForce RTX 3060"}});
             pump(60);
             home.grab().save(QDir(captures).filePath("home-populated.png"));
+            // H1: scrolled to the end, Recent activity and This machine end with room above the panel's bottom
+            // (the status bar sits right under it), at 1280x820 and the 1024x680 minimum window.
+            for (const QSize size : {QSize(1062,740), QSize(806,600)}) {
+                home.resize(size); pump(80);
+                auto *scroll=home.findChild<QScrollArea *>("cardScroll");
+                if (scroll) { scroll->verticalScrollBar()->setValue(scroll->verticalScrollBar()->maximum()); pump(40); }
+                int lowest=0;
+                for (const char *name : {"homeActivity","homeMachine"})
+                    if (auto *card=home.findChild<QWidget *>(name); card && card->isVisible())
+                        lowest=qMax(lowest,card->mapTo(&home,QPoint(0,card->height())).y());
+                check(scroll && scroll->horizontalScrollBar()->maximum()==0,
+                      QString("at %1x%2 Home fits its width: no sideways scrolling (content %3px, viewport %4px)")
+                          .arg(size.width()).arg(size.height()).arg(scroll?scroll->widget()->minimumSizeHint().width():0).arg(scroll?scroll->viewport()->width():0)
+                      +[&] { QStringList parts; if (auto *column=home.findChild<QWidget *>("homeColumn"))
+                                 for (auto *child : column->findChildren<QWidget *>(QString(),Qt::FindDirectChildrenOnly))
+                                     if (child->isVisible() && child->minimumSizeHint().width()>200) parts << QString("%1 %2").arg(child->objectName()).arg(child->minimumSizeHint().width());
+                             return " — "+parts.join(", "); }());
+                check(scroll && lowest>0 && lowest+16<=home.height(),
+                      QString("at %1x%2, scrolled to the end, Home's last card ends %3px above the panel's bottom (needs 16)")
+                          .arg(size.width()).arg(size.height()).arg(home.height()-lowest));
+                if (size.width()==806) home.grab().save(QDir(captures).filePath("home-populated-small.png"));
+            }
+            home.resize(1180,820); pump(40);
             home.resize(1700,970); pump(60);   // the panel of a maximized 1920x1080 window
             home.grab().save(QDir(captures).filePath("home-populated-wide.png"));
             home.resize(1180,820); pump(40);
