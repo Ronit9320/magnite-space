@@ -620,6 +620,8 @@ QString fitState(ModelFacts::Fit fit) {
 
 // Column widths follow the font, so the larger interface sizes keep every value whole.
 struct Columns { int params, context, format, downloads, likes, updated, fit, compare; };
+// Between the model name and the first number: a long name elides before it, never runs up against Params.
+constexpr int kNameGutter = 28;
 Columns columnsFor(const QFontMetrics &metrics) {
     const auto room = [&metrics](const QString &widest) { return metrics.horizontalAdvance(widest) + 14; };
     return {room("Params"), room("Context"), room("GGUF, ST"), room("Downloads"), room("Likes"), room("11mo ago"), room("On this PC"), room("Added ✓") + 10};
@@ -696,6 +698,7 @@ void ModelHubPanel::renderCards() {
         auto *name = label("Model", "hubColumnHead", m_listHeader);
         name->setWordWrap(false);
         head->addWidget(name, 1);
+        head->addSpacing(kNameGutter);   // a spacer replaces the layout spacing on both sides
         for (const auto &[text, width] : QList<QPair<QString, int>>{{"Params", columns.params}, {"Context", columns.context},
                  {"Format", columns.format}, {"Downloads", columns.downloads}, {"Likes", columns.likes}, {"Updated", columns.updated}, {"On this PC", columns.fit}})
             head->addWidget(cell(text, width, m_listHeader, "hubColumnHead"));
@@ -745,6 +748,7 @@ void ModelHubPanel::renderCards() {
         meta->setFullText(facts.join(" · "));
         identity->addWidget(meta);
         line->addLayout(identity, 1);
+        line->addSpacing(kNameGutter);
         line->addWidget(cell(paramsText(model.value("parameters").toDouble()), columns.params, row));
         const QString context = tokens(model.value("context_length"));
         line->addWidget(cell(context == "Not reported" ? QStringLiteral("—") : context, columns.context, row));

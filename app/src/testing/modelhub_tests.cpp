@@ -234,6 +234,20 @@ int runModelHubChecks(const QString &directory) {
         if (auto *row = rowFor(fixture.thirdRepo)) longName = row->findChild<QLabel *>("hubModelName");
         check(longName && longName->text().endsWith(QChar(0x2026)) && longName->toolTip().contains(fixture.thirdRepo.section('/', 1)),
               "a long repo id elides in its row and keeps the whole name in the tooltip");
+        for (int width : {900, 1010}) {
+            // D7: the elided name ends well clear of Params (a gutter), not right against it.
+            hub.resize(width, 850);
+            pump(120);
+            QWidget *row = rowFor(fixture.thirdRepo);
+            QLabel *name = row ? row->findChild<QLabel *>("hubModelName") : nullptr;
+            QLabel *params = nullptr;
+            for (auto *value : row ? row->findChildren<QLabel *>("hubRowValue") : QList<QLabel *>{})
+                if (!params || value->x() < params->x()) params = value;
+            const int textEnd = name ? name->mapTo(row, QPoint(name->contentsRect().left() + name->fontMetrics().horizontalAdvance(name->text()), 0)).x() : 0;
+            const int gap = params ? params->x() - textEnd : -1;
+            check(name && params && name->text().endsWith(QChar(0x2026)) && gap >= 16,
+                  QString("at %1px a long Discover name elides and stops %2px before Params (needs 16)").arg(width).arg(gap));
+        }
         hub.resize(1180, 850);
         pump(120);
     }
