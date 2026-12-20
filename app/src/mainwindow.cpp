@@ -398,6 +398,12 @@ void MainWindow::setupUi() {
         switchPanel(PanelChat);
         m_chatPanel->startChatWith(text, toolMode);
     });
+    connect(m_homePanel, &HomePanel::attachRequested, this, [this] {
+        if (m_chatPanel->isBusy()) return;
+        switchPanel(PanelChat);
+        QMetaObject::invokeMethod(m_chatPanel, "onClearChat");
+        m_chatPanel->pickAttachments();
+    });
     connect(m_homePanel, &HomePanel::newRunRequested, this, [this] { switchPanel(PanelTraining); m_trainingPanel->openNewRun(); });
     connect(m_homePanel, &HomePanel::findModelRequested, this, [this] { openModels(ModelsTab::Discover); });
     connect(m_homePanel, &HomePanel::openDownloadsRequested, this, [this] { openModels(ModelsTab::Downloads); });

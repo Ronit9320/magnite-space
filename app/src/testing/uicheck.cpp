@@ -726,6 +726,34 @@ int runHomeChecks(const QString &captures) {
                   "the prompt starts a chat, or a Tool mode task when Tool mode is chosen: "+sent.join("|"));
         }
         check(home.summaryText()=="Qwen3-0.6B is loaded.","Home's summary names the loaded model: "+home.summaryText());
+        {
+            // H11: with a model loaded the send button is the accent colour, even before anything is typed.
+            auto *send=home.findChild<QPushButton *>("homeSend");
+            if (prompt) prompt->clear();
+            pump(20);
+            const QImage img=send ? send->grab().toImage() : QImage();
+            const QColor fill=img.isNull() ? QColor() : img.pixelColor(int(3*img.devicePixelRatio()),img.height()/2), accent(Theme::accentPrimary());
+            check(send && send->isEnabled() && qAbs(fill.red()-accent.red())+qAbs(fill.green()-accent.green())+qAbs(fill.blue()-accent.blue())<=24,
+                  "H11: the send button is orange while a model is loaded: "+fill.name());
+            // H12: a + before the Chat / Tool switch adds files.
+            auto *attach=home.findChild<QPushButton *>("homeAttach");
+            QPushButton *chatModeButton=nullptr; for (auto *b : home.findChildren<QPushButton *>("homeMode")) if (b->text()=="Chat") chatModeButton=b;
+            int attaches=0; auto c=QObject::connect(&home,&HomePanel::attachRequested,[&attaches] { ++attaches; });
+            if (attach) attach->click();
+            QObject::disconnect(c);
+            check(attach && chatModeButton && attach->isVisibleTo(&home) && attach->mapTo(&home,QPoint(0,0)).x()<chatModeButton->mapTo(&home,QPoint(0,0)).x() &&
+                  attaches==1 && !attach->icon().isNull(),"H12: a + before the Chat / Tool switch asks to add files");
+            // H13: the actions are outlined, unfilled, with accent icons.
+            bool outlined=true; int actionsSeen=0;
+            for (auto *b : home.findChildren<QPushButton *>("homeAction")) {
+                ++actionsSeen;
+                const QImage icon=b->icon().pixmap(16,16).toImage(); QColor ink;
+                for (int y=0;y<icon.height() && !ink.isValid();++y) for (int x=0;x<icon.width();++x) if (icon.pixelColor(x,y).alpha()>200) { ink=icon.pixelColor(x,y); break; }
+                outlined&=b->property("outlined").toBool() && b->isFlat() && ink.isValid() &&
+                          qAbs(ink.red()-accent.red())+qAbs(ink.green()-accent.green())+qAbs(ink.blue()-accent.blue())<=24;
+            }
+            check(actionsSeen==3 && outlined,"H13: the three actions are outlined with orange icons");
+        }
 
         state.modelFailed("Qwen2.5-7B","not enough GPU memory"); pump(20);
         loads.clear(); if (load) load->click();
@@ -765,18 +793,39 @@ int runHomeChecks(const QString &captures) {
               "each Continue card opens its own place");
         {
             home.setTrainingJob(QJsonObject{{"id","r1"},{"loss",1.26},{"current_step",42},{"total_steps",100},{"config",QJsonObject{{"rank",8}}},
-                {"history",QJsonArray{QJsonObject{{"step",10},{"loss",2.1}},QJsonObject{{"step",42},{"loss",1.26}}}}});
+                {"started_at",QDateTime::currentDateTimeUtc().addSecs(-63).toString(Qt::ISODate)},
+                {"history",QJsonArray{QJsonObject{{"step",10},{"loss",2.1},{"eval_loss",2.2}},QJsonObject{{"step",42},{"loss",1.26},{"eval_loss",1.35}}}}});
             home.setDownloadDetail(QJsonObject{{"id","dl:x"},{"bytes_done",1.2e9},{"bytes_total",2.0e9},{"bytes_per_second",4e6},{"file","Llama-3.2-3B-Instruct-Q4_K_M.gguf"},{"eta_seconds",180}});
             pump(20);
-            QString trainingFooter,downloadFooter,downloadMeta; bool chart=false;
+            QString trainingFooter,downloadFooter,downloadMeta,chatFooter,trainingMeta,trainingHtml,downloadHtml; bool chart=false,dot=false;
             for (auto *card : home.findChildren<QPushButton *>("homeCard")) {
                 const auto footer=card->findChild<QLabel *>("homeCardFooter");
-                if (card->property("card")=="training") { trainingFooter=footer->text(); chart=card->findChild<QWidget *>("homeLossChart") && card->findChild<QWidget *>("homeLossChart")->isVisibleTo(card); }
-                if (card->property("card")=="download") { downloadFooter=footer->text(); downloadMeta=card->findChild<QLabel *>("homeCardMeta")->text(); }
+                const QString which=card->property("card").toString();
+                if (which=="training") {
+                    trainingFooter=footer->accessibleName(); trainingHtml=footer->text(); trainingMeta=card->findChild<QLabel *>("homeCardMeta")->text();
+                    chart=card->findChild<QWidget *>("homeLossChart") && card->findChild<QWidget *>("homeLossChart")->isVisibleTo(card);
+                    const QImage icon=card->findChild<QLabel *>("homeCardIcon")->pixmap().toImage();
+                    const QColor mid=icon.pixelColor(icon.width()/2,icon.height()/2), green(Theme::statusSuccess());
+                    dot=qAbs(mid.red()-green.red())+qAbs(mid.green()-green.green())+qAbs(mid.blue()-green.blue())<=30 && icon.pixelColor(1,1).alpha()==0;
+                }
+                if (which=="download") { downloadFooter=footer->accessibleName(); downloadHtml=footer->text(); downloadMeta=card->findChild<QLabel *>("homeCardMeta")->text(); }
+                if (which=="chat") chatFooter=footer->accessibleName();
             }
-            check(chart && trainingFooter=="Loss 1.26 · Step 42/100 · LoRA r8","the training card draws its loss and reads loss, step and rank: "+trainingFooter);
-            check(downloadFooter=="1.2 GB / 2.0 GB · Q4_K_M · ~3 min" && downloadMeta=="4.0 MB/s",
-                  "the download card reads bytes, variant and time left, with its speed: "+downloadFooter+" | "+downloadMeta);
+            const QString mono=Theme::monoFont();
+            check(chart && trainingFooter=="Loss 1.26 · Step 42/100 · LoRA r8" && trainingHtml.contains(mono) && trainingHtml.contains(">1.26<") &&
+                  trainingHtml.contains(">42/100<"),"H5: the training card draws its loss and reads loss, step and rank, numbers in mono: "+trainingFooter);
+            int evalPoints=0;
+            for (auto *card : home.findChildren<QPushButton *>("homeCard"))
+                if (card->property("card")=="training") evalPoints=card->findChild<QWidget *>("homeLossChart")->property("evalPoints").toInt();
+            check(evalPoints==2,"H5: the sparkline also draws the validation loss");
+            check(QRegularExpression("^1m 2[6-9]s left$").match(trainingMeta).hasMatch() && dot,"H5: the training card's meta is the time left and a green dot marks it live: "+trainingMeta);
+            check(downloadFooter=="1.2 / 2.0 GB · Q4_K_M · ~3 min" && downloadHtml.contains(">1.2 / 2.0 GB<") && downloadHtml.contains(mono) &&
+                  downloadMeta=="4.0 MB/s","H7: the download card reads mono bytes, the quant and time left, with its speed: "+downloadFooter+" | "+downloadMeta);
+            check(chatFooter=="2 messages","H6: the conversation card counts its messages: "+chatFooter);
+            home.setTrainingJob(QJsonObject{{"id","r1"},{"loss",1.26},{"current_step",0},{"total_steps",100}}); pump(20);
+            for (auto *card : home.findChildren<QPushButton *>("homeCard"))
+                if (card->property("card")=="training") trainingMeta=card->findChild<QLabel *>("homeCardMeta")->text();
+            check(trainingMeta=="42%","H5: with no time estimate yet the training card shows its percent: "+trainingMeta);
         }
         bool cardsReadable=true;
         for (auto *card : home.findChildren<QPushButton *>("homeCard"))
@@ -795,8 +844,11 @@ int runHomeChecks(const QString &captures) {
         {
             QList<int> widths; for (auto *card : home.findChildren<QPushButton *>("homeCard")) widths << card->width();
             const int row=continueSection ? continueSection->width() : 0;
-            check(widths.size()==2 && widths[0]>row*0.4 && widths[1]>row*0.4,
-                  QString("two Continue cards share the row instead of leaving a column empty: %1 of %2px").arg(widths.value(0)).arg(row));
+            check(widths.size()==2 && qAbs(widths[0]-widths[1])<=1 && widths[0]>row*0.28 && widths[0]<row*0.36,
+                  QString("H3: Continue is a fixed three-column grid; two cards keep a column each: %1 of %2px").arg(widths.value(0)).arg(row));
+            state.removeActivity("dl:x"); pump(40);
+            widths.clear(); for (auto *card : home.findChildren<QPushButton *>("homeCard")) widths << card->width();
+            check(widths.size()==1 && widths[0]<row*0.36,QString("H3: a single Continue card keeps one column's width: %1 of %2px").arg(widths.value(0)).arg(row));
         }
         state.removeActivity("dl:x"); pump(20);
 
@@ -834,6 +886,44 @@ int runHomeChecks(const QString &captures) {
         QStringList allKinds=rowKinds();
         check(activitySection && activitySection->isVisibleTo(&home) && allKinds.mid(0,4)==QStringList{"chat","run","blueprint","model"},
               "Recent activity mixes chats, training runs, blueprint runs and model events, newest first: "+allKinds.join(","));
+        {
+            // H8: the dot says what kind of thing a row is: a live run green, a finished run blue, a download orange,
+            // a chat grey, a blueprint purple; a failure stays red.
+            home.applyTrainingJobs(QJsonArray{QJsonObject{{"id","r9"},{"name","support-tone-v1"},{"status","done"},{"base_model","Qwen/Qwen3-0.6B"},
+                                                          {"created_at",QDateTime::currentDateTimeUtc().addSecs(-30).toString(Qt::ISODate)}},
+                                              QJsonObject{{"id","r10"},{"name","support-tone-v2"},{"status","running"},{"base_model","Qwen/Qwen3-0.6B"},
+                                                          {"created_at",QDateTime::currentDateTimeUtc().addSecs(-20).toString(Qt::ISODate)}}});
+            home.setBlueprintRuns(QJsonArray{QJsonObject{{"id","run-31"},{"name","Answer one email"},{"status","completed"},{"created",QDateTime::currentMSecsSinceEpoch()-40000}},
+                                             QJsonObject{{"id","run-32"},{"name","Answer one email"},{"status","completed"},{"created",QDateTime::currentMSecsSinceEpoch()-41000}},
+                                             QJsonObject{{"id","run-30"},{"name","Rename scans"},{"status","failed"},{"created",QDateTime::currentMSecsSinceEpoch()-45000}}});
+            pump(20);
+            QMap<QString,QColor> dots; int answers=0;
+            for (auto *row : home.findChildren<QPushButton *>("homeActivityRow")) {
+                if (!row->isVisible()) continue;
+                const QString name=row->findChild<QLabel *>("homeActivityName")->toolTip().isEmpty() ? row->accessibleName().section(',',0,0) : row->findChild<QLabel *>("homeActivityName")->toolTip();
+                if (name=="Answer one email") ++answers;
+                const QImage img=row->findChild<QLabel *>("homeActivityDot")->grab().toImage();
+                if (!dots.contains(name)) dots.insert(name,img.pixelColor(img.width()/2,img.height()/2));
+            }
+            const auto is=[&](const QString &name,const QString &want) { const QColor a=dots.value(name), b(want);
+                return a.isValid() && qAbs(a.red()-b.red())+qAbs(a.green()-b.green())+qAbs(a.blue()-b.blue())<=12; };
+            check(is("support-tone-v2",Theme::statusSuccess()) && is("support-tone-v1",Theme::activityFinishedRun()) && is("model-0",Theme::accentPrimary()) &&
+                  is("Summarise the release notes",Theme::textMuted()) && is("Answer one email",Theme::activityBlueprint()) && is("Rename scans",Theme::statusError()),
+                  "H8: activity dots: live run green, finished run blue, download orange, chat grey, blueprint purple, failure red");
+            check(answers==1,QString("H9: identical activity rows collapse into one (%1 shown)").arg(answers));
+            home.applyTrainingJobs(QJsonArray{QJsonObject{{"id","r9"},{"name","support-tone-v1"},{"status","done"},{"base_model","Qwen/Qwen3-0.6B"},
+                                                          {"created_at",QDateTime::currentDateTimeUtc().addSecs(-30).toString(Qt::ISODate)}}});
+            home.setBlueprintRuns(QJsonArray{QJsonObject{{"id","run-30"},{"name","Rename scans"},{"status","failed"},{"created",QDateTime::currentMSecsSinceEpoch()-45000}}});
+            // H10: a compact badge for the accelerator instead of the long device name.
+            home.setTelemetry(QJsonObject{{"used_bytes",7.3e9},{"total_bytes",12e9},{"kind","VRAM"},{"device","NVIDIA GeForce RTX 3060 Laptop GPU"},{"accelerator","CUDA"}});
+            pump(20);
+            QLabel *badge=nullptr; if (machine) badge=machine->findChild<QLabel *>("statusBadge");
+            check(badge && badge->text()=="CUDA" && badge->property("tone").toString()=="muted" &&
+                  badge->toolTip().contains("RTX 3060"),"H10: This machine shows a CUDA badge, the device name in its tooltip");
+            home.setTelemetry(QJsonObject{{"used_bytes",7.3e9},{"total_bytes",12e9},{"kind","RAM"},{"device","Apple M2"},{"accelerator","SYSTEM"}}); pump(20);
+            check(badge && badge->text()=="Apple M2","H10: without CUDA the badge names the chip");
+            home.setTelemetry(QJsonObject{{"used_bytes",7.3e9},{"total_bytes",12e9},{"kind","VRAM"}}); pump(20);
+        }
         QStringList headers; if (activitySection) for (auto *label : activitySection->findChildren<QLabel *>("homeActivityHeader")) headers << label->accessibleName();
         auto *heading=activitySection ? activitySection->findChild<QLabel *>("homeCardHeading") : nullptr;
         check(headers==QStringList{"Name","Kind","Model","When"} && heading && heading->mapTo(activitySection,QPoint(0,0)).x()>=12,
@@ -909,7 +999,7 @@ int runHomeChecks(const QString &captures) {
             state.upsertActivity({"dl:x","download","Llama-3.2-3B-Instruct","Running",61});
             home.setBlueprintRuns(QJsonArray{QJsonObject{{"id","run-29"},{"name","Invoice sorter"},{"status","completed"},{"created",QDateTime::currentMSecsSinceEpoch()-3600000}}});
             home.setTrainingJob(QJsonObject{{"id","r1"},{"loss",1.26},{"current_step",42},{"total_steps",100},{"config",QJsonObject{{"rank",8}}},
-                {"history",QJsonArray{QJsonObject{{"step",10},{"loss",2.1}},QJsonObject{{"step",20},{"loss",1.7}},QJsonObject{{"step",30},{"loss",1.4}},QJsonObject{{"step",42},{"loss",1.26}}}}});
+                {"history",QJsonArray{QJsonObject{{"step",10},{"loss",2.1},{"eval_loss",2.15}},QJsonObject{{"step",20},{"loss",1.7},{"eval_loss",1.8}},QJsonObject{{"step",30},{"loss",1.4},{"eval_loss",1.5}},QJsonObject{{"step",42},{"loss",1.26},{"eval_loss",1.33}}}}});
             home.setDownloadDetail(QJsonObject{{"id","dl:x"},{"bytes_done",1.2e9},{"bytes_total",2.0e9},{"bytes_per_second",4e6},{"file","Llama-3.2-3B-Instruct-Q4_K_M.gguf"},{"eta_seconds",180}});
             home.setTelemetry(QJsonObject{{"used_bytes",7.3e9},{"total_bytes",12e9},{"kind","VRAM"},{"device","NVIDIA GeForce RTX 3060"}});
             pump(60);

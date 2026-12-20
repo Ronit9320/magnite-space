@@ -157,6 +157,8 @@ std::vector<Token> tokens() {
         {"@badgeRadius",        QString::number(Theme::badgeRadius())},
         {"@keycapFill",         Theme::keycapFill()},
         {"@sidebarFill",        Theme::sidebarFill()},
+        {"@activityBlueprint",  Theme::activityBlueprint()},
+        {"@activityFinishedRun", Theme::activityFinishedRun()},
         {"@eyebrowFontPx",      QString::number(Theme::eyebrowFontPx())},
         {"@eyebrowTrackingPx",  QString::number(Theme::eyebrowTrackingPx())},
         {"@dialogTitlePx",      QString::number(Theme::dialogTitlePx())},

@@ -1795,3 +1795,7 @@ void ChatPanel::refreshTitle() {
     m_titleMenu->addAction(pinned ? "Unpin" : "Pin", this, [this, id, pinned] { pinChat(id, !pinned); refreshTitle(); });
     m_titleMenu->addAction("Delete…", this, [this, id] { emit deleteRequested(id); });
 }
+
+void ChatPanel::pickAttachments() {
+    if (auto *attach = findChild<QPushButton *>("composerAttach"); attach && attach->isEnabled()) attach->click();
+}

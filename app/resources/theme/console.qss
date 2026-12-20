@@ -948,9 +948,11 @@ QLabel#homeActivityName { font-size: 13px; color: @textPrimary; }
 QLabel#homeActivityMeta { font-size: 12px; color: @textSecondary; }
 QLabel#homeActivityWhen { font-size: 12px; color: @textMuted; }
 QLabel#homeActivityDot { background: @textMuted; border-radius: 2px; }
-QLabel#homeActivityDot[tone="ok"] { background: @statusSuccess; }
+QLabel#homeActivityDot[tone="training"] { background: @statusSuccess; }
+QLabel#homeActivityDot[tone="finished"] { background: @activityFinishedRun; }
+QLabel#homeActivityDot[tone="download"] { background: @accentPrimary; }
+QLabel#homeActivityDot[tone="blueprint"] { background: @activityBlueprint; }
 QLabel#homeActivityDot[tone="error"] { background: @statusError; }
-QLabel#homeActivityDot[tone="live"] { background: @accentPrimary; }
 QFrame#homeMachineTile { background: @insetBackground; border: none; border-radius: 8px; }
 QLabel#homeMachineValue { font-family: @headingFont; font-size: 18px; }
 QLabel#homeMachineName { font-size: 11px; color: @textSecondary; }

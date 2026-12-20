@@ -105,6 +105,8 @@ protected:
     void applySettingsJson(const QString &json) override;
 
 public slots:
+    // Opens the composer's file picker (Home's + starts a chat this way).
+    void pickAttachments();
     void refreshEngineStatus();
     void loadModel(const QString &id);
     // Load a trained adapter on its base model (from Training's "Try in Conversation").
