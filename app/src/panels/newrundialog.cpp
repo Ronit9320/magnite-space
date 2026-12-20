@@ -3,6 +3,7 @@
 #include "backend_client.h"
 #include "linkedlabel.h"
 #include "panels/trainingpanel.h"
+#include "widgets/tabwidget.h"
 #include "textformat.h"
 #include "theme.h"
 #include "trainingduration.h"
@@ -203,8 +204,26 @@ void NewRunDialog::build() {
     datasetBox->addWidget(import, 0, narrow ? Qt::AlignLeft : Qt::Alignment());
     place(inputs, 1, inputColumns, "Dataset", datasetRow);
     dataset->setAccessibleName("Dataset");
+    // Method (NR4): a LoRA | QLoRA segmented control. The (hidden) combo stays the draft's value, so presets,
+    // Weight precision and the recipe keep working through it.
     auto *method = combo("method", m_panel->findChild<QComboBox *>("trainingMethod"));
-    place(inputs, 2, inputColumns, "Method", method);
+    method->hide();
+    auto *methodTabs = new SegmentedTabBar(body);
+    methodTabs->setObjectName("trainingDraftMethodTabs");
+    methodTabs->setProperty("outlined", true);
+    methodTabs->setExpanding(true);
+    methodTabs->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    methodTabs->addTab("LoRA");
+    methodTabs->addTab("QLoRA (4-bit)");
+    methodTabs->setTabEnabled(1, m_panel->m_quantizationAvailable);
+    methodTabs->setTabToolTip(1, m_panel->m_quantizationAvailable ? "Trains on 4-bit weights: less memory, a little slower" : m_panel->m_quantizationDetail);
+    methodTabs->setCurrentIndex(qBound(0, method->currentIndex(), 1));
+    connect(methodTabs, &QTabBar::currentChanged, method, [method](int index) { if (method->currentIndex() != index) method->setCurrentIndex(index); });
+    connect(method, &QComboBox::currentIndexChanged, methodTabs, [methodTabs](int index) {
+        if (index >= 0 && index <= 1 && methodTabs->currentIndex() != index) methodTabs->setCurrentIndex(index);
+    });
+    place(inputs, 2, inputColumns, "Method", methodTabs);
+    method->setAccessibleName("Method");
     QStringList runNames;
     for (const auto &value : m_panel->m_jobs) runNames << value.toObject()["name"].toString().trimmed();
     // A new run starts with a name no earlier run has; typing an existing one is flagged, not blocked.
@@ -243,25 +262,21 @@ void NewRunDialog::build() {
     auto *warnings = text({}, "trainingDatasetWarnings");
     warnings->hide();
     card->addWidget(warnings);
-    auto *inputNotes = new QHBoxLayout();
-    inputNotes->setSpacing(12);
-    if (narrow) inputNotes->setDirection(QBoxLayout::TopToBottom);
-    inputNotes->addWidget(datasetCard, 1);
-    inputNotes->addWidget(folder, 0, narrow ? Qt::AlignLeft : Qt::AlignTop);
-    form->addLayout(inputNotes);
+    form->addWidget(datasetCard);
     connect(dataset, &QComboBox::currentTextChanged, this, &NewRunDialog::requestDatasetPreview);
 
     // Hyperparameters: four to a row, as in the mockup; the rest under Advanced settings.
     auto *fields = new QGridLayout();
     fields->setHorizontalSpacing(12);
     fields->setVerticalSpacing(7);
-    place(fields, 0, settingColumns, "LoRA rank", integer("rank", m_panel->m_rankSpin));
-    place(fields, 1, settingColumns, "LoRA alpha", integer("alpha", m_panel->m_alphaSpin));
+    // NR5: the mockup's names.
+    place(fields, 0, settingColumns, "Rank", integer("rank", m_panel->m_rankSpin));
+    place(fields, 1, settingColumns, "Alpha", integer("alpha", m_panel->m_alphaSpin));
     place(fields, 2, settingColumns, "Learning rate", decimal("learningRate", m_panel->m_lrSpin));
     place(fields, 3, settingColumns, "Epochs", integer("epochs", m_panel->m_epochsSpin));
     place(fields, 4, settingColumns, "Batch size", integer("batchSize", m_panel->m_batchSpin));
-    place(fields, 5, settingColumns, "Max sequence length", integer("maxLength", m_panel->m_maxLengthSpin));
-    place(fields, 6, settingColumns, "Validation holdout (%)", decimal("validationSplit", m_panel->m_validationSpin));
+    place(fields, 5, settingColumns, "Sequence length", integer("maxLength", m_panel->m_maxLengthSpin));
+    place(fields, 6, settingColumns, "Validation", decimal("validationSplit", m_panel->m_validationSpin));
     place(fields, 7, settingColumns, "Dropout", decimal("dropout", m_panel->m_dropoutSpin));
     for (const auto &key : {"rank", "alpha", "learningRate", "epochs", "batchSize", "maxLength", "validationSplit", "dropout"}) {
         m_editors.value(key)->setMinimumWidth(0);
@@ -283,6 +298,8 @@ void NewRunDialog::build() {
     place(advancedGrid, 1, inputColumns, "Weight precision", precision);
     place(advancedGrid, 2, inputColumns, "Warmup ratio", decimal("warmup", m_panel->m_warmupSpin));
     place(advancedGrid, 3, inputColumns, "Seed", integer("seed", m_panel->m_seedSpin));
+    // A model saved in a folder on this computer (not in the mockup's main form): under Advanced.
+    advancedGrid->addWidget(folder, 6, 0, 1, inputColumns, Qt::AlignLeft);
     precision->setEnabled(m_panel->m_quantizationAvailable);
     precision->setToolTip(m_panel->m_quantizationDetail);
     connect(method, &QComboBox::currentIndexChanged, this, [this, precision](int value) {
@@ -291,9 +308,11 @@ void NewRunDialog::build() {
         else if (value == 1 && precision->currentIndex() == 0) precision->setCurrentIndex(1);
         queueEstimate();
     });
-    connect(precision, &QComboBox::currentIndexChanged, this, [this, method](int value) {
+    connect(precision, &QComboBox::currentIndexChanged, this, [this, method, methodTabs](int value) {
         const QSignalBlocker blocker(method);
         method->setCurrentIndex(value == 0 ? 0 : 1);
+        methodTabs->setCurrentIndex(value == 0 ? 0 : 1);
+        methodTabs->setTabText(1, value == 2 ? "QLoRA (8-bit)" : "QLoRA (4-bit)");
         queueEstimate();
     });
     form->addWidget(advanced);
@@ -301,37 +320,48 @@ void NewRunDialog::build() {
     connect(advancedToggle, &QPushButton::toggled, advanced, &QWidget::setVisible);
     connect(advancedToggle, &QPushButton::toggled, this, [this] { QTimer::singleShot(0, this, &NewRunDialog::fit); });
 
-    // Estimate: memory needed against what this computer has (both measured), and time from a matching earlier run.
+    // Estimate (NR6): a bordered card. Left: "Memory needed  7.8 of 12 GB", a bar coloured by how well it fits, and a
+    // note. A divider. Right: "Estimated time", the time large, and where it comes from.
     auto *estimate = new QFrame(body);
     estimate->setObjectName("trainingDialogEstimate");
-    auto *estimateBox = new QVBoxLayout(estimate);
-    estimateBox->setContentsMargins(14, 12, 14, 12);
-    estimateBox->setSpacing(6);
+    estimate->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Maximum);   // its content's height; spare room stays below
+    auto *estimateBox = new QHBoxLayout(estimate);
+    estimateBox->setContentsMargins(16, 14, 16, 14);
+    estimateBox->setSpacing(16);
+    if (narrow) estimateBox->setDirection(QBoxLayout::TopToBottom);
+    auto *memoryColumn = new QVBoxLayout();
+    memoryColumn->setSpacing(7);
     auto *memoryRow = new QHBoxLayout();
-    memoryRow->addWidget(text("Memory needed", "trainingMicro"));
+    memoryRow->addWidget(text("Memory needed", "trainingEstimateLabel"));
     memoryRow->addStretch(1);
     m_estimate = text("Calculating resources for this recipe…", "trainingEstimateValue");
     m_estimate->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     memoryRow->addWidget(m_estimate, 3);
-    estimateBox->addLayout(memoryRow);
+    memoryColumn->addLayout(memoryRow);
     m_memoryBar = new ProgressBar(estimate);
     m_memoryBar->setObjectName("trainingEstimateMemory");
     m_memoryBar->setRange(0, 100);
     m_memoryBar->setTextVisible(false);
     m_memoryBar->setFixedHeight(6);
+    m_memoryBar->setProperty("raisedTrack", true);
     m_memoryBar->hide();
-    estimateBox->addWidget(m_memoryBar);
+    memoryColumn->addWidget(m_memoryBar);
     m_estimateNote = text({}, "trainingEstimateNote");
     m_estimateNote->hide();
-    estimateBox->addWidget(m_estimateNote);
-    auto *timeRow = new QHBoxLayout();
-    timeRow->addWidget(text("Estimated time", "trainingMicro"));
-    timeRow->addStretch(1);
+    memoryColumn->addWidget(m_estimateNote);
+    estimateBox->addLayout(memoryColumn, 3);
+    estimateBox->addWidget(UiKit::hairline(narrow ? Qt::Horizontal : Qt::Vertical, estimate));
+    auto *timeColumn = new QVBoxLayout();
+    timeColumn->setSpacing(4);
+    timeColumn->addWidget(text("Estimated time", "trainingEstimateLabel"));
     m_time = text("—", "trainingEstimateTime");
-    m_time->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-    timeRow->addWidget(m_time, 3);
-    estimateBox->addLayout(timeRow);
+    timeColumn->addWidget(m_time);
+    m_timeNote = text({}, "trainingEstimateNote");
+    m_timeNote->setObjectName("trainingEstimateTimeNote");
+    timeColumn->addWidget(m_timeNote);
+    estimateBox->addLayout(timeColumn, 2);
     form->addWidget(estimate);
+    form->addStretch(1);
     scroll->setWidget(body);
     auto *bodyBand = band(shortScreen ? 8 : 14, shortScreen ? 6 : 10);
     bodyBand->setContentsMargins(pad - 4, shortScreen ? 8 : 14, pad - 12, shortScreen ? 6 : 10);   // the form keeps 4px / 12px of its own
@@ -611,13 +641,18 @@ void NewRunDialog::queueEstimate() {
 
 void NewRunDialog::requestEstimate() {
     if (!m_configuring || !m_estimate) return;
-    auto setEstimate = [this](const QString &memory, const QString &note, int percent, const QString &time) {
+    auto setEstimate = [this](const QString &memory, const QString &note, int percent, const QString &time, const QString &timeNote = QString()) {
         m_estimate->setText(memory);
         m_estimateNote->setText(note);
         m_estimateNote->setVisible(!note.isEmpty());
         m_memoryBar->setVisible(percent >= 0);
         if (percent >= 0) m_memoryBar->setValue(qMin(100, percent));
+        // Green while it fits with room, amber when tight, red past what is available.
+        const QString tone = percent < 0 ? QString() : percent > 100 ? "error" : percent > 85 ? "warn" : "ok";
+        if (m_memoryBar->property("tone").toString() != tone) { m_memoryBar->setProperty("tone", tone); m_memoryBar->update(); }
         m_time->setText(time);
+        m_timeNote->setText(timeNote);
+        m_timeNote->setVisible(!timeNote.isEmpty());
     };
     const auto draft = recipe();
     const auto base = draft["baseModel"].toString(), dataset = draft["dataset"].toString();
@@ -645,18 +680,20 @@ void NewRunDialog::requestEstimate() {
         const auto memory = estimate["memory"].toObject();
         const double low = estimate["memory_low_bytes"].toDouble(), high = estimate["memory_high_bytes"].toDouble();
         const double available = memory["available_bytes"].toDouble();
+        // "7.8 of 12 GB" (the app's one memory reading); the range and the memory kind are in the tooltip.
         QString needed = high > 0 ? TrainingFormat::memoryRange(low, high) : QString("Unknown for this model");
-        if (high > 0 && available > 0) needed += " of " + formatBytes(static_cast<qint64>(available)) + " " + memory["kind"].toString() + " available";
+        if (high > 0 && available > 0) needed = memoryUse(high, available);
         const int percent = high > 0 && available > 0 ? qRound(high / available * 100) : -1;
         QString note = available > 0 && high > available ? advice + "\n" : QString();
         note += "Advisory estimate; actual usage depends on the training workload.";
         // Time only from a matching earlier run on this computer; the backend gives no number otherwise.
         const auto fast = estimate["duration_low_seconds"], slow = estimate["duration_high_seconds"];
-        const QString time = fast.isDouble() && slow.isDouble()
-            ? TrainingTime::duration(fast.toDouble()) + " – " + TrainingTime::duration(slow.toDouble())
-            : QString("Measured after a matching run");
-        setEstimate(needed, note, percent, time);
-        m_estimate->setToolTip(estimate["assumptions"].toString() + "\n" + estimate["detail"].toString());
+        const bool timed = fast.isDouble() && slow.isDouble();
+        const QString quick = timed ? TrainingTime::duration(fast.toDouble()) : QString(), slowest = timed ? TrainingTime::duration(slow.toDouble()) : QString();
+        const QString time = timed ? "≈ " + (quick == slowest ? quick : quick + " – " + slowest) : QString("—");
+        setEstimate(needed, note, percent, time, timed ? "from a matching earlier run" : "Measured after a matching run");
+        m_estimate->setToolTip((high > 0 ? "Estimate " + TrainingFormat::memoryRange(low, high) + (available > 0 ? " of " + formatBytes(static_cast<qint64>(available)) + " " + memory["kind"].toString() + " available" : QString()) + "\n" : QString())
+                               + estimate["assumptions"].toString() + "\n" + estimate["detail"].toString());
         m_time->setToolTip(fast.isDouble() ? "From a finished run with the same model and settings on this computer."
                                            : "Time is estimated from a finished run with the same model, batch, sequence length, precision, rank and target modules.");
         QTimer::singleShot(0, this, &NewRunDialog::fit);   // the estimate (and any warning) may need more room

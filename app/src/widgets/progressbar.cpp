@@ -25,7 +25,9 @@ void ProgressBar::paintEvent(QPaintEvent *event) {
         QPainterPath clip; clip.addRoundedRect(bounds,radius,radius); painter.setClipPath(clip);
         const qreal width=bounds.width()*portion;
         const bool reverse=(layoutDirection()==Qt::RightToLeft)!=invertedAppearance();
-        painter.setBrush(QColor(!isEnabled()?Theme::textMuted():property("neutral").toBool()?Theme::textSecondary():Theme::accentPrimary()));
+        const QString tone=property("tone").toString();   // "ok" | "warn" | "error": a fill that says how well something fits
+        painter.setBrush(QColor(!isEnabled()?Theme::textMuted():tone=="ok"?Theme::statusSuccess():tone=="warn"?Theme::statusWarning()
+                                :tone=="error"?Theme::statusError():property("neutral").toBool()?Theme::textSecondary():Theme::accentPrimary()));
         painter.drawRoundedRect(QRectF(reverse?bounds.right()-width:bounds.left(),bounds.top(),width,bounds.height()),radius,radius);
         painter.setClipping(false);
     }

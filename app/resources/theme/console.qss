@@ -364,8 +364,10 @@ QWidget#trainingPage QLabel#trainingStatValue[compact="true"], QWidget#trainingP
 QDialog#trainingNewRun QLabel#trainingDialogTitle { font-family: @headingFont; font-size: @dialogTitlePxpx; font-weight: 600; }
 QDialog#trainingNewRun QLabel#trainingEyebrow { font-size: 11px; letter-spacing: 1px; color: @textMuted; }
 QDialog#trainingNewRun QLabel#trainingMicro { color: @textMuted; font-size: 11px; }
-QDialog#trainingNewRun QFrame#trainingDialogEstimate { background: transparent; border: 1px solid @divider; border-radius: 5px; }
-QDialog#trainingNewRun QLabel#trainingEstimateValue, QDialog#trainingNewRun QLabel#trainingEstimateTime { font-size: 12px; color: @textPrimary; }
+QDialog#trainingNewRun QFrame#trainingDialogEstimate { background: transparent; border: 1px solid @controlBorder; border-radius: 8px; }
+QDialog#trainingNewRun QLabel#trainingEstimateLabel { font-size: 12px; color: @textSecondary; }
+QDialog#trainingNewRun QLabel#trainingEstimateValue { font-size: 12px; color: @textPrimary; }
+QDialog#trainingNewRun QLabel#trainingEstimateTime { font-family: @headingFont; font-size: 20px; color: @textPrimary; }
 QDialog#trainingNewRun QLabel#trainingEstimateNote { font-size: 11px; color: @textSecondary; }
 QDialog#trainingNewRun QLineEdit, QDialog#trainingNewRun QSpinBox, QDialog#trainingNewRun QDoubleSpinBox, QDialog#trainingNewRun QComboBox { font-size: 12px; }
 QWidget#trainingPage QLabel#trainingRecipeTitle { font-family: @headingFont; font-size: 16px; font-weight: 500; }

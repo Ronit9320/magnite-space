@@ -1027,7 +1027,7 @@ void TrainingPanel::setupHyperparameters(QWidget *parent) {
     m_maxLengthSpin=new SpinBox(m_hyperBox); m_maxLengthSpin->setRange(8,8192); m_maxLengthSpin->setValue(512);
     m_warmupSpin=new DoubleSpinBox(m_hyperBox); m_warmupSpin->setRange(0,1);
     m_warmupSpin->setDecimals(2); m_warmupSpin->setSingleStep(0.01); m_warmupSpin->setValue(0.03);
-    field(2,0,"Target modules",m_targetModules); field(2,1,"Max sequence length",m_maxLengthSpin); field(2,2,"Warmup ratio",m_warmupSpin);
+    field(2,0,"Target modules",m_targetModules); field(2,1,"Sequence length",m_maxLengthSpin); field(2,2,"Warmup ratio",m_warmupSpin);
     m_quantCombo=new ComboBox(m_hyperBox);
     m_quantCombo->addItems({"None","4-bit (NF4)","8-bit (bitsandbytes)"});
     m_quantCombo->setAccessibleName("Quantization");
@@ -1663,8 +1663,8 @@ void TrainingPanel::updateComparison() {
     const auto ac=a["config"].toObject(),bc=b["config"].toObject();
     const QList<QPair<QString,QString>> fields{{"quantization","Weight precision"},{"rank","Rank"},{"alpha","Alpha"},
         {"dropout","Dropout"},{"epochs","Epochs"},{"learning_rate","Learning rate"},{"batch_size","Batch size"},
-        {"max_length","Max sequence length"},{"target_modules","Target modules"},{"warmup_ratio","Warmup ratio"},
-        {"validation_split","Validation holdout"},{"seed","Seed"}};
+        {"max_length","Sequence length"},{"target_modules","Target modules"},{"warmup_ratio","Warmup ratio"},
+        {"validation_split","Validation"},{"seed","Seed"}};
     auto percent=[](const QJsonValue &value) { return value.isDouble() ? QJsonValue(QString::number(value.toDouble()*100,'g',4)+"%") : value; };
     for (const auto &field : fields) {
         if (field.first=="validation_split") row(field.second,percent(ac[field.first]),percent(bc[field.first]));
@@ -1774,8 +1774,7 @@ void TrainingPanel::reuseRun() {
         preset["qlora"]=precision!="none";
         preset["quantization"]=precision=="4bit" ? "4-bit (NF4)" : precision=="8bit" ? "8-bit (bitsandbytes)" : "None";
     }
-    openRunDialog(); m_runDialog->populate(preset);
-    setStatus("Review this draft, then start training or save it as a preset.");
+    openRunDialog(); m_runDialog->populate(preset);   // NR7: the sheet speaks for itself; no "Review this draft" line
 }
 
 void TrainingPanel::refreshTelemetry() {

@@ -2877,13 +2877,47 @@ int runUiCheck(const QString &captures) {
                 for (auto *label : dialog->findChildren<QLabel *>()) sheetTexts << label->text();
                 for (auto *button : dialog->findChildren<QPushButton *>()) sheetTexts << button->text();
                 QStringList missing;
-                for (const char *wanted : {"New training run","Base model","Dataset","Method","Adapter name","LoRA rank","LoRA alpha","Learning rate","Epochs",
-                                           "Batch size","Max sequence length","Validation holdout (%)","Dropout","Seed","Memory needed","Estimated time",
+                for (const char *wanted : {"New training run","Base model","Dataset","Method","Adapter name","Rank","Alpha","Learning rate","Epochs",
+                                           "Batch size","Sequence length","Validation","Dropout","Seed","Memory needed","Estimated time",
                                            "Import…","Load preset…","Save preset…","Cancel","Start training"})
                     if (!sheetTexts.contains(wanted)) missing << wanted;
                 check(missing.isEmpty(),"the New run sheet has the mockup's fields, estimate and actions; missing: "+missing.join(", "));
                 auto *estimateBar=dialog->findChild<QProgressBar *>("trainingEstimateMemory");
                 check(estimateBar && dialog->findChild<QFrame *>("trainingDialogEstimate"),"the estimate has a memory bar");
+                // F7 (NR3–NR6) apply to the wide layout; a screen under 640px (the 2x offscreen one) stacks the fields.
+                if (dialog->screen()->availableGeometry().width()<640) check(true,"New run layout checks need a wide screen (they run at 1x)");
+                else {
+                    // F7 (NR3–NR7): the mockup's layout.
+                    auto at=[dialog](QWidget *w) { return w ? w->mapTo(dialog,QPoint()) : QPoint(-1,-1); };
+                    auto *model=dialog->findChild<QWidget *>("trainingDraft_baseModel"), *data=dialog->findChild<QWidget *>("trainingDraft_dataset");
+                    auto *import=dialog->findChild<QWidget *>("trainingDraftImportMenu"), *name=dialog->findChild<QWidget *>("trainingDraft_adapterName");
+                    auto *methodTabs=dialog->findChild<SegmentedTabBar *>("trainingDraftMethodTabs");
+                    check(model && data && import && at(data).x()>at(model).x()+model->width() && qAbs(at(data).y()-at(model).y())<4 &&
+                          at(import).x()>at(data).x()+data->width()-1 && qAbs(at(import).y()+import->height()/2-at(data).y()-data->height()/2)<4,
+                          "Base model | Dataset side by side, with Import… inline at the dataset's right (NR3)");
+                    check(methodTabs && methodTabs->isVisible() && methodTabs->count()==2 && methodTabs->tabText(0)=="LoRA" && methodTabs->tabText(1).startsWith("QLoRA (") &&
+                          name && qAbs(at(name).y()+name->height()/2-at(methodTabs).y()-methodTabs->height()/2)<6 && at(name).x()>at(methodTabs).x()+methodTabs->width() &&
+                          !dialog->findChild<QComboBox *>("trainingDraft_method")->isVisible(),
+                          "Method is a LoRA | QLoRA segmented control with the adapter name beside it (NR4)");
+                    QStringList grid; QList<int> rows;
+                    for (const char *key : {"rank","alpha","learningRate","epochs","batchSize","maxLength","validationSplit","dropout"})
+                        if (auto *editor=dialog->findChild<QWidget *>(QString("trainingDraft_")+key)) { rows << at(editor).y(); grid << QString::number(at(editor).x()); }
+                    check(rows.size()==8 && rows[0]==rows[3] && rows[4]==rows[7] && rows[4]>rows[0] && grid[0]==grid[4] && grid[3]==grid[7],
+                          "the settings are a four-column grid of two rows (NR5)");
+                    auto *estimateCard=dialog->findChild<QFrame *>("trainingDialogEstimate");
+                    auto *timeValue=dialog->findChild<QLabel *>("trainingEstimateTime");
+                    auto *rule=estimateCard?estimateCard->findChild<QFrame *>("hairline"):nullptr;
+                    check(estimateCard && rule && timeValue && at(timeValue).x()>at(rule).x() && at(estimateBar).x()<at(rule).x() &&
+                          timeValue->font().pixelSize()>dialog->findChild<QLabel *>("trainingEstimateValue")->font().pixelSize(),
+                          "the estimate card has memory and its bar at the left, a divider, then the time large at the right (NR6)");
+                    auto *load=dialog->findChild<QWidget *>("trainingLoadPreset"), *save=dialog->findChild<QWidget *>("trainingDraftSave");
+                    auto *cancel=dialog->findChild<QWidget *>("trainingDraftCancel"); auto *start=dialog->findChild<QPushButton *>("primaryBtn");
+                    QStringList allTexts; for (auto *label : dialog->findChildren<QLabel *>()) allTexts << label->text();
+                    for (auto *label : training.findChildren<QLabel *>()) allTexts << label->text();
+                    check(load && save && cancel && start && at(load).x()<at(save).x() && at(save).x()<at(cancel).x() && at(cancel).x()<at(start).x() &&
+                          start->property("primary").toBool() && allTexts.filter("Review this draft").isEmpty(),
+                          "the footer has the presets at the left and Cancel + Start training at the right; no Review this draft line (NR7)");
+                }
                 check(training.settingsJson()==savedRecipe,"duplicating a run leaves the saved next recipe unchanged");
                 auto *dialogScroll=dialog->findChild<QScrollArea *>("trainingDialogScroll");
                 auto *advanced=dialog->findChild<QPushButton *>("trainingDraftAdvanced"); advanced->setChecked(true); pump(100);

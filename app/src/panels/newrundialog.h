@@ -58,6 +58,7 @@ private:
     QPointer<QLabel> m_estimate;        // memory needed: "x – y of z" or why there is no number
     QPointer<QLabel> m_estimateNote;    // what to change when it does not fit, and that it is advisory
     QPointer<QLabel> m_time;            // estimated time
+    QPointer<QLabel> m_timeNote;        // where the time comes from
     QPointer<QProgressBar> m_memoryBar; // the high estimate against the memory available, measured
     QPointer<QPushButton> m_start;
     QTimer *m_estimateTimer = nullptr;

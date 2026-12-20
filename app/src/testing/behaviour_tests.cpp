@@ -769,9 +769,11 @@ void memoryAdviceChecks() {
     const QString estimate = estimateText();
     check(!estimate.contains("batch"), "batch 1 is not told to use a smaller batch: " + estimate);
     check(estimate.contains("shorter max sequence length"), "a 512-token run is told to shorten it: " + estimate);
-    check(estimate.contains("~7.8 GB of 5.0 GB unified memory available") && !estimate.contains("7.8 GB–7.8 GB"), "a range that rounds to one value shows once, against what is available: " + estimate);
+    check(estimate.contains("7.8 GB of 5.0 GB") && !estimate.contains("7.8 GB–7.8 GB") && block->findChild<QLabel *>("trainingEstimateValue")->toolTip().contains("unified memory available"),
+          "memory needed reads against what is available (kind in the tooltip): " + estimate);
     auto *bar = dialog->findChild<QProgressBar *>("trainingEstimateMemory");
     check(bar && bar->isVisibleTo(dialog) && bar->value() == 100, "the memory bar is full when the estimate exceeds what is available");
+    check(bar && bar->property("tone") == "error", "a bar past what is available is red");
     check(estimate.contains("Measured after a matching run"), "with no matching earlier run the time is not invented: " + estimate);
     dialog->reject();
 }
@@ -817,12 +819,14 @@ void trainingLabelChecks() {
         comparison[table->item(row, 0)->text()] = table->item(row, 1)->text();
     }
     const QStringList retired{"Held-out validation", "Max length", "Maximum sequence", "Maximum length", "Max sequence", "Sequence",
-                              "Import file...", "Import file…", "Validation fraction", "Configure & start ↗", "Start local training ↗"};
+                              "Import file...", "Import file…", "Validation fraction", "Configure & start ↗", "Start local training ↗",
+                              "Max sequence length", "Validation holdout (%)", "Validation holdout", "LoRA rank", "LoRA alpha"};
     for (const auto &old : retired) check(!texts.contains(old), "retired label is gone: " + old);
-    for (const auto &wanted : {"Max sequence length", "Validation holdout (%)", "Validation holdout"})
+    // NR5/TR13: the mockup's names, the same on every screen.
+    for (const auto &wanted : {"Sequence length", "Validation", "Rank", "Alpha"})
         check(texts.contains(wanted), QString("unified label is used: ") + wanted);
-    check(comparison.value("Validation holdout") == "10%", "comparison shows the holdout as a percentage: " + comparison.value("Validation holdout"));
-    check(comparison.value("Max sequence length") == "512", "comparison names the sequence length the same way: " + comparison.value("Max sequence length"));
+    check(comparison.value("Validation") == "10%", "comparison shows the holdout as a percentage: " + comparison.value("Validation"));
+    check(comparison.value("Sequence length") == "512", "comparison names the sequence length the same way: " + comparison.value("Sequence length"));
 }
 
 // Items 15 and 21, rewritten for Task 6.1: before any run Training is one "Train your first adapter" state
