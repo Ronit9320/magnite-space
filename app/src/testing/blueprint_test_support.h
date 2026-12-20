@@ -1,5 +1,6 @@
 #pragma once
 
+#include "panels/blueprintpanel.h"
 #include "panels/blueprintpreview.h"
 #include "widgets/blueprintview.h"
 
@@ -24,6 +25,12 @@ inline void pump(int ms = 15) {
     QEventLoop loop;
     QTimer::singleShot(ms, &loop, &QEventLoop::quit);
     loop.exec();
+}
+
+// The panel starts on the project launcher; checks that work in a workflow open My workflows first.
+inline void openHome(BlueprintPanel &panel, BlueprintPreview &preview) {
+    panel.openProject(preview.projectOf({}));
+    pump();
 }
 
 template<class Widget>

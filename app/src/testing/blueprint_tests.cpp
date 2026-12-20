@@ -583,8 +583,14 @@ int runBlueprintChecks(const QString &captures) {
     panel.show();
     pump();
 
+    auto *launcher = panel.findChild<QWidget *>("projectLauncher");
+    check(launcher && launcher->isVisible() && !visibleButton(panel, "Create new")
+              && !panel.findChild<BlueprintView *>()->isVisible(),
+          "Blueprints starts on the project launcher with no open graph");
+    openHome(panel, preview);
     auto *create = visibleButton(panel, "Create new");
-    check(create && !panel.findChild<BlueprintView *>()->isVisible(), "library starts with Create new and no open graph");
+    check(create && !panel.findChild<BlueprintView *>()->isVisible(),
+          "opening My workflows shows its library with Create new and no open graph");
     capture(panel, "blueprints-library-dark");
     if (create) {
         create->click();

@@ -33,12 +33,18 @@ class QVBoxLayout;
 
 class ConversationRunPanel;
 
+class BlueprintLauncher;
+
 class BlueprintPanel : public QWidget {
     Q_OBJECT
 public:
     explicit BlueprintPanel(BlueprintPreview *preview, QWidget *parent = nullptr);
     void openRun(const QString &id);
+    // The project's own list of blueprints (the open project's library).
     void showLibrary();
+    // The project launcher: every project, its details and the templates.
+    void showProjects();
+    void openProject(const QString &id);
     // The page that names a new Blueprint (Home's "New blueprint" and the library's Create).
     void showCreatePage();
     // Opens one saved Blueprint in the editor (search).
@@ -56,6 +62,7 @@ protected:
 private:
     void showRecentRuns();
     void setupLibrary(QVBoxLayout *page);
+    void newProject(const QString &templateId);
     void refreshLibrary();
     void showBlueprint(const QJsonObject &graph);
     void showRun(const QString &id, const QJsonObject &run);
@@ -137,6 +144,9 @@ private:
 
     QStackedWidget *m_pages;
     QWidget *m_library;
+    QWidget *m_launcherPage = nullptr;
+    BlueprintLauncher *m_launcher = nullptr;
+    QLabel *m_libraryTitle = nullptr;
     QWidget *m_libraryTools = nullptr;
     QLineEdit *m_librarySearch = nullptr;
     ComboBox *m_libraryFilter = nullptr;

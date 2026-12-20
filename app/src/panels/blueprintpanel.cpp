@@ -1,4 +1,5 @@
 #include "panels/blueprintpanel.h"
+#include "panels/blueprintlauncher.h"
 #include "panels/blueprintui.h"
 
 #include "attachments.h"
@@ -80,6 +81,14 @@ BlueprintPanel::BlueprintPanel(BlueprintPreview *preview, QWidget *parent)
     root->addWidget(m_pages);
     m_pages->addWidget(m_library);
     m_pages->addWidget(m_workspace);
+    m_launcherPage = new QWidget;
+    auto *launcher = new QVBoxLayout(m_launcherPage);
+    launcher->setContentsMargins(12, 0, 12, 0);
+    m_launcher = new BlueprintLauncher(m_preview);
+    launcher->addWidget(m_launcher);
+    m_pages->addWidget(m_launcherPage);
+    connect(m_launcher, &BlueprintLauncher::openRequested, this, &BlueprintPanel::openProject);
+    connect(m_launcher, &BlueprintLauncher::newProjectRequested, this, &BlueprintPanel::newProject);
     setupCreatePage();
     auto *library = new QVBoxLayout(m_library);
     // The library page lines up with the 32px gutter the other panels use;
@@ -150,6 +159,9 @@ BlueprintPanel::BlueprintPanel(BlueprintPreview *preview, QWidget *parent)
     });
     connect(m_bar, &BlueprintTopBar::fullscreenClicked, this, &BlueprintPanel::toggleFullscreen);
     connect(m_preview, &BlueprintPreview::savedChanged, this, &BlueprintPanel::refreshLibrary);
+    connect(m_preview, &BlueprintPreview::projectsChanged, this, [this] {
+        if (m_pages->currentWidget() == m_library) refreshLibrary();
+    });
     connect(m_preview, &BlueprintPreview::runChanged, this, [this](const QString &id) {
         // The list shows each blueprint's last status; progress within a run does not change it.
         const auto status = m_preview->run(id)["status"].toString();
@@ -179,8 +191,24 @@ BlueprintPanel::BlueprintPanel(BlueprintPreview *preview, QWidget *parent)
         m_service->setText(m_preview->serviceError());
         m_service->setVisible(!m_service->text().isEmpty());
     }
+    showProjects();
+}
+
+void BlueprintPanel::showProjects() {
+    ++m_navigation;
+    m_preview->refreshProjects();
+    m_launcher->refresh();
+    if (!m_preview->currentProject().isEmpty()) m_launcher->select(m_preview->currentProject());
+    m_pages->setCurrentWidget(m_launcherPage);
+}
+
+void BlueprintPanel::openProject(const QString &id) {
+    m_preview->setCurrentProject(id);
+    m_launcher->select(id);
     showLibrary();
 }
+
+void BlueprintPanel::newProject(const QString &) {}
 
 void BlueprintPanel::showLibrary() {
     ++m_navigation;
@@ -264,8 +292,14 @@ void BlueprintPanel::setupLibrary(QVBoxLayout *page) {
     auto *header = new QHBoxLayout;
     header->setSpacing(8);
     header->setContentsMargins(0, 0, 6, 0);  // the list below leaves 6px for its scroll bar
+    auto *back = action("‹ Projects", false, true);
+    back->setObjectName("projectBack");
+    back->setAccessibleName("Back to projects");
+    connect(back, &Button::clicked, this, &BlueprintPanel::showProjects);
+    header->addWidget(back, 0, Qt::AlignVCenter);
     auto *titles = new QVBoxLayout;
-    titles->addWidget(label("Blueprints", "hubPageTitle"));
+    m_libraryTitle = label("Blueprints", "hubPageTitle");
+    titles->addWidget(m_libraryTitle);
     header->addLayout(titles, 1);
     const auto headerAction = [this, header](const QString &text, const QString &icon) {
         auto *button = action(text);
@@ -329,7 +363,13 @@ void BlueprintPanel::setupLibrary(QVBoxLayout *page) {
 
 void BlueprintPanel::refreshLibrary() {
     clear(m_libraryBody);
-    const auto saved = m_preview->saved();
+    // An open project lists only its own blueprints.
+    const auto projectId = m_preview->currentProject();
+    const auto project = m_preview->project(projectId);
+    m_libraryTitle->setText(project.isEmpty() ? QString("Blueprints") : project["name"].toString());
+    QJsonArray saved;
+    for (const auto &value : m_preview->saved())
+        if (project.isEmpty() || m_preview->projectOf(value.toObject()) == projectId) saved.append(value);
     m_libraryTools->setVisible(!saved.isEmpty());
     m_libraryCount->setVisible(!saved.isEmpty());
     const auto query = m_librarySearch->text().trimmed();
@@ -473,6 +513,7 @@ void BlueprintPanel::createBlueprint() {
     QJsonObject graph{{"id", id}, {"revision", m_preview->live() ? 0 : 1}, {"name", name},
         {"description", m_newDescription->toPlainText().trimmed().left(160)}, {"nodes", QJsonArray{}}, {"edges", QJsonArray{}}};
     if (m_preview->live()) graph["dirty"] = true;
+    if (!m_preview->currentProject().isEmpty()) graph["project_id"] = m_preview->currentProject();
     if (!m_preview->saveBlueprint(graph)) {
         m_createError->setText("The blueprint could not be saved.");
         m_createError->show();

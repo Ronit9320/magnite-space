@@ -99,6 +99,8 @@ set(MAGNITE_SOURCES
     src/panels/blueprintdetails.h
     src/panels/blueprintinspector.cpp
     src/panels/blueprintinspector.h
+    src/panels/blueprintlauncher.cpp
+    src/panels/blueprintlauncher.h
     src/panels/blueprintlibrarydock.cpp
     src/panels/blueprintlibrarydock.h
     src/panels/blueprintnodedialog.cpp

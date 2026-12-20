@@ -1,0 +1,70 @@
+#pragma once
+
+#include <QJsonObject>
+#include <QWidget>
+
+class BlueprintPreview;
+class Button;
+class HubElideLabel;
+class QGraphicsView;
+class QLabel;
+class QLineEdit;
+class QStackedWidget;
+class QTreeWidget;
+class QTreeWidgetItem;
+class QVBoxLayout;
+class SegmentedTabBar;
+
+// The Blueprints start page: every project as a row (tint tile, name, folder, workflow count, last run,
+// modified), a detail pane for the selected one, and the bundled templates. Opening a project, starting a new
+// one and locating a missing folder are reported; the panel decides what to show next.
+class BlueprintLauncher : public QWidget {
+    Q_OBJECT
+public:
+    explicit BlueprintLauncher(BlueprintPreview *preview, QWidget *parent = nullptr);
+    void refresh();
+    QString selected() const;
+    void select(const QString &id);
+
+signals:
+    void openRequested(const QString &id);
+    void newProjectRequested(const QString &templateId);
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override;
+    void changeEvent(QEvent *event) override;
+    void showEvent(QShowEvent *event) override;
+
+private:
+    QTreeWidgetItem *addRow(const QJsonObject &project);
+    void showDetail();
+    void locate(const QString &id);
+    void refreshTemplates();
+    void activate(QTreeWidgetItem *item);
+    void fitColumns();
+
+    BlueprintPreview *m_preview;
+    SegmentedTabBar *m_tabs;
+    QStackedWidget *m_pages;
+    QLineEdit *m_filter;
+    QTreeWidget *m_list;
+    QLabel *m_empty;
+    QWidget *m_detail;
+    QGraphicsView *m_graph;
+    QLabel *m_graphNote;
+    HubElideLabel *m_detailName;
+    HubElideLabel *m_detailFolder;
+    QLabel *m_detailDescription;
+    QLabel *m_missing;
+    QLabel *m_workflows;
+    QLabel *m_files;
+    QLabel *m_runs;
+    QLabel *m_model;
+    QLabel *m_lastRun;
+    Button *m_open;
+    Button *m_reveal;
+    Button *m_locate;
+    QVBoxLayout *m_templates;
+    QString m_selected;
+    quint64 m_detailRequest = 0;
+};

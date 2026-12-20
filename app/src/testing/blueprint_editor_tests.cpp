@@ -5,6 +5,7 @@
 #include "panels/blueprintbindingfields.h"
 #include "panels/blueprintdetails.h"
 #include "panels/blueprintinspector.h"
+#include "panels/hubdetailpage.h"
 #include "panels/blueprintlibrarydock.h"
 #include "panels/blueprintnodefields.h"
 #include "panels/blueprintpanel.h"
@@ -31,6 +32,7 @@
 #include <QDir>
 #include <QSet>
 #include <QSettings>
+#include <QTreeWidget>
 #include <QMenu>
 #include <QRegularExpression>
 #include <QTabWidget>
@@ -576,6 +578,7 @@ bool hasEdge(const QJsonObject &graph, const QJsonObject &wanted) {
 
 void checkPanelCanvas(BlueprintPreview &preview) {
     BlueprintPanel panel(&preview);
+    openHome(panel, preview);
     panel.resize(1120, 720);
     panel.show();
     pump();
@@ -852,6 +855,7 @@ QStringList menuTexts(QPushButton *button) {
 void checkShell(BlueprintPreview &preview, const QString &captures) {
     Theme::setDark(true);  // the captures are of the dark editor
     BlueprintPanel panel(&preview);
+    openHome(panel, preview);
     panel.resize(1120, 720);
     panel.show();
     pump();
@@ -996,6 +1000,7 @@ void checkShell(BlueprintPreview &preview, const QString &captures) {
 void checkWorkspaceFixes(BlueprintPreview &preview, const QString &captures) {
     Theme::setDark(true);
     BlueprintPanel panel(&preview);
+    openHome(panel, preview);
     panel.resize(1120, 720);
     panel.show();
     const auto cnt = preview.makeNode("count", "cnt", 0, 0);
@@ -1297,6 +1302,7 @@ void checkFieldWidgets(BlueprintPreview &preview) {
 void checkInspector(BlueprintPreview &preview) {
     Theme::setDark(true);
     BlueprintPanel panel(&preview);
+    openHome(panel, preview);
     panel.resize(1120, 720);
     panel.show();
     pump();
@@ -1465,6 +1471,7 @@ void checkLibrary(BlueprintPreview &preview) {
           "a library entry survives the drag payload");
 
     BlueprintPanel panel(&preview);
+    openHome(panel, preview);
     panel.resize(1120, 720);
     panel.show();
     pump();
@@ -1543,6 +1550,7 @@ void checkLibrary(BlueprintPreview &preview) {
 void checkQuickAdd(BlueprintPreview &preview) {
     Theme::setDark(true);
     BlueprintPanel panel(&preview);
+    openHome(panel, preview);
     panel.resize(1120, 720);
     panel.show();
     pump();
@@ -1639,6 +1647,7 @@ void checkQuickAdd(BlueprintPreview &preview) {
 void checkCanvasRun(BlueprintPreview &preview) {
     Theme::setDark(true);
     BlueprintPanel panel(&preview);
+    openHome(panel, preview);
     panel.resize(1120, 720);
     panel.show();
     pump();
@@ -1780,6 +1789,7 @@ void checkDetails(BlueprintPreview &preview) {
     if (!missing.isEmpty()) fprintf(stderr, "[blueprint-editor] missing docs: %s\n", qPrintable(missing.join(", ")));
 
     BlueprintPanel panel(&preview);
+    openHome(panel, preview);
     panel.resize(1120, 720);
     panel.show();
     pump();
@@ -1904,6 +1914,7 @@ void checkPolish(BlueprintPreview &preview, const QString &captures) {
     preview.saveBlueprint(example);
     const auto firstId = example["nodes"].toArray().at(0).toObject()["id"].toString();
     BlueprintPanel panel(&preview);
+    openHome(panel, preview);
     panel.resize(1104, 720);
     panel.show();
     pump();
@@ -2081,6 +2092,7 @@ void checkReviewFixes(BlueprintPreview &preview) {
 
     // Edits don't refit the camera once a graph is open.
     BlueprintPanel panel(&preview);
+    openHome(panel, preview);
     panel.resize(1120, 720);
     panel.show();
     pump();
@@ -2456,12 +2468,134 @@ void checkModelInspectorFit(BlueprintPreview &fixture, const QString &captures) 
     Theme::setDark(true);
 }
 
+// The project launcher: every project as a row with My workflows first, a detail pane for the selection, a
+// Locate button for a missing folder, Enter to open, and long names and paths elided rather than cut.
+void checkLauncher(BlueprintPreview &preview, const QString &captures) {
+    const bool original = Theme::isDark();
+    preview.setCurrentProject({});
+    BlueprintPanel panel(&preview);
+    panel.resize(1120, 720);
+    panel.show();
+    pump(60);
+    auto *launcher = panel.findChild<QWidget *>("projectLauncher");
+    auto *list = panel.findChild<QTreeWidget *>("projectList");
+    auto *detail = panel.findChild<QWidget *>("projectDetail");
+    check(launcher && launcher->isVisible() && list && detail, "Blueprints opens on the project launcher");
+    if (!launcher || !list || !detail) return;
+    for (const QString name : {"projectTabs", "projectFilter", "projectOpenFolder", "projectNew"}) {
+        auto *widget = launcher->findChild<QWidget *>(name);
+        check(widget && widget->isVisible(), qUtf8Printable("the launcher header shows " + name));
+    }
+    QStringList names;
+    for (int i = 0; i < list->topLevelItemCount(); ++i) names << list->topLevelItem(i)->data(0, Qt::AccessibleTextRole).toString();
+    check(names.size() == 4 && names.first() == "My workflows" && names.contains("Examples") && names.contains("Invoice sorter")
+              && names.contains("Quarterly reports"),
+          qUtf8Printable("the launcher lists the fixture projects with My workflows first: " + names.join(", ")));
+    const auto row = [&](const QString &name) -> QTreeWidgetItem * {
+        for (int i = 0; i < list->topLevelItemCount(); ++i)
+            if (list->topLevelItem(i)->data(0, Qt::AccessibleTextRole).toString() == name) return list->topLevelItem(i);
+        return nullptr;
+    };
+    const auto named = [&](const char *name) -> HubElideLabel * {
+        for (auto *label : detail->findChildren<QLabel *>(name))
+            if (label->isVisible()) return dynamic_cast<HubElideLabel *>(label);
+        return nullptr;
+    };
+    const auto statValue = [&](int index) {
+        const auto values = detail->findChildren<QLabel *>("projectStatValue");
+        return index < values.size() ? values[index]->text() : QString();
+    };
+    auto *open = detail->findChild<QPushButton *>("projectOpen");
+    auto *locate = detail->findChild<QPushButton *>("projectLocate");
+    auto *reveal = detail->findChild<QPushButton *>("projectReveal");
+
+    list->setCurrentItem(row("Invoice sorter"));
+    pump(60);
+    auto *detailName = named("projectDetailName");
+    auto *detailFolder = named("projectFolder");
+    check(detailName && detailName->fullText() == "Invoice sorter" && detailFolder
+              && detailFolder->fullText() == "~/Magnite/projects/invoice-sorter" && statValue(0) == "3",
+          "selecting a row fills the detail pane with its name, folder and workflow count");
+    check(open && open->isVisible() && reveal && reveal->isVisible() && locate && !locate->isVisible(),
+          "a project with its folder shows Open project and Show in folder");
+
+    list->setCurrentItem(row("Quarterly reports"));
+    pump(60);
+    auto *missingRow = row("Quarterly reports");
+    auto *missingCell = missingRow ? list->itemWidget(missingRow, 0) : nullptr;
+    auto *missingPath = missingCell ? dynamic_cast<HubElideLabel *>(missingCell->findChild<QLabel *>("projectFolderMissing")) : nullptr;
+    check(missingPath && missingPath->fullText().startsWith("Folder missing · "), "a row whose folder is gone says Folder missing");
+    check(locate && locate->isVisible() && open && !open->isVisible() && visibleText(*detail, "Folder missing"),
+          "the missing-folder project shows Locate… and no Open project");
+
+    if (!captures.isEmpty()) {
+        QDir().mkpath(captures);
+        for (const bool dark : {true, false}) {
+            Theme::setDark(dark);
+            list->setCurrentItem(row("Invoice sorter"));
+            pump(120);
+            panel.grab().save(QDir(captures).filePath(QString("blueprints-projects-%1.png").arg(dark ? "dark" : "light")));
+        }
+        Theme::setDark(original);
+    }
+
+    // Long names and folders elide with the whole text in a tooltip; nothing is cut at an edge.
+    const QString longName = "Quarterly vendor invoice reconciliation for the regional finance and procurement teams";
+    const QString longFolder = QDir::homePath() + "/Magnite/projects/quarterly-vendor-invoice-reconciliation-for-the-"
+                               "regional-finance-and-procurement-teams";
+    QString longId;
+    preview.createProject({{"name", longName}, {"folder", longFolder}, {"tint", "green"}},
+                          [&](const QJsonObject &made, const QString &) { longId = made["id"].toString(); });
+    pump(60);
+    auto *longRow = row(longName);
+    list->setCurrentItem(longRow);
+    pump(80);
+    auto *longCell = longRow ? list->itemWidget(longRow, 0) : nullptr;
+    auto *rowName = longCell ? dynamic_cast<HubElideLabel *>(longCell->findChild<QLabel *>("projectName")) : nullptr;
+    auto *rowFolder = longCell ? dynamic_cast<HubElideLabel *>(longCell->findChild<QLabel *>("projectFolder")) : nullptr;
+    detailName = named("projectDetailName");
+    detailFolder = named("projectFolder");
+    const auto elided = [](HubElideLabel *label) {
+        return label && label->text().endsWith(QChar(0x2026)) && label->toolTip().contains(label->fullText());
+    };
+    check(elided(rowName) && elided(rowFolder) && elided(detailName) && elided(detailFolder),
+          "a long project name and folder elide in the row and the detail pane, whole in the tooltip");
+    for (const int size : {1, 2}) {
+        QSettings().setValue("appearance/interfaceSize", size);
+        Theme::applyPreferences();
+        pump(80);
+        check(TextFit::clippedText(launcher).isEmpty(), qUtf8Printable(TextFit::describe(TextFit::sizeName(size), "project launcher",
+                                                                                         TextFit::clippedText(launcher))));
+    }
+    QSettings().setValue("appearance/interfaceSize", 1);
+    Theme::applyPreferences();
+    if (!longId.isEmpty()) preview.deleteProject(longId, [](const QJsonObject &, const QString &) {});
+    pump(60);
+
+    // Enter on a selected row opens that project's workflows.
+    list->setCurrentItem(row("Invoice sorter"));
+    list->setFocus();
+    pump(30);
+    key(list, Qt::Key_Return);
+    pump(60);
+    auto *back = panel.findChild<QPushButton *>("projectBack");
+    check(preview.currentProject() == "fixture-invoices" && !launcher->isVisible() && back && back->isVisible()
+              && visibleText(panel, "Invoice sorter"),
+          "Enter opens the selected project");
+    if (back) back->click();
+    pump(60);
+    check(launcher->isVisible() && list->currentItem() && list->currentItem()->data(0, Qt::AccessibleTextRole) == "Invoice sorter",
+          "Back to projects returns to the launcher with the project still selected");
+    preview.setCurrentProject({});
+}
+
 int runBlueprintEditorChecks(const QString &captures) {
     g_failures = 0;
     const bool original = Theme::isDark();
     Theme::setDark(true);
     BlueprintPreview preview(nullptr, false);
     checkStyle();
+    checkLauncher(preview, captures);
     checkScene(preview);
     checkView(preview);
     checkConnecting(preview);
