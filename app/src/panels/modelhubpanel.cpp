@@ -197,6 +197,16 @@ void clearLayout(QLayout *layout) {
     }
 }
 
+// A page body with the workspace's side margins (the list page draws its own full-width lines instead).
+QWidget *padded(QWidget *body, QWidget *parent, int top = 16) {
+    auto *box = new QWidget(parent);
+    auto *layout = new QVBoxLayout(box);
+    layout->setContentsMargins(24, top, 24, 0);
+    layout->setSpacing(0);
+    layout->addWidget(body);
+    return box;
+}
+
 QWidget *scrollPage(QWidget *body, QWidget *parent) {
     auto *scroll = new QScrollArea(parent);
     scroll->setObjectName("cardScroll");
@@ -218,6 +228,8 @@ int dialogRoom(const QWidget *panel) {
 ModelHubPanel::ModelHubPanel(QWidget *parent)
     : BasePanel("Model hub", parent, true) {
     setObjectName("modelHubPanel");
+    embedInWorkspace();   // edge to edge: the toolbar and list draw full-width divider lines (D1)
+    contentLayout()->setSpacing(0);
     m_pages = new QStackedWidget(this);
     contentLayout()->addWidget(m_pages, 1);
     setupDiscovery();
@@ -225,20 +237,24 @@ ModelHubPanel::ModelHubPanel(QWidget *parent)
     m_detailLayout = new QVBoxLayout(m_details);
     m_detailLayout->setContentsMargins(0, 0, 0, 16);
     m_detailLayout->setSpacing(18);
-    m_pages->addWidget(scrollPage(m_details, m_pages));
+    m_pages->addWidget(scrollPage(padded(m_details, m_pages), m_pages));
     m_datasetView = new DatasetHubView(m_pages);
-    m_pages->addWidget(scrollPage(m_datasetView, m_pages));
+    m_pages->addWidget(scrollPage(padded(m_datasetView, m_pages, 12), m_pages));
     connect(m_datasetView, &DatasetHubView::datasetsChanged, this, &ModelHubPanel::datasetsChanged);
     connect(m_datasetView, &DatasetHubView::pageChanged, this, [this] {
         if (auto *scroll = qobject_cast<QScrollArea *>(m_pages->widget(2))) scroll->verticalScrollBar()->setValue(0);
     });
     // One toolbar over both lists: Models | Datasets, then the model list's search, sort and Filters.
-    auto *toolbar = new QHBoxLayout;
+    auto *toolbarBox = new QWidget(this);
+    toolbarBox->setObjectName("hubToolbar");
+    auto *toolbar = new QHBoxLayout(toolbarBox);
+    toolbar->setContentsMargins(24, 10, 24, 10);
     toolbar->setSpacing(10);
     m_kind = new QWidget(this);
     m_kind->setObjectName("hubKind");
+    m_kind->setAttribute(Qt::WA_StyledBackground);
     auto *views = new QHBoxLayout(m_kind);
-    views->setContentsMargins(0, 0, 0, 0);
+    views->setContentsMargins(2, 2, 2, 2);   // a bordered group (D2)
     views->setSpacing(2);
     m_viewTabs = new QButtonGroup(this);
     for (const auto &name : {QString("Models"), QString("Datasets")}) {
@@ -256,7 +272,9 @@ ModelHubPanel::ModelHubPanel(QWidget *parent)
     toolbar->addWidget(m_kind);
     toolbar->addWidget(m_modelTools, 1);
     toolbar->addStretch(0);   // takes the row when the model tools are hidden (a model's page, Datasets)
-    contentLayout()->insertLayout(contentLayout()->indexOf(m_pages), toolbar);
+    const int pagesAt = contentLayout()->indexOf(m_pages);
+    contentLayout()->insertWidget(pagesAt, toolbarBox);
+    contentLayout()->insertWidget(pagesAt + 1, UiKit::hairline(Qt::Horizontal, this));
     connect(m_viewTabs, &QButtonGroup::idClicked, this, [this](int id) { if (id == 1) showDatasets(); else showModels(); });
     // Opening a model page from elsewhere (Library, search) is the Models view again.
     connect(m_pages, &QStackedWidget::currentChanged, this, [this](int index) {
@@ -287,6 +305,7 @@ ModelHubPanel::ModelHubPanel(QWidget *parent)
     m_downloadStrip->hide();
     m_status = label("Connect to the backend to discover models.", "statusLabel", this);
     m_status->setProperty("hubFooter", true);   // a divider separates it from the scrolling cards
+    m_status->setContentsMargins(24, 0, 24, 0);
     contentLayout()->addWidget(m_status);
     connect(m_cancelButton, &QPushButton::clicked, this, &ModelHubPanel::cancelDownload);
     setDownloadManager(new DownloadManager(this));
@@ -307,7 +326,7 @@ void ModelHubPanel::setupDiscovery() {
     m_search = new QLineEdit(m_modelTools);
     m_search->setObjectName("hubSearch");
     m_search->setAccessibleName("Search Hub models");
-    m_search->setPlaceholderText("Search models, publishers or capabilities");
+    m_search->setPlaceholderText("Search Hugging Face models: qwen, llama, coder…");
     m_search->setClearButtonEnabled(true);
     m_search->addAction(Theme::coloredIcon("search", QColor(Theme::textMuted()), 16), QLineEdit::LeadingPosition);
     m_searchDelay = new QTimer(this);
@@ -323,8 +342,9 @@ void ModelHubPanel::setupDiscovery() {
     m_filterButton = new Button("Filters", m_modelTools);
     m_filterButton->setObjectName("hubFilters");
     m_filterButton->setAccessibleName("Filter models");
-    m_filterButton->setIcon(Theme::coloredIcon("sliders-horizontal", QColor(Theme::textSecondary()), 14));
-    m_filterButton->setProperty("themeIcon", "sliders-horizontal");
+    m_filterButton->setIcon(Theme::coloredIcon("list-filter", QColor(Theme::textSecondary()), 14));
+    m_filterButton->setProperty("themeIcon", "list-filter");
+    m_filterButton->setProperty("outlined", true);
     auto *filterBox = new QWidget(m_modelTools);
     auto *filterRow = new QHBoxLayout(filterBox);
     filterRow->setContentsMargins(0, 0, 0, 0);
@@ -345,10 +365,10 @@ void ModelHubPanel::setupDiscovery() {
     // The list page: what the list holds and this computer's memory, the column heads, the rows.
     m_discovery = new QWidget(m_pages);
     auto *layout = new QVBoxLayout(m_discovery);
-    layout->setContentsMargins(0, 0, 0, 16);
+    layout->setContentsMargins(0, 0, 0, 24);   // D9: room under the last row
     layout->setSpacing(0);
     auto *summary = new QHBoxLayout;
-    summary->setContentsMargins(0, 2, 0, 8);
+    summary->setContentsMargins(24, 10, 24, 6);
     summary->setSpacing(12);
     m_activeFilters = label({}, "hubMeta", m_discovery);
     m_activeFilters->setObjectName("hubActiveFilters");
@@ -399,16 +419,20 @@ void ModelHubPanel::setupDiscovery() {
         text->setWordWrap(false);
         text->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
     }
-    summary->addWidget(m_deviceStrip);
+    // D3: the summary is the active filters and the count only. The hardware reading stays (the Filters
+    // dialog and the fit verdicts use it) but is not shown on this line.
+    m_deviceStrip->hide();
     layout->addLayout(summary);
 
     m_listHeader = new QWidget(m_discovery);
     m_listHeader->setObjectName("hubListHeader");
     layout->addWidget(m_listHeader);
+    m_listRule = UiKit::hairline(Qt::Horizontal, m_discovery);
+    layout->addWidget(m_listRule);
     m_rowHost = new QWidget(m_discovery);
     m_rows = new QVBoxLayout(m_rowHost);
     m_rows->setContentsMargins(0, 0, 0, 0);
-    m_rows->setSpacing(2);
+    m_rows->setSpacing(0);
     layout->addWidget(m_rowHost);
     m_empty = new EmptyState("search", "Find a model", "Search a model family, or refresh to browse the most downloaded models.", m_discovery);
     m_empty->setMinimumHeight(160);
@@ -700,7 +724,7 @@ void ModelHubPanel::renderCards() {
         delete m_listHeader->layout();
         qDeleteAll(m_listHeader->findChildren<QWidget *>(QString(), Qt::FindDirectChildrenOnly));
         auto *head = new QHBoxLayout(m_listHeader);
-        head->setContentsMargins(14, 0, 14, 4);
+        head->setContentsMargins(24, 4, 24, 8);
         head->setSpacing(10);
         auto *name = label("Model", "hubColumnHead", m_listHeader);
         UiKit::makeEyebrow(name);
@@ -709,8 +733,11 @@ void ModelHubPanel::renderCards() {
         head->addSpacing(kNameGutter);   // a spacer replaces the layout spacing on both sides
         for (const auto &[text, width] : QList<QPair<QString, int>>{{"Params", columns.params}, {"Context", columns.context},
                  {"Format", columns.format}, {"Downloads", columns.downloads}, {"Likes", columns.likes}, {"Updated", columns.updated}, {"On this PC", columns.fit}})
-            if (auto *columnHead = cell(text, width, m_listHeader, "hubColumnHead")) { UiKit::makeEyebrow(columnHead); head->addWidget(columnHead); }
-        head->addSpacing(head->spacing() + columns.compare);   // a box layout adds no spacing beside a spacer
+            if (auto *columnHead = cell(text, width, m_listHeader, "hubColumnHead")) {
+                UiKit::makeEyebrow(columnHead);
+                if (text == "On this PC") columnHead->setAlignment(Qt::AlignRight | Qt::AlignVCenter);   // over the right-aligned badges
+                head->addWidget(columnHead);
+            }
     }
     auto sorted = m_models;
     const int sort = m_sort->currentIndex();
@@ -736,8 +763,9 @@ void ModelHubPanel::renderCards() {
         row->setProperty("selected", repo == m_selectedRepo);
         row->setProperty("compared", m_compared.contains(repo));
         row->setAccessibleName(repo);
+        UiKit::setRowDivider(row);
         auto *line = new QHBoxLayout(row);
-        line->setContentsMargins(14, 9, 14, 9);
+        line->setContentsMargins(24, 10, 24, 10);
         line->setSpacing(10);
         auto *identity = new QVBoxLayout;
         identity->setSpacing(3);
@@ -746,8 +774,16 @@ void ModelHubPanel::renderCards() {
         auto *name = new HubElideLabel("hubModelName", row);
         name->setFullText(repo.section('/', 1));
         name->setFitTip(repo);
-        top->addWidget(name, 1);
-        if (model.value("downloaded").toBool()) top->addWidget(pill("In library", row, "hubLocalPill"));
+        name->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);   // its whole width when there is room, eliding below that
+        // D6: "In library" sits right after the name; the name still elides before it when long.
+        top->addWidget(name, 0);
+        if (model.value("downloaded").toBool()) {
+            auto *local = UiKit::tag("In library", "ok", row);
+            local->setObjectName("hubLocalPill");
+            local->setToolTip("In library");
+            top->addWidget(local, 0, Qt::AlignVCenter);
+        }
+        top->addStretch(1);
         identity->addLayout(top);
         QStringList facts{repo.section('/', 0, 0)};
         if (!taskName(model).isEmpty()) facts << taskName(model);
@@ -768,30 +804,19 @@ void ModelHubPanel::renderCards() {
         updated->setProperty("column", "updated");
         if (changed.isValid()) updated->setToolTip("Updated " + displayDate(changed));
         line->addWidget(updated);
-        auto *fit = cell({}, columns.fit, row, "hubFitBadge");
-        fit->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
-        line->addWidget(fit);
-        auto *compare = new Button(m_compared.contains(repo) ? "Added ✓" : "Compare", row);
-        compare->setCheckable(true);
-        compare->setChecked(m_compared.contains(repo));
-        compare->setFixedWidth(columns.compare);
-        compare->setAutoDefault(false);
-        compare->setObjectName("hubCardCompare");
-        compare->setProperty("hubRepo", repo);
-        compare->setAccessibleName("Compare " + repo);
-        compare->setToolTip("Select up to three models to compare");
-        connect(compare, &QPushButton::toggled, this, [this, repo, row, compare](bool checked) {
-            toggleComparison(repo, checked);
-            compare->setText(m_compared.contains(repo) ? "Added ✓" : "Compare");
-            row->setProperty("compared", m_compared.contains(repo));
-            row->style()->unpolish(row);
-            row->style()->polish(row);
-            row->update();
-        });
-        line->addWidget(compare);
+        // D5: the verdict is an outlined badge at the right of its column. Compare lives on the model's page (D4).
+        auto *fitCell = new QWidget(row);
+        fitCell->setFixedWidth(columns.fit);
+        auto *fitLayout = new QHBoxLayout(fitCell);
+        fitLayout->setContentsMargins(0, 0, 0, 0);
+        fitLayout->addStretch(1);
+        auto *fit = UiKit::badge({}, "muted", fitCell);
+        fit->setProperty("hubFit", true);   // keeps the badge's own object name, which its style needs
+        fitLayout->addWidget(fit);
+        line->addWidget(fitCell);
         m_rows->addWidget(row);
         row->show();
-        if (focusedRepo == repo) refocus = focusedAction == "hubCardCompare" ? static_cast<QWidget *>(compare) : row;
+        if (focusedRepo == repo) refocus = row;
     }
     if (refocus) refocus->setFocus(Qt::OtherFocusReason);
     const int active = m_filters.activeCount(defaultHubTask);
@@ -804,6 +829,7 @@ void ModelHubPanel::renderCards() {
     if (!m_query.isEmpty()) count += QString(" for “%1”").arg(m_query);
     m_resultCount->setText(count);
     m_listHeader->setVisible(shown > 0);
+    m_listRule->setVisible(shown > 0);
     m_empty->setVisible(shown == 0 && !m_searching);
     if (m_models.isEmpty()) m_empty->setContent("No models found", "Try another search or task, or refresh to try again.");
     else m_empty->setContent("No matching models", "Change the filters or load more results.");
@@ -1669,19 +1695,16 @@ void ModelHubPanel::updateFitBadges() {
     if (!m_rowHost) return;
     const double available = availableMemory();
     for (auto *row : m_rowHost->findChildren<QFrame *>("hubModelRow")) {
-        auto *badge = row->findChild<QLabel *>("hubFitBadge");
+        QLabel *badge = nullptr;
+        for (auto *candidate : row->findChildren<QLabel *>()) if (candidate->property("hubFit").toBool()) badge = candidate;
         if (!badge) continue;
         const auto model = row->property("hubModel").toJsonObject();
         const auto fit = ModelFacts::memoryFit(ModelFacts::cardMemoryNeeded(model), available);
-        badge->setText(fitWord(fit));
+        UiKit::setBadge(badge, fitWord(fit), fit == ModelFacts::Fit::Unknown ? QStringLiteral("muted") : fitState(fit));
         const QString note = ModelFacts::fitNote(model, available);
         badge->setToolTip(note.isEmpty() ? QStringLiteral("Not enough is known to say whether it fits.")
                                          : note + ". Estimated from the parameter count; the model's page has the exact figure.");
         badge->setAccessibleName("On this PC: " + badge->text());
-        badge->setProperty("state", fitState(fit));
-        badge->setProperty("unknown", fit == ModelFacts::Fit::Unknown);
-        badge->style()->unpolish(badge);
-        badge->style()->polish(badge);
     }
 }
 
