@@ -1162,6 +1162,21 @@ int runUiCheck(const QString &captures) {
     IndeterminateBarWatcher barWatcher;
     qApp->installEventFilter(&barWatcher);
     {
+        // TR5: the loss axis fits the measured range (a 2.1 -> 1.3 curve is not drawn flat against a 0-based axis).
+        TrainingChart chart("loss"); chart.resize(600,300);
+        QJsonArray history; const double losses[]{2.1,1.8,1.6,1.4,1.3};
+        for (int i=0;i<5;++i) history.append(QJsonObject{{"step",i+1},{"loss",losses[i]}});
+        chart.setHistory(history,5); chart.show(); chart.grab();
+        const auto axis=chart.valueAxis();
+        check(axis.first>0 && axis.second>=2.1 && axis.first<=1.3 && axis.second-axis.first<=2*(2.1-1.3),
+              QString("the loss axis fits the data: %1 to %2 for losses 1.3 to 2.1").arg(axis.first).arg(axis.second));
+        TrainingChart flat("loss"); flat.resize(600,300);
+        QJsonArray level; for (int i=0;i<5;++i) level.append(QJsonObject{{"step",i+1},{"loss",1.0}});
+        flat.setHistory(level,5); flat.show(); flat.grab();
+        check(flat.valueAxis().second>flat.valueAxis().first && flat.valueAxis().first<=1.0 && flat.valueAxis().second>=1.0,
+              QString("a flat loss still gets a span: %1 to %2").arg(flat.valueAxis().first).arg(flat.valueAxis().second));
+    }
+    {
         // Title bar back/forward: full-size chevrons, and a disabled state drawn in the muted ink (not Qt's faint wash).
         QWidget bar;
         Button *back=MainWindow::makeNavButton(&bar,"navBack","chevron-left","Back");

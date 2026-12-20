@@ -218,12 +218,16 @@ void TrainingChart::paintEvent(QPaintEvent *) {
     const double minStep = stepBounds.first, maxStep = stepBounds.second;
     const double stepSpan = maxStep - minStep;
     for (const auto &s : values) { low=qMin(low,s.value); high=qMax(high,s.value); }
-    // Value axis: round tick values from a round low end. Loss, rates and norms are never negative, so the axis starts at 0.
+    // Value axis: round ticks around the measured range, so a curve from 2.1 to 1.3 fills the plot instead of
+    // lying flat on a 0-based axis. Loss, rates and norms are never negative, so the axis never goes below 0.
     const double padding = high == low ? qMax(std::abs(high)*0.1, 0.000001) : (high-low)*0.1;
-    const double valueTick = niceTick((high+padding-qMin(0.0,low-padding))/4, true);
-    low = low>=0 ? 0.0 : std::floor((low-padding)/valueTick)*valueTick;
+    const double valueTick = niceTick((high-low+2*padding)/4, true);
+    const bool nonNegative = low>=0;
+    low = std::floor((low-padding)/valueTick)*valueTick;
+    if (nonNegative) low = qMax(0.0, low);
     high = std::ceil((high+padding*0.5)/valueTick-1e-9)*valueTick;   // headroom: a flat line never sits on the top rule
     if (high<=low) high=low+valueTick;
+    m_valueAxis = {low, high};
     auto point = [&](const Sample &s) { return QPointF(area.left()+(s.step-minStep)/stepSpan*area.width(), area.bottom()-(s.value-low)/(high-low)*area.height()); };
     int decimals=0;
     while (decimals<6 && std::abs(valueTick*std::pow(10,decimals)-std::round(valueTick*std::pow(10,decimals)))>1e-6) ++decimals;

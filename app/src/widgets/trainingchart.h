@@ -17,6 +17,8 @@ public:
     void setHistory(const QJsonArray &history, int totalSteps = 0);
     void setComparison(const QJsonArray &first, const QJsonArray &second, int totalSteps = 0);
     void setSmoothing(bool enabled);
+    // The value axis (low, high) the chart last painted; for the checks.
+    QPair<double, double> valueAxis() const { return m_valueAxis; }
     int sampleCount() const;
     bool isAnimating() const;
     QSize minimumSizeHint() const override { return {180, 150}; }
@@ -49,4 +51,5 @@ private:
     double m_hoverX = -1;
     QPointF m_hoverPosition{-1,-1};
     QLabel *m_hoverLabel = nullptr;
+    QPair<double, double> m_valueAxis{0, 0};
 };
