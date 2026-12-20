@@ -298,6 +298,7 @@ LibraryPanel::LibraryPanel(ModelsPanel *models, QWidget *parent)
     m_search->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
     m_search->addAction(Theme::coloredIcon("search", QColor(Theme::textMuted()), 14), QLineEdit::LeadingPosition);
     header->addWidget(m_search);
+    headerWidget->installEventFilter(this);
     centre->addWidget(headerWidget);
     centre->addWidget(UiKit::hairline(Qt::Horizontal, centreWidget));
     m_statusLine = text({}, "hubMeta", centreWidget);
@@ -1277,7 +1278,7 @@ void LibraryPanel::fitSections() {
 }
 
 bool LibraryPanel::eventFilter(QObject *watched, QEvent *event) {
-    if (watched == m_list && event->type() == QEvent::Resize) fitColumns();
+    if ((watched == m_list || watched == m_title->parentWidget()) && event->type() == QEvent::Resize) fitColumns();
     return BasePanel::eventFilter(watched, event);
 }
 
@@ -1309,7 +1310,8 @@ void LibraryPanel::layoutActions() {
 void LibraryPanel::fitColumns() {
     // A narrow window drops the least needed columns before the name gets squeezed, and the
     // count and Filter give way before the section title.
-    const int width = m_list->width();
+    // The header row's width: the list is hidden while a section is empty.
+    const int width = m_title->parentWidget()->width();
     m_list->setColumnHidden(3, width < 540);
     m_list->setColumnHidden(2, width < 450);
     m_list->setColumnHidden(1, width < 360);

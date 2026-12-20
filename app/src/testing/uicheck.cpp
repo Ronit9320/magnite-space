@@ -2313,6 +2313,8 @@ int runUiCheck(const QString &captures) {
                 auto *empty = bare.findChild<QLabel *>("libraryEmpty");
                 auto *centre = bare.findChild<QWidget *>("libraryCentre");
                 auto *side = bare.findChild<QWidget *>("librarySide");
+                auto *count = bare.findChild<QLabel *>("libraryListCount");
+                inLayout &= count && count->isVisible() && count->text().startsWith("0 ");   // the header keeps "0 on this computer"
                 inLayout &= empty && empty->isVisible() && centre && empty->parentWidget() == centre && side && side->isVisible() &&
                             !bare.findChild<QScrollArea *>("libraryDetailScroll")->isVisible();
                 if (empty) empties << empty->text();
