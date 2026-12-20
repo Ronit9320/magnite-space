@@ -47,6 +47,9 @@ public:
                     Counter counter, QWidget *parent = nullptr);
     HubFilters filters() const { return m_filters; }
 
+signals:
+    void deviceDetailsRequested();   // the hardware line under "Only models that fit this computer"
+
 private:
     void sync();   // chips and switch from m_filters, then the Show button's count
 

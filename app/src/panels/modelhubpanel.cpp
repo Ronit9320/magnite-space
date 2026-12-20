@@ -597,6 +597,7 @@ void ModelHubPanel::openFilters() {
     HubFilterDialog dialog(m_filters, defaultHubTask, hardware, [this, available](const HubFilters &filters) {
         return int(std::count_if(m_models.cbegin(), m_models.cend(), [&](const QJsonObject &model) { return filters.keeps(model, available); }));
     }, this);
+    connect(&dialog, &HubFilterDialog::deviceDetailsRequested, this, &ModelHubPanel::showDeviceDetails);
     dialog.adjustSize();
     if (dialog.exec() == QDialog::Accepted) applyFilters(dialog.filters());
 }

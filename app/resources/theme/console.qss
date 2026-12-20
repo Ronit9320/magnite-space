@@ -1040,10 +1040,15 @@ QLabel#hubLicense[state="ok"] { color: @statusSuccess; }
 QLabel#hubLicense[state="warn"] { color: @statusWarning; }
 QLabel#hubActiveFilters { color: @textSecondary; font-size: 12px; }
 QLabel#hubFiltersBadge { background: @accentPrimary; color: @accentText; border-radius: 8px; padding: 0 5px; min-width: 6px; font-size: 11px; font-weight: 500; }
-QLabel#hubFilterGroup { color: @textSecondary; font-size: 12px; font-weight: 500; }
-QPushButton#hubFilterChip { background: @surfaceFill; color: @textSecondary; border: 1px solid transparent; border-radius: 8px; padding: 5px 12px; min-height: 16px; font-size: 12px; }
+QLabel#hubFilterGroup { color: @textPrimary; font-size: 13px; font-weight: 500; }
+QFrame#hubFilterFitCard { background: transparent; border: 1px solid @divider; border-radius: 10px; }
+QLabel#hubFilterFitLabel { color: @textPrimary; font-size: 13px; }
+QPushButton#hubFilterDevice { color: @textMuted; background: transparent; border: none; font-size: 12px; padding: 0; min-height: 0; text-align: left; }
+QPushButton#hubFilterDevice:focus { border: none; text-decoration: underline; }
+QPushButton#hubFilterDevice:hover { color: @textSecondary; background: transparent; }
+QPushButton#hubFilterChip { background: transparent; color: @textSecondary; border: 1px solid @controlBorder; border-radius: 8px; padding: 5px 12px; min-height: 16px; font-size: 12px; }
 QPushButton#hubFilterChip:hover { background: @surfaceFillHover; color: @textPrimary; }
-QPushButton#hubFilterChip:checked { background: @accentSelectedFill; color: @accentLabel; border-color: @accentLabel; }
+QPushButton#hubFilterChip:checked { background: transparent; color: @accentLabel; border-color: @accentLabel; }
 QPushButton#hubFilterChip:focus { border-color: @accentLabel; }
 QLabel#hubDetailMeta { color: @textSecondary; font-size: 13px; }
 QLabel#hubGlanceKey { color: @textMuted; font-size: 12px; }

@@ -271,6 +271,37 @@ int runModelHubChecks(const QString &directory) {
                 const QString chrome = DialogChrome::problem(dialog, dialog->findChild<QLabel *>("hubDialogTitle"), dialog->findChild<QPushButton *>("hubFilterShow"));
                 check(chrome.isEmpty(), "Filter models has a small title and dividers under the header and above the footer: " + chrome);
             }
+            {   // E8 (F2–F4): outlined chips, the selected one in an accent outline with no fill; the fit card; the footer.
+                const QImage image = dialog->grab().toImage(); const qreal dpr = image.devicePixelRatio();
+                const auto near = [](const QColor &a, const QColor &b, int tol) { return qAbs(a.red() - b.red()) < tol && qAbs(a.green() - b.green()) < tol && qAbs(a.blue() - b.blue()) < tol; };
+                const auto pixel = [&](QWidget *w, QPoint at) { const QPoint p = w->mapTo(dialog, at); return image.pixelColor(int(p.x() * dpr), int(p.y() * dpr)); };
+                QPushButton *on = nullptr, *off = nullptr;
+                for (auto *chip : dialog->findChildren<QPushButton *>("hubFilterChip")) { if (chip->isChecked()) on = chip; else if (!off) off = chip; }
+                const QColor page = on ? pixel(on->parentWidget(), QPoint(1, 1)) : QColor();
+                const bool offBorder = off && near(pixel(off, QPoint(off->width() / 2, 0)), QColor(Theme::controlBorder()), 30);
+                const bool onBorder = on && near(pixel(on, QPoint(on->width() / 2, 0)), QColor(Theme::accentLabel()), 30);
+                const bool onFlat = on && near(pixel(on, QPoint(4, on->height() / 2)), page, 6);
+                check(offBorder && onBorder && onFlat, "chips have a 1px outline; the selected one an accent outline and text with no fill (F2)");
+                auto *card = dialog->findChild<QFrame *>("hubFilterFitCard");
+                auto *fits = dialog->findChild<ToggleSwitch *>("hubFilterFits");
+                auto *device = dialog->findChild<QPushButton *>("hubFilterDevice");
+                check(card && fits && device && fits->parentWidget() == card && fits->geometry().right() >= card->width() - 20 &&
+                      device->geometry().left() < card->width() / 2 && device->text().contains("Test GPU"),
+                      "Only models that fit is a bordered card, the hardware under its label and the switch at the right (F3)");
+                auto *reset = dialog->findChild<QPushButton *>("hubFilterReset");
+                auto *cancel = dialog->findChild<QPushButton *>("hubFilterCancel");
+                auto *showButton = dialog->findChild<QPushButton *>("hubFilterShow");
+                check(reset && cancel && showButton && reset->property("outlined").toBool() && cancel->property("outlined").toBool() &&
+                      showButton->property("primary").toBool() && reset->x() < cancel->x() && cancel->x() < showButton->x(),
+                      "the footer has Reset (outlined) on the left, Cancel (outlined) and the orange Show on the right (F4)");
+                check(showButton && near(pixel(showButton, QPoint(6, showButton->height() / 2)), QColor(Theme::accentPrimary()), 8),
+                      "Show uses the same orange as every primary button, not the lighter hover orange (F4): " +
+                      (showButton ? pixel(showButton, QPoint(6, showButton->height() / 2)).name() : QString()));
+                QStringList tasks;
+                for (auto *chip : dialog->findChildren<QPushButton *>("hubFilterChip")) if (chip->property("filterGroup") == "Task") tasks << chip->text();
+                check(tasks.contains("Text to image") && !tasks.contains("Code"),
+                      "Task keeps Text to image: the Hub has no code task to filter on (F5): " + tasks.join(", "));
+            }
             for (auto *chip : dialog->findChildren<QPushButton *>("hubFilterChip")) if (chip->text() == "Safetensors") chip->click();
             auto *show = dialog->findChild<QPushButton *>("hubFilterShow");
             showText = show ? show->text() : QString();
