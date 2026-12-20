@@ -1,4 +1,5 @@
 #include "testing/modelhub_tests.h"
+#include "testing/dialogchrome.h"
 #include "testing/textfit.h"
 #include "panels/modelhubpanel.h"
 #include "panels/hubfilterdialog.h"
@@ -265,6 +266,10 @@ int runModelHubChecks(const QString &directory) {
             for (auto *title : dialog->findChildren<QLabel *>("hubFilterGroup")) groups << title->text();
             check(groups == QStringList{"Task", "Format", "Size", "License"}, "the filter dialog groups Task, Format, Size and License: " + groups.join(", "));
             check(dialog->findChild<ToggleSwitch *>("hubFilterFits") != nullptr, "the filter dialog offers Only models that fit this computer");
+            {
+                const QString chrome = DialogChrome::problem(dialog, dialog->findChild<QLabel *>("hubDialogTitle"), dialog->findChild<QPushButton *>("hubFilterShow"));
+                check(chrome.isEmpty(), "Filter models has a small title and dividers under the header and above the footer: " + chrome);
+            }
             for (auto *chip : dialog->findChildren<QPushButton *>("hubFilterChip")) if (chip->text() == "Safetensors") chip->click();
             auto *show = dialog->findChild<QPushButton *>("hubFilterShow");
             showText = show ? show->text() : QString();

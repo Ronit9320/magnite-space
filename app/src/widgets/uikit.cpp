@@ -4,6 +4,7 @@
 
 #include <QFont>
 #include <QFrame>
+#include <QBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
 #include <QStyle>
@@ -99,6 +100,30 @@ QLabel *keycap(const QString &text, QWidget *parent) {
     label->setAlignment(Qt::AlignCenter);
     label->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
     return label;
+}
+
+DialogBands dialogBands(QWidget *dialog, int pad) {
+    auto *root = new QVBoxLayout(dialog);
+    root->setContentsMargins(0, 0, 0, 0);
+    root->setSpacing(0);
+    auto *headerWidget = new QWidget(dialog);
+    headerWidget->setObjectName("dialogHeader");
+    headerWidget->setProperty("windowDragRegion", true);
+    auto *header = new QHBoxLayout(headerWidget);
+    header->setContentsMargins(pad, 16, pad - 8, 14);
+    header->setSpacing(8);
+    root->addWidget(headerWidget);
+    root->addWidget(hairline(Qt::Horizontal, dialog));
+    auto *body = new QVBoxLayout;
+    body->setContentsMargins(pad, 16, pad, 16);
+    body->setSpacing(10);
+    root->addLayout(body, 1);
+    root->addWidget(hairline(Qt::Horizontal, dialog));
+    auto *footer = new QHBoxLayout;
+    footer->setContentsMargins(pad, 14, pad, 16);
+    footer->setSpacing(8);
+    root->addLayout(footer);
+    return {headerWidget, header, body, footer};
 }
 
 }  // namespace UiKit

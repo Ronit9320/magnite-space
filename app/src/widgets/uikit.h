@@ -3,7 +3,10 @@
 #include <QString>
 #include <Qt>
 
+class QBoxLayout;
 class QFrame;
+class QHBoxLayout;
+class QVBoxLayout;
 class QHeaderView;
 class QLabel;
 class QWidget;
@@ -32,5 +35,15 @@ QLabel *tag(const QString &text, const QString &tone, QWidget *parent);
 
 // A shortcut drawn as a key ("Ctrl K"): mono text on a filled cap.
 QLabel *keycap(const QString &text, QWidget *parent);
+
+// G5: a dialog in three bands: a header (small title, close), the body, a footer (actions), split by
+// edge-to-edge dividers. Sets the dialog's layout; pad is the inset of each band's content.
+struct DialogBands {
+    QWidget *headerWidget;   // the header band (a window drag region)
+    QHBoxLayout *header;     // title and close button go here
+    QVBoxLayout *body;
+    QHBoxLayout *footer;     // actions: left-aligned extras, a stretch, then Cancel and the primary action
+};
+DialogBands dialogBands(QWidget *dialog, int pad = 24);
 
 }  // namespace UiKit

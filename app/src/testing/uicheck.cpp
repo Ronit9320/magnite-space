@@ -33,6 +33,7 @@
 #include "widgets/searchpalette.h"
 #include "widgets/searchfield.h"
 #include "widgets/uikit.h"
+#include "widgets/confirmation.h"
 #include "mainwindow.h"
 #include "widgets/button.h"
 #include "widgets/namedialog.h"
@@ -64,6 +65,7 @@
 #include "widgets/settingswindow.h"
 #include "widgets/modelpicker.h"
 #include "testing/textfit.h"
+#include "testing/dialogchrome.h"
 #include "testing/frameaudit.h"
 #include "widgets/tabwidget.h"
 #include "widgets/combobox.h"
@@ -1220,6 +1222,14 @@ int runUiKitChecks(const QString &captures) {
         check(fits->width()>=fits->sizeHint().width() && TextFit::clippedText(&host).isEmpty(),
               QString("[%1] a badge grows to fit its new text: %2").arg(mode,TextFit::clippedText(&host).join("; ")));
         if (!captures.isEmpty()) { QDir().mkpath(captures); host.grab().save(QDir(captures).filePath("uikit-"+mode+".png")); }
+        {
+            // G5 on the shared base dialog (imports, renames, confirmations).
+            Ui::MessageDialog message(nullptr,"Delete run?","support-tone-v1 and its measurements are removed from this computer.","Delete",true);
+            message.show(); pump(60);
+            const QString chrome=DialogChrome::problem(&message,message.findChild<QLabel *>("hubDialogTitle"),message.acceptButton());
+            check(chrome.isEmpty(),QString("[%1] a confirmation has a small title and dividers under the header and above the footer: %2").arg(mode,chrome));
+            if (!captures.isEmpty()) message.grab().save(QDir(captures).filePath("dialog-message-"+mode+".png"));
+        }
     }
     Theme::setDark(wasDark); pump(40);
     return failures;
@@ -2265,6 +2275,10 @@ int runUiCheck(const QString &captures) {
                 check(dialog->findChild<QPushButton *>("trainingDraftSave")->isVisible(),"save action stays visible when advanced content scrolls");
                 advanced->setChecked(false); pump(200);
                 shot(dialog,"new-run.png");
+                {
+                    const QString chrome=DialogChrome::problem(dialog,dialog->findChild<QLabel *>("trainingDialogTitle"),dialog->findChild<QPushButton *>("primaryBtn"));
+                    check(chrome.isEmpty(),"New training run has a small title and dividers under the header and above the footer: "+chrome);
+                }
                 {
                     const int storedSize=QSettings().value("appearance/interfaceSize",1).toInt(); const bool wasDark=Theme::isDark();
                     for (int size : {0,2,1}) {

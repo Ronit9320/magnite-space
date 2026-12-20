@@ -352,7 +352,7 @@ QLabel#profileButtonName { background: transparent; font-size: 13px; color: @tex
 QLabel#profileButtonHint { background: transparent; font-size: 11px; color: @textMuted; }
 QLabel#sidebarHardwareText { background: transparent; font-size: 11px; color: @textSecondary; }
 QWidget#trainingPage QLabel#trainingStatValue[compact="true"], QWidget#trainingPage QLabel#trainingStatAccent[compact="true"] { font-size: 24px; }
-QDialog#trainingNewRun QLabel#trainingDialogTitle { font-family: @headingFont; font-size: 24px; font-weight: 500; }
+QDialog#trainingNewRun QLabel#trainingDialogTitle { font-family: @headingFont; font-size: @dialogTitlePxpx; font-weight: 600; }
 QDialog#trainingNewRun QLabel#trainingEyebrow { font-size: 11px; letter-spacing: 1px; color: @textMuted; }
 QDialog#trainingNewRun QLabel#trainingMicro { color: @textMuted; font-size: 11px; }
 QDialog#trainingNewRun QFrame#trainingDialogEstimate { background: transparent; border: 1px solid @divider; border-radius: 5px; }
@@ -677,7 +677,7 @@ QLabel#hubWeightKey { font-size: 11px; color: @accentLabel; }
 QLabel#hubCacheKey { font-size: 11px; color: @comparisonSeries; }
 QPushButton#hubDownloadModel { background: @accentPrimary; color: @accentText; border-color: @accentPrimary; padding: 9px 10px; }
 QDialog#hubCompareDialog, QDialog#hubDeviceDialog, QDialog#hubDownloadDialog { background: transparent; }
-QLabel#hubDialogTitle { font-family: @headingFont; font-size: 24px; font-weight: 600; color: @textPrimary; }
+QLabel#hubDialogTitle { font-family: @headingFont; font-size: @dialogTitlePxpx; font-weight: 600; color: @textPrimary; }
 /* Datasets: the import dialog's source tabs, the Hub's Models / Datasets switch, Hub results and previews. */
 QPushButton#datasetSourceTab, QPushButton#hubViewTab { background: transparent; color: @textMuted; border: none; border-radius: 8px; padding: 6px 12px; min-height: 16px; font-size: 12px; font-weight: 500; }
 QPushButton#datasetSourceTab:hover, QPushButton#hubViewTab:hover { color: @textPrimary; }

@@ -1,6 +1,7 @@
 #include "panels/hubfilterdialog.h"
 
 #include "modelfacts.h"
+#include "widgets/uikit.h"
 #include "widgets/button.h"
 #include "widgets/toggleswitch.h"
 
@@ -97,18 +98,13 @@ HubFilterDialog::HubFilterDialog(const HubFilters &filters, const QString &defau
     setObjectName("hubFilterDialog");
     setWindowTitle("Filter models");
     setMinimumWidth(520);
-    auto *layout = new QVBoxLayout(this);
-    layout->setContentsMargins(24, 22, 24, 20);
-    layout->setSpacing(10);
-    auto *header = new QWidget(this);
-    header->setProperty("windowDragRegion", true);
-    auto *heading = new QHBoxLayout(header);
-    heading->setContentsMargins(0, 0, 0, 0);
-    auto *title = new QLabel("Filter models", header);
+    // G5: header | body | footer, split by edge-to-edge dividers.
+    const UiKit::DialogBands bands = UiKit::dialogBands(this);
+    auto *layout = bands.body;
+    auto *title = new QLabel("Filter models", bands.headerWidget);
     title->setObjectName("hubDialogTitle");
-    heading->addWidget(title, 1);
-    heading->addWidget(Ui::dialogCloseButton(this, header));
-    layout->addWidget(header);
+    bands.header->addWidget(title, 1);
+    bands.header->addWidget(Ui::dialogCloseButton(this, bands.headerWidget));
 
     // A titled group of chips, at most perRow to a line.
     auto group = [this, layout](const QString &name, const QList<QPair<QString, QString>> &chips, int perRow = 6) {
@@ -172,8 +168,7 @@ HubFilterDialog::HubFilterDialog(const HubFilters &filters, const QString &defau
     fitRow->addWidget(device);
     layout->addLayout(fitRow);
 
-    layout->addSpacing(12);
-    auto *buttons = new QHBoxLayout;
+    auto *buttons = bands.footer;
     auto *reset = new Button("Reset", this);
     reset->setObjectName("hubFilterReset");
     reset->setAutoDefault(false);
@@ -194,7 +189,6 @@ HubFilterDialog::HubFilterDialog(const HubFilters &filters, const QString &defau
     m_show->setDefault(true);
     connect(m_show, &QPushButton::clicked, this, &QDialog::accept);
     buttons->addWidget(m_show);
-    layout->addLayout(buttons);
     sync();
 }
 

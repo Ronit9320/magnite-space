@@ -3,6 +3,7 @@
 #include "theme.h"
 #include "widgets/button.h"
 #include "widgets/settingswindow.h"
+#include "widgets/uikit.h"
 
 #include <QFileDialog>
 #include <QFileInfo>
@@ -15,21 +16,16 @@ namespace Ui {
 class LibraryDialog : public SettingsDetailDialog {
 public:
     LibraryDialog(QWidget *parent, const QString &title, const QString &action)
-        : SettingsDetailDialog(parent), m_layout(new QVBoxLayout(this)),
+        : SettingsDetailDialog(parent), m_bands(UiKit::dialogBands(this)), m_layout(m_bands.body),
           m_accept(new Button(action, this)) {
+        // G5: a small title in the header band, the form in the body, the actions in the footer band.
         setWindowTitle(title);
         setMinimumWidth(465);
-        m_layout->setContentsMargins(24, 22, 24, 20);
         m_layout->setSpacing(12);
-        auto *header = new QWidget(this);
-        header->setProperty("windowDragRegion", true);
-        auto *heading = new QHBoxLayout(header);
-        heading->setContentsMargins(0, 0, 0, 0);
-        auto *label = new QLabel(title, header);
+        auto *label = new QLabel(title, m_bands.headerWidget);
         label->setObjectName("hubDialogTitle");
-        heading->addWidget(label, 1);
-        heading->addWidget(dialogCloseButton(this, header));
-        m_layout->addWidget(header);
+        m_bands.header->addWidget(label, 1);
+        m_bands.header->addWidget(dialogCloseButton(this, m_bands.headerWidget));
         m_accept->setProperty("primary", true);
         m_accept->setAutoDefault(false);
         connect(m_accept, &QPushButton::clicked, this, &QDialog::accept);
@@ -37,7 +33,7 @@ public:
     QVBoxLayout *form() const { return m_layout; }
     Button *acceptButton() const { return m_accept; }
     void addActions(bool withCancel = true, bool focusCancel = false) {
-        auto *row = new QHBoxLayout;
+        auto *row = m_bands.footer;
         row->addStretch();
         if (withCancel) {
             auto *cancel = new Button(tr("Cancel"), this);
@@ -53,9 +49,9 @@ public:
             m_accept->setFocus();
         }
         row->addWidget(m_accept);
-        m_layout->addLayout(row);
     }
 private:
+    UiKit::DialogBands m_bands;
     QVBoxLayout *m_layout;
     Button *m_accept;
 };

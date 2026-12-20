@@ -7,6 +7,7 @@
 #include "theme.h"
 #include "trainingduration.h"
 #include "trainingformat.h"
+#include "widgets/uikit.h"
 #include "widgets/button.h"
 #include "widgets/combobox.h"
 #include "widgets/progressbar.h"
@@ -81,14 +82,22 @@ void NewRunDialog::build() {
     // A narrow screen (high DPI on a small display) stacks the inputs and halves the settings grids.
     const bool narrow = available.width() < 640;
     const int inputColumns = narrow ? 1 : 2, settingColumns = narrow ? 2 : 4;
-    m_layout->setContentsMargins(shortScreen ? 6 : 12, shortScreen ? 6 : 12, shortScreen ? 6 : 12, shortScreen ? 6 : 12);
+    // G5: header | body | footer, split by edge-to-edge dividers; each band insets its own content.
+    const int pad = shortScreen ? 14 : 24;
+    m_layout->setContentsMargins(0, 0, 0, 0);
     m_editors.clear();
     while (auto *item = m_layout->takeAt(0)) { if (item->widget()) delete item->widget(); delete item; }
 
     auto *container = new QWidget(this);
     auto *shell = new QVBoxLayout(container);
-    shell->setContentsMargins(shortScreen ? 8 : 12, shortScreen ? 8 : 12, shortScreen ? 8 : 12, shortScreen ? 8 : 12);
-    shell->setSpacing(shortScreen ? 10 : 14);
+    shell->setContentsMargins(0, 0, 0, 0);
+    shell->setSpacing(0);
+    const auto band = [&](int top, int bottom) {
+        auto *box = new QVBoxLayout();
+        box->setContentsMargins(pad, top, pad, bottom);
+        box->setSpacing(shortScreen ? 10 : 14);
+        return box;
+    };
     auto *scroll = new QScrollArea(container);
     scroll->setObjectName("trainingDialogScroll");
     scroll->setFrameShape(QFrame::NoFrame);
@@ -111,8 +120,11 @@ void NewRunDialog::build() {
     auto *title = text("New training run", "trainingDialogTitle");
     title->setProperty("windowDragRegion", true);
     heading->addWidget(title, 1);
-    heading->addWidget(Ui::dialogCloseButton(this, container), 0, Qt::AlignTop);
-    shell->addLayout(heading);
+    heading->addWidget(Ui::dialogCloseButton(this, container), 0, Qt::AlignVCenter);
+    auto *headerBand = band(shortScreen ? 10 : 16, shortScreen ? 10 : 14);
+    headerBand->addLayout(heading);
+    shell->addLayout(headerBand);
+    shell->addWidget(UiKit::hairline(Qt::Horizontal, container));
 
     // Each field: a caption above its editor, in a grid cell.
     // The index-th field of a grid with that many columns; a spacer row separates rows of fields.
@@ -321,10 +333,16 @@ void NewRunDialog::build() {
     estimateBox->addLayout(timeRow);
     form->addWidget(estimate);
     scroll->setWidget(body);
-    shell->addWidget(scroll, 1);
+    auto *bodyBand = band(shortScreen ? 8 : 14, shortScreen ? 6 : 10);
+    bodyBand->setContentsMargins(pad - 4, shortScreen ? 8 : 14, pad - 12, shortScreen ? 6 : 10);   // the form keeps 4px / 12px of its own
+    bodyBand->addWidget(scroll, 1);
+    shell->addLayout(bodyBand, 1);
+    shell->addWidget(UiKit::hairline(Qt::Horizontal, container));
+    auto *footerBand = band(shortScreen ? 10 : 14, shortScreen ? 10 : 16);
+    shell->addLayout(footerBand);
 
     m_status = text(m_panel->m_jobId.isEmpty() ? "" : "A run is active. You can save this recipe as a preset while it finishes.", "trainingDialogStatus");
-    shell->addWidget(m_status);
+    bodyBand->addWidget(m_status);
     auto *buttons = new QHBoxLayout();
     auto *load = new Button("Load preset…", container);
     load->setObjectName("trainingLoadPreset");
@@ -342,11 +360,11 @@ void NewRunDialog::build() {
     presets->addWidget(load);
     presets->addWidget(save);
     presets->addStretch();
-    if (narrow) shell->addLayout(presets);
+    if (narrow) footerBand->addLayout(presets);
     if (narrow) buttons->addStretch();
     buttons->addWidget(cancel);
     buttons->addWidget(m_start);
-    shell->addLayout(buttons);
+    footerBand->addLayout(buttons);
     connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
     connect(load, &QPushButton::clicked, this, [this] {
         const auto path = QFileDialog::getOpenFileName(this, "Load training preset", QString(), "JSON (*.json)");
