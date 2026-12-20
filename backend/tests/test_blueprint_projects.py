@@ -580,5 +580,73 @@ class ProjectArchiveTests(ProjectApiTestCase):
         self.assertNotIn("Crafted", self.listing())
 
 
+class ProjectExampleTests(ProjectApiTestCase):
+    def test_seeded_examples_belong_to_examples(self):
+        saved = self.client.post("/blueprints/examples").json()["saved"]
+        self.assertEqual(len(saved), 9)
+        listing = self.listing()
+        self.assertEqual(listing["Examples"]["workflow_count"], 9)
+        self.assertEqual(listing["My workflows"]["workflow_count"], 0)
+        store = blueprint_runner().store
+        examples = listing["Examples"]["id"]
+        self.assertTrue(all(store.project_of(blueprint_id) == examples for blueprint_id in store.seeded().values()))
+
+    def test_builtin_project_runs_keep_the_tool_workspace(self):
+        # The seeded examples name paths such as examples/inbox from the tool workspace.
+        workspace = self.home / "tool-workspace"
+        (workspace / "inbox").mkdir(parents=True)
+        saved = self.save(inbox_graph())
+        examples = self.listing()["Examples"]["id"]
+        self.client.put(f"/blueprints/{saved['id']}/project", json={"project_id": examples})
+        response = self.client.post(f"/blueprints/{saved['id']}/runs", json={
+            "mode": "local", "revision": saved["revision"], "inputs": {"folder": "inbox", "only": []}})
+        self.assertEqual(response.status_code, 202, response.text)
+        run = self.client.get(f"/blueprints/runs/{response.json()['id']}").json()
+        self.assertEqual(run["snapshot"]["request"]["working_directory"], str(workspace))
+        self.client.post(f"/blueprints/runs/{response.json()['id']}/cancel")
+        self.approve_until_done(response)
+
+    def test_templates_are_listed(self):
+        response = self.client.get("/blueprints/projects/templates")
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json(), [
+            {"id": "a", "name": "Summarize one file", "workflows": 1},
+            {"id": "b", "name": "Literature table", "workflows": 2},
+            {"id": "c", "name": "Support inbox triage", "workflows": 6}])
+
+    def test_template_c_copies_six_linked_workflows_and_samples(self):
+        self.client.post("/blueprints/examples")
+        seeded = set(blueprint_runner().store.seeded().values())
+        created = self.create("Inbox", template="c")
+        names = {w["name"]: w["id"] for w in created["workflows"]}
+        self.assertEqual(len(names), 6)
+        self.assertTrue(set(names.values()).isdisjoint(seeded))
+        process = self.client.get(f"/blueprints/{names['Example C · Process one email']}").json()["blueprint"]
+        children = {(n["blueprint_id"], n["revision"]) for n in process["nodes"] if n["kind"] == "workflow"}
+        self.assertEqual(children, {(names["Example C · Triage one email"], 1), (names["Example C · Apply rules"], 1),
+                                    (names["Example C · Answer one email"], 1)})
+        morning = self.client.get(f"/blueprints/{names['Example C · Morning inbox']}").json()["blueprint"]
+        self.assertIn(names["Example C · Process one email"],
+                      {n.get("blueprint_id") for n in morning["nodes"] if n["kind"] == "workflow"})
+        folder = Path(created["folder"])
+        self.assertTrue((folder / "examples" / "inbox" / "001-double-charge.txt").is_file())
+        self.assertTrue((folder / "examples" / "scripts" / "notify.sh").is_file())
+        self.assertFalse((folder / "examples" / "papers").exists())
+        cases = self.client.get(f"/blueprints/{names['Example C · Triage one email']}/evaluation-cases").json()
+        self.assertEqual(len(cases["cases"]), 3)
+        self.assertEqual(self.listing()["Examples"]["workflow_count"], 9)  # The examples themselves are untouched.
+
+    def test_template_a_and_b(self):
+        first = self.create("Summaries", template="a")
+        self.assertEqual([w["name"] for w in first["workflows"]], ["Example A · Summarize one file"])
+        self.assertTrue((Path(first["folder"]) / "examples" / "documents" / "report.md").is_file())
+        second = self.create("Reading", template="b")
+        names = {w["name"]: w["id"] for w in second["workflows"]}
+        table = self.client.get(f"/blueprints/{names['Example B · Literature table']}").json()["blueprint"]
+        self.assertEqual({(n["blueprint_id"], n["revision"]) for n in table["nodes"] if n["kind"] == "workflow"},
+                         {(names["Example B · Read one paper"], 1)})
+        self.assertEqual(self.client.post("/blueprints/projects", json={"name": "X", "template": "d"}).status_code, 422)
+
+
 if __name__ == "__main__":
     unittest.main()

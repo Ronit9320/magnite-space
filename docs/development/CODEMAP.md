@@ -62,6 +62,7 @@ Source: `backend/src/backend/routes/blueprints.py`
 | POST | `/blueprints/projects` | `create_project` | — |
 | POST | `/blueprints/projects/import` | `import_project` | — |
 | POST | `/blueprints/projects/open` | `open_project` | — |
+| GET | `/blueprints/projects/templates` | `project_templates` | — |
 | DELETE | `/blueprints/projects/{project_id}` | `delete_project` | — |
 | GET | `/blueprints/projects/{project_id}` | `get_project` | — |
 | PATCH | `/blueprints/projects/{project_id}` | `patch_project` | — |

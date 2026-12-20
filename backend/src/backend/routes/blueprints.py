@@ -411,9 +411,8 @@ def list_projects():
 
 @router.post("/projects", response_model=Project, status_code=201)
 def create_project(body: ProjectCreate):
-    if body.template is not None:
-        raise HTTPException(422, detail="Templates are not available yet")
-    store = blueprint_runner().store
+    runner = blueprint_runner()
+    store = runner.store
     if _name_taken(body.name):
         raise HTTPException(409, detail=_NAME_EXISTS)
     if body.folder is not None:
@@ -424,12 +423,27 @@ def create_project(body: ProjectCreate):
         project_id = store.create_project(body.name, body.description, body.tint, str(folder))
     except sqlite3.IntegrityError as exc:
         raise HTTPException(409, detail=_NAME_EXISTS) from exc
+    created = []
     try:
         _prepare(folder, project_id, body.name)
-    except HTTPException:
+        if body.template is not None:
+            created = examples.create_from_template(store, runner.resolver.models, body.template, project_id, folder)
+    except BaseException as exc:
+        for blueprint_id in created:
+            saved = store.revision(blueprint_id)
+            if saved is not None:
+                store.delete(blueprint_id, saved.revision)
         store.delete_project(project_id)
+        if isinstance(exc, (ValueError, OSError)):
+            raise HTTPException(422, detail=f"The template could not be copied: {exc}") from exc
         raise
     return _project_view(store.project(project_id), details=True)
+
+
+@router.get("/projects/templates")
+def project_templates():
+    return [{"id": key, "name": spec["name"], "workflows": len(spec["keys"])}
+            for key, spec in examples.TEMPLATES.items()]
 
 
 @router.post("/projects/open", response_model=Project)

@@ -320,19 +320,18 @@ class BlueprintRunner:
         return run
 
     def _project_folder(self, blueprint_id: str) -> Path:
-        """Where a run without a chosen folder works: its project's folder. The built-in projects live in
-        the app's own tool workspace and are created when missing, as before projects existed; any other
-        project's folder must still exist, so a moved folder is never silently recreated."""
+        """Where a run without a chosen folder works: its project's folder. Runs in the built-in projects
+        (My workflows, Examples) keep the tool workspace, created when missing, exactly as before projects
+        existed: the seeded examples name paths such as examples/inbox from there. Any other project's folder
+        must still exist, so a moved folder is never silently recreated."""
         workspace = Path(app_home()).absolute() / "tool-workspace"
         project_id = self.store.project_of(blueprint_id)
         project = self.store.project(project_id) if project_id else None
-        if project is None:
+        if project is None or project["builtin"] is not None:
             workspace.mkdir(exist_ok=True)
             return workspace
         folder = Path(project["folder"])
-        if project["builtin"] is not None:
-            folder.mkdir(parents=True, exist_ok=True)
-        elif not folder.is_dir():
+        if not folder.is_dir():
             raise ProjectFolderMissing(f"The project folder {folder} is missing. Locate it in Blueprints.")
         return folder
 
