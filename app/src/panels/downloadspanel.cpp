@@ -1,4 +1,5 @@
 #include "panels/downloadspanel.h"
+#include "textformat.h"
 
 #include "download_manager.h"
 #include "modelfacts.h"
@@ -75,9 +76,9 @@ QString pillName(State state) {
 QString when(const QDateTime &time) {
     if (!time.isValid()) return {};
     const QDateTime now = QDateTime::currentDateTime();
-    if (time.date() == now.date()) return "Today " + QLocale().toString(time.time(), QLocale::ShortFormat);
-    if (time.date() == now.date().addDays(-1)) return "Yesterday " + QLocale().toString(time.time(), QLocale::ShortFormat);
-    return QLocale().toString(time, QLocale::ShortFormat);
+    if (time.date() == now.date()) return "Today " + displayClock(time);
+    if (time.date() == now.date().addDays(-1)) return "Yesterday " + displayClock(time);
+    return displayDate(time, true);
 }
 
 QString progressLine(const DownloadManager::Item &item) {

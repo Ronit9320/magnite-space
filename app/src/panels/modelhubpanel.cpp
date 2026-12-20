@@ -766,7 +766,7 @@ void ModelHubPanel::renderCards() {
         const auto changed = QDateTime::fromString(model.value("last_modified").toString(), Qt::ISODate);
         auto *updated = cell(agoText(changed), columns.updated, row);
         updated->setProperty("column", "updated");
-        if (changed.isValid()) updated->setToolTip("Updated " + QLocale().toString(changed.toLocalTime().date(), QLocale::LongFormat));
+        if (changed.isValid()) updated->setToolTip("Updated " + displayDate(changed));
         line->addWidget(updated);
         auto *fit = cell({}, columns.fit, row, "hubFitBadge");
         fit->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);

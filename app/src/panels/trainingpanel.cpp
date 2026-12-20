@@ -1253,7 +1253,7 @@ void TrainingPanel::onStart() {
     m_epochLabel->setText("Waiting for the first step");
     m_progressLabel->setText("Preparing your run…");
     m_startButton->setText("Preparing…");
-    setStatus("Submitting training job...");
+    setStatus("Submitting training job…");
     m_client->post("/training/start", body,
         [this,previousJob](int status, const QJsonDocument &doc) {
             if (status != 202) {
@@ -1308,7 +1308,7 @@ void TrainingPanel::onStop() {
         [this,id](int status, const QJsonDocument &) {
             if (m_jobId != id) return;
             if (status == 200) {
-                setStatus("Cancelling...");
+                setStatus("Cancelling…");
             } else {
                 m_cancelPending=false; renderJob(m_displayedJob);
                 addRunEvent(QString("Stop request failed (HTTP %1).").arg(status),"error",id);

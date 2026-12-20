@@ -140,6 +140,24 @@
 #endif
 
 namespace {
+// G3: records every visible label, button or field placeholder whose text uses three dots instead of "…".
+class ThreeDotWatcher : public QObject {
+public:
+    void inspect(QObject *object) {
+        auto *widget = qobject_cast<QWidget *>(object);
+        if (!widget || !widget->isVisible()) return;
+        QString text;
+        if (auto *label = qobject_cast<QLabel *>(widget)) text = label->text();
+        else if (auto *button = qobject_cast<QAbstractButton *>(widget)) text = button->text();
+        else if (auto *field = qobject_cast<QLineEdit *>(widget)) text = field->placeholderText();
+        if (text.contains(QLatin1String("..."))) findings.insert(text.left(60));
+    }
+    bool eventFilter(QObject *object, QEvent *event) override {
+        if (event->type() == QEvent::Paint || event->type() == QEvent::Show) inspect(object);
+        return false;
+    }
+    QSet<QString> findings;
+};
 // Records every progress bar that is shown or painted while it has no range (indeterminate).
 class IndeterminateBarWatcher : public QObject {
 public:
@@ -1250,6 +1268,14 @@ int runUiCheck(const QString &captures) {
     // Loading without a known end uses BusyDots; every progress bar shown must have a real range.
     IndeterminateBarWatcher barWatcher;
     qApp->installEventFilter(&barWatcher);
+    // G3: elided text ends in "…", never "...".
+    ThreeDotWatcher dotWatcher;
+    qApp->installEventFilter(&dotWatcher);
+    for (const QString &family : {Theme::bodyFont(), Theme::headingFont()}) {
+        QFont font(family); font.setPixelSize(13);
+        const QString cut=QFontMetrics(font).elidedText("NVIDIA GeForce RTX 3050 6GB Laptop GPU",Qt::ElideRight,120);
+        check(cut.endsWith(QChar(0x2026)) && !cut.contains(QLatin1String("...")),family+" elides with … (not three dots): "+cut);
+    }
     {
         // TR5: the loss axis fits the measured range (a 2.1 -> 1.3 curve is not drawn flat against a 0-based axis).
         TrainingChart chart("loss"); chart.resize(600,300);
@@ -1509,6 +1535,13 @@ int runUiCheck(const QString &captures) {
         check(manager.isPending("org/failed-model") && rowsIn("queued").contains("org/failed-model"),"Retry puts the failed download back in the queue");
         check(TextFit::clippedText(&downloads).isEmpty(),"Downloads text fits: "+TextFit::clippedText(&downloads).join("; "));
         if (!captures.isEmpty()) { QDir().mkpath(captures); downloads.grab().save(QDir(captures).filePath("downloads-groups.png")); }
+        {
+            // G4: one date format. Downloads' history said "12/18/26 10:00 AM"; dates go through displayDate().
+            static const QRegularExpression numericDate("\\b\\d{1,2}/\\d{1,2}/\\d{2,4}\\b|\\b[AP]M\\b");
+            QStringList numeric;
+            for (auto *label : downloads.findChildren<QLabel *>()) if (label->isVisibleTo(&downloads) && numericDate.match(label->text()).hasMatch()) numeric << label->text();
+            check(numeric.isEmpty(),"Downloads shows dates the one app way (\"18 Dec 2026, 10:00\"), not numeric or AM/PM: "+numeric.join(" | "));
+        }
         for (const auto &repo : {"org/first","org/second","org/third","org/failed-model"}) manager.cancel(repo);
         manager.clearHistory();
         QSettings().remove("downloads/history");
@@ -5871,6 +5904,11 @@ int runUiCheck(const QString &captures) {
     pump(20);
     qApp->removeEventFilter(&frameWatcher);
     qApp->removeEventFilter(&barWatcher);
+    qApp->removeEventFilter(&dotWatcher);
+    {
+        QStringList found(dotWatcher.findings.begin(),dotWatcher.findings.end()); found.sort();
+        check(found.isEmpty(),"no text shown with three dots instead of …"+(found.isEmpty()?QString():" — "+found.join(" | ")));
+    }
     {
         // Packaged smoke runs have no source tree, so the audit runs over the widgets that were shown.
         for (auto *widget : QApplication::allWidgets()) barWatcher.inspect(widget);

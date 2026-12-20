@@ -567,7 +567,7 @@ void MainWindow::chatErrorSelfTest(std::shared_ptr<int> failures,
         connect(timer, &QTimer::timeout, probe, [this, probe, timer, attempts, failures, finish, scenario]() {
             const QString status = probe->findChild<QLabel *>("statusLabel")->text();
             auto *send = probe->findChild<QPushButton *>("primaryBtn");
-            const bool ready = probe->findChild<QWidget *>("chatActivity")->isHidden() && status.startsWith("Generation ") && status != "Generating...";
+            const bool ready = probe->findChild<QWidget *>("chatActivity")->isHidden() && status.startsWith("Generation ") && status != "Generating…";
             if (!ready && ++*attempts < 100) return;
             timer->stop();
             const bool visible = scenario == 0 ? status.contains("audit SSE failure") :
