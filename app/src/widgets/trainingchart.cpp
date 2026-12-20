@@ -145,7 +145,9 @@ QPair<double, double> TrainingChart::stepRange(const QList<Sample> &values) cons
     if (values.isEmpty()) return {0, 1};
     const double first = values.first().step;
     double last = values.last().step;
-    if (!m_comparison && m_totalSteps > last) last = m_totalSteps;
+    // Only when the held history starts near the run's beginning: a long run whose early steps were trimmed keeps the
+    // measured window, or its curve would be squeezed into a sliver.
+    if (!m_comparison && m_totalSteps > last && first <= m_totalSteps * 0.05) last = m_totalSteps;
     return first == last ? qMakePair(qMax(0.0, first - 1), first + 1)
                          : qMakePair(first, last);
 }
@@ -268,7 +270,7 @@ void TrainingChart::paintEvent(QPaintEvent *) {
     p.restore();
     // The projection: a dotted line from the latest training loss to the planned last step, along the slope of the
     // last third of the measured samples (never rising: it shows where the run is heading, not a forecast of trouble).
-    if (m_metric=="loss" && !m_comparison && m_reveal>=1.0 && projectionStart.x()>=0 && m_totalSteps>latest) {
+    if (m_metric=="loss" && !m_comparison && m_reveal>=1.0 && projectionStart.x()>=0 && m_totalSteps>latest && maxStep>=m_totalSteps) {
         QList<Sample> recent;
         for (const auto &s : values) if (s.key==m_metric && s.step>=latest-(latest-minStep)/3) recent << s;
         double slope=0;

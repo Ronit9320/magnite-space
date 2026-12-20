@@ -1088,6 +1088,32 @@ int runSearchIndexChecks() {
 }
 
 // Search: the palette over a fixture index (standalone; the window wiring is in --selftest).
+// F9: each app state's model chip, Home composer and status bar, captured side by side with mockup 15.
+int runAppStateCaptures(const QString &captures) {
+    if (captures.isEmpty()) return 0;
+    const QString dir=captures+"/states"; QDir().mkpath(dir);
+    AppState state; state.setBackend(AppState::Backend::Ready);
+    QTemporaryDir data; ChatStore chats(data.path()+"/chats");
+    HomePanel home(nullptr,&state); home.setChatStore(&chats); home.resize(1180,820); home.show();
+    ModelChip chip(&state); chip.show();
+    AppStatusBar bar(&state); bar.resize(1180,28); bar.show(); pump(60);
+    auto shoot=[&](const QString &name) {
+        pump(120);
+        chip.adjustSize(); chip.grab().save(dir+"/"+name+"-chip.png");
+        if (auto *box=home.findChild<QWidget *>("homePromptBox")) box->grab().save(dir+"/"+name+"-composer.png");
+        bar.grab().save(dir+"/"+name+"-bar.png");
+    };
+    shoot("1-none");
+    state.modelLoading("Qwen3-0.6B"); shoot("2-loading");
+    state.modelLoaded({"Qwen3-0.6B","llama.cpp","support-tone-v1",943718400}); shoot("3-loaded");
+    state.modelGenerating(true); shoot("4-generating"); state.modelGenerating(false);
+    state.modelFailed("Qwen2.5-7B","not enough GPU memory (needs 6.1 GB, 4.7 GB free)"); shoot("5-failed");
+    state.modelUnloaded();
+    state.setBackend(AppState::Backend::Reconnecting); shoot("6-reconnecting");
+    state.setBackend(AppState::Backend::Stopped); shoot("7-stopped");
+    return 0;
+}
+
 int runSearchPaletteChecks(const QString &captures) {
     int failures=0;
     auto check = [&failures](bool pass,const QString &message) {
@@ -1446,6 +1472,7 @@ int runUiKitChecks(const QString &captures) {
 
 int runUiCheck(const QString &captures) {
     if (qEnvironmentVariableIsSet("MAGNITE_CHAT_CHECK")) return runChatHeaderChecks(captures) ? 1 : 0;
+    if (qEnvironmentVariableIsSet("MAGNITE_APPSTATE_CAPTURES")) return runAppStateCaptures(captures);
     if (qEnvironmentVariableIsSet("MAGNITE_SEARCH_CHECK")) return (runSearchIndexChecks() + runSearchPaletteChecks(captures)) ? 1 : 0;
     if (qEnvironmentVariableIsSet("MAGNITE_HOMEPANEL_CHECK")) return runHomeChecks(captures) ? 1 : 0;
     if (qEnvironmentVariableIsSet("MAGNITE_THEMEFADE_CHECK")) return runThemeFadeChecks() ? 1 : 0;

@@ -37,6 +37,10 @@ AppStatusBar::AppStatusBar(AppState *state, QWidget *parent)
     m_restart->hide();
     connect(m_restart, &QPushButton::clicked, this, &AppStatusBar::restartRequested);
     m_row->addWidget(m_restart);
+    // AS3: the three-dot loader beside the model while it loads.
+    m_modelDots = new BusyDots(12, this);
+    m_modelDots->setRunning(false);
+    m_row->addWidget(m_modelDots);
     m_model = makeItem("model");
     m_activityRow = new QHBoxLayout;
     m_activityRow->setContentsMargins(0, 0, 0, 0);
@@ -145,15 +149,21 @@ void AppStatusBar::sync() {
     QString model;
     switch (m_state->model()) {
     case AppState::Model::None: model = tr("No model loaded"); break;
-    case AppState::Model::Loading: model = tr("Loading %1…").arg(loaded.name); break;
+    case AppState::Model::Loading: model = tr("Loading %1").arg(loaded.name); break;
     case AppState::Model::Loaded:
         model = loaded.name + " · " + loaded.engine + (loaded.memoryBytes > 0 ? " · " + formatBytes(loaded.memoryBytes) : QString());
         break;
-    case AppState::Model::Generating: model = tr("Responding…"); break;
-    case AppState::Model::Failed: model = tr("Load failed: %1").arg(m_state->modelError()); break;
+    case AppState::Model::Generating: model = tr("Responding"); break;
+    case AppState::Model::Failed: model = tr("Load failed"); break;   // the reason is in the tooltip and the composer
     }
+    const auto modelState = m_state->model();
     m_model->setText(fontMetrics().elidedText(model, Qt::ElideMiddle, 320));
-    m_model->setToolTip(model);
+    m_model->setToolTip(modelState == AppState::Model::Failed ? tr("%1 could not be loaded: %2").arg(loaded.name, m_state->modelError()) : model);
+    m_modelDots->setRunning(modelState == AppState::Model::Loading);
+    // An orange dot while a reply is written, a red one when a load failed (mockup 15).
+    m_model->setIcon(modelState == AppState::Model::Generating ? dot(Theme::accentPrimary())
+                     : modelState == AppState::Model::Failed ? dot(Theme::statusError()) : QIcon());
+    m_model->setIconSize(QSize(8, 8));
     m_model->setAccessibleName(tr("Model: %1").arg(model));
     m_model->setProperty("tone", m_state->model() == AppState::Model::Failed ? "error" : "");
 
