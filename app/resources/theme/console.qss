@@ -1119,3 +1119,11 @@ QTableWidget#hubVariantTable QHeaderView::section { background: transparent; bor
 QLabel#hubGlanceTitle { font-family: @headingFont; font-size: 14px; font-weight: 600; color: @textPrimary; }
 QLabel#hubGoodFor { background: transparent; border: 1px solid @controlBorder; border-radius: 8px; padding: 4px 10px; color: @textSecondary; font-size: 12px; }
 QFrame#hubCompareTray { background: transparent; border: none; border-top: 1px solid @divider; border-radius: 0; }
+
+/* Downloads (E12): bordered group cards in a centred column, a box tile per row, the time at the right. */
+QFrame#hubSurface[downloadCard="true"] { background: @surfaceFill; border: 1px solid @divider; border-radius: 10px; }
+QWidget#downloadsPanel QFrame#hubSurface[downloadCard="true"] { background: @surfaceFill; }
+QLabel#downloadTile { background: @surfaceFillActive; border-radius: 8px; }
+QLabel#downloadTime { color: @textMuted; font-size: 12px; }
+QFrame#downloadRow QLabel#downloadErrorPill { background: transparent; border: none; padding: 0; font-size: 12px; color: @statusError; }
+QPushButton#downloadRemove { padding: 0; min-width: 28px; max-width: 28px; min-height: 28px; max-height: 28px; color: @textMuted; }

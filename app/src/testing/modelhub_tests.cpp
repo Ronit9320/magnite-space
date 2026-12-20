@@ -700,9 +700,9 @@ int runModelHubChecks(const QString &directory) {
     pump(150);
     {
         bool listed = false;
-        for (auto *text : downloads.findChildren<QLabel *>()) listed = listed || (text->isVisibleTo(&downloads) && text->text() == "test/model-1");
+        for (auto *row : downloads.findChildren<QFrame *>("downloadRow")) listed = listed || (row->isVisibleTo(&downloads) && row->property("repo").toString() == "test/model-1");
         check(listed, "Downloads lists the active download");
-        check(waitFor([&] { for (auto *text : downloads.findChildren<QLabel *>()) if (text->isVisibleTo(&downloads) && text->text() == "test/interrupted") return true; return false; }),
+        check(waitFor([&] { for (auto *row : downloads.findChildren<QFrame *>("downloadRow")) if (row->isVisibleTo(&downloads) && row->property("repo").toString() == "test/interrupted") return true; return false; }),
               "Downloads lists unfinished downloads from the model cache");
         if (!directory.isEmpty()) downloads.grab().save(QDir(directory).filePath(QString("downloads-active-") + (Theme::isDark() ? "dark" : "light") + ".png"));
     }

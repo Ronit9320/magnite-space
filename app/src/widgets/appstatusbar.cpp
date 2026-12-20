@@ -1,4 +1,5 @@
 #include "widgets/appstatusbar.h"
+#include "widgets/uikit.h"
 #include "textformat.h"
 #include "appstate.h"
 #include "theme.h"
@@ -242,15 +243,18 @@ DownloadsPopover::DownloadsPopover(AppState *state, QWidget *parent)
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(14, 12, 14, 12);
     layout->setSpacing(10);
-    auto *title = new QLabel(tr("Downloading"), this);
-    title->setObjectName("downloadsPopoverTitle");
+    // DL8: the shared look: a small-caps heading with a divider under it, rows, an outlined action.
+    auto *title = UiKit::eyebrow(tr("Downloading"), this);
+    title->setProperty("popoverHeading", true);
     layout->addWidget(title);
+    layout->addWidget(UiKit::hairline(Qt::Horizontal, this));
     m_rows = new QVBoxLayout;
     m_rows->setSpacing(10);
     layout->addLayout(m_rows);
     auto *open = new Button(tr("Open Downloads"), this);
     open->setObjectName("downloadsPopoverOpen");
     open->setAutoDefault(false);
+    open->setProperty("outlined", true);
     connect(open, &QPushButton::clicked, this, [this] {
         hide();
         emit openDownloadsRequested();
@@ -275,7 +279,7 @@ void DownloadsPopover::render() {
         column->setContentsMargins(0, 0, 0, 0);
         column->setSpacing(4);
         auto *top = new QHBoxLayout;
-        auto *name = new QLabel(fontMetrics().elidedText(activity.title, Qt::ElideMiddle, 220), row);
+        auto *name = new QLabel(fontMetrics().elidedText(activity.title, Qt::ElideRight, 220), row);
         name->setObjectName("downloadsPopoverName");
         name->setToolTip(activity.title);
         top->addWidget(name, 1);

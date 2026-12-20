@@ -1700,6 +1700,12 @@ int runUiCheck(const QString &captures) {
             check(popover && popover->isVisible() && kind.isEmpty() && texts.contains("Llama-3.2-3B") && texts.contains("61%") && bars && bars->value()==61,
                   "clicking a download in the status bar opens the downloads popover with its progress: "+texts.join(" | "));
             QPushButton *open=nullptr; if (popover) for (auto *button : popover->findChildren<QPushButton *>()) if (button->text()=="Open Downloads") open=button;
+            {   // DL8: a small-caps heading with a divider, an outlined Open Downloads.
+                QLabel *heading=nullptr; if (popover) for (auto *label : popover->findChildren<QLabel *>()) if (label->property("popoverHeading").toBool()) heading=label;
+                check(heading && heading->property("eyebrow").toBool() && popover->findChild<QFrame *>("hairline") && open && open->property("outlined").toBool(),
+                      "the downloads popover has a small-caps heading with a divider and an outlined Open Downloads (DL8)");
+                if (!captures.isEmpty() && popover) { QDir().mkpath(captures); popover->grab().save(QDir(captures).filePath("downloads-popover.png")); }
+            }
             if (open) open->click();
             pump(20);
             check(open && !popover->isVisible() && kind=="download" && id=="dl:x","Open Downloads in the popover asks to open Downloads and closes it");
@@ -1781,10 +1787,49 @@ int runUiCheck(const QString &captures) {
             for (auto *frame : downloads.findChildren<QFrame *>("hubSurface"))
                 if (frame->property("downloadGroup").toString()==group)
                     for (auto *row : frame->findChildren<QFrame *>("downloadRow"))
-                        if (row->isVisibleTo(&downloads)) if (auto *name=row->findChild<QLabel *>("hubValue")) repos << name->text();
+                        if (row->isVisibleTo(&downloads)) repos << row->property("repo").toString();
             return repos;
         };
-        check(groups()==QStringList{"In progress","Queued","History"},"Downloads groups In progress, Queued and History (Unfinished only when partial files exist): "+groups().join(", "));
+        check(groups()==QStringList{"Queued","History"},"Downloads shows only the groups that hold something: Queued and History here (DL4): "+groups().join(", "));
+        {   // E12 (DL1–DL3, DL6): a centred column of bordered cards; rows with a box tile, short title, publisher, time, outlined actions.
+            auto *column=downloads.findChild<QWidget *>("downloadsColumn");
+            const int left=column?column->mapTo(&downloads,QPoint()).x():-1, right=column?downloads.width()-column->mapTo(&downloads,QPoint(column->width(),0)).x():-1;
+            check(column && column->width()<=760 && qAbs(left-right)<=24,"Downloads is a centred column at most 760px wide (DL1)");
+            bool cards=true;
+            for (auto *frame : downloads.findChildren<QFrame *>("hubSurface")) if (frame->isVisibleTo(&downloads)) {
+                bool rule=false; for (auto *line : frame->findChildren<QFrame *>("hairline")) rule|=line->isVisibleTo(&downloads) && line->width()>=frame->width()-2;
+                cards&=frame->property("downloadCard").toBool() && rule && frame->findChild<QLabel *>("hubSectionTitle")->property("eyebrow").toBool();
+            }
+            check(cards,"each group is a bordered card with a small-caps heading and a divider under it (DL1)");
+            bool subtitle=false; for (auto *label : downloads.findChildren<QLabel *>("panelSubtitle")) subtitle|=label->isVisibleTo(&downloads);
+            check(!subtitle,"no subtitle or large heading over the groups (DL2)");
+            QFrame *queuedRow=nullptr, *failedRow=nullptr, *doneRow=nullptr;
+            for (auto *row : downloads.findChildren<QFrame *>("downloadRow")) if (row->isVisibleTo(&downloads)) {
+                const QString repo=row->property("repo").toString();
+                if (repo=="org/first") queuedRow=row; else if (repo=="org/failed-model") failedRow=row; else if (repo=="org/done-model") doneRow=row;
+            }
+            auto *title=queuedRow?queuedRow->findChild<QLabel *>("hubValue"):nullptr;
+            auto *sub=queuedRow?queuedRow->findChild<QLabel *>("hubSmallMeta"):nullptr;
+            check(queuedRow && queuedRow->findChild<QLabel *>("downloadTile") && title && title->text()=="first" && sub && sub->text().startsWith("org · "),
+                  "a row has a box tile, the short name and the publisher in its sub-line (DL3, DL6): "+(title?title->text():QString())+" / "+(sub?sub->text():QString()));
+            bool outlined=true; for (auto *button : downloads.findChildren<QPushButton *>()) if (button->isVisibleTo(&downloads) && button->parentWidget() && button->parentWidget()->objectName()=="downloadRow" && button->objectName()!="downloadRemove") outlined&=button->property("outlined").toBool();
+            check(outlined,"row actions are outlined (DL3)");
+            auto *failed=failedRow?failedRow->findChild<QLabel *>("downloadErrorPill"):nullptr;
+            auto *failedSub=failedRow?failedRow->findChild<QLabel *>("hubSmallMeta"):nullptr;
+            check(failed && failed->text()=="Failed" && failed->isVisibleTo(&downloads) && failedSub && failedSub->text().contains("disk full"),
+                  "a failed row says Failed in the error tone with the reason (DL6): "+(failedSub?failedSub->text():QString()));
+            auto *time=doneRow?doneRow->findChild<QLabel *>("downloadTime"):nullptr;
+            bool open=false; if (doneRow) for (auto *button : doneRow->findChildren<QPushButton *>()) open|=button->text()=="Open";
+            check(time && time->isVisibleTo(&downloads) && time->text().contains("18 Dec") && open,"a finished row shows when at the right and Open: "+(time?time->text():QString()));
+        }
+        {   // DL4: nothing anywhere is one page-level empty state, no empty cards.
+            DownloadManager none; none.clearHistory();
+            DownloadsPanel empty(&none); empty.useAsTab(); empty.resize(1000,760); empty.show(); pump(60);
+            int cards=0; for (auto *frame : empty.findChildren<QFrame *>("hubSurface")) cards+=frame->isVisibleTo(&empty);
+            auto *state=empty.findChild<QWidget *>("downloadsEmpty");
+            check(cards==0 && state && state->isVisibleTo(&empty),"with no downloads Downloads shows one empty state and no empty groups (DL4)");
+            if (!captures.isEmpty()) { QDir().mkpath(captures); empty.grab().save(QDir(captures).filePath("downloads-empty.png")); }
+        }
         check(rowsIn("queued")==QStringList{"org/first","org/second","org/third"},"Queued lists the waiting downloads in order: "+rowsIn("queued").join(", "));
         QPushButton *next=nullptr; for (auto *button : downloads.findChildren<QPushButton *>()) if (button->accessibleName()=="Download org/third next" && button->isVisible()) next=button;
         if (next) next->click();
