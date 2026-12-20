@@ -887,7 +887,7 @@ void HomePanel::renderMachine() {
     if (hasMemory) {
         const QString kind = m_telemetry.value("kind").toString();
         m_vramRow->findChild<QLabel *>("homeMeterCaption")->setText(kind.isEmpty() ? QString("Memory") : kind);
-        m_vramText->setText(QString("%1 of %2").arg(formatBytes(qint64(used)), formatBytes(qint64(total))));
+        m_vramText->setText(memoryUse(used, total));
         m_vramBar->setValue(qBound(0, qRound(used * 100 / total), 100));
     }
     m_storageRow->setVisible(hasStorage);

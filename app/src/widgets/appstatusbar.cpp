@@ -1,4 +1,5 @@
 #include "widgets/appstatusbar.h"
+#include "textformat.h"
 #include "appstate.h"
 #include "theme.h"
 #include "widgets/busydots.h"
@@ -89,11 +90,7 @@ QString AppStatusBar::hardwareText(const QJsonObject &telemetry) {
     const double used = telemetry["used_bytes"].toDouble(-1), total = telemetry["total_bytes"].toDouble(-1);
     if (used >= 0 && total > 0) {
         const QString kind = telemetry["kind"].toString(cpu ? "RAM" : "VRAM");
-        auto gb = [](double bytes) {
-            const double value = bytes / 1e9;
-            return QLocale(QLocale::English).toString(value, 'f', value >= 10 || std::fabs(value - std::round(value)) < 0.05 ? 0 : 1);
-        };
-        text += QString(" · %1 %2/%3 GB").arg(kind, gb(used), gb(total));
+        text += QString(" · %1 %2").arg(kind, memoryUse(used, total));   // the same reading Home and Training show
     }
     return text;
 }

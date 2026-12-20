@@ -1382,7 +1382,20 @@ int runUiCheck(const QString &captures) {
         check(bar.itemText("training")=="support-tone-v2 · step 42/100","a training run reads its step in the status bar");
         state.removeActivity("training:r1");
         bar.applyTelemetry(QJsonObject{{"utilization_percent",94},{"used_bytes",7.3e9},{"total_bytes",12e9},{"kind","VRAM"}});
-        check(bar.itemText("gpu")=="GPU 94% · VRAM 7.3/12 GB","status bar reads GPU use and VRAM: "+bar.itemText("gpu"));
+        check(bar.itemText("gpu")=="GPU 94% · VRAM 7.3 GB of 12.0 GB","status bar reads GPU use and VRAM: "+bar.itemText("gpu"));
+        {
+            // One memory reading: a small amount in use reads the same in the status bar, on Home and in Training
+            // (the status bar used to round 11.5 MB down to "0/6.4 GB").
+            const QJsonObject small{{"utilization_percent",3},{"used_bytes",11.5e6},{"total_bytes",6.4e9},{"kind","VRAM"}};
+            HomePanel home(nullptr,&state); TrainingPanel training;
+            bar.applyTelemetry(small); home.setTelemetry(small); training.applyTelemetry(small);
+            QString homeText;
+            for (auto *value : home.findChildren<QLabel *>("homeMeterValue")) if (value->text().contains(" of ")) homeText=value->text();
+            check(memoryUse(11.5e6,6.4e9)=="11.5 MB of 6.4 GB","memoryUse names both sides with their own unit: "+memoryUse(11.5e6,6.4e9));
+            check(bar.itemText("gpu").endsWith("VRAM 11.5 MB of 6.4 GB") && homeText=="11.5 MB of 6.4 GB" &&
+                  training.computeText("memory")=="11.5 MB of 6.4 GB",
+                  "VRAM reads the same in the status bar, Home and Training: "+bar.itemText("gpu")+" | "+homeText+" | "+training.computeText("memory"));
+        }
         int restarts=0; QObject::connect(&bar,&AppStatusBar::restartRequested,[&restarts] { ++restarts; });
         state.setBackend(AppState::Backend::Stopped); pump(20);
         auto *restart=bar.findChild<QPushButton *>("statusRestart");
@@ -5384,7 +5397,7 @@ int runUiCheck(const QString &captures) {
         auto *meter=bar.findChild<QProgressBar *>("sidebarHardwareMeter");
         int asked=0; QObject::connect(&bar,&Sidebar::hardwareRequested,[&asked] { ++asked; });
         if (hardware) hardware->click();
-        check(hardware && bar.findChild<QLabel *>("sidebarHardwareText")->text()=="GPU 12% · VRAM 3.1/8 GB" && meter && meter->value()==39 &&
+        check(hardware && bar.findChild<QLabel *>("sidebarHardwareText")->text()=="GPU 12% · VRAM 3.1 GB of 8.0 GB" && meter && meter->value()==39 &&
               hardware->toolTip().contains("RTX 4060") && asked==1,"the sidebar hardware meter reads GPU use and memory and opens the details");
         const QString longTitle="A very long conversation title about comparing support tone adapters v1 and v2 in detail";
         QList<ChatSummary> chats{{"00000000-0000-4000-8000-000000000001",longTitle,false,QDateTime::currentDateTime(),QDateTime::currentDateTime()}};

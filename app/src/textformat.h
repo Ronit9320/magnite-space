@@ -25,3 +25,9 @@ inline QString displayDate(const QString &iso, bool withTime = false) {
     time = time.toLocalTime();
     return time.toString(withTime ? QStringLiteral("d MMM yyyy, HH:mm") : QStringLiteral("d MMM yyyy"));
 }
+
+// Memory in use against the total, each side in its own unit: "11.5 MB of 6.4 GB", "7.3 GB of 12.0 GB".
+// The status bar, sidebar, Home and Training all read memory through this, so they never disagree.
+inline QString memoryUse(double usedBytes, double totalBytes) {
+    return formatBytes(static_cast<qint64>(usedBytes)) + QStringLiteral(" of ") + formatBytes(static_cast<qint64>(totalBytes));
+}

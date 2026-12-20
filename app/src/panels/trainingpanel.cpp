@@ -1739,7 +1739,7 @@ void TrainingPanel::applyTelemetry(const QJsonObject &data) {
     // "6.0 GB of 8.0 GB": device-wide use, under the kind the device reports (VRAM, unified memory, RAM).
     const auto kind=data["kind"].toString();
     m_computeValues["memoryTitle"]->setText(kind.isEmpty()?QString("Memory"):kind.left(1).toUpper()+kind.mid(1));
-    m_computeValues["memory"]->setText(deviceMemoryKnown?gb(data["used_bytes"])+" of "+gb(data["total_bytes"]):QString("—"));
+    m_computeValues["memory"]->setText(deviceMemoryKnown?memoryUse(used,total):QString("—"));
     m_computeValues["memory"]->setToolTip(deviceMemoryKnown?"Device-wide usage · "+gb(qMax(0.0,total-used))+" free":"Device-wide memory unavailable");
     m_deviceMemory->setValue(total>0?qBound(0,qRound(used/total*100),100):0);
     m_deviceMemory->setVisible(deviceMemoryKnown);
