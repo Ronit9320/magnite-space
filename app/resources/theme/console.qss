@@ -308,18 +308,18 @@ QWidget#trainingPage QLabel#trainingEyebrow { font-size: 11px; color: @textMuted
 QWidget#trainingPage QLabel#trainingRunTitle { font-family: @headingFont; font-size: 20px; }
 QWidget#trainingPage QLabel#trainingMicro { font-size: 11px; color: @textMuted; }
 QWidget#trainingPage QLabel#trainingTiny { font-size: 11px; color: @textMuted; }
-QWidget#trainingPage QLabel#trainingMono { font-size: 11px; }
+QWidget#trainingPage QLabel#trainingMono { font-family: @monoFont; font-size: 12px; color: @textSecondary; }
 QWidget#trainingPage QLabel#trainingAccentMicro { font-size: 11px; color: @accentLabel; }
-QWidget#trainingPage QLabel#trainingBadge { background: @insetBackground; border: 1px solid transparent; border-radius: 10px; padding: 2px 8px; font-size: 11px; font-weight: 500; color: @textSecondary; }
-QWidget#trainingPage QLabel#trainingBadge[state="ok"] { color: @statusSuccess; }
-QWidget#trainingPage QLabel#trainingBadge[state="error"] { color: @statusError; }
-QWidget#trainingPage QLabel#trainingBadge[state="warn"] { color: @statusWarning; }
+/* TR3: the run's status is an outlined pill, as the shared status badges (G6). */
+QWidget#trainingPage QLabel#trainingBadge { background: transparent; border: 1px solid @badgeBorderMuted; border-radius: @badgeRadiuspx; padding: 1px 7px; font-size: 12px; color: @textMuted; }
+QWidget#trainingPage QLabel#trainingBadge[tone="ok"] { color: @statusSuccess; border-color: @badgeBorderOk; }
+QWidget#trainingPage QLabel#trainingBadge[tone="error"] { color: @statusError; border-color: @badgeBorderError; }
+QWidget#trainingPage QLabel#trainingBadge[tone="warn"] { color: @statusWarning; border-color: @badgeBorderWarn; }
 QWidget#trainingPage QFrame#trainingStat { border: none; border-left: 1px solid @divider; }
 QWidget#trainingPage QLabel#trainingStatLabel { font-size: 11px; color: @textMuted; }
-QWidget#trainingPage QLabel#trainingStatAccent { font-family: @headingFont; font-size: 28px; color: @accentLabel; }
-QWidget#trainingPage QLabel#trainingStatValue { font-family: @headingFont; font-size: 28px; }
+QWidget#trainingPage QLabel#trainingStatAccent { font-family: @headingFont; font-size: 20px; color: @accentLabel; }
+QWidget#trainingPage QLabel#trainingStatValue { font-family: @headingFont; font-size: 20px; }
 QWidget#trainingPage QLabel#trainingStatNote { font-size: 11px; color: @textMuted; }
-QWidget#trainingPage QLabel#trainingStatNote[trend="good"] { color: @statusSuccess; }
 QWidget#trainingPage QLabel#trainingStatNote[trend="bad"] { color: @statusWarning; }
 /* No measurement yet: the placeholder dash stays quiet instead of a large accent mark. */
 QWidget#trainingPage QLabel#trainingStatValue[empty="true"], QWidget#trainingPage QLabel#trainingStatAccent[empty="true"] { color: @textMuted; }
@@ -360,7 +360,7 @@ QLabel#profileButtonHint { background: transparent; font-size: 11px; color: @tex
 QLabel#sidebarHardwareDevice { background: transparent; font-size: 12px; color: @textPrimary; }
 QLabel#sidebarHardwareTemp, QLabel#sidebarGpuValue, QLabel#sidebarMemoryValue { background: transparent; font-family: @monoFont; font-size: 11px; color: @textSecondary; }
 QLabel#sidebarMeterLabel { background: transparent; font-size: 11px; color: @textMuted; }
-QWidget#trainingPage QLabel#trainingStatValue[compact="true"], QWidget#trainingPage QLabel#trainingStatAccent[compact="true"] { font-size: 24px; }
+QWidget#trainingPage QLabel#trainingStatValue[compact="true"], QWidget#trainingPage QLabel#trainingStatAccent[compact="true"] { font-size: 18px; }
 QDialog#trainingNewRun QLabel#trainingDialogTitle { font-family: @headingFont; font-size: @dialogTitlePxpx; font-weight: 600; }
 QDialog#trainingNewRun QLabel#trainingEyebrow { font-size: 11px; letter-spacing: 1px; color: @textMuted; }
 QDialog#trainingNewRun QLabel#trainingMicro { color: @textMuted; font-size: 11px; }
@@ -397,20 +397,25 @@ QScrollBar::handle:vertical:pressed, QScrollBar::handle:horizontal:pressed { bac
 /* Stable status/action alignment and a readable, selectable event stream. */
 QWidget#trainingPage QLabel#trainingBadge { min-height: 18px; max-height: 24px; }
 QWidget#trainingPage QPushButton#trainingRunActions { padding: 0; min-height: 26px; font-size: 16px; }
-QWidget#trainingPage QPushButton#trainingLogFollow, QWidget#trainingPage QPushButton#trainingLogCopy { padding: 4px 8px; font-size: 11px; min-height: 22px; }
-QWidget#trainingPage QPlainTextEdit#trainingEventLog { font-family: @monoFont; font-size: 11px; background: @insetBackground; color: @textPrimary; border: 1px solid transparent; border-radius: 5px; padding: 10px; }
+/* TR11: the event log is plain mono lines in its card, no inner box; the header is one quiet line. */
+QWidget#trainingPage QLabel#trainingLogTitle { font-size: 12px; color: @textSecondary; }
+QWidget#trainingPage QPushButton#trainingLogFollow { background: transparent; border: none; padding: 0 2px; min-height: 22px; font-size: 12px; color: @textSecondary; }
+QWidget#trainingPage QPushButton#trainingLogFollow:!checked { color: @accentLabel; }
+QWidget#trainingPage QPushButton#trainingLogFollow:hover { color: @textPrimary; }
+QWidget#trainingPage QPlainTextEdit#trainingEventLog { font-family: @monoFont; font-size: 12px; background: transparent; color: @textPrimary; border: none; padding: 0; }
 QWidget#trainingPage QLineEdit#trainingLogSearch { font-size: 11px; padding: 6px 9px; }
 /* Task 6.1: runs column | run view | inspector. */
 QWidget#trainingPage QWidget#trainingHeader { border: none; border-bottom: 1px solid @divider; }
-QWidget#trainingPage QLabel#trainingPageHeading { font-family: @headingFont; font-weight: 600; font-size: 20px; }
+QWidget#trainingPage QLabel#trainingPageHeading { font-family: @headingFont; font-weight: 600; font-size: 18px; }   /* TR16: the Models title size */
 QWidget#trainingPage QWidget#trainingRunsColumn { border: none; border-right: 1px solid @divider; }
 QWidget#trainingPage QListWidget#trainingRuns { background: transparent; border: none; outline: none; }
 QWidget#trainingPage QLabel#trainingRunsNoMatch { color: @textMuted; font-size: 11px; padding: 8px 12px; }
 QWidget#trainingPage QWidget#trainingInspector { border: none; border-left: 1px solid @divider; }
 QWidget#trainingPage QWidget#trainingInspector[inline="true"] { border-left: none; border-top: 1px solid @divider; }
 QWidget#trainingPage QLabel#trainingInspectorHeading { font-family: @headingFont; font-size: 13px; font-weight: 500; }
-QWidget#trainingPage QLabel#trainingInspectorKey { font-size: 11px; color: @textMuted; }
+QWidget#trainingPage QLabel#trainingInspectorKey { font-size: 12px; color: @textMuted; }
 QWidget#trainingPage QLabel#trainingInspectorValue { font-size: 12px; color: @textPrimary; }
+QWidget#trainingPage QLabel#trainingInspectorValue[mono="true"] { font-family: @monoFont; }
 QWidget#trainingPage QLabel#trainingRunMeta { font-size: 12px; color: @textSecondary; }
 QWidget#trainingPage QFrame#trainingStatsFrame, QWidget#trainingPage QFrame#trainingChartCard { background: @surfaceFill; border: 1px solid transparent; border-radius: 8px; }
 QWidget#trainingPage QWidget#trainingEmptyState { background: transparent; }

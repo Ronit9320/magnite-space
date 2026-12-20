@@ -96,6 +96,7 @@
 #include <QPointer>
 #include <QProgressBar>
 #include <QRegularExpression>
+#include <QFontInfo>
 #include <QPushButton>
 #include <QMouseEvent>
 #include <QScrollArea>
@@ -2629,8 +2630,9 @@ int runUiCheck(const QString &captures) {
             check(waitUntil([&] { return stop->isVisibleTo(&training) && stop->isEnabled(); }) && !reuse->isVisibleTo(&training),"the live run is on screen with Stop and without Use as next run");
             check(title->text()=="support-assistant-v3","the run view shows the live run's name: "+title->text());
             selectRunRow(runs,"past-job");
-            check(badge->text().contains("Completed") && reuse->isVisibleTo(&training) && reuse->text()=="Use as next run" && !stop->isVisibleTo(&training),
-                  "selecting a finished run shows Use as next run and hides Stop");
+            check(badge->text()=="Completed" && badge->property("tone")=="muted" && reuse->isVisibleTo(&training) && reuse->text()=="Use as next run" && !stop->isVisibleTo(&training) &&
+                  !training.findChild<QPushButton *>("trainingTryAdapter")->isVisibleTo(&training),
+                  "selecting a finished run shows Completed (muted), Use as next run and ⋯, and hides Stop");
             pollTraining(training);
             check(badge->text().contains("Completed"),"live polling does not replace a selected finished run");
             selectRunRow(runs,"fixture-job");
@@ -2679,9 +2681,108 @@ int runUiCheck(const QString &captures) {
                 check(level,"the four metric cards line up");
             }
             {
+                // F1 (TR2, TR3, TR16): the live run has Stop and ⋯ only; its status is an outlined green pill; the page title
+                // is the Models title size with a rule under the header.
+                auto *tryChat=training.findChild<QPushButton *>("trainingTryAdapter");
+                auto *more=training.findChild<QPushButton *>("trainingRunActions");
+                check(stop->isVisibleTo(&training) && stop->text()=="Stop" && stop->property("themeIcon")=="square" && more && more->isVisibleTo(&training) &&
+                      !reuse->isVisibleTo(&training) && tryChat && !tryChat->isVisibleTo(&training),"a live run's header has Stop (square) and ⋯ only");
+                check(badge->text()=="Training" && badge->property("tone")=="ok","the live run's status reads Training in the ok tone: "+badge->text());
+                {
+                    const QImage pill=badge->grab().toImage();
+                    const QColor edge=pill.pixelColor(pill.width()/2,pill.height()-1), inside=pill.pixelColor(2*int(badge->devicePixelRatioF())+2,pill.height()/2);
+                    check(badge->styleSheet().isEmpty() && edge!=inside,"the status is an outlined pill");
+                }
+                auto *heading=training.findChild<QLabel *>("trainingPageHeading");
+                QLabel models("Models"); models.setObjectName("modelsTitle"); models.ensurePolished();
+                check(heading && heading->font().pixelSize()==models.font().pixelSize() && heading->font().pixelSize()==18,
+                      QString("the Training title is the Models title size (%1px)").arg(heading?heading->font().pixelSize():0));
+                auto *header=training.findChild<QWidget *>("trainingHeader");
+                if (header) {
+                    const QImage band=header->grab().toImage(); const int dpr=qRound(header->devicePixelRatioF());
+                    check(band.pixelColor(10,band.height()-1)!=band.pixelColor(10,band.height()/2) && band.pixelColor(10,band.height()-1)!=band.pixelColor(10,band.height()-1-2*dpr),
+                          "a divider runs under the Training header");
+                }
+                // F2 (TR6, TR7): no fill under the line, validation dashed blue, a dotted projection, no Expand link.
+                const QImage chart=loss->grab().toImage(); const int dpr=qRound(loss->devicePixelRatioF());
+                const QColor orange(Theme::accentPrimary()), blue(Theme::comparisonSeries()), muted(Theme::textMuted());
+                auto near=[](const QColor &a,const QColor &b,int tolerance) {
+                    return qAbs(a.red()-b.red())<=tolerance && qAbs(a.green()-b.green())<=tolerance && qAbs(a.blue()-b.blue())<=tolerance;
+                };
+                const QColor background=chart.pixelColor(2,2);
+                int blues=0, belowSamples=0, belowBackground=0, projection=0;
+                for (int x=0;x<chart.width();++x) for (int y=0;y<chart.height();++y) if (near(chart.pixelColor(x,y),blue,24)) ++blues;
+                // Under the orange line, a little way down, the chart's own background shows (grid rules aside).
+                for (int x=chart.width()/4;x<chart.width()/2;x+=3*dpr) {
+                    int lineY=-1; for (int y=chart.height()/8;y<chart.height()*3/4;++y) if (near(chart.pixelColor(x,y),orange,20)) { lineY=y; break; }
+                    if (lineY<0) continue;
+                    for (int y=lineY+8*dpr;y<qMin(chart.height()*3/4,lineY+40*dpr);y+=2) { ++belowSamples; if (near(chart.pixelColor(x,y),background,3)) ++belowBackground; }
+                }
+                // The projection runs right of the latest point (step 558 of 900) in the muted colour, above the step labels.
+                for (int x=chart.width()*3/4;x<chart.width()-30*dpr;++x) for (int y=10*dpr;y<chart.height()-30*dpr;++y) if (near(chart.pixelColor(x,y),muted,40)) ++projection;
+                check(belowSamples>20 && belowBackground*10>=belowSamples*9,QString("no area fill under the training line (%1 of %2 samples are the background)").arg(belowBackground).arg(belowSamples));
+                check(blues>20,QString("validation is drawn in the comparison blue (%1 px)").arg(blues));
+                check(projection>4,QString("a dotted projection runs to the planned last step (%1 px)").arg(projection));
+                auto *chartMenu=training.findChild<QMenu *>("trainingChartMenu");
+                check(!training.findChild<QPushButton *>("trainingChartExpand") && chartMenu && chartMenu->findChild<QAction *>("trainingExpandAction"),
+                      "Expand is in the chart's ⋯ menu, not a floating link");
+                // F3 (TR8, TR9): smaller values, one-line captions, rules between the cards, the step row.
+                auto *lossValue=training.findChild<QLabel *>("trainingStatAccent");
+                check(lossValue && lossValue->font().pixelSize()<=20,QString("metric values are about 2/3 of the old 28px (%1px)").arg(lossValue?lossValue->font().pixelSize():0));
+                const auto notes=training.findChildren<QLabel *>("trainingStatNote");
+                QStringList noteTexts; bool oneLine=notes.size()==4;
+                for (auto *note : notes) { noteTexts << note->text(); oneLine=oneLine && !note->wordWrap() && note->height()<=note->fontMetrics().lineSpacing()*3/2; }
+                check(oneLine && noteTexts.value(0).startsWith("down ") && noteTexts.value(0).endsWith("% from start") && noteTexts.value(1)=="held-out 10%" &&
+                      noteTexts.value(2)=="steps / s" && noteTexts.value(3).endsWith(" elapsed"),"metric captions are one line each: "+noteTexts.join(" | "));
+                const auto cards=training.findChildren<QFrame *>("trainingStat");
+                bool rules=cards.size()==3;
+                for (auto *card : cards) { const QImage image=card->grab().toImage(); rules=rules && image.pixelColor(0,image.height()/2)!=image.pixelColor(6*dpr,image.height()/2); }
+                check(rules,"hairlines separate the four metric cards");
+                auto *stepLabel=training.findChildren<QLabel *>("trainingMono").value(0);
+                auto *epochLabel=qobject_cast<QLabel *>([&]() -> QWidget * { for (auto *w : training.findChildren<QLabel *>()) if (w->property("trainingRole")=="epoch") return w; return nullptr; }());
+                check(stepLabel && stepLabel->text()=="Step 558 / 900" && QFontInfo(stepLabel->font()).fixedPitch() && epochLabel &&
+                      epochLabel->text().startsWith("Epoch ") && !epochLabel->text().contains('%'),
+                      "the step row reads mono Step 558 / 900, a bar, then the epoch without a percentage: "+(stepLabel?stepLabel->text():QString())+" | "+(epochLabel?epochLabel->text():QString()));
+                // F4 (TR11): the event log header and card.
+                auto *logTitle=training.findChild<QLabel *>("trainingLogTitle");
+                auto *following=training.findChild<QPushButton *>("trainingLogFollow");
+                auto *logFilter=training.findChild<QLineEdit *>("trainingLogSearch");
+                auto *logMenu=training.findChild<QMenu *>("trainingLogMenu");
+                auto *eventLog=training.findChild<QPlainTextEdit *>("trainingEventLog");
+                QStringList logMenuTexts; if (logMenu) for (auto *action : logMenu->actions()) logMenuTexts << action->text();
+                check(logTitle && logTitle->text().startsWith("Event log · ") && logTitle->text().endsWith(" events") && following && following->text()=="Following latest" &&
+                      following->mapTo(&training,QPoint()).x()>logTitle->mapTo(&training,QPoint()).x()+logTitle->width() && logFilter && !logFilter->isVisible() &&
+                      !training.findChild<QPushButton *>("trainingLogCopy") && logMenuTexts.contains("Filter events…") && logMenuTexts.contains("Copy events"),
+                      "the log header reads Event log · N events with Following latest at the right; Filter and Copy are in its ⋯ menu: "+(logTitle?logTitle->text():QString()));
+                if (eventLog) {
+                    auto *card=training.findChild<QWidget *>("trainingLogCard"); const QImage image=card->grab().toImage();
+                    const QPoint inside=eventLog->mapTo(card,QPoint(eventLog->width()-4,eventLog->height()-4))*dpr;
+                    check(image.pixelColor(inside)==image.pixelColor(4*dpr+2,image.height()/2) && QFontInfo(eventLog->font()).fixedPitch(),
+                          "the log has no inner box and its lines are mono");
+                }
+                // F6 (TR13, TR14): Configuration rows with dividers and the mockup's words; one temperature · power row.
+                QStringList keys; for (auto *key : inspector->findChildren<QLabel *>("trainingInspectorKey")) keys << key->text();
+                bool divided=true; for (auto *row : inspector->findChildren<QFrame *>("trainingInspectorRow")) divided=divided && row->property("rowDivider").toBool();
+                check(divided && keys.contains("Rank / alpha") && keys.contains("Sequence length") && keys.contains("Validation") && !keys.contains("Max sequence length") &&
+                      !keys.contains("Validation holdout"),"Configuration rows have dividers and the mockup's labels: "+keys.join(", "));
+                QLabel *rank=nullptr; for (auto *value : inspector->findChildren<QLabel *>("trainingInspectorValue")) if (value->text()=="16 / 32") rank=value;
+                check(rank && QFontInfo(rank->font()).fixedPitch(),"Rank / alpha reads mono 16 / 32");
+                check(waitUntil([&] { return training.computeText("thermal")=="68°C · 142 W"; }) && training.computeText("thermalTitle")=="Temperature · power",
+                      "one Temperature · power row: "+training.computeText("thermalTitle")+" "+training.computeText("thermal"));
+                auto *device=training.findChild<QLabel *>("trainingDeviceName");
+                check(device && !device->wordWrap() && !device->text().startsWith("NVIDIA ") && device->height()<=device->fontMetrics().lineSpacing()*3/2,
+                      "the device name is short and on one line: "+(device?device->text():QString()));
+                QWidget *litSegment=nullptr; for (auto *segment : inspector->findChildren<QFrame *>("utilizationSegment")) if (segment->property("lit").toBool()) { litSegment=segment; break; }
+                if (litSegment) {
+                    const QImage block=litSegment->grab().toImage();
+                    check(near(block.pixelColor(block.width()/2,block.height()/2),orange,4) && litSegment->height()>=10 && litSegment->width()>=4,
+                          QString("GPU meter blocks are solid accent blocks (%1x%2)").arg(litSegment->width()).arg(litSegment->height()));
+                } else check(false,"the GPU meter has lit blocks");
+            }
+            {
                 QStringList inspectorTexts; for (auto *label : inspector->findChildren<QLabel *>()) inspectorTexts << label->text();
                 check(inspectorTexts.contains("Configuration") && inspectorTexts.contains("This computer"),"the inspector holds Configuration and This computer");
-                check(inspectorTexts.contains("16 / 32") && inspectorTexts.contains("Max sequence length") && inspectorTexts.contains("1024"),"the inspector reads the run's saved configuration: "+inspectorTexts.join("|"));
+                check(inspectorTexts.contains("16 / 32") && inspectorTexts.contains("Sequence length") && inspectorTexts.contains("1024"),"the inspector reads the run's saved configuration: "+inspectorTexts.join("|"));
                 check(waitUntil([&] { QStringList t; for (auto *l : inspector->findChildren<QLabel *>()) t << l->text(); return t.contains("94%"); }),"the inspector shows this computer's GPU reading");
             }
             emit menu->aboutToShow();
@@ -2705,14 +2806,19 @@ int runUiCheck(const QString &captures) {
             auto *follow=training.findChild<QPushButton *>("trainingLogFollow");
             check(log && logSearch && follow && log->isVisible() && !training.findChild<QPushButton *>("trainingLogToggle"),"the event log is shown without a toggle");
             if (log && logSearch && follow) {
-                check(log->toPlainText().contains("[INFO]") && log->toPlainText().contains("Loss"),"event log includes severity and recorded measurements");
+                // TR11: each line is a time, then a keyword (step, eval, started…) and the measurements.
+                QStringList odd;
+                static const QRegularExpression shape("^(\\d\\d:\\d\\d:\\d\\d|--:--:--) (started|step|eval|completed|stopped|failed|info|warning|error|done) ");
+                for (const auto &line : log->toPlainText().split('\n')) if (!shape.match(line).hasMatch()) odd << line;
+                check(odd.isEmpty() && log->toPlainText().contains(" loss ") && log->toPlainText().contains("eval val_loss"),
+                      "event log lines read time, keyword and measurements: "+odd.mid(0,3).join(" | "));
                 check(!log->verticalScrollBar()->property("scrollActive").toBool(),"inner scrollbar is quiet before a scroll gesture");
                 const auto originalLog=log->toPlainText();
                 pollTraining(training);
                 check(log->toPlainText()==originalLog,"unchanged polling does not duplicate events");
-                logSearch->setText("validation");
+                logSearch->setText("eval");
                 check(!log->toPlainText().isEmpty() && log->toPlainText().split('\n').size()<originalLog.split('\n').size(),"log filter narrows recorded events");
-                training.findChild<QPushButton *>("trainingLogCopy")->click();
+                training.findChild<QAction *>("trainingLogCopyAction")->trigger();
                 check(QApplication::clipboard()->text()==log->toPlainText(),"copy uses visible filtered events");
                 logSearch->clear();
                 log->verticalScrollBar()->setValue(0);
@@ -3982,7 +4088,8 @@ int runUiCheck(const QString &captures) {
             curveAtLeft=true;
     }
     check(curveAtLeft,"retained long-run curve fills the left side of the plot");
-    animated.findChild<Button *>("trainingChartExpand")->click(); pump();
+    check(!animated.findChild<QPushButton *>("trainingChartExpand"),"the graph has no floating Expand link (TR7)");
+    animated.expand(); pump();
     auto *expandedDialog=animated.findChild<QDialog *>("trainingChartExpanded");
     auto *expandedChart=expandedDialog?expandedDialog->findChild<TrainingChart *>():nullptr;
     check(expandedDialog && expandedDialog->isVisible() && !expandedDialog->isFullScreen() &&
@@ -3996,7 +4103,7 @@ int runUiCheck(const QString &captures) {
         expandedDialog->resize(1000,600); pump();
         check(expandedChart->width()>900,"expanded graph follows window resizing");
         expandedDialog->close(); pump();
-        animated.findChild<Button *>("trainingChartExpand")->click(); pump();
+        animated.expand(); pump();
         check(animated.findChild<QDialog *>("trainingChartExpanded")->isVisible(),"expanded graph can be closed and reopened");
         animated.findChild<QDialog *>("trainingChartExpanded")->close(); pump();
     }

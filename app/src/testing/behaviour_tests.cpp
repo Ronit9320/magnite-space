@@ -250,7 +250,7 @@ void trainingFormatChecks() {
                              QJsonObject{{"step", 3}, {"loss", 1.5}}};
     check(latestLoss(history) == 1.5, "latest loss is the last logged training loss, not validation loss");
     check(!latestLoss(QJsonArray{QJsonObject{{"step", 1}, {"eval_loss", 1.0}}}).has_value(), "no training loss yet is unknown");
-    check(lossLabel("running") == "Latest loss" && lossLabel("queued") == "Latest loss", "a live run shows its latest loss");
+    check(lossLabel("running") == "Training loss" && lossLabel("queued") == "Training loss", "a live run shows its training loss");
     check(lossLabel("done") == "Final loss" && lossLabel("cancelled") == "Final loss", "a finished run shows its final loss");
     check(progressPercent(1, 300, 5, "cancelled") == 0, "step 1 of 300 is 0%, whatever the backend's progress field says");
     check(progressPercent(150, 300, 0, "running") == 50, "progress follows steps");
@@ -302,6 +302,35 @@ void trainingRunNumbersChecks() {
     check(progress->value() == 0, QString("step 1 of 300 shows 0%, not the backend's 5% (%1)").arg(progress->value()));
     check(epoch->text().contains("Epoch 0.0 of 5") && !epoch->text().contains("0.016667"), "epoch is rounded: " + epoch->text());
 }
+// TR12: a failed run reads "Failed" beside a red dot; runs that share a name get their start date on the line under it.
+void trainingRunListChecks() {
+    RouteFixture fixture;
+    if (!fixture.listen(QHostAddress::LocalHost)) { check(false, "fixture listens"); return; }
+    auto run = [](const QString &id, const QString &status, const QString &started) {
+        return QJsonObject{{"id", id}, {"name", "support-tone"}, {"status", status}, {"base_model", "huggingface:org--tiny"},
+                           {"dataset_id", "d1"}, {"current_step", 4}, {"total_steps", 10}, {"started_at", started}, {"created_at", started},
+                           {"config", QJsonObject{{"epochs", 1}}}, {"history", QJsonArray{}}};
+    };
+    fixture.routes["/models"] = "[]";
+    fixture.routes["/datasets"] = "[]";
+    fixture.routes["/training/jobs"] = json(QJsonArray{run("ok1", "done", "2026-12-04T10:00:00Z"), run("bad1", "error", "2026-12-05T11:00:00Z")});
+    BackendClient client;
+    client.setBaseUrl(QString("http://127.0.0.1:%1").arg(fixture.serverPort()));
+    TrainingPanel training;
+    training.setBackendClient(&client);
+    auto *runs = training.findChild<QListWidget *>("trainingRuns");
+    check(runs && waitFor([runs] { return runRowIds(runs).size() == 2; }), "both runs are listed");
+    if (!runs) return;
+    QHash<QString, QListWidgetItem *> rows;
+    for (int i = 0; i < runs->count(); ++i) rows[runs->item(i)->data(Qt::UserRole).toString()] = runs->item(i);
+    auto *failed = rows.value("bad1"), *done = rows.value("ok1");
+    check(failed && failed->data(Qt::UserRole + 2).toString() == "Failed" && failed->data(Qt::UserRole + 3).toString() == "error",
+          "a failed run shows Failed in the error tone");
+    const QString failedLine = failed ? failed->data(Qt::UserRole + 4).toString() : QString(), doneLine = done ? done->data(Qt::UserRole + 4).toString() : QString();
+    check(failed && done && failedLine != doneLine && failedLine.contains("2026") && doneLine.contains("2026"),
+          "runs with the same name are told apart by their start date: " + failedLine + " | " + doneLine);
+}
+
 // Item 5: Training and the hub read the same bytes the same way (decimal GB, as the Hub does).
 void memoryUnitChecks() {
     TrainingPanel training;
@@ -788,7 +817,7 @@ void trainingLabelChecks() {
         comparison[table->item(row, 0)->text()] = table->item(row, 1)->text();
     }
     const QStringList retired{"Held-out validation", "Max length", "Maximum sequence", "Maximum length", "Max sequence", "Sequence",
-                              "Import file...", "Import file…", "Validation fraction", "Validation", "Configure & start ↗", "Start local training ↗"};
+                              "Import file...", "Import file…", "Validation fraction", "Configure & start ↗", "Start local training ↗"};
     for (const auto &old : retired) check(!texts.contains(old), "retired label is gone: " + old);
     for (const auto &wanted : {"Max sequence length", "Validation holdout (%)", "Validation holdout"})
         check(texts.contains(wanted), QString("unified label is used: ") + wanted);
@@ -903,11 +932,15 @@ void runResultChecks() {
     const auto notes = training.findChildren<QLabel *>("trainingStatNote");
     check(notes.size() == 4, "four stat notes");
     if (notes.size() != 4) return;
-    check(notes[2]->text().contains("steps / second"), "a finished run's throughput has its unit: " + notes[2]->text());
+    check(notes[2]->text().contains("steps / s"), "a finished run's throughput has its unit: " + notes[2]->text());
     check(notes[0]->property("trend").toString() == "good", "a falling loss is styled as an improvement: " + notes[0]->text());
+    // TR2: Try in Chat is an entry of the run's ⋯ menu, not a third header button.
     auto *tryButton = training.findChild<QPushButton *>("trainingTryAdapter");
-    check(tryButton && tryButton->isVisibleTo(&training), "a run with a saved adapter offers Try in Conversation");
-    if (tryButton) tryButton->click();
+    auto *runMenu = training.findChild<QMenu *>("trainingRunMenu");
+    QAction *tryAction = nullptr;
+    if (runMenu) { emit runMenu->aboutToShow(); tryAction = runMenu->findChild<QAction *>("trainingTryAdapterAction"); }
+    check(tryButton && !tryButton->isVisibleTo(&training) && tryAction, "a run with a saved adapter offers Try in Chat in its ⋯ menu");
+    if (tryAction) tryAction->trigger();
     check(tried == QStringList{"ad1|first"}, "Try in Conversation asks for that adapter: " + tried.join(","));
 
     auto *runs = training.findChild<QListWidget *>("trainingRuns");
@@ -974,17 +1007,16 @@ void runModelNameChecks() {
     check(!texts.filter("SmolLM2 135M Instruct").isEmpty() && !texts.filter("notes").isEmpty(), "the run card names the model and dataset");
     check(texts.filter(QRegularExpression("^d1$")).isEmpty() && texts.filter("Dataset: d1").isEmpty(), "no dataset id is shown");
 
-    // The inspector (which replaced the run details page) names them too.
-    auto *inspector = training.findChild<QWidget *>("trainingInspector");
+    // The run's line under its name names them (TR13: the inspector's Configuration no longer repeats them).
+    auto *runMeta = training.findChild<QLabel *>("trainingRunMeta");
     runs->setCurrentItem(rowFor("aaaaaa11"));
-    auto inspectorTexts = [inspector] {
-        QStringList all;
-        for (auto *label : inspector->findChildren<QLabel *>()) all << label->text();
-        return all;
-    };
-    check(inspector && waitFor([&] { return inspectorTexts().contains("SmolLM2 135M Instruct") && inspectorTexts().contains("notes"); }),
-          "the inspector names the model and dataset: " + (inspector ? inspectorTexts().join("|") : QString()));
-    check(inspector && inspectorTexts().filter("huggingface:").isEmpty(), "the inspector shows no internal model id");
+    check(runMeta && waitFor([&] { return runMeta->text().contains("SmolLM2 135M Instruct") && runMeta->text().contains("notes"); }),
+          "the run's line names the model and dataset: " + (runMeta ? runMeta->text() : QString()));
+    QStringList inspectorTexts;
+    if (auto *inspector = training.findChild<QWidget *>("trainingInspector"))
+        for (auto *label : inspector->findChildren<QLabel *>()) inspectorTexts << label->text();
+    check(!inspectorTexts.isEmpty() && inspectorTexts.filter("huggingface:").isEmpty() && !runMeta->text().contains("huggingface:"),
+          "neither the inspector nor the run's line shows an internal model id");
 }
 
 // Item 19: the run dialog shows what the chosen dataset holds, not just its row count.
@@ -1027,7 +1059,7 @@ void datasetPreviewChecks() {
     if (dialog) dialog->reject();
 }
 
-// Item 14 follow-up: the unified "Max sequence length" fits the run configuration card at Large text.
+// Item 14 follow-up: the inspector's "Sequence length" fits the run configuration card at Large text.
 void largeTextLabelChecks() {
     const int storedSize = QSettings().value("appearance/interfaceSize", 1).toInt();
     QSettings().setValue("appearance/interfaceSize", 2);
@@ -1037,8 +1069,8 @@ void largeTextLabelChecks() {
         training.resize(1104, 760);
         training.show();
         pump(150);
-        const auto clipped = TextFit::clippedText(&training).filter("Max sequence length");
-        check(clipped.isEmpty(), "Max sequence length fits at Large size: " + clipped.join(" | "));
+        const auto clipped = TextFit::clippedText(&training).filter("Sequence length");
+        check(clipped.isEmpty(), "Sequence length fits at Large size: " + clipped.join(" | "));
     }
     QSettings().setValue("appearance/interfaceSize", storedSize);
     Theme::applyPreferences();
@@ -1957,6 +1989,7 @@ int runBehaviourChecks() {
     chatPickerChecks();
     trainingFormatChecks();
     trainingRunNumbersChecks();
+    trainingRunListChecks();
     memoryUnitChecks();
     modelFactChecks();
     memoryFitChecks();
