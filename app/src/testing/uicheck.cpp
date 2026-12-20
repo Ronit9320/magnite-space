@@ -1190,34 +1190,34 @@ int runUiKitChecks(const QString &captures) {
         QLabel *tag=UiKit::tag("In library","ok",&host); badges->addWidget(tag);
         QLabel *key=UiKit::keycap("Ctrl K",&host); badges->addWidget(key); badges->addStretch(1);
         host.show(); pump(60);
-        const auto near=[](const QColor &a,const QColor &b,int slack=10) {
+        const auto closeTo=[](const QColor &a,const QColor &b,int slack=10) {
             return qAbs(a.red()-b.red())<=slack && qAbs(a.green()-b.green())<=slack && qAbs(a.blue()-b.blue())<=slack;
         };
         check(heading->text()=="CONTINUE" && heading->accessibleName()=="Continue" && heading->property("eyebrow").toBool() &&
-              heading->font().pixelSize()==Theme::eyebrowFontPx() && near(heading->palette().color(QPalette::WindowText),QColor(Theme::textMuted()),2),
+              heading->font().pixelSize()==Theme::eyebrowFontPx() && closeTo(heading->palette().color(QPalette::WindowText),QColor(Theme::textMuted()),2),
               QString("[%1] an eyebrow heading is upper-case, %2px and muted, and still reads \"Continue\": %3 %4px %5")
                   .arg(mode).arg(Theme::eyebrowFontPx()).arg(heading->text()).arg(heading->font().pixelSize()).arg(heading->palette().color(QPalette::WindowText).name()));
         const QImage ruleImage=rule->grab().toImage();
-        check(rule->height()==1 && near(ruleImage.pixelColor(ruleImage.width()/2,0),QColor(Theme::divider())),
+        check(rule->height()==1 && closeTo(ruleImage.pixelColor(ruleImage.width()/2,0),QColor(Theme::divider())),
               QString("[%1] a hairline is one pixel of the divider colour").arg(mode));
         const QImage rowImage=row->grab().toImage();
-        check(near(rowImage.pixelColor(rowImage.width()/2,rowImage.height()-1),QColor(Theme::divider())) &&
-              !near(rowImage.pixelColor(rowImage.width()/2,rowImage.height()/2),QColor(Theme::divider())),
+        check(closeTo(rowImage.pixelColor(rowImage.width()/2,rowImage.height()-1),QColor(Theme::divider())) &&
+              !closeTo(rowImage.pixelColor(rowImage.width()/2,rowImage.height()/2),QColor(Theme::divider())),
               QString("[%1] a row divider is a line along the row's bottom edge only").arg(mode));
         const QImage fitImage=fits->grab().toImage();
         const qreal dpr=fitImage.devicePixelRatio();
-        const QColor edge=fitImage.pixelColor(fitImage.width()/2,int(dpr/2)), middle=fitImage.pixelColor(fitImage.width()/2,fitImage.height()/2);
+        const QColor edge=fitImage.pixelColor(fitImage.width()/2,int(dpr/2)), middle=fitImage.pixelColor(int(3*dpr),fitImage.height()/2);   // inside the padding, clear of the text
         const QColor behind=host.grab().toImage().pixelColor(int((fits->x()-3)*dpr),int((fits->y()+fits->height()/2)*dpr));
-        check(near(edge,QColor(Theme::badgeBorder("ok")),14) && (middle.alpha()==0 || near(middle,behind,6)) && near(fits->palette().color(QPalette::WindowText),QColor(Theme::statusSuccess()),2),
+        check(closeTo(edge,QColor(Theme::badgeBorder("ok")),14) && (middle.alpha()==0 || closeTo(middle,behind,6)) && closeTo(fits->palette().color(QPalette::WindowText),QColor(Theme::statusSuccess()),2),
               QString("[%1] an ok badge is outlined in a soft green, unfilled, with green text (edge %2, middle %3)").arg(mode,edge.name(),middle.name()));
         const QImage tagImage=tag->grab().toImage();
-        check(near(tagImage.pixelColor(int(4*dpr),tagImage.height()/2),QColor(Theme::statusSurface(Theme::statusSuccess())),8),
+        check(closeTo(tagImage.pixelColor(int(4*dpr),tagImage.height()/2),QColor(Theme::statusSurface(Theme::statusSuccess())),8),
               QString("[%1] a tag (In library) is a tinted pill").arg(mode));
         const QImage keyImage=key->grab().toImage();
-        check(key->font().family()==QFont(Theme::monoFont()).family() && near(keyImage.pixelColor(3*int(dpr),keyImage.height()/2),QColor(Theme::keycapFill()),8),
+        check(key->font().family()==QFont(Theme::monoFont()).family() && closeTo(keyImage.pixelColor(3*int(dpr),keyImage.height()/2),QColor(Theme::keycapFill()),8),
               QString("[%1] a keycap is mono text on the keycap fill").arg(mode));
         UiKit::setBadge(fits,"Too big","error");
-        check(fits->text()=="Too big" && near(fits->palette().color(QPalette::WindowText),QColor(Theme::statusError()),2),
+        check(fits->text()=="Too big" && closeTo(fits->palette().color(QPalette::WindowText),QColor(Theme::statusError()),2),
               QString("[%1] setBadge changes the text and the tone").arg(mode));
         pump(40);
         check(fits->width()>=fits->sizeHint().width() && TextFit::clippedText(&host).isEmpty(),
@@ -1314,15 +1314,15 @@ int runUiCheck(const QString &captures) {
             }
             return best;
         };
-        const auto near=[](const QColor &a,const QColor &b) {
+        const auto closeTo=[](const QColor &a,const QColor &b) {
             return qAbs(a.red()-b.red())<=12 && qAbs(a.green()-b.green())<=12 && qAbs(a.blue()-b.blue())<=12;
         };
         const QColor enabled=ink(back->icon(),QIcon::Normal), disabled=ink(back->icon(),QIcon::Disabled);
         check(back->iconSize().width()>=18 && back->width()>=32,
               QString("back and forward use full-size chevrons (icon %1px)").arg(back->iconSize().width()));
-        check(enabled.alpha()>=200 && near(enabled,QColor(Theme::textPrimary())),
+        check(enabled.alpha()>=200 && closeTo(enabled,QColor(Theme::textPrimary())),
               "an enabled back button draws its chevron in the primary ink: "+enabled.name());
-        check(disabled.alpha()>=200 && near(disabled,QColor(Theme::textMuted())) && !near(disabled,enabled),
+        check(disabled.alpha()>=200 && closeTo(disabled,QColor(Theme::textMuted())) && !closeTo(disabled,enabled),
               "a disabled back button draws a solid muted chevron, clearly unlike the enabled one: "+disabled.name(QColor::HexArgb));
         // What is painted, not just the icon: an icon-only button must not squeeze its glyph into the text padding.
         const auto glyph=[](QWidget *w) {
@@ -1543,9 +1543,9 @@ int runUiCheck(const QString &captures) {
                 }
                 return QColor();
             };
-            const auto near=[](const QColor &a,const QString &b) { const QColor c(b); return a.isValid() && qAbs(a.red()-c.red())+qAbs(a.green()-c.green())+qAbs(a.blue()-c.blue())<=24; };
-            check(near(dotColour("backend"),Theme::statusSuccess()) && near(dotColour("training"),Theme::statusSuccess()) &&
-                  near(dotColour("download"),Theme::accentPrimary()),"B2/B4: green dots on Backend ready and training, an orange one on a download");
+            const auto closeTo=[](const QColor &a,const QString &b) { const QColor c(b); return a.isValid() && qAbs(a.red()-c.red())+qAbs(a.green()-c.green())+qAbs(a.blue()-c.blue())<=24; };
+            check(closeTo(dotColour("backend"),Theme::statusSuccess()) && closeTo(dotColour("training"),Theme::statusSuccess()) &&
+                  closeTo(dotColour("download"),Theme::accentPrimary()),"B2/B4: green dots on Backend ready and training, an orange one on a download");
             QPushButton *gpu=nullptr, *version=nullptr;
             for (auto *item : bar.findChildren<QPushButton *>("statusItem")) {
                 if (item->property("statusKind")=="gpu") gpu=item;
@@ -1560,9 +1560,9 @@ int runUiCheck(const QString &captures) {
         {
             // One memory reading: a small amount in use reads the same in the status bar, on Home and in Training
             // (the status bar used to round 11.5 MB down to "0/6.4 GB").
-            const QJsonObject small{{"utilization_percent",3},{"used_bytes",11.5e6},{"total_bytes",6.4e9},{"kind","VRAM"}};
+            const QJsonObject smallUse{{"utilization_percent",3},{"used_bytes",11.5e6},{"total_bytes",6.4e9},{"kind","VRAM"}};
             HomePanel home(nullptr,&state); TrainingPanel training;
-            bar.applyTelemetry(small); home.setTelemetry(small); training.applyTelemetry(small);
+            bar.applyTelemetry(smallUse); home.setTelemetry(smallUse); training.applyTelemetry(smallUse);
             QString homeText;
             for (auto *value : home.findChildren<QLabel *>("homeMeterValue")) if (value->text().contains(" of ")) homeText=value->text();
             check(memoryUse(11.5e6,6.4e9)=="11.5 MB of 6.4 GB","memoryUse names both sides with their own unit: "+memoryUse(11.5e6,6.4e9));
@@ -5341,7 +5341,8 @@ int runUiCheck(const QString &captures) {
             bool first=newChat && newChat->isVisibleTo(&sidebar);
             for (auto *b : nav) first&=newChat && newChat->geometry().bottom()<b->geometry().top();
             auto *listNew=sidebar.history()->findChild<QPushButton *>("historyNew");
-            check(first && newChat->height()==34 && newChat->text()=="New chat" && newChat->property("primary").toBool() && cap && cap->text()=="Ctrl N" &&
+            const QString newChatKeys=QKeySequence(QKeySequence::New).toString(QKeySequence::NativeText).replace('+',' ');   // "Ctrl N", "⌘N" on macOS
+            check(first && newChat->height()==34 && newChat->text()=="New chat" && newChat->property("primary").toBool() && cap && cap->text()==newChatKeys &&
                   asked==1 && !(listNew && listNew->isVisibleTo(&sidebar)),
                   "S1: an orange New chat button with a Ctrl N keycap sits above the nav and starts a chat; the New conversation row is gone");
             // S2: nav rows at most 30px high.
@@ -5680,7 +5681,7 @@ int runUiCheck(const QString &captures) {
             auto *header=qobject_cast<QWidgetAction *>(all.value(0));
             QLabel *headName=header ? header->defaultWidget()->findChild<QLabel *>("profileMenuName") : nullptr;
             QLabel *headDetail=header ? header->defaultWidget()->findChild<QLabel *>("profileMenuDetail") : nullptr;
-            check(headName && headDetail && headName->text()=="Guardian" && headDetail->text()=="Local profile · ~/.magnite" && all.value(1)->isSeparator(),
+            check(headName && headDetail && headName->text()=="Guardian" && headDetail->text()=="Local profile · "+QDir::toNativeSeparators("~/.magnite") && all.value(1)->isSeparator(),
                   "P1: the menu opens with the name and Local profile · ~/.magnite over a divider");
             bool icons=true; QMap<QString,QString> hints; int keyboardAt=-1;
             for (int i=0;i<all.size();++i) {
@@ -5694,7 +5695,9 @@ int runUiCheck(const QString &captures) {
             version="v"+version;
             const bool oneV=version.count('v')==1 && version.size()>1 && version[1].isDigit();
             check(icons,"P2: every menu item has an icon");
-            check(hints.value("Settings")=="Ctrl ," && hints.value("Theme")=="Dark" && hints.value("Keyboard shortcuts")=="Ctrl /" &&
+            const auto native=[](const QKeySequence &keys) { return keys.toString(QKeySequence::NativeText).replace('+',' '); };   // ⌘ on macOS
+            check(hints.value("Settings")==native(QKeySequence(Qt::CTRL | Qt::Key_Comma)) && hints.value("Theme")=="Dark" &&
+                  hints.value("Keyboard shortcuts")==native(QKeySequence(Qt::CTRL | Qt::Key_Slash)) &&
                   hints.value("Help and docs")=="F1" && hints.value("What's new")==version && oneV,
                   "P3: hints read Ctrl , · Dark · Ctrl / · F1 · "+version);
             check(keyboardAt>0 && all.value(keyboardAt+1) && all.value(keyboardAt+1)->isSeparator(),"P4: a divider parts the Settings group from the Help group");
