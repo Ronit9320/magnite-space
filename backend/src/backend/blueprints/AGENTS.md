@@ -8,7 +8,8 @@ approvals with `../tooling/`.
 | --- | --- |
 | Node, port and graph models (pydantic) | `schemas.py` |
 | Graph validation, wiring compatibility, templates | `graph.py`; settings fed by wires in `wired.py` |
-| Saved blueprints, revisions, runs (SQLite) | `store.py` |
+| Saved blueprints, revisions, runs, projects (SQLite) | `store.py` |
+| Project folders, manifests, export/import | `projects.py` |
 | Queue, worker thread, run lifecycle, events | `runner.py` |
 | Executing one step (or a child workflow inline) | `execute.py` |
 | Torch/PEFT model calls for model steps | `runtime.py`; constrained JSON output in `constrain.py` |
@@ -20,7 +21,7 @@ approvals with `../tooling/`.
 | Train adapter node → LoRA queue | `training.py` |
 | Schedules and watched folders | `triggers.py` |
 | Labeled cases and evaluation reports | `evaluate.py` |
-| Bundled examples A, B and C | `examples.py` (sample files are written to the data folder's `tool-workspace/examples/`) |
+| Bundled examples A, B and C, project templates | `examples.py` (sample files are written to the data folder's `tool-workspace/examples/`) |
 
 - Design docs: `docs/development/blueprints/` (`NODE_ARCHITECTURE.md`). User docs: `docs/BLUEPRINTS.md`, `docs/WORKFLOWS.md`.
 - Desktop side: `app/src/panels/AGENTS.md`.
