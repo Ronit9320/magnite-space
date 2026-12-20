@@ -65,8 +65,8 @@ Source: `backend/src/backend/routes/blueprints.py`
 | GET | `/blueprints/projects/templates` | `project_templates` | — |
 | DELETE | `/blueprints/projects/{project_id}` | `delete_project` | — |
 | GET | `/blueprints/projects/{project_id}` | `get_project` | — |
-| PATCH | `/blueprints/projects/{project_id}` | `patch_project` | — |
-| POST | `/blueprints/projects/{project_id}/export` | `export_project` | — |
+| PUT | `/blueprints/projects/{project_id}` | `update_project` | — |
+| GET | `/blueprints/projects/{project_id}/export` | `export_project` | — |
 | GET | `/blueprints/runs` | `list_runs` | `panels/blueprintbackend.cpp` |
 | GET | `/blueprints/runs/{run_id}` | `get_run` | `panels/blueprintbackend.cpp`, `testing/toolmode_tests.cpp` |
 | POST | `/blueprints/runs/{run_id}/cancel` | `cancel_run` | `panels/blueprintbackend.cpp` |

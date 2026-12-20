@@ -536,7 +536,7 @@ def import_project(body: ArchivePath):
     return _project_view(store.project(project_id), details=True)
 
 
-@router.post("/projects/{project_id}/export", response_class=FileResponse)
+@router.get("/projects/{project_id}/export", response_class=FileResponse)
 def export_project(project_id: NodeId):
     """A zip of the manifest, each workflow's latest revision and the folder's files (no symlinks)."""
     store = blueprint_runner().store
@@ -571,8 +571,8 @@ def get_project(project_id: NodeId):
     return _project_view(_project_row(project_id), details=True)
 
 
-@router.patch("/projects/{project_id}", response_model=Project)
-def patch_project(project_id: NodeId, body: ProjectPatch):
+@router.put("/projects/{project_id}", response_model=Project)
+def update_project(project_id: NodeId, body: ProjectPatch):
     """Rename, describe, tint or re-point a project. A new folder is used as it is: nothing is copied."""
     store = blueprint_runner().store
     row = _project_row(project_id)

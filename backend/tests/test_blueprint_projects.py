@@ -308,10 +308,10 @@ class ProjectRouteTests(ProjectApiTestCase):
         self.assertTrue((folder / projects.MANIFEST).is_file())
 
     def test_unknown_project_is_404(self):
-        for method, path in (("GET", "/blueprints/projects/nope"), ("PATCH", "/blueprints/projects/nope"),
+        for method, path in (("GET", "/blueprints/projects/nope"), ("PUT", "/blueprints/projects/nope"),
                              ("DELETE", "/blueprints/projects/nope")):
             with self.subTest(method=method):
-                response = self.client.request(method, path, json={} if method == "PATCH" else None)
+                response = self.client.request(method, path, json={} if method == "PUT" else None)
                 self.assertEqual(response.status_code, 404, response.text)
         self.assertEqual(self.client.post("/blueprints?project_id=nope", json=blueprint(
             node("request", "input", "input", outputs={"value": STRING}))).status_code, 404)
@@ -347,7 +347,7 @@ class ProjectRouteTests(ProjectApiTestCase):
         old = Path(project["folder"])
         (old / "keep.txt").write_text("mine")
         new = self.user / "Elsewhere" / "tickets"
-        response = self.client.patch(f"/blueprints/projects/{project['id']}",
+        response = self.client.put(f"/blueprints/projects/{project['id']}",
                                      json={"name": "Support", "tint": "green", "folder": str(new)})
         self.assertEqual(response.status_code, 200, response.text)
         body = response.json()
@@ -356,9 +356,9 @@ class ProjectRouteTests(ProjectApiTestCase):
         self.assertEqual((old / "keep.txt").read_text(), "mine")
         self.assertFalse((new / "keep.txt").exists())
         self.create("Invoices")
-        self.assertEqual(self.client.patch(f"/blueprints/projects/{project['id']}",
+        self.assertEqual(self.client.put(f"/blueprints/projects/{project['id']}",
                                            json={"name": "invoices"}).status_code, 409)
-        self.assertEqual(self.client.patch(f"/blueprints/projects/{project['id']}",
+        self.assertEqual(self.client.put(f"/blueprints/projects/{project['id']}",
                                            json={"folder": "relative"}).status_code, 422)
 
     def test_run_writes_into_the_project_folder(self):
@@ -427,18 +427,18 @@ class ProjectRouteTests(ProjectApiTestCase):
     def test_builtin_folders_stay_with_their_projects(self):
         listing = self.listing()
         workflows, examples = listing["My workflows"], listing["Examples"]
-        response = self.client.patch(f"/blueprints/projects/{workflows['id']}",
+        response = self.client.put(f"/blueprints/projects/{workflows['id']}",
                                      json={"folder": str(self.user / "elsewhere")})
         self.assertEqual(response.status_code, 409, response.text)
         self.assertFalse((self.user / "elsewhere").exists())
-        self.assertEqual(self.client.patch(f"/blueprints/projects/{workflows['id']}",
+        self.assertEqual(self.client.put(f"/blueprints/projects/{workflows['id']}",
                                            json={"tint": "blue"}).status_code, 200)
         for folder in (workflows["folder"], examples["folder"]):
             with self.subTest(folder=folder):
                 self.create("Claim", status=409, folder=folder)
                 self.assertFalse((Path(folder) / projects.MANIFEST).exists())
         project = self.create()
-        self.assertEqual(self.client.patch(f"/blueprints/projects/{project['id']}",
+        self.assertEqual(self.client.put(f"/blueprints/projects/{project['id']}",
                                            json={"folder": workflows["folder"]}).status_code, 409)
         Path(workflows["folder"]).mkdir(parents=True, exist_ok=True)
         opened = self.client.post("/blueprints/projects/open", json={"folder": workflows["folder"]})
@@ -535,7 +535,7 @@ def parent_graph(child):
 
 class ProjectArchiveTests(ProjectApiTestCase):
     def export(self, project_id):
-        response = self.client.post(f"/blueprints/projects/{project_id}/export")
+        response = self.client.get(f"/blueprints/projects/{project_id}/export")
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.headers["content-type"], "application/zip")
         path = self.user / f"export-{project_id}.zip"
@@ -601,7 +601,7 @@ class ProjectArchiveTests(ProjectApiTestCase):
     def test_export_refuses_names_import_cannot_restore(self):
         project = self.create()
         (Path(project["folder"]) / "a\\b.txt").write_text("x")
-        response = self.client.post(f"/blueprints/projects/{project['id']}/export")
+        response = self.client.get(f"/blueprints/projects/{project['id']}/export")
         self.assertEqual(response.status_code, 422, response.text)
         self.assertIn("a\\b.txt", response.json()["detail"])
 
@@ -617,12 +617,12 @@ class ProjectArchiveTests(ProjectApiTestCase):
         project = self.create()
         (Path(project["folder"]) / "big.bin").write_bytes(b"x" * 2048)
         with patch.object(projects, "ARCHIVE_LIMIT", 1024):
-            response = self.client.post(f"/blueprints/projects/{project['id']}/export")
+            response = self.client.get(f"/blueprints/projects/{project['id']}/export")
         self.assertEqual(response.status_code, 413, response.text)
         self.assertIn("MB", response.json()["detail"])
 
     def test_missing_project_and_missing_folder(self):
-        self.assertEqual(self.client.post("/blueprints/projects/nope/export").status_code, 404)
+        self.assertEqual(self.client.get("/blueprints/projects/nope/export").status_code, 404)
         project = self.create()
         self.save_in(project["id"], child_graph())
         __import__("shutil").rmtree(project["folder"])
