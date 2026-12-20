@@ -385,9 +385,13 @@ int runModelHubChecks(const QString &directory) {
         bool bordered = false;
         if (kind) {
             const QImage image = hub.grab().toImage(); const qreal dpr = image.devicePixelRatio();
+            // The 1px top edge at any scale: one of the first device rows is the border colour.
             const QPoint at = kind->mapTo(&hub, QPoint(kind->width() / 2, 0));
-            const QColor edge = image.pixelColor(int(at.x() * dpr), int(at.y() * dpr) + 1), want(Theme::controlBorder());
-            bordered = qAbs(edge.red() - want.red()) < 30 && qAbs(edge.green() - want.green()) < 30 && qAbs(edge.blue() - want.blue()) < 30;
+            const QColor want(Theme::controlBorder());
+            for (int dy = 0; dy < qMax(2, int(2 * dpr)); ++dy) {
+                const QColor edge = image.pixelColor(int(at.x() * dpr), int(at.y() * dpr) + dy);
+                bordered |= qAbs(edge.red() - want.red()) < 30 && qAbs(edge.green() - want.green()) < 30 && qAbs(edge.blue() - want.blue()) < 30;
+            }
         }
         auto *search = hub.findChild<QLineEdit *>("hubSearch");
         auto *filters = hub.findChild<QPushButton *>("hubFilters");
@@ -740,8 +744,8 @@ int runModelHubChecks(const QString &directory) {
         bool offered = false;
         for (auto *button : downloads.findChildren<QPushButton *>())
             offered = offered || (button->property("failureAction").toBool() && button->isVisibleTo(&downloads) &&
-                                  button->text() == "Request access" && button->objectName() == "primaryBtn");
-        check(offered, "Downloads offers Request access on the failed row");
+                                  button->text() == "Request access" && button->property("outlined").toBool());
+        check(offered, "Downloads offers Request access on the failed row, outlined like every row action (DL3)");
         if (item) {
             DownloadManager::Item forged = *item;
             forged.errorUrl = "https://example.com/huggingface.co/";
