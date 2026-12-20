@@ -265,7 +265,7 @@ and ui-check suites in `app/src/testing/`.
 | `backend.adapters.store` | `live_training_visualisation.py`, `test_datasets.py`, `test_device_scan_routes.py`, `test_inference_requests.py`, `test_linked_models.py`, `test_regressions.py`, `test_startup_and_shutdown.py`, `test_training_worker.py` |
 | `backend.adapters.validation` | — |
 | `backend.attachments` | `test_attachments.py` |
-| `backend.blueprints` | `test_blueprint_actions.py`, `test_blueprint_data.py`, `test_blueprint_evaluate.py`, `test_blueprint_gguf.py`, `test_blueprint_workflows.py`, `test_rag_retrieval_quality.py` |
+| `backend.blueprints` | `test_blueprint_actions.py`, `test_blueprint_data.py`, `test_blueprint_evaluate.py`, `test_blueprint_gguf.py`, `test_blueprint_projects.py`, `test_blueprint_workflows.py`, `test_rag_retrieval_quality.py` |
 | `backend.blueprints.bindings` | `test_blueprint_gguf.py` |
 | `backend.blueprints.children` | `test_blueprint_workflows.py` |
 | `backend.blueprints.commands` | `test_blueprint_actions.py` |
@@ -279,6 +279,7 @@ and ui-check suites in `app/src/testing/`.
 | `backend.blueprints.graph` | `test_blueprint_examples.py`, `test_blueprint_gguf.py` |
 | `backend.blueprints.knowledge` | `test_blueprint_data.py`, `test_blueprints.py`, `test_rag_retrieval_quality.py` |
 | `backend.blueprints.order` | `live_blueprint_benchmark.py`, `order_blueprint_fixture.py` |
+| `backend.blueprints.projects` | `test_blueprint_projects.py` |
 | `backend.blueprints.runner` | `test_blueprints.py`, `test_tool_approvals.py` |
 | `backend.blueprints.runtime` | `test_blueprint_gguf.py` |
 | `backend.blueprints.schemas` | `test_blueprint_constrain.py`, `test_blueprint_data.py`, `test_blueprint_examples.py`, `test_blueprint_flow.py`, `test_blueprint_gguf.py`, `test_blueprint_projects.py`, `test_blueprint_workflows.py`, `test_blueprints.py` |

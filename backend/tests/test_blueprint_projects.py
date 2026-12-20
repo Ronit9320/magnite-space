@@ -2,11 +2,15 @@
 from __future__ import annotations
 
 from contextlib import ExitStack
+import os
 from pathlib import Path
 import sqlite3
+import stat
 import tempfile
 import unittest
+from unittest.mock import patch
 
+from backend.blueprints import projects
 from backend.blueprints.schemas import Blueprint
 from backend.blueprints.store import BlueprintStore
 from backend.database import connection
@@ -114,6 +118,70 @@ class ProjectStoreTests(unittest.TestCase):
         self.assertEqual((row["name"], row["tint"], row["folder"]), ("Support", "green", "/tmp/b"))
         self.assertGreaterEqual(row["updated_at"], before)
         self.assertFalse(self.store.update_project("missing", name="X"))
+
+
+class ProjectFolderTests(unittest.TestCase):
+    def setUp(self):
+        resources = ExitStack()
+        self.addCleanup(resources.close)
+        self.root = Path(resources.enter_context(tempfile.TemporaryDirectory())).resolve()
+        self.home = self.root / "magnite"
+        (self.home / "models").mkdir(parents=True)
+        (self.home / "tool-workspace").mkdir()
+        self.user = self.root / "user"
+        self.user.mkdir()
+        resources.enter_context(patch.dict(os.environ, {"MAGNITE_HOME": str(self.home), "HOME": str(self.user),
+                                                        "USERPROFILE": str(self.user)}))
+
+    def test_slug_rules(self):
+        self.assertEqual(projects.slug("Ticket triage!"), "ticket-triage")
+        self.assertEqual(projects.slug("   "), "project")
+        self.assertEqual(projects.slug("Café -- Notes__2"), "caf-notes-2")
+        self.assertEqual(len(projects.slug("a" * 100)), 60)
+        self.assertEqual(projects.slug("a" * 59 + " b"), "a" * 59)
+
+    def test_default_parent_is_in_the_user_folder(self):
+        self.assertEqual(projects.default_parent(), self.user / "Magnite" / "projects")
+
+    def test_free_folder_suffixes(self):
+        parent = self.root / "projects"
+        self.assertEqual(projects.free_folder(parent, "Ticket triage"), parent / "ticket-triage")
+        (parent / "ticket-triage").mkdir(parents=True)
+        self.assertEqual(projects.free_folder(parent, "Ticket triage"), parent / "ticket-triage-2")
+        (parent / "ticket-triage-2").write_text("a file also takes the name")
+        self.assertEqual(projects.free_folder(parent, "Ticket triage"), parent / "ticket-triage-3")
+
+    def test_check_folder_rejects(self):
+        (self.root / "notes.txt").write_text("x")
+        for bad in ("relative/folder", str(self.root / "notes.txt"), str(self.home / "models"),
+                    str(self.home / "models" / "new"), str(self.home), ""):
+            with self.subTest(folder=bad), self.assertRaises(ValueError):
+                projects.check_folder(bad)
+        self.assertEqual(projects.check_folder(str(self.home / "tool-workspace" / "x")),
+                         self.home / "tool-workspace" / "x")
+        self.assertEqual(projects.check_folder(str(self.root / "new" / "deeper")), self.root / "new" / "deeper")
+        self.assertEqual(projects.check_folder("~/Magnite/projects/a"), self.user / "Magnite" / "projects" / "a")
+
+    @unittest.skipIf(os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0), "POSIX permissions")
+    def test_check_folder_rejects_a_folder_without_write_permission(self):
+        locked = self.root / "locked"
+        locked.mkdir()
+        locked.chmod(stat.S_IRUSR | stat.S_IXUSR)
+        self.addCleanup(locked.chmod, stat.S_IRWXU)
+        with self.assertRaises(ValueError):
+            projects.check_folder(str(locked / "project"))
+
+    def test_manifest_round_trip(self):
+        folder = self.root / "made" / "here"
+        projects.prepare_folder(folder, "abc123", "Tickets")
+        self.assertEqual(projects.read_manifest(folder), {"magnite_project": 1, "id": "abc123", "name": "Tickets"})
+        projects.prepare_folder(folder, "abc123", "Support")
+        self.assertEqual(projects.read_manifest(folder)["name"], "Support")
+        (folder / projects.MANIFEST).write_text("{not json")
+        self.assertIsNone(projects.read_manifest(folder))
+        (folder / projects.MANIFEST).write_text("[1, 2]")
+        self.assertIsNone(projects.read_manifest(folder))
+        self.assertIsNone(projects.read_manifest(self.root / "missing"))
 
 
 if __name__ == "__main__":
