@@ -246,6 +246,8 @@ set(MAGNITE_SOURCES
     src/widgets/studiocanvas.h
     src/widgets/surface.h
     src/widgets/tabwidget.cpp
+    src/widgets/uikit.cpp
+    src/widgets/uikit.h
     src/widgets/tabwidget.h
     src/widgets/themechoice.cpp
     src/widgets/themechoice.h
@@ -273,6 +275,7 @@ set(MAGNITE_SOURCES
     src/testing/docs_tests.cpp
     src/testing/docs_tests.h
     src/testing/dragevent.h
+    src/testing/dialogchrome.h
     src/testing/frameaudit.h
     src/testing/modelhub_tests.cpp
     src/testing/modelhub_tests.h

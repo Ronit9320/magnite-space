@@ -45,7 +45,7 @@ public:
     static constexpr int kWorkspaceSectionHeight = 34;   // a section label sits low, with air above it
     enum RowKind { ChatRow = 0, SectionRow = 1, ProjectRow = 2 };
 
-    // How long ago, in the few characters a row has room for: "now", "5m", "2h", "3d", "Dec 12", "Dec 2025".
+    // How long ago, in the few characters a row has room for: "now", "5m", "2h", "3d", "2w", "3mo", "1y".
     static QString relativeAge(const QDateTime &when, const QDateTime &now);
 
     explicit ChatHistoryList(QWidget *parent = nullptr);

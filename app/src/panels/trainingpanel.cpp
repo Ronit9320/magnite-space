@@ -428,19 +428,17 @@ QWidget *TrainingPanel::buildRunView() {
     m_runView=new QWidget; m_runView->setObjectName("trainingRunView");
     m_runLayout=new QVBoxLayout(m_runView); m_runLayout->setContentsMargins(20,16,20,16); m_runLayout->setSpacing(14);
     // Header: name and status over the run's line; Stop or Use as next run, Try in Chat and the ⋯ menu at the right.
-    auto *head=new QHBoxLayout(); head->setSpacing(8);
+    // Row 1: the name on one line (elided, the whole name in its tooltip), the status, the actions.
+    // Row 2: the run's line across the full width.
     auto *identity=new QVBoxLayout(); identity->setSpacing(3);
-    auto *nameRow=new QHBoxLayout(); nameRow->setSpacing(10);
-    // A long run name wraps (at its hyphens) rather than losing its end at large text sizes.
-    m_runName=new QLabel(m_runView); m_runName->setObjectName("trainingRunTitle"); m_runName->setTextFormat(Qt::PlainText);
-    m_runName->setWordWrap(true); m_runName->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
-    nameRow->addWidget(m_runName,1);
+    auto *head=new QHBoxLayout(); head->setSpacing(8);
+    m_runName=new ElidingLabel({},Qt::ElideRight,m_runView); m_runName->setObjectName("trainingRunTitle");
+    head->addWidget(m_runName,1,Qt::AlignVCenter);
     m_badge=label({},"trainingBadge",m_runView); m_badge->setAlignment(Qt::AlignCenter); m_badge->setSizePolicy(QSizePolicy::Maximum,QSizePolicy::Fixed);
-    nameRow->addWidget(m_badge,0,Qt::AlignVCenter);
-    identity->addLayout(nameRow);
+    head->addWidget(m_badge,0,Qt::AlignVCenter);
+    head->addSpacing(4);
+    identity->addLayout(head);
     m_runMeta=new ElidingLabel({},Qt::ElideRight,m_runView); m_runMeta->setObjectName("trainingRunMeta");
-    identity->addWidget(m_runMeta);
-    head->addLayout(identity,1);
     m_tryAdapter=new Button("Try in Chat",m_runView); m_tryAdapter->setObjectName("trainingTryAdapter"); m_tryAdapter->hide();
     m_tryAdapter->setToolTip("Load this run's adapter on its base model and open Chat.");
     connect(m_tryAdapter,&QPushButton::clicked,this,[this] {
@@ -456,8 +454,9 @@ QWidget *TrainingPanel::buildRunView() {
     m_runActions->setToolTip("Run actions"); m_runActions->setProperty("themeIcon","ellipsis");
     m_runActions->setIcon(Theme::coloredIcon("ellipsis",QColor(Theme::textSecondary()),16)); m_runActions->setIconSize(QSize(16,16));
     m_runActions->setFixedWidth(36);
-    for (auto *action : {m_tryAdapter,m_stopButton,m_reuseButton,m_runActions}) head->addWidget(action,0,Qt::AlignTop);
-    m_runLayout->addLayout(head);
+    for (auto *action : {m_tryAdapter,m_stopButton,m_reuseButton,m_runActions}) head->addWidget(action,0,Qt::AlignVCenter);
+    identity->addWidget(m_runMeta);
+    m_runLayout->addLayout(identity);
     // ⋯: Stop (when the active run can be stopped from here), Export…, Raw job data, Try in Chat.
     m_rawAction=new QAction("Raw job data",this); m_rawAction->setCheckable(true);
     connect(m_rawAction,&QAction::toggled,this,&TrainingPanel::setRawMode);
@@ -509,14 +508,29 @@ QWidget *TrainingPanel::buildRunView() {
     m_metricTabs=new SegmentedTabBar(m_chartTabs); m_metricTabs->setObjectName("trainingMetricTabs"); m_metricTabs->setProperty("underline",true);
     m_metricTabs->setAccessibleName("Training chart metric");
     for (const auto &name : {"Loss","Learning rate","Gradient norm","Throughput"}) m_metricTabs->addTab(name);
+    // The tabs get the whole row so no name is cut; the legend and the chart's ⋯ menu sit just under it.
     tabsRow->addWidget(m_metricTabs); tabsRow->addStretch(1);
-    m_legend=label({},"trainingLegend",m_chartTabs); m_legend->setTextFormat(Qt::RichText); tabsRow->addWidget(m_legend);
-    m_smoothing=new ToggleSwitch("Smoothing",m_chartTabs); m_smoothing->setObjectName("trainingSmoothing");
-    m_smoothing->setProperty("compact",true); m_smoothing->setChecked(true);
-    m_smoothing->setToolTip("Smooth the displayed curve. Tooltips and exported data keep the measured values.");
-    tabsRow->addWidget(m_smoothing);
     charts->addLayout(tabsRow);
-    m_chartStack=new QStackedWidget(m_chartTabs); m_chartStack->setObjectName("trainingChartStack"); m_chartStack->setMinimumHeight(220);
+    auto *legendRow=new QHBoxLayout(); legendRow->setSpacing(8); legendRow->addStretch(1);
+    m_legend=label({},"trainingLegend",m_chartTabs); m_legend->setTextFormat(Qt::RichText); legendRow->addWidget(m_legend);
+    // Smoothing lives in the ⋯ menu; the (hidden) switch keeps the setting.
+    m_smoothing=new ToggleSwitch("Smoothing",m_chartTabs); m_smoothing->setObjectName("trainingSmoothing");
+    m_smoothing->setChecked(true); m_smoothing->hide();
+    auto *chartOptions=new Button(m_chartTabs); chartOptions->setObjectName("trainingChartOptions");
+    chartOptions->setFlat(true); chartOptions->setProperty("quietFocus",true);
+    chartOptions->setAccessibleName("Chart options"); chartOptions->setToolTip("Chart options");
+    chartOptions->setProperty("themeIcon","ellipsis"); chartOptions->setIcon(Theme::coloredIcon("ellipsis",QColor(Theme::textSecondary()),16));
+    chartOptions->setIconSize(QSize(16,16)); chartOptions->setFixedSize(28,24);
+    auto *chartMenu=new QMenu(this); chartMenu->setObjectName("trainingChartMenu");
+    auto *smoothAction=chartMenu->addAction("Smoothing"); smoothAction->setObjectName("trainingSmoothingAction");
+    smoothAction->setCheckable(true); smoothAction->setChecked(true);
+    smoothAction->setToolTip("Smooth the displayed curve. Tooltips and exported data keep the measured values.");
+    connect(smoothAction,&QAction::toggled,m_smoothing,&QAbstractButton::setChecked);
+    connect(m_smoothing,&QAbstractButton::toggled,smoothAction,&QAction::setChecked);
+    connect(chartOptions,&QPushButton::clicked,this,[chartMenu,chartOptions] { chartMenu->exec(chartOptions->mapToGlobal(QPoint(0,chartOptions->height()))); });
+    legendRow->addWidget(chartOptions);
+    charts->addLayout(legendRow);
+    m_chartStack=new QStackedWidget(m_chartTabs); m_chartStack->setObjectName("trainingChartStack"); m_chartStack->setMinimumHeight(170);
     m_lossChart=new TrainingChart("loss",m_chartStack); m_lossChart->setObjectName("trainingLossChart");
     m_lrChart=new TrainingChart("learning_rate",m_chartStack); m_gradChart=new TrainingChart("grad_norm",m_chartStack);
     m_throughputChart=new TrainingChart("step_rate",m_chartStack);
@@ -534,7 +548,7 @@ QWidget *TrainingPanel::buildRunView() {
     m_progress->setFixedHeight(4); m_progress->setTextVisible(false); progressRow->addWidget(m_progress,1,Qt::AlignVCenter);
     m_epochLabel=label({},"trainingMicro",chartCard); m_epochLabel->setProperty("trainingRole","epoch"); progressRow->addWidget(m_epochLabel);
     chartBody->addLayout(progressRow);
-    m_runLayout->addWidget(chartCard,1);
+    m_runLayout->addWidget(chartCard,3);
     m_rawData=new QPlainTextEdit(m_runView); m_rawData->setObjectName("trainingRawData"); m_rawData->setReadOnly(true);
     m_rawData->setMinimumHeight(300); m_rawData->hide(); m_runLayout->addWidget(m_rawData,1);
     m_progressLabel=label("Ready to train","metricValue",m_runView); m_progressLabel->hide();
@@ -553,7 +567,12 @@ QWidget *TrainingPanel::buildRunView() {
     logHeader->addWidget(m_logCopy); eventsBody->addLayout(logHeader);
     m_log=new QPlainTextEdit(events); m_log->setObjectName("trainingEventLog"); m_log->setAccessibleName("Events for the selected run");
     m_log->setReadOnly(true); m_log->setMaximumBlockCount(2000); m_log->setLineWrapMode(QPlainTextEdit::NoWrap);
-    m_log->setPlaceholderText("Events will appear when this run starts."); m_log->setFixedHeight(120); eventsBody->addWidget(m_log);
+    m_log->setPlaceholderText("Events will appear when this run starts.");
+    // The log card takes the rest of the column; the log scrolls inside it (at least four lines).
+    // Ignored height: the run view is height-for-width (wrapping notes), so the scroll area sizes it by preferred
+    // heights; the log's large default preference would push the column past the window.
+    m_log->setMinimumHeight(m_log->fontMetrics().lineSpacing()*4+8);
+    m_log->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Ignored); eventsBody->addWidget(m_log,1);
     new TrainingLogHighlighter(m_log->document());
     // Marked now: a size query while the page is built polishes it, and a polished area would get a floating bar.
     m_log->setProperty("transientScroll",true);
@@ -565,7 +584,7 @@ QWidget *TrainingPanel::buildRunView() {
         if (!m_renderingLog && value<m_previousLogScroll && value<m_log->verticalScrollBar()->maximum()) m_logFollow->setChecked(false);
         m_previousLogScroll=value;
     });
-    m_runLayout->addWidget(events);
+    m_runLayout->addWidget(events,2);
     return m_runView;
 }
 
@@ -1234,7 +1253,7 @@ void TrainingPanel::onStart() {
     m_epochLabel->setText("Waiting for the first step");
     m_progressLabel->setText("Preparing your run…");
     m_startButton->setText("Preparing…");
-    setStatus("Submitting training job...");
+    setStatus("Submitting training job…");
     m_client->post("/training/start", body,
         [this,previousJob](int status, const QJsonDocument &doc) {
             if (status != 202) {
@@ -1289,7 +1308,7 @@ void TrainingPanel::onStop() {
         [this,id](int status, const QJsonDocument &) {
             if (m_jobId != id) return;
             if (status == 200) {
-                setStatus("Cancelling...");
+                setStatus("Cancelling…");
             } else {
                 m_cancelPending=false; renderJob(m_displayedJob);
                 addRunEvent(QString("Stop request failed (HTTP %1).").arg(status),"error",id);
@@ -1739,7 +1758,7 @@ void TrainingPanel::applyTelemetry(const QJsonObject &data) {
     // "6.0 GB of 8.0 GB": device-wide use, under the kind the device reports (VRAM, unified memory, RAM).
     const auto kind=data["kind"].toString();
     m_computeValues["memoryTitle"]->setText(kind.isEmpty()?QString("Memory"):kind.left(1).toUpper()+kind.mid(1));
-    m_computeValues["memory"]->setText(deviceMemoryKnown?gb(data["used_bytes"])+" of "+gb(data["total_bytes"]):QString("—"));
+    m_computeValues["memory"]->setText(deviceMemoryKnown?memoryUse(used,total):QString("—"));
     m_computeValues["memory"]->setToolTip(deviceMemoryKnown?"Device-wide usage · "+gb(qMax(0.0,total-used))+" free":"Device-wide memory unavailable");
     m_deviceMemory->setValue(total>0?qBound(0,qRound(used/total*100),100):0);
     m_deviceMemory->setVisible(deviceMemoryKnown);

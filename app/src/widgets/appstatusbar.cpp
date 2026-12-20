@@ -1,4 +1,5 @@
 #include "widgets/appstatusbar.h"
+#include "textformat.h"
 #include "appstate.h"
 #include "theme.h"
 #include "widgets/busydots.h"
@@ -9,6 +10,7 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLocale>
+#include <QPainter>
 #include <QScreen>
 #include <QVBoxLayout>
 #include <QSet>
@@ -80,7 +82,7 @@ QString AppStatusBar::formatBytes(qint64 bytes) {
     return QLocale(QLocale::English).toString(qRound(bytes / 1e6)) + " MB";
 }
 
-QString AppStatusBar::hardwareText(const QJsonObject &telemetry) {
+QString AppStatusBar::hardwareText(const QJsonObject &telemetry, bool compact) {
     const auto gpu = telemetry["utilization_percent"];
     const bool cpu = !gpu.isDouble() && telemetry["cpu_percent"].isDouble();
     const double percent = (cpu ? telemetry["cpu_percent"] : gpu).toDouble(-1);
@@ -89,20 +91,19 @@ QString AppStatusBar::hardwareText(const QJsonObject &telemetry) {
     const double used = telemetry["used_bytes"].toDouble(-1), total = telemetry["total_bytes"].toDouble(-1);
     if (used >= 0 && total > 0) {
         const QString kind = telemetry["kind"].toString(cpu ? "RAM" : "VRAM");
-        auto gb = [](double bytes) {
-            const double value = bytes / 1e9;
-            return QLocale(QLocale::English).toString(value, 'f', value >= 10 || std::fabs(value - std::round(value)) < 0.05 ? 0 : 1);
-        };
-        text += QString(" · %1 %2/%3 GB").arg(kind, gb(used), gb(total));
+        // The full reading is the one Home and Training show; the status bar uses the short pair.
+        text += QString(" · %1 %2").arg(kind, compact ? memoryShort(used, total) : memoryUse(used, total));
     }
     return text;
 }
 
 void AppStatusBar::applyTelemetry(const QJsonObject &telemetry) {
-    const QString text = hardwareText(telemetry);
+    const QString text = hardwareText(telemetry, true);
+    const QString full = hardwareText(telemetry);
     m_gpu->setText(text);
-    m_gpu->setToolTip(telemetry["detail"].toString(tr("Hardware readings")));
-    m_gpu->setAccessibleName(text);
+    const QString detail = telemetry["detail"].toString(tr("Hardware readings"));
+    m_gpu->setToolTip(full == text ? detail : full + "\n" + detail);
+    m_gpu->setAccessibleName(full);
 }
 
 void AppStatusBar::setVersion(const QString &version) {
@@ -120,7 +121,7 @@ void AppStatusBar::sync() {
     QString backend;
     switch (m_state->backend()) {
     case AppState::Backend::Starting: backend = tr("Starting the local service…"); break;
-    case AppState::Backend::Ready: backend = tr("Ready"); break;
+    case AppState::Backend::Ready: backend = tr("Backend ready"); break;
     case AppState::Backend::Reconnecting: backend = tr("Reconnecting…"); break;
     case AppState::Backend::Stopped: backend = tr("Local service stopped"); break;
     case AppState::Backend::Updating: backend = tr("Update ready, restart to install"); break;
@@ -132,6 +133,11 @@ void AppStatusBar::sync() {
                                    : backendState == AppState::Backend::Stopped ? "error" : "busy");
     m_backendDots->setRunning(backendState == AppState::Backend::Starting || backendState == AppState::Backend::Reconnecting);
     m_restart->setVisible(backendState == AppState::Backend::Stopped);
+    // B2: a status dot beside the service (the busy dots stand in while it starts or reconnects).
+    const bool busy = backendState == AppState::Backend::Starting || backendState == AppState::Backend::Reconnecting;
+    m_backend->setIcon(busy ? QIcon() : dot(backendState == AppState::Backend::Ready ? Theme::statusSuccess()
+                                            : backendState == AppState::Backend::Stopped ? Theme::statusError() : Theme::statusWarning()));
+    m_backend->setIconSize(QSize(8, 8));
 
     // The model.
     const auto loaded = m_state->loadedModel();
@@ -171,10 +177,10 @@ void AppStatusBar::sync() {
         item->setText(fontMetrics().elidedText(text, Qt::ElideMiddle, 280));
         item->setToolTip(text);
         item->setAccessibleName(text);
-        item->setIcon(Theme::coloredIcon(activity.kind == "download" ? "download" : activity.kind == "training" ? "graduation-cap"
-                                         : activity.kind == "blueprint" ? "layers" : "file-text",
-                                         QColor(Theme::textSecondary()), 13));
-        item->setIconSize(QSize(13, 13));
+        // B4: a dot in the work's colour: green training, orange download.
+        item->setIcon(dot(activity.kind == "download" ? Theme::accentPrimary() : activity.kind == "training" ? Theme::statusSuccess()
+                          : activity.kind == "blueprint" ? Theme::activityBlueprint() : Theme::comparisonSeries()));
+        item->setIconSize(QSize(8, 8));
     }
     for (auto it = m_activities.begin(); it != m_activities.end();) {
         if (live.contains(it.key())) { ++it; continue; }
@@ -200,6 +206,25 @@ QStringList AppStatusBar::visibleItems() const {
         }
     }
     return kinds;
+}
+
+QIcon AppStatusBar::dot(const QString &colour) const {
+    const qreal dpr = devicePixelRatioF();
+    QPixmap pixmap(QSize(8, 8) * dpr);
+    pixmap.setDevicePixelRatio(dpr);
+    pixmap.fill(Qt::transparent);
+    QPainter painter(&pixmap);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(QColor(colour));
+    painter.drawEllipse(QRectF(1, 1, 6, 6));
+    return QIcon(pixmap);
+}
+
+QString AppStatusBar::itemTooltip(const QString &kind) const {
+    for (auto *item : findChildren<QPushButton *>("statusItem"))
+        if (!item->isHidden() && item->property("statusKind").toString() == kind) return item->toolTip();
+    return {};
 }
 
 QString AppStatusBar::itemText(const QString &kind) const {

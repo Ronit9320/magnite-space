@@ -2,6 +2,7 @@
 #include <QFrame>
 #include <QJsonObject>
 #include <QMap>
+#include <QIcon>
 #include <QWidget>
 
 class AppState;
@@ -38,13 +39,16 @@ public:
     // Item kinds in display order: backend, model, one per activity kind, gpu, version.
     QStringList visibleItems() const;
     QString itemText(const QString &kind) const;   // first visible item of that kind
+    QString itemTooltip(const QString &kind) const;
     // A /training/telemetry reading: utilization_percent or cpu_percent, used_bytes, total_bytes, kind.
     void applyTelemetry(const QJsonObject &telemetry);
     void setVersion(const QString &version);
     void setBackendDetail(const QString &detail);
     static QString formatBytes(qint64 bytes);
+    QIcon dot(const QString &colour) const;
     // "GPU 94% · VRAM 7.3/12 GB" (or "CPU 12% · RAM …") from a /training/telemetry reading.
-    static QString hardwareText(const QJsonObject &telemetry);
+    // "GPU 94% · VRAM 7.3 GB of 12.0 GB"; compact gives "GPU 94% · VRAM 7.3/12 GB" (the status bar's reading).
+    static QString hardwareText(const QJsonObject &telemetry, bool compact = false);
 
 signals:
     void itemActivated(const QString &kind, const QString &id);

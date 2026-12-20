@@ -61,6 +61,10 @@ public:
     QString summaryText() const;
 
 signals:
+    // The /stats reading arrived (the sidebar shows the model count from it).
+    void statsChanged(const QJsonObject &stats);
+    // The /storage reading arrived (the profile menu names the data folder from it).
+    void storageChanged(const QJsonObject &storage);
     void promptSubmitted(const QString &text, bool toolMode);
     void newRunRequested();
     void findModelRequested();
@@ -137,6 +141,8 @@ private:
     QWidget *m_continue = nullptr;
     QGridLayout *m_continueGrid = nullptr;
     QWidget *m_machine = nullptr;
+    class QBoxLayout *m_lower = nullptr;   // Recent activity | This machine, stacked when narrow
+    bool m_stacked = false;
     QWidget *m_tiles = nullptr;
     QLabel *m_device = nullptr;
     QLabel *m_machineValues[3] = {};

@@ -72,6 +72,9 @@ QRect Button::labelRect() const {
     // A flush label (a model name set as a link) starts exactly at the button's left edge, in line with the text around it.
     if (property("flushLabel").toBool()) return QRect(0,contents.top(),width(),contents.height()).intersected(rect().adjusted(0,2,0,-2));
     const int inset=isFlat() && text().isEmpty()?2:6;
+    // An icon-only button centres its icon in the whole button: the text padding from the style sheet would
+    // otherwise squeeze a 32px button's 18px icon down to a few pixels.
+    if (text().isEmpty() && !icon().isNull()) return rect().adjusted(inset,2,-inset,-2);
     return contents.intersected(rect().adjusted(inset,2,-inset,-2));
 }
 int Button::heightForWidth(int width) const {
@@ -123,9 +126,10 @@ void Button::paintEvent(QPaintEvent *) {
     const bool card = name == "docsCard" || name == "overviewTile" || name == "promptSuggestion";
     QColor base(primary?Theme::accentPrimary():danger?Theme::dangerFill():Theme::fieldFill());
     QColor hover(primary?Theme::accentHover():danger?Theme::dangerHover():Theme::fieldFillHover());
-    QColor border(Qt::transparent);  // no outline: the fill sets the button apart
+    // No outline: the fill sets the button apart. "outlined" fields (the title bar's search and model chip) keep a hairline.
+    QColor border(property("outlined").toBool() ? QColor(Theme::controlBorder()) : QColor(Qt::transparent));
     QColor ink(primary?Theme::accentText():danger?Theme::dangerText():Theme::textPrimary());
-    if (ghost) { base.setAlpha(0); border.setAlpha(0); }
+    if (ghost) { base.setAlpha(0); if (!property("outlined").toBool()) border.setAlpha(0); }
     QColor fill=mix(base,hover,m_hover->value());
     if (isDown()) fill=QColor(primary?Theme::accentActive():danger?Theme::dangerHover():Theme::surfaceFillActive());
     if (isCheckable() && isChecked()) { fill=QColor(primary?Theme::accentActive():Theme::surfaceFillActive()); }

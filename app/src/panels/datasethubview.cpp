@@ -7,6 +7,7 @@
 #include "panels/hubui.h"
 #include "textformat.h"
 #include "theme.h"
+#include "widgets/uikit.h"
 #include "widgets/button.h"
 #include "widgets/clicksurface.h"
 #include "widgets/confirmation.h"
@@ -214,9 +215,13 @@ void setTone(QLabel *label, const QString &state) {
 namespace {
 // Column widths follow the font, so the larger interface sizes keep every value whole.
 struct DatasetColumns { int shape, rows, size, license, downloads, status; };
-DatasetColumns datasetColumns(const QFontMetrics &metrics) {
-    const auto room = [&metrics](const QString &widest) { return metrics.horizontalAdvance(widest) + 14; };
-    return {room("Chat conversations"), room("1,801,350"), room("1023.9 MB"), room("CC BY-NC-SA 4.0"), room("Downloads"), room("Ready to train")};
+// Each column fits its widest value and its small-caps heading (head: the heading font).
+DatasetColumns datasetColumns(const QFontMetrics &metrics, const QFontMetrics &head) {
+    const auto room = [&](const QString &widest, const QString &heading) {
+        return qMax(metrics.horizontalAdvance(widest) + 14, head.horizontalAdvance(heading.toUpper()) + 20);   // headings: letter spacing after the last capital too
+    };
+    return {room("Chat conversations", "Shape"), room("1,801,350", "Rows"), room("1023.9 MB", "Size"), room("CC BY-NC-SA 4.0", "License"),
+            room("Downloads", "Downloads"), room("Ready to train", "Status")};
 }
 
 QLabel *cell(const QString &text, int width, QWidget *parent, const QString &style = "hubRowValue") {
@@ -418,7 +423,9 @@ void DatasetHubView::search(bool append) {
 }
 
 void DatasetHubView::renderResults(int from) {
-    const DatasetColumns columns = datasetColumns(fontMetrics());
+    QLabel headProbe;   // the column heads' font, as the app style sheet sets it (no parent: the header rebuild deletes its children)
+    UiKit::makeEyebrow(&headProbe);
+    const DatasetColumns columns = datasetColumns(fontMetrics(), headProbe.fontMetrics());
     if (from == 0) {
         clear(m_rows);
         delete m_listHeader->layout();
@@ -427,11 +434,12 @@ void DatasetHubView::renderResults(int from) {
         head->setContentsMargins(14, 0, 14, 4);
         head->setSpacing(10);
         auto *name = label("Dataset", "hubColumnHead", m_listHeader);
+        UiKit::makeEyebrow(name);
         name->setWordWrap(false);
         head->addWidget(name, 1);
         for (const auto &[text, width] : QList<QPair<QString, int>>{{"Shape", columns.shape}, {"Rows", columns.rows}, {"Size", columns.size},
                  {"License", columns.license}, {"Downloads", columns.downloads}, {"Status", columns.status}})
-            head->addWidget(cell(text, width, m_listHeader, "hubColumnHead"));
+            if (auto *columnHead = cell(text, width, m_listHeader, "hubColumnHead")) { UiKit::makeEyebrow(columnHead); head->addWidget(columnHead); }
     }
     const int count = m_results.size();
     if (!m_searching)

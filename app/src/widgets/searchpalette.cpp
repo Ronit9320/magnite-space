@@ -1,3 +1,4 @@
+#include "widgets/uikit.h"
 #include "widgets/searchpalette.h"
 #include "searchitems.h"
 #include "theme.h"
@@ -30,8 +31,8 @@ const QList<Kind> &kinds() {
         {"model", "Models", "Models", "Model", "box"},
         {"adapter", "Adapters", "Adapters", "Adapter", "sliders-horizontal"},
         {"dataset", "Datasets", "Datasets", "Dataset", "database"},
-        {"run", "Runs", "Training runs", "Training run", "graduation-cap"},
-        {"blueprint", "Blueprints", "Blueprints", "Blueprint", "layers"},
+        {"run", "Runs", "Training runs", "Training run", "chart-line"},
+        {"blueprint", "Blueprints", "Blueprints", "Blueprint", "workflow"},
         {"knowledge", "Knowledge", "Knowledge", "Knowledge", "file-text"},
         {"setting", "Settings", "Settings", "Setting", "settings"},
         {"help", "Help", "Help", "Help article", "info"},
@@ -270,6 +271,7 @@ void SearchPalette::render() {
         if (hit.item.kind != group) {
             group = hit.item.kind;
             auto *heading = label(kind.heading, "searchPaletteGroup", m_results);
+            UiKit::makeEyebrow(heading);
             heading->setContentsMargins(10, i == 0 ? 4 : 10, 10, 4);
             m_resultsLayout->addWidget(heading);
         }

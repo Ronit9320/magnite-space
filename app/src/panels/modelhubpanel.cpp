@@ -1,3 +1,4 @@
+#include "widgets/uikit.h"
 #include "widgets/confirmation.h"
 #include "panels/modelhubpanel.h"
 #include "modelfacts.h"
@@ -620,9 +621,15 @@ QString fitState(ModelFacts::Fit fit) {
 
 // Column widths follow the font, so the larger interface sizes keep every value whole.
 struct Columns { int params, context, format, downloads, likes, updated, fit, compare; };
-Columns columnsFor(const QFontMetrics &metrics) {
-    const auto room = [&metrics](const QString &widest) { return metrics.horizontalAdvance(widest) + 14; };
-    return {room("Params"), room("Context"), room("GGUF, ST"), room("Downloads"), room("Likes"), room("11mo ago"), room("On this PC"), room("Added ✓") + 10};
+// Between the model name and the first number: a long name elides before it, never runs up against Params.
+constexpr int kNameGutter = 28;
+// Each column fits its widest value and its small-caps heading (head: the heading font, letter spacing included).
+Columns columnsFor(const QFontMetrics &metrics, const QFontMetrics &head) {
+    const auto room = [&](const QString &widest, const QString &heading) {
+        return qMax(metrics.horizontalAdvance(widest) + 14, head.horizontalAdvance(heading.toUpper()) + 20);   // headings: letter spacing after the last capital too
+    };
+    return {room("Params", "Params"), room("Context", "Context"), room("GGUF, ST", "Format"), room("Downloads", "Downloads"),
+            room("Likes", "Likes"), room("11mo ago", "Updated"), room("On this PC", "On this PC"), metrics.horizontalAdvance("Added ✓") + 24};
 }
 
 // How long ago the Hub last saw a change: "today", "5d ago", "2w ago", "3mo ago", "2y ago"; "—" when unknown.
@@ -686,7 +693,9 @@ void ModelHubPanel::renderCards() {
         focusedAction = focus->objectName();
     }
     clearLayout(m_rows);
-    const Columns columns = columnsFor(fontMetrics());
+    QLabel headProbe;   // the column heads' font, as the app style sheet sets it (no parent: the header rebuild deletes its children)
+    UiKit::makeEyebrow(&headProbe);
+    const Columns columns = columnsFor(fontMetrics(), headProbe.fontMetrics());
     {   // Column heads, rebuilt with the rows so they follow the interface size.
         delete m_listHeader->layout();
         qDeleteAll(m_listHeader->findChildren<QWidget *>(QString(), Qt::FindDirectChildrenOnly));
@@ -694,11 +703,13 @@ void ModelHubPanel::renderCards() {
         head->setContentsMargins(14, 0, 14, 4);
         head->setSpacing(10);
         auto *name = label("Model", "hubColumnHead", m_listHeader);
+        UiKit::makeEyebrow(name);
         name->setWordWrap(false);
         head->addWidget(name, 1);
+        head->addSpacing(kNameGutter);   // a spacer replaces the layout spacing on both sides
         for (const auto &[text, width] : QList<QPair<QString, int>>{{"Params", columns.params}, {"Context", columns.context},
                  {"Format", columns.format}, {"Downloads", columns.downloads}, {"Likes", columns.likes}, {"Updated", columns.updated}, {"On this PC", columns.fit}})
-            head->addWidget(cell(text, width, m_listHeader, "hubColumnHead"));
+            if (auto *columnHead = cell(text, width, m_listHeader, "hubColumnHead")) { UiKit::makeEyebrow(columnHead); head->addWidget(columnHead); }
         head->addSpacing(head->spacing() + columns.compare);   // a box layout adds no spacing beside a spacer
     }
     auto sorted = m_models;
@@ -745,6 +756,7 @@ void ModelHubPanel::renderCards() {
         meta->setFullText(facts.join(" · "));
         identity->addWidget(meta);
         line->addLayout(identity, 1);
+        line->addSpacing(kNameGutter);
         line->addWidget(cell(paramsText(model.value("parameters").toDouble()), columns.params, row));
         const QString context = tokens(model.value("context_length"));
         line->addWidget(cell(context == "Not reported" ? QStringLiteral("—") : context, columns.context, row));
@@ -754,7 +766,7 @@ void ModelHubPanel::renderCards() {
         const auto changed = QDateTime::fromString(model.value("last_modified").toString(), Qt::ISODate);
         auto *updated = cell(agoText(changed), columns.updated, row);
         updated->setProperty("column", "updated");
-        if (changed.isValid()) updated->setToolTip("Updated " + QLocale().toString(changed.toLocalTime().date(), QLocale::LongFormat));
+        if (changed.isValid()) updated->setToolTip("Updated " + displayDate(changed));
         line->addWidget(updated);
         auto *fit = cell({}, columns.fit, row, "hubFitBadge");
         fit->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);

@@ -1,8 +1,10 @@
 #include "panels/downloadspanel.h"
+#include "textformat.h"
 
 #include "download_manager.h"
 #include "modelfacts.h"
 #include "panels/modelcard.h"
+#include "widgets/uikit.h"
 #include "widgets/button.h"
 #include "widgets/confirmation.h"
 #include "widgets/edgescrollbar.h"
@@ -42,6 +44,7 @@ QVBoxLayout *section(QWidget *parent, QVBoxLayout *page, const QString &title, Q
     auto *top = new QHBoxLayout;
     top->setSpacing(10);
     auto *heading = label(title, "hubSectionTitle", frame);
+    UiKit::makeEyebrow(heading);
     heading->setTextInteractionFlags(Qt::NoTextInteraction);
     top->addWidget(heading, 1);
     body->addLayout(top);
@@ -73,9 +76,9 @@ QString pillName(State state) {
 QString when(const QDateTime &time) {
     if (!time.isValid()) return {};
     const QDateTime now = QDateTime::currentDateTime();
-    if (time.date() == now.date()) return "Today " + QLocale().toString(time.time(), QLocale::ShortFormat);
-    if (time.date() == now.date().addDays(-1)) return "Yesterday " + QLocale().toString(time.time(), QLocale::ShortFormat);
-    return QLocale().toString(time, QLocale::ShortFormat);
+    if (time.date() == now.date()) return "Today " + displayClock(time);
+    if (time.date() == now.date().addDays(-1)) return "Yesterday " + displayClock(time);
+    return displayDate(time, true);
 }
 
 QString progressLine(const DownloadManager::Item &item) {

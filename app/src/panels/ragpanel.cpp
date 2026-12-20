@@ -696,7 +696,7 @@ void RagPanel::onTestQuery() {
         for (int i = 0; i < shown; ++i) {
             const QJsonObject r = results[i].toObject();
             QString text = r["text"].toString();
-            if (text.size() > 140) text = text.left(137) + "...";
+            if (text.size() > 140) text = text.left(139) + QStringLiteral("…");
             text.replace('\n', ' ');
             lines.append(QStringLiteral("[%1 · %2#%3] %4")
                              .arg(r["score"].toDouble(), 0, 'f', 2)

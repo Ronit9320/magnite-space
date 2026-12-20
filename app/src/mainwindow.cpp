@@ -36,6 +36,7 @@
 #include "widgets/chathistorylist.h"
 #include "widgets/sidebar.h"
 #include "widgets/sidebarstate.h"
+#include "widgets/uikit.h"
 #include "widgets/namedialog.h"
 #include "panels/settingspanel.h"
 #include "panels/docspanel.h"
@@ -227,7 +228,11 @@ void MainWindow::setupUi() {
     auto *central = new QWidget(this);
     // The paper workspace and horizontal masthead share global theme tokens.
     central->setObjectName("appRoot");
-    auto *mainLayout = new QHBoxLayout(central);
+    // The title bar and the status bar span the window; the sidebar and the workspace sit between them.
+    auto *rootLayout = new QVBoxLayout(central);
+    rootLayout->setContentsMargins(0, 0, 0, 0);
+    rootLayout->setSpacing(0);
+    auto *mainLayout = new QHBoxLayout;
     mainLayout->setContentsMargins(0, 0, 0, 0);
     mainLayout->setSpacing(0);
 
@@ -236,8 +241,8 @@ void MainWindow::setupUi() {
     QList<Sidebar::NavItem> workspaces{{"Home", "house", PanelHome},
                                     {"Chat", "message-circle", PanelChat},
                                     {"Models", "box", PanelModels},
-                                    {"Training", "graduation-cap", PanelTraining}};
-    if (Features::blueprintsAndTools) workspaces.append({"Blueprints", "layers", PanelBlueprints});
+                                    {"Training", "chart-line", PanelTraining}};
+    if (Features::blueprintsAndTools) workspaces.append({"Blueprints", "workflow", PanelBlueprints});
     m_sidebar = new Sidebar(workspaces, PanelChat);
     m_sidebar->profile()->setProfileName(Greeting::userName());
     connect(m_sidebar, &Sidebar::hardwareRequested, this, [this] { openModels(ModelsTab::Discover); });
@@ -250,6 +255,8 @@ void MainWindow::setupUi() {
         m_sidebar->refreshIcons();
     });
     connect(profile, &ProfileMenu::shortcutsRequested, this, [this] { m_settingsPanel->showShortcuts(); });
+    auto *shortcutsKey = new QShortcut(Shortcuts::keyboardShortcuts(), this);   // P3: Ctrl / lists the shortcuts
+    connect(shortcutsKey, &QShortcut::activated, this, [this] { if (!m_startupPage) m_settingsPanel->showShortcuts(); });
     connect(profile, &ProfileMenu::helpRequested, this, [this] { switchPanel(PanelDocs); });
     connect(profile, &ProfileMenu::whatsNewRequested, this, [this] { switchPanel(PanelDocs); m_docsPanel->openArticle("install-updates"); });
     connect(profile, &ProfileMenu::updatesRequested, this, [this] {
@@ -554,24 +561,48 @@ void MainWindow::setupUi() {
     auto *workspaceLayout = new QVBoxLayout(workspace);
     workspaceLayout->setContentsMargins(0,0,0,0);
     workspaceLayout->setSpacing(0);
-    auto *bar = new QFrame(workspace);
+    auto *bar = new QFrame(central);
     bar->setObjectName("workspaceBar");
     bar->setFixedHeight(52);
     auto *barLayout = new QHBoxLayout(bar);
     barLayout->setContentsMargins(16,0,16,0);
     barLayout->setSpacing(8);
-    // Back / Forward over the panels visited; search in the middle; the model chip at the right.
+    // The logo, the wordmark and the sidebar toggle over the sidebar column; then Back / Forward over the
+    // panels visited; search in the middle; the model chip at the right.
+    auto *brand = new QWidget(bar);
+    brand->setObjectName("titleBrand");
+    auto *brandLayout = new QHBoxLayout(brand);
+    brandLayout->setContentsMargins(0,0,0,0);
+    brandLayout->setSpacing(8);
+    auto *seal = new BrandSymbol(brand);
+    seal->setObjectName("titleLogo");
+    seal->setFixedSize(20, 20);
+    seal->setToolTip("Magnite Space · Intelligence on your own terms");
+    auto *wordmark = new QLabel("magnite", brand);
+    wordmark->setObjectName("titleWordmark");
+    wordmark->setAccessibleName("Magnite Space");
+    brandLayout->addWidget(seal);
+    brandLayout->addWidget(wordmark);
+    brandLayout->addStretch(1);
+    auto *sidebarToggle = makeNavButton(brand, "sidebarToggle", "panel-left", "Collapse sidebar");
+    // The sidebar tints this one itself (refreshIcons), so the generic theme refresh leaves it alone.
+    sidebarToggle->setProperty("themeIcon", QVariant());
+    sidebarToggle->setProperty("themeIconTone", QVariant());
+    sidebarToggle->setEnabled(true);
+    brandLayout->addWidget(sidebarToggle);
+    m_sidebar->bindToggle(sidebarToggle);
+    barLayout->addWidget(brand);
+    // Expanded, the cluster ends where the sidebar does, so Back sits over the workspace's edge.
+    auto fitBrand = [this, brand, barLayout] {
+        const int width = SidebarState::kExpandedWidth - barLayout->contentsMargins().left() - barLayout->spacing() + 4;
+        if (m_sidebar->isCollapsed()) { brand->setMinimumWidth(0); brand->setMaximumWidth(QWIDGETSIZE_MAX); }
+        else brand->setFixedWidth(width);
+    };
+    connect(m_sidebar, &Sidebar::collapsedChanged, this, fitBrand);
+    fitBrand();
     for (const auto &[name, icon, tip] : {std::tuple{"navBack", "chevron-left", "Back"},
                                           std::tuple{"navForward", "chevron-right", "Forward"}}) {
-        auto *nav = new Button(bar);
-        nav->setObjectName(name);
-        nav->setFlat(true);
-        nav->setProperty("themeIcon", icon);
-        nav->setFixedSize(32, 32);
-        nav->setIconSize(QSize(16, 16));
-        nav->setToolTip(tip);
-        nav->setAccessibleName(tip);
-        nav->setEnabled(false);
+        auto *nav = makeNavButton(bar, name, icon, tip);
         barLayout->addWidget(nav);
         (QString(name) == "navBack" ? m_navBack : m_navForward) = nav;
     }
@@ -591,8 +622,16 @@ void MainWindow::setupUi() {
     connect(m_modelChip, &ModelChip::unloadRequested, m_chatPanel, &ChatPanel::unloadModel);
     connect(m_modelChip, &ModelChip::adapterRequested, this, [this] { openModels(ModelsTab::Library, "adapters"); });
     connect(m_modelChip, &ModelChip::engineRequested, m_chatPanel, &ChatPanel::setEngineName);
+#ifndef Q_OS_MACOS
+    // A short divider sets the window controls apart from the model chip (macOS keeps its own frame).
+    auto *controlsDivider = UiKit::hairline(Qt::Vertical, bar);
+    controlsDivider->setProperty("titleControlsDivider", true);   // keeps the kit's #hairline look
+    controlsDivider->setFixedSize(1, 20);
+    barLayout->addSpacing(4);
+    barLayout->addWidget(controlsDivider);
+    barLayout->addSpacing(4);
+#endif
     WindowChrome::attachMainWindow(this, bar);
-    workspaceLayout->addWidget(bar);
     m_background = new StudioCanvas(workspace);
     auto *canvasLayout = new QVBoxLayout(m_background);
     canvasLayout->setContentsMargins(0,0,0,0);
@@ -603,11 +642,25 @@ void MainWindow::setupUi() {
     connect(m_homePanel,&HomePanel::openRunRequested,this,openRun);
     connect(m_libraryPanel,&LibraryPanel::runDetailsRequested,this,openRun);
     connect(m_history,&ChatHistoryList::itemOpenRequested,this,[this](const QString &kind,const QString &id) { if (kind=="run") openTrainingRun(id); });
-    connect(m_trainingPanel,&TrainingPanel::runsChanged,this,[this] { m_history->setExtraItems(m_trainingPanel->recentRuns()); });
+    connect(m_trainingPanel,&TrainingPanel::runsChanged,this,[this] {
+        const auto runs = m_trainingPanel->recentRuns();
+        m_history->setExtraItems(runs);
+        int live = 0; for (const auto &run : runs) live += run.live ? 1 : 0;
+        m_sidebar->setNavCount(PanelTraining, live, live > 0);   // S4: Training ● 1 while a run trains
+    });
+    connect(m_homePanel,&HomePanel::storageChanged,this,[this](const QJsonObject &storage) {
+        m_sidebar->profile()->setDataDirectory(storage.value("data_directory").toString());   // P1
+    });
+    connect(m_homePanel,&HomePanel::statsChanged,this,[this](const QJsonObject &stats) {
+        const QJsonValue models = stats.value("models").toObject().value("total");
+        m_sidebar->setNavCount(PanelModels, models.isDouble() ? models.toInt() : 0);   // S4: Models 6
+    });
     canvasLayout->addWidget(m_workspacePages);
     workspaceLayout->addWidget(m_background,1);
-    workspaceLayout->addWidget(m_statusBar);
     mainLayout->addWidget(workspace, 1);
+    rootLayout->addWidget(bar);
+    rootLayout->addLayout(mainLayout, 1);
+    rootLayout->addWidget(m_statusBar);
     auto applyAppearance = [this]() {
         QSettings settings;
         m_background->setGridVisible(settings.value("appearance/studio3Ambient",true).toBool());
@@ -861,13 +914,27 @@ void MainWindow::goForward() {
     m_walkingHistory = false;
 }
 
+Button *MainWindow::makeNavButton(QWidget *parent, const char *name, const char *icon, const QString &tip) {
+    auto *nav = new Button(parent);
+    nav->setObjectName(name);
+    nav->setFlat(true);
+    nav->setProperty("themeIcon", icon);
+    nav->setProperty("themeIconTone", "primary");
+    nav->setProperty("themeIconSize", 18);
+    nav->setFixedSize(32, 32);
+    nav->setIconSize(QSize(18, 18));
+    nav->setIcon(Theme::coloredIcon(icon, QColor(Theme::textPrimary()), 18));
+    nav->setToolTip(tip);
+    nav->setAccessibleName(tip);
+    nav->setEnabled(false);
+    return nav;
+}
+
 void MainWindow::syncNavButtons() {
     for (auto *nav : {m_navBack, m_navForward}) {
         if (!nav) continue;
         const bool can = nav == m_navBack ? m_panelHistory.canGoBack() : m_panelHistory.canGoForward();
-        nav->setEnabled(can);
-        nav->setIcon(Theme::coloredIcon(nav->property("themeIcon").toString(),
-                                        QColor(can ? Theme::textSecondary() : Theme::textMuted()), 16));
+        nav->setEnabled(can);   // the icon carries its own muted disabled state (Theme::coloredIcon)
     }
 }
 
@@ -954,9 +1021,9 @@ void MainWindow::captureScreenshots(const QString &dir) {
     m_shotDir = dir;
     // MAGNITE_SCREENSHOT_SIDEBAR=collapsed shows the strip (not stored in Settings).
     if (qEnvironmentVariable("MAGNITE_SCREENSHOT_SIDEBAR") == "collapsed") m_sidebar->setCollapsed(true);
-    // MAGNITE_SCREENSHOT_THEME=dark shows the dark theme without storing it.
-    if (qEnvironmentVariable("MAGNITE_SCREENSHOT_THEME") == "dark") {
-        Theme::setDark(true);
+    // MAGNITE_SCREENSHOT_THEME=dark or =light shows that theme without storing it.
+    if (const QString theme = qEnvironmentVariable("MAGNITE_SCREENSHOT_THEME"); theme == "dark" || theme == "light") {
+        Theme::setDark(theme == "dark");
         m_sidebar->refreshIcons();
     }
     m_skipFade = true;

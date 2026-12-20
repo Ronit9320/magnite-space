@@ -1,4 +1,5 @@
 #include "testing/modelhub_tests.h"
+#include "testing/dialogchrome.h"
 #include "testing/textfit.h"
 #include "panels/modelhubpanel.h"
 #include "panels/hubfilterdialog.h"
@@ -234,6 +235,20 @@ int runModelHubChecks(const QString &directory) {
         if (auto *row = rowFor(fixture.thirdRepo)) longName = row->findChild<QLabel *>("hubModelName");
         check(longName && longName->text().endsWith(QChar(0x2026)) && longName->toolTip().contains(fixture.thirdRepo.section('/', 1)),
               "a long repo id elides in its row and keeps the whole name in the tooltip");
+        for (int width : {900, 1010}) {
+            // D7: the elided name ends well clear of Params (a gutter), not right against it.
+            hub.resize(width, 850);
+            pump(120);
+            QWidget *row = rowFor(fixture.thirdRepo);
+            QLabel *name = row ? row->findChild<QLabel *>("hubModelName") : nullptr;
+            QLabel *params = nullptr;
+            for (auto *value : row ? row->findChildren<QLabel *>("hubRowValue") : QList<QLabel *>{})
+                if (!params || value->x() < params->x()) params = value;
+            const int textEnd = name ? name->mapTo(row, QPoint(name->contentsRect().left() + name->fontMetrics().horizontalAdvance(name->text()), 0)).x() : 0;
+            const int gap = params ? params->x() - textEnd : -1;
+            check(name && params && name->text().endsWith(QChar(0x2026)) && gap >= 16,
+                  QString("at %1px a long Discover name elides and stops %2px before Params (needs 16)").arg(width).arg(gap));
+        }
         hub.resize(1180, 850);
         pump(120);
     }
@@ -251,6 +266,10 @@ int runModelHubChecks(const QString &directory) {
             for (auto *title : dialog->findChildren<QLabel *>("hubFilterGroup")) groups << title->text();
             check(groups == QStringList{"Task", "Format", "Size", "License"}, "the filter dialog groups Task, Format, Size and License: " + groups.join(", "));
             check(dialog->findChild<ToggleSwitch *>("hubFilterFits") != nullptr, "the filter dialog offers Only models that fit this computer");
+            {
+                const QString chrome = DialogChrome::problem(dialog, dialog->findChild<QLabel *>("hubDialogTitle"), dialog->findChild<QPushButton *>("hubFilterShow"));
+                check(chrome.isEmpty(), "Filter models has a small title and dividers under the header and above the footer: " + chrome);
+            }
             for (auto *chip : dialog->findChildren<QPushButton *>("hubFilterChip")) if (chip->text() == "Safetensors") chip->click();
             auto *show = dialog->findChild<QPushButton *>("hubFilterShow");
             showText = show ? show->text() : QString();
@@ -298,7 +317,7 @@ int runModelHubChecks(const QString &directory) {
         auto *header = hub.findChild<QWidget *>("hubListHeader");
         QWidget *row = rowFor("test/model-0");
         QList<QLabel *> headLabels, values;
-        if (header) for (auto *head : header->findChildren<QLabel *>("hubColumnHead")) { headLabels << head; heads << head->text(); }
+        if (header) for (auto *head : header->findChildren<QLabel *>("hubColumnHead")) { headLabels << head; heads << head->accessibleName(); }
         if (row) for (auto *value : row->findChildren<QLabel *>()) if (value->objectName() == "hubRowValue" || value->objectName() == "hubFitBadge") values << value;
         std::sort(headLabels.begin(), headLabels.end(), [](QWidget *a, QWidget *b) { return a->x() < b->x(); });
         std::sort(values.begin(), values.end(), [](QWidget *a, QWidget *b) { return a->x() < b->x(); });

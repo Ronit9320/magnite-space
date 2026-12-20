@@ -1,6 +1,7 @@
 #pragma once
 #include "widgets/button.h"
 
+class QAction;
 class QLabel;
 class QMenu;
 
@@ -14,6 +15,8 @@ public:
     void setProfileName(const QString &name);   // empty shows "Profile"
     QString profileName() const;
     void setCompact(bool compact);
+    // The data folder named in the menu's header ("Local profile · ~/.magnite"); home is shortened to ~.
+    void setDataDirectory(const QString &path);
     QMenu *menu() const { return m_menu; }
     void openMenu();
 
@@ -28,10 +31,18 @@ signals:
 
 protected:
     void keyPressEvent(QKeyEvent *event) override;
+    void changeEvent(QEvent *event) override;
 
 private:
+    void refreshIcon();
     QLabel *m_avatar;
     QLabel *m_name;
     QLabel *m_subtitle;
+    QLabel *m_chevrons;
     QMenu *m_menu;
+    QMenu *m_theme = nullptr;
+    QLabel *m_menuName = nullptr;
+    QLabel *m_menuDetail = nullptr;
+    QAction *m_settings = nullptr, *m_shortcuts = nullptr, *m_help = nullptr, *m_whatsNew = nullptr,
+            *m_updates = nullptr, *m_about = nullptr;
 };

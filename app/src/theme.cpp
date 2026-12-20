@@ -148,6 +148,18 @@ std::vector<Token> tokens() {
         {"@chartHoverText",     Theme::chartHoverText()},
         {"@statusWarning",      Theme::statusWarning()},
         {"@statusError",        Theme::statusError()},
+        {"@badgeBorderOk",      Theme::badgeBorder("ok")},
+        {"@badgeBorderWarn",    Theme::badgeBorder("warn")},
+        {"@badgeBorderError",   Theme::badgeBorder("error")},
+        {"@badgeBorderAccent",  Theme::badgeBorder("accent")},
+        {"@badgeBorderInfo",    Theme::badgeBorder("info")},
+        {"@badgeBorderMuted",   Theme::badgeBorder("muted")},
+        {"@badgeRadius",        QString::number(Theme::badgeRadius())},
+        {"@keycapFill",         Theme::keycapFill()},
+        {"@sidebarFill",        Theme::sidebarFill()},
+        {"@eyebrowFontPx",      QString::number(Theme::eyebrowFontPx())},
+        {"@eyebrowTrackingPx",  QString::number(Theme::eyebrowTrackingPx())},
+        {"@dialogTitlePx",      QString::number(Theme::dialogTitlePx())},
         {"@headingFont",        Theme::headingFont()},
         {"@bodyFont",           Theme::bodyFont()},
         {"@monoFont",           Theme::monoFont()},
@@ -203,6 +215,10 @@ QIcon Theme::coloredIcon(const QString &lucideName, const QColor &color, int siz
     if (pm.isNull()) return QIcon();
     QIcon icon;
     icon.addPixmap(pm);
+    // Disabled icons are drawn in the muted ink, solid, so "unavailable" reads clearly (Qt's own disabled
+    // rendering washes the glyph out until it is barely there).
+    const QPixmap off = iconPixmap(lucideName, QColor(textMuted()), size, qApp->devicePixelRatio());
+    if (!off.isNull()) icon.addPixmap(off, QIcon::Disabled);
     return icon;
 }
 
@@ -355,7 +371,8 @@ void Theme::setDark(bool dark, bool animate) {
             button && button->property("themeIcon").isValid())
             button->setIcon(coloredIcon(button->property("themeIcon").toString(),
                 QColor(button->property("themeIconTone")=="error" ? statusError()
-                       : button->property("themeIconTone")=="accent" ? accentPrimary() : textSecondary()),
+                       : button->property("themeIconTone")=="accent" ? accentPrimary()
+                       : button->property("themeIconTone")=="primary" ? textPrimary() : textSecondary()),
                 button->property("themeIconSize").toInt() > 0 ? button->property("themeIconSize").toInt() : 18));
     }
     for (auto *window : updatingWindows) { window->setUpdatesEnabled(true); window->update(); }
@@ -521,10 +538,12 @@ int Theme::selfCheck() {
         "settings", "search", "refresh-cw", "download", "trash", "plus",
         "file-up", "file-down", "send", "circle-stop", "chevron-up", "chevron-down",
         "pencil", "chevron-left", "chevron-right", "copy", "check", "expand", "shrink", "brain", "user", "info",
-        "x", "file-text", "arrow-up", "bookmark"};
+        "x", "file-text", "arrow-up", "bookmark", "panel-left", "chart-line", "workflow", "chevrons-up-down",
+        "list-filter", "keyboard", "circle-help", "sparkles"};
     for (const char *name : kIcons) {
         const QString hit = QStringLiteral(":/icons/%1.svg").arg(QString::fromLatin1(name));
-        check(name, !loadText(hit).isEmpty());
+        const QString svg = loadText(hit);
+        check(name, !svg.isEmpty() && svg.contains(QStringLiteral("stroke=\"currentColor\"")));
     }
 
     // 4. Fonts registered after loadFonts().
@@ -651,6 +670,24 @@ int Theme::selfCheck() {
         check(dark ? "dark selected toggle is visible and readable" : "light selected toggle is visible and readable",
               contrast(accentLabel(),accentSelectedFill())>=4.5 && contrast(accentLabel(),surfaceFill())>=3.0 && QColor(accentSelectedFill())!=QColor(fieldFill()));
         check("chart hover colours valid",QColor(chartHoverFill()).isValid() && QColor(chartHoverText()).isValid());
+        // The shared kit: the sidebar ground differs from the content but keeps text readable; keycaps and
+        // badges read; the activity kinds are told apart by colour.
+        check(dark ? "dark sidebar fill differs from the canvas and keeps text readable" : "light sidebar fill differs from the canvas and keeps text readable",
+              QColor(sidebarFill())!=QColor(canvasBackground()) && contrast(textPrimary(),sidebarFill())>=4.5 && contrast(textMuted(),sidebarFill())>=4.5);
+        check(dark ? "dark keycap text reads on the keycap fill" : "light keycap text reads on the keycap fill",
+              contrast(textSecondary(),keycapFill())>=4.5 && QColor(keycapFill())!=QColor(fieldFill()));
+        bool badgesRead=true, outlinesShow=true;
+        for (const char *tone : {"ok","warn","error","accent","info","muted"}) {
+            badgesRead &= contrast(badgeToneColor(tone),surfaceFill())>=4.5 && contrast(badgeToneColor(tone),canvasBackground())>=4.5;
+            outlinesShow &= contrast(badgeBorder(tone),surfaceFill())>=1.5;
+        }
+        check(dark ? "dark badge text reads and its outline shows" : "light badge text reads and its outline shows",badgesRead && outlinesShow);
+        {
+            const QStringList kinds{statusSuccess(),accentPrimary(),textMuted(),activityBlueprint(),activityFinishedRun()};
+            bool distinct=true;
+            for (int i=0;i<kinds.size();++i) for (int j=i+1;j<kinds.size();++j) distinct &= QColor(kinds[i])!=QColor(kinds[j]);
+            check(dark ? "dark activity kinds have distinct colours" : "light activity kinds have distinct colours",distinct);
+        }
         check("chart hover text contrast >= 4.5",contrast(chartHoverText(),chartHoverFill())>=4.5);
         // Blueprints editor tokens.
         bool editorValid=true, wiresVisible=true, headersReadable=true;

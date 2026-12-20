@@ -575,7 +575,7 @@ void ChatPanel::setBackendClient(BackendClient *client) {
     m_client = client;
     applyEngineStatus({});
     setStatus(client && client->isReady()
-                  ? "Backend connected. Loading model list..."
+                  ? "Backend connected. Loading model list…"
                   : "Backend not connected.");
     refreshModels();
     refreshEngineStatus();
@@ -1126,7 +1126,7 @@ void ChatPanel::startSend(const PendingSend &send) {
         knowledge["document_ids"] = m_knowledge->documentScope();
     body["rag"] = knowledge;
 
-    setStatus("Generating...");
+    setStatus("Generating…");
     m_client->streamPost(
         "/inference/chat",
         body,

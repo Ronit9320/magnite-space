@@ -3,6 +3,7 @@
 #include "widgets/sidebarstate.h"
 
 #include <QList>
+#include <QPointer>
 #include <QString>
 #include <QWidget>
 
@@ -17,7 +18,7 @@ class QSpacerItem;
 class QVariantAnimation;
 class QVBoxLayout;
 
-// The left menu: brand block, workspace buttons, Recents (the saved chats), the hardware meter and
+// The left menu: workspace buttons, Recents (the saved chats), the hardware meter and
 // the profile menu. It only asks (signals); the main window switches panels.
 class Sidebar : public QWidget {
     Q_OBJECT
@@ -49,8 +50,12 @@ public:
     void setAnimationsEnabled(bool enabled) { m_animated = enabled; }
 
     ChatHistoryList *history() const { return m_history; }
-    QWidget *brandSeal() const { return m_seal; }
+    // The collapse button sits in the title bar; the sidebar keeps its tooltip, name and icon current.
+    void bindToggle(QPushButton *toggle);
     ProfileMenu *profile() const { return m_profile; }
+    // S4: a count at the right of a workspace's row ("Models 6"); live adds a green dot ("Training ● 1").
+    // Zero hides it.
+    void setNavCount(int panel, int count, bool live = false);
     // A /training/telemetry reading for the compact meter in the footer.
     void setHardware(const QJsonObject &telemetry);
 
@@ -65,20 +70,22 @@ private:
     void applyToggle();
     void applyPresentation();
     void updateExtras();
+    void updateCounts();
     void slideTo(int width, bool animate);
 
     // Sizes: the full menu stays as designed; the collapsed strip gets larger icons and more air.
-    static constexpr int kExpandedNavSpacing = 8;
+    static constexpr int kExpandedNavSpacing = 2;
     static constexpr int kCollapsedNavSpacing = 18;
-    static constexpr int kExpandedNavHeight = 42;
+    static constexpr int kExpandedNavHeight = 30;
     static constexpr int kCollapsedNavHeight = 46;
     static constexpr int kExpandedIcon = 18;
     static constexpr int kCollapsedIcon = 24;
     static constexpr int kExpandedNewChat = 30;
     static constexpr int kCollapsedNewChat = 36;
-    static constexpr int kExpandedPlus = 14;
+    static constexpr int kNewChatHeight = 34;
+    static constexpr int kExpandedPlus = 16;
     static constexpr int kCollapsedPlus = 20;
-    static constexpr int kDividerGap = 4;
+    static constexpr int kRecentsGap = 18;
 
     SidebarState m_state;
 
@@ -86,19 +93,16 @@ private:
     int m_current = -1;
     QList<QPushButton *> m_buttons;
     ChatHistoryList *m_history = nullptr;
-    QWidget *m_seal = nullptr;
-    QPushButton *m_toggle = nullptr;
-    QWidget *m_wordmark = nullptr;
+    QPointer<QPushButton> m_toggle;
     QVBoxLayout *m_navigation = nullptr;
     QVBoxLayout *m_layout = nullptr;
-    QBoxLayout *m_top = nullptr;
-    QSpacerItem *m_gap = nullptr;
-    QSpacerItem *m_topGap = nullptr;
     QPushButton *m_newChat = nullptr;
+    QLabel *m_newChatKeys = nullptr;
     QPushButton *m_chatButton = nullptr;
     ProfileMenu *m_profile = nullptr;
     QPushButton *m_hardware = nullptr;
     ProgressBar *m_hardwareMeter = nullptr;
+    ProgressBar *m_gpuMeter = nullptr;
     QVariantAnimation *m_slide = nullptr;
     bool m_animated = true;
     bool m_busy = false;

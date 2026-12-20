@@ -268,7 +268,7 @@ void ModelsPanel::importModel() {
 void ModelsPanel::setBackendClient(BackendClient *client) {
     m_client = client;
     setStatus(client && client->isReady()
-                  ? "Ready. Loading local models..."
+                  ? "Ready. Loading local models…"
                   : "Backend not connected.");
     refresh();
     refreshOverview();
@@ -415,10 +415,10 @@ void ModelsPanel::requestSearchPage(int offset) {
     if (append) {
         m_loadMoreButton->setEnabled(false);
         m_loadMoreButton->setText("Loading…");
-        setStatus(QString("Loading more results for \"%1\"...").arg(m_lastSearch));
+        setStatus(QString("Loading more results for \"%1\"…").arg(m_lastSearch));
     } else {
         m_searchButton->setText("Searching…");
-        setStatus(QString("Searching Hub for \"%1\"...").arg(m_lastSearch));
+        setStatus(QString("Searching Hub for \"%1\"…").arg(m_lastSearch));
     }
     QUrlQuery q;
     q.addQueryItem("q", m_lastSearch);
@@ -581,7 +581,7 @@ void ModelsPanel::onDownload() {
         return;
     }
 
-    setStatus(QString("Starting download of \"%1\"...").arg(ref));
+    setStatus(QString("Starting download of \"%1\"…").arg(ref));
     m_downloadingId = ref;
     m_cancelPending = false;
     m_cancelling = false;
@@ -661,7 +661,7 @@ void ModelsPanel::onPullPoll() {
 
         if (jobStatus == "done") {
             resetDownload();
-            setStatus("Download complete. Refreshing local models...", "ok");
+            setStatus("Download complete. Refreshing local models…", "ok");
             emit downloadFinished(true);
             switchToLocalView();
             refresh();

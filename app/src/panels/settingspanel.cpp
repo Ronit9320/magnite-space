@@ -753,8 +753,8 @@ void SettingsPanel::setupUi() {
         profile->addSpacing(10);
         struct Stat { const char *key, *title, *icon; };
         const Stat stats[] = {{"models", "Models", "box"},           {"adapters", "Adapters", "layers"},
-                              {"training", "Training runs", "graduation-cap"}, {"datasets", "Datasets", "file-text"},
-                              {"knowledge", "Knowledge documents", "database"}, {"blueprints", "Blueprints", "layers"},
+                              {"training", "Training runs", "chart-line"}, {"datasets", "Datasets", "file-text"},
+                              {"knowledge", "Knowledge documents", "database"}, {"blueprints", "Blueprints", "workflow"},
                               {"tasks", "Tool tasks", "cpu"},       {"conversations", "Conversations", "message-circle"}};
         auto* grid = new QGridLayout;
         grid->setSpacing(10);

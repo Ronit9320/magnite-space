@@ -7,6 +7,7 @@
 #include "panels/greeting.h"
 #include "textformat.h"
 #include "theme.h"
+#include "widgets/uikit.h"
 #include "widgets/busydots.h"
 #include "widgets/button.h"
 #include "widgets/chathistorylist.h"
@@ -25,6 +26,7 @@
 #include <algorithm>
 #include <cmath>
 #include <utility>
+#include <QBoxLayout>
 #include <QHBoxLayout>
 #include <QIcon>
 #include <QJsonDocument>
@@ -40,10 +42,11 @@ namespace {
 
 constexpr int kColumnWidth = 1600;   // Home grows with the window up to this, then centres
 constexpr int kMachineWidth = 300;
+constexpr int kStackBelow = 860;      // panel width under which This machine moves below Recent activity
 constexpr int kActivityRows = 6;      // at least this many rows; a taller window shows more
 constexpr int kActivityKept = 30;     // rows kept to fill a tall window
 constexpr int kRowHeight = 40;
-constexpr int kCardColumns = 4;       // Continue cards share one row, up to four
+constexpr int kCardColumns = 3;       // Continue cards: three to a row (a fourth wraps), so Home fits a 1024px window
 
 // A one-line label that shows as much of its text as fits, ending in "…", with the whole text as its tooltip.
 class ElideLabel : public QLabel {
@@ -243,6 +246,7 @@ HomePanel::HomePanel(BackendClient *client, AppState *state, QWidget *parent)
     greeting->setSpacing(6);
     m_greeting = label({}, "homeGreeting", column);
     m_greeting->setAccessibleName("Greeting");
+    m_greeting->setWordWrap(true);   // a long name wraps instead of widening Home past a 1024px window
     m_summary = label({}, "homeSummary", column);
     m_summary->setWordWrap(true);
     greeting->addWidget(m_greeting);
@@ -260,9 +264,9 @@ HomePanel::HomePanel(BackendClient *client, AppState *state, QWidget *parent)
         connect(button, &QPushButton::clicked, this, signal);
         actionRow->addWidget(button);
     };
-    action("New training run", "graduation-cap", &HomePanel::newRunRequested);
+    action("New training run", "chart-line", &HomePanel::newRunRequested);
     action("Find a model", "search", &HomePanel::findModelRequested);
-    action("New blueprint", "layers", &HomePanel::newBlueprintRequested);
+    action("New blueprint", "workflow", &HomePanel::newBlueprintRequested);
     header->addWidget(actions, 0, Qt::AlignBottom);
     page->addLayout(header);
 
@@ -329,7 +333,7 @@ HomePanel::HomePanel(BackendClient *client, AppState *state, QWidget *parent)
     auto *continueLayout = new QVBoxLayout(m_continue);
     continueLayout->setContentsMargins(0, 0, 0, 0);
     continueLayout->setSpacing(10);
-    continueLayout->addWidget(label("Continue", "homeSectionLabel", m_continue));
+    continueLayout->addWidget(UiKit::eyebrow("Continue", m_continue));
     m_continueGrid = new QGridLayout;
     m_continueGrid->setSpacing(12);
     for (int i = 0; i < kCardColumns; ++i) m_continueGrid->setColumnStretch(i, 1);
@@ -337,8 +341,9 @@ HomePanel::HomePanel(BackendClient *client, AppState *state, QWidget *parent)
     page->addWidget(m_continue);
 
     // Recent activity beside this machine.
-    auto *lower = new QHBoxLayout;
+    auto *lower = new QBoxLayout(QBoxLayout::LeftToRight);
     lower->setSpacing(12);
+    m_lower = lower;
     m_activitySection = new QFrame(column);
     m_activitySection->setObjectName("homeActivity");
     auto *activity = new QVBoxLayout(m_activitySection);
@@ -379,6 +384,7 @@ HomePanel::HomePanel(BackendClient *client, AppState *state, QWidget *parent)
     columnLayout->addWidget(dotSpace);
     const auto heading = [&](const QString &text, int width, Qt::Alignment align) {
         auto *title = label(text, "homeActivityHeader", columns);
+        UiKit::makeEyebrow(title);
         title->setAlignment(align | Qt::AlignVCenter);
         if (width > 0) title->setFixedWidth(width);
         columnLayout->addWidget(title, width > 0 ? 0 : 1);
@@ -520,11 +526,13 @@ void HomePanel::setTelemetry(const QJsonObject &telemetry) {
 void HomePanel::applyStats(const QJsonObject &stats) {
     m_stats = stats;
     renderMachine();
+    emit statsChanged(stats);
 }
 
 void HomePanel::applyStorage(const QJsonObject &storage) {
     m_storage = storage;
     renderMachine();
+    emit storageChanged(storage);
 }
 
 void HomePanel::refreshMachine() {
@@ -599,6 +607,14 @@ void HomePanel::showEvent(QShowEvent *event) {
 
 void HomePanel::resizeEvent(QResizeEvent *event) {
     BasePanel::resizeEvent(event);
+    // Too narrow for Recent activity and This machine side by side (a 1024px window): This machine goes under it,
+    // so Home never scrolls sideways.
+    const bool stack = width() < kStackBelow;
+    if (stack != m_stacked) {
+        m_stacked = stack;
+        m_lower->setDirection(stack ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
+        render();
+    }
     scheduleRowFit();
 }
 
@@ -731,7 +747,7 @@ QPushButton *HomePanel::makeCard(const QString &key) {
 void HomePanel::fillCard(QPushButton *card, const Card &content) {
     card->setProperty("target", content.target);
     const QString key = card->property("card").toString();
-    const QString iconName = key == "training" ? "activity" : key == "chat" ? "message-circle" : key == "download" ? "download" : "layers";
+    const QString iconName = key == "training" ? "activity" : key == "chat" ? "message-circle" : key == "download" ? "download" : "workflow";
     auto *icon = card->findChild<QLabel *>("homeCardIcon");
     icon->setPixmap(Theme::coloredIcon(iconName, QColor(content.tone == "live" ? Theme::statusSuccess() : Theme::textSecondary()), 14).pixmap(14, 14));
     auto *kind = card->findChild<QLabel *>("homeCardKind");
@@ -875,7 +891,7 @@ void HomePanel::renderMachine() {
     if (hasMemory) {
         const QString kind = m_telemetry.value("kind").toString();
         m_vramRow->findChild<QLabel *>("homeMeterCaption")->setText(kind.isEmpty() ? QString("Memory") : kind);
-        m_vramText->setText(QString("%1 of %2").arg(formatBytes(qint64(used)), formatBytes(qint64(total))));
+        m_vramText->setText(memoryUse(used, total));
         m_vramBar->setValue(qBound(0, qRound(used * 100 / total), 100));
     }
     m_storageRow->setVisible(hasStorage);
@@ -934,8 +950,8 @@ void HomePanel::renderActivity() {
         identity << row.category + '|' + row.target + '|' + row.name + '|' + row.kind + '|' + row.tone + '|' + ageText(row.time);
     m_activitySection->setVisible(any);
     // Alone, this machine spans the column; beside the activity list it keeps a fixed width.
-    m_machine->setMinimumWidth(any ? kMachineWidth : 0);
-    m_machine->setMaximumWidth(any ? kMachineWidth : QWIDGETSIZE_MAX);
+    m_machine->setMinimumWidth(any && !m_stacked ? kMachineWidth : 0);
+    m_machine->setMaximumWidth(any && !m_stacked ? kMachineWidth : QWIDGETSIZE_MAX);
     if (identity == m_shownRows && m_activityRows->count() == rows.size()) return;
     m_shownRows = identity;
     while (auto *item = m_activityRows->takeAt(0)) {
