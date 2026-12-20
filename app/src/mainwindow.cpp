@@ -954,9 +954,9 @@ void MainWindow::captureScreenshots(const QString &dir) {
     m_shotDir = dir;
     // MAGNITE_SCREENSHOT_SIDEBAR=collapsed shows the strip (not stored in Settings).
     if (qEnvironmentVariable("MAGNITE_SCREENSHOT_SIDEBAR") == "collapsed") m_sidebar->setCollapsed(true);
-    // MAGNITE_SCREENSHOT_THEME=dark shows the dark theme without storing it.
-    if (qEnvironmentVariable("MAGNITE_SCREENSHOT_THEME") == "dark") {
-        Theme::setDark(true);
+    // MAGNITE_SCREENSHOT_THEME=dark or =light shows that theme without storing it.
+    if (const QString theme = qEnvironmentVariable("MAGNITE_SCREENSHOT_THEME"); theme == "dark" || theme == "light") {
+        Theme::setDark(theme == "dark");
         m_sidebar->refreshIcons();
     }
     m_skipFade = true;
