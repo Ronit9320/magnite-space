@@ -1114,13 +1114,16 @@ int runSearchPaletteChecks(const QString &captures) {
     auto *bar=new QHBoxLayout(&window); bar->setContentsMargins(0,0,0,0);
     auto *before=new QLineEdit(&window); before->setObjectName("beforeSearch");
     auto *field=new SearchField(&window);
-    bar->addWidget(before); bar->addWidget(field); bar->setAlignment(Qt::AlignTop);
+    // As in the title bar: the field (at most 480 px) with room to its right (the model chip and window buttons).
+    auto *after=new QWidget(&window); after->setFixedWidth(400);
+    bar->addWidget(before); bar->addWidget(field); bar->addWidget(after); bar->setAlignment(Qt::AlignTop);
     SearchIndex index;
-    index.setItems("command",SearchItems::commands());
+    const QJsonArray adapterRecords{QJsonObject{{"id","a1"},{"name","support-tone-v1"},{"base_model","Qwen/Qwen3-0.6B"},{"size_mb",42}}};
+    index.setItems("command",SearchItems::commands()+SearchItems::adapterCommands(adapterRecords));
     index.setItems("chat",{{"chat","c1","Angry customer replies","Qwen3-0.6B","Please keep the tone calm and short."},
                            {"chat","c2","Compare v1 and v2 tone","Qwen3-0.6B",{}},
                            {"chat","long",QString("A very long conversation title about tone that keeps going and going on, past the end of any row in the search"),"Qwen3-0.6B",{}}});
-    index.setItems("adapter",SearchItems::adapters(QJsonArray{QJsonObject{{"id","a1"},{"name","support-tone-v1"},{"base_model","Qwen/Qwen3-0.6B"},{"size_mb",42}}}));
+    index.setItems("adapter",SearchItems::adapters(adapterRecords));
     index.setItems("run",SearchItems::runs(QJsonArray{QJsonObject{{"id","r1"},{"name","support-tone-v2"},{"status","running"},{"current_step",42},{"total_steps",100},{"base_model","Qwen/Qwen3-0.6B"}}}));
     index.setItems("dataset",SearchItems::datasets(QJsonArray{QJsonObject{{"id","d1"},{"name","tone-examples.jsonl"},{"rows",860}}}));
     index.setItems("setting",{{"setting","3","Tone of the status sounds","Notifications",{}}});
@@ -1134,16 +1137,37 @@ int runSearchPaletteChecks(const QString &captures) {
     before->setFocus(); pump(10);
     emit field->activated(); pump(30);
     auto *input=palette.findChild<QLineEdit *>("searchPaletteInput");
-    const int fieldX=field->mapTo(&window,QPoint(0,0)).x(), paletteX=palette.mapTo(&window,QPoint(0,0)).x();
-    check(palette.isVisible() && opened==1 && input && input->hasFocus() && palette.width()==640 &&
-          paletteX==qMin(fieldX,window.width()-640-8) && palette.geometry().right()<window.width() &&
-          palette.geometry().top()<=field->mapTo(&window,QPoint(0,0)).y(),
-          "Ctrl K opens a 640 px search over the title-bar field with the caret in it");
+    const QPoint fieldAt=field->mapTo(&window,QPoint(0,0));
+    auto *card=palette.findChild<QFrame *>("searchPaletteCard");
+    const QPoint cardAt=card ? card->mapTo(&window,QPoint(0,0)) : QPoint(-1,-1);
+    check(palette.isVisible() && opened==1 && input && input->hasFocus() && card && card->width()>=640 && palette.geometry().right()<window.width() &&
+          QRect(input->mapTo(&window,QPoint(0,0)),input->size()).intersects(QRect(fieldAt,field->size())),
+          "Ctrl K opens the search with the caret in the title-bar field and a results card at least 640 px wide");
+    // SP3: the field's outline is the accent while open; the card hangs just below the field, lined up with it.
+    check(field->isOpen() && field->property("outlined").toString()=="accent" && cardAt.x()==fieldAt.x() &&
+          cardAt.y()-(fieldAt.y()+field->height())>=0 && cardAt.y()-(fieldAt.y()+field->height())<=4,
+          QString("SP3: the field is outlined in orange and the card drops below it at its left edge (card %1,%2; field %3,%4 + %5)")
+              .arg(cardAt.x()).arg(cardAt.y()).arg(fieldAt.x()).arg(fieldAt.y()).arg(field->height()));
     check(palette.shownHits().isEmpty() && palette.findChild<QLabel *>("searchPaletteEmpty")->isVisible(),
           "an empty search shows a hint and no rows");
     input->insert("tone"); pump(30);
     QStringList groups; for (auto *g : palette.findChildren<QLabel *>("searchPaletteGroup")) if (g->isVisibleTo(&palette)) groups<<g->accessibleName();
-    check(groups==QStringList{"Chats","Adapters","Datasets","Training runs","Settings","Help"},"typing shows results grouped by kind: "+groups.join(", "));
+    check(groups==QStringList{"Commands","Chats","Adapters","Datasets","Training runs","Settings","Help"},"typing shows results grouped by kind, commands first (SP1): "+groups.join(", "));
+    {
+        // SP1: an adapter's command is found by a plain search, without ">".
+        QStringList commandTitles; for (const auto &h : palette.shownHits()) if (h.item.kind=="command") commandTitles << h.item.title;
+        check(commandTitles.contains("Activate adapter support-tone-v1"),"SP1: Activate adapter support-tone-v1 is in the ordinary results: "+commandTitles.join(", "));
+        // SP2: per-kind group headings drawn as eyebrows.
+        bool eyebrows=true; for (auto *g : palette.findChildren<QLabel *>("searchPaletteGroup")) eyebrows=eyebrows && g->property("eyebrow").toBool() && g->text()==g->accessibleName().toUpper();
+        check(eyebrows,"SP2: the group headings are small-caps eyebrows");
+        // SP4: a body match's quote follows the title on the same line, the kind stays at the right.
+        QWidget *titleLabel=nullptr, *quote=nullptr, *kindLabel=nullptr;
+        for (auto *row : palette.findChildren<QPushButton *>("searchPaletteRow")) if (row->accessibleName()=="Chat: Angry customer replies") {
+            titleLabel=row->findChild<QLabel *>("searchPaletteTitle"); quote=row->findChild<QLabel *>("searchPaletteMeta"); kindLabel=row->findChild<QLabel *>("searchPaletteKindLabel");
+        }
+        check(titleLabel && quote && kindLabel && quote->x()<=titleLabel->x()+titleLabel->width()+12 && qAbs(quote->y()-titleLabel->y())<=2 &&
+              quote->x()+quote->width()<kindLabel->x(),"SP4: the quoted snippet comes right after the title, the kind at the far right");
+    }
     {
         QStringList broken;
         for (auto *c : palette.findChildren<QPushButton *>("searchPaletteKind")) if (c->height()<22 || c->width()<c->sizeHint().width()) broken<<QString("%1 %2x%3").arg(c->text()).arg(c->width()).arg(c->height());
@@ -1176,14 +1200,15 @@ int runSearchPaletteChecks(const QString &captures) {
     check(palette.kindFilter()=="help","Shift Tab steps back through the kinds, wrapping: "+palette.kindFilter());
     key(input,Qt::Key_Tab); pump(10);
     input->setText(">"); pump(20);
-    check(palette.shownHits().size()==SearchItems::commands().size(),"a lone > lists every command");
+    check(palette.shownHits().size()==SearchItems::commands().size()+1,"a lone > lists every command, the adapter's included");
     input->setText("going and going"); pump(20);
     QString longShown; for (auto *t : palette.findChildren<QLabel *>("searchPaletteTitle")) if (t->toolTip().startsWith("A very long")) longShown=t->text();
     check(longShown.contains(QChar(0x2026)) && TextFit::clippedText(&palette).isEmpty(),
           "a long chat title elides with … and keeps its full name in the tooltip: "+longShown);
     if (!captures.isEmpty()) { input->setText("tone"); pump(30); window.grab().save(captures+"/search-palette.png"); }
     key(input,Qt::Key_Escape); pump(20);
-    check(!palette.isVisible() && before->hasFocus() && chosen.size()==1,"Esc closes the search and focus goes back");
+    check(!palette.isVisible() && before->hasFocus() && chosen.size()==1 && !field->isOpen() && field->property("outlined").toBool(),
+          "Esc closes the search, the field's outline goes back to normal and focus goes back");
     return failures;
 }
 

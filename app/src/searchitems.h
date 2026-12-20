@@ -14,6 +14,9 @@ QList<SearchItem> runs(const QJsonArray &jobs);            // GET /training/jobs
 QList<SearchItem> blueprints(const QJsonArray &revisions); // GET /blueprints
 // The commands the palette offers (ids are routed by MainWindow::openSearchItem).
 QList<SearchItem> commands();
+// "Activate adapter support-tone-v1": one command per saved adapter (id "activate-adapter:<adapter id>").
+QList<SearchItem> adapterCommands(const QJsonArray &records);
+QString adapterCommandId(const QString &adapterId);
 // The text around the first `needle` in `body`, quoted: “…keep the tone calm…”.
 QString snippet(const QString &body, const QString &needle, int width = 48);
 }  // namespace SearchItems

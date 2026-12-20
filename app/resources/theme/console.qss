@@ -971,7 +971,8 @@ QLabel#homeFolder { font-family: @monoFont; font-size: 11px; color: @textSeconda
 QLabel#homeDevice { font-size: 11px; color: @textSecondary; }
 
 /* ── Search palette (title-bar search, open) ───────────────────────────── */
-QFrame#searchPalette { background: @surfaceFill; border: 1px solid transparent; border-radius: 12px; }
+QFrame#searchPalette { background: transparent; border: none; }
+QFrame#searchPaletteCard { background: @surfaceFill; border: 1px solid @controlBorder; border-radius: 12px; }
 QWidget#searchPaletteInputRow, QWidget#searchPaletteKinds, QWidget#searchPaletteFooter, QWidget#searchPaletteResults, QScrollArea#searchPaletteScroll { background: transparent; }
 QWidget#searchPaletteKinds { border-top: 1px solid @divider; border-bottom: 1px solid @divider; }
 QWidget#searchPaletteFooter { border-top: 1px solid @divider; }

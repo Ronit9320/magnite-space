@@ -846,6 +846,8 @@ void MainWindow::refreshSearchItems() {
         m_backendClient->get(lists[i].first, [this, kind, convert](int status, const QJsonDocument &doc) {
             if (status != 200) return;
             m_searchIndex.setItems(kind, convert(doc.array()));
+            // SP1: each adapter is also a command, found by any search (not only after ">").
+            if (kind == "adapter") m_searchIndex.setItems("command", SearchItems::commands() + SearchItems::adapterCommands(doc.array()));
             if (m_searchPalette) m_searchPalette->refresh();
         });
     }
@@ -880,7 +882,10 @@ void MainWindow::openSearchItem(const SearchItem &item) {
         switchPanel(PanelDocs);
         m_docsPanel->openArticle(id);
     } else if (kind == "command") {
-        if (id == "new-chat") {
+        if (id.startsWith("activate-adapter:")) {
+            switchPanel(PanelChat);
+            m_chatPanel->tryAdapter(id.mid(QStringLiteral("activate-adapter:").size()), item.title.mid(QStringLiteral("Activate adapter ").size()));
+        } else if (id == "new-chat") {
             if (!m_chatPanel->isBusy()) { switchPanel(PanelChat); QMetaObject::invokeMethod(m_chatPanel, "onClearChat"); }
         } else if (id == "new-run") {
             switchPanel(PanelTraining);

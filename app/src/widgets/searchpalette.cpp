@@ -2,6 +2,7 @@
 #include "widgets/searchpalette.h"
 #include "searchitems.h"
 #include "theme.h"
+#include "widgets/searchfield.h"
 
 #include <QApplication>
 #include <QButtonGroup>
@@ -21,6 +22,7 @@ namespace {
 
 constexpr int kWidth = 640;
 constexpr int kRowHeight = 36;
+constexpr int kCardGap = 4;   // between the title-bar field and the results card
 
 struct Kind { QString id, chip, heading, label, icon; };
 
@@ -57,13 +59,16 @@ public:
     TitleLabel(const SearchHit &hit, QWidget *parent) : QLabel(parent), m_hit(hit) {
         setObjectName("searchPaletteTitle");
         setTextFormat(Qt::RichText);
-        setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        // Its whole title's width when there is room (the meta follows it, SP4); it elides when there is not.
+        setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
         setMinimumWidth(40);
         setToolTip(hit.item.title);
         setAttribute(Qt::WA_TransparentForMouseEvents);
         update();
     }
     QString plainShown() const { return m_shown; }
+    QSize sizeHint() const override { return {fontMetrics().horizontalAdvance(m_hit.item.title) + 2, QLabel::sizeHint().height()}; }
+    QSize minimumSizeHint() const override { return {40, QLabel::minimumSizeHint().height()}; }
 
 protected:
     void resizeEvent(QResizeEvent *event) override { QLabel::resizeEvent(event); refresh(); }
@@ -92,16 +97,48 @@ private:
     QString m_shown;
 };
 
+// A row's meta or quoted snippet, right after the title (SP4): its whole text when there is room, elided with … when not.
+class MetaLabel : public QLabel {
+public:
+    MetaLabel(const QString &text, QWidget *parent) : QLabel(parent), m_full(text) {
+        setObjectName("searchPaletteMeta");
+        setTextFormat(Qt::PlainText);
+        setAttribute(Qt::WA_TransparentForMouseEvents);
+        setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
+        setToolTip(text);
+        setText(text);
+    }
+    QSize sizeHint() const override { return {fontMetrics().horizontalAdvance(m_full) + 2, QLabel::sizeHint().height()}; }
+    QSize minimumSizeHint() const override { return {0, QLabel::minimumSizeHint().height()}; }
+
+protected:
+    void resizeEvent(QResizeEvent *event) override {
+        QLabel::resizeEvent(event);
+        const QString shown = fontMetrics().elidedText(m_full, Qt::ElideRight, qMax(0, width()));
+        if (shown != text()) setText(shown);
+    }
+
+private:
+    QString m_full;
+};
+
 }  // namespace
 
 SearchPalette::SearchPalette(SearchIndex *index, QWidget *anchor)
     : QFrame(anchor ? anchor->window() : nullptr), m_anchor(anchor), m_index(index) {
     setObjectName("searchPalette");
-    setAttribute(Qt::WA_StyledBackground);
     setFixedWidth(kWidth);
     hide();
 
-    auto *column = new QVBoxLayout(this);
+    // SP3: the input sits inside the title-bar field (which turns its outline orange while this is open); the
+    // results card drops just below the field, lined up with its left edge.
+    auto *outer = new QVBoxLayout(this);
+    outer->setContentsMargins(0, 0, 0, 0);
+    outer->setSpacing(kCardGap);
+    m_card = new QFrame(this);
+    m_card->setObjectName("searchPaletteCard");
+    m_card->setAttribute(Qt::WA_StyledBackground);
+    auto *column = new QVBoxLayout(m_card);
     column->setContentsMargins(0, 0, 0, 0);
     column->setSpacing(0);
 
@@ -120,9 +157,10 @@ SearchPalette::SearchPalette(SearchIndex *index, QWidget *anchor)
     m_input->installEventFilter(this);
     inputLayout->addWidget(icon);
     inputLayout->addWidget(m_input, 1);
-    inputLayout->addWidget(label(tr("Esc"), "searchPaletteKey", inputRow), 0, Qt::AlignVCenter);
-    inputRow->setFixedHeight(40);
-    column->addWidget(inputRow);
+    inputLayout->addWidget(UiKit::keycap(tr("Ctrl K"), inputRow), 0, Qt::AlignVCenter);
+    inputRow->setFixedHeight(32);
+    outer->addWidget(inputRow, 0, Qt::AlignLeft);
+    outer->addWidget(m_card, 1);
 
     auto *chips = new QWidget(this);
     chips->setObjectName("searchPaletteKinds");
@@ -208,6 +246,7 @@ void SearchPalette::open() {
     place();
     show();
     raise();
+    if (auto *field = qobject_cast<SearchField *>(m_anchor.data())) field->setOpen(true);
     qApp->installEventFilter(this);
     m_input->setFocus(Qt::PopupFocusReason);
 }
@@ -216,6 +255,7 @@ void SearchPalette::close() {
     if (!isVisible()) return;
     qApp->removeEventFilter(this);
     hide();
+    if (auto *field = qobject_cast<SearchField *>(m_anchor.data())) field->setOpen(false);
     if (m_returnFocus) m_returnFocus->setFocus(Qt::PopupFocusReason);
 }
 
@@ -224,18 +264,21 @@ void SearchPalette::refresh() { if (isVisible()) render(); }
 void SearchPalette::place() {
     QWidget *window = parentWidget();
     if (!window) return;
-    QPoint at = m_anchor ? m_anchor->mapTo(window, QPoint(0, 0)) : QPoint(0, 0);
-    // The input row sits where the field is, the list drops below it; kept inside the window.
-    at.ry() -= (40 - (m_anchor ? m_anchor->height() : 32)) / 2;
-    const int width = qMin(kWidth, window->width() - 16);
+    // The input row covers the field exactly; the card starts kCardGap below it, at the field's left edge, and is at least
+    // kWidth wide (kept inside the window).
+    const QSize fieldSize = m_anchor ? m_anchor->size() : QSize(kWidth, 32);
+    QPoint at = m_anchor ? m_anchor->mapTo(window, QPoint(0, 0)) : QPoint(8, 0);
+    const int width = qMin(qMax(kWidth, fieldSize.width()), window->width() - 16);
     setFixedWidth(width);
     at.setX(qBound(8, at.x(), qMax(8, window->width() - width - 8)));
     at.setY(qMax(0, at.y()));
+    auto *inputRow = findChild<QWidget *>("searchPaletteInputRow");
+    inputRow->setFixedSize(qMin(fieldSize.width(), width), fieldSize.height());
     // Heights are added up from the parts (sizeHint of freshly built rows is not settled yet).
     QWidget *kindsRow = findChild<QWidget *>("searchPaletteKinds");
     QWidget *footer = findChild<QWidget *>("searchPaletteFooter");
     const int kindsHeight = kindsRow->sizeHint().height();
-    const int fixed = 40 + kindsHeight + footer->sizeHint().height() + 2;
+    const int fixed = fieldSize.height() + kCardGap + kindsHeight + footer->sizeHint().height() + 2;
     int wanted = 12;
     for (auto *heading : m_results->findChildren<QLabel *>("searchPaletteGroup", Qt::FindDirectChildrenOnly))
         if (!m_rows.isEmpty()) wanted += heading->sizeHint().height();
@@ -246,6 +289,9 @@ void SearchPalette::place() {
     footer->setFixedHeight(footer->sizeHint().height());
     setFixedHeight(fixed + (m_hits.isEmpty() ? m_empty->height() : qMin(wanted, room)));
     move(at);
+    // Only the input row and the card take clicks; the title bar beside the field stays usable.
+    layout()->activate();
+    setMask(QRegion(inputRow->geometry()) + QRegion(m_card->geometry().adjusted(0, 0, 1, 1)));
 }
 
 void SearchPalette::render() {
@@ -290,13 +336,11 @@ void SearchPalette::render() {
         icon->setPixmap(Theme::coloredIcon(kind.icon, QColor(Theme::textSecondary()), 14).pixmap(14, 14));
         icon->setAttribute(Qt::WA_TransparentForMouseEvents);
         layout->addWidget(icon);
-        layout->addWidget(new TitleLabel(hit, row), 1);
+        // SP4: the title, then its meta or the quoted snippet right after it; the kind at the far right.
+        layout->addWidget(new TitleLabel(hit, row));
         const QString meta = hit.inBody ? SearchItems::snippet(hit.item.body, needle) : hit.item.meta;
-        auto *metaLabel = label(meta, "searchPaletteMeta", row);
-        metaLabel->setAttribute(Qt::WA_TransparentForMouseEvents);
-        metaLabel->setMaximumWidth(260);
-        metaLabel->setText(metaLabel->fontMetrics().elidedText(meta, Qt::ElideRight, 260));
-        layout->addWidget(metaLabel);
+        layout->addWidget(new MetaLabel(meta, row));
+        layout->addStretch(1);
         auto *right = label(kind.label, "searchPaletteKindLabel", row);
         right->setAttribute(Qt::WA_TransparentForMouseEvents);
         layout->addWidget(right);
@@ -373,6 +417,7 @@ bool SearchPalette::eventFilter(QObject *watched, QEvent *event) {
             if (!rect().contains(mapFromGlobal(global))) {
                 qApp->removeEventFilter(this);
                 hide();   // focus follows the click, so it is not handed back
+                if (auto *field = qobject_cast<SearchField *>(m_anchor.data())) field->setOpen(false);
             }
         }
     }

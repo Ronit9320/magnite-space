@@ -134,6 +134,20 @@ QList<SearchItem> commands() {
     };
 }
 
+QString adapterCommandId(const QString &adapterId) { return QStringLiteral("activate-adapter:") + adapterId; }
+
+QList<SearchItem> adapterCommands(const QJsonArray &records) {
+    QList<SearchItem> items;
+    for (const auto &value : records) {
+        const auto adapter = value.toObject();
+        const QString id = adapter.value("id").toString();
+        if (id.isEmpty()) continue;
+        items.append({"command", adapterCommandId(id), "Activate adapter " + adapter.value("name").toString(id),
+                      shortModel(adapter.value("base_model").toString()), "load use adapter lora"});
+    }
+    return items;
+}
+
 QString snippet(const QString &body, const QString &needle, int width) {
     const int at = body.indexOf(needle, 0, Qt::CaseInsensitive);
     if (at < 0) return {};
