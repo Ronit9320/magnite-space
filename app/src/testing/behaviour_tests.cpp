@@ -1880,9 +1880,16 @@ void datasetHubViewChecks() {
         auto *tabs = view->findChild<QTabWidget *>("hubDetailTabs");
         QStringList names;
         for (int i = 0; tabs && i < tabs->count(); ++i) names << tabs->tabText(i);
-        auto *download = view->findChild<QPushButton *>("datasetDetailDownload");
-        QPushButton *back = nullptr;
-        for (auto *button : view->findChildren<QPushButton *>("hubBack")) if (button->isVisible()) back = button;
+        // A late reply can rebuild the page; its new buttons show once events run, so wait for them (slow CI runners).
+        auto visibleBack = [view] {
+            QPushButton *found = nullptr;
+            for (auto *button : view->findChildren<QPushButton *>("hubBack")) if (button->isVisible()) found = button;
+            return found;
+        };
+        waitFor([&] { auto *d = view->findChild<QPushButton *>("datasetDetailDownload"); return visibleBack() && d && d->isVisible(); });
+        QPushButton *download = nullptr;
+        for (auto *button : view->findChildren<QPushButton *>("datasetDetailDownload")) if (button->isVisible()) download = button;
+        QPushButton *back = visibleBack();
         check(names == QStringList{"Overview", "Splits and columns", "First rows", "Dataset card"} && download && download->text() == "Download for training" &&
               download->property("primary").toBool() && back && back->text() == "Results" && !hub.findChild<QWidget *>("hubToolbar")->isVisibleTo(&hub),
               "a dataset page has Overview, Splits and columns, First rows, Dataset card, Download for training and ‹ Results (DS3): " + names.join(", "));
@@ -1929,9 +1936,13 @@ void datasetHubViewChecks() {
     }
     if (tabs) { tabs->setCurrentIndex(1); capture(&hub, "hub-dataset-structure"); tabs->setCurrentIndex(2); capture(&hub, "hub-dataset-rows"); }
     QPushButton *back = nullptr;
-    for (auto *button : view->findChildren<QPushButton *>("hubBack")) if (button->isVisible()) back = button;
+    waitFor([&] {
+        back = nullptr;
+        for (auto *button : view->findChildren<QPushButton *>("hubBack")) if (button->isVisible()) back = button;
+        return back != nullptr;
+    });
     if (back) back->click();
-    check(!view->showingDetails() && waitFor([&hub] { return hub.findChildren<QFrame *>("datasetHubRow").size() == 3; }),
+    check(back && !view->showingDetails() && waitFor([&hub] { return hub.findChildren<QFrame *>("datasetHubRow").size() == 3; }),
           "Back returns to the dataset list");
     qaRow = nullptr;
     for (auto *frame : hub.findChildren<QFrame *>("datasetHubRow")) if (frame->property("repo").toString() == "org/qa") qaRow = frame;

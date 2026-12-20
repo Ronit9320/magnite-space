@@ -2758,20 +2758,20 @@ int runUiCheck(const QString &captures) {
                 // F2 (TR6, TR7): no fill under the line, validation dashed blue, a dotted projection, no Expand link.
                 const QImage chart=loss->grab().toImage(); const int dpr=qRound(loss->devicePixelRatioF());
                 const QColor orange(Theme::accentPrimary()), blue(Theme::comparisonSeries()), muted(Theme::textMuted());
-                auto near=[](const QColor &a,const QColor &b,int tolerance) {
+                auto closeTo=[](const QColor &a,const QColor &b,int tolerance) {
                     return qAbs(a.red()-b.red())<=tolerance && qAbs(a.green()-b.green())<=tolerance && qAbs(a.blue()-b.blue())<=tolerance;
                 };
                 const QColor background=chart.pixelColor(2,2);
                 int blues=0, belowSamples=0, belowBackground=0, projection=0;
-                for (int x=0;x<chart.width();++x) for (int y=0;y<chart.height();++y) if (near(chart.pixelColor(x,y),blue,24)) ++blues;
+                for (int x=0;x<chart.width();++x) for (int y=0;y<chart.height();++y) if (closeTo(chart.pixelColor(x,y),blue,24)) ++blues;
                 // Under the orange line, a little way down, the chart's own background shows (grid rules aside).
                 for (int x=chart.width()/4;x<chart.width()/2;x+=3*dpr) {
-                    int lineY=-1; for (int y=chart.height()/8;y<chart.height()*3/4;++y) if (near(chart.pixelColor(x,y),orange,20)) { lineY=y; break; }
+                    int lineY=-1; for (int y=chart.height()/8;y<chart.height()*3/4;++y) if (closeTo(chart.pixelColor(x,y),orange,20)) { lineY=y; break; }
                     if (lineY<0) continue;
-                    for (int y=lineY+8*dpr;y<qMin(chart.height()*3/4,lineY+40*dpr);y+=2) { ++belowSamples; if (near(chart.pixelColor(x,y),background,3)) ++belowBackground; }
+                    for (int y=lineY+8*dpr;y<qMin(chart.height()*3/4,lineY+40*dpr);y+=2) { ++belowSamples; if (closeTo(chart.pixelColor(x,y),background,3)) ++belowBackground; }
                 }
                 // The projection runs right of the latest point (step 558 of 900) in the muted colour, above the step labels.
-                for (int x=chart.width()*3/4;x<chart.width()-30*dpr;++x) for (int y=10*dpr;y<chart.height()-30*dpr;++y) if (near(chart.pixelColor(x,y),muted,40)) ++projection;
+                for (int x=chart.width()*3/4;x<chart.width()-30*dpr;++x) for (int y=10*dpr;y<chart.height()-30*dpr;++y) if (closeTo(chart.pixelColor(x,y),muted,40)) ++projection;
                 check(belowSamples>20 && belowBackground*10>=belowSamples*9,QString("no area fill under the training line (%1 of %2 samples are the background)").arg(belowBackground).arg(belowSamples));
                 check(blues>20,QString("validation is drawn in the comparison blue (%1 px)").arg(blues));
                 check(projection>4,QString("a dotted projection runs to the planned last step (%1 px)").arg(projection));
@@ -2827,7 +2827,7 @@ int runUiCheck(const QString &captures) {
                 QWidget *litSegment=nullptr; for (auto *segment : inspector->findChildren<QFrame *>("utilizationSegment")) if (segment->property("lit").toBool()) { litSegment=segment; break; }
                 if (litSegment) {
                     const QImage block=litSegment->grab().toImage();
-                    check(near(block.pixelColor(block.width()/2,block.height()/2),orange,4) && litSegment->height()>=10 && litSegment->width()>=4,
+                    check(closeTo(block.pixelColor(block.width()/2,block.height()/2),orange,4) && litSegment->height()>=10 && litSegment->width()>=4,
                           QString("GPU meter blocks are solid accent blocks (%1x%2)").arg(litSegment->width()).arg(litSegment->height()));
                 } else check(false,"the GPU meter has lit blocks");
             }
