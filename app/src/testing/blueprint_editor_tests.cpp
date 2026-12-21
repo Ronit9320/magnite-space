@@ -2986,6 +2986,196 @@ void checkProjectSync(BlueprintPreview &preview) {
     pump(30);
 }
 
+// Opens a menu with open(), records its actions ("- " marks a disabled one, "›" a submenu's) and chooses one.
+QStringList useMenu(QWidget *host, const std::function<void()> &open, const QString &choose = {}) {
+    QStringList texts;
+    QPointer<QMenu> shown;
+    QAction *chosen = nullptr;
+    QTimer::singleShot(0, host, [&] {
+        shown = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+        if (!shown) return;
+        for (auto *action : shown->actions()) {
+            if (action->isSeparator()) continue;
+            texts << (action->isEnabled() ? "" : "- ") + action->text();
+            if (action->text() == choose) chosen = action;
+            if (!action->menu()) continue;
+            for (auto *inner : action->menu()->actions()) {
+                texts << "› " + inner->text();
+                if (inner->text() == choose) chosen = inner;
+            }
+        }
+        shown->close();
+        if (chosen) chosen->trigger();   // before the menu, often on the stack, is gone
+    });
+    open();
+    pump(80);
+    return texts;
+}
+
+// Managing projects from the launcher (edit, export, delete, import) and moving a workflow between projects
+// from the library, the explorer and the editor's menu.
+void checkProjectActions(BlueprintPreview &preview, const QString &captures) {
+    preview.setCurrentProject({});
+    const auto workflow = [&](const QString &name, const QString &project) {
+        auto graph = preview.example();
+        graph["id"] = BlueprintPreview::id();
+        graph["name"] = name;
+        graph["project_id"] = project;
+        preview.saveBlueprint(graph);
+        return graph["id"].toString();
+    };
+    QString madeId;
+    preview.createProject({{"name", "Contracts"}, {"description", "Signed contracts."}, {"tint", "blue"}},
+                          [&](const QJsonObject &made, const QString &) { madeId = made["id"].toString(); });
+    const auto read = workflow("Read contracts", madeId);
+    const auto sort = workflow("Sort contracts", madeId);
+    BlueprintPanel panel(&preview);
+    panel.resize(1060, 720);
+    panel.show();
+    pump(60);
+    auto *launcher = panel.findChild<BlueprintLauncher *>("projectLauncher");
+    auto *list = panel.findChild<QTreeWidget *>("projectList");
+    auto *importButton = panel.findChild<QPushButton *>("projectImport");
+    auto *more = panel.findChild<QPushButton *>("projectMore");
+    check(importButton && importButton->isVisible() && importButton->text() == "Import…", "the launcher offers Import…");
+    check(more && more->isVisible() && !more->accessibleName().isEmpty(), "the selected project has a ⋯ menu");
+    const auto openMore = [&] { if (more) more->click(); };
+    const auto nameOf = [&](const QString &id) { return preview.project(id)["name"].toString(); };
+
+    launcher->select("fixture-workflows");
+    pump(40);
+    QString homeId = launcher->selected();
+    for (const auto &value : preview.projects())
+        if (value.toObject()["name"] == "My workflows") homeId = value.toObject()["id"].toString();
+    launcher->select(homeId);
+    pump(40);
+    const auto builtin = useMenu(&panel, openMore);
+    check(builtin == QStringList{"Edit details…", "Export…", "- Delete project…"},
+          qUtf8Printable("a built-in project can be edited and exported, not deleted: " + builtin.join(", ")));
+    launcher->select(madeId);
+    pump(40);
+    const auto choices = useMenu(&panel, openMore);
+    check(choices == QStringList{"Edit details…", "Export…", "Delete project…"},
+          qUtf8Printable("a project can be edited, exported and deleted: " + choices.join(", ")));
+    const auto rowMenu = useMenu(&panel, [&] {
+        if (auto *item = list->currentItem()) emit list->customContextMenuRequested(list->visualItemRect(item).center());
+    });
+    check(rowMenu == QStringList{"Open project"} + choices, qUtf8Printable("right-clicking a row offers the same: " + rowMenu.join(", ")));
+
+    // Edit details… is the New project dialog without a folder or template.
+    const auto dialog = [&]() -> QDialog * {
+        for (auto *found : panel.findChildren<QDialog *>("blueprintEditProject")) if (found->isVisible()) return found;
+        return nullptr;
+    };
+    useMenu(&panel, openMore, "Edit details…");
+    auto *form = dialog();
+    auto *name = form ? form->findChild<QLineEdit *>("projectNameField") : nullptr;
+    auto *description = form ? form->findChild<QPlainTextEdit *>("projectDescriptionField") : nullptr;
+    auto *submit = form ? form->findChild<QPushButton *>("projectCreate") : nullptr;
+    QString tint;
+    if (form)
+        for (auto *swatch : form->findChildren<QAbstractButton *>("projectTint"))
+            if (swatch->isChecked()) tint = swatch->property("tint").toString();
+    check(name && name->text() == "Contracts" && description && description->toPlainText() == "Signed contracts." && tint == "blue"
+              && submit && submit->text() == "Save" && !form->findChild<QLineEdit *>("projectFolderField")
+              && !form->findChild<QComboBox *>("projectTemplate"),
+          "Edit details… shows the project's name, description and tint, and no folder or template");
+    if (form && name && submit) {
+        check(TextFit::clippedText(form).isEmpty(), qUtf8Printable(TextFit::describe("Default", "Edit project", TextFit::clippedText(form))));
+        if (!captures.isEmpty()) form->grab().save(QDir(captures).filePath("blueprints-edit-project-dark.png"));
+        name->setText("Invoice sorter");
+        submit->click();
+        pump(60);
+        auto *error = form->findChild<QLabel *>("projectNameError");
+        check(dialog() == form && error && error->isVisible(), "a name another project has is refused under the name");
+        name->setText("Client contracts");
+        submit->click();
+        pump(80);
+    }
+    check(!dialog() && nameOf(madeId) == "Client contracts" && launcher->isVisible() && launcher->selected() == madeId
+              && list->currentItem() && list->currentItem()->data(0, Qt::AccessibleTextRole) == "Client contracts",
+          "saving renames the project in the launcher and leaves it selected");
+
+    // Moving: every other project except Examples, which holds the bundled ones.
+    panel.openProject(madeId);
+    pump(60);
+    QPushButton *moveButton = nullptr;
+    for (auto *button : panel.findChildren<QPushButton *>())
+        if (button->isVisible() && button->accessibleName() == "Move to another project" && visibleText(*button->parentWidget(), "Sort contracts"))
+            moveButton = button;
+    check(moveButton != nullptr, "a library row has a move button");
+    const auto targets = useMenu(&panel, [&] { if (moveButton) moveButton->click(); }, "Invoice sorter");
+    check(targets == QStringList{"My workflows", "Invoice sorter", "Quarterly reports"},
+          qUtf8Printable("it lists the other projects: " + targets.join(", ")));
+    check(preview.projectOf(preview.blueprint(sort)) == "fixture-invoices" && !visibleText(panel, "Sort contracts"),
+          "choosing one moves the workflow there and out of this library");
+    preview.moveToProject(sort, madeId, [](const QJsonObject &, const QString &) {});
+
+    panel.openBlueprint(read);
+    pump(60);
+    panel.openBlueprint(sort);
+    pump(80);
+    auto *explorer = panel.findChild<BlueprintExplorer *>("projectExplorer");
+    auto *workflows = explorer->findChild<QListWidget *>("projectWorkflows");
+    auto *tabs = panel.findChild<QTabBar *>("projectWorkflowTabs");
+    const auto inExplorer = useMenu(&panel, [&] {
+        emit workflows->customContextMenuRequested(workflows->visualItemRect(workflows->item(0)).center());
+    });
+    check(inExplorer.mid(0, 2) == QStringList{"Open", "Move to project"} && inExplorer.contains("› Invoice sorter")
+              && inExplorer.last() == "Delete blueprint…",
+          qUtf8Printable("right-clicking a workflow in the explorer offers open, move and delete: " + inExplorer.join(", ")));
+    auto *bar = panel.findChild<QWidget *>("blueprintTopBar");
+    const auto inEditor = useMenu(&panel, [&] {
+        if (auto *button = bar ? visibleNamed<QPushButton>(*bar, "More blueprint actions") : nullptr) button->click();
+    }, "Quarterly reports");
+    check(inEditor.contains("Move to project") && inEditor.contains("› Quarterly reports"),
+          qUtf8Printable("the editor's ⋯ menu moves the open workflow: " + inEditor.join(", ")));
+    check(preview.projectOf(preview.blueprint(sort)) == "fixture-reports" && preview.currentProject() == madeId
+              && tabs->count() == 1 && tabs->tabText(0) == "Read contracts" && bar && visibleText(*bar, "Read contracts"),
+          "moving the open workflow away shows the next tab, still in this project");
+
+    // Delete says what happens to the workflows and the folder.
+    for (auto *button : panel.findChildren<QPushButton *>("projectBack")) if (button->isVisible()) button->click();
+    pump(60);
+    launcher->select(madeId);
+    pump(40);
+    QString asked;
+    const auto answer = [&](const char *button) {
+        QTimer::singleShot(60, &panel, [&asked, button] {
+            auto *box = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            if (!box) return;
+            if (auto *body = box->findChild<QLabel *>("appMessageBody")) asked = body->text();
+            if (auto *choice = visibleButton(*box, button)) choice->click(); else box->reject();
+        });
+    };
+    answer("Cancel");
+    useMenu(&panel, openMore, "Delete project…");
+    pump(60);
+    check(asked.contains("Client contracts") && asked.contains("1 workflow moves to My workflows")
+              && asked.contains("~/Magnite/projects/contracts") && !preview.project(madeId).isEmpty(),
+          qUtf8Printable("Delete project… says where the workflow and the files go, and Cancel keeps it: " + asked));
+    answer("Delete");
+    useMenu(&panel, openMore, "Delete project…");
+    pump(80);
+    check(preview.project(madeId).isEmpty() && preview.projectOf(preview.blueprint(read)) == homeId && launcher->isVisible()
+              && !launcher->selected().isEmpty() && launcher->selected() != madeId,
+          "deleting it moves its workflow to My workflows and selects another project");
+    for (const int size : {1, 2}) {
+        QSettings().setValue("appearance/interfaceSize", size);
+        Theme::applyPreferences();
+        pump(80);
+        check(TextFit::clippedText(launcher).isEmpty(), qUtf8Printable(TextFit::describe(TextFit::sizeName(size), "launcher at 1060px",
+                                                                                         TextFit::clippedText(launcher))));
+    }
+    QSettings().setValue("appearance/interfaceSize", 1);
+    Theme::applyPreferences();
+    preview.deleteProject(madeId, [](const QJsonObject &, const QString &) {});
+    preview.deleteBlueprint(read);
+    preview.deleteBlueprint(sort);
+    preview.setCurrentProject({});
+    pump(30);
+}
+
 int runBlueprintEditorChecks(const QString &captures) {
     g_failures = 0;
     const bool original = Theme::isDark();
@@ -2996,6 +3186,7 @@ int runBlueprintEditorChecks(const QString &captures) {
     checkNewProject(preview, captures);
     checkOpenProject(preview, captures);
     checkProjectSync(preview);
+    checkProjectActions(preview, captures);
     checkScene(preview);
     checkView(preview);
     checkConnecting(preview);

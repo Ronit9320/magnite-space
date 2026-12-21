@@ -1,8 +1,10 @@
 #include "panels/blueprintlauncher.h"
 
+#include "panels/blueprintnewproject.h"
 #include "panels/blueprintpreview.h"
 #include "panels/blueprintui.h"
 #include "panels/hubdetailpage.h"
+#include "widgets/busydots.h"
 #include "widgets/confirmation.h"
 #include "textformat.h"
 #include "theme.h"
@@ -17,6 +19,7 @@
 #include <QDir>
 #include <QDirIterator>
 #include <QFileDialog>
+#include <QFileInfo>
 #include <QGraphicsView>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -24,9 +27,11 @@
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMenu>
 #include <QPainter>
 #include <QPointer>
 #include <QStackedWidget>
+#include <QStandardPaths>
 #include <QThreadPool>
 #include <QTimer>
 #include <QTreeWidget>
@@ -158,6 +163,10 @@ BlueprintLauncher::BlueprintLauncher(BlueprintPreview *preview, QWidget *parent)
     openFolder->setObjectName("projectOpenFolder");
     openFolder->setToolTip("Use a folder on disk as a project");
     header->addWidget(openFolder);
+    auto *importButton = action("Import…");
+    importButton->setObjectName("projectImport");
+    importButton->setToolTip("Add a project from a file made with Export…");
+    header->addWidget(importButton);
     auto *create = action("New project", true);
     create->setObjectName("projectNew");
     create->setIcon(Theme::coloredIcon("plus", QColor(Theme::accentText()), 16));
@@ -169,6 +178,10 @@ BlueprintLauncher::BlueprintLauncher(BlueprintPreview *preview, QWidget *parent)
     m_service->setObjectName("projectServiceError");
     m_service->setContentsMargins(0, 8, 0, 0);
     root->addWidget(m_service);
+    m_busy = new BusyMessage;
+    m_busy->setObjectName("projectBusy");
+    m_busy->stop();
+    root->addWidget(m_busy);
     m_pages = new QStackedWidget;
     root->addWidget(m_pages, 1);
 
@@ -258,7 +271,10 @@ BlueprintLauncher::BlueprintLauncher(BlueprintPreview *preview, QWidget *parent)
     m_reveal->setObjectName("projectReveal");
     buttons->addWidget(m_open, 1);
     buttons->addWidget(m_locate, 1);
+    m_more = iconAction("ellipsis", "More project actions");
+    m_more->setObjectName("projectMore");
     buttons->addWidget(m_reveal);
+    buttons->addWidget(m_more);
     detail->addLayout(buttons);
     split->addWidget(m_detail);
     m_pages->addWidget(projects);
@@ -290,7 +306,29 @@ BlueprintLauncher::BlueprintLauncher(BlueprintPreview *preview, QWidget *parent)
     connect(m_reveal, &Button::clicked, this, [this] {
         QDesktopServices::openUrl(QUrl::fromLocalFile(m_preview->project(m_selected)["folder"].toString()));
     });
+    connect(m_more, &Button::clicked, this, [this] {
+        if (m_selected.isEmpty()) return;
+        QMenu menu(this);
+        addProjectActions(&menu, m_selected);
+        menu.exec(m_more->mapToGlobal(QPoint(0, m_more->height())));
+    });
+    m_list->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(m_list, &QTreeWidget::customContextMenuRequested, this, [this](const QPoint &at) {
+        auto *item = m_list->itemAt(at);
+        if (!item) return;
+        const auto id = item->data(0, kIdRole).toString();
+        QMenu menu(this);
+        menu.addAction("Open project", this, [this, id] { emit openRequested(id); })
+            ->setEnabled(m_preview->project(id)["folder_exists"].toBool(true));
+        addProjectActions(&menu, id);
+        menu.exec(m_list->viewport()->mapToGlobal(at));
+    });
     connect(create, &Button::clicked, this, [this] { emit newProjectRequested({}); });
+    connect(importButton, &Button::clicked, this, [this] {
+        const auto path = QFileDialog::getOpenFileName(this, "Import a project",
+            QStandardPaths::writableLocation(QStandardPaths::DownloadLocation), "Magnite project (*.zip)");
+        if (!path.isEmpty()) importFrom(path);
+    });
     connect(openFolder, &Button::clicked, this, [this] {
         const auto folder = QFileDialog::getExistingDirectory(this, "Open a folder as a project", QDir::homePath());
         if (folder.isEmpty()) return;
@@ -318,6 +356,76 @@ QColor BlueprintLauncher::tintColor(const QString &tint) {
 }
 
 QString BlueprintLauncher::selected() const { return m_selected; }
+
+void BlueprintLauncher::addProjectActions(QMenu *menu, const QString &id) {
+    menu->addAction("Edit details…", this, [this, id] { editProject(id); });
+    menu->addAction("Export…", this, [this, id] { chooseExport(id); });
+    menu->addSeparator();
+    // My workflows and Examples are built in: the service keeps them.
+    menu->addAction("Delete project…", this, [this, id] { deleteProject(id); })
+        ->setEnabled(m_preview->project(id)["builtin"].toString().isEmpty());
+}
+
+void BlueprintLauncher::editProject(const QString &id) {
+    const auto project = m_preview->project(id);
+    if (project.isEmpty()) return;
+    auto *dialog = new BlueprintNewProjectDialog(m_preview, {}, this, project);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->open();
+}
+
+void BlueprintLauncher::deleteProject(const QString &id) {
+    const auto project = m_preview->project(id);
+    if (project.isEmpty()) return;
+    const int workflows = project["workflow_count"].toInt();
+    const auto moves = workflows ? QString("Its %1 to My workflows. ")
+                                       .arg(countOf(workflows, "workflow") + (workflows == 1 ? " moves" : " move"))
+                                 : QString();
+    if (!Ui::confirmRemoval(this, "Delete project", QString("Delete the project “%1”?\n\n%2The files in %3 stay on your disk.")
+            .arg(project["name"].toString(), moves, shownFolder(project["folder"].toString())), "Delete"))
+        return;
+    m_preview->deleteProject(id, [self = QPointer(this)](const QJsonObject &, const QString &error) {
+        if (self && !error.isEmpty()) Ui::showNotice(self, "Delete project", error);
+    });
+}
+
+void BlueprintLauncher::chooseExport(const QString &id) {
+    const auto name = BlueprintPreview::projectSlug(m_preview->project(id)["name"].toString()) + ".zip";
+    const auto path = QFileDialog::getSaveFileName(this, "Export the project",
+        QDir(QStandardPaths::writableLocation(QStandardPaths::DownloadLocation)).filePath(name), "Magnite project (*.zip)");
+    if (!path.isEmpty()) exportTo(id, path);
+}
+
+void BlueprintLauncher::exportTo(const QString &id, const QString &path) {
+    // The archive holds saved revisions, so say when newer edits are only in this app.
+    int unsaved = 0;
+    for (const auto &value : m_preview->saved()) {
+        const auto entry = value.toObject();
+        if (m_preview->projectOf(entry) == id && (entry["dirty"].toBool() || !entry["revision"].toInt())) ++unsaved;
+    }
+    m_busy->start("Exporting " + m_preview->project(id)["name"].toString() + "…");
+    m_preview->exportProject(id, path, [self = QPointer(this), path, unsaved](const QJsonObject &, const QString &error) {
+        if (!self) return;
+        self->m_busy->stop();
+        if (!error.isEmpty()) { Ui::showNotice(self, "Export project", error); return; }
+        auto text = "Saved to " + shownFolder(path) + ".";
+        if (unsaved) text += QString("\n\n%1 unsaved edits, which are not in the file.")
+                                 .arg(countOf(unsaved, "workflow") + (unsaved == 1 ? " has" : " have"));
+        Ui::showNotice(self, "Export project", text);
+    });
+}
+
+void BlueprintLauncher::importFrom(const QString &path) {
+    m_busy->start("Importing " + QFileInfo(path).fileName() + "…");
+    m_preview->importProject(path, [self = QPointer(this)](const QJsonObject &project, const QString &error) {
+        if (!self) return;
+        self->m_busy->stop();
+        if (!error.isEmpty()) { Ui::showNotice(self, "Import project", error); return; }
+        self->refresh();
+        self->select(project["id"].toString());
+        emit self->openRequested(project["id"].toString());
+    });
+}
 
 void BlueprintLauncher::showServiceError() {
     const auto error = m_preview->serviceError().isEmpty() ? m_preview->projectsError() : m_preview->serviceError();

@@ -9,6 +9,7 @@
 #include "panels/blueprintlauncher.h"
 #include "panels/blueprintnewproject.h"
 #include "panels/blueprintpanel.h"
+#include "panels/blueprintui.h"
 #include "panels/blueprintpreview.h"
 #include "panels/blueprinttopbar.h"
 #include "panels/blueprintquickadd.h"
@@ -467,6 +468,13 @@ struct ProjectService : QTcpServer {
                         answer = reply(200, QJsonDocument(QJsonArray{QJsonObject{{"id", "a"}, {"name", "Summarize one file"}, {"workflows", 1}},
                                                                      QJsonObject{{"id", "b"}, {"name", "Literature table"}, {"workflows", 2}},
                                                                      QJsonObject{{"id", "c"}, {"name", "Support inbox triage"}, {"workflows", 6}}}));
+                    else if (method == "POST" && path == "/blueprints/projects/import" && body["path"].toString().contains("broken"))
+                        answer = reply(422, QJsonDocument(QJsonObject{{"detail", "That file is not a Magnite project"}}));
+                    else if (method == "POST" && path == "/blueprints/projects/import") {
+                        listing.append(QJsonObject{{"id", "imported"}, {"name", "Contracts"}, {"folder_exists", true},
+                                                   {"folder", "/home/you/Magnite/projects/contracts"}});
+                        answer = reply(201, QJsonDocument(listing.last().toObject()));
+                    }
                     else if (method == "POST" && path == "/blueprints/projects" && body["name"] == "Taken")
                         answer = reply(409, QJsonDocument(QJsonObject{{"detail", "A project with that name exists"}}));
                     else if (method == "POST" && path == "/blueprints/projects" && body["name"] == "Claimed folder")
@@ -520,6 +528,82 @@ int checkProjectCalls() {
               && live.projectOf(QJsonObject{{"id", "x"}, {"project_id", "invoices"}}) == "invoices"
               && live.projectOf(QJsonObject{{"id", "x"}, {"project_id", "gone"}}) == "home",
               "a blueprint without a known project belongs to My workflows");
+
+        {
+            // Export… writes the service's archive where asked; Import… opens the project the service makes.
+            BlueprintLauncher launcher(&live);
+            launcher.show();
+            pump();
+            QTemporaryDir disk;
+            const auto archive = disk.filePath("invoice-sorter.zip");
+            QStringList notices;
+            // Reads and closes the next message box, whenever it opens.
+            const auto dismiss = [&] {
+                auto *poll = new QTimer(&launcher);
+                QObject::connect(poll, &QTimer::timeout, [&notices, poll] {
+                    auto *box = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+                    if (!box) return;
+                    poll->stop();
+                    poll->deleteLater();
+                    if (auto *body = box->findChild<QLabel *>("appMessageBody")) notices << body->text();
+                    box->accept();
+                });
+                poll->start(20);
+            };
+            service.saved = QJsonArray{QJsonObject{{"id", "wf-a"}, {"name", "Read"}, {"revision", 1}, {"project_id", "invoices"}}};
+            live.refreshSaved();
+            check(waitFor([&] { return !BlueprintUi::findById(live.published(), "wf-a").isEmpty(); }), "the export check has a saved workflow");
+            QJsonObject unsaved{{"id", "wf-a"}, {"name", "Read"}, {"revision", 1}, {"dirty", true}, {"project_id", "invoices"},
+                                {"nodes", QJsonArray{}}, {"edges", QJsonArray{}}};
+            live.saveBlueprint(unsaved);
+            dismiss();
+            launcher.exportTo("invoices", archive);
+            check(waitFor([&] { return !notices.isEmpty(); }) && QFileInfo(archive).size() > 0
+                      && service.targets.contains("GET /blueprints/projects/invoices/export"),
+                  "Export… saves the project's archive");
+            check(!notices.isEmpty() && notices.first().contains(archive) && notices.first().contains("1 workflow has unsaved edits"),
+                  qUtf8Printable("it says where, and that unsaved edits are not in it: " + notices.join(" / ")));
+            notices.clear();
+            service.broken << "/blueprints/projects/invoices/export";
+            const auto refused = disk.filePath("refused.zip");
+            dismiss();
+            launcher.exportTo("invoices", refused);
+            check(waitFor([&] { return !notices.isEmpty(); }) && notices.first().contains("could not be exported")
+                      && !QFileInfo::exists(refused), "a failed export says so and leaves no file");
+            service.broken.clear();
+
+            QStringList opened;
+            QObject::connect(&launcher, &BlueprintLauncher::openRequested, [&](const QString &id) { opened << id; });
+            launcher.importFrom("/data/contracts.zip");
+            check(waitFor([&] { return !opened.isEmpty(); }) && opened == QStringList{"imported"}
+                      && service.bodies.value("POST /blueprints/projects/import") == QJsonObject{{"path", "/data/contracts.zip"}}
+                      && !live.project("imported").isEmpty(),
+                  "Import… sends the file and opens the new project");
+            notices.clear();
+            opened.clear();
+            dismiss();
+            launcher.importFrom("/data/broken.zip");
+            check(waitFor([&] { return !notices.isEmpty(); }) && notices.first().contains("not a Magnite project") && opened.isEmpty(),
+                  qUtf8Printable("a refused import says why: " + notices.join(" / ")));
+
+            // A draft the service has never seen moves here only.
+            live.saveBlueprint(QJsonObject{{"id", "draft-only"}, {"name", "Sketch"}, {"revision", 0}, {"dirty", true},
+                                           {"project_id", "home"}, {"nodes", QJsonArray{}}, {"edges", QJsonArray{}}});
+            QString moveError = "no answer";
+            live.moveToProject("draft-only", "invoices", [&](const QJsonObject &, const QString &error) { moveError = error; });
+            check(waitFor([&] { return moveError != "no answer"; }) && moveError.isEmpty()
+                      && live.projectOf(live.blueprint("draft-only")) == "invoices"
+                      && !service.targets.contains("PUT /blueprints/draft-only/project"),
+                  qUtf8Printable("a never-saved draft moves without asking the service: " + moveError));
+            live.deleteBlueprint("draft-only");
+            live.deleteBlueprint("wf-a");
+            service.listing.removeLast();
+            service.saved = {};
+            live.refreshSaved();
+            pump(60);
+            live.refreshProjects();
+            waitFor([&] { return live.projects().size() == 3; });
+        }
 
         QJsonObject created;
         live.createProject({{"name", "Ticket triage"}, {"tint", "green"}},

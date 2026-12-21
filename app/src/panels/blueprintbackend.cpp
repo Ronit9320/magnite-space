@@ -1283,6 +1283,12 @@ void BlueprintPreview::updateProject(const QString &id, const QJsonObject &patch
     for (int i = 0; i < m_projects.size(); ++i) {
         auto entry = m_projects.at(i).toObject();
         if (entry["id"] != id) continue;
+        for (const auto &value : std::as_const(m_projects))
+            if (value.toObject()["id"] != id
+                && value.toObject()["name"].toString().compare(patch["name"].toString(), Qt::CaseInsensitive) == 0) {
+                done({}, "A project with that name exists");
+                return;
+            }
         for (auto it = patch.begin(); it != patch.end(); ++it) entry[it.key()] = it.value();
         if (patch.contains("folder")) entry["folder_exists"] = true;
         m_projects.replace(i, entry);
@@ -1340,7 +1346,8 @@ void BlueprintPreview::loadProject(const QString &id, Result done) {
 }
 
 void BlueprintPreview::moveToProject(const QString &blueprintId, const QString &projectId, Result done) {
-    if (live()) {
+    // A draft the service has never saved is only here, so it moves here; its first save takes the project along.
+    if (live() && (blueprint(blueprintId)["revision"].toInt() || !findById(m_published, blueprintId).isEmpty())) {
         request("PUT", blueprintPath(blueprintId) + "/project", {{"project_id", projectId}},
             [this, blueprintId, projectId, done](int status, const QJsonDocument &doc) {
             if (status != 200) { done({}, status == 0 ? QString("The local service is not connected.") : errorText(status, doc)); return; }

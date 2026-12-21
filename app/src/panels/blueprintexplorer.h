@@ -30,6 +30,7 @@ signals:
     void workflowActivated(const QString &id);
     void runActivated(const QString &id);
     void newWorkflowRequested();
+    void workflowMenuRequested(const QString &id, const QPoint &globalPosition);
 
 private:
     void showRuns(const QJsonArray &runs);

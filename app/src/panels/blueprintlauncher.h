@@ -5,11 +5,13 @@
 #include <QWidget>
 
 class BlueprintPreview;
+class BusyMessage;
 class Button;
 class HubElideLabel;
 class QGraphicsView;
 class QLabel;
 class QLineEdit;
+class QMenu;
 class QStackedWidget;
 class QTreeWidget;
 class QTreeWidgetItem;
@@ -28,6 +30,9 @@ public:
     void select(const QString &id);
     // Points a project at the folder it lives in now (Locate…, once a folder is chosen).
     void relocate(const QString &id, const QString &folder);
+    // Export… and Import…, once a file is chosen: a zip of the project's workflows and files.
+    void exportTo(const QString &id, const QString &path);
+    void importFrom(const QString &path);
     // The six project tints (orange, purple, blue, green, amber, slate) as theme tones.
     static QColor tintColor(const QString &tint);
 
@@ -50,6 +55,11 @@ private:
     void fitGraph();
     void countFiles(const QString &id, const QString &folder);
     void showServiceError();
+    // Edit details…, Export… and Delete project…, from the detail pane's ⋯ and a row's right-click menu.
+    void addProjectActions(QMenu *menu, const QString &id);
+    void editProject(const QString &id);
+    void chooseExport(const QString &id);
+    void deleteProject(const QString &id);
 
     BlueprintPreview *m_preview;
     SegmentedTabBar *m_tabs;
@@ -58,6 +68,7 @@ private:
     QTreeWidget *m_list;
     QLabel *m_empty;
     QLabel *m_service;
+    BusyMessage *m_busy;
     QWidget *m_detail;
     QGraphicsView *m_graph;
     QLabel *m_graphNote;
@@ -73,6 +84,7 @@ private:
     Button *m_open;
     Button *m_reveal;
     Button *m_locate;
+    Button *m_more;
     QVBoxLayout *m_templates;
     QString m_selected;
     QString m_detailShown;   // the project the detail pane has loaded, so a refresh does not blank it

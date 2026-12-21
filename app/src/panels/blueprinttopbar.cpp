@@ -257,6 +257,7 @@ void BlueprintTopBar::showMoreMenu() {
     if (m_editable) {
         menu.addAction("Edit details…", this, &BlueprintTopBar::editDetailsClicked);
         menu.addAction("Duplicate", this, &BlueprintTopBar::duplicateClicked);
+        emit moreMenuOpening(&menu);
         menu.addAction("Delete blueprint…", this, &BlueprintTopBar::deleteClicked);
     }
     // Controls the bar folded away for room stay reachable here.

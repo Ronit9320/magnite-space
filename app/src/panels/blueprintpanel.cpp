@@ -208,6 +208,14 @@ BlueprintPanel::BlueprintPanel(BlueprintPreview *preview, QWidget *parent)
     });
     connect(m_explorer, &BlueprintExplorer::runActivated, this, &BlueprintPanel::openRun);
     connect(m_explorer, &BlueprintExplorer::newWorkflowRequested, this, &BlueprintPanel::showCreatePage);
+    connect(m_explorer, &BlueprintExplorer::workflowMenuRequested, this, [this](const QString &id, const QPoint &at) {
+        QMenu menu(this);
+        menu.addAction("Open", this, [this, id] { openBlueprint(id); });
+        addMoveActions(menu.addMenu("Move to project"), id);
+        menu.addSeparator();
+        menu.addAction("Delete blueprint…", this, [this, id] { deleteBlueprint(id); });
+        menu.exec(at);
+    });
     const auto page = [](QWidget *content) {
         auto *inset = new QWidget;
         auto *layout = new QVBoxLayout(inset);
@@ -221,6 +229,9 @@ BlueprintPanel::BlueprintPanel(BlueprintPreview *preview, QWidget *parent)
 
     const auto outOfFullscreen = [this] { if (m_fullscreenDialog) m_fullscreenDialog->reject(); };
     connect(m_bar, &BlueprintTopBar::backClicked, this, [this, outOfFullscreen] { outOfFullscreen(); showLibrary(); });
+    connect(m_bar, &BlueprintTopBar::moreMenuOpening, this, [this](QMenu *menu) {
+        addMoveActions(menu->addMenu("Move to project"), m_graph["id"].toString());
+    });
     connect(m_bar, &BlueprintTopBar::viewChanged, this, &BlueprintPanel::showView);
     connect(m_bar, &BlueprintTopBar::issueClicked, this, &BlueprintPanel::checkValidation);
     connect(m_bar, &BlueprintTopBar::publishClicked, this, &BlueprintPanel::publish);
@@ -384,6 +395,31 @@ void BlueprintPanel::addWorkflowTab() {
             if (m_workflowTabs->tabButton(i, QTabBar::RightSide) == close) { closeWorkflowTab(i); return; }
     });
     m_workflowTabs->setTabButton(at, QTabBar::RightSide, close);
+}
+
+void BlueprintPanel::addMoveActions(QMenu *menu, const QString &blueprintId) {
+    auto entry = findById(m_preview->saved(), blueprintId);
+    if (entry.isEmpty()) entry = m_preview->blueprint(blueprintId);
+    const auto current = m_preview->projectOf(entry);
+    for (const auto &value : m_preview->projects()) {
+        const auto project = value.toObject();
+        const auto id = project["id"].toString();
+        if (id == current || project["builtin"] == "examples") continue;
+        menu->addAction(project["name"].toString().replace('&', "&&"), this, [this, blueprintId, id] { moveWorkflow(blueprintId, id); });
+    }
+    if (menu->isEmpty()) menu->addAction("No other projects")->setEnabled(false);
+}
+
+void BlueprintPanel::moveWorkflow(const QString &blueprintId, const QString &projectId) {
+    m_preview->moveToProject(blueprintId, projectId, [self = QPointer(this), blueprintId](const QJsonObject &, const QString &error) {
+        if (!self) return;
+        if (!error.isEmpty()) { Ui::showNotice(self, "Move to project", error); return; }
+        if (self->m_pages->currentWidget() == self->m_library) { self->refreshLibrary(); return; }
+        // The open workflow left this project: show the next one, or the project's library.
+        if (self->m_graph["id"] != blueprintId || self->m_pages->currentWidget() != self->m_workspace) return;
+        if (self->m_workflowTabs->count() == 0) self->showLibrary();
+        else self->openBlueprint(self->m_workflowTabs->tabData(self->m_workflowTabs->currentIndex()).toString());
+    });
 }
 
 void BlueprintPanel::closeWorkflowTab(int index) {
@@ -619,11 +655,18 @@ void BlueprintPanel::refreshLibrary() {
         }
         row->addWidget(label(revision ? QString("Revision %1").arg(revision) : QString("Draft"), "blueprintRevision"), 0, Qt::AlignVCenter);
         auto *duplicateButton = iconAction("copy", "Duplicate blueprint");
+        auto *move = iconAction("folder", "Move to another project");
         auto *remove = iconAction("trash", "Delete blueprint");
         auto *open = action("Open");
         row->addWidget(duplicateButton);
+        row->addWidget(move);
         row->addWidget(remove);
         row->addWidget(open);
+        connect(move, &Button::clicked, this, [this, move, id] {
+            QMenu menu(this);
+            addMoveActions(&menu, id);
+            menu.exec(move->mapToGlobal(QPoint(0, move->height())));
+        });
         connect(remove, &Button::clicked, this, [this, id] { deleteBlueprint(id); });
         connect(open, &Button::clicked, this, [this, id] { openBlueprint(id); });
         connect(duplicateButton, &Button::clicked, this, [this, graph, id] {

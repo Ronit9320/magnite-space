@@ -85,6 +85,12 @@ BlueprintExplorer::BlueprintExplorer(BlueprintPreview *preview, QWidget *parent)
     m_workflowList = sectionList("projectWorkflows");
     m_workflowList->setAccessibleName("Workflows");
     root->addWidget(m_workflowList);
+    m_workflowList->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(m_workflowList, &QListWidget::customContextMenuRequested, this, [this](const QPoint &at) {
+        const auto *item = m_workflowList->itemAt(at);
+        const auto id = item ? item->data(kIdRole).toString() : QString();
+        if (!id.isEmpty()) emit workflowMenuRequested(id, m_workflowList->viewport()->mapToGlobal(at));
+    });
 
     root->addSpacing(6);
     auto *filesHead = new QHBoxLayout;

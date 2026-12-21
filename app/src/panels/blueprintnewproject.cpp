@@ -90,9 +90,11 @@ private:
 
 }  // namespace
 
-BlueprintNewProjectDialog::BlueprintNewProjectDialog(BlueprintPreview *preview, const QString &templateId, QWidget *parent)
-    : Ui::LibraryDialog(parent, "New project", "Create"), m_preview(preview) {
-    setObjectName("blueprintNewProject");
+BlueprintNewProjectDialog::BlueprintNewProjectDialog(BlueprintPreview *preview, const QString &templateId, QWidget *parent,
+                                                     const QJsonObject &project)
+    : Ui::LibraryDialog(parent, project.isEmpty() ? "New project" : "Edit project", project.isEmpty() ? "Create" : "Save"),
+      m_preview(preview), m_projectId(project["id"].toString()) {
+    setObjectName(m_projectId.isEmpty() ? "blueprintNewProject" : "blueprintEditProject");
     setMinimumWidth(520);
     auto *form = this->form();
 
@@ -123,6 +125,56 @@ BlueprintNewProjectDialog::BlueprintNewProjectDialog(BlueprintPreview *preview, 
     form->addWidget(fieldLabel("Description", m_description, this));
     form->addWidget(m_description);
 
+    if (m_projectId.isEmpty()) addFolderAndTemplate(form, templateId);
+
+    auto *tintRow = new QHBoxLayout;
+    tintRow->setSpacing(4);
+    m_tints = new QButtonGroup(this);
+    m_tints->setExclusive(true);
+    for (const auto &tint : kTints) {
+        auto *swatch = new TintSwatch(tint, this);
+        m_tints->addButton(swatch);
+        tintRow->addWidget(swatch);
+        if (tint == project["tint"].toString("orange")) swatch->setChecked(true);
+    }
+    tintRow->addStretch(1);
+    auto *tintLabel = new QLabel("Tint", this);
+    tintLabel->setObjectName("cardMeta");
+    form->addWidget(tintLabel);
+    form->addLayout(tintRow);
+
+    m_formError = errorLabel("projectFormError", this);
+    form->addWidget(m_formError);
+
+    auto *create = acceptButton();
+    create->setObjectName("projectCreate");
+    create->setEnabled(false);
+    disconnect(create, &QPushButton::clicked, this, &QDialog::accept);
+    connect(create, &QPushButton::clicked, this, &BlueprintNewProjectDialog::submit);
+    addActions();
+
+    connect(m_name, &QLineEdit::textChanged, this, [this](const QString &name) {
+        m_nameError->hide();
+        m_formError->hide();
+        const auto trimmed = name.trimmed();
+        if (m_folder && !m_folderEdited) {
+            m_folder->setText(trimmed.isEmpty() ? QString()
+                                                : shown(freeFolder(BlueprintPreview::projectSlug(trimmed))));
+            m_folderError->hide();
+        }
+        updateAccept();
+    });
+    connect(m_name, &QLineEdit::returnPressed, this, [this] { if (acceptButton()->isEnabled()) submit(); });
+    if (!m_projectId.isEmpty()) {
+        m_name->setText(project["name"].toString());
+        m_description->setPlainText(project["description"].toString());
+        m_name->selectAll();
+    }
+    m_name->setFocus();
+}
+
+// Where a new project's files go, and what it starts with.
+void BlueprintNewProjectDialog::addFolderAndTemplate(QVBoxLayout *form, const QString &templateId) {
     m_folder = new QLineEdit(this);
     m_folder->setObjectName("projectFolderField");
     m_folder->setPlaceholderText("~/Magnite/projects/…");
@@ -148,49 +200,11 @@ BlueprintNewProjectDialog::BlueprintNewProjectDialog(BlueprintPreview *preview, 
     form->addWidget(fieldLabel("Template", m_template, this));
     form->addWidget(m_template);
 
-    auto *tintRow = new QHBoxLayout;
-    tintRow->setSpacing(4);
-    m_tints = new QButtonGroup(this);
-    m_tints->setExclusive(true);
-    for (const auto &tint : kTints) {
-        auto *swatch = new TintSwatch(tint, this);
-        m_tints->addButton(swatch);
-        tintRow->addWidget(swatch);
-        if (tint == "orange") swatch->setChecked(true);
-    }
-    tintRow->addStretch(1);
-    auto *tintLabel = new QLabel("Tint", this);
-    tintLabel->setObjectName("cardMeta");
-    form->addWidget(tintLabel);
-    form->addLayout(tintRow);
-
-    m_formError = errorLabel("projectFormError", this);
-    form->addWidget(m_formError);
-
-    auto *create = acceptButton();
-    create->setObjectName("projectCreate");
-    create->setEnabled(false);
-    disconnect(create, &QPushButton::clicked, this, &QDialog::accept);
-    connect(create, &QPushButton::clicked, this, &BlueprintNewProjectDialog::submit);
-    addActions();
-
-    connect(m_name, &QLineEdit::textChanged, this, [this](const QString &name) {
-        m_nameError->hide();
-        m_formError->hide();
-        const auto trimmed = name.trimmed();
-        if (!m_folderEdited) {
-            m_folder->setText(trimmed.isEmpty() ? QString()
-                                                : shown(freeFolder(BlueprintPreview::projectSlug(trimmed))));
-            m_folderError->hide();
-        }
-        acceptButton()->setEnabled(!m_pending && !trimmed.isEmpty() && !m_folder->text().trimmed().isEmpty());
-    });
     connect(m_folder, &QLineEdit::textEdited, this, [this] { m_folderEdited = true; });
-    connect(m_folder, &QLineEdit::textChanged, this, [this](const QString &folder) {
+    connect(m_folder, &QLineEdit::textChanged, this, [this] {
         m_folderError->hide();
-        acceptButton()->setEnabled(!m_pending && !m_name->text().trimmed().isEmpty() && !folder.trimmed().isEmpty());
+        updateAccept();
     });
-    connect(m_name, &QLineEdit::returnPressed, this, [this] { if (acceptButton()->isEnabled()) submit(); });
     connect(browse, &QPushButton::clicked, this, [this] {
         const auto start = QDir(expanded(m_folder->text())).exists() ? expanded(m_folder->text()) : QDir::homePath();
         const auto chosen = QFileDialog::getExistingDirectory(this, "Choose the project folder", start);
@@ -208,14 +222,18 @@ BlueprintNewProjectDialog::BlueprintNewProjectDialog(BlueprintPreview *preview, 
         const int chosen = self->m_template->findData(templateId);
         if (!templateId.isEmpty() && chosen >= 0) self->m_template->setCurrentIndex(chosen);
     });
-    m_name->setFocus();
+}
+
+void BlueprintNewProjectDialog::updateAccept() {
+    acceptButton()->setEnabled(!m_pending && !m_name->text().trimmed().isEmpty()
+                               && (!m_folder || !m_folder->text().trimmed().isEmpty()));
 }
 
 QJsonObject BlueprintNewProjectDialog::body() const {
     QJsonObject body{{"name", m_name->text().trimmed()}, {"description", m_description->toPlainText().trimmed()},
                      {"tint", m_tints->checkedButton() ? m_tints->checkedButton()->property("tint").toString() : QString("orange")}};
     if (m_folderEdited) body["folder"] = expanded(m_folder->text());   // else the service picks a free one
-    const auto chosen = m_template->currentData().toString();
+    const auto chosen = m_template ? m_template->currentData().toString() : QString();
     if (!chosen.isEmpty()) body["template"] = chosen;
     return body;
 }
@@ -223,25 +241,27 @@ QJsonObject BlueprintNewProjectDialog::body() const {
 void BlueprintNewProjectDialog::submit() {
     if (m_pending || m_name->text().trimmed().isEmpty()) return;
     m_pending = true;
-    acceptButton()->setEnabled(false);
+    updateAccept();
     m_nameError->hide();
-    m_folderError->hide();
+    if (m_folderError) m_folderError->hide();
     m_formError->hide();
-    m_preview->createProject(body(), [self = QPointer(this)](const QJsonObject &project, const QString &error) {
+    const auto finished = [self = QPointer(this)](const QJsonObject &project, const QString &error) {
         if (!self) return;
         self->m_pending = false;
-        self->acceptButton()->setEnabled(true);
+        self->updateAccept();
         if (!error.isEmpty()) { self->showError(error); return; }
-        emit self->created(project);
+        if (self->m_projectId.isEmpty()) emit self->created(project);
         self->accept();
-    });
+    };
+    if (m_projectId.isEmpty()) m_preview->createProject(body(), finished);
+    else m_preview->updateProject(m_projectId, body(), finished);
 }
 
 // A refusal goes under the field it is about: the name, the folder, or (anything else) above the buttons.
 void BlueprintNewProjectDialog::showError(const QString &error) {
     QLabel *target = m_formError;
     if (error.startsWith("A project with that name")) target = m_nameError;
-    else if (error.contains("folder", Qt::CaseInsensitive) || error.startsWith("Magnite cannot write in ")) target = m_folderError;
+    else if (m_folderError && (error.contains("folder", Qt::CaseInsensitive) || error.startsWith("Magnite cannot write in "))) target = m_folderError;
     else if (error.contains("name", Qt::CaseInsensitive)) target = m_nameError;
     target->setText(error);
     target->show();

@@ -24,6 +24,7 @@ class ComboBox;
 class QDialog;
 class QLabel;
 class QLineEdit;
+class QMenu;
 class QPlainTextEdit;
 class QProgressBar;
 class QScrollArea;
@@ -75,6 +76,9 @@ private:
     // The explorer shows beside a wide enough canvas, or as last chosen with its button.
     void placeExplorer();
     void closeWorkflowTab(int index);
+    // One action per project the workflow can move to; Examples holds only the bundled ones.
+    void addMoveActions(QMenu *menu, const QString &blueprintId);
+    void moveWorkflow(const QString &blueprintId, const QString &projectId);
     void refreshLibrary();
     void showBlueprint(const QJsonObject &graph);
     void showRun(const QString &id, const QJsonObject &run);
