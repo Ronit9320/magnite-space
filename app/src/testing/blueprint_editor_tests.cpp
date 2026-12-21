@@ -3062,6 +3062,17 @@ void checkProjectActions(BlueprintPreview &preview, const QString &captures) {
     });
     check(rowMenu == QStringList{"Open project"} + choices, qUtf8Printable("right-clicking a row offers the same: " + rowMenu.join(", ")));
 
+    // Six rows fit this window, so the list shows them all instead of scrolling over the empty space below.
+    QString extraId;
+    preview.createProject({{"name", "Travel receipts"}}, [&](const QJsonObject &made, const QString &) { extraId = made["id"].toString(); });
+    pump(60);
+    const auto *lastRow = list->topLevelItem(list->topLevelItemCount() - 1);
+    check(list->topLevelItemCount() == 6 && list->verticalScrollBar()->maximum() == 0
+              && list->viewport()->rect().contains(list->visualItemRect(lastRow)),
+          "the project list grows with its rows before it scrolls");
+    preview.deleteProject(extraId, [](const QJsonObject &, const QString &) {});
+    pump(40);
+
     // Edit details… is the New project dialog without a folder or template.
     const auto dialog = [&]() -> QDialog * {
         for (auto *found : panel.findChildren<QDialog *>("blueprintEditProject")) if (found->isVisible()) return found;

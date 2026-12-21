@@ -217,7 +217,7 @@ BlueprintLauncher::BlueprintLauncher(BlueprintPreview *preview, QWidget *parent)
     note->setObjectName("projectNote");
     listSide->addSpacing(16);
     listSide->addWidget(note);
-    listSide->addStretch(1);
+    listSide->addStretch(0);   // takes only what the list leaves once every row fits
     split->addLayout(listSide, 1);
     split->addWidget(UiKit::hairline(Qt::Vertical, this));
 
