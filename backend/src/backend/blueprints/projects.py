@@ -63,6 +63,8 @@ def check_folder(path: str) -> Path:
     for spelling in {folder, Path(os.path.realpath(folder))}:
         if not _same(spelling, workspace) and (_same(spelling, home) or _protected(spelling)):
             raise ValueError("Project folders cannot be inside Magnite's data folder. Choose another folder.")
+        if any(_same(spelling, parent) for parent in (*home.parents, *Path(os.path.realpath(home)).parents)):
+            raise ValueError(f"{folder} contains Magnite's own data. Choose or create a folder inside it.")
     existing = folder
     while not existing.exists():
         if existing.parent == existing:
