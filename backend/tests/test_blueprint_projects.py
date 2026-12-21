@@ -272,6 +272,18 @@ class ProjectRouteTests(ProjectApiTestCase):
         self.assertEqual((workflows["builtin"], workflows["folder"]),
                          ("workflows", str(self.home / "tool-workspace")))
 
+    def test_builtin_folders_exist_from_the_start(self):
+        listing = self.listing()
+        self.assertEqual([listing[name]["folder_exists"] for name in ("My workflows", "Examples")], [True, True])
+
+    def test_a_blocked_builtin_folder_does_not_stop_blueprints(self):
+        import shutil
+        from backend.routes import blueprints as routes
+        shutil.rmtree(self.home / "tool-workspace")
+        (self.home / "tool-workspace").write_text("a file in the way")
+        routes.make_builtin_folders(self.home / "tool-workspace")
+        self.assertFalse(self.listing()["My workflows"]["folder_exists"])
+
     def test_create_lists_and_writes_the_manifest(self):
         created = self.create(description="Sort support mail", tint="blue")
         folder = self.user / "Magnite" / "projects" / "ticket-triage"

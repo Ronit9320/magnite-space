@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 from datetime import datetime
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -68,6 +69,7 @@ class _BlueprintRoute(APIRoute):
 
 router = APIRouter(prefix="/blueprints", tags=["blueprints"], route_class=_BlueprintRoute)
 _runner: BlueprintRunner | None = None
+logger = logging.getLogger(__name__)
 
 RevisionQuery = Annotated[int | None, Query(ge=1, le=SQLITE_MAX_INTEGER)]
 Limit = Annotated[int, Query(ge=1, le=100)]
@@ -75,10 +77,20 @@ Offset = Annotated[int, Query(ge=0, le=SQLITE_MAX_INTEGER)]
 ProjectQuery = Annotated[NodeId | None, Query()]
 
 
+def make_builtin_folders(workspace: Path) -> None:
+    """The built-in projects' folders cannot be moved or located, so a new install must not list them as missing."""
+    try:
+        (workspace / "examples").mkdir(parents=True, exist_ok=True)
+    except OSError:
+        logger.warning("Could not create the built-in project folders in %s", workspace)
+
+
 def blueprint_setup() -> None:
     global _runner
     store = BlueprintStore(os.path.join(app_home(), "blueprints.db"))
-    store.ensure_builtin_projects(Path(app_home()).absolute() / "tool-workspace")
+    workspace = Path(app_home()).absolute() / "tool-workspace"
+    store.ensure_builtin_projects(workspace)
+    make_builtin_folders(workspace)
     _runner = BlueprintRunner(store, BindingResolver(_get_registry(), _get_store(), _get_datasets()))
     _runner.scheduler.start()
     TrainingHooks.dataset = lambda dataset_id: _get_datasets().get(dataset_id)
