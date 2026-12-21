@@ -252,7 +252,7 @@ private:
     QPlainTextEdit *m_rawData = nullptr;
     QPlainTextEdit *m_log = nullptr;
     QPushButton *m_logFollow = nullptr;
-    QPushButton *m_logCopy = nullptr;
+    QAction *m_logCopy = nullptr;
     QLabel *m_logCount = nullptr;
     QLineEdit *m_logSearch = nullptr;
     QHash<QString,QJsonArray> m_jobEvents;

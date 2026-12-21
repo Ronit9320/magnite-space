@@ -38,6 +38,14 @@ SearchField::SearchField(QWidget *parent)
 
 QString SearchField::placeholderText() const { return m_placeholder->text(); }
 
+void SearchField::setOpen(bool open) {
+    if (m_open == open) return;
+    m_open = open;
+    setProperty("outlined", open ? QVariant(QStringLiteral("accent")) : QVariant(true));
+    for (auto *part : {m_placeholder, m_hint, m_icon}) part->setVisible(!open);
+    update();
+}
+
 void SearchField::keyPressEvent(QKeyEvent *event) {
     if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) {
         emit activated();

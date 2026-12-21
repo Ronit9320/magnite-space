@@ -1,4 +1,6 @@
 #pragma once
+#include <QHash>
+#include <QElapsedTimer>
 
 #include "panels/basepanel.h"
 #include "panels/chatbubble.h"
@@ -105,6 +107,12 @@ protected:
     void applySettingsJson(const QString &json) override;
 
 public slots:
+    // Opens the composer's file picker (Home's + starts a chat this way).
+    void pickAttachments();
+    // Where the model list opens when the composer has no picker of its own (the title bar's model chip).
+    void setModelPickerAnchor(QWidget *anchor);
+    // C6: "Qwen3-0.6B · 41 tok/s": the streamed pieces after the first, over the time they took.
+    static QString replyMetaText(const QString &model, int pieces, double seconds);
     void refreshEngineStatus();
     void loadModel(const QString &id);
     // Load a trained adapter on its base model (from Training's "Try in Conversation").
@@ -242,7 +250,16 @@ private:
     QLabel *m_chatAdapter = nullptr;
     ConversationRunPanel *m_toolMode = nullptr;
     QPlainTextEdit *m_input;
-    AttachmentTray *m_attachments = nullptr;   // the "+" and file chips of the Chat composer
+    AttachmentTray *m_attachments = nullptr;
+    QWidget *m_chatModeSlot = nullptr;
+    static constexpr int kHeaderHeight = 36;   // the chat header and the drawers' headers
+    QHBoxLayout *m_shell = nullptr;    // the chat column, then the drawers at full height
+    QVBoxLayout *m_column = nullptr;   // header, divider and conversation, with the page padding   // the Chat | Tool switch's place in the composer row
+    void setSendState(bool responding);
+    void noteReplySpeed();
+    int m_streamPieces = 0;
+    QElapsedTimer m_streamClock;
+    QHash<ChatTree::NodeId, QString> m_replyMeta;   // "Qwen3-0.6B · 41 tok/s" for replies written this session   // the "+" and file chips of the Chat composer
     QString m_attachWarning;                    // the tray's warning while it is in the status line
     QPushButton *m_sendButton;
     QHBoxLayout *m_chatActions = nullptr;   // the Chat composer's action row (the picker sits before Stop)

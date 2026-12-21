@@ -5,6 +5,7 @@
 #include "widgets/button.h"
 #include "widgets/toggleswitch.h"
 
+#include <QFrame>
 #include <QHBoxLayout>
 #include <QJsonArray>
 #include <QLabel>
@@ -154,24 +155,40 @@ HubFilterDialog::HubFilterDialog(const HubFilters &filters, const QString &defau
     group("Size", HubFilters::sizeBands());
     group("License", {{"commercial", "Commercial use allowed"}, {"nosignup", "No sign-up needed"}});
 
-    layout->addSpacing(10);
-    auto *fitRow = new QVBoxLayout;
-    fitRow->setSpacing(2);
-    m_fits = new ToggleSwitch("Only models that fit this computer", this);
+    // F3: a bordered card, the label and this computer's hardware on the left, the switch on the right.
+    layout->addSpacing(12);
+    auto *fitCard = new QFrame(this);
+    fitCard->setObjectName("hubFilterFitCard");
+    auto *fitRow = new QHBoxLayout(fitCard);
+    fitRow->setContentsMargins(14, 10, 14, 10);
+    fitRow->setSpacing(12);
+    auto *fitText = new QVBoxLayout;
+    fitText->setSpacing(2);
+    auto *fitLabel = new QLabel("Only models that fit this computer", fitCard);
+    fitLabel->setObjectName("hubFilterFitLabel");
+    fitText->addWidget(fitLabel);
+    // The hardware line opens every reading for this computer (it used to sit on Discover's summary line).
+    auto *device = new QPushButton(hardware.isEmpty() ? QStringLiteral("This computer's memory has not been read yet.") : hardware, fitCard);
+    device->setObjectName("hubFilterDevice");   // a quiet link: styled in console.qss
+    device->setAutoDefault(false);
+    device->setCursor(Qt::PointingHandCursor);
+    device->setToolTip("Every reading for this computer");
+    device->setAccessibleName("Device details: " + device->text());
+    connect(device, &QPushButton::clicked, this, &HubFilterDialog::deviceDetailsRequested);
+    fitText->addWidget(device, 0, Qt::AlignLeft);
+    fitRow->addLayout(fitText, 1);
+    m_fits = new ToggleSwitch(QString(), fitCard);
     m_fits->setObjectName("hubFilterFits");
+    m_fits->setAccessibleName("Only models that fit this computer");
     connect(m_fits, &QCheckBox::toggled, this, [this](bool on) { m_filters.fits = on; sync(); });
-    fitRow->addWidget(m_fits);
-    auto *device = new QLabel(hardware.isEmpty() ? QStringLiteral("This computer's memory has not been read yet.") : hardware, this);
-    device->setObjectName("hubSmallMeta");
-    device->setWordWrap(true);
-    device->setIndent(m_fits->labelLeft());
-    fitRow->addWidget(device);
-    layout->addLayout(fitRow);
+    fitRow->addWidget(m_fits, 0, Qt::AlignVCenter);
+    layout->addWidget(fitCard);
 
     auto *buttons = bands.footer;
     auto *reset = new Button("Reset", this);
     reset->setObjectName("hubFilterReset");
     reset->setAutoDefault(false);
+    reset->setProperty("outlined", true);
     connect(reset, &QPushButton::clicked, this, [this] {
         m_filters = HubFilters{};
         m_filters.task = m_defaultTask;
@@ -181,11 +198,14 @@ HubFilterDialog::HubFilterDialog(const HubFilters &filters, const QString &defau
     buttons->addStretch();
     auto *cancel = new Button("Cancel", this);
     cancel->setAutoDefault(false);
+    cancel->setObjectName("hubFilterCancel");
+    cancel->setProperty("outlined", true);
     connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
     buttons->addWidget(cancel);
     m_show = new Button({}, this);
     m_show->setObjectName("hubFilterShow");
     m_show->setProperty("primary", true);
+    m_show->setProperty("quietFocus", true);   // focused on opening, it keeps the accent fill (F4); keyboard focus still shows
     m_show->setDefault(true);
     connect(m_show, &QPushButton::clicked, this, &QDialog::accept);
     buttons->addWidget(m_show);

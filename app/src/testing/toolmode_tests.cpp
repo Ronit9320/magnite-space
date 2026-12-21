@@ -621,7 +621,7 @@ void modeButtonsSitUnderTheComposer(const Check &check) {
     pump(200);
     const struct { const char *button; const char *composer; const char *what; } modes[] = {
         {"Tool mode", "toolTaskComposer", "Tool mode's buttons sit right under its composer"},
-        {"Chat", "chatComposer", "Chat's buttons sit right under its composer"},
+        {"Chat", "chatComposer", "Chat's buttons sit in its composer's bottom row"},
     };
     for (const auto &mode : modes) {
         if (auto *button = visibleButton(chat, mode.button)) button->click();
@@ -634,9 +634,14 @@ void modeButtonsSitUnderTheComposer(const Check &check) {
         if (composer && chatButton) {
             const QRect box(composer->mapTo(&chat, QPoint()), composer->size());
             const QRect pill(chatButton->mapTo(&chat, QPoint()), chatButton->size());
-            // Below the composer (the context bar may sit between), within its width, and close to it.
-            below = pill.top() >= box.bottom() && pill.top() - box.bottom() < 60 &&
-                    pill.left() >= box.left() - 1 && pill.right() <= box.right() + 1;
+            if (QString(mode.composer) == "chatComposer") {
+                // C2: Chat's switch sits inside its composer's bottom row.
+                below = composer->isAncestorOf(chatButton) && box.contains(pill);
+            } else {
+                // Below the composer (the context bar may sit between), within its width, and close to it.
+                below = pill.top() >= box.bottom() && pill.top() - box.bottom() < 60 &&
+                        pill.left() >= box.left() - 1 && pill.right() <= box.right() + 1;
+            }
         }
         QStringList shown;
         for (auto *button : chat.findChildren<QPushButton *>("conversationMode")) if (button->isVisible()) shown << button->text();
@@ -647,7 +652,7 @@ void modeButtonsSitUnderTheComposer(const Check &check) {
         if (picker && composer) {
             QPushButton *send = nullptr;
             for (auto *button : composer->findChildren<QPushButton *>())
-                if (button->isVisible() && button->text().startsWith("Send")) send = button;
+                if (button->isVisible() && (button->text().startsWith("Send") || button->accessibleName() == "Send")) send = button;
             placed = picker->isVisible() && composer->isAncestorOf(picker) && send
                      && picker->mapTo(&chat, QPoint()).x() < send->mapTo(&chat, QPoint()).x();
         }

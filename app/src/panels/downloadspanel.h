@@ -19,6 +19,8 @@ class DownloadsPanel : public BasePanel {
 public:
     explicit DownloadsPanel(DownloadManager *downloads, QWidget *parent = nullptr);
     void useAsTab();
+    // "Clear history", which the Models header shows (it is visible only while there is history).
+    QWidget *headerAction() const;
 
 signals:
     void openRepository(const QString &repo);
@@ -37,10 +39,12 @@ private:
     void renderPending();     // In progress and Queued
     void renderPartials();
     void renderHistory();
+    void updateEmpty();       // one page-level empty state when every group is empty
     QString structure() const;
 
     struct LiveRow {
         QPointer<QLabel> status;
+        QPointer<QLabel> time;
         QPointer<QLabel> pill;
         QPointer<ProgressBar> bar;
         QPointer<QPushButton> cancel;
@@ -55,6 +59,8 @@ private:
     QWidget *m_partialCard = nullptr;
     QPushButton *m_clearHistory = nullptr;
     QLabel *m_summary = nullptr;
+    QWidget *m_empty = nullptr;
+    QWidget *m_browse = nullptr;
     QHash<QString, LiveRow> m_live;
     QString m_structure;
 };

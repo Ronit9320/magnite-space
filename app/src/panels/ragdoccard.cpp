@@ -41,6 +41,7 @@ RagDocCard::RagDocCard(const QJsonObject &data, QWidget *parent)
     const int chunks = data.value("chunks").toInt();
 
     auto *row = new QHBoxLayout(this);
+    m_row = row;
     row->setContentsMargins(14, 10, 14, 10);
     row->setSpacing(8);
 
@@ -56,7 +57,7 @@ RagDocCard::RagDocCard(const QJsonObject &data, QWidget *parent)
 
     auto *text = new QVBoxLayout();
     text->setSpacing(2);
-    auto *nameLabel = new QLabel(name.isEmpty() ? m_id : name, this);
+    auto *nameLabel = m_name = new QLabel(name.isEmpty() ? m_id : name, this);
     nameLabel->setObjectName(QStringLiteral("bodyLabel"));
     nameLabel->setWordWrap(true);
     nameLabel->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
@@ -65,7 +66,7 @@ RagDocCard::RagDocCard(const QJsonObject &data, QWidget *parent)
     const QString meta = m_path.isEmpty()
         ? QStringLiteral("uploaded · ") + countOf(chunks, "passage")
         : countOf(chunks, "passage");
-    auto *pathLabel = new QLabel(meta, this);
+    auto *pathLabel = m_meta = new QLabel(meta, this);
     pathLabel->setObjectName(QStringLiteral("cardMeta"));
     pathLabel->setWordWrap(true);
     pathLabel->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
@@ -73,7 +74,11 @@ RagDocCard::RagDocCard(const QJsonObject &data, QWidget *parent)
     text->addWidget(pathLabel);
     row->addLayout(text, 1);
 
-    auto *tag = new QLabel(kind.isEmpty() ? QStringLiteral("FILE")
+    m_passages = new QLabel(countOf(chunks, "passage"), this);
+    m_passages->setObjectName(QStringLiteral("ragSourcePassages"));
+    m_passages->hide();
+    row->addWidget(m_passages, 0, Qt::AlignVCenter);
+    auto *tag = m_tag = new QLabel(kind.isEmpty() ? QStringLiteral("FILE")
                                           : kind.toUpper(), this);
     tag->setObjectName(QStringLiteral("adapterPill"));
     row->addWidget(tag, 0, Qt::AlignVCenter);
@@ -94,7 +99,7 @@ void RagDocCard::setSelected(bool selected) {
 }
 
 void RagDocCard::mousePressEvent(QMouseEvent *event) {
-    if (event->button() == Qt::LeftButton) {
+    if (event->button() == Qt::LeftButton && !m_compact) {
         setFocus(Qt::MouseFocusReason);
         emit cardClicked(this, event->modifiers().testFlag(Qt::ControlModifier));
         event->accept();
@@ -110,4 +115,20 @@ void RagDocCard::keyPressEvent(QKeyEvent *event) {
         return;
     }
     QFrame::keyPressEvent(event);
+}
+
+void RagDocCard::setCompact(bool compact) {
+    // K3: in the chat's pane a source is one row: icon, name, passages at the right. No switch, no type tag.
+    m_compact = compact;
+    setProperty("compact", compact);
+    m_source->setVisible(!compact);
+    m_tag->setVisible(!compact);
+    m_meta->setVisible(!compact);
+    m_passages->setVisible(compact);
+    m_name->setWordWrap(!compact);
+    m_row->setContentsMargins(compact ? 6 : 14, compact ? 6 : 10, compact ? 4 : 14, compact ? 6 : 10);
+    setFocusPolicy(compact ? Qt::NoFocus : Qt::StrongFocus);
+    setCursor(compact ? Qt::ArrowCursor : Qt::PointingHandCursor);
+    style()->unpolish(this);
+    style()->polish(this);
 }

@@ -1,4 +1,5 @@
 #pragma once
+class QLabel;
 
 #include "panels/chatbubble.h"
 #include "attachments.h"
@@ -39,6 +40,8 @@ public:
     void setResendable(bool resendable) { m_resendable = resendable; }
     // Reply rows only: whether the retry button is offered (it is shown, and usable, only on the latest reply).
     void setRetryAvailable(bool available);
+    // C6: "Qwen3-0.6B · 41 tok/s" at the right of a reply's actions.
+    void setReplyMeta(const QString &text);
     // Turns only the version arrows on or off (they also stay off while an editor is open elsewhere).
     void setSwitcherEnabled(bool enabled);
 
@@ -92,4 +95,5 @@ private:
     bool m_actionsEnabled = true;
     bool m_retryAvailable = false;
     bool m_resendable = false;
+    QLabel *m_replyMeta = nullptr;
 };

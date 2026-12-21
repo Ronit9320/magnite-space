@@ -398,6 +398,12 @@ void MainWindow::setupUi() {
         switchPanel(PanelChat);
         m_chatPanel->startChatWith(text, toolMode);
     });
+    connect(m_homePanel, &HomePanel::attachRequested, this, [this] {
+        if (m_chatPanel->isBusy()) return;
+        switchPanel(PanelChat);
+        QMetaObject::invokeMethod(m_chatPanel, "onClearChat");
+        m_chatPanel->pickAttachments();
+    });
     connect(m_homePanel, &HomePanel::newRunRequested, this, [this] { switchPanel(PanelTraining); m_trainingPanel->openNewRun(); });
     connect(m_homePanel, &HomePanel::findModelRequested, this, [this] { openModels(ModelsTab::Discover); });
     connect(m_homePanel, &HomePanel::openDownloadsRequested, this, [this] { openModels(ModelsTab::Downloads); });
@@ -421,6 +427,8 @@ void MainWindow::setupUi() {
     m_stack->addWidget(m_chatPanel);
     m_downloadsPanel->useAsTab();
     m_modelsWorkspace = new ModelsWorkspace(m_libraryPanel, m_modelHubPanel, m_downloadsPanel);
+    m_modelsWorkspace->setHeaderAction(ModelsTab::Library, m_libraryPanel->headerAction());
+    m_modelsWorkspace->setHeaderAction(ModelsTab::Downloads, m_downloadsPanel->headerAction());
     m_stack->addWidget(m_modelsWorkspace);
     m_stack->addWidget(m_trainingPanel);
     if (m_blueprintPanel) m_stack->addWidget(m_blueprintPanel);
@@ -477,6 +485,14 @@ void MainWindow::setupUi() {
         m_libraryPanel->setLoadedModel(model == AppState::Model::Loaded || model == AppState::Model::Generating ? m_chatPanel->chosenModelId() : QString());
     });
     connect(m_libraryPanel, &LibraryPanel::unloadRequested, m_chatPanel, &ChatPanel::unloadModel);
+    connect(m_libraryPanel, &LibraryPanel::chatRequested, this, [this](const QString &id) {
+        if (m_chatPanel->isBusy()) return;
+        switchPanel(PanelChat);
+        QMetaObject::invokeMethod(m_chatPanel, "onClearChat");
+        const auto model = m_appState->model();
+        const bool loaded = (model == AppState::Model::Loaded || model == AppState::Model::Generating) && m_chatPanel->chosenModelId() == id;
+        if (!loaded) m_chatPanel->loadModel(id);
+    });
     connect(m_libraryPanel, &LibraryPanel::newRunRequested, this, [this](const QString &datasetId) {
         switchPanel(PanelTraining);
         m_trainingPanel->openNewRunWith(datasetId);
@@ -618,6 +634,7 @@ void MainWindow::setupUi() {
     connect(m_searchField, &SearchField::activated, this, &MainWindow::openSearch);
     m_modelChip = new ModelChip(m_appState, bar);
     barLayout->addWidget(m_modelChip);
+    m_chatPanel->setModelPickerAnchor(m_modelChip);   // C3: with a model loaded the list drops from the chip
     connect(m_modelChip, &ModelChip::pickRequested, this, [this] { switchPanel(PanelChat); m_chatPanel->openModelPicker(); });
     connect(m_modelChip, &ModelChip::unloadRequested, m_chatPanel, &ChatPanel::unloadModel);
     connect(m_modelChip, &ModelChip::adapterRequested, this, [this] { openModels(ModelsTab::Library, "adapters"); });
@@ -829,6 +846,8 @@ void MainWindow::refreshSearchItems() {
         m_backendClient->get(lists[i].first, [this, kind, convert](int status, const QJsonDocument &doc) {
             if (status != 200) return;
             m_searchIndex.setItems(kind, convert(doc.array()));
+            // SP1: each adapter is also a command, found by any search (not only after ">").
+            if (kind == "adapter") m_searchIndex.setItems("command", SearchItems::commands() + SearchItems::adapterCommands(doc.array()));
             if (m_searchPalette) m_searchPalette->refresh();
         });
     }
@@ -863,7 +882,10 @@ void MainWindow::openSearchItem(const SearchItem &item) {
         switchPanel(PanelDocs);
         m_docsPanel->openArticle(id);
     } else if (kind == "command") {
-        if (id == "new-chat") {
+        if (id.startsWith("activate-adapter:")) {
+            switchPanel(PanelChat);
+            m_chatPanel->tryAdapter(id.mid(QStringLiteral("activate-adapter:").size()), item.title.mid(QStringLiteral("Activate adapter ").size()));
+        } else if (id == "new-chat") {
             if (!m_chatPanel->isBusy()) { switchPanel(PanelChat); QMetaObject::invokeMethod(m_chatPanel, "onClearChat"); }
         } else if (id == "new-run") {
             switchPanel(PanelTraining);

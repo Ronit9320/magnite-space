@@ -10,6 +10,10 @@ class SearchField : public Button {
 public:
     explicit SearchField(QWidget *parent = nullptr);
     QString placeholderText() const;
+    // While the search palette is open (SP3): an accent outline, and the palette's own input in place of the
+    // placeholder, icon and key hint.
+    void setOpen(bool open);
+    bool isOpen() const { return m_open; }
 
 signals:
     void activated();
@@ -23,4 +27,5 @@ private:
     QLabel *m_placeholder;
     QLabel *m_hint;
     QLabel *m_icon;
+    bool m_open = false;
 };

@@ -28,6 +28,8 @@ int parseAutoCompact(const QVariant &stored);   // 0 (off) or 70..90 step 5; any
 // "1,390 / 4,096 tokens", prefixed with "~" when the figure is an estimate.
 // `reserved` is accepted for symmetry with setUsage(); the reply reserve is shown separately.
 QString usageText(int used, int reserved, int limit, bool exact);
+// A token count in a few characters: "950", "3.1k", "8.2k", "32k".
+QString compactTokens(int tokens);
 
 }  // namespace ContextMeterLogic
 
@@ -71,6 +73,8 @@ private:
     void refresh();
 
     QPointer<QWidget> m_ring;
+    QWidget *m_dial = nullptr;
+    QLabel *m_ringText = nullptr;
     QPointer<QWidget> m_bar;
     QPointer<QWidget> m_banner;
     QPointer<QLabel> m_barText;

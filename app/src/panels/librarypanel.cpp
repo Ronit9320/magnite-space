@@ -5,6 +5,9 @@
 #include "panels/devicefilesview.h"
 #include "panels/modelcard.h"
 #include "panels/modelspanel.h"
+#include "modelfacts.h"
+#include "widgets/chathistorylist.h"
+#include "widgets/progressbar.h"
 #include "textformat.h"
 #include "theme.h"
 #include "widgets/uikit.h"
@@ -20,7 +23,10 @@
 #include <QEvent>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QAction>
 #include <QGridLayout>
+#include <QFrame>
+#include <QMenu>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QJsonDocument>
@@ -45,15 +51,17 @@ constexpr int kLineRole = Qt::UserRole + 1;
 constexpr int kToneRole = Qt::UserRole + 2;
 constexpr int kNameRole = Qt::UserRole + 1;    // section list: the section's name
 constexpr int kCountRole = Qt::UserRole + 2;   // section list: how many items it has
+constexpr int kDetailWidth = 288;
 
+// hint follows the item count in the list header ("6 on this computer").
 struct SectionInfo { QString name, hint, action; QStringList columns; };
 const QHash<QString, SectionInfo> &sectionInfo() {
     static const QHash<QString, SectionInfo> info{
-        {"models", {"Models", "Models on this computer", "Import model…", {"Model", "Format", "Size", "Added", "Status"}}},
-        {"adapters", {"Adapters", "Trained or imported LoRA weights", "Import adapter…", {"Adapter", "Base model", "Rank", "Size", "Status"}}},
-        {"datasets", {"Datasets", "For training runs", "Import dataset…", {"Dataset", "Format", "Rows", "Size", "Status"}}},
-        {"knowledge", {"Knowledge", "Documents chats can quote", "Add files…", {"Source", "Type", "Passages", "Added", "Status"}}},
-        {"other", {"From other tools", "Models and data other apps keep on this computer", "Scan again", {"Item", "Found in", "Size", "Kind", "Status"}}}};
+        {"models", {"Models", "on this computer", "Import…", {"Model", "Format", "Size", "Last used", "Status"}}},
+        {"adapters", {"Adapters", "trained or imported", "Import…", {"Adapter", "Base model", "Rank", "Size", "Status"}}},
+        {"datasets", {"Datasets", "for training runs", "Import…", {"Dataset", "Format", "Rows", "Size", "Status"}}},
+        {"knowledge", {"Knowledge", "chats can quote", "Add files…", {"Source", "Type", "Passages", "Added", "Status"}}},
+        {"other", {"From other tools", "kept by other apps", "Scan again", {"Item", "Found in", "Size", "Kind", "Status"}}}};
     return info;
 }
 
@@ -122,7 +130,7 @@ public:
         const QString value = opt.text;
         opt.text.clear();
         opt.widget->style()->drawControl(QStyle::CE_ItemViewItem, &opt, painter, opt.widget);
-        const QRect area = opt.rect.adjusted(12, 0, -8, 0);
+        const QRect area = opt.rect.adjusted(index.column() == 0 ? 18 : 8, 0, -8, 0);
         const QFontMetrics &metrics = opt.fontMetrics;
         painter->save();
         painter->setFont(opt.font);
@@ -133,17 +141,19 @@ public:
             painter->drawText(QRect(area.left(), top, area.width(), line), Qt::AlignLeft | Qt::AlignVCenter,
                               metrics.elidedText(value, Qt::ElideRight, area.width()));
             painter->setPen(QColor(Theme::textSecondary()));
+            painter->setPen(QColor(Theme::textMuted()));
             painter->drawText(QRect(area.left(), top + line + 2, area.width(), line), Qt::AlignLeft | Qt::AlignVCenter,
-                              metrics.elidedText(index.data(kLineRole).toString(), Qt::ElideMiddle, area.width()));
+                              metrics.elidedText(index.data(kLineRole).toString(), Qt::ElideRight, area.width()));
+            if (opt.state & QStyle::State_Selected) {
+                // L8: the selected row's accent edge.
+                painter->fillRect(QRect(opt.rect.left(), opt.rect.top(), 3, opt.rect.height()), QColor(Theme::accentPrimary()));
+            }
         } else if (index.column() == 4) {
-            const QColor tone = toneColor(index.data(kToneRole).toString());
-            painter->setRenderHint(QPainter::Antialiasing);
-            painter->setPen(Qt::NoPen);
-            painter->setBrush(tone);
-            painter->drawEllipse(QPointF(area.left() + 3, area.center().y() + 0.5), 3, 3);
-            painter->setPen(index.data(kToneRole).toString().isEmpty() ? QColor(Theme::textSecondary()) : tone);
-            painter->drawText(area.adjusted(12, 0, 0, 0), Qt::AlignLeft | Qt::AlignVCenter,
-                              metrics.elidedText(value, Qt::ElideRight, area.width() - 12));
+            // L9: the status at the right edge in its tone; neutral values muted.
+            const QString tone = index.data(kToneRole).toString();
+            painter->setPen(tone.isEmpty() ? QColor(Theme::textMuted()) : tone == "accent" ? QColor(Theme::accentLabel()) : toneColor(tone));
+            painter->drawText(opt.rect.adjusted(8, 0, -18, 0), Qt::AlignRight | Qt::AlignVCenter,
+                              metrics.elidedText(value, Qt::ElideRight, opt.rect.width() - 26));
         } else {
             painter->setPen(QColor(Theme::textSecondary()));
             painter->drawText(area, Qt::AlignLeft | Qt::AlignVCenter, metrics.elidedText(value, Qt::ElideRight, area.width()));
@@ -175,6 +185,13 @@ QString breakable(QString value) {
     return out + value.mid(from);
 }
 
+// The list header's Filter: 200px when there is room, down to its 110px minimum when there is not.
+class FilterField : public QLineEdit {
+public:
+    using QLineEdit::QLineEdit;
+    QSize sizeHint() const override { return {200, QLineEdit::sizeHint().height()}; }
+};
+
 QString capitalized(const QString &value) { return value.isEmpty() ? value : value.left(1).toUpper() + value.mid(1); }
 }  // namespace
 
@@ -193,17 +210,19 @@ LibraryPanel::LibraryPanel(ModelsPanel *models, QWidget *parent)
     m_scan = new DeviceFilesView(nullptr, this);
     m_scan->hide();
 
+    // Three panes split by full-height divider lines (L2): sections | items | the selected item.
+    embedInWorkspace();
     auto *root = new QHBoxLayout;
     root->setContentsMargins(0, 0, 0, 0);
-    root->setSpacing(16);
+    root->setSpacing(0);
     contentLayout()->addLayout(root, 1);
 
-    // Left: the sections and the storage line.
+    // Left: the sections, and the storage card pinned at the bottom.
     auto *side = new QWidget(this);
     side->setObjectName("librarySide");
-    side->setFixedWidth(160);
+    side->setFixedWidth(184);
     auto *sideLayout = new QVBoxLayout(side);
-    sideLayout->setContentsMargins(0, 4, 0, 0);
+    sideLayout->setContentsMargins(10, 10, 10, 12);
     sideLayout->setSpacing(8);
     m_sections = new QListWidget(side);
     m_sections->setObjectName("librarySections");
@@ -220,43 +239,78 @@ LibraryPanel::LibraryPanel(ModelsPanel *models, QWidget *parent)
     }
     fitSections();
     sideLayout->addWidget(m_sections);
-    sideLayout->addSpacing(12);
-    sideLayout->addWidget(text("Storage", "hubSmallMeta", side));
-    m_storage = text({}, "hubMeta", side);
-    sideLayout->addWidget(m_storage);
+    // The section's main action. In the app the Models header shows it (headerAction()); a Library on
+    // its own keeps it under the sections.
+    m_action = new Button(side);
+    m_action->setObjectName("libraryAction");
+    m_action->setProperty("outlined", true);
+    sideLayout->addWidget(m_action);
     sideLayout->addStretch(1);
+    m_storageCard = new QFrame(side);
+    m_storageCard->setObjectName("libraryStorage");
+    auto *storage = new QVBoxLayout(m_storageCard);
+    storage->setContentsMargins(12, 10, 12, 10);
+    storage->setSpacing(6);
+    storage->addWidget(text("Storage", "libraryStorageTitle", m_storageCard, false));
+    m_storageBar = new ProgressBar(m_storageCard);
+    m_storageBar->setObjectName("libraryStorageBar");
+    m_storageBar->setTextVisible(false);
+    m_storageBar->setFixedHeight(4);
+    m_storageBar->setRange(0, 1000);
+    m_storageBar->setProperty("raisedTrack", true);
+    m_storageBar->setProperty("neutral", true);
+    m_storageBar->hide();   // until /system/storage answers
+    storage->addWidget(m_storageBar);
+    m_storage = text({}, "libraryStorageUse", m_storageCard);
+    storage->addWidget(m_storage);
+    m_storageFolder = text({}, "libraryStorageFolder", m_storageCard, false);
+    m_storageFolder->hide();
+    storage->addWidget(m_storageFolder);
+    m_storageCard->hide();
+    sideLayout->addWidget(m_storageCard);
     root->addWidget(side);
+    root->addWidget(UiKit::hairline(Qt::Vertical, this));
 
-    // Centre: the section's heading, search and main action, then its items.
-    auto *centre = new QVBoxLayout;
-    centre->setSpacing(10);
-    auto *header = new QHBoxLayout;
+    // Centre: "Models  6 on this computer" and a compact Filter on one line, a divider, then the items.
+    auto *centreWidget = new QWidget(this);
+    centreWidget->setObjectName("libraryCentre");
+    auto *centre = new QVBoxLayout(centreWidget);
+    centre->setContentsMargins(0, 0, 0, 0);
+    centre->setSpacing(0);
+    auto *headerWidget = new QWidget(centreWidget);
+    headerWidget->setObjectName("libraryListHeader");
+    auto *header = new QHBoxLayout(headerWidget);
+    header->setContentsMargins(18, 10, 18, 10);
     header->setSpacing(10);
-    auto *heading = new QVBoxLayout;
-    heading->setSpacing(2);
-    m_title = text({}, "hubSectionTitle", this, false);
-    m_hint = text({}, "hubMeta", this);
-    heading->addWidget(m_title);
-    heading->addWidget(m_hint);
-    header->addLayout(heading, 1);
-    m_search = new QLineEdit(this);
+    m_title = text({}, "libraryListTitle", headerWidget, false);
+    m_hint = text({}, "libraryListCount", headerWidget, false);
+    // The count gives way first (it hides when the row is too narrow); Filter shrinks to 110px.
+    m_hint->setMinimumWidth(1);
+    header->addWidget(m_title);
+    header->addWidget(m_hint);
+    header->addStretch(1);
+    m_search = new FilterField(headerWidget);
     m_search->setObjectName("librarySearch");
     m_search->setClearButtonEnabled(true);
-    m_search->addAction(Theme::coloredIcon("search", QColor(Theme::textMuted()), 16), QLineEdit::LeadingPosition);
-    m_action = new Button(this);
-    m_action->setObjectName("libraryAction");
-    m_action->setProperty("primary", true);
-    header->addWidget(m_action, 0, Qt::AlignVCenter);
-    centre->addLayout(header);
-    centre->addWidget(m_search);
-    m_statusLine = text({}, "hubMeta", this);
+    m_search->setPlaceholderText("Filter");
+    m_search->setMinimumWidth(110);
+    m_search->setMaximumWidth(200);
+    m_search->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+    m_search->addAction(Theme::coloredIcon("search", QColor(Theme::textMuted()), 14), QLineEdit::LeadingPosition);
+    header->addWidget(m_search);
+    headerWidget->installEventFilter(this);
+    centre->addWidget(headerWidget);
+    centre->addWidget(UiKit::hairline(Qt::Horizontal, centreWidget));
+    m_statusLine = text({}, "hubMeta", centreWidget);
     m_statusLine->setObjectName("libraryStatus");
+    m_statusLine->setContentsMargins(18, 6, 18, 0);
     m_statusLine->hide();
     centre->addWidget(m_statusLine);
-    m_busy = new BusyMessage(this);
+    m_busy = new BusyMessage(centreWidget);
     m_busy->setObjectName("libraryBusy");
+    m_busy->setContentsMargins(18, 6, 18, 0);
     centre->addWidget(m_busy);
-    m_list = new QTreeWidget(this);
+    m_list = new QTreeWidget(centreWidget);
     m_list->setObjectName("libraryList");
     m_list->setColumnCount(5);
     m_list->setRootIsDecorated(false);
@@ -264,94 +318,95 @@ LibraryPanel::LibraryPanel(ModelsPanel *models, QWidget *parent)
     m_list->setItemDelegate(new ItemDelegate(m_list));
     m_list->setSelectionMode(QAbstractItemView::SingleSelection);
     m_list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_list->setIndentation(0);
     UiKit::eyebrowHeader(m_list->header());
     m_list->header()->setStretchLastSection(false);
     m_list->header()->setSectionResizeMode(0, QHeaderView::Stretch);
     for (int column = 1; column < 5; ++column) {
         m_list->header()->setSectionResizeMode(column, QHeaderView::Fixed);
-        m_list->setColumnWidth(column, column == 1 ? 112 : column == 4 ? 100 : 76);
+        m_list->setColumnWidth(column, column == 1 ? 112 : column == 4 ? 88 : 80);
     }
+    m_list->headerItem()->setTextAlignment(4, Qt::AlignRight | Qt::AlignVCenter);
     EdgeScrollBar::attach(m_list);
+    m_list->installEventFilter(this);
     centre->addWidget(m_list, 1);
-    m_empty = text({}, "hubMeta", this);
+    m_empty = text({}, "hubMeta", centreWidget);
     m_empty->setObjectName("libraryEmpty");
     m_empty->setAlignment(Qt::AlignCenter);
     m_empty->hide();
     centre->addWidget(m_empty, 1);
-    root->addLayout(centre, 1);
+    root->addWidget(centreWidget, 1);
+    m_detailRule = UiKit::hairline(Qt::Vertical, this);
+    root->addWidget(m_detailRule);
 
-    // Right: the selected item.
+    // Right: the selected item. Title, id, chips, then its actions (main, second, ⋯), then key/value rows.
     auto *detailScroll = new QScrollArea(this);
     detailScroll->setObjectName("libraryDetailScroll");
+    detailScroll->setFrameShape(QFrame::NoFrame);
     detailScroll->setWidgetResizable(true);
     detailScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    detailScroll->setFixedWidth(280);
+    detailScroll->setFixedWidth(kDetailWidth);
     m_detail = new QWidget;
     m_detail->setObjectName("libraryDetail");
     auto *detail = new QVBoxLayout(m_detail);
-    detail->setContentsMargins(16, 16, 16, 16);
-    detail->setSpacing(10);
-    m_detailName = text({}, "hubSectionTitle", m_detail);
-    m_detailLine = text({}, "hubMeta", m_detail);
+    detail->setContentsMargins(18, 16, 18, 16);
+    detail->setSpacing(8);
+    m_detailName = text({}, "libraryDetailTitle", m_detail);
+    m_detailLine = text({}, "libraryDetailLine", m_detail);
     detail->addWidget(m_detailName);
     detail->addWidget(m_detailLine);
     m_chips = new QHBoxLayout;
     m_chips->setSpacing(6);
+    detail->addSpacing(4);
     detail->addLayout(m_chips);
-    auto *actions = new QHBoxLayout;
-    actions->setSpacing(8);
+    detail->addSpacing(6);
+    m_actions = new QGridLayout;
+    m_actions->setHorizontalSpacing(8);
+    m_actions->setVerticalSpacing(8);
     m_primary = new Button(m_detail);
     m_primary->setObjectName("libraryPrimary");
     m_primary->setProperty("primary", true);
     m_secondary = new Button(m_detail);
     m_secondary->setObjectName("librarySecondary");
-    m_pin = new Button(m_detail);
-    m_pin->setObjectName("libraryPin");
-    m_pin->setFlat(true);
-    m_pin->setProperty("quietFocus", true);
-    m_pin->setFixedSize(34, 34);
-    m_pin->setIconSize(QSize(16, 16));
-    m_delete = new Button(m_detail);
-    m_delete->setObjectName("libraryDelete");
-    m_delete->setFlat(true);
-    m_delete->setProperty("quietFocus", true);
-    m_delete->setFixedSize(34, 34);
-    m_delete->setIconSize(QSize(16, 16));
-    m_delete->setProperty("themeIcon", "trash");
-    m_delete->setIcon(Theme::coloredIcon("trash", QColor(Theme::textSecondary()), 16));
-    actions->addWidget(m_primary);
-    actions->addWidget(m_secondary);
-    actions->addStretch(1);
-    detail->addLayout(actions);
-    auto *links = new QHBoxLayout;
-    links->setSpacing(4);
-    m_findBase = new Button("Find base model", m_detail);
-    m_findBase->setObjectName("libraryFindBase");
-    m_export = new Button("Export…", m_detail);
-    m_export->setObjectName("libraryExport");
-    m_discoverLink = new Button("View in Discover", m_detail);
-    m_discoverLink->setObjectName("libraryDiscoverLink");
-    for (auto *link : {m_findBase, m_export, m_discoverLink}) {
-        link->setFlat(true);
-        link->hide();   // each section shows the ones that apply
-        links->addWidget(link);
-    }
-    links->addStretch(1);
-    links->addWidget(m_pin);
-    links->addWidget(m_delete);
-    detail->addLayout(links);
-    m_facts = new QGridLayout;
-    m_facts->setHorizontalSpacing(12);
-    m_facts->setVerticalSpacing(8);
-    m_facts->setColumnStretch(1, 1);
-    detail->addSpacing(4);
+    m_secondary->setProperty("outlined", true);
+    m_more = new Button(m_detail);
+    m_more->setObjectName("libraryMore");
+    m_more->setProperty("outlined", true);
+    m_more->setProperty("themeIcon", "ellipsis");
+    m_more->setIcon(Theme::coloredIcon("ellipsis", QColor(Theme::textSecondary()), 16));
+    m_more->setIconSize(QSize(16, 16));
+    m_more->setToolTip("More actions");
+    m_more->setAccessibleName("More actions");
+    m_moreMenu = new QMenu(m_more);
+    m_moreMenu->setObjectName("libraryMoreMenu");
+    m_more->setMenu(m_moreMenu);
+    detail->addLayout(m_actions);
+    layoutActions();
+    // The ⋯ menu: each section shows the entries that apply (L11).
+    const auto entry = [this](const char *name, const QString &label, const QString &icon) {
+        auto *action = m_moreMenu->addAction(Theme::coloredIcon(icon, QColor(Theme::textSecondary()), 16), label);
+        action->setObjectName(name);
+        action->setProperty("themeIcon", icon);
+        return action;
+    };
+    m_discoverLink = entry("libraryDiscoverLink", "View in Discover", "search");
+    m_showFolder = entry("libraryShowFolder", "Show in folder", "folder");
+    m_findBase = entry("libraryFindBase", "Find base model", "layers");
+    m_export = entry("libraryExport", "Export…", "download");
+    m_pin = entry("libraryPin", "Pin", "pin");
+    m_moreMenu->addSeparator();
+    m_delete = entry("libraryDelete", "Delete", "trash");
+    m_facts = new QVBoxLayout;
+    m_facts->setSpacing(0);
+    detail->addSpacing(10);
     detail->addLayout(m_facts);
-    m_note = text({}, "hubMeta", m_detail);
-    m_note->setObjectName("libraryNote");
+    m_note = text({}, "libraryNote", m_detail);
+    detail->addSpacing(8);
     detail->addWidget(m_note);
     detail->addStretch(1);
     detailScroll->setWidget(m_detail);
     detailScroll->hide();   // until an item is selected
+    m_detailRule->hide();
     m_detailScroll = detailScroll;
     root->addWidget(detailScroll);
 
@@ -376,15 +431,16 @@ LibraryPanel::LibraryPanel(ModelsPanel *models, QWidget *parent)
     });
     connect(m_primary, &QPushButton::clicked, this, [this] { act(m_primary->text()); });
     connect(m_secondary, &QPushButton::clicked, this, [this] { act(m_secondary->text()); });
-    connect(m_delete, &QPushButton::clicked, this, [this] { act("delete"); });
-    connect(m_export, &QPushButton::clicked, this, [this] { act("Export…"); });
-    connect(m_findBase, &QPushButton::clicked, this, [this] {
+    connect(m_delete, &QAction::triggered, this, [this] { act("delete"); });
+    connect(m_export, &QAction::triggered, this, [this] { act("Export…"); });
+    connect(m_showFolder, &QAction::triggered, this, [this] { act("Show in folder"); });
+    connect(m_findBase, &QAction::triggered, this, [this] {
         if (const Row *row = selectedRow()) emit openModelRequested(row->data.value("base_model").toString());
     });
-    connect(m_discoverLink, &QPushButton::clicked, this, [this] {
+    connect(m_discoverLink, &QAction::triggered, this, [this] {
         if (const Row *row = selectedRow()) emit openModelRequested(row->data.value("ref").toString());
     });
-    connect(m_pin, &QPushButton::clicked, this, [this] {
+    connect(m_pin, &QAction::triggered, this, [this] {
         if (const Row *row = selectedRow(); row && !row->key.isEmpty()) togglePinned(row->key);
     });
     connect(m_models, &ModelsPanel::modelsChanged, this, [this] { setSectionData("models", m_models->localModels()); });
@@ -475,19 +531,37 @@ void LibraryPanel::refreshStorage() {
     if (!m_client || !m_client->isReady()) return;
     const QPointer<LibraryPanel> guard(this);
     m_client->get("/system/storage", [guard](int status, const QJsonDocument &doc) {
-        if (!guard || status != 200) return;
-        const auto values = doc.object();
-        const double models = values.value("models").toObject().value("bytes").toDouble(-1);
-        const double free = values.value("free_bytes").toDouble(-1);
-        QStringList lines, usage;
-        if (models >= 0) usage << ModelCard::formatBytes(qint64(models)) + " in models";
-        if (free >= 0) usage << ModelCard::formatBytes(qint64(free)) + " free";
-        lines << usage;
-        const QString folder = values.value("data_directory").toString();
-        if (!folder.isEmpty()) lines << Linked::shortPath(folder);
-        guard->m_storage->setText(lines.join("\n"));
-        guard->m_storage->setToolTip(folder);
+        if (guard && status == 200) guard->setStorage(doc.object());
     });
+}
+
+void LibraryPanel::setStorage(const QJsonObject &values) {
+    // L4: what Magnite keeps (its folder and the model cache) against the free space, a bar, the folder.
+    const double workspace = values.value("workspace").toObject().value("bytes").toDouble(-1);
+    const double models = values.value("models").toObject().value("bytes").toDouble(-1);
+    const double free = values.value("free_bytes").toDouble(-1);
+    const double used = (workspace > 0 ? workspace : 0) + (models > 0 ? models : 0);
+    // "21.6 GB used · 412 GB free": one decimal below 100 GB so the line fits the card.
+    const auto size = [](double bytes) {
+        if (bytes < 1e9) return ModelCard::formatBytes(qint64(bytes));
+        const double gb = bytes / 1e9;
+        return QString::number(gb, 'f', gb < 100 ? 1 : 0) + " GB";
+    };
+    QStringList usage;
+    if (workspace >= 0 || models >= 0) usage << size(used) + " used";
+    if (free >= 0) usage << size(free) + " free";
+    m_storage->setText(usage.join(" · "));
+    m_storage->setVisible(!usage.isEmpty());
+    const bool bar = used >= 0 && free > 0;
+    m_storageBar->setVisible(bar);
+    if (bar) m_storageBar->setValue(qBound(used > 0 ? 8 : 0, int(1000.0 * used / (used + free)), 1000));
+    const QString folder = values.value("data_directory").toString();
+    m_storageFolder->setText(folder.isEmpty() ? QString() : QFontMetrics(m_storageFolder->font())
+                                 .elidedText(Linked::shortPath(folder), Qt::ElideMiddle, 150));
+    m_storageFolder->setToolTip(folder);
+    m_storageFolder->setVisible(!folder.isEmpty());
+    m_storageCard->setVisible(!usage.isEmpty() || !folder.isEmpty());
+    m_storageCard->setToolTip(folder);
 }
 
 void LibraryPanel::showSection(const QString &section, const QString &id) {
@@ -501,14 +575,17 @@ void LibraryPanel::showSection(const QString &section, const QString &id) {
     }
     const auto &info = sectionInfo()[section];
     m_title->setText(info.name);
-    m_hint->setText(info.hint);
     m_action->setText(info.action);
-    const QString iconName = section == "other" ? "refresh-cw" : section == "knowledge" ? "plus" : "file-up";
+    static const QHash<QString, QString> tips{{"models", "Import a model file or folder"}, {"adapters", "Import an adapter archive"},
+                                              {"datasets", "Import a dataset file"}, {"knowledge", "Add files chats can quote"},
+                                              {"other", "Look for models and data other apps keep"}};
+    m_action->setToolTip(tips.value(section));
+    const QString iconName = section == "other" ? "refresh-cw" : section == "knowledge" ? "plus" : "folder";
     m_action->setProperty("themeIcon", iconName);
-    m_action->setIcon(Theme::coloredIcon(iconName, QColor(Theme::accentText()), 16));
-    m_search->setPlaceholderText("Search " + info.name.toLower() + "…");
-    m_search->setAccessibleName("Search " + info.name);
+    m_action->setIcon(Theme::coloredIcon(iconName, QColor(Theme::textSecondary()), 16));
+    m_search->setAccessibleName("Filter " + info.name.toLower());
     m_list->setHeaderLabels(info.columns);
+    m_list->headerItem()->setTextAlignment(4, Qt::AlignRight | Qt::AlignVCenter);
     if (changed) {
         const QSignalBlocker block(m_search);
         m_search->clear();
@@ -523,6 +600,8 @@ QString LibraryPanel::selectedId() const {
     return item ? item->data(0, kIdRole).toString() : QString();
 }
 
+QWidget *LibraryPanel::headerAction() const { return m_action; }
+
 void LibraryPanel::setSectionData(const QString &section, const QJsonArray &items) {
     m_data[section] = items;
     renderSections();
@@ -531,6 +610,18 @@ void LibraryPanel::setSectionData(const QString &section, const QJsonArray &item
 
 void LibraryPanel::setLoadedModel(const QString &id) {
     if (id == m_loadedModel) return;
+    // L6: the backend keeps no "last used" time, so the Library records when a model was last loaded
+    // (with its pins, in the stored organization record) and shows "Now" while it is loaded.
+    const QString was = m_loadedModel;
+    for (const QString &model : {was, id}) {
+        if (model.isEmpty()) continue;
+        auto items = m_organization.value("items").toObject();
+        auto meta = items.value("model:" + model).toObject();
+        meta["lastUsed"] = QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
+        items["model:" + model] = meta;
+        m_organization["items"] = items;
+    }
+    if (!was.isEmpty() || !id.isEmpty()) save();
     m_loadedModel = id;
     if (m_section == "models") renderList();
 }
@@ -557,36 +648,51 @@ LibraryPanel::Row LibraryPanel::modelRow(const QJsonObject &model) const {
     const QString ref = model.value("ref").toString(row.id);
     const QString source = model.value("source").toString();
     const QString path = model.value("path").toString();
+    const bool linked = Linked::isLinked(model);
     row.name = model.value("name").toString(row.id);
-    row.line = ref != row.name ? ref : source == "huggingface" ? QString("Hugging Face") : Linked::shortPath(path);
+    // L7: the repo id (or only its publisher when the name already is the repo's name), or where a
+    // linked model lives. Elided at the end in the list.
+    const bool hubRepo = source == "huggingface" && ref.count('/') == 1;
+    row.line = linked ? "Linked from " + Linked::shortPath(Linked::folderOf(model))
+             : hubRepo ? (lastSegment(ref) == row.name ? ref.section('/', 0, 0) : ref)
+             : source == "ollama" ? QString("Ollama")
+             : source == "huggingface" ? QString("Hugging Face") : Linked::shortPath(path);
     row.path = path;
     const bool gguf = path.endsWith(".gguf", Qt::CaseInsensitive) || source == "ollama";
-    row.c2 = gguf ? "GGUF" : "Safetensors";
+    const QString quant = gguf ? ModelFacts::quantLabel(path) : QString();
+    row.c2 = gguf ? (quant.isEmpty() ? QString("GGUF") : "GGUF " + quant) : QString("Safetensors");
     row.c3 = ModelCard::formatSizeMb(model.value("size_mb").toDouble());
-    row.c4 = dateOrDash(model.value("downloaded_at").toString());
     const bool missing = model.value("missing").toBool();
-    const bool linked = Linked::isLinked(model);
     const bool loaded = !m_loadedModel.isEmpty() && (row.id == m_loadedModel || ref == m_loadedModel);
+    const QDateTime used = QDateTime::fromString(m_organization.value("items").toObject().value(row.key).toObject()
+                                                     .value("lastUsed").toString(), Qt::ISODate);
+    const QString age = used.isValid() ? ChatHistoryList::relativeAge(used, QDateTime::currentDateTimeUtc()) : QString();
+    row.c4 = loaded ? QString("Now") : age.isEmpty() ? QString("—") : age == "now" ? QString("Just now") : age + " ago";
     row.status = missing ? "Missing" : loaded ? "Loaded" : linked ? "Linked" : "Ready";
     row.tone = missing ? "error" : loaded ? "ok" : "";
-    for (const auto &chip : {model.value("architecture").toString(), model.value("license").toString()})
-        if (!chip.isEmpty()) row.chips << chip;
-    row.chips << (source == "huggingface" ? "Hugging Face" : source == "ollama" ? "Ollama" : "Imported");
+    // Chips: size, context (or the architecture when the context is unknown), license.
+    if (model.value("size_mb").toDouble() > 0) row.chips << row.c3;
+    const int context = model.value("meta").toObject().value("context_length").toInt();
+    if (context > 0) row.chips << QString("%1K context").arg(context / 1024);
+    else if (!model.value("architecture").toString().isEmpty()) row.chips << model.value("architecture").toString();
+    if (!model.value("license").toString().isEmpty()) row.chips << model.value("license").toString();
     row.primary = loaded ? "Unload" : "Load";
-    row.secondary = fileExists(path) ? "Show in folder" : QString();
-    row.facts << qMakePair(QString("Location"), path.isEmpty() ? QString("—") : Linked::shortPath(path));
+    row.secondary = missing ? QString() : QString("New chat");
+    row.facts << qMakePair(QString("Engine"), gguf ? QString("llama.cpp") : QString("Transformers"));
+    row.facts << qMakePair(QString("File"), path.isEmpty() ? QString("—") : QFileInfo(path).fileName());
     QStringList fits;
     for (const auto &value : m_data.value("adapters")) {
         const auto adapter = value.toObject();
         const QString base = adapter.value("base_model").toString();
         if (!base.isEmpty() && (base == row.id || base == ref)) fits << adapter.value("name").toString(adapter.value("id").toString());
     }
-    row.facts << qMakePair(QString("Adapters"), fits.isEmpty() ? QString("None yet") : fits.join(", "));
+    row.facts << qMakePair(QString("Adapters that fit"), fits.isEmpty() ? QString("None yet") : fits.join(", "));
+    row.facts << qMakePair(QString("Source"), linked ? QString("Linked folder") : source == "huggingface" ? QString("Hugging Face")
+                                                 : source == "ollama" ? QString("Ollama") : QString("Imported"));
     const bool trainable = model.value("trainable").toBool(true);
-    row.facts << qMakePair(QString("Training"), trainable ? QString("Can train adapters")
-                                                          : model.value("trainable_reason").toString("Not trainable"));
     row.note = missing ? "Its files are gone. Put them back, or delete it here."
              : loaded ? "Loaded for chat."
+             : !trainable ? model.value("trainable_reason").toString("Can't be trained into an adapter.")
              : linked ? "Linked in place; deleting it here only removes the link." : QString();
     row.removable = true;
     return row;
@@ -750,6 +856,8 @@ void LibraryPanel::renderSections() {
 void LibraryPanel::renderList() {
     const auto rows = rowsFor(m_section);
     const QString query = m_search->text().trimmed();
+    m_hint->setText(QString::number(rows.size()) + " " + sectionInfo()[m_section].hint);
+    fitColumns();
     QString wanted = m_reveal.value(m_section);
     bool revealFound = false;
     for (const auto &row : rows) revealFound |= row.id == wanted;
@@ -810,6 +918,7 @@ const LibraryPanel::Row *LibraryPanel::selectedRow() const {
 void LibraryPanel::renderDetail() {
     const Row *row = selectedRow();
     m_detailScroll->setVisible(row != nullptr);
+    m_detailRule->setVisible(row != nullptr);
     if (!row) return;
     m_detailName->setText(breakable(row->name));
     m_detailLine->setText(breakable(row->line));
@@ -818,7 +927,11 @@ void LibraryPanel::renderDetail() {
         delete item->widget();
         delete item;
     }
-    for (const auto &chip : row->chips) m_chips->addWidget(text(chip, "libraryChip", m_detail, false));
+    for (const auto &chip : row->chips) {
+        auto *label = text(chip, "libraryChip", m_detail, false);
+        label->setToolTip(chip);
+        m_chips->addWidget(label);
+    }
     m_chips->addStretch(1);
     m_primary->setText(row->primary);
     m_primary->setVisible(!row->primary.isEmpty());
@@ -829,39 +942,54 @@ void LibraryPanel::renderDetail() {
     m_primary->setProperty("destructive", row->primary == "Delete…");
     m_primary->style()->unpolish(m_primary);
     m_primary->style()->polish(m_primary);
-    m_secondary->setText(row->secondary);
-    m_secondary->setVisible(!row->secondary.isEmpty());
-    m_delete->setVisible(row->removable);
-    m_delete->setToolTip(m_section == "knowledge" || Linked::isLinked(row->data) ? "Remove" : "Delete");
-    m_delete->setAccessibleName(m_delete->toolTip() + " " + row->name);
+    // "Show in folder" lives in the ⋯ menu (L11); other second actions stay beside the main one.
+    const bool folderAction = row->secondary == "Show in folder";
+    m_secondary->setText(folderAction ? QString() : row->secondary);
+    m_secondary->setVisible(!row->secondary.isEmpty() && !folderAction);
+    // The ⋯ menu: only the entries that apply to this item.
+    const auto meta = row->data.value("meta").toObject();
+    const QString ref = row->data.value("ref").toString();
+    m_discoverLink->setVisible(m_section == "models" && row->data.value("source").toString() == "huggingface" && ref.count('/') == 1);
+    m_showFolder->setVisible(fileExists(row->path) && m_section != "knowledge");
+    m_findBase->setVisible(m_section == "adapters" && meta.value("linked").toBool() && meta.contains("base_available") &&
+                           !meta.value("base_available").toBool() && !row->data.value("base_model").toString().isEmpty());
+    m_export->setVisible(m_section == "adapters" && !missing);
     const bool canPin = !row->key.isEmpty();
     m_pin->setVisible(canPin);
     if (canPin) {
         const bool on = pinned(row->key);
         m_pin->setProperty("pinned", on);
-        m_pin->setProperty("themeIcon", "pin");
-        m_pin->setProperty("themeIconTone", on ? QVariant("accent") : QVariant());
-        m_pin->setIcon(Theme::coloredIcon("pin", QColor(on ? Theme::accentPrimary() : Theme::textSecondary()), 16));
-        m_pin->setToolTip(on ? "Unpin" : "Pin");
-        m_pin->setAccessibleName((on ? "Unpin " : "Pin ") + row->name);
+        m_pin->setText(on ? "Unpin" : "Pin");
+        m_pin->setProperty("themeIcon", on ? "pin-off" : "pin");
+        m_pin->setIcon(Theme::coloredIcon(on ? "pin-off" : "pin", QColor(Theme::textSecondary()), 16));
     }
-    const auto meta = row->data.value("meta").toObject();
-    m_findBase->setVisible(m_section == "adapters" && meta.value("linked").toBool() && meta.contains("base_available") &&
-                           !meta.value("base_available").toBool() && !row->data.value("base_model").toString().isEmpty());
-    m_export->setVisible(m_section == "adapters" && !missing);
-    const QString ref = row->data.value("ref").toString();
-    m_discoverLink->setVisible(m_section == "models" && row->data.value("source").toString() == "huggingface" && ref.count('/') == 1);
+    m_delete->setVisible(row->removable);
+    m_delete->setText(m_section == "knowledge" || Linked::isLinked(row->data) ? "Remove" : "Delete");
+    bool anyEntry = false;
+    for (auto *entry : m_moreMenu->actions()) anyEntry |= !entry->isSeparator() && entry->isVisible();
+    m_more->setVisible(anyEntry);
+    m_more->setAccessibleName("More actions for " + row->name);
+    layoutActions();
+    // L10: key/value rows, values at the right, a divider under each row.
     while (auto *item = m_facts->takeAt(0)) {
         delete item->widget();
         delete item;
     }
-    int line = 0;
     for (const auto &fact : row->facts) {
-        auto *key = text(fact.first, "hubSmallMeta", m_detail, false);
-        auto *value = text(breakable(fact.second), "hubMeta", m_detail);
+        auto *line = new QWidget(m_detail);
+        line->setObjectName("libraryFact");
+        UiKit::setRowDivider(line);
+        auto *layout = new QHBoxLayout(line);
+        layout->setContentsMargins(0, 8, 0, 8);
+        layout->setSpacing(12);
+        auto *key = text(fact.first, "libraryFactKey", line, false);
+        auto *value = text(breakable(fact.second), "libraryFactValue", line);
+        value->setAlignment(Qt::AlignRight | Qt::AlignTop);
         value->setTextInteractionFlags(Qt::TextSelectableByMouse);
-        m_facts->addWidget(key, line, 0, Qt::AlignTop);
-        m_facts->addWidget(value, line++, 1);
+        if (fact.first == "File" || fact.first == "Location" || fact.first == "Path") value->setToolTip(row->path);
+        layout->addWidget(key, 0, Qt::AlignTop);
+        layout->addWidget(value, 1);
+        m_facts->addWidget(line);
     }
     m_note->setText(row->note);
     m_note->setVisible(!row->note.isEmpty());
@@ -878,6 +1006,7 @@ void LibraryPanel::act(const QString &action) {
     }
     if (m_section == "models") {
         if (action == "Load") emit m_models->loadRequested(row.id);
+        else if (action == "New chat") emit chatRequested(row.id);
         else if (action == "Unload") emit unloadRequested();
         else if (action == "delete") m_models->deleteModel(row.id);
     } else if (m_section == "adapters") {
@@ -1148,10 +1277,60 @@ void LibraryPanel::fitSections() {
     m_sections->setFixedHeight(height);
 }
 
+bool LibraryPanel::eventFilter(QObject *watched, QEvent *event) {
+    if ((watched == m_list || watched == m_title->parentWidget()) && event->type() == QEvent::Resize) fitColumns();
+    return BasePanel::eventFilter(watched, event);
+}
+
+void LibraryPanel::layoutActions() {
+    // One row (wide main action, second action, ⋯) when it fits the pane; otherwise the main action
+    // gets its own row and the others go under it.
+    if (!m_actions) return;
+    const int room = kDetailWidth - 36;
+    const int need = m_primary->sizeHint().width() + (m_secondary->isHidden() ? 0 : m_secondary->sizeHint().width() + 8) +
+                     (m_more->isHidden() ? 0 : 32 + 8);
+    const bool wrap = need > room;
+    for (auto *button : {static_cast<QWidget *>(m_primary), static_cast<QWidget *>(m_secondary), static_cast<QWidget *>(m_more)})
+        m_actions->removeWidget(button);
+    if (!wrap) {
+        m_actions->addWidget(m_primary, 0, 0);
+        m_actions->addWidget(m_secondary, 0, 1);
+        m_actions->addWidget(m_more, 0, 2);
+        m_actions->setColumnStretch(0, 1);
+        m_actions->setColumnStretch(2, 0);
+    } else {
+        m_actions->addWidget(m_primary, 0, 0, 1, 3);
+        m_actions->addWidget(m_secondary, 1, 0, Qt::AlignLeft);
+        m_actions->addWidget(m_more, 1, 1);
+        m_actions->setColumnStretch(0, 0);
+        m_actions->setColumnStretch(2, 1);
+    }
+}
+
+void LibraryPanel::fitColumns() {
+    // A narrow window drops the least needed columns before the name gets squeezed, and the
+    // count and Filter give way before the section title.
+    // The header row's width: the list is hidden while a section is empty.
+    const int width = m_title->parentWidget()->width();
+    m_list->setColumnHidden(3, width < 540);
+    m_list->setColumnHidden(2, width < 450);
+    m_list->setColumnHidden(1, width < 360);
+    const int fixed = 36 + 32 + m_title->sizeHint().width();
+    const int search = qBound(110, width - fixed - m_hint->sizeHint().width(), 200);
+    m_search->setMaximumWidth(search);
+    m_hint->setVisible(width - fixed - search >= m_hint->sizeHint().width());
+}
+
 void LibraryPanel::changeEvent(QEvent *event) {
     BasePanel::changeEvent(event);
-    if (event->type() == QEvent::FontChange || event->type() == QEvent::StyleChange) fitSections();
+    if (event->type() == QEvent::FontChange || event->type() == QEvent::StyleChange) {
+        fitSections();
+        layoutActions();
+    }
     if (event->type() == QEvent::PaletteChange || event->type() == QEvent::StyleChange) {
+        for (auto *entry : m_moreMenu->actions())
+            if (const QString icon = entry->property("themeIcon").toString(); !icon.isEmpty())
+                entry->setIcon(Theme::coloredIcon(icon, QColor(Theme::textSecondary()), 16));
         m_sections->viewport()->update();
         m_list->viewport()->update();
     }

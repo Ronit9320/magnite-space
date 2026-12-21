@@ -61,6 +61,7 @@ private:
     QHBoxLayout *m_row;
     QHBoxLayout *m_activityRow;
     BusyDots *m_backendDots;
+    BusyDots *m_modelDots;
     QPushButton *m_backend;
     QPushButton *m_restart;
     QPushButton *m_model;

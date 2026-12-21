@@ -157,6 +157,8 @@ std::vector<Token> tokens() {
         {"@badgeRadius",        QString::number(Theme::badgeRadius())},
         {"@keycapFill",         Theme::keycapFill()},
         {"@sidebarFill",        Theme::sidebarFill()},
+        {"@activityBlueprint",  Theme::activityBlueprint()},
+        {"@activityFinishedRun", Theme::activityFinishedRun()},
         {"@eyebrowFontPx",      QString::number(Theme::eyebrowFontPx())},
         {"@eyebrowTrackingPx",  QString::number(Theme::eyebrowTrackingPx())},
         {"@dialogTitlePx",      QString::number(Theme::dialogTitlePx())},
@@ -535,11 +537,11 @@ int Theme::selfCheck() {
     }
     const std::vector<const char *> kIcons = {
         "database", "graduation-cap", "folder", "layers", "message-circle",
-        "settings", "search", "refresh-cw", "download", "trash", "plus",
+        "settings", "search", "refresh-cw", "download", "external-link", "trash", "plus",
         "file-up", "file-down", "send", "circle-stop", "chevron-up", "chevron-down",
         "pencil", "chevron-left", "chevron-right", "copy", "check", "expand", "shrink", "brain", "user", "info",
         "x", "file-text", "arrow-up", "bookmark", "panel-left", "chart-line", "workflow", "chevrons-up-down",
-        "list-filter", "keyboard", "circle-help", "sparkles"};
+        "list-filter", "keyboard", "circle-help", "sparkles", "plug", "paperclip"};
     for (const char *name : kIcons) {
         const QString hit = QStringLiteral(":/icons/%1.svg").arg(QString::fromLatin1(name));
         const QString svg = loadText(hit);
