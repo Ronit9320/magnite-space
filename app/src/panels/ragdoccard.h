@@ -6,6 +6,8 @@
 #include <QString>
 
 class QCheckBox;
+class QHBoxLayout;
+class QLabel;
 
 // A full-width surface card for one ingested RAG document (design doc §8).
 // Shows a type icon (file-text tinted by kind: pdf/txt/md/html), the document
@@ -22,6 +24,7 @@ public:
 
     void setSelected(bool selected);
     QCheckBox *sourceToggle() const { return m_source; }
+    void setCompact(bool compact);
 
 signals:
     void cardClicked(RagDocCard *card, bool ctrl);
@@ -32,6 +35,9 @@ protected:
 
 private:
     QCheckBox *m_source = nullptr;
+    QLabel *m_name = nullptr, *m_meta = nullptr, *m_tag = nullptr, *m_passages = nullptr;
+    QHBoxLayout *m_row = nullptr;
+    bool m_compact = false;
     QString m_id;
     QString m_path;
     bool m_selected = false;

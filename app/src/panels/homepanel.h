@@ -66,6 +66,7 @@ signals:
     // The /storage reading arrived (the profile menu names the data folder from it).
     void storageChanged(const QJsonObject &storage);
     void promptSubmitted(const QString &text, bool toolMode);
+    void attachRequested();   // the prompt's +: a new chat that asks for files
     void newRunRequested();
     void findModelRequested();
     void newBlueprintRequested();
@@ -127,6 +128,9 @@ private:
     QString m_chatKey;            // id and time of the chat whose preview is cached below
     QString m_chatPreview;
     int m_chatMessages = 0;
+    bool m_chatKnowledge = false;
+    QList<QWidget *> m_fillers;
+    QPushButton *m_attach = nullptr;   // keep empty Continue columns their width
 
     QLabel *m_greeting = nullptr;
     QLabel *m_summary = nullptr;

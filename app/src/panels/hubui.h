@@ -41,8 +41,16 @@ inline QString number(double value) {
     return QString::number(value, 'f', 0);
 }
 
+// Row counts as the Hub writes them: "2.1M", "980k", "3.4k", "870".
 inline QString countLabel(double count) {
-    return count == 0 ? QStringLiteral("0") : number(count);
+    if (count == 0) return QStringLiteral("0");
+    if (count > 0 && count < 1e6 && count >= 1e3) {
+        const double k = count / 1e3;
+        QString text = QString::number(k, 'f', k < 10 ? 1 : 0);
+        if (text.endsWith(QStringLiteral(".0"))) text.chop(2);
+        return text + QStringLiteral("k");
+    }
+    return number(count);
 }
 
 inline QString strings(const QJsonValue &value) {

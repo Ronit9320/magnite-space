@@ -7,6 +7,8 @@
 #include "download_manager.h"
 #include "backend_client.h"
 #include "theme.h"
+#include "modelfacts.h"
+#include "panels/hubui.h"
 #include "widgets/button.h"
 #include "widgets/toggleswitch.h"
 
@@ -270,6 +272,37 @@ int runModelHubChecks(const QString &directory) {
                 const QString chrome = DialogChrome::problem(dialog, dialog->findChild<QLabel *>("hubDialogTitle"), dialog->findChild<QPushButton *>("hubFilterShow"));
                 check(chrome.isEmpty(), "Filter models has a small title and dividers under the header and above the footer: " + chrome);
             }
+            {   // E8 (F2–F4): outlined chips, the selected one in an accent outline with no fill; the fit card; the footer.
+                const QImage image = dialog->grab().toImage(); const qreal dpr = image.devicePixelRatio();
+                const auto closeTo = [](const QColor &a, const QColor &b, int tol) { return qAbs(a.red() - b.red()) < tol && qAbs(a.green() - b.green()) < tol && qAbs(a.blue() - b.blue()) < tol; };
+                const auto pixel = [&](QWidget *w, QPoint at) { const QPoint p = w->mapTo(dialog, at); return image.pixelColor(int(p.x() * dpr), int(p.y() * dpr)); };
+                QPushButton *on = nullptr, *off = nullptr;
+                for (auto *chip : dialog->findChildren<QPushButton *>("hubFilterChip")) { if (chip->isChecked()) on = chip; else if (!off) off = chip; }
+                const QColor page = on ? pixel(on->parentWidget(), QPoint(1, 1)) : QColor();
+                const bool offBorder = off && closeTo(pixel(off, QPoint(off->width() / 2, 0)), QColor(Theme::controlBorder()), 30);
+                const bool onBorder = on && closeTo(pixel(on, QPoint(on->width() / 2, 0)), QColor(Theme::accentLabel()), 30);
+                const bool onFlat = on && closeTo(pixel(on, QPoint(4, on->height() / 2)), page, 6);
+                check(offBorder && onBorder && onFlat, "chips have a 1px outline; the selected one an accent outline and text with no fill (F2)");
+                auto *card = dialog->findChild<QFrame *>("hubFilterFitCard");
+                auto *fits = dialog->findChild<ToggleSwitch *>("hubFilterFits");
+                auto *device = dialog->findChild<QPushButton *>("hubFilterDevice");
+                check(card && fits && device && fits->parentWidget() == card && fits->geometry().right() >= card->width() - 20 &&
+                      device->geometry().left() < card->width() / 2 && device->text().contains("Test GPU"),
+                      "Only models that fit is a bordered card, the hardware under its label and the switch at the right (F3)");
+                auto *reset = dialog->findChild<QPushButton *>("hubFilterReset");
+                auto *cancel = dialog->findChild<QPushButton *>("hubFilterCancel");
+                auto *showButton = dialog->findChild<QPushButton *>("hubFilterShow");
+                check(reset && cancel && showButton && reset->property("outlined").toBool() && cancel->property("outlined").toBool() &&
+                      showButton->property("primary").toBool() && reset->x() < cancel->x() && cancel->x() < showButton->x(),
+                      "the footer has Reset (outlined) on the left, Cancel (outlined) and the orange Show on the right (F4)");
+                check(showButton && closeTo(pixel(showButton, QPoint(6, showButton->height() / 2)), QColor(Theme::accentPrimary()), 8),
+                      "Show uses the same orange as every primary button, not the lighter hover orange (F4): " +
+                      (showButton ? pixel(showButton, QPoint(6, showButton->height() / 2)).name() : QString()));
+                QStringList tasks;
+                for (auto *chip : dialog->findChildren<QPushButton *>("hubFilterChip")) if (chip->property("filterGroup") == "Task") tasks << chip->text();
+                check(tasks.contains("Text to image") && !tasks.contains("Code"),
+                      "Task keeps Text to image: the Hub has no code task to filter on (F5): " + tasks.join(", "));
+            }
             for (auto *chip : dialog->findChildren<QPushButton *>("hubFilterChip")) if (chip->text() == "Safetensors") chip->click();
             auto *show = dialog->findChild<QPushButton *>("hubFilterShow");
             showText = show ? show->text() : QString();
@@ -318,18 +351,76 @@ int runModelHubChecks(const QString &directory) {
         QWidget *row = rowFor("test/model-0");
         QList<QLabel *> headLabels, values;
         if (header) for (auto *head : header->findChildren<QLabel *>("hubColumnHead")) { headLabels << head; heads << head->accessibleName(); }
-        if (row) for (auto *value : row->findChildren<QLabel *>()) if (value->objectName() == "hubRowValue" || value->objectName() == "hubFitBadge") values << value;
+        if (row) for (auto *value : row->findChildren<QLabel *>()) if (value->objectName() == "hubRowValue" || value->property("hubFit").toBool()) values << value;
         std::sort(headLabels.begin(), headLabels.end(), [](QWidget *a, QWidget *b) { return a->x() < b->x(); });
-        std::sort(values.begin(), values.end(), [](QWidget *a, QWidget *b) { return a->x() < b->x(); });
+        std::sort(values.begin(), values.end(), [&hub](QWidget *a, QWidget *b) { return a->mapTo(&hub, QPoint()).x() < b->mapTo(&hub, QPoint()).x(); });
         QStringList offsets;
         for (int i = 1; i < headLabels.size() && i - 1 < values.size(); ++i) {
-            const int offset = headLabels[i]->mapTo(&hub, QPoint()).x() - values[i - 1]->mapTo(&hub, QPoint()).x();
+            // On this PC is right-aligned (D5): its badge's right edge meets its heading's right edge.
+            const bool right = i == headLabels.size() - 1;
+            const int offset = right ? headLabels[i]->mapTo(&hub, QPoint(headLabels[i]->width(), 0)).x() - values[i - 1]->mapTo(&hub, QPoint(values[i - 1]->width(), 0)).x()
+                                     : headLabels[i]->mapTo(&hub, QPoint()).x() - values[i - 1]->mapTo(&hub, QPoint()).x();
             misaligned += qAbs(offset) > 1;
             offsets << QString::number(offset);
         }
         heads << QString("values %1, offsets %2").arg(values.size()).arg(offsets.join(" "));
         check(heads.mid(0, 8) == QStringList{"Model", "Params", "Context", "Format", "Downloads", "Likes", "Updated", "On this PC"} && values.size() == 7 && misaligned == 0,
               qUtf8Printable("row values line up under Model, Params, Context, Format, Downloads, Likes, Updated, On this PC: " + heads.join(", ")));
+    }
+    {   // E6, E7 (D1–D9): divider lines, a bordered Models | Datasets group, the toolbar's words, the summary line, the rows.
+        const auto bottomOf = [&hub](QWidget *w) { return w ? w->mapTo(&hub, QPoint(0, w->height())).y() : -99; };
+        const auto lineAt = [&hub](int y, int minWidth) {
+            for (auto *line : hub.findChildren<QFrame *>("hairline"))
+                if (line->isVisibleTo(&hub) && line->width() >= minWidth && qAbs(line->mapTo(&hub, QPoint()).y() - y) <= 1) return true;
+            return false;
+        };
+        auto *toolbar = hub.findChild<QWidget *>("hubToolbar");
+        auto *header = hub.findChild<QWidget *>("hubListHeader");
+        check(lineAt(bottomOf(toolbar), hub.width() - 1) && lineAt(bottomOf(header), hub.width() - 30),
+              "full-width divider lines run under the toolbar and under the column heads (D1)");
+        bool divided = true; int rows = 0;
+        for (auto *row : hub.findChildren<QFrame *>("hubModelRow")) if (row->isVisibleTo(&hub)) { ++rows; divided &= row->property("rowDivider").toBool(); }
+        check(rows > 0 && divided, "every Discover row has a divider under it (D1)");
+        auto *kind = hub.findChild<QWidget *>("hubKind");
+        bool bordered = false;
+        if (kind) {
+            const QImage image = hub.grab().toImage(); const qreal dpr = image.devicePixelRatio();
+            // The 1px top edge at any scale: one of the first device rows is the border colour.
+            const QPoint at = kind->mapTo(&hub, QPoint(kind->width() / 2, 0));
+            const QColor want(Theme::controlBorder());
+            for (int dy = 0; dy < qMax(2, int(2 * dpr)); ++dy) {
+                const QColor edge = image.pixelColor(int(at.x() * dpr), int(at.y() * dpr) + dy);
+                bordered |= qAbs(edge.red() - want.red()) < 30 && qAbs(edge.green() - want.green()) < 30 && qAbs(edge.blue() - want.blue()) < 30;
+            }
+        }
+        auto *search = hub.findChild<QLineEdit *>("hubSearch");
+        auto *filters = hub.findChild<QPushButton *>("hubFilters");
+        check(bordered, "Models | Datasets sits in a bordered group (D2)");
+        check(search && search->placeholderText() == "Search Hugging Face models: qwen, llama, coder…" && hub.findChild<QComboBox *>("hubSort") &&
+              filters && filters->property("themeIcon").toString() == "list-filter",
+              "the toolbar has the Hugging Face search, the sort and Filters with a filter icon (D2)");
+        auto *count = hub.findChild<QLabel *>("hubActiveFilters");
+        QLabel *total = nullptr;
+        for (auto *label : hub.findChildren<QLabel *>()) if (label->accessibleName() == "Result count") total = label;
+        auto *strip = hub.findChild<QWidget *>("hubDeviceStrip");
+        check(count && total && strip && !strip->isVisibleTo(&hub) &&
+              total->mapTo(&hub, QPoint(total->width(), 0)).x() >= hub.width() - 40 && count->mapTo(&hub, QPoint()).x() <= 40,
+              "the summary line holds the active filters on the left and the count on the right, with no hardware strip (D3): " + (total ? total->text() : QString()));
+        QWidget *libraryRow = rowFor("test/model-0");
+        auto *name = libraryRow ? libraryRow->findChild<QLabel *>("hubModelName") : nullptr;
+        auto *local = libraryRow ? libraryRow->findChild<QLabel *>("hubLocalPill") : nullptr;
+        check(name && local && local->isVisibleTo(&hub) && local->mapTo(libraryRow, QPoint()).x() - name->mapTo(libraryRow, QPoint(name->width(), 0)).x() <= 12,
+              "In library sits right after the model's name (D6)");
+        QLabel *fit = nullptr;
+        if (libraryRow) for (auto *label : libraryRow->findChildren<QLabel *>()) if (label->property("hubFit").toBool()) fit = label;
+        check(fit && fit->objectName() == "statusBadge" && fit->text() == "Fits" && fit->property("tone").toString() == "ok" &&
+              fit->parentWidget() && fit->geometry().right() >= fit->parentWidget()->width() - 2,
+              "On this PC is an outlined badge at the right of its column: Fits green (D5)");
+        check(HubUi::countLabel(3400) == "3.4k" && HubUi::countLabel(980000) == "980k" && HubUi::countLabel(2100000) == "2.1M" && HubUi::countLabel(870) == "870",
+              "counts read 3.4k, 980k, 2.1M and 870 (D8)");
+        auto *discovery = hub.findChild<QWidget *>("hubListHeader") ? hub.findChild<QWidget *>("hubListHeader")->parentWidget() : nullptr;
+        check(discovery && discovery->layout() && discovery->layout()->contentsMargins().bottom() >= 12,
+              "the list keeps room under its last row (D9)");
     }
     auto capture = [&hub, &directory](const QString &name) {
         if (directory.isEmpty()) return;
@@ -338,7 +429,20 @@ int runModelHubChecks(const QString &directory) {
         hub.grab().save(QDir(directory).filePath(name + (Theme::isDark() ? "-dark" : "-light") + ".png"));
     };
     capture("modelhub-discover");
-    check(hub.findChildren<QCheckBox *>("hubCardCompare").isEmpty(), "comparison uses buttons instead of checkboxes");
+    check(hub.findChildren<QCheckBox *>("hubCardCompare").isEmpty() && hub.findChildren<QPushButton *>("hubCardCompare").isEmpty(),
+          "rows have no Compare button; Compare lives on the model's page (D4)");
+    // Compare from a model's page: open it, press Compare, come back to the list.
+    const auto compareFromPage = [&hub](const QString &repo) {
+        hub.revealRepositoryFrom(repo, QString());
+        // Let the page finish loading (its replies would otherwise land on a later page of the same model).
+        waitFor([&] { auto *download = hub.findChild<QPushButton *>("hubDownloadModel"); return download && download->isEnabled() && hub.findChild<QPushButton *>("hubDetailCompare"); });
+        waitFor([&] { auto *note = hub.findChild<QLabel *>("hubSimilarNote"); return note && !note->text().contains("Finding"); });
+        pump(300);
+        if (auto *compare = hub.findChild<QPushButton *>("hubDetailCompare")) compare->click();
+        pump(40);
+        if (auto *back = hub.findChild<QPushButton *>("hubBack")) back->click();
+        pump(120);
+    };
     for (auto *tag : hub.findChildren<QLabel *>("hubLocalPill")) {
         if (tag->isVisibleTo(&hub)) check(!tag->wordWrap() && tag->height() < 28 && tag->text() == tag->toolTip(), "In library stays compact and readable on one line");
     }
@@ -386,9 +490,8 @@ int runModelHubChecks(const QString &directory) {
         dialog->reject();
     });
     hub.findChild<QPushButton *>("hubDeviceDetails")->click();
-    for (auto *checkbox : hub.findChildren<QPushButton *>("hubCardCompare")) {
-        if (checkbox->isVisibleTo(&hub) && (checkbox->accessibleName() == "Compare test/model-0" || checkbox->accessibleName() == "Compare " + fixture.thirdRepo)) checkbox->click();
-    }
+    compareFromPage("test/model-0");
+    compareFromPage(fixture.thirdRepo);
     check(hub.findChild<QPushButton *>("hubCompareModels")->isEnabled(), "two selected cards enable comparison");
     capture("modelhub-selected");
     QTimer::singleShot(80, [&] {
@@ -417,9 +520,7 @@ int runModelHubChecks(const QString &directory) {
         dialog->reject();
     });
     hub.findChild<QPushButton *>("hubCompareModels")->click();
-    for (auto *checkbox : hub.findChildren<QPushButton *>("hubCardCompare")) {
-        if (checkbox->isVisibleTo(&hub) && checkbox->accessibleName() == "Compare test/model-1") checkbox->click();
-    }
+    compareFromPage("test/model-1");
     QTimer::singleShot(80, [&] {
         auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
         if (!dialog) { check(false, "three-model comparison opens"); return; }
@@ -450,6 +551,7 @@ int runModelHubChecks(const QString &directory) {
     };
     check(details("test/model-1"), "clicking a model row opens its dedicated page");
     check(waitFor([&] { auto *button = hub.findChild<QPushButton *>("hubDownloadModel"); return button && button->isEnabled(); }), "metadata enables repository download");
+    pump(500);   // the page shows cached metadata first; let the fresh reply land (it rebuilds the page) before holding its tabs
     {   // Similar models is the page's last tab, and never lists the open model.
         auto *tabs = hub.findChild<QTabWidget *>("hubDetailTabs");
         if (tabs) tabs->setCurrentIndex(tabs->count() - 1);
@@ -480,18 +582,69 @@ int runModelHubChecks(const QString &directory) {
               "a model page has Overview, Files and variants, Specifications, Evaluations and Similar models: " + names.join(", "));
         auto *openHub = hub.findChild<QPushButton *>("hubOpenHub");
         auto *compareAction = hub.findChild<QPushButton *>("hubDetailCompare");
-        auto *download = hub.findChild<QPushButton *>("hubDownloadModel");
-        const auto top = [&hub](QWidget *w) { return w ? w->mapTo(&hub, QPoint()).y() : -1; };
-        check(openHub && openHub->text() == "Hugging Face" && compareAction && download &&
-              qAbs(top(openHub) - top(download)) < 8 && qAbs(top(compareAction) - top(download)) < 8,
-              "the page header offers Hugging Face, Compare and Download side by side");
+        // The header's orange action is the chosen file's Download (or the repository's own action).
+        QPushButton *download = hub.findChild<QPushButton *>("hubDownloadVariant");
+        if (!download || !download->isVisibleTo(&hub)) download = hub.findChild<QPushButton *>("hubDownloadModel");
+        auto *variant = hub.findChild<QComboBox *>("hubEstimateWeight");
+        const auto top = [&hub](QWidget *w) { return w ? w->mapTo(&hub, QPoint()).y() + w->height() / 2 : -1; };
+        check(openHub && openHub->text() == "Hugging Face" && compareAction && compareAction->text() == "Compare" && download &&
+              variant && variant->isVisibleTo(&hub) && download->isVisibleTo(&hub) && download->property("primary").toBool() &&
+              qAbs(top(openHub) - top(download)) <= 2 && qAbs(top(compareAction) - top(download)) <= 2 && qAbs(top(variant) - top(download)) <= 2 &&
+              openHub->property("themeIcon").toString() == "external-link" && download->text().startsWith("Download  "),
+              "the page header has Hugging Face, Compare, the variant picker and \"Download  <size>\" in one row (MD2): " + (download ? download->text() : QString()));
+        {   // MD1, MD3, MD4, MD7.
+            auto *toolbar = hub.findChild<QWidget *>("hubToolbar");
+            auto *back = hub.findChild<QPushButton *>("hubBack");
+            auto *title = hub.findChild<QLabel *>("hubDetailTitle");
+            auto *meta = hub.findChild<QLabel *>("hubDetailMeta");
+            check(toolbar && !toolbar->isVisibleTo(&hub) && back && back->text() == "Results" && !back->icon().isNull(),
+                  "a model's page hides the Models | Datasets switch and goes back with ‹ Results (MD1)");
+            QLabel *fit = nullptr;
+            for (auto *badge : hub.findChildren<QLabel *>("statusBadge")) if (badge->isVisibleTo(&hub) && title && badge->parentWidget() == title->parentWidget()) fit = badge;
+            check(title && QFontInfo(title->font()).pixelSize() <= 26 && fit && meta && meta->accessibleName().contains("updated 3mo ago"),
+                  "the title is page-title size with an outlined fit badge, and the meta line ends with when it was updated (MD3): " +
+                  (meta ? meta->accessibleName() : QString()));
+            bool setupCard = false;
+            for (auto *label : hub.findChildren<QLabel *>()) setupCard |= label->isVisibleTo(&hub) && label->text() == "Your local setup";
+            check(!setupCard && tabs && tabs->property("fullRule").toBool(), "no Your local setup card, and the tabs sit on a full-width divider (MD4, MD7)");
+            auto *estimate = hub.findChild<QLabel *>("hubMemoryEstimate");
+            auto *verdict = hub.findChild<QLabel *>("hubEstimateStatus");
+            auto *variantTable = hub.findChild<QTableWidget *>("hubVariantTable");
+            const auto below = [&](QWidget *w) { return w && variantTable && w->mapTo(&hub, QPoint()).y() >= variantTable->mapTo(&hub, QPoint(0, variantTable->height())).y(); };
+            check(estimate && verdict && estimate->isVisibleTo(&hub) && verdict->isVisibleTo(&hub) && !estimate->text().isEmpty() && !verdict->text().isEmpty() &&
+                  below(estimate) && below(verdict) && estimate->width() >= estimate->fontMetrics().horizontalAdvance(estimate->text()) &&
+                  verdict->width() >= verdict->fontMetrics().horizontalAdvance(verdict->text()),
+                  QString("the variant card says the chosen variant's memory verdict and total under its table (MD7): %1 / %2 at %3,%4 h%5")
+                      .arg(verdict ? verdict->text() : QString(), estimate ? estimate->text() : QString())
+                      .arg(estimate ? estimate->mapTo(&hub, QPoint()).y() : -1).arg(variantTable ? variantTable->mapTo(&hub, QPoint(0, variantTable->height())).y() : -1)
+                      .arg(estimate ? estimate->height() : -1));
+        }
         if (tabs) tabs->setCurrentIndex(0);
         pump(60);
         auto *variants = hub.findChild<QTableWidget *>("hubVariantTable");
         QStringList headers;
         for (int i = 0; variants && i < variants->columnCount(); ++i) headers << variants->horizontalHeaderItem(i)->text();
-        check(variants && variants->isVisibleTo(&hub) && headers == QStringList{"Variant", "Download", "Memory", "Fit"} && variants->rowCount() > 0,
-              "Overview lists the weight variants with memory and fit: " + headers.join(", "));
+        check(variants && variants->isVisibleTo(&hub) && headers == QStringList{"Variant", "Download", "Memory", "Quality", "Fit"} && variants->rowCount() > 0,
+              "Overview lists the weight variants with memory, quality and fit: " + headers.join(", "));
+        if (variants && variants->rowCount() > 0) {   // MD5
+            auto *name = variants->item(0, 0);
+            check(name && QFontInfo(name->font()).family() == QFontInfo(QFont(Theme::monoFont())).family() && variants->item(0, 3)->text() == "Good" &&
+                  variants->item(0, 0)->background().color() == QColor(Theme::surfaceFillHover()),
+                  "variant names are mono, Quality reads Good for Q4_K_M, and the chosen variant's row is highlighted (MD5)");
+        }
+        check(ModelFacts::quantQuality("Q4_K_M") == "Good" && ModelFacts::quantQuality("Q5_K_M") == "Better" && ModelFacts::quantQuality("Q8_0") == "Near original" &&
+              ModelFacts::quantQuality("F16") == "Original" && ModelFacts::quantQuality("UD-Q4_K_XL") == "Good" && ModelFacts::quantQuality("IQ2_XS") == "Low" &&
+              ModelFacts::quantQuality("model.safetensors").isEmpty(), "quality words follow the quant: Q4 Good, Q5 Better, Q8 Near original, F16 Original");
+        {   // MD6: flat rows with a divider under each and the value at the right.
+            bool flat = true; int count = 0;
+            for (auto *row : hub.findChildren<QWidget *>("hubGlanceRow")) {
+                if (!row->isVisibleTo(&hub)) continue;
+                ++count;
+                auto *value = row->findChild<QLabel *>("hubValue");
+                flat &= row->property("rowDivider").toBool() && value && (value->alignment() & Qt::AlignRight) && value->geometry().right() >= row->width() - 2;
+            }
+            check(count >= 8 && flat, QString("At a glance is %1 flat rows, values at the right, divided (MD6)").arg(count));
+        }
         QStringList goodFor, glance;
         for (auto *chip : hub.findChildren<QLabel *>("hubGoodFor")) if (chip->isVisibleTo(&hub)) goodFor << chip->text();
         for (auto *label : hub.findChildren<QLabel *>("hubGlanceKey")) if (label->isVisibleTo(&hub)) glance << label->text();
@@ -551,9 +704,9 @@ int runModelHubChecks(const QString &directory) {
     pump(150);
     {
         bool listed = false;
-        for (auto *text : downloads.findChildren<QLabel *>()) listed = listed || (text->isVisibleTo(&downloads) && text->text() == "test/model-1");
+        for (auto *row : downloads.findChildren<QFrame *>("downloadRow")) listed = listed || (row->isVisibleTo(&downloads) && row->property("repo").toString() == "test/model-1");
         check(listed, "Downloads lists the active download");
-        check(waitFor([&] { for (auto *text : downloads.findChildren<QLabel *>()) if (text->isVisibleTo(&downloads) && text->text() == "test/interrupted") return true; return false; }),
+        check(waitFor([&] { for (auto *row : downloads.findChildren<QFrame *>("downloadRow")) if (row->isVisibleTo(&downloads) && row->property("repo").toString() == "test/interrupted") return true; return false; }),
               "Downloads lists unfinished downloads from the model cache");
         if (!directory.isEmpty()) downloads.grab().save(QDir(directory).filePath(QString("downloads-active-") + (Theme::isDark() ? "dark" : "light") + ".png"));
     }
@@ -591,8 +744,8 @@ int runModelHubChecks(const QString &directory) {
         bool offered = false;
         for (auto *button : downloads.findChildren<QPushButton *>())
             offered = offered || (button->property("failureAction").toBool() && button->isVisibleTo(&downloads) &&
-                                  button->text() == "Request access" && button->objectName() == "primaryBtn");
-        check(offered, "Downloads offers Request access on the failed row");
+                                  button->text() == "Request access" && button->property("outlined").toBool());
+        check(offered, "Downloads offers Request access on the failed row, outlined like every row action (DL3)");
         if (item) {
             DownloadManager::Item forged = *item;
             forged.errorUrl = "https://example.com/huggingface.co/";
@@ -646,6 +799,7 @@ int runModelHubChecks(const QString &directory) {
             for (auto *row : hub.findChildren<QWidget *>("hubModelRow"))
                 if (row->isVisibleTo(&hub) && (!target || row->y() > target->y())) target = row;   // the last row
             list->ensureWidgetVisible(target, 0, 0);
+            list->verticalScrollBar()->setValue(list->verticalScrollBar()->maximum());   // rows are short enough to all fit; scroll to the end
             pump();
             const int position = list->verticalScrollBar()->value();
             check(position > 0, "list is scrolled down before opening a model");
@@ -671,21 +825,12 @@ int runModelHubChecks(const QString &directory) {
                   qUtf8Printable(QString("scrolling a model page leaves the list at the top (%1)").arg(list->verticalScrollBar()->value())));
         }
     }
-    {   // The whole row opens the model; Compare inside the row keeps its own click.
+    {   // The whole row opens the model.
         const auto pageOpen = [&hub] { auto *back = hub.findChild<QPushButton *>("hubBack"); return back && back->isVisible(); };
         QWidget *row = rowFor("test/model-0");
-        auto *compare = row ? row->findChild<QPushButton *>("hubCardCompare") : nullptr;
         auto *meta = row ? row->findChild<QLabel *>("hubRowMeta") : nullptr;
         check(row && row->testAttribute(Qt::WA_Hover) && row->cursor().shape() == Qt::PointingHandCursor,
               "a Discover row shows a hover state and a pointing cursor as a whole");
-        if (compare) {
-            const bool was = compare->isChecked();
-            clickOn(compare);
-            pump(80);
-            check(!pageOpen() && compare->isChecked() != was, "Compare on a row toggles without opening the model");
-            clickOn(compare);
-            pump(80);
-        }
         if (meta) clickOn(meta);
         check(meta && waitFor(pageOpen), "clicking anywhere on a row opens its model page");
         if (auto *back = hub.findChild<QPushButton *>("hubBack")) back->click();
@@ -751,14 +896,14 @@ int runModelHubChecks(const QString &directory) {
             for (auto *button : hub.findChildren<QPushButton *>("hubBack")) if (button->isVisible()) back = button;
             return back;
         };
-        waitFor([&] { return visibleBack() && back->text() == "← Back to Library"; });
-        check(back && back->text() == "← Back to Library", "a model page opened from the Library offers Back to Library");
+        waitFor([&] { return visibleBack() && back->text() == "Library"; });
+        check(back && back->text() == "Library", "a model page opened from the Library goes back with ‹ Library");
         if (back) back->click();
         pump(80);
         check(returned == 1, "Back to Library asks to return to the Library");
         hub.revealRepository("test/model-1");
-        waitFor([&] { return visibleBack() && back->text() == "← Back to models"; });
-        check(back && back->text() == "← Back to models", "a page opened in the Hub itself keeps Back to models");
+        waitFor([&] { return visibleBack() && back->text() == "Results"; });
+        check(back && back->text() == "Results", "a page opened in the Hub itself goes back with ‹ Results");
         if (back) back->click();
         pump(80);
         check(returned == 1, "Back to models stays in the Hub");

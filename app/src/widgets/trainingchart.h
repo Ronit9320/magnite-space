@@ -22,6 +22,8 @@ public:
     int sampleCount() const;
     bool isAnimating() const;
     QSize minimumSizeHint() const override { return {180, 150}; }
+    // Opens this graph in a larger, resizable window (the chart's ⋯ menu).
+    void expand();
 protected:
     void paintEvent(QPaintEvent *) override;
     void showEvent(QShowEvent *) override;
@@ -33,10 +35,8 @@ private:
     QList<Sample> samples() const;
     QRectF plotRect() const;
     void updateHover();
-    void expand();
     void syncExpanded();
-    static QPair<double, double> stepRange(const QList<Sample> &values);
-    Button *m_expandButton = nullptr;
+    QPair<double, double> stepRange(const QList<Sample> &values) const;
     bool m_canExpand = true;   // false for the chart inside the expanded window
     QPointer<QDialog> m_expandedDialog;
     QPointer<TrainingChart> m_expandedChart;

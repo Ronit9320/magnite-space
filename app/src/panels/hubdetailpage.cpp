@@ -1,4 +1,5 @@
 #include "panels/hubdetailpage.h"
+#include "theme.h"
 
 #include "widgets/button.h"
 #include "widgets/tabwidget.h"
@@ -60,13 +61,23 @@ public:
 
 HubDetailPage::HubDetailPage(const QString &backText, QWidget *parent) : QWidget(parent) {
     setObjectName("hubDetailPage");
-    auto *layout = new QVBoxLayout(this);
-    layout->setContentsMargins(0, 0, 0, 16);
+    // Edge to edge (MD4: the divider under the tabs spans the page); the header and each tab inset 24px.
+    auto *outer = new QVBoxLayout(this);
+    outer->setContentsMargins(0, 0, 0, 16);
+    outer->setSpacing(0);
+    auto *header = new QWidget(this);
+    header->setObjectName("hubDetailHeader");
+    auto *layout = new QVBoxLayout(header);
+    layout->setContentsMargins(24, 14, 24, 0);
     layout->setSpacing(10);
+    outer->addWidget(header);
     auto *top = new QHBoxLayout;
     top->setSpacing(8);
     auto *back = new Button(backText, this);
     back->setFlat(true);
+    back->setProperty("themeIcon", "chevron-left");
+    back->setIcon(Theme::coloredIcon("chevron-left", QColor(Theme::textSecondary()), 14));
+    back->setIconSize(QSize(14, 14));
     back->setObjectName("hubBack");
     back->setAutoDefault(false);
     m_back = back;
@@ -95,8 +106,9 @@ HubDetailPage::HubDetailPage(const QString &backText, QWidget *parent) : QWidget
     m_tabs->setDocumentMode(true);
     m_tabs->tabBar()->setProperty("underline", true);
     m_tabs->tabBar()->setElideMode(Qt::ElideNone);
+    m_tabs->setProperty("fullRule", true);
     layout->addSpacing(4);
-    layout->addWidget(m_tabs, 1);
+    outer->addWidget(m_tabs, 1);
     // A tab opened from further down the page starts at its top, under the tab bar.
     connect(m_tabs, &QTabWidget::currentChanged, m_tabs, [tabs = m_tabs] {
         tabs->updateGeometry();
@@ -126,7 +138,7 @@ void HubDetailPage::setMeta(const QString &line) {
 QVBoxLayout *HubDetailPage::addTab(const QString &name) {
     auto *page = new TabPage(m_tabs);
     auto *layout = new QVBoxLayout(page);
-    layout->setContentsMargins(0, 18, 0, 0);
+    layout->setContentsMargins(24, 18, 24, 0);
     layout->setSpacing(18);
     QString title = name;
     m_tabs->addTab(page, title.replace('&', "&&"));

@@ -299,6 +299,21 @@ void MainWindow::runSelfTest() {
         }
 
         {
+            // SP3 in the real window: the open palette's card hangs just below the title-bar field, at its left edge,
+            // and the field's outline turns orange; Esc puts it back.
+            auto *field = qobject_cast<SearchField *>(findChild<QWidget *>("globalSearch"));
+            if (field) emit field->activated();
+            QCoreApplication::processEvents();
+            auto *card = m_searchPalette ? m_searchPalette->findChild<QFrame *>("searchPaletteCard") : nullptr;
+            const QPoint fieldAt = field ? field->mapTo(this, QPoint(0, 0)) : QPoint(), cardAt = card ? card->mapTo(this, QPoint(0, 0)) : QPoint(-1, -1);
+            const int gap = field ? cardAt.y() - (fieldAt.y() + field->height()) : -1;
+            checkC(field && card && card->isVisible() && field->isOpen() && cardAt.x() == fieldAt.x() && gap >= 0 && gap <= 4,
+                   qUtf8Printable(QString("SP3: in the window the search card drops below the field at its left edge (card %1,%2; field %3,%4)")
+                                      .arg(cardAt.x()).arg(cardAt.y()).arg(fieldAt.x()).arg(fieldAt.y())));
+            if (m_searchPalette) m_searchPalette->close();
+            checkC(field && !field->isOpen(), "SP3: closing the search returns the field's outline");
+        }
+        {
             // T1, B1: the title bar and the status bar span the window; the sidebar sits between them.
             auto *titleBar = findChild<QWidget *>("workspaceBar");
             auto *status = findChild<QWidget *>("appStatusBar");
@@ -615,7 +630,7 @@ void MainWindow::chatErrorSelfTest(std::shared_ptr<int> failures,
                                  scenario == 1 ? status.contains("audit HTTP failure") :
                                  scenario == 3 ? status.contains("unexpectedly") : status.contains("error");
             const bool activityStopped = probe->findChild<QWidget *>("chatActivity")->isHidden()
-                && send->text() == QStringLiteral("Send  ↑");
+                && send->accessibleName() == QStringLiteral("Send");
             probe->findChild<QPlainTextEdit *>("chatInput")->setPlainText("Retry message");
             const bool ok = ready && visible && activityStopped && send->isEnabled();
             if (!ok) ++*failures;

@@ -60,6 +60,7 @@
         <file alias="icons/database.svg">resources/icons/database.svg</file>
         <file alias="icons/user.svg">resources/icons/user.svg</file>
         <file alias="icons/download.svg">resources/icons/download.svg</file>
+        <file alias="icons/external-link.svg">resources/icons/external-link.svg</file>
         <file alias="icons/file-down.svg">resources/icons/file-down.svg</file>
         <file alias="icons/file-text.svg">resources/icons/file-text.svg</file>
         <file alias="icons/file-up.svg">resources/icons/file-up.svg</file>
@@ -96,6 +97,8 @@
         <file alias="icons/keyboard.svg">resources/icons/keyboard.svg</file>
         <file alias="icons/circle-help.svg">resources/icons/circle-help.svg</file>
         <file alias="icons/sparkles.svg">resources/icons/sparkles.svg</file>
+        <file alias="icons/plug.svg">resources/icons/plug.svg</file>
+        <file alias="icons/paperclip.svg">resources/icons/paperclip.svg</file>
         <file alias="icons/sliders-horizontal.svg">resources/icons/sliders-horizontal.svg</file>
         <file alias="icons/palette.svg">resources/icons/palette.svg</file>
         <file alias="icons/hard-drive.svg">resources/icons/hard-drive.svg</file>

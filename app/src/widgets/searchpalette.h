@@ -11,7 +11,8 @@ class QPushButton;
 class QScrollArea;
 class QVBoxLayout;
 
-// The title bar's search, open: drops over the search field, 640 px wide. A kind filter
+// The title bar's search, open: its input inside the search field, the results card (at least 640 px wide) just
+// below it. A kind filter
 // (Tab / Shift Tab), results grouped by kind with the match emphasised, footer hints.
 // Up/Down move, Enter opens, Esc closes and gives focus back to where it was.
 class SearchPalette : public QFrame {
@@ -47,6 +48,7 @@ private:
     SearchIndex *m_index;
     QLineEdit *m_input;
     QButtonGroup *m_kinds;
+    QFrame *m_card;
     QScrollArea *m_scroll;
     QWidget *m_results;
     QVBoxLayout *m_resultsLayout;

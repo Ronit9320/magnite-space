@@ -127,9 +127,11 @@ void Button::paintEvent(QPaintEvent *) {
     QColor base(primary?Theme::accentPrimary():danger?Theme::dangerFill():Theme::fieldFill());
     QColor hover(primary?Theme::accentHover():danger?Theme::dangerHover():Theme::fieldFillHover());
     // No outline: the fill sets the button apart. "outlined" fields (the title bar's search and model chip) keep a hairline.
-    QColor border(property("outlined").toBool() ? QColor(Theme::controlBorder()) : QColor(Qt::transparent));
-    QColor ink(primary?Theme::accentText():danger?Theme::dangerText():Theme::textPrimary());
-    if (ghost) { base.setAlpha(0); if (!property("outlined").toBool()) border.setAlpha(0); }
+    // "outlined": "accent" for an on state (Knowledge on), anything true for the quiet control outline.
+    const QVariant outline=property("outlined");
+    QColor border(outline.toString()=="accent" ? QColor(Theme::accentPrimary()) : outline.toBool() ? QColor(Theme::controlBorder()) : QColor(Qt::transparent));
+    QColor ink(primary?Theme::accentText():danger?Theme::dangerText():property("accentInk").toBool()?Theme::accentLabel():Theme::textPrimary());
+    if (ghost) { base.setAlpha(0); if (!outline.toBool() && outline.toString()!="accent") border.setAlpha(0); }
     QColor fill=mix(base,hover,m_hover->value());
     if (isDown()) fill=QColor(primary?Theme::accentActive():danger?Theme::dangerHover():Theme::surfaceFillActive());
     if (isCheckable() && isChecked()) { fill=QColor(primary?Theme::accentActive():Theme::surfaceFillActive()); }

@@ -1,6 +1,7 @@
 #include "widgets/busydots.h"
 #include "widgets/spinbox.h"
 #include "theme.h"
+#include "widgets/uikit.h"
 #include <QColor>
 #include "textformat.h"
 #include "widgets/combobox.h"
@@ -62,13 +63,15 @@ void RagPanel::setupUi() {
 
     layout->setSpacing(14);
     auto *documents = Surface::card(this);
+    m_documentsCard = documents;
     documents->parentWidget()->setObjectName("ragDocumentsCard");
     documents->setSpacing(10);
     auto *documentsHead = new QHBoxLayout();
     documentsHead->setSpacing(8);
     auto *documentsTitles = new QVBoxLayout();
+    m_documentsHead = documentsHead;
     documentsTitles->setSpacing(2);
-    auto *documentsTitle = new QLabel("Documents", this);
+    auto *documentsTitle = m_documentsTitle = new QLabel("Documents", this);
     documentsTitle->setObjectName("ragSectionTitle");
     documentsTitles->addWidget(documentsTitle);
     m_countLabel = new QLabel("Nothing indexed yet", this);
@@ -188,9 +191,10 @@ void RagPanel::setupUi() {
 
     // Try a question: preview the passages a prompt would receive.
     auto *retrieval = Surface::card(this);
+    m_tryCard = retrieval;
     retrieval->parentWidget()->setObjectName("ragTryCard");
     retrieval->setSpacing(8);
-    auto *tryTitle = new QLabel("Try a question", this);
+    auto *tryTitle = m_tryTitle = new QLabel("Try a question", this);
     tryTitle->setObjectName("ragSectionTitle");
     retrieval->addWidget(tryTitle);
     layout->addWidget(retrieval->parentWidget());
@@ -275,6 +279,8 @@ void RagPanel::setupUi() {
     settingsLayout->addWidget(modelCard->parentWidget());
     settingsLayout->addWidget(configCard);
     auto *settingsToggle = new Button("Retrieval settings", this);
+    m_settingsToggle = settingsToggle;
+    m_settingsBox = settings;
     settingsToggle->setObjectName("ragDisclosure");
     settingsToggle->setCheckable(true);
     settingsToggle->setFlat(true);
@@ -413,6 +419,7 @@ void RagPanel::refresh(bool preserveStatus) {
         for (const auto &value : arr) {
             if (!value.isObject()) continue;
             auto *card = new RagDocCard(value.toObject(), m_docHost);
+            card->setCompact(m_compact);
             connect(card, &RagDocCard::cardClicked, this, &RagPanel::onCardClicked);
             m_docLayout->addWidget(card);
             m_cards.append(card);
@@ -887,7 +894,9 @@ void RagPanel::setMutating(bool on) {
     for (QSpinBox *spin : {m_chunkSizeSpin, m_chunkOverlapSpin, m_topKSpin}) spin->setEnabled(!on && m_active);
 }
 
-void RagPanel::setDocumentScope(const QJsonValue &scope) {
+void RagPanel::setDocumentScope(const QJsonValue &scope_) {
+    // The chat's compact pane always uses every source; a saved per-chat scope is not applied.
+    const QJsonValue scope = m_compact ? QJsonValue() : scope_;
     if (scope != m_documentScope) {
         ++m_collectionRevision;
         m_resultLabel->setText("Search enabled sources to preview matching passages.");
@@ -903,6 +912,7 @@ void RagPanel::setDocumentScope(const QJsonValue &scope) {
 }
 
 int RagPanel::enabledSourceCount() const {
+    if (m_compact) return int(m_cards.size());
     int count = 0;
     for (const auto *card : m_cards) count += card->sourceToggle()->isChecked();
     return count;
@@ -928,8 +938,9 @@ void RagPanel::updateEmptyState() {
     m_clearButton->setEnabled(hasDocs && !m_mutating);
     m_docScroll->setVisible(hasDocs);
     m_emptyState->setVisible(!hasDocs);
-    m_listActions->setVisible(hasDocs);
+    m_listActions->setVisible(hasDocs && !m_compact);
     m_selectionHint->setVisible(hasDocs && !hasSelection());
+    updateCompactCount();
     int enabled = 0;
     for (const auto *card : m_cards) enabled += card->sourceToggle()->isChecked();
     QString count = hasDocs ? QString("%1 document%2").arg(m_cards.size()).arg(m_cards.size() == 1 ? "" : "s")
@@ -968,5 +979,68 @@ void RagPanel::changeEvent(QEvent *event) {
     if (event->type() != QEvent::StyleChange && event->type() != QEvent::PaletteChange) return;
     for (auto *icon : findChildren<QLabel *>("ragEmptyIcon"))
         icon->setPixmap(Theme::coloredIcon("database", QColor(Theme::accentLabel()), 20).pixmap(20, 20));
-    if (m_addButton) m_addButton->setIcon(Theme::coloredIcon("plus", QColor(Theme::accentText()), 14));
+    if (m_addButton) m_addButton->setIcon(Theme::coloredIcon("plus", QColor(m_compact ? Theme::textSecondary() : Theme::accentText()), 14));
+}
+
+void RagPanel::setCompact(bool compact) {
+    if (!compact || m_compact) return;
+    m_compact = true;
+    setProperty("compact", true);
+    // K3: a SOURCES heading with how many are on, instead of the Documents title and count.
+    m_documentsTitle->hide();
+    m_countLabel->hide();
+    auto *head = new QWidget(this);
+    auto *headRow = new QHBoxLayout(head);
+    headRow->setContentsMargins(0, 0, 0, 0);
+    auto *title = UiKit::eyebrow("Sources", head);
+    title->setObjectName("ragSourcesTitle");
+    UiKit::makeEyebrow(title);
+    m_sourcesOn = UiKit::eyebrow({}, head);
+    m_sourcesOn->setObjectName("ragSourcesOn");
+    UiKit::makeEyebrow(m_sourcesOn);
+    headRow->addWidget(title);
+    headRow->addStretch(1);
+    headRow->addWidget(m_sourcesOn);
+    m_documentsCard->insertWidget(0, head);
+    // K4: Add files is an outlined, full-width button under the list.
+    m_documentsHead->removeWidget(m_addButton);
+    m_addButton->setObjectName("ragAddFiles");
+    m_addButton->setText("Add files");
+    m_addButton->setFlat(true);
+    m_addButton->setProperty("outlined", true);
+    m_addButton->setProperty("themeIcon", "plus");
+    m_addButton->setIcon(Theme::coloredIcon("plus", QColor(Theme::textSecondary()), 14));
+    m_addButton->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    m_documentsCard->insertWidget(m_documentsCard->indexOf(m_listActions), m_addButton);
+    // No removing, clearing or retrieval settings here: those live in Models › Knowledge.
+    m_listActions->hide();
+    m_settingsToggle->hide();
+    m_settingsBox->hide();
+    // K5: one "Try a question" box under "Preview what the model will read"; Enter searches.
+    m_tryTitle->setText("Preview what the model will read");
+    m_tryTitle->setObjectName("ragHint");
+    m_queryButton->hide();
+    m_queryEdit->setPlaceholderText("Try a question");
+    m_queryEdit->addAction(Theme::coloredIcon("search", QColor(Theme::textMuted()), 14), QLineEdit::LeadingPosition);
+    connect(m_queryEdit, &QLineEdit::returnPressed, this, &RagPanel::onTestQuery, Qt::UniqueConnection);
+    // The two cards lose their surfaces: the pane itself is the surface.
+    for (QVBoxLayout *card : {m_documentsCard, m_tryCard}) {
+        card->parentWidget()->setProperty("flatCard", true);
+        card->setContentsMargins(0, 0, 0, 0);
+    }
+    m_docScroll->setMaximumHeight(QWIDGETSIZE_MAX);
+    for (auto *card : m_cards) card->setCompact(true);
+    setDocumentScope({});
+    updateCompactCount();
+    connect(this, &RagPanel::sourceScopeChanged, this, &RagPanel::updateCompactCount);
+    style()->unpolish(this);
+    style()->polish(this);
+    for (auto *child : findChildren<QWidget *>()) { style()->unpolish(child); style()->polish(child); }
+}
+
+void RagPanel::updateCompactCount() {
+    if (m_sourcesOn) {
+        m_sourcesOn->setText(m_cards.isEmpty() ? QString() : QString("%1 ON").arg(m_cards.size()));
+        m_sourcesOn->setAccessibleName(m_cards.isEmpty() ? QString() : QString("%1 on").arg(m_cards.size()));
+    }
 }

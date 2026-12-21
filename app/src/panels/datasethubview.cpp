@@ -294,7 +294,7 @@ DatasetHubView::DatasetHubView(QWidget *parent) : QWidget(parent) {
     // Downloads run above the list, like the model download strip.
     m_downloadsBox = new QWidget(m_list);
     m_downloadsList = new QVBoxLayout(m_downloadsBox);
-    m_downloadsList->setContentsMargins(0, 0, 0, 0);
+    m_downloadsList->setContentsMargins(24, 0, 24, 0);
     m_downloadsList->setSpacing(8);
     m_downloadsBox->hide();
     layout->addWidget(m_downloadsBox);
@@ -306,10 +306,15 @@ DatasetHubView::DatasetHubView(QWidget *parent) : QWidget(parent) {
     m_search = new QLineEdit(m_discover);
     m_search->setObjectName("datasetSearch");
     m_search->setAccessibleName("Search Hugging Face datasets");
-    m_search->setPlaceholderText("Search datasets, publishers or topics, e.g. alpaca, ultrachat");
+    m_search->setPlaceholderText("Search datasets: alpaca, ultrachat, support…");
     m_search->setClearButtonEnabled(true);
     m_search->addAction(Theme::coloredIcon("search", QColor(Theme::textMuted()), 16), QLineEdit::LeadingPosition);
-    discover->addWidget(m_search);
+    {
+        auto *searchRow = new QHBoxLayout;
+        searchRow->setContentsMargins(24, 0, 24, 0);
+        searchRow->addWidget(m_search);
+        discover->addLayout(searchRow);
+    }
     discover->addSpacing(10);
     m_searchDelay = new QTimer(this);
     m_searchDelay->setSingleShot(true);
@@ -317,9 +322,22 @@ DatasetHubView::DatasetHubView(QWidget *parent) : QWidget(parent) {
     connect(m_searchDelay, &QTimer::timeout, this, [this] { search(); });
     connect(m_search, &QLineEdit::textChanged, m_searchDelay, qOverload<>(&QTimer::start));
     connect(m_search, &QLineEdit::returnPressed, this, [this] { m_searchDelay->stop(); search(); });
+    // DS2: what the list holds on the left, how many on the right.
+    m_resultNote = label({}, "hubMeta", m_discover);
+    m_resultNote->setObjectName("datasetResultNote");
+    m_resultNote->setWordWrap(false);
     m_resultCount = label({}, "hubMeta", m_discover);
     m_resultCount->setObjectName("datasetResultCount");
-    discover->addWidget(m_resultCount);
+    m_resultCount->setWordWrap(false);
+    m_resultCount->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Preferred);
+    {
+        auto *summary = new QHBoxLayout;
+        summary->setContentsMargins(24, 0, 24, 0);
+        summary->setSpacing(12);
+        summary->addWidget(m_resultNote, 1);
+        summary->addWidget(m_resultCount);
+        discover->addLayout(summary);
+    }
     discover->addSpacing(8);
     m_status = label({}, "statusLabel", m_discover);
     m_status->hide();
@@ -327,10 +345,12 @@ DatasetHubView::DatasetHubView(QWidget *parent) : QWidget(parent) {
     m_listHeader = new QWidget(m_discover);
     m_listHeader->setObjectName("datasetListHeader");
     discover->addWidget(m_listHeader);
+    m_listRule = UiKit::hairline(Qt::Horizontal, m_discover);
+    discover->addWidget(m_listRule);
     m_rowHost = new QWidget(m_discover);
     m_rows = new QVBoxLayout(m_rowHost);
     m_rows->setContentsMargins(0, 0, 0, 0);
-    m_rows->setSpacing(2);
+    m_rows->setSpacing(0);
     discover->addWidget(m_rowHost);
     discover->addSpacing(14);
     m_loadMore = new Button("Load more datasets", m_discover);
@@ -431,7 +451,7 @@ void DatasetHubView::renderResults(int from) {
         delete m_listHeader->layout();
         qDeleteAll(m_listHeader->findChildren<QWidget *>(QString(), Qt::FindDirectChildrenOnly));
         auto *head = new QHBoxLayout(m_listHeader);
-        head->setContentsMargins(14, 0, 14, 4);
+        head->setContentsMargins(24, 4, 24, 8);
         head->setSpacing(10);
         auto *name = label("Dataset", "hubColumnHead", m_listHeader);
         UiKit::makeEyebrow(name);
@@ -439,14 +459,21 @@ void DatasetHubView::renderResults(int from) {
         head->addWidget(name, 1);
         for (const auto &[text, width] : QList<QPair<QString, int>>{{"Shape", columns.shape}, {"Rows", columns.rows}, {"Size", columns.size},
                  {"License", columns.license}, {"Downloads", columns.downloads}, {"Status", columns.status}})
-            if (auto *columnHead = cell(text, width, m_listHeader, "hubColumnHead")) { UiKit::makeEyebrow(columnHead); head->addWidget(columnHead); }
+            if (auto *columnHead = cell(text, width, m_listHeader, "hubColumnHead")) {
+                UiKit::makeEyebrow(columnHead);
+                if (text == "Status") columnHead->setAlignment(Qt::AlignRight | Qt::AlignVCenter);   // over the right-aligned badges
+                head->addWidget(columnHead);
+            }
     }
     const int count = m_results.size();
-    if (!m_searching)
-        m_resultCount->setText(count == 0 ? (m_query.isEmpty() ? QStringLiteral("No datasets found.") : "No datasets match “" + m_query + "”. Try other words, or an exact org/name.")
-                               : countOf(count, "dataset") + (m_hasMore ? QStringLiteral(" shown") : QString()) + (m_query.isEmpty() ? QStringLiteral(" · Popular for fine-tuning; web-scale pre-training corpora are left out until you search")
-                                                                                 : " · “" + m_query + "”"));
+    if (!m_searching) {
+        m_resultNote->setText(count == 0 ? (m_query.isEmpty() ? QStringLiteral("No datasets found.") : "No datasets match “" + m_query + "”. Try other words, or an exact org/name.")
+                              : m_query.isEmpty() ? QStringLiteral("Popular for fine-tuning; web-scale pre-training corpora are left out until you search")
+                                                  : "“" + m_query + "”");
+        m_resultCount->setText(count == 0 ? QString() : countOf(count, "dataset") + (m_hasMore ? QStringLiteral(" shown") : QString()));
+    }
     m_listHeader->setVisible(count > 0);
+    m_listRule->setVisible(count > 0);
     for (int index = from; index < count; ++index) {
         const auto item = m_results[index].toObject();
         const auto repo = item.value("repo").toString();
@@ -454,8 +481,9 @@ void DatasetHubView::renderResults(int from) {
         row->setProperty("repo", repo);
         row->setProperty("selected", repo == m_selectedRepo);
         row->setAccessibleName(repo);
+        UiKit::setRowDivider(row);
         auto *line = new QHBoxLayout(row);
-        line->setContentsMargins(14, 9, 14, 9);
+        line->setContentsMargins(24, 10, 24, 10);
         line->setSpacing(10);
         auto *identity = new QVBoxLayout;
         identity->setSpacing(3);
@@ -464,12 +492,14 @@ void DatasetHubView::renderResults(int from) {
         auto *name = new HubElideLabel("hubModelName", row);
         name->setFullText(title(item));
         name->setFitTip(repo);
-        top->addWidget(name, 1);
+        name->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);   // whole when it fits; a tag follows it
+        top->addWidget(name, 0);
         if (item.value("gated").toBool()) {
             auto *gated = pill("Needs access", row);
             gated->setToolTip("The publisher asks you to request access on Hugging Face first");
-            top->addWidget(gated);
+            top->addWidget(gated, 0, Qt::AlignVCenter);
         }
+        top->addStretch(1);
         identity->addLayout(top);
         QStringList facts{item.value("author").toString(repo.section('/', 0, 0))};
         const auto topics = labels(item.value("tasks"));
@@ -496,9 +526,22 @@ void DatasetHubView::renderResults(int from) {
         line->addWidget(licenseCell);
         line->addWidget(cell(countLabel(item.value("downloads").toDouble()), columns.downloads, row));
         const QString status = downloaded(repo) ? QStringLiteral("In library") : readiness(item.value("format").toString());
-        auto *statusCell = cell(status, columns.status, row, "hubFitBadge");
-        statusCell->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
-        statusCell->setProperty("state", status == "In library" || status == "Ready to train" ? "ok" : status == "Needs columns" ? "warn" : "");
+        // DS1: the status is an outlined badge at the right: In library green, Ready to train neutral, Needs columns amber.
+        auto *statusCell = new QWidget(row);
+        statusCell->setFixedWidth(columns.status);
+        auto *statusLayout = new QHBoxLayout(statusCell);
+        statusLayout->setContentsMargins(0, 0, 0, 0);
+        statusLayout->addStretch(1);
+        if (status == QStringLiteral("—") || status.isEmpty()) {
+            auto *dash = label(QStringLiteral("—"), "hubRowValue", statusCell);
+            dash->setWordWrap(false);
+            dash->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Preferred);
+            statusLayout->addWidget(dash);
+        } else {
+            auto *badge = UiKit::badge(status, status == "In library" ? "ok" : status == "Needs columns" ? "warn" : "muted", statusCell);
+            badge->setProperty("datasetStatus", true);
+            statusLayout->addWidget(badge);
+        }
         line->addWidget(statusCell);
         m_rows->addWidget(row);
         row->show();
@@ -580,7 +623,7 @@ void DatasetHubView::renderDetails() {
     m_page = nullptr;
     const auto &data = m_detail;
     const auto repo = m_detailRepo;
-    m_page = new HubDetailPage("← Back to datasets", m_details);
+    m_page = new HubDetailPage("Results", m_details);
     connect(m_page->backButton(), &QPushButton::clicked, this, &DatasetHubView::backToList);
     m_detailLayout->addWidget(m_page);
 
@@ -613,17 +656,27 @@ void DatasetHubView::renderDetails() {
     // ---- Heading: Hugging Face and Download for training; the name, In library, one line of facts.
     auto *page = new Button("Hugging Face", m_page);
     page->setObjectName("datasetDetailPage");
+    page->setProperty("outlined", true);
+    page->setProperty("themeIcon", "external-link");
+    page->setIcon(Theme::coloredIcon("external-link", QColor(Theme::textSecondary()), 14));
     page->setAccessibleName("Open " + repo + " on Hugging Face");
     connect(page, &QPushButton::clicked, this, [repo] { QDesktopServices::openUrl(QUrl("https://huggingface.co/datasets/" + repo)); });
     m_page->addAction(page);
     auto *download = new Button("Download for training", m_page);
     download->setObjectName("datasetDetailDownload");
     download->setProperty("primary", true);
+    download->setProperty("themeIcon", "download");
+    download->setProperty("themeIconTone", "onAccent");
+    download->setIcon(Theme::coloredIcon("download", QColor(Theme::accentText()), 14));
     connect(download, &QPushButton::clicked, this, [this, repo] { openDownload(repo); });
     m_page->addAction(download);
     m_page->setTitle(title(data), repo);
     if (auto *heading = m_page->findChild<QLabel *>("hubDetailTitle")) heading->setAccessibleName("Dataset " + repo);
-    if (downloaded(repo)) m_page->addBadge(pill("In library", m_page, "hubLocalPill"));
+    if (downloaded(repo)) {
+        auto *local = UiKit::tag("In library", "ok", m_page);
+        local->setObjectName("hubLocalPill");
+        m_page->addBadge(local);
+    }
     if (data.value("gated").toBool()) m_page->addBadge(pill("Needs access", m_page));
     QStringList facts{data.value("author").toString(repo.section('/', 0, 0))};
     if (const auto topics = labels(data.value("tasks")); !topics.isEmpty()) facts << topics.first();

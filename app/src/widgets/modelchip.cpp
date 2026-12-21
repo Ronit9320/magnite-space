@@ -96,7 +96,9 @@ void ModelChip::sync() {
     case AppState::Model::Generating:
         m_display = loaded.name + " · " + loaded.engine + (loaded.adapter.isEmpty() ? QString() : " · " + loaded.adapter);
         m_nameText = loaded.name;
-        m_engineText = loaded.engine + (loaded.adapter.isEmpty() ? QString() : " · " + loaded.adapter);
+        // AS1: while a reply is written the chip reads "responding" with an orange dash in place of the engine.
+        m_engineText = model == AppState::Model::Generating ? tr("responding")
+                                                            : loaded.engine + (loaded.adapter.isEmpty() ? QString() : " · " + loaded.adapter);
         tip = m_display + (model == AppState::Model::Generating ? tr("\nResponding…") : QString());
         break;
     case AppState::Model::Failed:
@@ -136,13 +138,7 @@ QPixmap ModelChip::dotPixmap() const {
                                : model == AppState::Model::None ? Theme::textMuted()
                                                                 : Theme::statusSuccess();
         painter.setBrush(QColor(colour));
-        const qreal radius = model == AppState::Model::Generating ? 4.0 : 3.5;
-        painter.drawEllipse(QPointF(kIcon / 2.0, kIcon / 2.0), radius, radius);
-        if (model == AppState::Model::Generating) {   // a ring marks a reply in progress
-            painter.setBrush(Qt::NoBrush);
-            painter.setPen(QPen(QColor(colour), 1.2));
-            painter.drawEllipse(QPointF(kIcon / 2.0, kIcon / 2.0), 6.2, 6.2);
-        }
+        painter.drawEllipse(QPointF(kIcon / 2.0, kIcon / 2.0), 3.5, 3.5);
     }
     return pixmap;
 }
@@ -154,7 +150,13 @@ void ModelChip::applyText() {
     const int room = kMaxWidth - fixed;
     QString engine = m_engine->fontMetrics().elidedText(m_engineText, Qt::ElideRight, room / 3);
     const int engineWidth = engine.isEmpty() ? 0 : m_engine->fontMetrics().horizontalAdvance(engine) + 1;
-    m_engine->setText(engine);
+    if (m_state->model() == AppState::Model::Generating) {
+        m_engine->setTextFormat(Qt::RichText);
+        m_engine->setText(engine.toHtmlEscaped() + QString(" <span style=\"color:%1\">—</span>").arg(Theme::accentPrimary()));
+    } else {
+        m_engine->setTextFormat(Qt::PlainText);
+        m_engine->setText(engine);
+    }
     m_engine->setVisible(!engine.isEmpty());
     m_name->setText(m_name->fontMetrics().elidedText(m_nameText, Qt::ElideMiddle, qMax(40, room - engineWidth)));
     updateGeometry();

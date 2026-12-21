@@ -27,7 +27,7 @@ inline std::optional<double> latestLoss(const QJsonArray &history) {
 }
 
 inline QString lossLabel(const QString &status) {
-    return status == QLatin1String("running") || status == QLatin1String("queued") ? QStringLiteral("Latest loss")
+    return status == QLatin1String("running") || status == QLatin1String("queued") ? QStringLiteral("Training loss")
                                                                                    : QStringLiteral("Final loss");
 }
 
