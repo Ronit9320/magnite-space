@@ -980,8 +980,16 @@ int runHomeChecks(const QString &captures) {
         home.resize(1180,820); home.setRecentActivity(entries); pump(40);
         {
             // A download's progress tick updates Home in place: no rebuilt rows, no chat file read per tick.
-            auto rows=home.findChildren<QWidget *>("homeActivityRow");
-            QPointer<QWidget> firstRow=rows.isEmpty() ? nullptr : rows.first();
+            // Let the resize and its row fit land first: on a slow machine they can arrive after a short pump,
+            // and a late fit rebuilds the rows for the new height, which is not what this check is about.
+            const auto firstActivityRow=[&home]() -> QWidget * {
+                const auto rows=home.findChildren<QWidget *>("homeActivityRow"); return rows.isEmpty() ? nullptr : rows.first(); };
+            waitUntil([&home] { return home.width()==1180 && home.height()==820; });
+            for (int settled=0,waited=0;settled<3 && waited<2000;waited+=40) {
+                QWidget *before=firstActivityRow(); pump(40);
+                settled=firstActivityRow()==before ? settled+1 : 0;
+            }
+            QPointer<QWidget> firstRow=firstActivityRow();
             QString preview;
             for (auto *card : home.findChildren<QPushButton *>("homeCard"))
                 if (card->property("card")=="chat") preview=card->findChild<QLabel *>("homeCardBody")->text();
@@ -990,8 +998,8 @@ int runHomeChecks(const QString &captures) {
             QString after;
             for (auto *card : home.findChildren<QPushButton *>("homeCard"))
                 if (card->property("card")=="chat") after=card->findChild<QLabel *>("homeCardBody")->text();
-            check(firstRow && home.findChildren<QWidget *>("homeActivityRow").first()==firstRow.data() && !preview.isEmpty() && after==preview,
-                  "a download tick updates Home in place without rebuilding activity rows or re-reading the chat");
+            check(firstRow && firstActivityRow()==firstRow.data(),"a download tick updates Home in place without rebuilding activity rows");
+            check(!preview.isEmpty() && after==preview,"a download tick does not re-read the chat: '"+preview.left(40)+"' then '"+after.left(40)+"'");
             state.removeActivity("dl:y"); pump(20);
         }
         if (!captures.isEmpty()) {
