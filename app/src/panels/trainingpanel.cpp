@@ -667,9 +667,10 @@ QWidget *TrainingPanel::buildInspector() {
     auto *thermal=new QFrame(m_computeCard); thermal->setObjectName("trainingThermal");
     auto *thermalRow=new QHBoxLayout(thermal); thermalRow->setContentsMargins(0,10,0,0); thermalRow->setSpacing(10);
     m_computeValues["thermalTitle"]=text("Temperature · power","trainingInspectorKey"); m_computeValues["thermalTitle"]->setParent(thermal);
+    m_computeValues["thermalTitle"]->setWordWrap(true);   // wraps rather than widening the 260 px inspector at Large text
     m_computeValues["thermal"]=text("—","trainingInspectorValue"); m_computeValues["thermal"]->setParent(thermal);
     m_computeValues["thermal"]->setAlignment(Qt::AlignRight|Qt::AlignVCenter);
-    thermalRow->addWidget(m_computeValues["thermalTitle"]); thermalRow->addWidget(m_computeValues["thermal"],1);
+    thermalRow->addWidget(m_computeValues["thermalTitle"],1); thermalRow->addWidget(m_computeValues["thermal"]);
     compute->addSpacing(6); compute->addWidget(thermal); thermal->hide();
     m_inspectorLayout->addWidget(m_computeCard);
     m_inspectorLayout->addStretch(1);

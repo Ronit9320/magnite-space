@@ -2174,7 +2174,8 @@ int runUiCheck(const QString &captures) {
             auto *bar = library.findChild<QProgressBar *>("libraryStorageBar");
             const QString expectedUse = "21.6 GB used · 412 GB free";
             check(storage && storage->isVisible() && side && storage->mapTo(side, QPoint(0, storage->height())).y() >= side->height() - 16 &&
-                  use && use->text() == expectedUse && use->height() < 2 * use->fontMetrics().height() && bar && bar->isVisible() && bar->value() > 0 && folder && folder->text() == "~/.magnite" &&
+                  use && use->text() == expectedUse && use->height() < 2 * use->fontMetrics().height() && bar && bar->isVisible() && bar->value() > 0 && folder && folder->text() == QDir::toNativeSeparators("~/.magnite") &&   // "~\\.magnite" on Windows
+                 
                   QFontInfo(folder->font()).family() == QFontInfo(QFont(Theme::monoFont())).family(),
                   "storage is a card pinned at the bottom of the sections with a bar, \"" + expectedUse + "\" and a mono ~/.magnite (L4): " +
                   (use ? use->text() : QString()) + " | " + (folder ? folder->text() : QString()));

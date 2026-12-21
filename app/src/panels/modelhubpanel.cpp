@@ -543,7 +543,10 @@ void ModelHubPanel::search(bool append) {
     const auto generation = ++m_searchGeneration;
     m_searching = true;
     m_loaded = true;
-    if (!append) m_query = m_search->text().trimmed();
+    if (!append) {
+        m_searchDelay->stop();   // a search started now (Search, Enter, a filter) makes the pending type-ahead one redundant
+        m_query = m_search->text().trimmed();
+    }
     const int offset = append ? m_offset : 0;
     QUrlQuery query;
     query.addQueryItem("q", m_query);
