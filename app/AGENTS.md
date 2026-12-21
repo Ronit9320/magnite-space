@@ -22,12 +22,15 @@ does ML. Root `AGENTS.md` has build and verify commands; `CONTRIBUTING.md` has t
 | Reusable controls (buttons, toggles, charts, window chrome, …) | `widgets/` |
 | Self-tests, ui-checks, design audits | `testing/` — see `src/testing/AGENTS.md` |
 
-Workspaces by feature: Chat `chatpanel` (+ `chatbubble`, `messagerow`, `chattree`, `chatstore`,
+Workspaces by feature: Home `homepanel` (renders from `AppState`); Chat `chatpanel` (+ `chatbubble`, `messagerow`, `chattree`, `chatstore`,
 `chathistorycontroller`, `greeting`); Models `modelspanel`, `modelcard`; Model Hub `modelhubpanel`;
-Downloads `downloadspanel`; Library `librarypanel`; Training `trainingpanel`, `trainingrunpanel`;
+Downloads `downloadspanel`; Library `librarypanel`; Training `trainingpanel` (runs list, run view, inspector);
 Knowledge (RAG) `ragpanel`, `ragdoccard`, `ragparams`; Adapters `adapterspanel`, `adaptercard`;
 Docs `docspanel`, `docslibrary`, `widgets/docscontentview`; Settings `settingspanel`,
 `widgets/settingswindow`; Blueprints `blueprint*` — see `src/panels/AGENTS.md`.
+Title-bar search (Ctrl K): `searchindex` (ranking), `searchitems` (backend lists → items),
+`widgets/searchfield` + `widgets/searchpalette`; providers and routing in `MainWindow::refreshSearchItems` /
+`openSearchItem`. A new searchable kind needs an item list there and a route in `openSearchItem`.
 
 ## Talking to the backend
 

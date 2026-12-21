@@ -52,6 +52,7 @@
         <file alias="icons/arrow-up.svg">resources/icons/arrow-up.svg</file>
         <file alias="icons/bookmark.svg">resources/icons/bookmark.svg</file>
         <file alias="icons/box.svg">resources/icons/box.svg</file>
+        <file alias="icons/house.svg">resources/icons/house.svg</file>
         <file alias="icons/check.svg">resources/icons/check.svg</file>
         <file alias="icons/check-white.svg">resources/icons/check-white.svg</file>
         <file alias="icons/circle-stop.svg">resources/icons/circle-stop.svg</file>
@@ -59,6 +60,7 @@
         <file alias="icons/database.svg">resources/icons/database.svg</file>
         <file alias="icons/user.svg">resources/icons/user.svg</file>
         <file alias="icons/download.svg">resources/icons/download.svg</file>
+        <file alias="icons/external-link.svg">resources/icons/external-link.svg</file>
         <file alias="icons/file-down.svg">resources/icons/file-down.svg</file>
         <file alias="icons/file-text.svg">resources/icons/file-text.svg</file>
         <file alias="icons/file-up.svg">resources/icons/file-up.svg</file>
@@ -87,6 +89,16 @@
         <file alias="icons/square.svg">resources/icons/square.svg</file>
         <file alias="icons/trash.svg">resources/icons/trash.svg</file>
         <file alias="icons/info.svg">resources/icons/info.svg</file>
+        <file alias="icons/panel-left.svg">resources/icons/panel-left.svg</file>
+        <file alias="icons/chart-line.svg">resources/icons/chart-line.svg</file>
+        <file alias="icons/workflow.svg">resources/icons/workflow.svg</file>
+        <file alias="icons/chevrons-up-down.svg">resources/icons/chevrons-up-down.svg</file>
+        <file alias="icons/list-filter.svg">resources/icons/list-filter.svg</file>
+        <file alias="icons/keyboard.svg">resources/icons/keyboard.svg</file>
+        <file alias="icons/circle-help.svg">resources/icons/circle-help.svg</file>
+        <file alias="icons/sparkles.svg">resources/icons/sparkles.svg</file>
+        <file alias="icons/plug.svg">resources/icons/plug.svg</file>
+        <file alias="icons/paperclip.svg">resources/icons/paperclip.svg</file>
         <file alias="icons/sliders-horizontal.svg">resources/icons/sliders-horizontal.svg</file>
         <file alias="icons/palette.svg">resources/icons/palette.svg</file>
         <file alias="icons/hard-drive.svg">resources/icons/hard-drive.svg</file>

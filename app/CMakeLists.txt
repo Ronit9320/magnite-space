@@ -61,6 +61,13 @@ set(MAGNITE_SOURCES
     src/attachments.cpp
     src/attachments.h
     src/backend_client.cpp
+    src/appstate.cpp
+    src/appstate.h
+    src/searchindex.cpp
+    src/searchindex.h
+    src/searchitems.cpp
+    src/searchitems.h
+    src/panelhistory.h
     src/backend_manager.cpp
     src/dataset_downloads.cpp
     src/dataset_downloads.h
@@ -120,10 +127,18 @@ set(MAGNITE_SOURCES
     src/widgets/blueprintstyle.h
     src/widgets/blueprintview.cpp
     src/widgets/blueprintview.h
+    src/widgets/busydots.cpp
+    src/widgets/appstatusbar.cpp
+    src/widgets/appstatusbar.h
+    src/widgets/busydots.h
+    src/widgets/modelchip.cpp
+    src/widgets/modelchip.h
+    src/widgets/searchfield.cpp
+    src/widgets/searchfield.h
+    src/widgets/searchpalette.cpp
+    src/widgets/searchpalette.h
 
     # Workspaces and their parts
-    src/panels/adaptercard.cpp
-    src/panels/adapterspanel.cpp
     src/panels/basepanel.cpp
     src/panels/chatbubble.cpp
     src/panels/chathistorycontroller.cpp
@@ -148,12 +163,21 @@ set(MAGNITE_SOURCES
     src/panels/downloadspanel.h
     src/panels/greeting.cpp
     src/panels/greeting.h
+    src/panels/homepanel.cpp
+    src/panels/homepanel.h
+    src/panels/activityentry.h
     src/panels/librarypanel.cpp
     src/panels/messagerow.cpp
     src/panels/messagerow.h
     src/panels/modelcard.cpp
     src/panels/modelhubpanel.cpp
+    src/panels/hubfilterdialog.cpp
+    src/panels/hubfilterdialog.h
+    src/panels/hubdetailpage.cpp
+    src/panels/hubdetailpage.h
     src/panels/modelhubpanel.h
+    src/panels/modelsworkspace.cpp
+    src/panels/modelsworkspace.h
     src/panels/modelspanel.cpp
     src/panels/ragdoccard.cpp
     src/panels/ragpanel.cpp
@@ -161,8 +185,8 @@ set(MAGNITE_SOURCES
     src/panels/ragparams.h
     src/panels/settingspanel.cpp
     src/panels/trainingpanel.cpp
-    src/panels/trainingrunpanel.cpp
-    src/panels/trainingrunpanel.h
+    src/panels/newrundialog.cpp
+    src/panels/newrundialog.h
 
     # Shared widgets
     src/widgets/attachmenttray.cpp
@@ -201,6 +225,8 @@ set(MAGNITE_SOURCES
     src/widgets/namedialog.h
     src/widgets/overviewtile.cpp
     src/widgets/overviewtile.h
+    src/widgets/profilemenu.cpp
+    src/widgets/profilemenu.h
     src/widgets/progressbar.cpp
     src/widgets/progressbar.h
     src/widgets/settingssummary.cpp
@@ -220,6 +246,8 @@ set(MAGNITE_SOURCES
     src/widgets/studiocanvas.h
     src/widgets/surface.h
     src/widgets/tabwidget.cpp
+    src/widgets/uikit.cpp
+    src/widgets/uikit.h
     src/widgets/tabwidget.h
     src/widgets/themechoice.cpp
     src/widgets/themechoice.h
@@ -247,6 +275,7 @@ set(MAGNITE_SOURCES
     src/testing/docs_tests.cpp
     src/testing/docs_tests.h
     src/testing/dragevent.h
+    src/testing/dialogchrome.h
     src/testing/frameaudit.h
     src/testing/modelhub_tests.cpp
     src/testing/modelhub_tests.h

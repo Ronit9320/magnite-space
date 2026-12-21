@@ -3,13 +3,13 @@
 #include "testing/textfit.h"
 #include "backend_client.h"
 #include "linkedlabel.h"
-#include "panels/adaptercard.h"
 #include "panels/devicefilesview.h"
 #include "panels/modelcard.h"
 #include "panels/chatpanel.h"
 #include "panels/chatstore.h"
 #include "panels/settingspanel.h"
 #include "theme.h"
+#include "widgets/busydots.h"
 #include "widgets/settingssummary.h"
 #include "widgets/settingswindow.h"
 #include "widgets/shortcuts.h"
@@ -27,6 +27,7 @@
 #include <QJsonDocument>
 #include <QKeyEvent>
 #include <QLabel>
+#include <QProgressBar>
 #include <QLineEdit>
 #include <QLocale>
 #include <QMessageBox>
@@ -132,6 +133,15 @@ int runSettingsChecks(BackendClient* client, const QString& captures) {
         summary.setInstallJob(QJsonObject{{"id", "torch"}, {"state", "running"}, {"log_tail", ""}});
         check(summary.packageStatus("torch") == "Installing…" && summary.cancelButton() && !summary.installButton("torch"),
               "a running install shows progress and Cancel instead of Install");
+        {
+            bool indeterminate = false;
+            for (auto* bar : summary.findChildren<QProgressBar*>())
+                indeterminate |= bar->minimum() == 0 && bar->maximum() == 0;
+            auto* busy = summary.findChild<BusyMessage*>();
+            auto* busyText = busy ? busy->findChild<QLabel*>("busyMessageText") : nullptr;
+            check(!indeterminate && busy && !busy->isHidden() && busyText && busyText->text() == "Installing torch…",
+                  "a running install names the work beside busy dots, not an endless bar");
+        }
         summary.cancelButton()->click();
         check(cancelled == "cancel", "Cancel reaches the panel");
         summary.setPackages(QJsonArray{row("torch", "missing", "", "", true), row("llama.cpp", "missing", "", "", true)});
@@ -171,15 +181,7 @@ int runSettingsChecks(BackendClient* client, const QString& captures) {
                   Linked::label(QJsonObject{{"source", "huggingface"}, {"path", "/h"}, {"meta", QJsonObject{}}}, home).isEmpty(),
               "items the app owns get no linked label");
 
-        AdapterCard linkedAdapter(QJsonObject{{"id", "lnk-1"}, {"base_model", "org/llama"},
-                                              {"path", "/home/u/Projects/Robin_LoRA/a"},
-                                              {"meta", QJsonObject{{"linked", true}, {"base_available", false}}}});
-        AdapterCard ownAdapter(QJsonObject{{"id", "own"}, {"base_model", "org/llama"}, {"path", "/x"}});
-        QString wanted;
-        QObject::connect(&linkedAdapter, &AdapterCard::findBaseRequested, [&](const QString& repo) { wanted = repo; });
-        if (linkedAdapter.findBaseButton()) linkedAdapter.findBaseButton()->click();
-        check(wanted == "org/llama" && !ownAdapter.findBaseButton(),
-              "a linked adapter without its base model offers Find base model for that repo");
+        // Moved (Task 5.1): "a linked adapter without its base model offers Find base model" is a Library check.
         ModelCard missingModel(QJsonObject{{"id", "local:x"}, {"name", "x"}, {"source", "local"}, {"path", "/gone/x.gguf"},
                                            {"missing", true}, {"meta", QJsonObject{{"linked", true}}}}, false);
         bool loadDisabled = false, removeWording = false;

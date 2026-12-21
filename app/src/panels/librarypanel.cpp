@@ -1,836 +1,1337 @@
 #include "panels/librarypanel.h"
-#include "textformat.h"
 
 #include "backend_client.h"
-#include "panels/adaptercard.h"
-#include "panels/chatstore.h"
-#include "panels/adapterspanel.h"
+#include "linkedlabel.h"
+#include "panels/devicefilesview.h"
 #include "panels/modelcard.h"
 #include "panels/modelspanel.h"
-#include "theme.h"
-#include "widgets/edgescrollbar.h"
-#include "widgets/button.h"
-#include "widgets/combobox.h"
-#include "widgets/librarydialog.h"
+#include "modelfacts.h"
+#include "widgets/chathistorylist.h"
 #include "widgets/progressbar.h"
-#include "widgets/surface.h"
-#include "widgets/tabwidget.h"
+#include "textformat.h"
+#include "theme.h"
+#include "widgets/uikit.h"
+#include "widgets/busydots.h"
+#include "widgets/button.h"
+#include "widgets/confirmation.h"
+#include "widgets/edgescrollbar.h"
+#include "widgets/librarydialog.h"
 
 #include <algorithm>
-#include <QCheckBox>
 #include <QDateTime>
-#include <QHBoxLayout>
 #include <QDesktopServices>
-#include <QPlainTextEdit>
-#include <QStyle>
-#include <QTimer>
-#include <QUrl>
+#include <QEvent>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QAction>
+#include <QGridLayout>
+#include <QFrame>
+#include <QMenu>
+#include <QHBoxLayout>
+#include <QHeaderView>
 #include <QJsonDocument>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
+#include <QLocale>
+#include <QPainter>
+#include <QRegularExpression>
 #include <QScrollArea>
-#include <QPointer>
 #include <QSettings>
 #include <QSignalBlocker>
+#include <QStyle>
+#include <QStyledItemDelegate>
+#include <QTreeWidget>
+#include <QUrl>
 #include <QVBoxLayout>
 
 namespace {
-enum Page { Models, Adapters, Projects, Folders, History };
+constexpr int kIdRole = Qt::UserRole;
+constexpr int kLineRole = Qt::UserRole + 1;
+constexpr int kToneRole = Qt::UserRole + 2;
+constexpr int kNameRole = Qt::UserRole + 1;    // section list: the section's name
+constexpr int kCountRole = Qt::UserRole + 2;   // section list: how many items it has
+constexpr int kDetailWidth = 288;
 
-QLabel *text(const QString &value, const char *style, QWidget *parent) {
+// hint follows the item count in the list header ("6 on this computer").
+struct SectionInfo { QString name, hint, action; QStringList columns; };
+const QHash<QString, SectionInfo> &sectionInfo() {
+    static const QHash<QString, SectionInfo> info{
+        {"models", {"Models", "on this computer", "Import…", {"Model", "Format", "Size", "Last used", "Status"}}},
+        {"adapters", {"Adapters", "trained or imported", "Import…", {"Adapter", "Base model", "Rank", "Size", "Status"}}},
+        {"datasets", {"Datasets", "for training runs", "Import…", {"Dataset", "Format", "Rows", "Size", "Status"}}},
+        {"knowledge", {"Knowledge", "chats can quote", "Add files…", {"Source", "Type", "Passages", "Added", "Status"}}},
+        {"other", {"From other tools", "kept by other apps", "Scan again", {"Item", "Found in", "Size", "Kind", "Status"}}}};
+    return info;
+}
+
+QColor toneColor(const QString &tone) {
+    if (tone == "ok") return QColor(Theme::statusSuccess());
+    if (tone == "warn") return QColor(Theme::statusWarning());
+    if (tone == "error") return QColor(Theme::statusError());
+    return QColor(Theme::textMuted());
+}
+
+QLabel *text(const QString &value, const char *name, QWidget *parent, bool wrap = true) {
     auto *label = new QLabel(value, parent);
-    label->setObjectName(style);
+    label->setObjectName(name);
     label->setTextFormat(Qt::PlainText);
-    label->setWordWrap(true);
+    label->setWordWrap(wrap);
     return label;
 }
 
-QVBoxLayout *scrollPage(TabWidget *tabs, const QString &title) {
-    auto *scroll = new QScrollArea(tabs);
-    scroll->setObjectName("cardScroll");
-    scroll->setFrameShape(QFrame::NoFrame);
-    scroll->setWidgetResizable(true);
-    auto *body = new QWidget;
-    auto *layout = new QVBoxLayout(body);
-    layout->setContentsMargins(0, 12, 8, 0);
-    layout->setAlignment(Qt::AlignTop);
-    layout->setSpacing(10);
-    scroll->setWidget(body);
-    EdgeScrollBar::attach(scroll);
-    tabs->addTab(scroll, title);
-    return layout;
+QString bytesText(qint64 bytes) { return bytes > 0 ? ModelCard::formatBytes(bytes) : QString("—"); }
+QString kbText(double kb) { return kb > 0 ? ModelCard::formatBytes(qint64(kb * 1024)) : QString("—"); }
+QString dateOrDash(const QString &iso) { return iso.isEmpty() ? QString("—") : displayDate(iso); }
+QString lastSegment(const QString &ref) { return ref.section('/', -1); }
+bool fileExists(const QString &path) { return !path.isEmpty() && QFileInfo::exists(path); }
+QString detailOf(const QJsonDocument &doc, int status) {
+    const auto detail = doc.object().value("detail");
+    return detail.isString() ? detail.toString() : QString("HTTP %1").arg(status);
 }
 
-void clear(QVBoxLayout *layout) {
-    while (auto *item = layout->takeAt(0)) {
-        delete item->widget();
-        delete item;
+// Section list rows: the name on the left, its count on the right.
+class SectionDelegate : public QStyledItemDelegate {
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+    QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &index) const override {
+        return {QStyledItemDelegate::sizeHint(option, index).width(), option.fontMetrics.height() + 16};
     }
-}
-}
+    void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override {
+        QStyleOptionViewItem opt(option);
+        initStyleOption(&opt, index);
+        opt.text.clear();
+        opt.widget->style()->drawControl(QStyle::CE_ItemViewItem, &opt, painter, opt.widget);
+        const QRect area = opt.rect.adjusted(10, 0, -10, 0);
+        const bool selected = opt.state & QStyle::State_Selected;
+        const QString count = QString::number(index.data(kCountRole).toInt());
+        painter->save();
+        painter->setFont(opt.font);
+        painter->setPen(QColor(Theme::textMuted()));
+        painter->drawText(area, Qt::AlignVCenter | Qt::AlignRight, count);
+        const int countWidth = opt.fontMetrics.horizontalAdvance(count) + 10;
+        painter->setPen(QColor(selected ? Theme::textPrimary() : Theme::textSecondary()));
+        painter->drawText(area.adjusted(0, 0, -countWidth, 0), Qt::AlignVCenter | Qt::AlignLeft,
+                          opt.fontMetrics.elidedText(index.data(kNameRole).toString(), Qt::ElideRight, area.width() - countWidth));
+        painter->restore();
+    }
+};
 
-LibraryPanel::LibraryPanel(ModelsPanel *models, AdaptersPanel *adapters)
-    : BasePanel("Library", nullptr, true), m_models(models), m_adapters(adapters) {
-    const auto saved = QJsonDocument::fromJson(QSettings().value("library/organization").toByteArray()).object();
-    m_projectNames = saved["projects"].toArray();
-    m_folderNames = saved["folders"].toArray();
-    m_memberships = saved["items"].toObject();
-    m_events = saved["history"].toArray();
-    m_collectionInfo = saved["collections"].toObject();
-
-    auto *header = new QHBoxLayout;
-    auto *identity = new QVBoxLayout;
-    identity->addWidget(text("Library", "hubPageTitle", this));
-    header->addLayout(identity, 1);
-    m_downloadsButton = new Button("Downloads", this);
-    m_downloadsButton->setObjectName("libraryDownloads");
-    m_downloadsButton->setProperty("themeIcon", "download");
-    m_downloadsButton->setIcon(Theme::coloredIcon("download", QColor(Theme::textSecondary()), 16));
-    m_downloadsButton->setToolTip("Downloading, queued, unfinished and past model downloads");
-    connect(m_downloadsButton, &QPushButton::clicked, this, &LibraryPanel::downloadsRequested);
-    header->addWidget(m_downloadsButton);
-    m_action = new Button(this);
-    m_action->setProperty("primary", true);
-    m_action->setMinimumWidth(174);
-    header->addWidget(m_action);
-    contentLayout()->addLayout(header);
-    auto *storage = Surface::card(this);
-    storage->setObjectName("libraryStorageLayout");
-    m_storage = text({}, "hubMeta", storage->parentWidget());
-    auto *storageRow = new QHBoxLayout;
-    storageRow->addWidget(m_storage, 1);
-    auto *disk = new QVBoxLayout;
-    disk->setSpacing(4);
-    m_diskUsage = text({}, "hubSmallMeta", storage->parentWidget());
-    m_meter = new ProgressBar(storage->parentWidget());
-    m_meter->setAccessibleName("Workspace disk usage");
-    m_meter->setTextVisible(false);
-    m_meter->setFixedHeight(5);
-    m_meter->setMinimumWidth(220);
-    m_meter->hide();
-    disk->addWidget(m_diskUsage);
-    disk->addWidget(m_meter);
-    storageRow->addLayout(disk);
-    storage->addLayout(storageRow);
-    contentLayout()->addWidget(storage->parentWidget());
-
-    auto *tools = new QHBoxLayout;
-    m_scopeLabel = text({}, "hubSectionTitle", this);
-    auto *scopeRow = new QHBoxLayout;
-    scopeRow->addWidget(m_scopeLabel, 1);
-    // One filter row: search, Pinned, source, sort. "Show all" appears only
-    // when a project, folder or Pinned filter narrows the list.
-    auto *all = new Button("Show all", this);
-    all->setObjectName("libraryShowAll");
-    all->setToolTip("Clear the project, folder and Pinned filters");
-    all->hide();
-    m_allItems = all;
-    scopeRow->addWidget(all);
-    m_pinned = new Button("Pinned", this);
-    m_pinned->setCheckable(true);
-    m_pinned->setProperty("themeIcon", "pin");
-    m_pinned->setIcon(Theme::coloredIcon("pin", QColor(Theme::textSecondary()), 14));
-    m_search = new QLineEdit(this);
-    m_search->setAccessibleName("Search Library");
-    m_search->setClearButtonEnabled(true);
-    m_search->addAction(Theme::coloredIcon("search", QColor(Theme::textMuted()), 16), QLineEdit::LeadingPosition);
-    tools->addWidget(m_search, 1);
-    tools->addWidget(m_pinned);
-    m_filter = new ComboBox(this);
-    m_filter->setAccessibleName("Filter Library");
-    tools->addWidget(m_filter);
-    m_sort = new ComboBox(this);
-    m_sort->setAccessibleName("Sort Library");
-    tools->addWidget(m_sort);
-    auto *refresh = new Button("Refresh", this);
-    tools->addWidget(refresh);
-    connect(refresh, &QPushButton::clicked, this, [this] {
-        if (m_tabs->currentIndex() == Models) m_models->refresh();
-        if (m_tabs->currentIndex() == Adapters) m_adapters->refresh();
-        refreshStorage();
-    });
-    auto *toolbar = new QWidget(this);
-    tools->setContentsMargins(0, 0, 0, 0);
-    m_results = text({}, "hubMeta", toolbar);
-    auto *toolbarLayout = new QVBoxLayout(toolbar);
-    toolbarLayout->setContentsMargins(0, 8, 0, 0);
-    toolbarLayout->addLayout(scopeRow);
-    toolbarLayout->addLayout(tools);
-    toolbarLayout->addWidget(m_results);
-
-    m_tabs = new TabWidget(this);
-    m_tabs->setObjectName("libraryTabs");
-    m_tabs->setDocumentMode(true);
-    m_tabs->tabBar()->setProperty("underline", true);
-    const auto inventoryPage = [this](QWidget *panel, const QString &name) {
-        auto *page = new QWidget(m_tabs);
-        auto *layout = new QVBoxLayout(page);
-        layout->setContentsMargins(0, 0, 0, 0);
-        layout->addWidget(panel, 1);
-        m_tabs->addTab(page, name);
-        return layout;
-    };
-    auto *modelsPage = inventoryPage(m_models, "Models");
-    auto *adaptersPage = inventoryPage(m_adapters, "Adapters");
-    m_projects = scrollPage(m_tabs, "Projects");
-    m_folders = scrollPage(m_tabs, "Folders");
-    m_history = scrollPage(m_tabs, "History");
-    auto *historyScroll = m_tabs->widget(History);
-    m_tabs->removeTab(History);
-    auto *historyPage = inventoryPage(historyScroll, "History");
-    historyScroll->show();
-    modelsPage->insertWidget(0, toolbar);
-    contentLayout()->addWidget(m_tabs, 1);
-
-    connect(m_tabs, &QTabWidget::currentChanged, this, [this, toolbar, all, refresh, modelsPage, adaptersPage, historyPage] {
-        const int page = m_tabs->currentIndex();
-        if (page == Models) modelsPage->insertWidget(0, toolbar);
-        else if (page == Adapters) adaptersPage->insertWidget(0, toolbar);
-        else if (page == History) historyPage->insertWidget(0, toolbar);
-        toolbar->setVisible(page <= Adapters || page == History);
-        const QSignalBlocker filterBlock(m_filter), sortBlock(m_sort);
-        m_filter->clear();
-        m_sort->clear();
-        if (page == History) {
-            m_filter->addItems({"All statuses", "Completed", "Failed", "Cancelled"});
-            m_sort->addItems({"Newest first", "Oldest first"});
+// Item list: the name over its second line in the first column, a toned dot before the status.
+class ItemDelegate : public QStyledItemDelegate {
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+    QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &index) const override {
+        return {QStyledItemDelegate::sizeHint(option, index).width(), option.fontMetrics.height() * 2 + 20};
+    }
+    void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override {
+        QStyleOptionViewItem opt(option);
+        initStyleOption(&opt, index);
+        const QString value = opt.text;
+        opt.text.clear();
+        opt.widget->style()->drawControl(QStyle::CE_ItemViewItem, &opt, painter, opt.widget);
+        const QRect area = opt.rect.adjusted(index.column() == 0 ? 18 : 8, 0, -8, 0);
+        const QFontMetrics &metrics = opt.fontMetrics;
+        painter->save();
+        painter->setFont(opt.font);
+        if (index.column() == 0) {
+            const int line = metrics.height();
+            const int top = area.center().y() - line - 1;
+            painter->setPen(QColor(Theme::textPrimary()));
+            painter->drawText(QRect(area.left(), top, area.width(), line), Qt::AlignLeft | Qt::AlignVCenter,
+                              metrics.elidedText(value, Qt::ElideRight, area.width()));
+            painter->setPen(QColor(Theme::textSecondary()));
+            painter->setPen(QColor(Theme::textMuted()));
+            painter->drawText(QRect(area.left(), top + line + 2, area.width(), line), Qt::AlignLeft | Qt::AlignVCenter,
+                              metrics.elidedText(index.data(kLineRole).toString(), Qt::ElideRight, area.width()));
+            if (opt.state & QStyle::State_Selected) {
+                // L8: the selected row's accent edge.
+                painter->fillRect(QRect(opt.rect.left(), opt.rect.top(), 3, opt.rect.height()), QColor(Theme::accentPrimary()));
+            }
+        } else if (index.column() == 4) {
+            // L9: the status at the right edge in its tone; neutral values muted.
+            const QString tone = index.data(kToneRole).toString();
+            painter->setPen(tone.isEmpty() ? QColor(Theme::textMuted()) : tone == "accent" ? QColor(Theme::accentLabel()) : toneColor(tone));
+            painter->drawText(opt.rect.adjusted(8, 0, -18, 0), Qt::AlignRight | Qt::AlignVCenter,
+                              metrics.elidedText(value, Qt::ElideRight, opt.rect.width() - 26));
         } else {
-            m_filter->addItems(page == Models ? QStringList{"All sources", "Downloaded", "Imported"}
-                                              : QStringList{"All adapters"});
-            m_sort->addItems({"Recently added", "Name A–Z", "Largest first"});
+            painter->setPen(QColor(Theme::textSecondary()));
+            painter->drawText(area, Qt::AlignLeft | Qt::AlignVCenter, metrics.elidedText(value, Qt::ElideRight, area.width()));
         }
-        m_filter->setVisible(page != Adapters);
-        refresh->setVisible(page <= Adapters);
-        m_pinned->setVisible(page <= Adapters);
-        if (page > Adapters) m_allItems->hide();
-        m_scopeLabel->setVisible(page <= Adapters);
-        const QSignalBlocker block(m_search);
-        m_search->clear();
-        updateView();
-    });
-    connect(all, &QPushButton::clicked, this, [this] {
-        m_scope.clear();
-        m_pinned->setChecked(false);
-        updateView();
-    });
-    connect(m_pinned, &QPushButton::toggled, this, &LibraryPanel::filterItems);
-    connect(m_search, &QLineEdit::textChanged, this, [this] {
-        if (m_tabs->currentIndex() == History) renderHistory();
-        else filterItems();
-    });
-    connect(m_action, &QPushButton::clicked, this, [this] {
-        switch (m_tabs->currentIndex()) {
-        case Models: m_models->importModel(); break;
-        case Adapters: m_adapters->onImportAdapter(); break;
-        case Projects:
-        case Folders:
-            if ((m_tabs->currentIndex() == Folders ? m_openFolder : m_openProject).isEmpty()) createCollection();
-            else addFiles(m_tabs->currentIndex() == Folders);
-            break;
-        }
-    });
-    connect(models, &ModelsPanel::modelsChanged, this, &LibraryPanel::updateView);
-    connect(adapters, &AdaptersPanel::registryRefreshed, this, &LibraryPanel::updateView);
-    m_filter->addItems({"All sources", "Downloaded", "Imported"});
-    m_sort->addItems({"Recently added", "Name A–Z", "Largest first"});
-    const auto applyControls = [this] {
-        if (m_tabs->currentIndex() == History) renderHistory();
-        else filterItems();
-    };
-    connect(m_filter, &QComboBox::currentIndexChanged, this, applyControls);
-    connect(m_sort, &QComboBox::currentIndexChanged, this, applyControls);
-    updateView();
+        painter->restore();
+    }
+};
+
+const QHash<QString, QString> kLeftoverKinds = {
+    {"unfinished", "Unfinished download"}, {"no_weights", "Details only, no model weights"},
+    {"unused_file", "File no model uses"}, {"original_weights", "Duplicate original/ weights"},
+    {"unfinished_dataset", "Unfinished dataset download"}};
+
+// Long ids and paths wrap at their separators instead of widening the detail pane.
+QString breakable(QString value) {
+    static const QRegularExpression separators("([/\\\\_.\\-])");
+    value.replace(separators, "\\1" + QString(QChar(0x200B)));
+    // A long run with no separator (a snapshot hash) may still break, every 8 characters.
+    static const QRegularExpression longRun("[^\\s\\x{200B}]{16,}");
+    QString out;
+    qsizetype from = 0;
+    for (auto it = longRun.globalMatch(value); it.hasNext();) {
+        const auto match = it.next();
+        out += value.mid(from, match.capturedStart() - from);
+        const QString run = match.captured();
+        for (qsizetype i = 0; i < run.size(); i += 8) out += (i ? QString(QChar(0x200B)) : QString()) + run.mid(i, 8);
+        from = match.capturedEnd();
+    }
+    return out + value.mid(from);
 }
+
+// The list header's Filter: 200px when there is room, down to its 110px minimum when there is not.
+class FilterField : public QLineEdit {
+public:
+    using QLineEdit::QLineEdit;
+    QSize sizeHint() const override { return {200, QLineEdit::sizeHint().height()}; }
+};
+
+QString capitalized(const QString &value) { return value.isEmpty() ? value : value.left(1).toUpper() + value.mid(1); }
+}  // namespace
+
+const QStringList &LibraryPanel::sectionKeys() {
+    static const QStringList keys{"models", "adapters", "datasets", "knowledge", "other"};
+    return keys;
+}
+
+LibraryPanel::LibraryPanel(ModelsPanel *models, QWidget *parent)
+    : BasePanel("Library", parent, true), m_models(models) {
+    m_organization = QJsonDocument::fromJson(QSettings().value("library/organization").toByteArray()).object();
+    // ModelsPanel and the scan view are this panel's data sources; neither is shown here. ModelsPanel is
+    // owned but not a child, so its never-laid-out card grid is not part of this panel.
+    m_models->setParent(nullptr);
+    m_models->hide();
+    m_scan = new DeviceFilesView(nullptr, this);
+    m_scan->hide();
+
+    // Three panes split by full-height divider lines (L2): sections | items | the selected item.
+    embedInWorkspace();
+    auto *root = new QHBoxLayout;
+    root->setContentsMargins(0, 0, 0, 0);
+    root->setSpacing(0);
+    contentLayout()->addLayout(root, 1);
+
+    // Left: the sections, and the storage card pinned at the bottom.
+    auto *side = new QWidget(this);
+    side->setObjectName("librarySide");
+    side->setFixedWidth(184);
+    auto *sideLayout = new QVBoxLayout(side);
+    sideLayout->setContentsMargins(10, 10, 10, 12);
+    sideLayout->setSpacing(8);
+    m_sections = new QListWidget(side);
+    m_sections->setObjectName("librarySections");
+    m_sections->setAccessibleName("Library sections");
+    m_sections->setItemDelegate(new SectionDelegate(m_sections));
+    m_sections->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_sections->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    for (const auto &key : sectionKeys()) {
+        auto *item = new QListWidgetItem(m_sections);
+        item->setData(kNameRole, sectionInfo()[key].name);
+        item->setData(kCountRole, 0);
+        item->setData(kIdRole, key);
+        item->setText(sectionInfo()[key].name);   // read by screen readers; the delegate paints it
+    }
+    fitSections();
+    sideLayout->addWidget(m_sections);
+    // The section's main action. In the app the Models header shows it (headerAction()); a Library on
+    // its own keeps it under the sections.
+    m_action = new Button(side);
+    m_action->setObjectName("libraryAction");
+    m_action->setProperty("outlined", true);
+    sideLayout->addWidget(m_action);
+    sideLayout->addStretch(1);
+    m_storageCard = new QFrame(side);
+    m_storageCard->setObjectName("libraryStorage");
+    auto *storage = new QVBoxLayout(m_storageCard);
+    storage->setContentsMargins(12, 10, 12, 10);
+    storage->setSpacing(6);
+    storage->addWidget(text("Storage", "libraryStorageTitle", m_storageCard, false));
+    m_storageBar = new ProgressBar(m_storageCard);
+    m_storageBar->setObjectName("libraryStorageBar");
+    m_storageBar->setTextVisible(false);
+    m_storageBar->setFixedHeight(4);
+    m_storageBar->setRange(0, 1000);
+    m_storageBar->setProperty("raisedTrack", true);
+    m_storageBar->setProperty("neutral", true);
+    m_storageBar->hide();   // until /system/storage answers
+    storage->addWidget(m_storageBar);
+    m_storage = text({}, "libraryStorageUse", m_storageCard);
+    storage->addWidget(m_storage);
+    m_storageFolder = text({}, "libraryStorageFolder", m_storageCard, false);
+    m_storageFolder->hide();
+    storage->addWidget(m_storageFolder);
+    m_storageCard->hide();
+    sideLayout->addWidget(m_storageCard);
+    root->addWidget(side);
+    root->addWidget(UiKit::hairline(Qt::Vertical, this));
+
+    // Centre: "Models  6 on this computer" and a compact Filter on one line, a divider, then the items.
+    auto *centreWidget = new QWidget(this);
+    centreWidget->setObjectName("libraryCentre");
+    auto *centre = new QVBoxLayout(centreWidget);
+    centre->setContentsMargins(0, 0, 0, 0);
+    centre->setSpacing(0);
+    auto *headerWidget = new QWidget(centreWidget);
+    headerWidget->setObjectName("libraryListHeader");
+    auto *header = new QHBoxLayout(headerWidget);
+    header->setContentsMargins(18, 10, 18, 10);
+    header->setSpacing(10);
+    m_title = text({}, "libraryListTitle", headerWidget, false);
+    m_hint = text({}, "libraryListCount", headerWidget, false);
+    // The count gives way first (it hides when the row is too narrow); Filter shrinks to 110px.
+    m_hint->setMinimumWidth(1);
+    header->addWidget(m_title);
+    header->addWidget(m_hint);
+    header->addStretch(1);
+    m_search = new FilterField(headerWidget);
+    m_search->setObjectName("librarySearch");
+    m_search->setClearButtonEnabled(true);
+    m_search->setPlaceholderText("Filter");
+    m_search->setMinimumWidth(110);
+    m_search->setMaximumWidth(200);
+    m_search->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+    m_search->addAction(Theme::coloredIcon("search", QColor(Theme::textMuted()), 14), QLineEdit::LeadingPosition);
+    header->addWidget(m_search);
+    headerWidget->installEventFilter(this);
+    centre->addWidget(headerWidget);
+    centre->addWidget(UiKit::hairline(Qt::Horizontal, centreWidget));
+    m_statusLine = text({}, "hubMeta", centreWidget);
+    m_statusLine->setObjectName("libraryStatus");
+    m_statusLine->setContentsMargins(18, 6, 18, 0);
+    m_statusLine->hide();
+    centre->addWidget(m_statusLine);
+    m_busy = new BusyMessage(centreWidget);
+    m_busy->setObjectName("libraryBusy");
+    m_busy->setContentsMargins(18, 6, 18, 0);
+    centre->addWidget(m_busy);
+    m_list = new QTreeWidget(centreWidget);
+    m_list->setObjectName("libraryList");
+    m_list->setColumnCount(5);
+    m_list->setRootIsDecorated(false);
+    m_list->setUniformRowHeights(true);
+    m_list->setItemDelegate(new ItemDelegate(m_list));
+    m_list->setSelectionMode(QAbstractItemView::SingleSelection);
+    m_list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_list->setIndentation(0);
+    UiKit::eyebrowHeader(m_list->header());
+    m_list->header()->setStretchLastSection(false);
+    m_list->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+    for (int column = 1; column < 5; ++column) {
+        m_list->header()->setSectionResizeMode(column, QHeaderView::Fixed);
+        m_list->setColumnWidth(column, column == 1 ? 112 : column == 4 ? 88 : 80);
+    }
+    m_list->headerItem()->setTextAlignment(4, Qt::AlignRight | Qt::AlignVCenter);
+    EdgeScrollBar::attach(m_list);
+    m_list->installEventFilter(this);
+    centre->addWidget(m_list, 1);
+    m_empty = text({}, "hubMeta", centreWidget);
+    m_empty->setObjectName("libraryEmpty");
+    m_empty->setAlignment(Qt::AlignCenter);
+    m_empty->hide();
+    centre->addWidget(m_empty, 1);
+    root->addWidget(centreWidget, 1);
+    m_detailRule = UiKit::hairline(Qt::Vertical, this);
+    root->addWidget(m_detailRule);
+
+    // Right: the selected item. Title, id, chips, then its actions (main, second, ⋯), then key/value rows.
+    auto *detailScroll = new QScrollArea(this);
+    detailScroll->setObjectName("libraryDetailScroll");
+    detailScroll->setFrameShape(QFrame::NoFrame);
+    detailScroll->setWidgetResizable(true);
+    detailScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    detailScroll->setFixedWidth(kDetailWidth);
+    m_detail = new QWidget;
+    m_detail->setObjectName("libraryDetail");
+    auto *detail = new QVBoxLayout(m_detail);
+    detail->setContentsMargins(18, 16, 18, 16);
+    detail->setSpacing(8);
+    m_detailName = text({}, "libraryDetailTitle", m_detail);
+    m_detailLine = text({}, "libraryDetailLine", m_detail);
+    detail->addWidget(m_detailName);
+    detail->addWidget(m_detailLine);
+    m_chips = new QHBoxLayout;
+    m_chips->setSpacing(6);
+    detail->addSpacing(4);
+    detail->addLayout(m_chips);
+    detail->addSpacing(6);
+    m_actions = new QGridLayout;
+    m_actions->setHorizontalSpacing(8);
+    m_actions->setVerticalSpacing(8);
+    m_primary = new Button(m_detail);
+    m_primary->setObjectName("libraryPrimary");
+    m_primary->setProperty("primary", true);
+    m_secondary = new Button(m_detail);
+    m_secondary->setObjectName("librarySecondary");
+    m_secondary->setProperty("outlined", true);
+    m_more = new Button(m_detail);
+    m_more->setObjectName("libraryMore");
+    m_more->setProperty("outlined", true);
+    m_more->setProperty("themeIcon", "ellipsis");
+    m_more->setIcon(Theme::coloredIcon("ellipsis", QColor(Theme::textSecondary()), 16));
+    m_more->setIconSize(QSize(16, 16));
+    m_more->setToolTip("More actions");
+    m_more->setAccessibleName("More actions");
+    m_moreMenu = new QMenu(m_more);
+    m_moreMenu->setObjectName("libraryMoreMenu");
+    m_more->setMenu(m_moreMenu);
+    detail->addLayout(m_actions);
+    layoutActions();
+    // The ⋯ menu: each section shows the entries that apply (L11).
+    const auto entry = [this](const char *name, const QString &label, const QString &icon) {
+        auto *action = m_moreMenu->addAction(Theme::coloredIcon(icon, QColor(Theme::textSecondary()), 16), label);
+        action->setObjectName(name);
+        action->setProperty("themeIcon", icon);
+        return action;
+    };
+    m_discoverLink = entry("libraryDiscoverLink", "View in Discover", "search");
+    m_showFolder = entry("libraryShowFolder", "Show in folder", "folder");
+    m_findBase = entry("libraryFindBase", "Find base model", "layers");
+    m_export = entry("libraryExport", "Export…", "download");
+    m_pin = entry("libraryPin", "Pin", "pin");
+    m_moreMenu->addSeparator();
+    m_delete = entry("libraryDelete", "Delete", "trash");
+    m_facts = new QVBoxLayout;
+    m_facts->setSpacing(0);
+    detail->addSpacing(10);
+    detail->addLayout(m_facts);
+    m_note = text({}, "libraryNote", m_detail);
+    detail->addSpacing(8);
+    detail->addWidget(m_note);
+    detail->addStretch(1);
+    detailScroll->setWidget(m_detail);
+    detailScroll->hide();   // until an item is selected
+    m_detailRule->hide();
+    m_detailScroll = detailScroll;
+    root->addWidget(detailScroll);
+
+    connect(m_sections, &QListWidget::currentRowChanged, this, [this](int row) {
+        if (row >= 0 && row < sectionKeys().size() && sectionKeys()[row] != m_section) showSection(sectionKeys()[row]);
+    });
+    connect(m_list, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem *item) {
+        if (!item) return;
+        m_selected[m_section] = item->data(0, kIdRole).toString();
+        renderDetail();
+    });
+    connect(m_search, &QLineEdit::textChanged, this, &LibraryPanel::renderList);
+    connect(m_action, &QPushButton::clicked, this, [this] {
+        if (m_section == "models") m_models->importModel();
+        else if (m_section == "adapters") importAdapter();
+        else if (m_section == "datasets") emit importDatasetRequested();
+        else if (m_section == "knowledge") {
+            const auto files = QFileDialog::getOpenFileNames(this, "Add files to Knowledge", {},
+                "Documents (*.md *.markdown *.txt *.pdf *.html *.htm);;All files (*)");
+            addKnowledgeFiles(files);
+        } else if (m_section == "other") m_scan->scan(true);
+    });
+    connect(m_primary, &QPushButton::clicked, this, [this] { act(m_primary->text()); });
+    connect(m_secondary, &QPushButton::clicked, this, [this] { act(m_secondary->text()); });
+    connect(m_delete, &QAction::triggered, this, [this] { act("delete"); });
+    connect(m_export, &QAction::triggered, this, [this] { act("Export…"); });
+    connect(m_showFolder, &QAction::triggered, this, [this] { act("Show in folder"); });
+    connect(m_findBase, &QAction::triggered, this, [this] {
+        if (const Row *row = selectedRow()) emit openModelRequested(row->data.value("base_model").toString());
+    });
+    connect(m_discoverLink, &QAction::triggered, this, [this] {
+        if (const Row *row = selectedRow()) emit openModelRequested(row->data.value("ref").toString());
+    });
+    connect(m_pin, &QAction::triggered, this, [this] {
+        if (const Row *row = selectedRow(); row && !row->key.isEmpty()) togglePinned(row->key);
+    });
+    connect(m_models, &ModelsPanel::modelsChanged, this, [this] { setSectionData("models", m_models->localModels()); });
+    connect(m_models, &ModelsPanel::statusChanged, this, [this](const QString &status, const QString &tone) {
+        if (m_section == "models") setStatus(status, tone);
+    });
+    connect(m_scan, &DeviceFilesView::resultsChanged, this, [this] {
+        const auto results = m_scan->results();
+        QHash<QString, QString> places;
+        for (const auto &value : results.value("places").toArray())
+            places.insert(value.toObject().value("key").toString(), value.toObject().value("label").toString());
+        QJsonArray items;
+        const QList<QPair<QString, QString>> groups{{"linked", "linked"}, {"leftovers", "leftover"}, {"needs_setup", "needs"}};
+        for (const auto &group : groups) {
+            for (const auto &value : results.value(group.first).toArray()) {
+                auto item = value.toObject();
+                item["_group"] = group.second;
+                item["_place"] = places.value(item.value("place").toString());
+                items.append(item);
+            }
+        }
+        setSectionData("other", items);
+    });
+    connect(m_scan, &DeviceFilesView::librariesChanged, this, &LibraryPanel::refresh);
+    connect(m_scan, &DeviceFilesView::setupRequested, this, &LibraryPanel::datasetSetupRequested);
+
+    {
+        const QSignalBlocker block(m_sections);
+        m_sections->setCurrentRow(0);
+    }
+    m_section.clear();
+    showSection("models");
+}
+
+LibraryPanel::~LibraryPanel() { delete m_models; }
 
 void LibraryPanel::setBackendClient(BackendClient *client) {
     m_client = client;
+    m_scan->setClient(client);
+    refresh();
+}
+
+void LibraryPanel::refresh() {
+    for (const auto &section : sectionKeys()) refreshSection(section);
     refreshStorage();
+}
+
+void LibraryPanel::refreshSection(const QString &section) {
+    if (!m_client || !m_client->isReady()) return;
+    const QPointer<LibraryPanel> guard(this);
+    if (section == "models") {
+        m_models->refresh();
+    } else if (section == "adapters") {
+        loadActiveAdapter();
+        m_client->get("/adapters", [guard](int status, const QJsonDocument &doc) {
+            if (guard && status == 200) guard->setSectionData("adapters", doc.array());
+        });
+    } else if (section == "datasets") {
+        m_client->get("/datasets", [guard](int status, const QJsonDocument &doc) {
+            if (guard && status == 200) guard->setSectionData("datasets", doc.array());
+        });
+    } else if (section == "knowledge") {
+        m_client->get("/rag/status", [guard](int status, const QJsonDocument &doc) {
+            if (!guard || status != 200) return;
+            guard->m_embeddingModel = doc.object().value("model").toString();
+            if (guard->m_section == "knowledge") guard->renderDetail();
+        });
+        m_client->get("/rag/documents", [guard](int status, const QJsonDocument &doc) {
+            if (guard && status == 200) guard->setSectionData("knowledge", doc.array());
+        });
+    } else if (section == "other") {
+        m_scan->refresh();
+    }
+}
+
+void LibraryPanel::loadActiveAdapter() {
+    const QPointer<LibraryPanel> guard(this);
+    m_client->get("/inference/status", [guard](int status, const QJsonDocument &doc) {
+        if (!guard) return;
+        const QString id = status == 200 ? doc.object().value("active_adapter_id").toString() : QString();
+        if (id == guard->m_activeAdapter) return;
+        guard->m_activeAdapter = id;
+        if (guard->m_section == "adapters") guard->renderList();
+    });
 }
 
 void LibraryPanel::refreshStorage() {
     if (!m_client || !m_client->isReady()) return;
     const QPointer<LibraryPanel> guard(this);
-    m_client->get("/system/storage", [guard](int status, const QJsonDocument &document) {
-        if (!guard || status != 200) return;
-        const auto values = document.object();
-        const double total = values["disk_total_bytes"].toDouble();
-        const double free = values["free_bytes"].toDouble(-1);
-        if (total <= 0 || free < 0 || free > total) return;
-        guard->m_diskUsage->setText(QString("Workspace disk · %1 of %2 used")
-            .arg(ModelCard::formatBytes(total - free), ModelCard::formatBytes(total)));
-        guard->m_meter->setValue(qRound(100 * (total - free) / total));
-        guard->m_meter->show();
+    m_client->get("/system/storage", [guard](int status, const QJsonDocument &doc) {
+        if (guard && status == 200) guard->setStorage(doc.object());
     });
 }
 
-void LibraryPanel::setChatStore(ChatStore *store) {
-    if (m_chatStore) disconnect(m_chatStore, nullptr, this, nullptr);
-    m_chatStore = store;
-    if (store) connect(store, &ChatStore::changed, this, [this] {
-        if (m_tabs->currentIndex() == Projects || m_tabs->currentIndex() == Folders) renderCollections();
-    }, Qt::QueuedConnection);
+void LibraryPanel::setStorage(const QJsonObject &values) {
+    // L4: what Magnite keeps (its folder and the model cache) against the free space, a bar, the folder.
+    const double workspace = values.value("workspace").toObject().value("bytes").toDouble(-1);
+    const double models = values.value("models").toObject().value("bytes").toDouble(-1);
+    const double free = values.value("free_bytes").toDouble(-1);
+    const double used = (workspace > 0 ? workspace : 0) + (models > 0 ? models : 0);
+    // "21.6 GB used · 412 GB free": one decimal below 100 GB so the line fits the card.
+    const auto size = [](double bytes) {
+        if (bytes < 1e9) return ModelCard::formatBytes(qint64(bytes));
+        const double gb = bytes / 1e9;
+        return QString::number(gb, 'f', gb < 100 ? 1 : 0) + " GB";
+    };
+    QStringList usage;
+    if (workspace >= 0 || models >= 0) usage << size(used) + " used";
+    if (free >= 0) usage << size(free) + " free";
+    m_storage->setText(usage.join(" · "));
+    m_storage->setVisible(!usage.isEmpty());
+    const bool bar = used >= 0 && free > 0;
+    m_storageBar->setVisible(bar);
+    if (bar) m_storageBar->setValue(qBound(used > 0 ? 8 : 0, int(1000.0 * used / (used + free)), 1000));
+    const QString folder = values.value("data_directory").toString();
+    m_storageFolder->setText(folder.isEmpty() ? QString() : QFontMetrics(m_storageFolder->font())
+                                 .elidedText(Linked::shortPath(folder), Qt::ElideMiddle, 150));
+    m_storageFolder->setToolTip(folder);
+    m_storageFolder->setVisible(!folder.isEmpty());
+    m_storageCard->setVisible(!usage.isEmpty() || !folder.isEmpty());
+    m_storageCard->setToolTip(folder);
 }
 
-void LibraryPanel::showAdapters() { m_tabs->setCurrentIndex(Adapters); }
-
-void LibraryPanel::updateView() {
-    const int page = m_tabs->currentIndex();
-    m_action->setVisible(page != History);
-    const QString iconName = page <= Adapters ? "file-up" : "plus";
+void LibraryPanel::showSection(const QString &section, const QString &id) {
+    if (!sectionKeys().contains(section)) return;
+    const bool changed = section != m_section;
+    m_section = section;
+    if (!id.isEmpty()) m_reveal[section] = id;
+    {
+        const QSignalBlocker block(m_sections);
+        m_sections->setCurrentRow(sectionKeys().indexOf(section));
+    }
+    const auto &info = sectionInfo()[section];
+    m_title->setText(info.name);
+    m_action->setText(info.action);
+    static const QHash<QString, QString> tips{{"models", "Import a model file or folder"}, {"adapters", "Import an adapter archive"},
+                                              {"datasets", "Import a dataset file"}, {"knowledge", "Add files chats can quote"},
+                                              {"other", "Look for models and data other apps keep"}};
+    m_action->setToolTip(tips.value(section));
+    const QString iconName = section == "other" ? "refresh-cw" : section == "knowledge" ? "plus" : "folder";
     m_action->setProperty("themeIcon", iconName);
-    m_action->setIcon(Theme::coloredIcon(iconName, QColor(Theme::accentText()), 16));
-    const QStringList actions{"Import model…", "Import adapter…", "New project…", "New folder…"};
-    if (page != History) {
-        const bool inside = (page == Projects && !m_openProject.isEmpty()) || (page == Folders && !m_openFolder.isEmpty());
-        m_action->setText(inside ? "Add files…" : actions.at(page));
+    m_action->setIcon(Theme::coloredIcon(iconName, QColor(Theme::textSecondary()), 16));
+    m_search->setAccessibleName("Filter " + info.name.toLower());
+    m_list->setHeaderLabels(info.columns);
+    m_list->headerItem()->setTextAlignment(4, Qt::AlignRight | Qt::AlignVCenter);
+    if (changed) {
+        const QSignalBlocker block(m_search);
+        m_search->clear();
+        setStatus({});
     }
-    m_scopeLabel->setText(m_scope.isEmpty() ? (page == Adapters ? "All adapters" : "All models") : m_scope);
-    m_search->setPlaceholderText(page == History ? "Search library activity…" :
-                                 page == Adapters ? "Search adapters or base models…" : "Search local models…");
-    const auto models = m_models->findChildren<ModelCard *>();
-    const auto adapters = m_adapters->findChildren<AdapterCard *>();
-    double size = 0;
-    for (auto *card : models) size += card->data().value("size_mb").toDouble();
-    for (auto *card : adapters) size += card->data().value("size_mb").toDouble();
-    m_storage->setText(QString("Model storage   ·   %1   ·   %2   ·   %3 in local weights")
-                      .arg(countOf(models.size(), "model"), countOf(adapters.size(), "adapter"), ModelCard::formatSizeMb(size)));
-    filterItems();
-    if (page == Projects || page == Folders) renderCollections();
-    if (page == History) renderHistory();
+    renderList();
+    if (changed || !id.isEmpty()) refreshSection(section);
 }
 
-void LibraryPanel::filterItems() {
-    const bool adapters = m_tabs->currentIndex() == Adapters;
-    if (m_tabs->currentIndex() > Adapters) return;
-    const auto query = m_search->text().trimmed();
-    auto apply = [this, &query](QWidget *card, const QString &key, const QString &name, const QString &searchText) {
-        auto *button = card->findChild<Button *>("libraryOrganize");
-        if (!button) {
-            button = new Button("Organize…", card);
-            button->setObjectName("libraryOrganize");
-            auto *actions = card->findChild<QHBoxLayout *>("libraryItemActions");
-            if (actions) actions->insertWidget(0, button);
-            else card->layout()->addWidget(button);
-            connect(button, &QPushButton::clicked, this, [this, key, name] { organize(key, name); });
-            // Pin sits just right of the row's main action (Load model, Activate): one click, no dialog.
-            auto *pin = new Button(card);
-            pin->setObjectName("libraryPin");
-            pin->setFlat(true);
-            pin->setProperty("quietFocus", true);
-            pin->setFixedSize(34, 34);
-            pin->setIconSize(QSize(16, 16));
-            QWidget *primary = nullptr;
-            for (auto *child : card->findChildren<QPushButton *>())
-                if (child->property("libraryPrimaryAction").toBool()) primary = child;
-            const int at = actions && primary ? actions->indexOf(primary) : -1;
-            if (actions) actions->insertWidget(at >= 0 ? at + 1 : actions->indexOf(button) + 1, pin);
-            else card->layout()->addWidget(pin);
-            connect(pin, &QPushButton::clicked, this, [this, key] { togglePinned(key); });
-        }
-        const auto meta = m_memberships.value(key).toObject();
-        const bool pinned = meta["pinned"].toBool();
-        button->setText("Organize");
-        button->setToolTip("Assign to a project or folder");
-        if (auto *pin = card->findChild<Button *>("libraryPin")) {
-            pin->setProperty("pinned", pinned);
-            pin->setProperty("themeIcon", "pin");
-            if (pinned) pin->setProperty("themeIconTone", "accent");
-            else pin->setProperty("themeIconTone", QVariant());
-            pin->setIcon(Theme::coloredIcon("pin", QColor(pinned ? Theme::accentPrimary() : Theme::textSecondary()), 16));
-            pin->setToolTip(pinned ? "Unpin" : "Pin");
-            pin->setAccessibleName((pinned ? "Unpin " : "Pin ") + name);
-        }
-        const bool inScope = m_scope.isEmpty() || (m_folderScope ? meta["folder"].toString() == m_scope
-                                                               : meta["projects"].toArray().contains(m_scope));
-        const bool show = inScope && (!m_pinned->isChecked() || pinned) && searchText.contains(query, Qt::CaseInsensitive);
-        card->setVisible(show);
-        return show;
-    };
-    int visible = 0;
-    QList<QWidget *> orderedVisible;
-    const auto sortCards = [this](auto &cards) {
-        const int sort = m_sort->currentIndex();
-        std::stable_sort(cards.begin(), cards.end(), [sort](auto *a, auto *b) {
-            if (sort == 1) return a->data()["name"].toString(a->id()).compare(b->data()["name"].toString(b->id()), Qt::CaseInsensitive) < 0;
-            if (sort == 2) return a->data()["size_mb"].toDouble() > b->data()["size_mb"].toDouble();
-            return a->data()["downloaded_at"].toString(a->data()["trained_at"].toString()) >
-                   b->data()["downloaded_at"].toString(b->data()["trained_at"].toString());
-        });
-        if (cards.isEmpty()) return;
-        auto *layout = cards.first()->parentWidget()->layout();
-        for (auto *card : cards) layout->removeWidget(card);
-        for (auto *card : cards) layout->addWidget(card);
-    };
-    if (adapters) {
-        auto cards = m_adapters->findChildren<AdapterCard *>();
-        sortCards(cards);
-        for (auto *card : cards) {
-            QString searchText = card->id();
-            for (auto *label : card->findChildren<QLabel *>()) searchText += " " + label->text();
-            if (apply(card, "adapter:" + card->id(), card->id(), searchText)) orderedVisible.append(card);
-        }
-    } else {
-        auto cards = m_models->findChildren<ModelCard *>();
-        sortCards(cards);
-        for (auto *card : cards) {
-            const bool imported = card->data()["source"].toString() == "local";
-            if ((m_filter->currentIndex() == 1 && imported) || (m_filter->currentIndex() == 2 && !imported)) {
-                card->hide();
-                continue;
-            }
-            const auto name = card->data().value("ref").toString(card->id());
-            if (!card->property("libraryOpensHub").isValid()) {
-                // A model that came from the Hub opens its Hub page; a click on its buttons does not.
-                const QString repo = hubRepoOf(card->data());
-                card->setProperty("libraryOpensHub", !repo.isEmpty());
-                if (!repo.isEmpty()) {
-                    card->setAttribute(Qt::WA_Hover);
-                    card->setToolTip("Open " + repo + " in Model hub");
-                    connect(card, &ModelCard::cardClicked, this, [this, repo] { emit openModelRequested(repo); });
-                }
-            }
-            if (apply(card, "model:" + card->id(), name, name + " " + card->id() + " " + card->data()["name"].toString())) orderedVisible.append(card);
-        }
-    }
-    visible = orderedVisible.size();
-    const auto rows = adapters ? m_adapters->findChildren<QFrame *>() : m_models->findChildren<QFrame *>();
-    for (auto *row : rows) {
-        if (!row->property("libraryRow").toBool()) continue;
-        const bool last = !orderedVisible.isEmpty() && row == orderedVisible.last();
-        if (row->property("lastRow").toBool() == last) continue;
-        row->setProperty("lastRow", last);
-        row->style()->unpolish(row);
-        row->style()->polish(row);
-    }
-    m_allItems->setVisible(m_tabs->currentIndex() <= Adapters && (!m_scope.isEmpty() || m_pinned->isChecked()));
-    // With nothing in the library at all, the empty state below explains it instead.
-    const int total = adapters ? m_adapters->findChildren<AdapterCard *>().size() : m_models->findChildren<ModelCard *>().size();
-    m_results->setText(visible ? countOf(visible, adapters ? "adapter" : "model") : "No items match this view.");
-    m_results->setVisible(visible || total);
+QString LibraryPanel::selectedId() const {
+    auto *item = m_list->currentItem();
+    return item ? item->data(0, kIdRole).toString() : QString();
 }
 
-namespace {
-QString collectionKey(bool folder, const QString &name) {
-    return (folder ? "folder:" : "project:") + name;
+QWidget *LibraryPanel::headerAction() const { return m_action; }
+
+void LibraryPanel::setSectionData(const QString &section, const QJsonArray &items) {
+    m_data[section] = items;
+    renderSections();
+    if (section == m_section) renderList();
 }
 
-QVBoxLayout *listSurface(QVBoxLayout *parent) {
-    auto *surface = new QFrame(parent->parentWidget());
-    surface->setObjectName("libraryListSurface");
-    auto *layout = new QVBoxLayout(surface);
-    layout->setContentsMargins(1, 1, 1, 1);
-    layout->setSpacing(0);
-    parent->addWidget(surface);
-    return layout;
+void LibraryPanel::setLoadedModel(const QString &id) {
+    if (id == m_loadedModel) return;
+    // L6: the backend keeps no "last used" time, so the Library records when a model was last loaded
+    // (with its pins, in the stored organization record) and shows "Now" while it is loaded.
+    const QString was = m_loadedModel;
+    for (const QString &model : {was, id}) {
+        if (model.isEmpty()) continue;
+        auto items = m_organization.value("items").toObject();
+        auto meta = items.value("model:" + model).toObject();
+        meta["lastUsed"] = QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
+        items["model:" + model] = meta;
+        m_organization["items"] = items;
+    }
+    if (!was.isEmpty() || !id.isEmpty()) save();
+    m_loadedModel = id;
+    if (m_section == "models") renderList();
 }
 
-QHBoxLayout *listRow(QVBoxLayout *list, const QString &name, const QString &subtitle, const QString &iconName) {
-    auto *frame = new QFrame(list->parentWidget());
-    frame->setObjectName("libraryListRow");
-    auto *row = new QHBoxLayout(frame);
-    row->setContentsMargins(14, 11, 14, 11);
-    auto *icon = new QLabel(frame);
-    icon->setProperty("themeIcon", iconName);
-    icon->setPixmap(Theme::coloredIcon(iconName, QColor(Theme::textSecondary()), 16).pixmap(16, 16));
-    row->addWidget(icon);
-    auto *identity = new QVBoxLayout;
-    identity->setSpacing(3);
-    auto *title = text(name, "hubSectionTitle", frame);
-    title->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    identity->addWidget(title);
-    if (!subtitle.isEmpty()) {
-        auto *label = text(subtitle, "hubMeta", frame);
-        label->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-        identity->addWidget(label);
-    }
-    row->addLayout(identity, 1);
-    if (list->count()) list->itemAt(list->count() - 1)->widget()->setProperty("lastRow", false);
-    frame->setProperty("lastRow", true);
-    list->addWidget(frame);
-    return row;
-}
-}
-
-void LibraryPanel::renderCollections() {
-    const bool folder = m_tabs->currentIndex() == Folders;
-    auto *layout = folder ? m_folders : m_projects;
-    clear(layout);
-    if (!(folder ? m_openFolder : m_openProject).isEmpty()) {
-        renderCollectionContents(layout, folder);
-        return;
-    }
-    const auto &names = folder ? m_folderNames : m_projectNames;
-    if (names.isEmpty()) {
-        layout->addWidget(text(folder ? "No folders yet. Create one to organize your Library."
-                                      : "No projects yet. Create one to bring a workflow together.",
-                               "hubMeta", layout->parentWidget()));
-        return;
-    }
-    auto *list = listSurface(layout);
-    for (const auto &entry : names) {
-        const auto name = entry.toString();
-        const auto meta = m_collectionInfo[collectionKey(folder, name)].toObject();
-        const auto belongs = [this, folder, &name](const QString &id) {
-            const auto assignment = m_memberships.value(id).toObject();
-            return folder ? assignment["folder"].toString() == name : assignment["projects"].toArray().contains(name);
-        };
-        int count = meta["files"].toArray().size();
-        for (auto *item : m_models->findChildren<ModelCard *>()) count += belongs("model:" + item->id());
-        for (auto *item : m_adapters->findChildren<AdapterCard *>()) count += belongs("adapter:" + item->id());
-        if (m_chatStore) {
-            for (const auto &item : m_chatStore->list()) count += belongs("chat:" + item.id);
-        }
-        const auto description = meta["description"].toString();
-        const auto summary = QString(count == 1 ? "%1 item" : "%1 items").arg(count);
-        auto *row = listRow(list, name, description.isEmpty() ? summary : summary + " · " + description,
-                            folder ? "folder" : "layers");
-        auto *remove = new Button("Delete…", row->parentWidget());
-        remove->setObjectName("destructiveBtn");
-        remove->setAccessibleName("Delete " + name);
-        connect(remove, &QPushButton::clicked, this, [this, folder, name] { deleteCollection(folder, name); });
-        row->addWidget(remove);
-        auto *open = new Button("Open", row->parentWidget());
-        open->setAccessibleName("Open " + name);
-        open->setIcon(Theme::coloredIcon("chevron-right", QColor(Theme::textSecondary()), 14));
-        open->setProperty("themeIcon", "chevron-right");
-        open->setMinimumWidth(84);
-        row->addWidget(open);
-        connect(open, &QPushButton::clicked, this, [this, folder, name] {
-            (folder ? m_openFolder : m_openProject) = name;
-            QTimer::singleShot(0, this, &LibraryPanel::updateView);
-        });
-    }
-}
-
-void LibraryPanel::createCollection() {
-    const bool folder = m_tabs->currentIndex() == Folders;
-    auto &names = folder ? m_folderNames : m_projectNames;
-    Ui::LibraryDialog dialog(this, folder ? "New folder" : "New project", folder ? "Create folder" : "Create project");
-    auto *name = new QLineEdit(&dialog);
-    name->setMaxLength(80);
-    name->setPlaceholderText(folder ? "e.g. Reference material" : "e.g. Local support assistant");
-    Surface::field(dialog.form(), folder ? "What should this folder be called?" : "What should this project be called?", name);
-    auto *description = new QPlainTextEdit(&dialog);
-    description->setPlaceholderText(folder ? "Describe what belongs here" : "Describe what you want to accomplish");
-    description->setFixedHeight(76);
-    Surface::field(dialog.form(), folder ? "What will you keep here? (optional)" : "What are you working on? (optional)", description);
-    auto *instructions = new QPlainTextEdit(&dialog);
-    if (!folder) {
-        instructions->setPlaceholderText("Add notes, requirements, or instructions for people using this project");
-        instructions->setFixedHeight(86);
-        Surface::field(dialog.form(), "What should you keep in mind? (optional)", instructions);
-    } else instructions->hide();
-    auto *error = text({}, "hubSmallMeta", &dialog);
-    dialog.form()->addWidget(error);
-    auto validate = [&] {
-        const auto title = name->text().trimmed();
-        bool duplicate = false;
-        for (const auto &entry : names) duplicate |= entry.toString().compare(title, Qt::CaseInsensitive) == 0;
-        error->setText(duplicate ? "That name is already in use." : QString());
-        error->setVisible(duplicate);
-        dialog.acceptButton()->setEnabled(!title.isEmpty() && !duplicate);
-    };
-    connect(name, &QLineEdit::textChanged, &dialog, validate);
-    validate();
-    dialog.addActions();
-    name->setFocus();
-    if (dialog.exec() != QDialog::Accepted) return;
-    const auto title = name->text().trimmed();
-    names.append(title);
-    m_collectionInfo[collectionKey(folder, title)] = QJsonObject{
-        {"description", description->toPlainText().trimmed()}, {"instructions", instructions->toPlainText().trimmed()}};
-    (folder ? m_openFolder : m_openProject) = title;
-    save();
-    updateView();
-}
-
-void LibraryPanel::deleteCollection(bool folder, const QString &name) {
-    Ui::LibraryDialog dialog(this, folder ? "Delete folder" : "Delete project",
-                             folder ? "Delete folder" : "Delete project");
-    dialog.acceptButton()->setProperty("primary", false);
-    dialog.acceptButton()->setObjectName("destructiveBtn");
-    dialog.form()->addWidget(text(QString("Delete “%1” from your Library?").arg(name), "hubBody", &dialog));
-    dialog.form()->addWidget(text("Your chats, files, models, and adapters will stay where they are.",
-                                  "hubMeta", &dialog));
-    dialog.addActions();
-    if (dialog.exec() != QDialog::Accepted) return;
-
-    auto &names = folder ? m_folderNames : m_projectNames;
-    for (qsizetype i = 0; i < names.size(); ++i) {
-        if (names.at(i).toString() != name) continue;
-        names.removeAt(i);
-        break;
-    }
-    m_collectionInfo.remove(collectionKey(folder, name));
-    for (auto it = m_memberships.begin(); it != m_memberships.end(); ++it) {
-        auto assignment = it.value().toObject();
-        if (folder) {
-            if (assignment["folder"].toString() != name) continue;
-            assignment.remove("folder");
-        } else {
-            auto projects = assignment["projects"].toArray();
-            if (!projects.contains(name)) continue;
-            for (qsizetype i = projects.size(); i > 0; --i) {
-                if (projects.at(i - 1).toString() == name) projects.removeAt(i - 1);
-            }
-            assignment["projects"] = projects;
-        }
-        it.value() = assignment;
-    }
-    auto &open = folder ? m_openFolder : m_openProject;
-    if (open == name) open.clear();
-    save();
-    QTimer::singleShot(0, this, &LibraryPanel::updateView);
-}
-
-void LibraryPanel::renderCollectionContents(QVBoxLayout *layout, bool folder) {
-    const auto name = folder ? m_openFolder : m_openProject;
-    const auto key = collectionKey(folder, name);
-    const auto meta = m_collectionInfo[key].toObject();
-    auto *back = new Button(folder ? "← All folders" : "← All projects", layout->parentWidget());
-    back->setFlat(true);
-    layout->addWidget(back, 0, Qt::AlignLeft);
-    connect(back, &QPushButton::clicked, this, [this, folder] {
-        (folder ? m_openFolder : m_openProject).clear();
-        QTimer::singleShot(0, this, &LibraryPanel::updateView);
-    });
-    auto *header = Surface::card(layout->parentWidget());
-    header->addWidget(text(name, "hubPageTitle", header->parentWidget()));
-    for (const auto &field : {"description", "instructions"}) {
-        const auto value = meta[field].toString();
-        if (!value.isEmpty()) {
-            if (QString::fromLatin1(field) == "instructions") header->addWidget(text("Project notes", "hubSectionTitle", header->parentWidget()));
-            header->addWidget(text(value, "hubBody", header->parentWidget()));
-        }
-    }
-    auto *actions = new QHBoxLayout;
-    auto *chat = new Button("Move chat here…", header->parentWidget());
-    chat->setEnabled(m_chatStore && !m_chatStore->list().isEmpty());
-    if (!chat->isEnabled()) chat->setToolTip("Save a chat in Conversation first.");
-    connect(chat, &QPushButton::clicked, this, [this, folder] { addChat(folder); });
-    actions->addWidget(chat);
-    actions->addStretch();
-    auto *remove = new Button(folder ? "Delete folder…" : "Delete project…", header->parentWidget());
-    remove->setObjectName("destructiveBtn");
-    connect(remove, &QPushButton::clicked, this, [this, folder, name] { deleteCollection(folder, name); });
-    actions->addWidget(remove);
-    header->addLayout(actions);
-    layout->addWidget(header->parentWidget());
-    layout->addWidget(text("Contents", "hubSectionTitle", layout->parentWidget()));
-    auto *list = listSurface(layout);
-    const auto belongs = [this, folder, &name](const QString &id) {
-        const auto assignment = m_memberships[id].toObject();
-        return folder ? assignment["folder"].toString() == name : assignment["projects"].toArray().contains(name);
-    };
-    if (m_chatStore) {
-        for (const auto &item : m_chatStore->list()) {
-            if (!belongs("chat:" + item.id)) continue;
-            auto *row = listRow(list, item.title, "Chat", "message-circle");
-            auto *open = new Button("Open chat", row->parentWidget());
-            connect(open, &QPushButton::clicked, this, [this, id = item.id] { emit openChatRequested(id); });
-            row->addWidget(open);
-        }
-    }
-    for (const auto &entry : meta["files"].toArray()) {
-        const auto path = entry.toString();
-        const QFileInfo info(path);
-        const bool exists = info.isFile();
-        auto *row = listRow(list, info.fileName(), exists ? "Linked file" : "File unavailable", "file-text");
-        auto *open = new Button("Open file", row->parentWidget());
-        open->setEnabled(exists);
-        row->addWidget(open);
-        connect(open, &QPushButton::clicked, this, [this, path] {
-            QDesktopServices::openUrl(QUrl::fromLocalFile(path));
-        });
-        auto *unlink = new Button("Remove link", row->parentWidget());
-        row->addWidget(unlink);
-        connect(unlink, &QPushButton::clicked, this, [this, key, path] {
-            auto updated = m_collectionInfo[key].toObject();
-            QJsonArray files;
-            for (const auto &entry : updated["files"].toArray()) if (entry.toString() != path) files.append(entry);
-            updated["files"] = files;
-            m_collectionInfo[key] = updated;
-            save();
-            QTimer::singleShot(0, this, &LibraryPanel::renderCollections);
-        });
-    }
-    for (auto *item : m_models->findChildren<ModelCard *>()) {
-        if (!belongs("model:" + item->id())) continue;
-        const auto modelName = item->data()["name"].toString(item->id());
-        auto *row = listRow(list, modelName, "Model · " + ModelCard::formatSizeMb(item->data()["size_mb"].toDouble()), "box");
-        auto *load = new Button("Load model", row->parentWidget());
-        connect(load, &QPushButton::clicked, this, [this, id = item->localId()] { emit m_models->loadRequested(id); });
-        row->addWidget(load);
-    }
-    for (auto *item : m_adapters->findChildren<AdapterCard *>()) {
-        if (!belongs("adapter:" + item->id())) continue;
-        auto *row = listRow(list, item->data()["name"].toString(item->id()),
-                            "Adapter · " + item->data()["base_model"].toString(), "layers");
-        auto *activate = new Button(item->property("active").toBool() ? "Deactivate" : "Activate", row->parentWidget());
-        connect(activate, &QPushButton::clicked, this, [this, id = item->id()] {
-            for (auto *card : m_adapters->findChildren<AdapterCard *>()) {
-                if (card->id() == id) {
-                    emit card->activateRequested(card);
-                    break;
-                }
-            }
-        });
-        row->addWidget(activate);
-    }
-    if (!list->count()) listRow(list, "Nothing here yet", "Move a chat here, add a file, or use Organize on a model or adapter.", "folder");
-}
-
-void LibraryPanel::addChat(bool folder) {
-    if (!m_chatStore) return;
-    Ui::LibraryDialog dialog(this, "Move chat", "Move chat");
-    dialog.form()->addWidget(text("Move a saved chat into “" + (folder ? m_openFolder : m_openProject) + "”.",
-                                  "hubBody", &dialog));
-    auto *choices = new ComboBox(&dialog);
-    choices->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-    choices->setMinimumContentsLength(24);
-    for (const auto &item : m_chatStore->list()) choices->addItem(item.title, item.id);
-    Surface::field(dialog.form(), "Which chat should go here?", choices);
-    dialog.acceptButton()->setEnabled(choices->count() > 0);
-    dialog.addActions();
-    if (dialog.exec() != QDialog::Accepted) return;
-    const auto key = "chat:" + choices->currentData().toString();
-    auto meta = m_memberships[key].toObject();
-    if (folder) meta["folder"] = m_openFolder;
-    else meta["projects"] = QJsonArray{m_openProject};
-    m_memberships[key] = meta;
-    save();
-    QTimer::singleShot(0, this, &LibraryPanel::renderCollections);
-}
-
-void LibraryPanel::addFiles(bool folder) {
-    const auto paths = QFileDialog::getOpenFileNames(this, "Link files to " + (folder ? m_openFolder : m_openProject),
-                                                   {}, "Documents (*.md *.txt *.pdf *.json *.csv);;All files (*)");
-    if (paths.isEmpty()) return;
-    const auto key = collectionKey(folder, folder ? m_openFolder : m_openProject);
-    auto meta = m_collectionInfo[key].toObject();
-    auto files = meta["files"].toArray();
-    for (const auto &path : paths) if (!files.contains(path)) files.append(path);
-    meta["files"] = files;
-    m_collectionInfo[key] = meta;
-    save();
-    renderCollections();
-}
-
-// The Hub repository a local model came from, or empty for an imported or Ollama model.
-QString LibraryPanel::hubRepoOf(const QJsonObject &model) {
-    const QString ref = model.value("ref").toString();
-    return model.value("source").toString() == "huggingface" && ref.count('/') == 1 ? ref : QString();
+bool LibraryPanel::pinned(const QString &key) const {
+    return !key.isEmpty() && m_organization.value("items").toObject().value(key).toObject().value("pinned").toBool();
 }
 
 void LibraryPanel::togglePinned(const QString &key) {
-    auto meta = m_memberships.value(key).toObject();
-    meta["pinned"] = !meta["pinned"].toBool();
-    m_memberships[key] = meta;
+    auto items = m_organization.value("items").toObject();
+    auto meta = items.value(key).toObject();
+    meta["pinned"] = !meta.value("pinned").toBool();
+    items[key] = meta;
+    m_organization["items"] = items;
     save();
-    filterItems();
+    renderList();
 }
 
-void LibraryPanel::organize(const QString &key, const QString &name) {
-    const auto meta = m_memberships.value(key).toObject();
-    Ui::LibraryDialog dialog(this, "Organize item", "Save changes");
-    auto *layout = dialog.form();
-    layout->addWidget(text(name, "hubSectionTitle", &dialog));
-    auto *folder = new ComboBox(&dialog);
-    folder->addItem("No folder", QString());
-    for (const auto &entry : m_folderNames) folder->addItem(entry.toString(), entry.toString());
-    folder->setCurrentIndex(qMax(0, folder->findData(meta["folder"].toString())));
-    Surface::field(layout, "Folder", folder);
-    layout->addWidget(text("Projects", "hubMeta", &dialog));
-    auto *scroll = new QScrollArea(&dialog);
-    scroll->setWidgetResizable(true);
-    auto *body = new QWidget;
-    auto *projectLayout = new QVBoxLayout(body);
-    QList<QCheckBox *> projects;
-    for (const auto &entry : m_projectNames) {
-        auto *check = new QCheckBox(entry.toString(), body);
-        check->setChecked(meta["projects"].toArray().contains(entry));
-        projectLayout->addWidget(check);
-        projects.append(check);
+LibraryPanel::Row LibraryPanel::modelRow(const QJsonObject &model) const {
+    Row row;
+    row.id = model.value("id").toString();
+    row.key = "model:" + row.id;
+    row.data = model;
+    const QString ref = model.value("ref").toString(row.id);
+    const QString source = model.value("source").toString();
+    const QString path = model.value("path").toString();
+    const bool linked = Linked::isLinked(model);
+    row.name = model.value("name").toString(row.id);
+    // L7: the repo id (or only its publisher when the name already is the repo's name), or where a
+    // linked model lives. Elided at the end in the list.
+    const bool hubRepo = source == "huggingface" && ref.count('/') == 1;
+    row.line = linked ? "Linked from " + Linked::shortPath(Linked::folderOf(model))
+             : hubRepo ? (lastSegment(ref) == row.name ? ref.section('/', 0, 0) : ref)
+             : source == "ollama" ? QString("Ollama")
+             : source == "huggingface" ? QString("Hugging Face") : Linked::shortPath(path);
+    row.path = path;
+    const bool gguf = path.endsWith(".gguf", Qt::CaseInsensitive) || source == "ollama";
+    const QString quant = gguf ? ModelFacts::quantLabel(path) : QString();
+    row.c2 = gguf ? (quant.isEmpty() ? QString("GGUF") : "GGUF " + quant) : QString("Safetensors");
+    row.c3 = ModelCard::formatSizeMb(model.value("size_mb").toDouble());
+    const bool missing = model.value("missing").toBool();
+    const bool loaded = !m_loadedModel.isEmpty() && (row.id == m_loadedModel || ref == m_loadedModel);
+    const QDateTime used = QDateTime::fromString(m_organization.value("items").toObject().value(row.key).toObject()
+                                                     .value("lastUsed").toString(), Qt::ISODate);
+    const QString age = used.isValid() ? ChatHistoryList::relativeAge(used, QDateTime::currentDateTimeUtc()) : QString();
+    row.c4 = loaded ? QString("Now") : age.isEmpty() ? QString("—") : age == "now" ? QString("Just now") : age + " ago";
+    row.status = missing ? "Missing" : loaded ? "Loaded" : linked ? "Linked" : "Ready";
+    row.tone = missing ? "error" : loaded ? "ok" : "";
+    // Chips: size, context (or the architecture when the context is unknown), license.
+    if (model.value("size_mb").toDouble() > 0) row.chips << row.c3;
+    const int context = model.value("meta").toObject().value("context_length").toInt();
+    if (context > 0) row.chips << QString("%1K context").arg(context / 1024);
+    else if (!model.value("architecture").toString().isEmpty()) row.chips << model.value("architecture").toString();
+    if (!model.value("license").toString().isEmpty()) row.chips << model.value("license").toString();
+    row.primary = loaded ? "Unload" : "Load";
+    row.secondary = missing ? QString() : QString("New chat");
+    row.facts << qMakePair(QString("Engine"), gguf ? QString("llama.cpp") : QString("Transformers"));
+    row.facts << qMakePair(QString("File"), path.isEmpty() ? QString("—") : QFileInfo(path).fileName());
+    QStringList fits;
+    for (const auto &value : m_data.value("adapters")) {
+        const auto adapter = value.toObject();
+        const QString base = adapter.value("base_model").toString();
+        if (!base.isEmpty() && (base == row.id || base == ref)) fits << adapter.value("name").toString(adapter.value("id").toString());
     }
-    if (projects.isEmpty()) projectLayout->addWidget(text("Create a project in the Projects tab.", "hubMeta", body));
-    projectLayout->addStretch();
-    scroll->setWidget(body);
-    layout->addWidget(scroll);
-    auto *pin = new QCheckBox("Pin item", &dialog);
-    pin->setChecked(meta["pinned"].toBool());
-    layout->addWidget(pin);
-    dialog.addActions();
-    if (dialog.exec() != QDialog::Accepted) return;
-    QJsonArray selected;
-    for (int i = 0; i < projects.size(); ++i) if (projects[i]->isChecked()) selected.append(m_projectNames[i]);
-    m_memberships[key] = QJsonObject{{"folder", folder->currentData().toString()},
-                                    {"projects", selected}, {"pinned", pin->isChecked()}};
-    save();
-    filterItems();
+    row.facts << qMakePair(QString("Adapters that fit"), fits.isEmpty() ? QString("None yet") : fits.join(", "));
+    row.facts << qMakePair(QString("Source"), linked ? QString("Linked folder") : source == "huggingface" ? QString("Hugging Face")
+                                                 : source == "ollama" ? QString("Ollama") : QString("Imported"));
+    const bool trainable = model.value("trainable").toBool(true);
+    row.note = missing ? "Its files are gone. Put them back, or delete it here."
+             : loaded ? "Loaded for chat."
+             : !trainable ? model.value("trainable_reason").toString("Can't be trained into an adapter.")
+             : linked ? "Linked in place; deleting it here only removes the link." : QString();
+    row.removable = true;
+    return row;
+}
+
+LibraryPanel::Row LibraryPanel::adapterRow(const QJsonObject &adapter) const {
+    Row row;
+    row.id = adapter.value("id").toString();
+    row.key = "adapter:" + row.id;
+    row.data = adapter;
+    row.name = adapter.value("name").toString(row.id);
+    const QString base = adapter.value("base_model").toString();
+    const QString trained = adapter.value("trained_at").toString();
+    row.line = adapter.value("training_job_id").toString().isEmpty()
+        ? (Linked::isLinked(adapter) ? "Linked from " + Linked::shortPath(Linked::folderOf(adapter)) : QString("Imported"))
+        : "From a training run" + (trained.isEmpty() ? QString() : " · " + displayDate(trained));
+    row.path = adapter.value("path").toString();
+    row.c2 = base.isEmpty() ? QString("—") : lastSegment(base);
+    const int rank = adapter.value("rank").toInt();
+    row.c3 = rank > 0 ? QString::number(rank) : QString("—");
+    row.c4 = ModelCard::formatSizeMb(adapter.value("size_mb").toDouble());
+    const bool missing = adapter.value("missing").toBool();
+    const bool active = !m_activeAdapter.isEmpty() && row.id == m_activeAdapter;
+    row.status = missing ? "Missing" : active ? "Active" : "Ready";
+    row.tone = missing ? "error" : active ? "ok" : "";
+    const QString method = adapter.value("method").toString().toLower();
+    row.chips << (method == "qlora" ? "QLoRA" : "LoRA");
+    if (rank > 0) row.chips << QString("r%1").arg(rank);
+    if (adapter.value("size_mb").toDouble() > 0) row.chips << row.c4;
+    row.primary = active ? "Deactivate" : "Activate";
+    row.secondary = adapter.value("training_job_id").toString().isEmpty() ? QString() : "View run";
+    row.facts << qMakePair(QString("Base model"), base.isEmpty() ? QString("—") : base);
+    row.facts << qMakePair(QString("Created"), dateOrDash(trained));
+    row.facts << qMakePair(QString("Location"), row.path.isEmpty() ? QString("—") : Linked::shortPath(row.path));
+    row.note = active ? "Active for chats that use its base model."
+             : missing ? "Its files are gone. Put them back, or remove it here." : QString();
+    row.removable = true;
+    return row;
+}
+
+LibraryPanel::Row LibraryPanel::datasetRow(const QJsonObject &dataset) const {
+    Row row;
+    row.id = dataset.value("id").toString();
+    row.key = "dataset:" + row.id;
+    row.data = dataset;
+    row.name = dataset.value("name").toString(row.id);
+    const QString source = dataset.value("source").toString();
+    row.path = Linked::datasetPath(dataset);
+    row.line = Linked::isLinked(dataset) ? "Linked from " + Linked::shortPath(Linked::folderOf(dataset))
+             : source.isEmpty() || source == "upload" ? QString("Imported") : Linked::shortPath(source);
+    row.c2 = dataset.value("format").toString().toUpper();
+    const int rows = dataset.value("rows").toInt();
+    row.c3 = rows > 0 ? QLocale().toString(rows) : QString("—");
+    row.c4 = kbText(dataset.value("size_kb").toDouble());
+    const bool missing = dataset.value("missing").toBool();
+    row.status = missing ? "Missing" : "Ready";
+    row.tone = missing ? "error" : "ok";
+    if (!row.c2.isEmpty()) row.chips << row.c2;
+    if (rows > 0) row.chips << countOf(rows, "row");
+    row.primary = "New run with this";
+    row.secondary = "Preview";
+    row.facts << qMakePair(QString("Added"), dateOrDash(dataset.value("created_at").toString()));
+    row.facts << qMakePair(QString("Location"), row.path.isEmpty() ? QString("—") : Linked::shortPath(row.path));
+    row.note = m_previews.value(row.id);
+    row.removable = true;
+    return row;
+}
+
+LibraryPanel::Row LibraryPanel::knowledgeRow(const QJsonObject &document) const {
+    Row row;
+    row.id = document.value("id").toString();
+    row.key = "knowledge:" + row.id;
+    row.data = document;
+    row.name = document.value("name").toString(row.id);
+    row.path = document.value("path").toString();
+    row.line = row.path.isEmpty() ? QString("Added as text") : Linked::shortPath(row.path);
+    row.c2 = document.value("kind").toString().toUpper();
+    const int chunks = document.value("chunks").toInt();
+    row.c3 = chunks > 0 ? QString::number(chunks) : QString("—");
+    row.c4 = dateOrDash(document.value("created_at").toString());
+    const bool indexing = !row.path.isEmpty() && m_indexQueue.contains(row.path);
+    row.status = indexing ? "Indexing" : "Indexed";
+    row.tone = indexing ? "warn" : "ok";
+    if (!row.c2.isEmpty()) row.chips << row.c2;
+    if (document.value("size_kb").toDouble() > 0) row.chips << kbText(document.value("size_kb").toDouble());
+    row.primary = "Re-index";
+    row.secondary = fileExists(row.path) ? "Show file" : QString();
+    row.facts << qMakePair(QString("Passages"), row.c3);
+    row.facts << qMakePair(QString("Embedding"), m_embeddingModel.isEmpty() ? QString("—") : m_embeddingModel);
+    row.facts << qMakePair(QString("Location"), row.path.isEmpty() ? QString("—") : Linked::shortPath(row.path));
+    row.note = "Chats with Knowledge on can quote these passages.";
+    row.removable = true;
+    return row;
+}
+
+QList<LibraryPanel::Row> LibraryPanel::rowsFor(const QString &section) const {
+    QList<Row> rows;
+    for (const auto &value : m_data.value(section)) {
+        const auto item = value.toObject();
+        if (section == "models") rows << modelRow(item);
+        else if (section == "adapters") rows << adapterRow(item);
+        else if (section == "datasets") rows << datasetRow(item);
+        else if (section == "knowledge") rows << knowledgeRow(item);
+        else if (section == "other") {
+            Row row;
+            row.data = item;
+            const QString group = item.value("_group").toString();
+            const QString place = item.value("_place").toString();
+            row.path = item.value("path").toString();
+            row.c3 = bytesText(item.value("bytes").toVariant().toLongLong());
+            if (group == "linked") {
+                const QString kind = capitalized(item.value("kind").toString());
+                row.id = "linked:" + item.value("id").toString();
+                row.name = item.value("name").toString(item.value("id").toString());
+                row.line = (kind.isEmpty() ? QString("Item") : kind) + " · linked to your library";
+                row.c2 = place.isEmpty() ? QString("Your folder") : place;
+                row.c4 = kind.isEmpty() ? QString("—") : kind;
+                const bool missing = item.value("missing").toBool();
+                row.status = missing ? "Missing" : "Linked";
+                row.tone = missing ? "error" : "ok";
+                row.primary = "Open in Library";
+                row.note = "Used where it is; nothing was copied.";
+            } else if (group == "leftover") {
+                row.id = "leftover:" + item.value("id").toString();
+                const QString repo = item.value("repo").toString();
+                row.name = repo.isEmpty() ? item.value("label").toString() : repo;
+                row.line = kLeftoverKinds.value(item.value("kind").toString(), "Leftover files");
+                row.c2 = "HF cache";
+                row.c4 = "Leftover";
+                row.status = "Leftover";
+                row.tone = "warn";
+                row.primary = "Delete…";
+                row.note = "No model in your library uses these files. Deleting them cannot be undone.";
+            } else {
+                row.id = "needs:" + row.path;
+                row.name = QFileInfo(row.path).fileName();
+                row.line = "Dataset whose columns were not recognised";
+                row.c2 = place.isEmpty() ? QString("Your folder") : place;
+                row.c4 = "Dataset";
+                row.status = "Needs setup";
+                row.tone = "warn";
+                row.primary = "Set up…";
+                row.note = "Choose which columns to train on, then it joins your datasets.";
+            }
+            row.secondary = fileExists(row.path) ? "Show in folder" : QString();
+            row.facts << qMakePair(QString("Path"), row.path.isEmpty() ? QString("—") : Linked::shortPath(row.path));
+            rows << row;
+        }
+    }
+    // Pinned items first; otherwise the backend's order.
+    std::stable_sort(rows.begin(), rows.end(), [this](const Row &a, const Row &b) { return pinned(a.key) && !pinned(b.key); });
+    return rows;
+}
+
+void LibraryPanel::renderSections() {
+    for (int i = 0; i < m_sections->count(); ++i)
+        m_sections->item(i)->setData(kCountRole, int(m_data.value(sectionKeys()[i]).size()));
+    m_sections->viewport()->update();
+}
+
+void LibraryPanel::renderList() {
+    const auto rows = rowsFor(m_section);
+    const QString query = m_search->text().trimmed();
+    m_hint->setText(QString::number(rows.size()) + " " + sectionInfo()[m_section].hint);
+    fitColumns();
+    QString wanted = m_reveal.value(m_section);
+    bool revealFound = false;
+    for (const auto &row : rows) revealFound |= row.id == wanted;
+    if (revealFound) {
+        m_selected[m_section] = wanted;
+        m_reveal.remove(m_section);
+    } else {
+        wanted = m_selected.value(m_section);
+    }
+    QTreeWidgetItem *current = nullptr;
+    {
+        const QSignalBlocker block(m_list);
+        m_list->clear();
+        for (const auto &row : rows) {
+            if (!query.isEmpty() && !(row.name + " " + row.line + " " + row.id).contains(query, Qt::CaseInsensitive)) continue;
+            auto *item = new QTreeWidgetItem(m_list, QStringList{row.name, row.c2, row.c3, row.c4, row.status});
+            item->setData(0, kIdRole, row.id);
+            item->setData(0, kLineRole, row.line);
+            item->setData(4, kToneRole, row.tone);
+            QStringList tip{row.name};
+            if (!row.line.isEmpty()) tip << row.line;
+            if (row.id != row.name && !row.id.contains(':')) tip << row.id;
+            item->setToolTip(0, tip.join("\n"));
+            for (int column = 1; column < 5; ++column) item->setToolTip(column, item->text(column));
+            if (row.id == wanted) current = item;
+        }
+        if (!current && m_list->topLevelItemCount()) current = m_list->topLevelItem(0);
+        if (current) m_list->setCurrentItem(current);
+    }
+    if (current) m_selected[m_section] = current->data(0, kIdRole).toString();
+    const bool empty = m_list->topLevelItemCount() == 0;
+    m_list->setVisible(!empty);
+    m_empty->setVisible(empty);
+    if (empty) {
+        static const QHash<QString, QString> nothing{
+            {"models", "No models yet. Find one in Discover, or import a model file."},
+            {"adapters", "No adapters yet. Train one in Training, or import an archive."},
+            {"datasets", "No datasets yet. Import a file, or find one in Discover."},
+            {"knowledge", "No sources yet. Add documents chats can quote."},
+            {"other", "Nothing found from other tools. Scan again after installing one."}};
+        m_empty->setText(rows.isEmpty() ? nothing.value(m_section) : "Nothing matches your search.");
+    }
+    renderDetail();
+}
+
+const LibraryPanel::Row *LibraryPanel::selectedRow() const {
+    static Row row;   // the last lookup; rows are rebuilt from the data each time
+    const QString id = selectedId();
+    if (id.isEmpty()) return nullptr;
+    for (const auto &candidate : rowsFor(m_section)) {
+        if (candidate.id != id) continue;
+        row = candidate;
+        return &row;
+    }
+    return nullptr;
+}
+
+void LibraryPanel::renderDetail() {
+    const Row *row = selectedRow();
+    m_detailScroll->setVisible(row != nullptr);
+    m_detailRule->setVisible(row != nullptr);
+    if (!row) return;
+    m_detailName->setText(breakable(row->name));
+    m_detailLine->setText(breakable(row->line));
+    m_detailLine->setVisible(!row->line.isEmpty());
+    while (auto *item = m_chips->takeAt(0)) {
+        delete item->widget();
+        delete item;
+    }
+    for (const auto &chip : row->chips) {
+        auto *label = text(chip, "libraryChip", m_detail, false);
+        label->setToolTip(chip);
+        m_chips->addWidget(label);
+    }
+    m_chips->addStretch(1);
+    m_primary->setText(row->primary);
+    m_primary->setVisible(!row->primary.isEmpty());
+    const bool missing = row->data.value("missing").toBool();
+    m_primary->setEnabled(!(missing && QStringList{"Load", "Activate", "New run with this"}.contains(row->primary)) &&
+                          !(row->primary == "Re-index" && (row->path.isEmpty() || m_indexing)));
+    m_primary->setProperty("primary", row->primary != "Delete…");
+    m_primary->setProperty("destructive", row->primary == "Delete…");
+    m_primary->style()->unpolish(m_primary);
+    m_primary->style()->polish(m_primary);
+    // "Show in folder" lives in the ⋯ menu (L11); other second actions stay beside the main one.
+    const bool folderAction = row->secondary == "Show in folder";
+    m_secondary->setText(folderAction ? QString() : row->secondary);
+    m_secondary->setVisible(!row->secondary.isEmpty() && !folderAction);
+    // The ⋯ menu: only the entries that apply to this item.
+    const auto meta = row->data.value("meta").toObject();
+    const QString ref = row->data.value("ref").toString();
+    m_discoverLink->setVisible(m_section == "models" && row->data.value("source").toString() == "huggingface" && ref.count('/') == 1);
+    m_showFolder->setVisible(fileExists(row->path) && m_section != "knowledge");
+    m_findBase->setVisible(m_section == "adapters" && meta.value("linked").toBool() && meta.contains("base_available") &&
+                           !meta.value("base_available").toBool() && !row->data.value("base_model").toString().isEmpty());
+    m_export->setVisible(m_section == "adapters" && !missing);
+    const bool canPin = !row->key.isEmpty();
+    m_pin->setVisible(canPin);
+    if (canPin) {
+        const bool on = pinned(row->key);
+        m_pin->setProperty("pinned", on);
+        m_pin->setText(on ? "Unpin" : "Pin");
+        m_pin->setProperty("themeIcon", on ? "pin-off" : "pin");
+        m_pin->setIcon(Theme::coloredIcon(on ? "pin-off" : "pin", QColor(Theme::textSecondary()), 16));
+    }
+    m_delete->setVisible(row->removable);
+    m_delete->setText(m_section == "knowledge" || Linked::isLinked(row->data) ? "Remove" : "Delete");
+    bool anyEntry = false;
+    for (auto *entry : m_moreMenu->actions()) anyEntry |= !entry->isSeparator() && entry->isVisible();
+    m_more->setVisible(anyEntry);
+    m_more->setAccessibleName("More actions for " + row->name);
+    layoutActions();
+    // L10: key/value rows, values at the right, a divider under each row.
+    while (auto *item = m_facts->takeAt(0)) {
+        delete item->widget();
+        delete item;
+    }
+    for (const auto &fact : row->facts) {
+        auto *line = new QWidget(m_detail);
+        line->setObjectName("libraryFact");
+        UiKit::setRowDivider(line);
+        auto *layout = new QHBoxLayout(line);
+        layout->setContentsMargins(0, 8, 0, 8);
+        layout->setSpacing(12);
+        auto *key = text(fact.first, "libraryFactKey", line, false);
+        auto *value = text(breakable(fact.second), "libraryFactValue", line);
+        value->setAlignment(Qt::AlignRight | Qt::AlignTop);
+        value->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        if (fact.first == "File" || fact.first == "Location" || fact.first == "Path") value->setToolTip(row->path);
+        layout->addWidget(key, 0, Qt::AlignTop);
+        layout->addWidget(value, 1);
+        m_facts->addWidget(line);
+    }
+    m_note->setText(row->note);
+    m_note->setVisible(!row->note.isEmpty());
+}
+
+void LibraryPanel::act(const QString &action) {
+    const Row *selected = selectedRow();
+    if (!selected) return;
+    const Row row = *selected;
+    if (action == "Show in folder" || action == "Show file") {
+        const QFileInfo info(row.path);
+        QDesktopServices::openUrl(QUrl::fromLocalFile(info.isDir() ? row.path : info.absolutePath()));
+        return;
+    }
+    if (m_section == "models") {
+        if (action == "Load") emit m_models->loadRequested(row.id);
+        else if (action == "New chat") emit chatRequested(row.id);
+        else if (action == "Unload") emit unloadRequested();
+        else if (action == "delete") m_models->deleteModel(row.id);
+    } else if (m_section == "adapters") {
+        if (action == "Activate" || action == "Deactivate") activateAdapter(row.id, action == "Activate");
+        else if (action == "View run") emit runDetailsRequested(row.data.value("training_job_id").toString());
+        else if (action == "Export…") exportAdapter(row.id);
+        else if (action == "delete") deleteAdapter(row.data);
+    } else if (m_section == "datasets") {
+        if (action == "New run with this") emit newRunRequested(row.id);
+        else if (action == "Preview") previewDataset(row.id);
+        else if (action == "delete") deleteDataset(row.data);
+    } else if (m_section == "knowledge") {
+        if (action == "Re-index") deleteKnowledge(row.data, true);
+        else if (action == "delete") deleteKnowledge(row.data, false);
+    } else if (m_section == "other") {
+        const QString group = row.data.value("_group").toString();
+        if (group == "linked" && action == "Open in Library") {
+            const QString kind = row.data.value("kind").toString();
+            showSection(kind == "adapter" ? "adapters" : kind == "dataset" ? "datasets" : "models", row.data.value("id").toString());
+        } else if (group == "leftover" && action == "Delete…") {
+            m_scan->deleteLeftovers(row.data.value("id").toString(), row.data.value("bytes").toVariant().toLongLong(), "“" + row.name + "”");
+        } else if (group == "needs" && action == "Set up…") {
+            emit datasetSetupRequested(row.path);
+        }
+    }
+}
+
+void LibraryPanel::setStatus(const QString &status, const QString &tone) {
+    m_statusLine->setText(status);
+    m_statusLine->setProperty("state", tone);
+    m_statusLine->style()->unpolish(m_statusLine);
+    m_statusLine->style()->polish(m_statusLine);
+    m_statusLine->setVisible(!status.isEmpty());
+}
+
+void LibraryPanel::activateAdapter(const QString &id, bool activate) {
+    if (!m_client || !m_client->isReady()) return;
+    setStatus(activate ? "Activating adapter (loading the base model and its weights)…" : "Clearing the active adapter…");
+    m_primary->setEnabled(false);
+    const QPointer<LibraryPanel> guard(this);
+    m_client->post("/inference/adapter", QJsonObject{{"adapter_id", activate ? id : QString()}},
+                   [guard](int status, const QJsonDocument &doc) {
+        if (!guard) return;
+        if (status != 200) {
+            guard->setStatus("Could not change the adapter: " + detailOf(doc, status), "error");
+            guard->renderDetail();
+            return;
+        }
+        const auto result = doc.object();
+        guard->m_activeAdapter = result.value("active_adapter_id").toString();
+        guard->setStatus(guard->m_activeAdapter.isEmpty() ? QString("Adapter cleared.")
+                                                          : "Active adapter: " + result.value("active_adapter").toString(), "ok");
+        guard->renderList();
+        emit guard->adapterActivated();
+    });
+}
+
+void LibraryPanel::deleteAdapter(const QJsonObject &adapter) {
+    const QString id = adapter.value("id").toString();
+    if (id.isEmpty() || !m_client || !m_client->isReady()) return;
+    if (Linked::isLinked(adapter)) {
+        const QString folder = Linked::shortPath(Linked::folderOf(adapter));
+        if (!Ui::confirmRemoval(this, "Remove adapter?", "Remove “" + id + "” from your adapters?\n\nIts folder stays in "
+                                + folder + ", and later scans leave it out.", "Remove")) return;
+    } else if (!Ui::confirmRemoval(this, "Delete adapter?", "Delete “" + id + "” and its local weights? Export a copy first if you want to keep it.")) {
+        return;
+    }
+    const QPointer<LibraryPanel> guard(this);
+    m_client->remove("/adapters/" + id, [guard, id](int status, const QJsonDocument &) {
+        if (!guard) return;
+        if (status != 204 && status != 404) {
+            guard->setStatus(QString("Delete failed (HTTP %1).").arg(status), "error");
+            return;
+        }
+        if (status == 204) emit guard->adapterActivity(id, "Removal", "Completed");
+        if (guard->m_activeAdapter == id) {
+            guard->m_activeAdapter.clear();
+            emit guard->adapterActivated();
+        }
+        guard->refreshSection("adapters");
+    });
+}
+
+void LibraryPanel::exportAdapter(const QString &id) {
+    if (id.isEmpty() || !m_client || !m_client->isReady()) return;
+    const QString destination = QFileDialog::getSaveFileName(this, "Export adapter", QFileInfo(id).fileName() + ".zip",
+                                                             "Adapter archive (*.zip)");
+    if (destination.isEmpty()) return;
+    setStatus("Preparing the adapter archive…");
+    const QPointer<LibraryPanel> guard(this);
+    m_client->post(QString("/adapters/export/%1").arg(id), QJsonObject(), [guard, destination](int status, const QJsonDocument &doc) {
+        if (!guard) return;
+        if (status != 200) {
+            guard->setStatus(QString("Export failed (HTTP %1). Your destination file was not changed.").arg(status), "error");
+            return;
+        }
+        guard->setStatus("Saving the adapter archive…");
+        guard->m_client->download(doc.object().value("download_path").toString(), destination, [guard, destination](const QString &error) {
+            if (guard) guard->setStatus(error.isEmpty() ? "Adapter exported to " + destination : "Export failed: " + error,
+                                        error.isEmpty() ? "ok" : "error");
+        });
+    });
+}
+
+void LibraryPanel::importAdapter() {
+    if (!m_client || !m_client->isReady()) {
+        setStatus("Connect to the local service before importing an adapter.", "error");
+        return;
+    }
+    const auto path = Ui::chooseLibraryImport(this, "Import adapter",
+        "Choose a Magnite Space adapter export. The archive includes the weights and the base model information.",
+        "Magnite Space adapter (*.zip)", "zip");
+    if (path.isEmpty()) return;
+    setStatus("Importing adapter…");
+    const QPointer<LibraryPanel> guard(this);
+    m_client->post("/adapters/import", QJsonObject{{"path", path}}, [guard](int status, const QJsonDocument &doc) {
+        if (!guard) return;
+        if (status != 201) {
+            guard->setStatus("Import failed: " + detailOf(doc, status), "error");
+            return;
+        }
+        const QString name = doc.object().value("name").toString();
+        emit guard->adapterActivity(name, "Import", "Completed");
+        guard->setStatus("Imported adapter “" + name + "”.", "ok");
+        guard->refreshSection("adapters");
+    });
+}
+
+void LibraryPanel::deleteDataset(const QJsonObject &dataset) {
+    if (!m_client || !m_client->isReady()) return;
+    const QString id = dataset.value("id").toString(), name = dataset.value("name").toString(id);
+    if (Linked::isLinked(dataset)) {
+        if (!Ui::confirmRemoval(this, "Remove dataset",
+                                QString("Remove “%1” from your datasets?\n\nThe file stays in %2, and later scans "
+                                        "leave it out.").arg(name, Linked::shortPath(Linked::folderOf(dataset))), "Remove"))
+            return;
+    } else if (!Ui::confirmRemoval(this, "Delete dataset",
+                                   QString("Delete “%1”? Runs that used it keep their results, but it can no longer be "
+                                           "chosen for training. This cannot be undone.").arg(name))) {
+        return;
+    }
+    const QPointer<LibraryPanel> guard(this);
+    m_client->remove("/datasets/" + id, [guard, name](int status, const QJsonDocument &doc) {
+        if (!guard) return;
+        if (status != 204 && status != 200) {
+            guard->setStatus("Could not delete “" + name + "”: " + detailOf(doc, status), "error");
+            return;
+        }
+        guard->recordActivity(name, "Removal", "Completed");
+        guard->refreshSection("datasets");
+        emit guard->datasetsChanged();
+    });
+}
+
+void LibraryPanel::previewDataset(const QString &id) {
+    if (!m_client || !m_client->isReady()) return;
+    const QPointer<LibraryPanel> guard(this);
+    m_client->get("/datasets/" + id + "/preview?limit=2", [guard, id](int status, const QJsonDocument &doc) {
+        if (!guard) return;
+        QStringList lines;
+        for (const auto &value : doc.object().value("rows").toArray()) {
+            const auto sample = value.toObject();
+            if (sample.contains("messages")) {
+                for (const auto &message : sample.value("messages").toArray()) {
+                    const auto entry = message.toObject();
+                    const QString role = capitalized(entry.value("role").toString());
+                    lines << (role.isEmpty() ? QString() : role + ": ") + entry.value("content").toString();
+                }
+            } else {
+                lines << sample.value("text").toString(QString::fromUtf8(QJsonDocument(sample).toJson(QJsonDocument::Compact)));
+            }
+        }
+        guard->m_previews[id] = status == 200 ? (lines.isEmpty() ? QString("The dataset has no rows.") : "First rows\n" + lines.join("\n"))
+                                              : "Could not read the first rows: " + detailOf(doc, status);
+        if (guard->m_section == "datasets") guard->renderDetail();
+    });
+}
+
+void LibraryPanel::deleteKnowledge(const QJsonObject &document, bool reindex) {
+    if (!m_client || !m_client->isReady()) return;
+    const QString id = document.value("id").toString(), name = document.value("name").toString(id);
+    const QString path = document.value("path").toString();
+    if (reindex) {
+        if (path.isEmpty() || m_indexing) return;
+        if (!fileExists(path)) {
+            setStatus("“" + name + "” can't be indexed again: its file is no longer at " + Linked::shortPath(path) + ".", "error");
+            return;
+        }
+    } else if (!Ui::confirmRemoval(this, "Remove source?", "Remove “" + name + "” from Knowledge? Your original file is kept.", "Remove")) {
+        return;
+    }
+    const QPointer<LibraryPanel> guard(this);
+    m_client->remove("/rag/documents/" + id, [guard, name, path, reindex](int status, const QJsonDocument &doc) {
+        if (!guard) return;
+        if (status != 204 && status != 404) {
+            guard->setStatus("Could not remove “" + name + "”: " + detailOf(doc, status), "error");
+            return;
+        }
+        emit guard->knowledgeChanged();
+        if (reindex) guard->addKnowledgeFiles({path});
+        else guard->refreshSection("knowledge");
+    });
+}
+
+void LibraryPanel::addKnowledgeFiles(const QStringList &paths) {
+    for (const auto &path : paths) if (!path.isEmpty() && !m_indexQueue.contains(path)) m_indexQueue << path;
+    if (!m_indexing) indexNext();
+}
+
+void LibraryPanel::indexNext() {
+    if (m_indexQueue.isEmpty() || !m_client || !m_client->isReady()) {
+        m_indexing = false;
+        m_indexQueue.clear();
+        m_busy->stop();
+        if (m_section == "knowledge") renderList();
+        return;
+    }
+    m_indexing = true;
+    const QString path = m_indexQueue.first();
+    const QString name = QFileInfo(path).fileName();
+    m_busy->start("Indexing " + name + "…");
+    if (m_section == "knowledge") renderList();
+    const QPointer<LibraryPanel> guard(this);
+    m_client->post("/rag/documents", QJsonObject{{"path", path}}, [guard, path, name](int status, const QJsonDocument &doc) {
+        if (!guard) return;
+        guard->m_indexQueue.removeAll(path);
+        if (status == 201) guard->setStatus("Added “" + name + "” to Knowledge.", "ok");
+        else if (status != 499) guard->setStatus("Could not index “" + name + "”: " + detailOf(doc, status), "error");
+        emit guard->knowledgeChanged();
+        guard->refreshSection("knowledge");
+        guard->indexNext();
+    });
 }
 
 void LibraryPanel::recordActivity(const QString &name, const QString &action, const QString &status,
                                   const QString &detail) {
-    m_events.prepend(QJsonObject{{"name", name}, {"action", action}, {"status", status},
-                                 {"detail", detail}, {"time", QDateTime::currentDateTimeUtc().toString(Qt::ISODate)}});
-    while (m_events.size() > 500) m_events.removeLast();
+    auto events = m_organization.value("history").toArray();
+    events.prepend(QJsonObject{{"name", name}, {"action", action}, {"status", status},
+                               {"detail", detail}, {"time", QDateTime::currentDateTimeUtc().toString(Qt::ISODate)}});
+    while (events.size() > 500) events.removeLast();
+    m_organization["history"] = events;
     save();
     refreshStorage();
-    if (m_tabs->currentIndex() == History) renderHistory();
 }
 
-void LibraryPanel::renderHistory() {
-    clear(m_history);
-    const auto query = m_search->text().trimmed();
-    QVBoxLayout *list = nullptr;
-    for (int i = 0; i < m_events.size(); ++i) {
-        const auto value = m_events.at(m_sort->currentIndex() == 1 ? m_events.size() - 1 - i : i);
+QList<ActivityEntry> LibraryPanel::recentActivity(int limit) const {
+    QList<ActivityEntry> entries;
+    for (const auto &value : m_organization.value("history").toArray()) {
+        if (entries.size() >= limit) break;
         const auto entry = value.toObject();
-        const auto name = entry["name"].toString();
-        const auto action = entry["action"].toString();
-        const auto status = entry["status"].toString();
-        if (m_filter->currentIndex() > 0 && status != m_filter->currentText()) continue;
-        if (!(name + " " + action + " " + status).contains(query, Qt::CaseInsensitive)) continue;
-        if (!list) list = listSurface(m_history);
-        const auto detail = entry["detail"].toString();
-        auto *row = listRow(list, name, detail, action == "Download" ? "download" : "file-text");
-        auto *statusLabel = text(action + " · " + status, "hubMeta", row->parentWidget());
-        statusLabel->setMinimumWidth(135);
-        row->addWidget(statusLabel);
-        row->addWidget(text(displayDate(entry["time"].toString(), true), "hubSmallMeta", row->parentWidget()));
-        auto *retry = new Button("Retry…", row->parentWidget());
-        retry->setFixedWidth(78);
-        if (action == "Download" && status != "Completed") {
-            connect(retry, &QPushButton::clicked, this, [this, name] { emit retryDownload(name); });
-        } else {
-            retry->setText({});
-            retry->setFlat(true);
-            retry->setDisabled(true);
-            retry->setFocusPolicy(Qt::NoFocus);
-        }
-        row->addWidget(retry);
+        entries.append({entry.value("name").toString(), entry.value("action").toString(), entry.value("status").toString(),
+                        entry.value("detail").toString(),
+                        QDateTime::fromString(entry.value("time").toString(), Qt::ISODate).toLocalTime()});
     }
-    m_results->setText(countOf(list ? list->count() : 0, "activity entry", "activity entries"));
-    m_results->setVisible(true);
-    if (!list) m_history->addWidget(text(query.isEmpty() ? "No library activity yet." : "No matching activity.", "hubMeta", m_history->parentWidget()));
-}
-
-QStringList LibraryPanel::chatProjects(const QString &id) const {
-    QStringList projects;
-    const auto assigned = m_memberships.value("chat:" + id).toObject().value("projects").toArray();
-    for (const auto &name : m_projectNames) {
-        if (assigned.contains(name)) projects.append(name.toString());
-    }
-    return projects;
+    return entries;
 }
 
 void LibraryPanel::save() {
-    QSettings().setValue("library/organization", QJsonDocument(QJsonObject{{"projects", m_projectNames},
-                         {"folders", m_folderNames}, {"items", m_memberships}, {"history", m_events}, {"collections", m_collectionInfo}}).toJson(QJsonDocument::Compact));
+    // The whole record goes back as it was read: projects, folders and assignments are kept, unseen.
+    QSettings().setValue("library/organization", QJsonDocument(m_organization).toJson(QJsonDocument::Compact));
     emit organizationChanged();
 }
 
-void LibraryPanel::setDownloadBadge(const QString &badge) {
-    m_downloadsButton->setText(badge.isEmpty() ? QString("Downloads") : QString("Downloads · %1").arg(badge));
-    m_downloadsButton->setAccessibleName(badge.isEmpty() ? QString("Downloads") : QString("Downloads, %1 active").arg(badge));
+// Every section shows without scrolling: the list is as tall as its rows (each with its 1px margins).
+void LibraryPanel::fitSections() {
+    int height = 2 * m_sections->frameWidth() + 4;
+    for (int i = 0; i < m_sections->count(); ++i) height += m_sections->sizeHintForRow(i) + 2;
+    m_sections->setFixedHeight(height);
+}
+
+bool LibraryPanel::eventFilter(QObject *watched, QEvent *event) {
+    if ((watched == m_list || watched == m_title->parentWidget()) && event->type() == QEvent::Resize) fitColumns();
+    return BasePanel::eventFilter(watched, event);
+}
+
+void LibraryPanel::layoutActions() {
+    // One row (wide main action, second action, ⋯) when it fits the pane; otherwise the main action
+    // gets its own row and the others go under it.
+    if (!m_actions) return;
+    const int room = kDetailWidth - 36;
+    const int need = m_primary->sizeHint().width() + (m_secondary->isHidden() ? 0 : m_secondary->sizeHint().width() + 8) +
+                     (m_more->isHidden() ? 0 : 32 + 8);
+    const bool wrap = need > room;
+    for (auto *button : {static_cast<QWidget *>(m_primary), static_cast<QWidget *>(m_secondary), static_cast<QWidget *>(m_more)})
+        m_actions->removeWidget(button);
+    if (!wrap) {
+        m_actions->addWidget(m_primary, 0, 0);
+        m_actions->addWidget(m_secondary, 0, 1);
+        m_actions->addWidget(m_more, 0, 2);
+        m_actions->setColumnStretch(0, 1);
+        m_actions->setColumnStretch(2, 0);
+    } else {
+        m_actions->addWidget(m_primary, 0, 0, 1, 3);
+        m_actions->addWidget(m_secondary, 1, 0, Qt::AlignLeft);
+        m_actions->addWidget(m_more, 1, 1);
+        m_actions->setColumnStretch(0, 0);
+        m_actions->setColumnStretch(2, 1);
+    }
+}
+
+void LibraryPanel::fitColumns() {
+    // A narrow window drops the least needed columns before the name gets squeezed, and the
+    // count and Filter give way before the section title.
+    // The header row's width: the list is hidden while a section is empty.
+    const int width = m_title->parentWidget()->width();
+    m_list->setColumnHidden(3, width < 540);
+    m_list->setColumnHidden(2, width < 450);
+    m_list->setColumnHidden(1, width < 360);
+    const int fixed = 36 + 32 + m_title->sizeHint().width();
+    const int search = qBound(110, width - fixed - m_hint->sizeHint().width(), 200);
+    m_search->setMaximumWidth(search);
+    m_hint->setVisible(width - fixed - search >= m_hint->sizeHint().width());
+}
+
+void LibraryPanel::changeEvent(QEvent *event) {
+    BasePanel::changeEvent(event);
+    if (event->type() == QEvent::FontChange || event->type() == QEvent::StyleChange) {
+        fitSections();
+        layoutActions();
+    }
+    if (event->type() == QEvent::PaletteChange || event->type() == QEvent::StyleChange) {
+        for (auto *entry : m_moreMenu->actions())
+            if (const QString icon = entry->property("themeIcon").toString(); !icon.isEmpty())
+                entry->setIcon(Theme::coloredIcon(icon, QColor(Theme::textSecondary()), 16));
+        m_sections->viewport()->update();
+        m_list->viewport()->update();
+    }
 }

@@ -146,6 +146,18 @@ DownloadManager::FailureAction DownloadManager::failureAction(const Item &item) 
     return {};
 }
 
+void DownloadManager::downloadNext(const QString &repo) {
+    const auto at = std::find_if(m_pending.begin(), m_pending.end(), [&repo](const Item &item) {
+        return item.repo.compare(repo, Qt::CaseInsensitive) == 0 && item.state == State::Queued;
+    });
+    if (at == m_pending.end()) return;
+    const int from = int(at - m_pending.begin());
+    const int front = activeItem() ? 1 : 0;   // the running download keeps its place
+    if (from == front) return;
+    m_pending.move(from, front);
+    emit changed();
+}
+
 void DownloadManager::startNext() {
     if (m_pending.isEmpty() || activeItem() || !m_client || !m_client->isReady()) return;
     Item &item = m_pending.first();

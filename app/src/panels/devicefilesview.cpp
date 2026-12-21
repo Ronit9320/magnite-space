@@ -1,4 +1,5 @@
 #include "panels/devicefilesview.h"
+#include "textformat.h"
 
 #include "backend_client.h"
 #include "linkedlabel.h"
@@ -282,8 +283,7 @@ void DeviceFilesView::setResults(const QJsonObject &results) {
     }
     std::sort(when.begin(), when.end());
     QString summary = running ? QString("Scanning…") : when.isEmpty() ? QString("Not scanned yet.")
-        : "Last scanned " + QLocale().toString(QDateTime::fromString(when.last(), Qt::ISODate).toLocalTime(),
-                                               QLocale::ShortFormat) + ".";
+        : "Last scanned " + displayDate(when.last(), true) + ".";
     summary += QString(" %1 item%2 linked from other folders").arg(linked.size()).arg(linked.size() == 1 ? "" : "s");
     summary += leftovers.isEmpty() ? "." : QString("; %1 of leftovers can be deleted.").arg(bytesText(leftoverBytes));
     m_summary->setText(summary);
@@ -433,6 +433,7 @@ void DeviceFilesView::setResults(const QJsonObject &results) {
         rows->addWidget(row);
     }
     finishSection("ignored", ignored.size(), QString::number(ignored.size()));
+    emit resultsChanged();
 }
 
 QStringList DeviceFilesView::sectionOrder() const { return m_order; }

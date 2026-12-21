@@ -31,16 +31,22 @@ class QStackedWidget;
 class QHBoxLayout;
 class QVBoxLayout;
 
+class ConversationRunPanel;
+
 class BlueprintPanel : public QWidget {
     Q_OBJECT
 public:
     explicit BlueprintPanel(BlueprintPreview *preview, QWidget *parent = nullptr);
     void openRun(const QString &id);
     void showLibrary();
-
-signals:
-    void chatRequested();
-    void conversationRequested(const QString &id);
+    // The page that names a new Blueprint (Home's "New blueprint" and the library's Create).
+    void showCreatePage();
+    // Opens one saved Blueprint in the editor (search).
+    void openBlueprint(const QString &id);
+    // "Run a workflow": the conversation that runs saved Blueprints (moved here from Chat).
+    void setConversationPanel(ConversationRunPanel *panel);
+    void showConversation(const QString &blueprint = {});
+    bool showingConversation() const;
 
 protected:
     void changeEvent(QEvent *event) override;
@@ -51,11 +57,9 @@ private:
     void showRecentRuns();
     void setupLibrary(QVBoxLayout *page);
     void refreshLibrary();
-    void openBlueprint(const QString &id);
     void showBlueprint(const QJsonObject &graph);
     void showRun(const QString &id, const QJsonObject &run);
     void setupCreatePage();
-    void showCreatePage();
     void createBlueprint();
     void editDetails();
     void deleteBlueprint(const QString &id);
@@ -192,6 +196,8 @@ private:
     QScrollArea *m_traceScroll;
     QVBoxLayout *m_trace;
     QVBoxLayout *m_history;
+    QWidget *m_conversationPage = nullptr;
+    ConversationRunPanel *m_conversation = nullptr;
 };
 
 class ConversationRunPanel : public QWidget {

@@ -252,17 +252,12 @@ void DocsPanel::setupUi() {
     m_status->hide();
     root->addWidget(m_status);
     m_scrim = new NavScrim(m_shell, [this] { closeNavigation(); });
-    for (const auto &sequence : {QKeySequence(Qt::CTRL | Qt::Key_K), QKeySequence(Qt::ALT | Qt::Key_Left),
-                                 QKeySequence(Qt::ALT | Qt::Key_Right)}) {
+    // Ctrl K is the window's search (it finds help articles too); a second Ctrl K here would make both ambiguous.
+    for (const auto &sequence : {QKeySequence(Qt::ALT | Qt::Key_Left), QKeySequence(Qt::ALT | Qt::Key_Right)}) {
         auto *shortcut = new QShortcut(sequence, this);
         shortcut->setContext(Qt::WidgetWithChildrenShortcut);
         connect(shortcut, &QShortcut::activated, this, [this, sequence] {
-            if (sequence == QKeySequence(Qt::CTRL | Qt::Key_K)) {
-                closeNavigation();
-                m_search->setFocus();
-                m_search->selectAll();
-            } else
-                goHistory(sequence == QKeySequence(Qt::ALT | Qt::Key_Left) ? -1 : 1);
+            goHistory(sequence == QKeySequence(Qt::ALT | Qt::Key_Left) ? -1 : 1);
         });
     }
 }

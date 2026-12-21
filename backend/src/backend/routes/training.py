@@ -125,6 +125,16 @@ def training_jobs():
     return _get_manager().list()
 
 
+@training_router.delete("/jobs/{job_id}", status_code=204)
+def delete_training_job(job_id: str):
+    """Removes a finished run from the history. Its saved adapter, if any, stays in the library."""
+    outcome = _get_manager().delete(job_id)
+    if outcome == "missing":
+        raise HTTPException(status_code=404, detail=f"No training job '{job_id}'")
+    if outcome == "active":
+        raise HTTPException(status_code=409, detail="Stop this run before deleting it.")
+
+
 @training_router.post("/cancel/{job_id}", response_model=TrainingJob)
 def cancel_training(job_id: str):
     manager = _get_manager()

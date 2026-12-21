@@ -753,8 +753,8 @@ void SettingsPanel::setupUi() {
         profile->addSpacing(10);
         struct Stat { const char *key, *title, *icon; };
         const Stat stats[] = {{"models", "Models", "box"},           {"adapters", "Adapters", "layers"},
-                              {"training", "Training runs", "graduation-cap"}, {"datasets", "Datasets", "file-text"},
-                              {"knowledge", "Knowledge documents", "database"}, {"blueprints", "Blueprints", "layers"},
+                              {"training", "Training runs", "chart-line"}, {"datasets", "Datasets", "file-text"},
+                              {"knowledge", "Knowledge documents", "database"}, {"blueprints", "Blueprints", "workflow"},
                               {"tasks", "Tool tasks", "cpu"},       {"conversations", "Conversations", "message-circle"}};
         auto* grid = new QGridLayout;
         grid->setSpacing(10);
@@ -1732,4 +1732,24 @@ void SettingsPanel::showShortcuts() {
     body->addWidget(
         label("Your Chat preferences control which shortcut sends a message.", "settingsHint"));
     dialog.exec();
+}
+
+QList<SearchItem> SettingsPanel::searchItems() const {
+    QList<SearchItem> items;
+    for (int page = 0; page < titles.size(); ++page)
+        items.append({"setting", QString("page:%1").arg(page), titles[page], tr("Settings"), {}});
+    for (int i = 0; i < m_searchIndex.size(); ++i) {
+        const SearchEntry& entry = m_searchIndex[i];
+        if (entry.title.isEmpty() || entry.title == titles.value(entry.page)) continue;
+        items.append({"setting", QString("entry:%1").arg(i), entry.title, titles.value(entry.page), entry.text});
+    }
+    return items;
+}
+
+void SettingsPanel::openSearchItem(const QString& id) {
+    bool ok = false;
+    const int n = id.section(':', 1).toInt(&ok);
+    if (!ok) return;
+    if (id.startsWith("page:") && n >= 0 && n < titles.size()) selectCategory(n);
+    else if (id.startsWith("entry:") && n >= 0 && n < m_searchIndex.size()) openSearchResult(m_searchIndex[n]);
 }

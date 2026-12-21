@@ -1,6 +1,7 @@
 #pragma once
 
 #include "panels/chattree.h"
+#include "searchindex.h"
 
 #include <QDateTime>
 #include <QHash>
@@ -41,6 +42,9 @@ public:
     QString directory() const { return m_dir; }
     bool exportAll(QJsonObject *result, QString *error) const;
     QString lastError() const { return m_lastError; }
+    // Every readable chat for the title-bar search: title, age, and the text of its messages
+    // (read once per chat and kept until the chat changes).
+    QList<SearchItem> searchItems() const;
     // Chat files that exist but could not be read (damaged, from a newer version, inconsistent). They are never
     // modified or deleted; the sidebar tells the user how many there are. Sorted.
     QStringList unreadableIds() const { return m_unreadable; }
@@ -76,4 +80,5 @@ private:
     QList<ChatSummary> m_chats;
     QStringList m_unreadable;
     QString m_lastError;
+    mutable QHash<QString, QPair<QDateTime, QString>> m_searchText;   // id -> (updated, message text)
 };

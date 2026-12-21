@@ -17,9 +17,13 @@ public:
     void setHistory(const QJsonArray &history, int totalSteps = 0);
     void setComparison(const QJsonArray &first, const QJsonArray &second, int totalSteps = 0);
     void setSmoothing(bool enabled);
+    // The value axis (low, high) the chart last painted; for the checks.
+    QPair<double, double> valueAxis() const { return m_valueAxis; }
     int sampleCount() const;
     bool isAnimating() const;
     QSize minimumSizeHint() const override { return {180, 150}; }
+    // Opens this graph in a larger, resizable window (the chart's ⋯ menu).
+    void expand();
 protected:
     void paintEvent(QPaintEvent *) override;
     void showEvent(QShowEvent *) override;
@@ -31,10 +35,8 @@ private:
     QList<Sample> samples() const;
     QRectF plotRect() const;
     void updateHover();
-    void expand();
     void syncExpanded();
-    static QPair<double, double> stepRange(const QList<Sample> &values);
-    Button *m_expandButton = nullptr;
+    QPair<double, double> stepRange(const QList<Sample> &values) const;
     bool m_canExpand = true;   // false for the chart inside the expanded window
     QPointer<QDialog> m_expandedDialog;
     QPointer<TrainingChart> m_expandedChart;
@@ -49,4 +51,5 @@ private:
     double m_hoverX = -1;
     QPointF m_hoverPosition{-1,-1};
     QLabel *m_hoverLabel = nullptr;
+    QPair<double, double> m_valueAxis{0, 0};
 };

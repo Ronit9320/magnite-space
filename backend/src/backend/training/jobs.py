@@ -206,6 +206,22 @@ class TrainingJobManager:
         jobs.sort(key=lambda j: j.created_at, reverse=True)
         return [j.model_copy() for j in jobs]
 
+    def delete(self, job_id: str) -> str:
+        """Forget a finished run: "deleted", "missing", or "active" (queued or running: stop it first).
+
+        Only the run's record goes; an adapter it saved stays in the adapter library."""
+        with self._lock:
+            job = self._jobs.get(job_id)
+            if job is None:
+                return "missing"
+            if job.status in ("queued", "running"):
+                return "active"
+            with self._persist_lock, connection(self._db) as conn:
+                conn.execute("DELETE FROM jobs WHERE id = ?", (job_id,))
+            self._jobs.pop(job_id, None)
+            self._cancel.pop(job_id, None)
+            return "deleted"
+
     def cancel(self, job_id: str) -> bool:
         event = self._cancel.get(job_id)
         if event is None:

@@ -289,10 +289,12 @@ void MainWindow::runFilm(const QString &scriptPath, const QString &outDir) {
             resize(rest.section(' ', 0, 0).toInt(), rest.section(' ', 1, 1).toInt());
             next(200);
         } else if (command == "panel") {
-            static const QHash<QString, int> panels{{"models", PanelModels}, {"training", PanelTraining},
-                {"chat", PanelChat}, {"docs", PanelDocs}, {"hub", PanelHub}, {"blueprints", PanelBlueprints}};
+            static const QHash<QString, int> panels{{"home", PanelHome}, {"models", PanelModels}, {"training", PanelTraining},
+                {"chat", PanelChat}, {"docs", PanelDocs}, {"hub", PanelModels}, {"blueprints", PanelBlueprints}};
             if (!panels.contains(rest)) { fail("unknown panel"); return; }
-            switchPanel(panels.value(rest));
+            if (rest == "hub") openModels(ModelsTab::Discover);
+            else if (rest == "models") openModels(ModelsTab::Library);
+            else switchPanel(panels.value(rest));
             next(300);
         } else if (command == "wait") {
             const QString what = rest.section(' ', 0, 0);

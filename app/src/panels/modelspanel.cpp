@@ -23,6 +23,8 @@
 #include <QPushButton>
 #include "widgets/button.h"
 #include <QScrollArea>
+#include <QStyle>
+#include <QPointer>
 #include <QTimer>
 #include <QUrl>
 #include <QUrlQuery>
@@ -266,7 +268,7 @@ void ModelsPanel::importModel() {
 void ModelsPanel::setBackendClient(BackendClient *client) {
     m_client = client;
     setStatus(client && client->isReady()
-                  ? "Ready. Loading local models..."
+                  ? "Ready. Loading local models…"
                   : "Backend not connected.");
     refresh();
     refreshOverview();
@@ -365,8 +367,10 @@ void ModelsPanel::addCards(const QJsonArray &items, bool isHub, bool append) {
 }
 
 void ModelsPanel::showLocalModels(const QJsonArray &models) {
+    m_localModels = models;
     clearCards();
     addCards(models, false);
+    applyReveal();
     // The list header counts the models and the empty state explains an empty
     // library, so the status line only keeps a note from the last refresh.
     setStatus(m_afterRefreshNote);
@@ -411,10 +415,10 @@ void ModelsPanel::requestSearchPage(int offset) {
     if (append) {
         m_loadMoreButton->setEnabled(false);
         m_loadMoreButton->setText("Loading…");
-        setStatus(QString("Loading more results for \"%1\"...").arg(m_lastSearch));
+        setStatus(QString("Loading more results for \"%1\"…").arg(m_lastSearch));
     } else {
         m_searchButton->setText("Searching…");
-        setStatus(QString("Searching Hub for \"%1\"...").arg(m_lastSearch));
+        setStatus(QString("Searching Hub for \"%1\"…").arg(m_lastSearch));
     }
     QUrlQuery q;
     q.addQueryItem("q", m_lastSearch);
@@ -577,7 +581,7 @@ void ModelsPanel::onDownload() {
         return;
     }
 
-    setStatus(QString("Starting download of \"%1\"...").arg(ref));
+    setStatus(QString("Starting download of \"%1\"…").arg(ref));
     m_downloadingId = ref;
     m_cancelPending = false;
     m_cancelling = false;
@@ -657,7 +661,7 @@ void ModelsPanel::onPullPoll() {
 
         if (jobStatus == "done") {
             resetDownload();
-            setStatus("Download complete. Refreshing local models...", "ok");
+            setStatus("Download complete. Refreshing local models…", "ok");
             emit downloadFinished(true);
             switchToLocalView();
             refresh();
@@ -675,9 +679,16 @@ void ModelsPanel::onPullPoll() {
 }
 
 void ModelsPanel::onDeleteModel() {
-    if (m_deleting || !m_selectedCard || !isLocalView() || !m_downloadingId.isEmpty()) return;
+    if (!m_selectedCard || !isLocalView()) return;
+    deleteModel(m_selectedCard->data().value("id").toString());
+}
+
+void ModelsPanel::deleteModel(const QString &modelId) {
+    if (m_deleting || !m_downloadingId.isEmpty()) return;
     if (!m_client || !m_client->isReady()) return;
-    const QJsonObject model = m_selectedCard->data();
+    QJsonObject model;
+    for (const auto &value : m_localModels) if (value.toObject().value("id").toString() == modelId) model = value.toObject();
+    if (model.isEmpty()) return;
     const QString id = model.value("id").toString();
     const QString ref = model.value("ref").toString();
     // Adapters are trained against a base model; tell the user how many this would orphan.
@@ -743,6 +754,7 @@ void ModelsPanel::confirmAndDelete(const QJsonObject &model, int dependentAdapte
 
 void ModelsPanel::setStatus(const QString &text, const QString &tone) {
     m_statusLabel->setText(text);
+    emit statusChanged(text, tone);
     applyStatusTone(m_statusLabel, tone);
 }
 
@@ -784,4 +796,20 @@ void ModelsPanel::refreshOverview() {
         m_overviewTiles[3]->setState(model.isEmpty() ? "standby" : "model loaded",
                                    model.isEmpty() ? "Load a local model →" : model);
     });
+}
+
+void ModelsPanel::reveal(const QString &id) {
+    m_revealId = id;
+    applyReveal();
+}
+
+void ModelsPanel::applyReveal() {
+    if (m_revealId.isEmpty()) return;
+    for (auto *card : m_cards) {
+        if (card->id() != m_revealId) continue;
+        onCardClicked(card);
+        QPointer<QWidget> target(card);
+        QTimer::singleShot(0, this, [this, target] { if (target) m_scrollArea->ensureWidgetVisible(target, 0, 24); });
+        return;
+    }
 }

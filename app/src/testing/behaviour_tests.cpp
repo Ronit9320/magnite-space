@@ -10,9 +10,9 @@
 #include "textformat.h"
 #include "modelfacts.h"
 #include "panels/modelhubpanel.h"
+#include "panels/hubfilterdialog.h"
 #include "panels/trainingpanel.h"
 #include "panels/chatpanel.h"
-#include "panels/trainingrunpanel.h"
 #include "panels/datasetimportdialog.h"
 #include "panels/datasethubview.h"
 #include "dataset_downloads.h"
@@ -140,6 +140,21 @@ QJsonObject model(const QString &id, const QString &name, const QString &source,
             {"trainable", trainable}, {"trainable_reason", reason}};
 }
 
+// The page's New run: the header button, or the empty state's when there are no runs yet (Task 6.1).
+void clickNewRun(QWidget &training) {
+    auto *header = training.findChild<QPushButton *>("trainingNewRunButton");
+    auto *empty = training.findChild<QPushButton *>("trainingEmptyNewRun");
+    if (header && header->isVisibleTo(&training)) header->click();
+    else if (empty) empty->click();
+}
+// The run ids in the Training list, top to bottom (headings carry no id).
+QStringList runRowIds(QListWidget *runs) {
+    QStringList ids;
+    for (int i = 0; runs && i < runs->count(); ++i)
+        if (!runs->item(i)->data(Qt::UserRole).toString().isEmpty()) ids << runs->item(i)->data(Qt::UserRole).toString();
+    return ids;
+}
+
 void modelLabelChecks() {
     const QJsonArray models{
         model("huggingface:a--Smol-GGUF", "Smol-GGUF", "huggingface", "a/Smol-GGUF", "/c/a"),
@@ -235,7 +250,7 @@ void trainingFormatChecks() {
                              QJsonObject{{"step", 3}, {"loss", 1.5}}};
     check(latestLoss(history) == 1.5, "latest loss is the last logged training loss, not validation loss");
     check(!latestLoss(QJsonArray{QJsonObject{{"step", 1}, {"eval_loss", 1.0}}}).has_value(), "no training loss yet is unknown");
-    check(lossLabel("running") == "Latest loss" && lossLabel("queued") == "Latest loss", "a live run shows its latest loss");
+    check(lossLabel("running") == "Training loss" && lossLabel("queued") == "Training loss", "a live run shows its training loss");
     check(lossLabel("done") == "Final loss" && lossLabel("cancelled") == "Final loss", "a finished run shows its final loss");
     check(progressPercent(1, 300, 5, "cancelled") == 0, "step 1 of 300 is 0%, whatever the backend's progress field says");
     check(progressPercent(150, 300, 0, "running") == 50, "progress follows steps");
@@ -274,26 +289,54 @@ void trainingRunNumbersChecks() {
     auto *title = qobject_cast<QLabel *>(role("lossTitle"));
     auto *epoch = qobject_cast<QLabel *>(role("epoch"));
     auto *progress = qobject_cast<QProgressBar *>(role("progress"));
-    auto *table = training.findChild<QTableWidget *>("trainingExperimentTable");
-    check(reading && title && epoch && progress && table, "run readings are findable");
-    if (!reading || !title || !epoch || !progress || !table) return;
-    check(waitFor([table] { return table->rowCount() == 1 && table->item(0, 2); }), "the run is listed");
-    pump(80);   // a list rebuilt by a later refresh deletes its old row widgets on the next loop pass
-    QStringList listLosses;
-    for (auto *label : training.findChildren<QLabel *>("trainingIndexLoss")) listLosses << label->text();
+    auto *runs = training.findChild<QListWidget *>("trainingRuns");
+    check(reading && title && epoch && progress && runs, "run readings are findable");
+    if (!reading || !title || !epoch || !progress || !runs) return;
+    check(waitFor([runs] { return runRowIds(runs) == QStringList{"run1"}; }), "the run is listed");
+    pump(80);
+    QString rowTip;
+    for (int i = 0; i < runs->count(); ++i) if (runs->item(i)->data(Qt::UserRole) == "run1") rowTip = runs->item(i)->toolTip();
     check(reading->text() == "2.500", "headline shows the last logged loss: " + reading->text());
     check(title->text() == "Final loss", "a stopped run labels it Final loss: " + title->text());
-    check(table->item(0, 2)->text() == "2.500", "the table shows the same loss: " + table->item(0, 2)->text());
-    check(listLosses == QStringList{"2.500"}, "the run list shows the same loss: " + listLosses.join(","));
+    check(rowTip.contains("Final loss 2.500"), "the run's row gives the same loss in its tooltip: " + rowTip);
     check(progress->value() == 0, QString("step 1 of 300 shows 0%, not the backend's 5% (%1)").arg(progress->value()));
     check(epoch->text().contains("Epoch 0.0 of 5") && !epoch->text().contains("0.016667"), "epoch is rounded: " + epoch->text());
 }
+// TR12: a failed run reads "Failed" beside a red dot; runs that share a name get their start date on the line under it.
+void trainingRunListChecks() {
+    RouteFixture fixture;
+    if (!fixture.listen(QHostAddress::LocalHost)) { check(false, "fixture listens"); return; }
+    auto run = [](const QString &id, const QString &status, const QString &started) {
+        return QJsonObject{{"id", id}, {"name", "support-tone"}, {"status", status}, {"base_model", "huggingface:org--tiny"},
+                           {"dataset_id", "d1"}, {"current_step", 4}, {"total_steps", 10}, {"started_at", started}, {"created_at", started},
+                           {"config", QJsonObject{{"epochs", 1}}}, {"history", QJsonArray{}}};
+    };
+    fixture.routes["/models"] = "[]";
+    fixture.routes["/datasets"] = "[]";
+    fixture.routes["/training/jobs"] = json(QJsonArray{run("ok1", "done", "2026-12-04T10:00:00Z"), run("bad1", "error", "2026-12-05T11:00:00Z")});
+    BackendClient client;
+    client.setBaseUrl(QString("http://127.0.0.1:%1").arg(fixture.serverPort()));
+    TrainingPanel training;
+    training.setBackendClient(&client);
+    auto *runs = training.findChild<QListWidget *>("trainingRuns");
+    check(runs && waitFor([runs] { return runRowIds(runs).size() == 2; }), "both runs are listed");
+    if (!runs) return;
+    QHash<QString, QListWidgetItem *> rows;
+    for (int i = 0; i < runs->count(); ++i) rows[runs->item(i)->data(Qt::UserRole).toString()] = runs->item(i);
+    auto *failed = rows.value("bad1"), *done = rows.value("ok1");
+    check(failed && failed->data(Qt::UserRole + 2).toString() == "Failed" && failed->data(Qt::UserRole + 3).toString() == "error",
+          "a failed run shows Failed in the error tone");
+    const QString failedLine = failed ? failed->data(Qt::UserRole + 4).toString() : QString(), doneLine = done ? done->data(Qt::UserRole + 4).toString() : QString();
+    check(failed && done && failedLine != doneLine && failedLine.contains("2026") && doneLine.contains("2026"),
+          "runs with the same name are told apart by their start date: " + failedLine + " | " + doneLine);
+}
+
 // Item 5: Training and the hub read the same bytes the same way (decimal GB, as the Hub does).
 void memoryUnitChecks() {
     TrainingPanel training;
     training.applyTelemetry(QJsonDocument::fromJson(
         R"({"accelerator":"SYSTEM","kind":"unified memory","used_bytes":6000000000,"total_bytes":8589934592})").object());
-    check(training.computeText("memory") == "6.0 GB / 8.6 GB", "training memory uses decimal GB: " + training.computeText("memory"));
+    check(training.computeText("memory") == "6.0 GB of 8.6 GB", "training memory uses decimal GB: " + training.computeText("memory"));
     check(training.computeText("capacity").startsWith(formatBytes(8589934592LL)), "training capacity matches the shared formatter: " + training.computeText("capacity"));
     check(formatBytes(8589934592LL) == "8.6 GB" && formatBytes(412000000) == "412.0 MB", "the shared formatter is decimal");
 }
@@ -331,12 +374,26 @@ void memoryFitChecks() {
     check(ModelFacts::fitText(Fit::TooLarge, true) == "Too large for available GPU memory", "GPU wording: " + ModelFacts::fitText(Fit::TooLarge, true));
 }
 
+// The texts of a model's row in Discover (empty when it has none).
 QStringList cardTexts(ModelHubPanel &hub, const QString &repo) {
     QStringList texts;
-    for (auto *frame : hub.findChildren<QWidget *>("hubModelCard"))
+    for (auto *frame : hub.findChildren<QWidget *>("hubModelRow"))
         if (frame->property("repo").toString() == repo)
             for (auto *label : frame->findChildren<QLabel *>()) texts << label->text();
     return texts;
+}
+
+QStringList variantRows(ModelHubPanel &hub) {
+    QStringList rows;
+    for (auto *table : hub.findChildren<QTableWidget *>("hubVariantTable")) {
+        if (!table->isVisibleTo(&hub)) continue;
+        for (int row = 0; row < table->rowCount(); ++row) {
+            QStringList cells;
+            for (int column = 0; column < table->columnCount(); ++column) cells << (table->item(row, column) ? table->item(row, column)->text() : QString());
+            rows << cells.join(" | ");
+        }
+    }
+    return rows;
 }
 
 void hubCardChecks() {
@@ -358,16 +415,19 @@ void hubCardChecks() {
     hub.resize(1180, 850);
     hub.setBackendClient(&client);
     hub.show();
-    check(waitFor([&hub] { return cardTexts(hub, "org/Chat").contains(formatBytes(1200000000)); }), "hub cards load");
+    check(waitFor([&hub] { return cardTexts(hub, "org/Chat").contains("Safetensors"); }), "hub rows load");
     const auto ggufCard = cardTexts(hub, "org/Chat-GGUF");
-    check(!ggufCard.contains("FP16 weights") && ggufCard.contains("Smallest GGUF"), "a GGUF card does not claim FP16 weights: " + ggufCard.join(" | "));
-    check(cardTexts(hub, "org/Chat").contains("FP16 weights"), "a safetensors card keeps its FP16 estimate");
-    const int contextAt = ggufCard.indexOf("Max. context");
-    check(contextAt >= 0 && ggufCard.value(contextAt + 1) == "Open to see", "an unknown context says how to find it: " + ggufCard.join(" | "));
+    check(ggufCard.contains("GGUF") && ggufCard.contains("600M"), "a GGUF row names its format and size: " + ggufCard.join(" | "));
+    check(ggufCard.contains("—") && !ggufCard.contains("Not reported"), "an unknown context is a dash, not a guess: " + ggufCard.join(" | "));
     hub.revealRepository("org/Chat-GGUF");
     auto *weight = hub.findChild<QComboBox *>("hubEstimateWeight");
     check(waitFor([&hub] { auto *w = hub.findChild<QComboBox *>("hubEstimateWeight"); return w && w->count() > 3; }), "details list the weight variants");
     weight = hub.findChild<QComboBox *>("hubEstimateWeight");
+    {   // Overview's variant table: one row a GGUF file, none claiming FP16 weights the repository does not have.
+        const auto rows = variantRows(hub);
+        check(rows.size() == 4 && rows.filter("FP16").isEmpty() && rows.filter(QRegularExpression("^IQ4_NL \\| " + QRegularExpression::escape(formatBytes(350000000)))).size() == 1,
+              "a GGUF model lists its variants with their sizes and no FP16 estimate: " + rows.join(" / "));
+    }
     QStringList variants;
     for (int i = 0; weight && i < weight->count(); ++i) variants << weight->itemText(i).section(" · ", 0, 0);
     check(variants.contains("IQ4_NL") && variants.contains("UD-Q4_K_XL") && variants.contains("Q4_K_M") && variants.contains("BF16"),
@@ -398,8 +458,7 @@ void hubCardChecks() {
     check(advisory, "the verdict says it is an estimate, not a guarantee");
     if (auto *back = hub.findChild<QAbstractButton *>("hubBack")) back->click();
     check(waitFor([&hub] { return cardTexts(hub, "org/Chat-GGUF").contains("40K"); }),
-          "after opening, the card shows the same context as the details: " + cardTexts(hub, "org/Chat-GGUF").join(" | "));
-    check(cardTexts(hub, "org/Chat-GGUF").contains(formatBytes(350000000)), "and its smallest GGUF size");
+          "after opening, the row shows the same context as the details: " + cardTexts(hub, "org/Chat-GGUF").join(" | "));
 }
 
 // Item 9: a running run can be stopped from beside its badge and from the run menu,
@@ -414,6 +473,92 @@ QStringList menuTexts(QMenu *menu) {
     QStringList texts;
     for (auto *action : menu->actions()) if (!action->isSeparator()) texts << action->text() + (action->isEnabled() ? "" : " (off)");
     return texts;
+}
+
+// A finished run can be deleted from its ⋯ menu after a confirmation; a live one cannot.
+void answerConfirmation(bool accept, QString *message = nullptr) {
+    QTimer::singleShot(0, [accept, message] {
+        for (auto *widget : QApplication::topLevelWidgets())
+            if (auto *dialog = qobject_cast<QDialog *>(widget); dialog && dialog->objectName() == "appMessageDialog" && dialog->isVisible()) {
+                if (message) if (auto *body = dialog->findChild<QLabel *>("appMessageBody")) *message = body->text();
+                accept ? dialog->accept() : dialog->reject();
+            }
+    });
+}
+
+QAction *runMenuAction(QWidget &training, const QString &text) {
+    auto *menu = training.findChild<QMenu *>("trainingRunMenu");
+    if (!menu) return nullptr;
+    emit menu->aboutToShow();
+    for (auto *action : menu->actions()) if (action->text() == text) return action;
+    return nullptr;
+}
+
+void runDeleteChecks() {
+    RouteFixture fixture;
+    if (!fixture.listen(QHostAddress::LocalHost)) { check(false, "fixture listens"); return; }
+    fixture.routes["/models"] = "[]";
+    fixture.routes["/datasets"] = "[]";
+    auto withAdapter = trainingJob("run1", "tone-v1", "done", "2026-12-04T10:00:00Z");
+    withAdapter["adapter_id"] = "adapter-1";
+    const auto second = trainingJob("run2", "tone-v2", "done", "2026-12-05T10:00:00Z");
+    fixture.routes["/training/jobs"] = json(QJsonArray{second, withAdapter});
+    fixture.routes["/training/jobs/run1"] = "";
+    fixture.codes["/training/jobs/run1"] = 204;
+    BackendClient client;
+    client.setBaseUrl(QString("http://127.0.0.1:%1").arg(fixture.serverPort()));
+    TrainingPanel training;
+    training.resize(1300, 900);
+    training.setBackendClient(&client);
+    training.show();
+    auto *runs = training.findChild<QListWidget *>("trainingRuns");
+    check(waitFor([runs] { return runRowIds(runs).size() == 2; }), "both runs are listed");
+    for (int i = 0; i < runs->count(); ++i) if (runs->item(i)->data(Qt::UserRole) == "run1") runs->setCurrentRow(i);
+    pump(60);
+    auto *remove = runMenuAction(training, "Delete run…");
+    check(remove && remove->isEnabled(), "a finished run's menu offers Delete run…");
+    if (!remove) return;
+    answerConfirmation(false);
+    remove->trigger();
+    pump(100);
+    check(!fixture.requests.contains("DELETE /training/jobs/run1") && runRowIds(runs).contains("run1"), "cancelling the confirmation keeps the run");
+    QString message;
+    fixture.routes["/training/jobs"] = json(QJsonArray{second});
+    answerConfirmation(true, &message);
+    runMenuAction(training, "Delete run…")->trigger();
+    check(message.contains("tone-v1") && message.contains("adapter it saved stays in Library"), "the confirmation names the run and keeps its adapter: " + message);
+    check(waitFor([&fixture] { return fixture.requests.contains("DELETE /training/jobs/run1"); }), "confirming sends DELETE /training/jobs/{id}");
+    check(waitFor([runs] { return runRowIds(runs) == QStringList{"run2"}; }), "the deleted run leaves the list: " + runRowIds(runs).join(","));
+    auto *title = training.findChild<QLabel *>("trainingRunTitle");
+    check(title && title->text() == "tone-v2", "the next run is shown: " + (title ? title->text() : QString()));
+    // The backend refuses (a run that started meanwhile): the reason is shown and the run stays.
+    fixture.routes["/training/jobs/run2"] = R"({"detail":"Stop this run before deleting it."})";
+    fixture.codes["/training/jobs/run2"] = 409;
+    answerConfirmation(true);
+    runMenuAction(training, "Delete run…")->trigger();
+    auto *status = training.findChild<QLabel *>("statusLabel");
+    check(waitFor([status] { return status->text().contains("Stop this run before deleting it"); }), "a refused delete says why: " + status->text());
+    check(runRowIds(runs) == QStringList{"run2"}, "a refused delete keeps the run");
+}
+
+void liveRunDeleteChecks() {
+    RouteFixture fixture;
+    if (!fixture.listen(QHostAddress::LocalHost)) { check(false, "fixture listens"); return; }
+    fixture.routes["/models"] = "[]";
+    fixture.routes["/datasets"] = "[]";
+    fixture.routes["/training/jobs"] = json(QJsonArray{trainingJob("live", "tone-live", "running", "2026-12-05T10:00:00Z")});
+    fixture.routes["/training/status/live"] = json(trainingJob("live", "tone-live", "running", "2026-12-05T10:00:00Z"));
+    BackendClient client;
+    client.setBaseUrl(QString("http://127.0.0.1:%1").arg(fixture.serverPort()));
+    TrainingPanel training;
+    training.resize(1300, 900);
+    training.setBackendClient(&client);
+    training.show();
+    auto *runs = training.findChild<QListWidget *>("trainingRuns");
+    check(waitFor([runs] { return runRowIds(runs).size() == 1; }), "the live run is listed");
+    pump(100);
+    auto *remove = runMenuAction(training, "Delete run…");
+    check(remove && !remove->isEnabled(), "a live run cannot be deleted from its menu");
 }
 
 void trainingStopChecks() {
@@ -443,8 +588,7 @@ void trainingStopChecks() {
     emit menu->aboutToShow();
     check(menuTexts(menu).contains("Stop run"), "the run menu offers Stop run: " + menuTexts(menu).join(", "));
 
-    // Observatory, looking at the finished run while run2 trains.
-    training.findChild<QTabBar *>("trainingWorkspaceTabs")->setCurrentIndex(1);
+    // Looking at the finished run while run2 trains.
     auto *runs = training.findChild<QListWidget *>("trainingRuns");
     for (int i = 0; runs && i < runs->count(); ++i)
         if (runs->item(i)->data(Qt::UserRole).toString() == "run1") runs->setCurrentRow(i);
@@ -452,7 +596,7 @@ void trainingStopChecks() {
     emit menu->aboutToShow();
     QAction *stopActive = nullptr;
     for (auto *action : menu->actions()) if (action->text() == "Stop active run") stopActive = action;
-    check(stopActive && stopActive->isEnabled(), "Observatory's run menu offers Stop active run: " + menuTexts(menu).join(", "));
+    check(stopActive && stopActive->isEnabled(), "a finished run's menu offers Stop active run: " + menuTexts(menu).join(", "));
     if (!stopActive) return;
     stopActive->trigger();
     check(waitFor([&fixture] { return fixture.requests.contains("POST /training/cancel/run2"); }), "Stop active run cancels run2");
@@ -485,12 +629,11 @@ void baselineChooserChecks() {
     auto *summary = training.findChild<QLabel *>("trainingComparisonSummary");
     check(runA && runB && runs && summary, "comparison controls are findable");
     if (!runA || !runB || !runs || !summary) return;
-    check(waitFor([runs] { return runs->count() == 3; }), "three runs are listed");
+    check(waitFor([runs] { return runRowIds(runs).size() == 3; }), "three runs are listed");
     auto selectRun = [runs](const QString &id) {
         for (int i = 0; i < runs->count(); ++i) if (runs->item(i)->data(Qt::UserRole).toString() == id) runs->setCurrentRow(i);
         pump(60);
     };
-    training.findChild<QTabBar *>("trainingWorkspaceTabs")->setCurrentIndex(1);
     selectRun("aaaaaa11");
     training.findChild<QPushButton *>("trainingCompareAction")->click();
     pump(100);
@@ -529,11 +672,11 @@ void runNameChecks() {
     training.resize(1300, 900);
     training.setBackendClient(&client);
     training.show();
-    check(waitFor([&training] { return training.findChild<QTableWidget *>("trainingExperimentTable")->rowCount() == 1; }), "the earlier run is listed");
+    check(waitFor([&training] { return runRowIds(training.findChild<QListWidget *>("trainingRuns")).size() == 1; }), "the earlier run is listed");
     training.applySettingsJson(R"({"adapterName":"test2"})");
-    for (auto *button : training.findChildren<QPushButton *>()) if (button->text() == "+ New run") { button->click(); break; }
+    clickNewRun(training);
     pump(150);
-    auto *dialog = training.findChild<QDialog *>("trainingRunDialog");
+    auto *dialog = training.findChild<QDialog *>("trainingNewRun");
     auto *name = dialog ? dialog->findChild<QLineEdit *>("trainingDraft_adapterName") : nullptr;
     auto *note = dialog ? dialog->findChild<QLabel *>("trainingDraftNameNote") : nullptr;
     check(name && note, "the dialog's name field and its note are findable");
@@ -564,9 +707,9 @@ void staleDatasetChecks() {
         check(waitFor([&fixture] { return fixture.requests.contains("GET /datasets"); }), "datasets are requested");
         pump(150);
         training.applySettingsJson(R"({"dataset":"training"})");
-        for (auto *button : training.findChildren<QPushButton *>()) if (button->text() == "+ New run") { button->click(); break; }
+        clickNewRun(training);
         pump(150);
-        auto *dialog = training.findChild<QDialog *>("trainingRunDialog");
+        auto *dialog = training.findChild<QDialog *>("trainingNewRun");
         auto *dataset = dialog ? dialog->findChild<QComboBox *>("trainingDraft_dataset") : nullptr;
         auto *status = dialog ? dialog->findChild<QLabel *>("trainingDialogStatus") : nullptr;
         check(dataset && status, "the dialog's dataset field is findable");
@@ -612,14 +755,26 @@ void memoryAdviceChecks() {
     check(waitFor([&fixture] { return fixture.requests.contains("GET /datasets") && fixture.requests.contains("GET /models"); }), "inputs are requested");
     pump(150);
     training.applySettingsJson(R"({"baseModel":"tiny","dataset":"notes","batchSize":1,"maxLength":512,"rank":8})");
-    for (auto *button : training.findChildren<QPushButton *>()) if (button->text() == "+ New run") { button->click(); break; }
-    auto *dialog = training.findChild<QDialog *>("trainingRunDialog");
-    auto *estimate = dialog ? dialog->findChild<QLabel *>("trainingDialogEstimate") : nullptr;
-    check(estimate && waitFor([estimate] { return estimate->text().contains("May exceed"); }), "the dialog warns about memory: " + (estimate ? estimate->text() : QString()));
-    if (!estimate) return;
-    check(!estimate->text().contains("batch"), "batch 1 is not told to use a smaller batch: " + estimate->text());
-    check(estimate->text().contains("shorter max sequence length"), "a 512-token run is told to shorten it: " + estimate->text());
-    check(estimate->text().contains("~7.8 GB estimated") && !estimate->text().contains("7.8 GB–7.8 GB"), "a range that rounds to one value shows once: " + estimate->text());
+    clickNewRun(training);
+    auto *dialog = training.findChild<QDialog *>("trainingNewRun");
+    // The estimate block (Task 6.2): memory needed against what is available, a bar, advice, and time.
+    auto *block = dialog ? dialog->findChild<QFrame *>("trainingDialogEstimate") : nullptr;
+    auto estimateText = [block] {
+        QStringList texts;
+        for (auto *label : block->findChildren<QLabel *>()) if (!label->isHidden()) texts << label->text();
+        return texts.join("\n");
+    };
+    check(block && waitFor([&estimateText] { return estimateText().contains("May exceed"); }), "the dialog warns about memory: " + (block ? estimateText() : QString()));
+    if (!block) return;
+    const QString estimate = estimateText();
+    check(!estimate.contains("batch"), "batch 1 is not told to use a smaller batch: " + estimate);
+    check(estimate.contains("shorter max sequence length"), "a 512-token run is told to shorten it: " + estimate);
+    check(estimate.contains("7.8 GB of 5.0 GB") && !estimate.contains("7.8 GB–7.8 GB") && block->findChild<QLabel *>("trainingEstimateValue")->toolTip().contains("unified memory available"),
+          "memory needed reads against what is available (kind in the tooltip): " + estimate);
+    auto *bar = dialog->findChild<QProgressBar *>("trainingEstimateMemory");
+    check(bar && bar->isVisibleTo(dialog) && bar->value() == 100, "the memory bar is full when the estimate exceeds what is available");
+    check(bar && bar->property("tone") == "error", "a bar past what is available is red");
+    check(estimate.contains("Measured after a matching run"), "with no matching earlier run the time is not invented: " + estimate);
     dialog->reject();
 }
 
@@ -647,12 +802,12 @@ void trainingLabelChecks() {
     runA->setCurrentIndex(1);
     runB->setCurrentIndex(2);
     pump(60);
-    for (auto *button : training.findChildren<QPushButton *>()) if (button->text() == "+ New run") { button->click(); break; }
+    clickNewRun(training);
     pump(150);
     QStringList texts;
     for (auto *label : training.findChildren<QLabel *>()) texts << label->text();
     for (auto *button : training.findChildren<QAbstractButton *>()) texts << button->text();
-    if (auto *dialog = training.findChild<QDialog *>("trainingRunDialog")) {
+    if (auto *dialog = training.findChild<QDialog *>("trainingNewRun")) {
         for (auto *label : dialog->findChildren<QLabel *>()) texts << label->text();
         for (auto *button : dialog->findChildren<QAbstractButton *>()) texts << button->text();
         dialog->reject();
@@ -664,16 +819,18 @@ void trainingLabelChecks() {
         comparison[table->item(row, 0)->text()] = table->item(row, 1)->text();
     }
     const QStringList retired{"Held-out validation", "Max length", "Maximum sequence", "Maximum length", "Max sequence", "Sequence",
-                              "Import file...", "Import file…", "Validation fraction", "Validation", "Configure & start ↗", "Start local training ↗"};
+                              "Import file...", "Import file…", "Validation fraction", "Configure & start ↗", "Start local training ↗",
+                              "Max sequence length", "Validation holdout (%)", "Validation holdout", "LoRA rank", "LoRA alpha"};
     for (const auto &old : retired) check(!texts.contains(old), "retired label is gone: " + old);
-    for (const auto &wanted : {"Max sequence length", "Validation holdout (%)", "Validation holdout", "Import dataset…", "Configure and start"})
+    // NR5/TR13: the mockup's names, the same on every screen.
+    for (const auto &wanted : {"Sequence length", "Validation", "Rank", "Alpha"})
         check(texts.contains(wanted), QString("unified label is used: ") + wanted);
-    check(comparison.value("Validation holdout") == "10%", "comparison shows the holdout as a percentage: " + comparison.value("Validation holdout"));
-    check(comparison.value("Max sequence length") == "512", "comparison names the sequence length the same way: " + comparison.value("Max sequence length"));
+    check(comparison.value("Validation") == "10%", "comparison shows the holdout as a percentage: " + comparison.value("Validation"));
+    check(comparison.value("Sequence length") == "512", "comparison names the sequence length the same way: " + comparison.value("Sequence length"));
 }
 
-// Items 15 and 21: before any run the run card shows one note that agrees with the recipe,
-// with no badge, placeholder readings or unreported device rows.
+// Items 15 and 21, rewritten for Task 6.1: before any run Training is one "Train your first adapter" state
+// (no badge, no placeholder readings, no run menu); a run replaces it, and unreported device rows stay hidden.
 void emptyStudioChecks() {
     RouteFixture fixture;
     if (!fixture.listen(QHostAddress::LocalHost)) { check(false, "fixture listens"); return; }
@@ -688,7 +845,6 @@ void emptyStudioChecks() {
     training.show();
     check(waitFor([&fixture] { return fixture.requests.contains("GET /training/jobs"); }), "runs are requested");
     pump(150);
-    training.applySettingsJson(R"({"baseModel":"","dataset":""})");
     training.applyTelemetry(QJsonDocument::fromJson(R"({"accelerator":"SYSTEM","kind":"unified memory","used_bytes":6000000000,"total_bytes":8000000000})").object());
     pump(60);
     auto visibleTexts = [&training] {
@@ -697,43 +853,29 @@ void emptyStudioChecks() {
         return texts;
     };
     auto *badge = training.findChild<QLabel *>("trainingBadge");
-    auto *note = training.findChild<QLabel *>("trainingRunEmpty");
-    auto *summary = training.findChild<QLabel *>("trainingRecipeSummary");
-    check(badge && note && summary, "badge, empty note and recipe summary are findable");
-    if (!badge || !note || !summary) return;
-    check(!badge->isVisibleTo(&training), "no Ready badge before any run: " + badge->text());
+    auto *empty = training.findChild<QWidget *>("trainingEmptyState");
+    check(badge && empty, "badge and empty state are findable");
+    if (!badge || !empty) return;
+    check(empty->isVisibleTo(&training) && visibleTexts().contains("Train your first adapter"), "no runs shows Train your first adapter");
+    check(!badge->isVisibleTo(&training), "no badge before any run: " + badge->text());
     check(!training.findChild<QPushButton *>("trainingRunActions")->isVisibleTo(&training), "no run menu before there is a run");
-    check(note->isVisibleTo(&training) && note->text().contains("Choose a base model"), "one note says what to do first: " + note->text());
     check(visibleTexts().filter("Waiting for").isEmpty(), "no placeholder readings: " + visibleTexts().filter("Waiting for").join(" | "));
-    check(visibleTexts().filter(QRegularExpression("^(Temperature|Power)")).isEmpty(), "unreported temperature and power are hidden");
-    check(summary->text().contains("Choose a base model") && !summary->text().startsWith(" "), "an empty recipe reads as a prompt: " + summary->text());
-    // Reading the (empty) run on screen must not turn it into a nameless run: the event log reads it,
-    // and a model list that arrives later re-renders whatever run is on screen.
-    fixture.delays["/models"] = 250;   // the model list arrives after the (empty) run list
+    // A model list that arrives after the (empty) run list must not turn the page into a nameless run.
+    fixture.delays["/models"] = 250;
     const int modelRequests = fixture.requests.count("GET /models");
     training.refreshOptions();
     check(waitFor([&fixture, modelRequests] { return fixture.requests.count("GET /models") > modelRequests; }), "models are requested again");
-    pump(450);   // past the delayed answer
+    pump(450);
     fixture.delays.clear();
-    check(!badge->isVisibleTo(&training) && note->isVisibleTo(&training), "an empty page stays empty after a refresh: " + badge->text());
-
-    fixture.routes["/models"] = json(QJsonArray{model("huggingface:org--tiny", "tiny", "huggingface", "org/tiny", "/m/tiny")});
-    fixture.routes["/datasets"] = json(QJsonArray{QJsonObject{{"id", "d1"}, {"name", "notes"}, {"rows", 60}}});
-    training.refreshOptions();
-    check(waitFor([&training] { return training.findChild<QComboBox *>("trainingDataset")->count() == 1; }), "a model and a dataset are listed");
-    training.applySettingsJson(R"({"baseModel":"tiny","dataset":"notes"})");
-    pump(60);
-    check(note->text().contains("Configure and start") && !note->text().contains("Choose a base model"),
-          "with a recipe ready the note points to starting it: " + note->text());
-    check(visibleTexts().filter("Choose a model and dataset").isEmpty(), "nothing asks for inputs that are already chosen");
-
-    training.applyTelemetry(QJsonDocument::fromJson(R"({"accelerator":"CUDA","temperature_c":61,"power_w":90,"used_bytes":1,"total_bytes":2})").object());
-    check(!visibleTexts().filter(QRegularExpression("^Temperature")).isEmpty(), "a reported temperature is shown");
+    check(!badge->isVisibleTo(&training) && empty->isVisibleTo(&training), "an empty page stays empty after a refresh: " + badge->text());
 
     fixture.routes["/training/jobs"] = json(QJsonArray{trainingJob("aaaaaa11", "first", "done", "2026-12-04T10:00:00Z")});
     training.refreshOptions();
     check(waitFor([badge] { return badge->isVisibleTo(badge->window()) && badge->text().contains("Completed"); }), "a run brings its badge back");
-    check(!note->isVisibleTo(&training), "and replaces the empty note with its readings");
+    check(!empty->isVisibleTo(&training), "and replaces the empty state with the run");
+    check(visibleTexts().filter(QRegularExpression("^(Temperature|Power)")).isEmpty(), "unreported temperature and power are hidden");
+    training.applyTelemetry(QJsonDocument::fromJson(R"({"accelerator":"CUDA","temperature_c":61,"power_w":90,"used_bytes":1,"total_bytes":2})").object());
+    check(!visibleTexts().filter(QRegularExpression("^Temperature")).isEmpty(), "a reported temperature is shown");
 }
 
 // Item 16: where 4-bit training is unavailable the QLoRA row says so in its own text, like Full fine-tuning.
@@ -794,11 +936,15 @@ void runResultChecks() {
     const auto notes = training.findChildren<QLabel *>("trainingStatNote");
     check(notes.size() == 4, "four stat notes");
     if (notes.size() != 4) return;
-    check(notes[2]->text().contains("steps / second"), "a finished run's throughput has its unit: " + notes[2]->text());
+    check(notes[2]->text().contains("steps / s"), "a finished run's throughput has its unit: " + notes[2]->text());
     check(notes[0]->property("trend").toString() == "good", "a falling loss is styled as an improvement: " + notes[0]->text());
+    // TR2: Try in Chat is an entry of the run's ⋯ menu, not a third header button.
     auto *tryButton = training.findChild<QPushButton *>("trainingTryAdapter");
-    check(tryButton && tryButton->isVisibleTo(&training), "a run with a saved adapter offers Try in Conversation");
-    if (tryButton) tryButton->click();
+    auto *runMenu = training.findChild<QMenu *>("trainingRunMenu");
+    QAction *tryAction = nullptr;
+    if (runMenu) { emit runMenu->aboutToShow(); tryAction = runMenu->findChild<QAction *>("trainingTryAdapterAction"); }
+    check(tryButton && !tryButton->isVisibleTo(&training) && tryAction, "a run with a saved adapter offers Try in Chat in its ⋯ menu");
+    if (tryAction) tryAction->trigger();
     check(tried == QStringList{"ad1|first"}, "Try in Conversation asks for that adapter: " + tried.join(","));
 
     auto *runs = training.findChild<QListWidget *>("trainingRuns");
@@ -842,11 +988,15 @@ void runModelNameChecks() {
     training.resize(1300, 900);
     training.setBackendClient(&client);
     training.show();
-    auto *table = training.findChild<QTableWidget *>("trainingExperimentTable");
-    check(waitFor([table] { return table->rowCount() == 2 && table->item(0, 1) && table->item(0, 1)->text() == "SmolLM2 135M Instruct"; }),
-          "the experiment table names the model: " + (table->item(0, 1) ? table->item(0, 1)->text() : QString()));
-    check(table->item(0, 1) && table->item(0, 1)->toolTip().contains("huggingface:HuggingFaceTB--SmolLM2-135M-Instruct"), "the id stays in the tooltip");
-    check(table->item(1, 1) && table->item(1, 1)->text() == "gone", "a removed model still reads as a name");
+    auto *runs = training.findChild<QListWidget *>("trainingRuns");
+    auto rowFor = [runs](const QString &id) -> QListWidgetItem * {
+        for (int i = 0; runs && i < runs->count(); ++i) if (runs->item(i)->data(Qt::UserRole) == id) return runs->item(i);
+        return nullptr;
+    };
+    check(waitFor([&] { return rowFor("aaaaaa11") && rowFor("aaaaaa11")->data(Qt::AccessibleTextRole).toString().contains("SmolLM2 135M Instruct"); }),
+          "the run list names the model: " + (rowFor("aaaaaa11") ? rowFor("aaaaaa11")->data(Qt::AccessibleTextRole).toString() : QString()));
+    check(rowFor("aaaaaa11") && rowFor("aaaaaa11")->toolTip().contains("huggingface:HuggingFaceTB--SmolLM2-135M-Instruct"), "the id stays in the tooltip");
+    check(rowFor("bbbbbb22") && rowFor("bbbbbb22")->data(Qt::AccessibleTextRole).toString().contains("gone"), "a removed model still reads as a name");
     auto *runA = training.findChild<QComboBox *>("compareRunA");
     auto *runB = training.findChild<QComboBox *>("compareRunB");
     runA->setCurrentIndex(1);
@@ -861,19 +1011,16 @@ void runModelNameChecks() {
     check(!texts.filter("SmolLM2 135M Instruct").isEmpty() && !texts.filter("notes").isEmpty(), "the run card names the model and dataset");
     check(texts.filter(QRegularExpression("^d1$")).isEmpty() && texts.filter("Dataset: d1").isEmpty(), "no dataset id is shown");
 
-    fixture.routes["/training/status/aaaaaa11"] = json(known);
-    TrainingRunPanel details;
-    details.setBackendClient(&client);
-    details.show();
-    details.openRun("aaaaaa11");
-    auto detailTexts = [&details] {
-        QStringList all;
-        for (auto *label : details.findChildren<QLabel *>()) all << label->text();
-        return all.join("\n");
-    };
-    check(waitFor([&] { return detailTexts().contains("Base model: SmolLM2 135M Instruct") && detailTexts().contains("Dataset: notes"); }),
-          "run details name the model and dataset: " + detailTexts().section("Base model", 1).left(80));
-    check(!detailTexts().contains("huggingface:"), "run details show no internal model id");
+    // The run's line under its name names them (TR13: the inspector's Configuration no longer repeats them).
+    auto *runMeta = training.findChild<QLabel *>("trainingRunMeta");
+    runs->setCurrentItem(rowFor("aaaaaa11"));
+    check(runMeta && waitFor([&] { return runMeta->text().contains("SmolLM2 135M Instruct") && runMeta->text().contains("notes"); }),
+          "the run's line names the model and dataset: " + (runMeta ? runMeta->text() : QString()));
+    QStringList inspectorTexts;
+    if (auto *inspector = training.findChild<QWidget *>("trainingInspector"))
+        for (auto *label : inspector->findChildren<QLabel *>()) inspectorTexts << label->text();
+    check(!inspectorTexts.isEmpty() && inspectorTexts.filter("huggingface:").isEmpty() && !runMeta->text().contains("huggingface:"),
+          "neither the inspector nor the run's line shows an internal model id");
 }
 
 // Item 19: the run dialog shows what the chosen dataset holds, not just its row count.
@@ -905,8 +1052,8 @@ void datasetPreviewChecks() {
     check(waitFor([&fixture] { return fixture.requests.contains("GET /datasets"); }), "datasets are requested");
     pump(150);
     training.applySettingsJson(R"({"dataset":"notes"})");
-    for (auto *button : training.findChildren<QPushButton *>()) if (button->text() == "+ New run") { button->click(); break; }
-    auto *dialog = training.findChild<QDialog *>("trainingRunDialog");
+    clickNewRun(training);
+    auto *dialog = training.findChild<QDialog *>("trainingNewRun");
     auto *preview = dialog ? dialog->findChild<QLabel *>("trainingDatasetPreview") : nullptr;
     check(preview && waitFor([preview, dialog] { return preview->isVisibleTo(dialog) && preview->text().contains("Paris"); }),
           "the dialog previews the chosen dataset: " + (preview ? preview->text() : QString()));
@@ -916,7 +1063,7 @@ void datasetPreviewChecks() {
     if (dialog) dialog->reject();
 }
 
-// Item 14 follow-up: the unified "Max sequence length" fits the run configuration card at Large text.
+// Item 14 follow-up: the inspector's "Sequence length" fits the run configuration card at Large text.
 void largeTextLabelChecks() {
     const int storedSize = QSettings().value("appearance/interfaceSize", 1).toInt();
     QSettings().setValue("appearance/interfaceSize", 2);
@@ -926,8 +1073,8 @@ void largeTextLabelChecks() {
         training.resize(1104, 760);
         training.show();
         pump(150);
-        const auto clipped = TextFit::clippedText(&training).filter("Max sequence length");
-        check(clipped.isEmpty(), "Max sequence length fits at Large size: " + clipped.join(" | "));
+        const auto clipped = TextFit::clippedText(&training).filter("Sequence length");
+        check(clipped.isEmpty(), "Sequence length fits at Large size: " + clipped.join(" | "));
     }
     QSettings().setValue("appearance/interfaceSize", storedSize);
     Theme::applyPreferences();
@@ -965,8 +1112,7 @@ void comboOpenChecks() {
     check(modelBox && datasetBox, "the model and dataset boxes are findable");
     if (!modelBox || !datasetBox) return;
     check(waitFor([datasetBox, modelBox] { return datasetBox->count() == 1 && modelBox->count() == 1; }), "models and datasets are listed");
-    check(clickOpensPopup(modelBox), "a click on the model box's text opens its list");
-    check(clickOpensPopup(datasetBox), "a click on the dataset box's text opens its list");
+    // The page's own boxes went with the recipe card (Task 6.1); they keep the saved recipe, and the dialog's boxes are clicked below.
 
     training.applySettingsJson(R"({"baseModel":"/Users/me/models/my-llama","dataset":"gone"})");
     pump(50);
@@ -977,15 +1123,22 @@ void comboOpenChecks() {
     pump(50);
     check(modelBox->currentData().toString() == "huggingface:org--tiny" && datasetBox->currentText() == "notes", "listed values are selected: " + modelBox->currentText());
 
-    for (auto *button : training.findChildren<QPushButton *>()) if (button->text() == "+ New run") { button->click(); break; }
+    clickNewRun(training);
     pump(150);
-    auto *dialog = training.findChild<QDialog *>("trainingRunDialog");
+    auto *dialog = training.findChild<QDialog *>("trainingNewRun");
     auto *draftModel = dialog ? dialog->findChild<QComboBox *>("trainingDraft_baseModel") : nullptr;
     auto *draftDataset = dialog ? dialog->findChild<QComboBox *>("trainingDraft_dataset") : nullptr;
     check(draftModel && draftDataset, "the dialog's model and dataset boxes are findable");
     if (!draftModel || !draftDataset) return;
     check(clickOpensPopup(draftModel) && clickOpensPopup(draftDataset), "the dialog's boxes open from a click anywhere too");
     check(draftDataset->currentText() == "notes", "the dialog starts from the chosen dataset: " + draftDataset->currentText());
+    dialog->reject();
+    // Library's "New run with this" (Task 6.2 keeps it): the sheet opens with that dataset chosen.
+    training.applySettingsJson(R"({"dataset":""})");
+    training.openNewRunWith("d1");
+    pump(150);
+    auto *chosen = dialog->findChild<QComboBox *>("trainingDraft_dataset");   // the sheet rebuilds its fields on open
+    check(dialog->isVisible() && chosen && chosen->currentData().toString() == "d1", "New run with this opens the sheet with that dataset: " + (chosen ? chosen->currentText() : QString()));
     dialog->reject();
 }
 // Items 22-24: the hub opens on chat models, filtered by the Hub; the choice is remembered and the count
@@ -1000,7 +1153,7 @@ void hubTaskChecks() {
     RouteFixture fixture;
     if (!fixture.listen(QHostAddress::LocalHost)) { check(false, "fixture listens"); return; }
     const QJsonArray two{QJsonObject{{"repo_id", "org/Chat-A"}, {"pipeline_tag", "text-generation"}, {"formats", QJsonArray{"gguf"}}},
-                         QJsonObject{{"repo_id", "other/Chat-B"}, {"pipeline_tag", "text-generation"}, {"formats", QJsonArray{"gguf"}}}};
+                         QJsonObject{{"repo_id", "other/Chat-B"}, {"pipeline_tag", "text-generation"}, {"formats", QJsonArray{"safetensors"}}}};
     fixture.routes["/models/discover"] = json(two);
     fixture.routes["/models/sizes"] = "{}";
     fixture.routes["/training/telemetry"] = "{}";
@@ -1009,6 +1162,21 @@ void hubTaskChecks() {
         return QString();
     };
     auto discoverCount = [&fixture] { return fixture.targets.filter(QRegularExpression("^/models/discover")).size(); };
+    // Opens Filters, lets choose() click in the dialog, then presses Show.
+    auto filterWith = [](ModelHubPanel &hub, const std::function<void(HubFilterDialog *)> &choose) {
+        QString show;
+        QTimer::singleShot(80, &hub, [&] {
+            auto *dialog = qobject_cast<HubFilterDialog *>(QApplication::activeModalWidget());
+            if (!dialog) return;
+            choose(dialog);
+            if (auto *button = dialog->findChild<QPushButton *>("hubFilterShow")) { show = button->text(); button->click(); }
+        });
+        if (auto *filters = hub.findChild<QPushButton *>("hubFilters")) filters->click();
+        return show;
+    };
+    auto chip = [](HubFilterDialog *dialog, const QString &text) {
+        for (auto *button : dialog->findChildren<QPushButton *>("hubFilterChip")) if (button->text() == text) button->click();
+    };
     BackendClient client;
     client.setBaseUrl(QString("http://127.0.0.1:%1").arg(fixture.serverPort()));
     {
@@ -1016,41 +1184,49 @@ void hubTaskChecks() {
         hub.resize(1180, 850);
         hub.setBackendClient(&client);
         hub.show();
-        auto *task = hub.findChild<QComboBox *>("hubTaskFilter");
         auto *count = hubResultCount(hub);
-        check(task && count, "the task filter and result count are findable");
-        if (!task || !count) return;
+        auto *active = hub.findChild<QLabel *>("hubActiveFilters");
+        check(count && active, "the result count and the active filters line are findable");
+        if (!count || !active) return;
         check(waitFor([&] { return count->text().startsWith("2 "); }), "results arrive: " + count->text());
         check(lastDiscover().contains("task=text-generation"), "the hub asks the Hub for chat models by default: " + lastDiscover());
-        check(task->currentData().toString() == "text-generation" && task->currentText() == "Text generation", "the task filter starts on Text generation: " + task->currentText());
-        check(count->text() == "2 models · Text generation", "the count says what is shown: " + count->text());
+        check(active->text() == "Text generation", "the list says it shows Text generation: " + active->text());
+        check(count->text() == "2 models", "the count says what is shown: " + count->text());
         QStringList visible;
         for (auto *label : hub.findChildren<QLabel *>()) if (label->isVisibleTo(&hub) && !label->text().isEmpty()) visible << label->text();
         check(visible.filter("loaded", Qt::CaseInsensitive).isEmpty(), "no text calls search results “loaded”: " + visible.filter("loaded", Qt::CaseInsensitive).join(" | "));
         check(visible.filter(QRegularExpression("^2 models")).size() == 1, "the count is not repeated in the footer: " + visible.filter("2 models").join(" | "));
-        QStringList labels;
-        for (int i = 0; i < task->count(); ++i) labels << task->itemText(i);
-        check(labels.filter("-").isEmpty() && labels.contains("All tasks"), "task choices read as words: " + labels.join(", "));
-        auto *publisher = hub.findChild<QComboBox *>("hubPublisherFilter");
-        if (publisher) {
-            publisher->setCurrentIndex(publisher->findData("org"));
-            pump(50);
-            check(count->text() == "1 of 2 shown · Text generation", "a local filter says how many are shown: " + count->text());
-            publisher->setCurrentIndex(0);
-        } else check(false, "the publisher filter is findable");
+        QStringList tasks;
+        QTimer::singleShot(80, &hub, [&tasks] {
+            auto *dialog = QApplication::activeModalWidget();
+            if (!dialog) return;
+            for (auto *button : dialog->findChildren<QPushButton *>("hubFilterChip"))
+                if (button->property("filterGroup").toString() == "Task") tasks << button->text() + (button->isChecked() ? "*" : "");
+            dialog->close();
+        });
+        hub.findChild<QPushButton *>("hubFilters")->click();
+        check(tasks.value(0) == "Text generation*" && tasks.filter("-").isEmpty(), "task choices read as words, Text generation chosen: " + tasks.join(", "));
+        const QString kept = filterWith(hub, [&](HubFilterDialog *dialog) { chip(dialog, "GGUF"); });
+        pump(50);
+        check(kept == "Show 1 model", "the dialog counts what its choices keep: " + kept);
+        check(count->text() == "1 of 2 shown" && active->text() == "Text generation · GGUF", "a local filter says how many are shown: " + count->text() + " / " + active->text());
+        auto *badge = hub.findChild<QLabel *>("hubFiltersBadge");
+        check(badge && badge->isVisible() && badge->text() == "1", "the Filters badge counts it");
+        filterWith(hub, [&](HubFilterDialog *dialog) { chip(dialog, "GGUF"); });
+        pump(50);
         fixture.routes["/models/discover"] = json(QJsonArray{two[0]});
         const int before = discoverCount();
-        task->setCurrentIndex(task->findData(""));
+        const QString all = filterWith(hub, [&](HubFilterDialog *dialog) { chip(dialog, "Text generation"); });
+        check(all == "Show models", "another task cannot be counted before it is searched: " + all);
         check(waitFor([&] { return discoverCount() > before && count->text().startsWith("1 "); }), "changing the task searches again: " + count->text());
-        check(!lastDiscover().contains("task="), "All tasks asks without a task: " + lastDiscover());
-        check(count->text() == "1 model", "one result is singular: " + count->text());
+        check(!lastDiscover().contains("task="), "every task asks without a task: " + lastDiscover());
+        check(count->text() == "1 model" && active->text().isEmpty(), "one result is singular, and nothing narrows the list: " + count->text());
     }
     {
         ModelHubPanel again;
         again.setBackendClient(&client);
         again.show();
-        auto *task = again.findChild<QComboBox *>("hubTaskFilter");
-        check(task && task->currentData().toString().isEmpty(), "the task choice is remembered: " + (task ? task->currentText() : QString()));
+        check(waitFor([&] { return !lastDiscover().contains("task="); }) && !lastDiscover().contains("task="), "the task choice is remembered: " + lastDiscover());
     }
     QSettings().remove("hub/task");
 }
@@ -1139,12 +1315,11 @@ void cardFillerChecks() {
     hub.resize(1180, 850);
     hub.setBackendClient(&client);
     hub.show();
-    check(waitFor([&hub] { return !cardTexts(hub, "org/Untagged").isEmpty(); }), "cards load");
-    const auto untagged = cardTexts(hub, "org/Untagged").join(" | ");
-    check(!untagged.contains("General model") && !untagged.contains("Explore the model"), "an untagged model gets no filler: " + untagged);
-    const auto all = cardTexts(hub, "org/Untagged") + cardTexts(hub, "org/Chat");
-    check(all.filter("View the model for weight variants").isEmpty(), "no card repeats the view-the-model line");
-    check(cardTexts(hub, "org/Chat").contains("Text generation"), "a tagged model keeps its task");
+    check(waitFor([&hub] { return !cardTexts(hub, "org/Untagged").isEmpty(); }), "rows load");
+    const auto untagged = cardTexts(hub, "org/Untagged");
+    check(untagged.contains("org") && !untagged.join(" | ").contains("General model") && !untagged.join(" | ").contains("Explore the model"),
+          "an untagged model's row names only its publisher, no filler: " + untagged.join(" | "));
+    check(cardTexts(hub, "org/Chat").contains("org · Text generation"), "a tagged model keeps its task: " + cardTexts(hub, "org/Chat").join(" | "));
 }
 // Item 28: the device reads in plain words: the chip's name, memory in a sentence, no unreported rows.
 void deviceWordingChecks() {
@@ -1165,24 +1340,24 @@ void deviceWordingChecks() {
         for (auto *label : hub.findChildren<QLabel *>()) if (label->isVisibleTo(&hub)) texts << label->text();
         return texts;
     };
-    check(waitFor([&] { return visible().contains("Apple M1"); }), "the header names the chip: " + visible().filter("M1").join(" | "));
-    check(visible().filter("SYSTEM").isEmpty() && visible().filter("Local system").isEmpty(), "no runtime jargon: " + visible().filter("SYSTEM").join(" | "));
-    check(visible().contains("8.0 GB unified") && visible().contains("3.0 GB free"), "the header line reads size and free memory: " + visible().filter("GB").join(" | "));
-    check(hub.findChild<QProgressBar *>("hubDeviceUsage")->toolTip() == "5.0 GB of 8.0 GB unified memory in use", "the meter explains itself as a sentence");
-    {   // A status line beside the title, not a card: same row on a wide page, under the title on a narrow one.
-        auto *title = hub.findChild<QLabel *>("hubPageTitle");
-        auto *strip = hub.findChild<QWidget *>("hubDeviceStrip");
-        auto centre = [&hub](QWidget *w) { return w->mapTo(&hub, w->rect().center()).y(); };
-        check(!hub.findChild<QFrame *>("hubDeviceCard"), "the full-width device card is gone");
-        check(title && strip && qAbs(centre(title) - centre(strip)) < 12, "the device line sits on the title row");
-        hub.resize(560, 850);
-        pump(150);
-        check(strip->mapTo(&hub, QPoint()).y() >= title->mapTo(&hub, QPoint(0, title->height())).y() - 2
-              && strip->width() >= strip->sizeHint().width(), "on a narrow page the line drops under the title, whole");
-        hub.resize(1180, 850);
-        pump(150);
-        check(qAbs(centre(title) - centre(strip)) < 12, "and returns beside it when there is room");
-    }
+    // The hardware line lives in the Filters dialog now (D3): it names the chip and reads size and free memory.
+    QString hardware;
+    bool stripShown = true;
+    check(waitFor([&] { return hub.findChild<QProgressBar *>("hubDeviceUsage")->toolTip() == "5.0 GB of 8.0 GB unified memory in use"; }),
+          "the readings arrive (the meter explains itself as a sentence)");
+    stripShown = hub.findChild<QWidget *>("hubDeviceStrip")->isVisibleTo(&hub);
+    QTimer::singleShot(120, [&hardware] {
+        auto *dialog = QApplication::activeModalWidget();
+        if (!dialog) return;
+        if (auto *line = dialog->findChild<QPushButton *>("hubFilterDevice")) hardware = line->text();
+        static_cast<QDialog *>(dialog)->reject();
+    });
+    hub.findChild<QPushButton *>("hubFilters")->click();
+    check(!stripShown, "Discover's summary line has no device strip (D3)");
+    check(hardware.contains("Apple M1"), "the Filters dialog's hardware line names the chip: " + hardware);
+    check(!hardware.contains("SYSTEM") && !hardware.contains("Local system"), "no runtime jargon: " + hardware);
+    check(hardware.contains("8.0 GB unified") && hardware.contains("3.0 GB free"), "the hardware line reads size and free memory, unified in a word: " + hardware);
+    check(!hub.findChild<QFrame *>("hubDeviceCard") && !hub.findChild<QLabel *>("hubPageTitle"), "the device card and the page title are gone");
     QStringList dialogTexts;
     QTimer::singleShot(150, [&dialogTexts] {
         auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
@@ -1190,7 +1365,14 @@ void deviceWordingChecks() {
         for (auto *label : dialog->findChildren<QLabel *>()) if (label->isVisibleTo(dialog)) dialogTexts << label->text();
         dialog->reject();
     });
-    hub.findChild<QPushButton *>("hubDeviceDetails")->click();
+    {   // The hardware line in the Filters dialog opens the details.
+        QTimer::singleShot(120, [] {
+            auto *filters = QApplication::activeModalWidget();
+            if (auto *line = filters ? filters->findChild<QPushButton *>("hubFilterDevice") : nullptr) line->click();
+            if (filters) static_cast<QDialog *>(filters)->reject();
+        });
+        hub.findChild<QPushButton *>("hubFilters")->click();
+    }
     check(dialogTexts.contains("Chip") && dialogTexts.contains("Apple M1"), "the details name the chip: " + dialogTexts.join(" | "));
     check(dialogTexts.filter("Not reported").isEmpty(), "unreported readings are left out: " + dialogTexts.join(" | "));
     check(!dialogTexts.contains("Runtime") && dialogTexts.filter("SYSTEM").isEmpty(), "no SYSTEM runtime row: " + dialogTexts.join(" | "));
@@ -1218,36 +1400,41 @@ void cardFitChecks() {
     hub.resize(1180, 850);
     hub.setBackendClient(&client);
     hub.show();
+    // A row's On this PC verdict, its tooltip up to the estimate note, and its tone.
     auto fit = [&hub](const QString &repo) {
-        for (auto *frame : hub.findChildren<QWidget *>("hubModelCard"))
+        for (auto *frame : hub.findChildren<QWidget *>("hubModelRow"))
             if (frame->property("repo").toString() == repo) {
-                auto *badge = frame->findChild<QLabel *>("hubFitBadge");
-                auto *note = frame->findChild<QLabel *>("hubFitNote");
-                if (!badge || !note) return QString("missing");
-                return badge->isVisibleTo(&hub) ? badge->text() + " | " + note->text() + " | " + badge->property("state").toString() : QString("hidden");
+                QLabel *badge = nullptr;
+                for (auto *label : frame->findChildren<QLabel *>()) if (label->property("hubFit").toBool()) badge = label;
+                if (!badge) return QString("missing");
+                return badge->text() + " | " + badge->toolTip().section(". Estimated", 0, 0) + " | " + badge->property("tone").toString();
             }
-        return QString("no card");
+        return QString("no row");
     };
-    check(waitFor([&] { return fit("org/Small").startsWith("Runs well"); }), "a small model runs well: " + fit("org/Small"));
-    check(fit("org/Small") == "Runs well | Needs about " + formatBytes(1440000000) + " · 3.0 GB free | ok", "its note says what it needs and what is free: " + fit("org/Small"));
+    check(waitFor([&] { return fit("org/Small").startsWith("Fits"); }), "a small model fits: " + fit("org/Small"));
+    check(fit("org/Small") == "Fits | Needs about " + formatBytes(1440000000) + " · 3.0 GB free | ok", "its tooltip says what it needs and what is free: " + fit("org/Small"));
     check(fit("org/Mid") == "Tight | Needs about " + formatBytes(2400000000) + " · close other apps first | warn", "close to the limit is tight: " + fit("org/Mid"));
-    check(fit("org/Big").startsWith("Too large") && fit("org/Big").contains("a 4-bit GGUF would fit") && fit("org/Big").endsWith("| error"),
+    check(fit("org/Big").startsWith("Too big") && fit("org/Big").contains("a 4-bit GGUF would fit") && fit("org/Big").endsWith("| error"),
           "too large in FP16 points at a 4-bit GGUF: " + fit("org/Big"));
-    check(fit("org/Huge-GGUF").startsWith("Too large | Needs about " + formatBytes(5760000000) + " at 4-bit"), "a GGUF repository is estimated at 4-bit: " + fit("org/Huge-GGUF"));
-    check(fit("org/Mystery") == "hidden", "no parameter count, no verdict: " + fit("org/Mystery"));
-    {   // The backend's memory names read as one plain word, and the meter keeps its slim height.
-        QStringList line;
-        for (auto *text : hub.findChild<QWidget *>("hubDeviceStrip")->findChildren<QLabel *>()) if (text->isVisibleTo(&hub)) line << text->text();
-        check(line.contains("8.0 GB unified"), "Apple's Unified/system RAM reads as unified: " + line.join(" | "));
-        check(hub.findChild<QProgressBar *>("hubDeviceUsage")->height() == 4, "the memory meter stays 4 px tall");
+    check(fit("org/Huge-GGUF").startsWith("Too big | Needs about " + formatBytes(5760000000) + " at 4-bit"), "a GGUF repository is estimated at 4-bit: " + fit("org/Huge-GGUF"));
+    check(fit("org/Mystery").startsWith("— | Not enough is known"), "no parameter count, no verdict: " + fit("org/Mystery"));
+    {   // The backend's memory names read as one plain word (in the Filters dialog's hardware line).
+        QString line;
+        QTimer::singleShot(120, [&line] {
+            auto *dialog = QApplication::activeModalWidget();
+            if (auto *device = dialog ? dialog->findChild<QPushButton *>("hubFilterDevice") : nullptr) line = device->text();
+            if (dialog) static_cast<QDialog *>(dialog)->reject();
+        });
+        hub.findChild<QPushButton *>("hubFilters")->click();
+        check(line.contains("8.0 GB unified"), "Apple's Unified/system RAM reads as unified: " + line);
     }
     // New readings update the cards in place.
     fixture.routes["/training/telemetry"] = telemetry(1e9);   // 7.0 GB free
     hub.refresh();
-    check(waitFor([&] { return fit("org/Big").startsWith("Runs well"); }), "more free memory turns a verdict around: " + fit("org/Big"));
+    check(waitFor([&] { return fit("org/Big").startsWith("Fits"); }), "more free memory turns a verdict around: " + fit("org/Big"));
     fixture.routes["/training/telemetry"] = "{}";
     hub.refresh();
-    check(waitFor([&] { return fit("org/Small") == "hidden"; }), "without readings the cards say nothing: " + fit("org/Small"));
+    check(waitFor([&] { return fit("org/Small").startsWith("—"); }), "without readings the rows say nothing: " + fit("org/Small"));
 }
 // Item 29: Compare says up front when it is full, clears its message, and its dialog can view or download each model.
 void compareChecks() {
@@ -1267,18 +1454,25 @@ void compareChecks() {
     hub.resize(1180, 850);
     hub.setBackendClient(&client);
     hub.show();
-    auto compareButton = [&hub](const QString &repo) -> QPushButton * {
-        for (auto *button : hub.findChildren<QPushButton *>("hubCardCompare"))
-            if (button->property("hubRepo").toString() == repo && button->isVisibleTo(&hub)) return button;
-        return nullptr;
+    // Compare lives on a model's page (D4): open the page, use its Compare, come back.
+    const auto pageCompare = [&hub](const QString &repo) -> QPushButton * {
+        hub.revealRepository(repo);
+        waitFor([&hub] { auto *c = hub.findChild<QPushButton *>("hubDetailCompare"); return c && c->isVisibleTo(&hub); });
+        pump(80);
+        return hub.findChild<QPushButton *>("hubDetailCompare");
     };
-    check(waitFor([&] { return compareButton("org/m3") != nullptr; }), "four cards load");
-    for (int i = 0; i < 3; ++i) if (auto *button = compareButton(QString("org/m%1").arg(i))) button->click();
-    pump(50);
-    auto *fourth = compareButton("org/m3");
+    const auto backToList = [&hub] { if (auto *back = hub.findChild<QAbstractButton *>("hubBack")) back->click(); pump(60); };
+    const auto rowShown = [&hub](const QString &repo) {
+        for (auto *row : hub.findChildren<QWidget *>("hubModelRow")) if (row->property("repo").toString() == repo && row->isVisibleTo(&hub)) return true;
+        return false;
+    };
+    check(waitFor([&] { return rowShown("org/m3"); }), "four rows load");
+    for (int i = 0; i < 3; ++i) { if (auto *button = pageCompare(QString("org/m%1").arg(i))) button->click(); backToList(); }
+    auto *fourth = pageCompare("org/m3");
     check(fourth && !fourth->isEnabled() && fourth->toolTip().contains("three"), "the fourth Compare is disabled with the reason: " + (fourth ? fourth->toolTip() : QString()));
     if (fourth) fourth->click();
     pump(30);
+    backToList();
     QStringList shown;
     QTimer::singleShot(150, [&shown, &hub] {
         auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
@@ -1301,7 +1495,9 @@ void compareChecks() {
     QStringList visible;
     for (auto *label : hub.findChildren<QLabel *>()) if (label->isVisibleTo(&hub)) visible << label->text();
     check(visible.filter("Compare up to three").isEmpty(), "clearing the comparison clears its message: " + visible.filter("Compare up").join(" | "));
-    check(compareButton("org/m3") && compareButton("org/m3")->isEnabled(), "after clearing, every card can be compared again");
+    auto *again = pageCompare("org/m3");
+    check(again && again->isEnabled(), "after clearing, every model can be compared again");
+    backToList();
 }
 }  // namespace
 
@@ -1444,16 +1640,18 @@ void datasetCardChecks() {
     training.show();
     check(waitFor([&fixture] { return fixture.requests.contains("GET /datasets"); }), "datasets are requested");
     pump(150);
-    for (auto *button : training.findChildren<QPushButton *>()) if (button->text() == "+ New run") { button->click(); break; }
-    auto *dialog = training.findChild<QDialog *>("trainingRunDialog");
+    clickNewRun(training);
+    auto *dialog = training.findChild<QDialog *>("trainingNewRun");
     auto *dataset = dialog ? dialog->findChild<QComboBox *>("trainingDraft_dataset") : nullptr;
     if (dataset) dataset->setCurrentIndex(-1);
     auto *empty = dialog ? dialog->findChild<QLabel *>("trainingDatasetEmpty") : nullptr;
     check(empty && waitFor([empty, dialog] { return empty->isVisibleTo(dialog); }), "the card says when no dataset is chosen");
     QStringList sources;
+    // Import… beside the dataset opens the shared import on each of its sources (Task 6.2).
     for (const auto *name : {"trainingDraftImport", "trainingDraftHub", "trainingDraftPaste"})
-        if (auto *button = dialog ? dialog->findChild<QPushButton *>(name) : nullptr) sources << button->text();
-    check(sources == QStringList{"From file…", "From Hugging Face…", "Paste text…"}, "the card offers every source: " + sources.join(" | "));
+        if (auto *action = dialog ? dialog->findChild<QAction *>(name) : nullptr) sources << action->text();
+    check(dialog && dialog->findChild<QPushButton *>("trainingDraftImportMenu") && sources == QStringList{"From file…", "From Hugging Face…", "Paste text…"},
+          "Import… offers every source: " + sources.join(" | "));
     if (dataset) dataset->setCurrentIndex(dataset->findText("notes"));
     auto *preview = dialog ? dialog->findChild<QLabel *>("trainingDatasetPreview") : nullptr;
     auto *warnings = dialog ? dialog->findChild<QLabel *>("trainingDatasetWarnings") : nullptr;
@@ -1463,7 +1661,7 @@ void datasetCardChecks() {
           "the card shows the dataset's warnings");
     check(empty && !empty->isVisibleTo(dialog), "the empty note hides once a dataset is chosen");
     capture(dialog, "run-popup-dataset-card");
-    if (auto *hub = dialog ? dialog->findChild<QPushButton *>("trainingDraftHub") : nullptr) hub->click();
+    if (auto *hub = dialog ? dialog->findChild<QAction *>("trainingDraftHub") : nullptr) hub->trigger();
     auto *importer = dialog ? dialog->findChild<DatasetImportDialog *>() : nullptr;
     check(importer && importer->source() == DatasetImportDialog::Source::Hub, "From Hugging Face opens the import on the Hub tab");
     if (importer) importer->reject();
@@ -1489,16 +1687,16 @@ void datasetLoadMoreChecks() {
     hub.show();
     for (auto *button : hub.findChildren<QPushButton *>("hubViewTab")) if (button->text() == "Datasets") button->click();
     auto *view = hub.datasetView();
-    check(waitFor([&hub] { return hub.findChildren<QFrame *>("datasetHubCard").size() == 24; }), "the first page shows 24 datasets");
+    check(waitFor([&hub] { return hub.findChildren<QFrame *>("datasetHubRow").size() == 24; }), "the first page shows 24 datasets");
     auto *more = view->findChild<QPushButton *>("hubLoadMore");
     check(more && waitFor([more] { return more->isVisible(); }), "a full page offers Load more");
     if (!more) return;
-    QPointer<QFrame> firstCard = hub.findChildren<QFrame *>("datasetHubCard").value(0);
+    QPointer<QFrame> firstCard = hub.findChildren<QFrame *>("datasetHubRow").value(0);
     fixture.routes["/datasets/hub/search"] = page(24, 10);
     more->click();
-    check(waitFor([&hub] { return hub.findChildren<QFrame *>("datasetHubCard").size() == 34; }), "Load more adds the next page's cards");
+    check(waitFor([&hub] { return hub.findChildren<QFrame *>("datasetHubRow").size() == 34; }), "Load more adds the next page's rows");
     check(!fixture.targets.filter("/datasets/hub/search?").filter("offset=24").isEmpty(), "Load more asks for the results after the shown ones");
-    check(firstCard && firstCard->isVisible(), "the cards already shown stay where they are");
+    check(firstCard && firstCard->isVisible(), "the rows already shown stay where they are");
     check(waitFor([more] { return !more->isVisible(); }), "a short page is the last: Load more goes away");
 }
 
@@ -1552,47 +1750,90 @@ void datasetHubViewChecks() {
     for (auto *button : hub.findChildren<QPushButton *>("hubViewTab")) if (button->text() == "Datasets") datasetsTab = button;
     check(datasetsTab != nullptr, "the Model Hub has a Datasets view");
     if (datasetsTab) datasetsTab->click();
-    check(waitFor([&hub] { return hub.findChildren<QFrame *>("datasetHubCard").size() == 3; }), "popular datasets are shown as cards");
-    check(waitFor([&hub] {
-        for (auto *button : hub.findChildren<QPushButton *>("datasetDelete")) if (button->accessibleName() == "Delete notes") return true;
-        return false; }), "imported datasets are listed with Delete");
-    // Cards added to a shown page become visible one event later: wait for the pill itself, since
-    // the waits above may end before that event runs.
+    auto *view = hub.datasetView();
+    check(waitFor([&hub] { return hub.findChildren<QFrame *>("datasetHubRow").size() == 3; }), "popular datasets are shown as rows");
+    auto rowTexts = [&hub](const QString &repo) {
+        QStringList texts;
+        for (auto *frame : hub.findChildren<QFrame *>("datasetHubRow"))
+            if (frame->property("repo").toString() == repo)
+                for (auto *label : frame->findChildren<QLabel *>()) texts << label->text();
+        return texts;
+    };
+    auto license = [&hub](const QString &repo) {
+        for (auto *frame : hub.findChildren<QFrame *>("datasetHubRow"))
+            if (frame->property("repo").toString() == repo)
+                if (auto *label = frame->findChild<QLabel *>("hubLicense")) return label->text() + " | " + label->property("state").toString();
+        return QString("no license");
+    };
+    // The imported list loads after the search: wait for it to mark the downloaded row.
+    check(waitFor([&] { return rowTexts("org/qa").contains("In library"); }), "a downloaded dataset's row says In library: " + rowTexts("org/qa").join(" | "));
     check(waitFor([&hub] {
         for (auto *label : hub.findChildren<QLabel *>("hubPill"))
             if (label->text() == "Needs access" && label->isVisible()) return true;
         return false; }), "a gated dataset says it needs access");
-    QStringList cardTexts;
-    for (auto *frame : hub.findChildren<QFrame *>("datasetHubCard"))
-        if (frame->property("repo").toString() == "org/qa")
-            for (auto *label : frame->findChildren<QLabel *>()) cardTexts << label->text();
-    for (const auto &wanted : {"Short questions with answers, written by hand.", "Rows", "10K–100K", "Language", "English",
-                               "1.2K downloads  ·  4 likes  ·  Updated May 2024", "Downloaded", "Question answering", "MIT"})
-        check(cardTexts.contains(wanted), QString("the card shows ") + wanted + ": " + cardTexts.join(" | "));
-    QStringList chatCard, wideCard;
-    for (auto *frame : hub.findChildren<QFrame *>("datasetHubCard")) {
-        for (auto *label : frame->findChildren<QLabel *>()) {
-            if (frame->property("repo").toString() == "HuggingFaceH4/ultrachat_200k") chatCard << label->text();
-            else if (frame->property("repo").toString().startsWith("someone/")) wideCard << label->text();
-        }
+    const auto qa = rowTexts("org/qa");
+    for (const auto &wanted : {"QA pairs", "org · Question answering", "10K–100K", "1.2k"})
+        check(qa.contains(wanted), QString("the row shows ") + wanted + ": " + qa.join(" | "));
+    const auto chat = rowTexts("HuggingFaceH4/ultrachat_200k");
+    for (const auto &wanted : {"Chat conversations", "207,865", "Ready to train", "HuggingFaceH4 · Text generation"})
+        check(chat.contains(wanted), QString("a row with exact counts shows ") + wanted + ": " + chat.join(" | "));
+    check(chat.filter(QRegularExpression("^69[89]")).size() == 1, "a row gives the download size: " + chat.join(" | "));
+    check(license("org/qa") == "MIT | ok" && license("someone/a-very-long-multilingual-instruction-dataset-name-v2") == "CC BY-NC 4.0 | warn",
+          "the license column marks commercial use in the success tone and non-commercial in the warning tone: "
+              + license("org/qa") + " / " + license("someone/a-very-long-multilingual-instruction-dataset-name-v2"));
+    {   // Review Focus 3 for datasets: a long name elides and keeps the whole name in its tooltip.
+        QLabel *name = nullptr;
+        for (auto *frame : hub.findChildren<QFrame *>("datasetHubRow"))
+            if (frame->property("repo").toString().startsWith("someone/")) name = frame->findChild<QLabel *>("hubModelName");
+        hub.resize(860, 860);
+        pump(120);
+        check(name && name->text().endsWith(QChar(0x2026)) && name->toolTip().contains("a-very-long-multilingual"),
+              "a long dataset name elides with its whole name in the tooltip: " + (name ? name->text() : QString()));
+        hub.resize(1200, 860);
+        pump(120);
     }
-    for (const auto &wanted : {"Train rows", "207,865", "Chat conversations", "Text generation"})
-        check(chatCard.contains(wanted), QString("a card with exact counts shows ") + wanted + ": " + chatCard.join(" | "));
-    check(chatCard.filter(QRegularExpression("^69[89]")).size() == 1, "a card gives the download size: " + chatCard.join(" | "));
-    check(wideCard.contains("5 languages") && wideCard.contains("Non-commercial") && wideCard.contains("CC BY-NC 4.0")
-          && wideCard.contains("The dataset card has no description."),
-          "a multilingual card counts its languages and names a non-commercial license: " + wideCard.join(" | "));
-    QStringList allCardText;
-    for (auto *frame : hub.findChildren<QFrame *>("datasetHubCard"))
-        for (auto *label : frame->findChildren<QLabel *>()) allCardText << label->text();
-    check(!allCardText.join("").contains(QChar(0x2713)), "cards use words, not check marks");
+    check(view->findChildren<QPushButton *>("datasetSourceTab").isEmpty() && !view->findChild<QFrame *>("datasetLocalRow"),
+          "imported datasets are managed in Library › Datasets, not in a second Discover tab");
+    QStringList allRowText;
+    for (auto *frame : hub.findChildren<QFrame *>("datasetHubRow"))
+        for (auto *label : frame->findChildren<QLabel *>()) allRowText << label->text();
+    check(!allRowText.join("").contains(QChar(0x2713)), "rows use words, not check marks");
     capture(&hub, "hub-datasets");
-    QPushButton *name = nullptr;
-    for (auto *button : hub.findChildren<QPushButton *>("hubModelName")) if (button->text() == "QA pairs") name = button;
-    check(name != nullptr, "the card names the dataset by its card title");
+    {   // E11 (DS1, DS2): divided rows, Needs access right after the name, status as outlined badges at the right, count at the right.
+        bool divided = true; QStringList badges; bool rightAligned = true;
+        for (auto *frame : hub.findChildren<QFrame *>("datasetHubRow")) {
+            divided &= frame->property("rowDivider").toBool();
+            for (auto *badge : frame->findChildren<QLabel *>("statusBadge"))
+                if (badge->property("datasetStatus").toBool()) {
+                    badges << badge->text() + ":" + badge->property("tone").toString();
+                    rightAligned &= badge->parentWidget() && badge->geometry().right() >= badge->parentWidget()->width() - 2;
+                }
+        }
+        check(divided && rightAligned && badges.contains("In library:ok") && badges.contains("Ready to train:muted"),
+              "dataset rows are divided and their status is an outlined badge at the right (DS1): " + badges.join(", "));
+        QLabel *gated = nullptr, *qaName = nullptr;
+        for (auto *frame : hub.findChildren<QFrame *>("datasetHubRow"))
+            if (frame->property("repo").toString() == "org/qa") {
+                qaName = frame->findChild<QLabel *>("hubModelName");
+                for (auto *label : frame->findChildren<QLabel *>("hubPill")) if (label->text() == "Needs access") gated = label;
+            }
+        check(gated && qaName && gated->mapTo(qaName->parentWidget(), QPoint()).x() - qaName->geometry().right() <= 12,
+              "Needs access sits right after the dataset's name");
+        auto *count = view->findChild<QLabel *>("datasetResultCount");
+        auto *note = view->findChild<QLabel *>("datasetResultNote");
+        check(count && note && count->text() == "3 datasets" && count->mapTo(view, QPoint(count->width(), 0)).x() >= view->width() - 30 &&
+              note->mapTo(view, QPoint()).x() <= 30 && view->findChild<QLineEdit *>("datasetSearch")->placeholderText() == "Search datasets: alpaca, ultrachat, support…",
+              "the summary line has what the list holds on the left and the count on the right (DS2): " + (count ? count->text() : QString()));
+    }
+    QFrame *qaRow = nullptr;
+    for (auto *frame : hub.findChildren<QFrame *>("datasetHubRow")) if (frame->property("repo").toString() == "org/qa") qaRow = frame;
+    check(qaRow != nullptr, "the row names the dataset by its card title");
     fixture.delays["/datasets/hub/detail"] = 400;
-    if (name) name->click();
-    auto *view = hub.datasetView();
+    if (qaRow) {   // Enter on the focused row opens it, as a click does
+        qaRow->setFocus(Qt::TabFocusReason);
+        QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+        QApplication::sendEvent(qaRow, &enter);
+    }
     auto *loading = view->findChild<QLabel *>("datasetDetailNote");
     check(loading && loading->text() == "Loading…" && !view->findChild<QLabel *>("hubDetailTitle"),
           "while the page loads it shows only Loading…");
@@ -1603,12 +1844,12 @@ void datasetHubViewChecks() {
     tabs = view->findChild<QTabWidget *>("hubDetailTabs");
     QStringList tabNames;
     for (int i = 0; tabs && i < tabs->count(); ++i) tabNames << tabs->tabText(i);
-    check(tabNames == QStringList{"Overview", "First rows", "Splits && columns", "Dataset card"}, "the page's tabs: " + tabNames.join(" | "));
+    check(tabNames == QStringList{"Overview", "Splits and columns", "First rows", "Dataset card"}, "the page's tabs: " + tabNames.join(" | "));
     auto *titleLabel = view->findChild<QLabel *>("hubDetailTitle");
     check(titleLabel && titleLabel->text() == "QA pairs", "the page is titled by the card's name");
     QStringList pageTexts;
     for (auto *label : view->findChildren<QLabel *>()) pageTexts << label->text();
-    check(pageTexts.contains("900") && pageTexts.contains("Rows in train") && pageTexts.contains("In your datasets"),
+    check(pageTexts.contains("900") && pageTexts.contains("Rows in train") && pageTexts.contains("In library"),
           "the page gives the train split's exact rows and marks a downloaded dataset: " + pageTexts.join(" | "));
     for (const auto &wanted : {"Instruction pairs", "A prompt and a reply in each row", "MIT", "Commercial use allowed", "About this dataset",
                                "Short questions with answers, written by hand for a quiz night.", "How it was made",
@@ -1635,6 +1876,24 @@ void datasetHubViewChecks() {
     for (const auto &wanted : {"Row 1", "question", "Capital of France?", "Paris", "chat", "User", "And of Italy?", "Assistant", "Rome", "and 2 more turns"})
         check(recordTexts.contains(wanted), QString("a first row shows ") + wanted + ": " + recordTexts.join(" | "));
     capture(&hub, "hub-dataset-page");
+    {   // E11 (DS3): the page's tabs, header actions and back link.
+        auto *tabs = view->findChild<QTabWidget *>("hubDetailTabs");
+        QStringList names;
+        for (int i = 0; tabs && i < tabs->count(); ++i) names << tabs->tabText(i);
+        // A late reply can rebuild the page; its new buttons show once events run, so wait for them (slow CI runners).
+        auto visibleBack = [view] {
+            QPushButton *found = nullptr;
+            for (auto *button : view->findChildren<QPushButton *>("hubBack")) if (button->isVisible()) found = button;
+            return found;
+        };
+        waitFor([&] { auto *d = view->findChild<QPushButton *>("datasetDetailDownload"); return visibleBack() && d && d->isVisible(); });
+        QPushButton *download = nullptr;
+        for (auto *button : view->findChildren<QPushButton *>("datasetDetailDownload")) if (button->isVisible()) download = button;
+        QPushButton *back = visibleBack();
+        check(names == QStringList{"Overview", "Splits and columns", "First rows", "Dataset card"} && download && download->text() == "Download for training" &&
+              download->property("primary").toBool() && back && back->text() == "Results" && !hub.findChild<QWidget *>("hubToolbar")->isVisibleTo(&hub),
+              "a dataset page has Overview, Splits and columns, First rows, Dataset card, Download for training and ‹ Results (DS3): " + names.join(", "));
+    }
     auto *readme = view->findChild<QTextBrowser *>("datasetReadme");
     check(readme && readme->toPlainText().startsWith("Hand-written questions."),
           "the dataset card is a text view that paints only what is on screen, not one large label");
@@ -1656,10 +1915,13 @@ void datasetHubViewChecks() {
         tabs->setCurrentIndex(1);
         waitFor([bar, longPage] { return bar->maximum() < longPage / 2; });
         const int shortPage = settled();
-        check(longPage > 0 && shortPage < longPage / 2, QString("a short tab does not keep the long tab's height (scroll range %1 on First rows, %2 on Dataset card)").arg(shortPage).arg(longPage));
+        check(longPage > 0 && shortPage < longPage / 2, QString("a short tab does not keep the long tab's height (scroll range %1 on Splits and columns, %2 on Dataset card)").arg(shortPage).arg(longPage));
         tabs->setCurrentIndex(cardTab);
         check(waitFor([bar, longPage] { return bar->maximum() == longPage; }), "returning to the dataset card restores its height");
         // The wheel over any tab's content scrolls the page: no box inside it takes the wheel.
+        // A short window, so every tab is taller than the page and the wheel has somewhere to go.
+        hub.resize(1200, 420);
+        pump(150);
         for (int index = 0; index < tabs->count(); ++index) {
             tabs->setCurrentIndex(index);
             settled();
@@ -1669,29 +1931,26 @@ void datasetHubViewChecks() {
             else if (auto *label = tabs->currentWidget()->findChild<QLabel *>("datasetProse")) target = label;
             check(wheelScrollsPage(target, bar), "the wheel over the " + tabs->tabText(index) + " tab scrolls the page");
         }
+        hub.resize(1200, 860);
+        pump(150);
     }
-    if (tabs) { tabs->setCurrentIndex(1); capture(&hub, "hub-dataset-rows"); tabs->setCurrentIndex(2); capture(&hub, "hub-dataset-structure"); }
+    if (tabs) { tabs->setCurrentIndex(1); capture(&hub, "hub-dataset-structure"); tabs->setCurrentIndex(2); capture(&hub, "hub-dataset-rows"); }
     QPushButton *back = nullptr;
-    for (auto *button : view->findChildren<QPushButton *>("hubBack")) if (button->isVisible()) back = button;
+    waitFor([&] {
+        back = nullptr;
+        for (auto *button : view->findChildren<QPushButton *>("hubBack")) if (button->isVisible()) back = button;
+        return back != nullptr;
+    });
     if (back) back->click();
-    check(!view->showingDetails() && waitFor([&hub] { return hub.findChildren<QFrame *>("datasetHubCard").size() == 3; }),
+    check(back && !view->showingDetails() && waitFor([&hub] { return hub.findChildren<QFrame *>("datasetHubRow").size() == 3; }),
           "Back returns to the dataset list");
+    qaRow = nullptr;
+    for (auto *frame : hub.findChildren<QFrame *>("datasetHubRow")) if (frame->property("repo").toString() == "org/qa") qaRow = frame;
+    check(qaRow && qaRow->property("selected").toBool(), "Back marks the dataset that was open");
     view->openDetails("org/qa");
     check(!view->findChild<QLabel *>("datasetDetailNote") && view->findChild<QLabel *>("hubDetailTitle"),
           "a page opened before shows at once, without Loading…");
     view->backToList();
-    QPushButton *localTab = nullptr;
-    for (auto *button : view->findChildren<QPushButton *>("datasetSourceTab")) if (button->text().startsWith("Your datasets")) localTab = button;
-    check(localTab && localTab->text() == "Your datasets · 2", "the Your datasets tab counts what is imported: " + (localTab ? localTab->text() : QString()));
-    if (localTab) localTab->click();
-    int visibleRows = 0;
-    for (auto *row : view->findChildren<QFrame *>("datasetLocalRow")) visibleRows += row->isVisible();
-    check(visibleRows == 2 && !view->findChild<QLineEdit *>("hubSearch")->isVisible(),
-          "Your datasets lists the imported datasets instead of the search");
-    bool hubLink = false;
-    for (auto *button : view->findChildren<QPushButton *>("hubViewDetails")) hubLink |= button->accessibleName() == "View org/qa" && button->isVisible();
-    check(hubLink, "a downloaded dataset links back to its Hub page");
-    capture(&hub, "hub-your-datasets");
     QPushButton *modelsTab = nullptr;
     for (auto *button : hub.findChildren<QPushButton *>("hubViewTab")) if (button->text() == "Models") modelsTab = button;
     if (modelsTab) modelsTab->click();
@@ -1711,7 +1970,7 @@ void datasetLiveChecks() {
     hub.setBackendClient(&client);
     hub.show();
     for (auto *button : hub.findChildren<QPushButton *>("hubViewTab")) if (button->text() == "Datasets") button->click();
-    check(waitLong([&hub] { return !hub.findChildren<QFrame *>("datasetHubCard").isEmpty(); }), "live: the Hub's datasets are listed");
+    check(waitLong([&hub] { return !hub.findChildren<QFrame *>("datasetHubRow").isEmpty(); }), "live: the Hub's datasets are listed");
     capture(&hub, "live-cards");
     auto *view = hub.datasetView();
     QScrollArea *pageScroll = nullptr;
@@ -1745,11 +2004,14 @@ int runBehaviourChecks() {
     chatPickerChecks();
     trainingFormatChecks();
     trainingRunNumbersChecks();
+    trainingRunListChecks();
     memoryUnitChecks();
     modelFactChecks();
     memoryFitChecks();
     hubCardChecks();
     trainingStopChecks();
+    runDeleteChecks();
+    liveRunDeleteChecks();
     baselineChooserChecks();
     runNameChecks();
     staleDatasetChecks();

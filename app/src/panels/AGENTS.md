@@ -17,7 +17,7 @@ panels, hands them the shared `BackendClient`, and wires the signals between the
 | Workflow-to-workflow connections | `blueprintconnections.*` |
 | Canvas drawing (scene, items, minimap, style) | `../widgets/blueprint*.*` |
 | Shared builders (labels, buttons, status, approval view, run traces) | `blueprintui.h/.cpp` (namespace `BlueprintUi`) |
-| Tool and Blueprint conversation modes in Chat | `conversationrunpanel.cpp` (`ConversationRunPanel`, declared in `blueprintpanel.h`) |
+| Tool mode (in Chat) and Run a workflow (a Blueprints page, `BlueprintPanel::showConversation`) | `conversationrunpanel.cpp` (`ConversationRunPanel`, declared in `blueprintpanel.h`) |
 
 `BlueprintPreview` is declared in one header and implemented in two `.cpp` files. Look in both
 before you add a method.
@@ -34,5 +34,5 @@ Tests: `../testing/blueprint_tests.cpp` (behaviour) and `../testing/blueprint_ed
 - Chat: `chatpanel` sends; `chatstore` persists conversations as files; `chattree` holds the
   branching history; `messagerow`/`chatbubble` render. Tool mode and Blueprint conversation
   modes are behind the feature flag.
-- Training: `trainingpanel` builds the request and estimates; `trainingrunpanel` follows one job.
+- Training: `trainingpanel` lists runs and follows the selected one (run view, inspector, comparison).
 - Knowledge: `ragpanel`; `ragparams` holds the query parameters that are shared and tested.

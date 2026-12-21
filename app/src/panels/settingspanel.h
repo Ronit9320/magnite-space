@@ -1,4 +1,5 @@
 #pragma once
+#include "searchindex.h"
 #include "panels/basepanel.h"
 #include <QJsonObject>
 #include <QMap>
@@ -36,6 +37,13 @@ class SettingsPanel : public BasePanel {
     void selectCategory(int index);
     void selectStorageTab(int index);   // Storage & privacy: 0 Storage, 1 Files on this device, 2 Account & privacy
     void refreshDetails();
+    // Re-reads every control from the stored settings (the profile menu can change the theme).
+    void loadFromSettings();
+    void showShortcuts();
+    // Settings pages and every row and section for the title-bar search ("page:<n>", "entry:<n>").
+    QList<SearchItem> searchItems() const;
+    void openSearchItem(const QString& id);
+
   signals:
     void settingsChanged();
     void closeRequested();
@@ -49,7 +57,6 @@ class SettingsPanel : public BasePanel {
 
   private:
     void setupUi();
-    void loadFromSettings();
     void onSave();
     void onBrowseDataDir();
     void setStatus(const QString& text);
@@ -59,7 +66,6 @@ class SettingsPanel : public BasePanel {
     void deleteChats();
     void reviewReport();
     void viewLogs();
-    void showShortcuts();
     void refreshNavigation();
     void showText(const QString& title, const QString& text, bool exportable = false);
     bool writeJson(const QString& title, const QJsonObject& object);

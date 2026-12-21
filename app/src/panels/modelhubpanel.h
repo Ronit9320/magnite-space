@@ -1,6 +1,7 @@
 #pragma once
 
 #include "panels/basepanel.h"
+#include "panels/hubfilterdialog.h"
 #include "widgets/emptystate.h"
 
 #include <QHash>
@@ -17,7 +18,7 @@ class DownloadManager;
 class QButtonGroup;
 class Button;
 class ComboBox;
-class FlowLayout;
+class HubDetailPage;
 class QBoxLayout;
 class QCheckBox;
 class QJsonDocument;
@@ -26,6 +27,7 @@ class QLineEdit;
 class QProgressBar;
 class QPushButton;
 class QStackedWidget;
+class QTableWidget;
 class QTimer;
 class QVBoxLayout;
 class TabWidget;
@@ -71,7 +73,6 @@ public slots:
 
 protected:
     void showEvent(QShowEvent *event) override;
-    bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
     using Reply = std::function<void(int, const QJsonDocument &)>;
@@ -79,8 +80,9 @@ private:
     void setupDiscovery();
     void search(bool append = false);
     void renderCards();
-    void updateFilterChoices();
-    void resetFilters();
+    void openFilters();
+    void applyFilters(const HubFilters &filters);
+    double availableMemory() const;   // bytes free now; 0 when unknown
     void toggleComparison(const QString &repo, bool checked);
     void showComparison();
     void openDetails(const QString &repo);
@@ -93,8 +95,8 @@ private:
     void refreshDevice();
     void updateDeviceUi();
     void showDeviceDetails();
-    void updateHeadLayout();
     void updateFitBadges();
+    void updateVariantTable();
     void startDownload();
     void startVariantDownload();
     void updateCompareAvailability();
@@ -115,17 +117,15 @@ private:
     QWidget *m_discovery = nullptr;
     QWidget *m_details = nullptr;
     QVBoxLayout *m_detailLayout = nullptr;
+    QWidget *m_kind = nullptr;           // Models | Datasets
+    QWidget *m_modelTools = nullptr;     // search, sort and Filters: the model list's toolbar
     QLineEdit *m_search = nullptr;
-    QPushButton *m_searchButton = nullptr;
+    QTimer *m_searchDelay = nullptr;     // search runs once typing pauses
     QPushButton *m_filterButton = nullptr;
-    QWidget *m_filters = nullptr;
-    ComboBox *m_task = nullptr;
-    ComboBox *m_publisher = nullptr;
-    ComboBox *m_format = nullptr;
+    QLabel *m_filterBadge = nullptr;
+    QLabel *m_activeFilters = nullptr;
+    HubFilters m_filters;
     ComboBox *m_sort = nullptr;
-    QCheckBox *m_localOnly = nullptr;
-    QBoxLayout *m_head = nullptr;        // title + device line; stacks on a narrow page
-    QLabel *m_title = nullptr;
     QWidget *m_deviceStrip = nullptr;
     QLabel *m_deviceFree = nullptr;
     QLabel *m_device = nullptr;
@@ -140,8 +140,13 @@ private:
     QLabel *m_status = nullptr;
     QLabel *m_resultCount = nullptr;
     EmptyState *m_empty = nullptr;
-    QWidget *m_cardHost = nullptr;
-    FlowLayout *m_flow = nullptr;
+    QWidget *m_listRule = nullptr;
+    QWidget *m_toolbar = nullptr;
+    QWidget *m_toolbarRule = nullptr;
+    QWidget *m_listHeader = nullptr;
+    QWidget *m_rowHost = nullptr;
+    QVBoxLayout *m_rows = nullptr;
+    QString m_selectedRepo;              // the row whose page was opened last
     QPushButton *m_loadMore = nullptr;
     QWidget *m_compareTray = nullptr;
     QLabel *m_compareCount = nullptr;
@@ -158,6 +163,9 @@ private:
     ComboBox *m_context = nullptr;
     QLabel *m_estimate = nullptr;
     TabWidget *m_tabs = nullptr;
+    HubDetailPage *m_page = nullptr;
+    QLabel *m_detailFit = nullptr;
+    QTableWidget *m_variantTable = nullptr;
     DownloadManager *m_downloads = nullptr;
     QWidget *m_detailProgress = nullptr;
     QLabel *m_detailProgressText = nullptr;

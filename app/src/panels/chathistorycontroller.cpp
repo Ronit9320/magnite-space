@@ -51,16 +51,21 @@ ChatHistoryController::ChatHistoryController(ChatStore *store, ChatPanel *panel,
     connect(panel, &ChatPanel::busyChanged, list, &ChatHistoryList::setBusy);
     connect(list, &ChatHistoryList::openRequested, this, [this](const QString &id) { m_panel->openChat(id); });
     connect(list, &ChatHistoryList::newChatRequested, this, [this]() { QMetaObject::invokeMethod(m_panel, "onClearChat"); });
-    connect(list, &ChatHistoryList::renameRequested, this, [this](const QString &id) {
+    const auto rename = [this](const QString &id) {
         const QString title = askTitle(titleOf(id));
         if (!title.trimmed().isEmpty()) m_panel->renameChat(id, title);
-    });
-    connect(list, &ChatHistoryList::pinRequested, this, [this](const QString &id, bool pinned) { m_panel->pinChat(id, pinned); });
-    connect(list, &ChatHistoryList::deleteRequested, this, [this](const QString &id) {
+    };
+    const auto remove = [this](const QString &id) {
         // Settings > General > Confirmations can skip the question.
         if (!QSettings().value("chat/confirmDelete", true).toBool() || confirmDelete(titleOf(id)))
             m_panel->deleteChat(id);
-    });
+    };
+    // The same questions for Recents' menu and the chat header's title menu.
+    connect(list, &ChatHistoryList::renameRequested, this, rename);
+    connect(panel, &ChatPanel::renameRequested, this, rename);
+    connect(list, &ChatHistoryList::pinRequested, this, [this](const QString &id, bool pinned) { m_panel->pinChat(id, pinned); });
+    connect(list, &ChatHistoryList::deleteRequested, this, remove);
+    connect(panel, &ChatPanel::deleteRequested, this, remove);
     list->setBusy(panel->isBusy());
     refresh();
 }

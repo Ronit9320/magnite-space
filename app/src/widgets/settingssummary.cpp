@@ -1,3 +1,4 @@
+#include "widgets/busydots.h"
 #include "widgets/settingssummary.h"
 #include "theme.h"
 #include "widgets/button.h"
@@ -8,7 +9,6 @@
 #include <QLocale>
 #include <QPainter>
 #include <QPainterPath>
-#include <QProgressBar>
 #include <QPushButton>
 #include <QStyle>
 #include <QVBoxLayout>
@@ -351,11 +351,10 @@ void DiagnosticsSummary::renderPackages() {
         if (!note.isEmpty())
             body->addWidget(text(note, "settingsPackageNote"));
         if (jobState == "running") {
-            auto* bar = new QProgressBar;
-            bar->setRange(0, 0); // pip reports no total, so the bar stays indeterminate
-            bar->setTextVisible(false);
-            bar->setFixedHeight(8);
-            body->addWidget(bar);
+            // pip reports no total, so the install is shown as busy work, not as a bar.
+            auto* busy = new BusyMessage(card);
+            body->addWidget(busy);
+            busy->start("Installing " + row["label"].toString(id) + "…");
             auto* cancel = new Button("Cancel");
             cancel->setObjectName("secondaryBtn");
             cancel->setProperty("packageButton", "cancel");

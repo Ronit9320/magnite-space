@@ -11,12 +11,16 @@ class QLabel;
 class QPushButton;
 class QVBoxLayout;
 
-// Downloads workspace: what is downloading now, the queue, unfinished downloads
-// left in the model cache, and finished/failed/cancelled history with retry.
+// Models › Downloads in four groups: In progress (progress, speed, time left, Cancel), Queued
+// (Download next, Remove), Unfinished (partial files left in the model cache: Resume, Delete
+// files) and History (finished, failed and cancelled, with Retry and the fix a failure needs).
 class DownloadsPanel : public BasePanel {
     Q_OBJECT
 public:
     explicit DownloadsPanel(DownloadManager *downloads, QWidget *parent = nullptr);
+    void useAsTab();
+    // "Clear history", which the Models header shows (it is visible only while there is history).
+    QWidget *headerAction() const;
 
 signals:
     void openRepository(const QString &repo);
@@ -29,14 +33,18 @@ protected:
 
 private:
     void rebuild();
+    QWidget *m_title = nullptr;
+    QWidget *m_close = nullptr;
     void updateLive();
-    void renderPending();
+    void renderPending();     // In progress and Queued
     void renderPartials();
     void renderHistory();
+    void updateEmpty();       // one page-level empty state when every group is empty
     QString structure() const;
 
     struct LiveRow {
         QPointer<QLabel> status;
+        QPointer<QLabel> time;
         QPointer<QLabel> pill;
         QPointer<ProgressBar> bar;
         QPointer<QPushButton> cancel;
@@ -44,11 +52,15 @@ private:
 
     DownloadManager *m_downloads;
     QVBoxLayout *m_pending = nullptr;
+    QVBoxLayout *m_queued = nullptr;
+    QWidget *m_queuedCard = nullptr;
     QVBoxLayout *m_partials = nullptr;
     QVBoxLayout *m_history = nullptr;
     QWidget *m_partialCard = nullptr;
     QPushButton *m_clearHistory = nullptr;
     QLabel *m_summary = nullptr;
+    QWidget *m_empty = nullptr;
+    QWidget *m_browse = nullptr;
     QHash<QString, LiveRow> m_live;
     QString m_structure;
 };

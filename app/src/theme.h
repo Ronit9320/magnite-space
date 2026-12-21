@@ -126,6 +126,31 @@ inline QString warningSurface() {
                            base.blueF() * 0.9 + warning.blueF() * 0.1).name();
 }
 
+// ---- Shared kit (widgets/uikit.h): small-caps headings, badges, keycaps, dialogs ----
+// Small-caps section and column headings (G1): upper-case, letter-spaced, muted.
+inline int eyebrowFontPx()     { return 11; }
+inline int eyebrowTrackingPx() { return 1; }
+// Status badges (G6): tone-coloured text inside a softer tone-coloured outline, no fill.
+inline int badgeRadius()       { return 6; }
+inline QString badgeToneColor(const QString &tone) {
+    return tone == "ok" ? statusSuccess() : tone == "warn" ? statusWarning() : tone == "error" ? statusError()
+         : tone == "accent" ? accentLabel() : tone == "info" ? comparisonSeries() : textMuted();
+}
+inline QString badgeBorder(const QString &tone) {
+    const QColor base(surfaceFill()), ink(badgeToneColor(tone));
+    return QColor::fromRgbF(base.redF() * 0.55 + ink.redF() * 0.45, base.greenF() * 0.55 + ink.greenF() * 0.45,
+                            base.blueF() * 0.55 + ink.blueF() * 0.45).name();
+}
+// A shortcut drawn as a key ("Ctrl K"): mono text on a fill a step above the field it sits in.
+inline QString keycapFill()    { return isDark() ? QStringLiteral("#2A2A2F") : QStringLiteral("#D9D6CA"); }
+// The sidebar sits on its own slightly different ground, split from the content by a full-height divider (S11).
+inline QString sidebarFill()   { return isDark() ? QStringLiteral("#0E0E10") : QStringLiteral("#ECE9E0"); }
+// Recent activity kinds (H8): blueprints purple, finished runs blue (training green, downloads orange, chats grey).
+inline QString activityBlueprint()   { return blueprintFamilyTools(); }
+inline QString activityFinishedRun() { return comparisonSeries(); }
+// Dialog titles are small (G5): the header and footer are set apart by dividers, not by a large title.
+inline int dialogTitlePx()     { return 18; }
+
 // ---- Typography (design doc §3) ----
 inline QString headingFont() { return QStringLiteral("Space Grotesk"); }
 inline QString bodyFont()    { return QStringLiteral("DM Sans"); }

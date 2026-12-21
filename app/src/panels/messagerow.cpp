@@ -5,6 +5,7 @@
 #include "widgets/attachmenttray.h"
 #include "widgets/versionswitcher.h"
 
+#include <QLabel>
 #include <QApplication>
 #include <QClipboard>
 #include <QEnterEvent>
@@ -96,6 +97,9 @@ MessageRow::MessageRow(ChatBubble::Role role, ChatTree::NodeId node, const QStri
         m_retryButton->setEnabled(false);
         actions->addWidget(m_copyButton);
         actions->addWidget(m_retryButton);
+        m_replyMeta = new QLabel(m_actionsRow);
+        m_replyMeta->setObjectName(QStringLiteral("replyMeta"));
+        m_replyMeta->hide();
         connect(m_copyButton, &QPushButton::clicked, this, [this]() { copyReply(); });
         connect(m_retryButton, &QPushButton::clicked, this, [this]() { emit retryClicked(m_node); });
     }
@@ -145,6 +149,7 @@ MessageRow::MessageRow(ChatBubble::Role role, ChatTree::NodeId node, const QStri
         static_cast<QHBoxLayout *>(m_actionsRow->layout())->addSpacing(6);
         m_actionsRow->layout()->addWidget(m_switcher);
         static_cast<QHBoxLayout *>(m_actionsRow->layout())->addStretch(1);
+        m_actionsRow->layout()->addWidget(m_replyMeta);   // C6: the model and its speed, at the right
     } else {
         column->addWidget(m_switcher, 0, Qt::AlignRight);
     }
@@ -325,4 +330,11 @@ void MessageRow::setAttachments(const QList<Attachment> &items) {
     QWidget *chips = attachmentChipRow(items, this);
     static_cast<QVBoxLayout *>(layout())->insertWidget(0, chips);
     m_lineHost->setVisible(!m_bubble->text().trimmed().isEmpty());
+}
+
+void MessageRow::setReplyMeta(const QString &text) {
+    if (!m_replyMeta) return;
+    m_replyMeta->setText(text);
+    m_replyMeta->setToolTip(QStringLiteral("The model that wrote this reply and how fast it streamed"));
+    m_replyMeta->setVisible(!text.isEmpty());
 }

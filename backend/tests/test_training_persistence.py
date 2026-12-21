@@ -68,3 +68,59 @@ class TrainingPersistenceTests(unittest.TestCase):
                 for thread in threads:
                     thread.join(10)
                 manager.shutdown()
+
+
+class TrainingJobDeleteTests(unittest.TestCase):
+    """Deleting a run removes its record from the history; its adapter stays in the library."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.directory = temp.name
+        self.adapters = MagicMock()
+        self.manager = self.open_manager()
+
+    def open_manager(self):
+        manager = TrainingJobManager(self.directory, self.adapters, MagicMock())
+        self.addCleanup(manager.shutdown)
+        return manager
+
+    def add(self, job_id, status):
+        job = TrainingJob(id=job_id, name=job_id, status=status, base_model="test", dataset_id="test", adapter_id="adapter-" + job_id)
+        self.manager._jobs[job_id] = job
+        self.manager._persist(job)
+        return job
+
+    def test_a_finished_run_is_deleted_from_the_list_and_the_database(self):
+        for status in ("done", "error", "cancelled"):
+            self.add(status, status)
+        for status in ("done", "error", "cancelled"):
+            self.assertEqual(self.manager.delete(status), "deleted")
+        self.assertEqual(self.manager.list(), [])
+        self.assertEqual(self.open_manager().list(), [])   # gone after a restart too
+        self.adapters.delete.assert_not_called()
+
+    def test_a_queued_or_running_run_is_refused(self):
+        for status in ("queued", "running"):
+            self.add(status, status)
+            self.assertEqual(self.manager.delete(status), "active")
+            self.assertIsNotNone(self.manager.get(status))
+
+    def test_an_unknown_run_is_missing(self):
+        self.assertEqual(self.manager.delete("nope"), "missing")
+
+    def test_route_answers_204_404_and_409(self):
+        from fastapi.testclient import TestClient
+
+        from backend.routes import training
+        from backend.server import app
+        self.add("old", "done")
+        self.add("live", "running")
+        with patch.object(training, "_manager", self.manager):
+            client = TestClient(app)   # no context manager: startup events would open the real app home
+            self.assertEqual(client.delete("/training/jobs/old").status_code, 204)
+            self.assertEqual(client.delete("/training/jobs/old").status_code, 404)
+            refused = client.delete("/training/jobs/live")
+            self.assertEqual(refused.status_code, 409)
+            self.assertIn("Stop", refused.json()["detail"])
+        self.assertEqual([job.id for job in self.manager.list()], ["live"])

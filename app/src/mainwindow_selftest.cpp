@@ -2,6 +2,10 @@
 // Split from mainwindow.cpp, which keeps the window, panel wiring and notifications.
 #include "mainwindow.h"
 #include "panels/librarypanel.h"
+#include "panels/homepanel.h"
+#include <QLabel>
+#include <QDialog>
+#include <QPlainTextEdit>
 #include "widgets/clickfeedback.h"
 #include "widgets/brandmark.h"
 #include "backend_manager.h"
@@ -17,10 +21,8 @@
 #include "widgets/floatingpanel.h"
 #include "widgets/button.h"
 #include "panels/trainingpanel.h"
-#include "panels/trainingrunpanel.h"
 #include "panels/ragpanel.h"
 #include "testing/ragparams_tests.h"
-#include "panels/adapterspanel.h"
 #include "panels/chatpanel.h"
 #include "panels/chatbubble.h"
 #include "widgets/attachmenttray.h"
@@ -35,6 +37,12 @@
 #include "widgets/namedialog.h"
 #include "panels/settingspanel.h"
 #include "panels/docspanel.h"
+#include <QMenu>
+#include <QLineEdit>
+#include <QElapsedTimer>
+#include "widgets/searchpalette.h"
+#include "widgets/appstatusbar.h"
+#include "widgets/searchfield.h"
 #include "widgets/settingswindow.h"
 #include "widgets/windowchrome.h"
 #include "widgets/shortcuts.h"
@@ -59,11 +67,15 @@
 #include "widgets/confirmation.h"
 #include <QPushButton>
 #include <QSettings>
+#include "widgets/profilemenu.h"
+#include "widgets/sidebar.h"
+#include <QShortcut>
 #include <QTimer>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QHostAddress>
 #include <memory>
+#include <algorithm>
 
 void MainWindow::runSelfTest() {
     auto failCount = std::make_shared<int>(0);
@@ -91,20 +103,256 @@ void MainWindow::runSelfTest() {
                findChild<QPushButton *>("windowClose") && findChild<QPushButton *>("windowMinimize") &&
                findChild<QPushButton *>("windowMaximize"), "main window uses app-owned window controls");
 #endif
-        auto *mode = findChild<QPushButton *>("themeToggle");
-        const bool initialDark = Theme::isDark();
-        checkC(mode->text().isEmpty() && !mode->icon().isNull() && !mode->accessibleName().isEmpty() &&
-               mode->toolTip() == mode->accessibleName(), "theme button is icon-only with a spoken name");
-        mode->click();
-        checkC(mode->text().isEmpty() && !mode->icon().isNull() &&
-               mode->accessibleName() == (Theme::isDark() ? "Switch to light mode" : "Switch to dark mode"),
-               "theme button icon and name follow the mode");
-        checkC(Theme::isDark() != initialDark &&
-               QSettings().value("appearance/studio3Dark").toBool() == Theme::isDark(),
-               "theme switch applies and persists");
-        mode->click();
-        checkC(Theme::isDark() == initialDark, "theme switch restores original mode");
+        // Title bar: no theme toggle (theme lives in Settings › Appearance and the profile menu), no tagline.
+        checkC(!findChild<QWidget *>("themeToggle"), "the title bar has no theme toggle");
+        {
+            // Startup lands on Home; Home's actions and Enter in its prompt open the right places.
+            auto *home = qobject_cast<HomePanel *>(m_stack->widget(PanelHome));
+            checkC(home && m_stack->currentIndex() == PanelHome && m_workspacePages->currentWidget() == m_stack,
+                   "the app starts on Home");
+            if (home) {
+                emit home->findModelRequested();
+                checkC(m_stack->currentIndex() == PanelModels && m_modelsWorkspace->currentTab() == ModelsTab::Discover,
+                       "Home's Find a model opens Models › Discover");
+                emit home->openDownloadsRequested();
+                checkC(m_stack->currentIndex() == PanelModels && m_modelsWorkspace->currentTab() == ModelsTab::Downloads,
+                       "Home's download card opens Models › Downloads");
+                emit home->newRunRequested();
+                auto *runDialog = m_trainingPanel->findChild<QDialog *>("trainingNewRun");
+                checkC(m_stack->currentIndex() == PanelTraining && runDialog && runDialog->isVisible(),
+                       "Home's New training run opens Training with the new run dialog");
+                if (runDialog) runDialog->reject();
+                emit m_libraryPanel->newRunRequested(QStringLiteral("selftest-dataset"));
+                checkC(m_stack->currentIndex() == PanelTraining && runDialog && runDialog->isVisible(),
+                       "Library's New run with this opens Training with the New run sheet");
+                if (runDialog) runDialog->reject();
+                emit home->newBlueprintRequested();
+                auto *createPage = m_blueprintPanel ? m_blueprintPanel->findChild<QWidget *>("blueprintCreatePage") : nullptr;
+                checkC(m_stack->currentIndex() == PanelBlueprints && createPage && createPage->isVisibleTo(m_blueprintPanel),
+                       "Home's New blueprint opens the Blueprints create page");
+                switchPanel(PanelHome);
+                emit home->promptSubmitted("Hello from Home", false);
+                auto *input = m_chatPanel->findChild<QPlainTextEdit *>("chatInput");
+                checkC(m_stack->currentIndex() == PanelChat && m_chatPanel->currentChatId().isEmpty() && input &&
+                       input->toPlainText() == "Hello from Home",
+                       "Enter in Home's prompt opens a new chat with that text (sent once a model is loaded)");
+                if (input) input->clear();
+                switchPanel(PanelHome);
+                emit home->promptSubmitted("List the files in my inbox", true);
+                auto *task = m_chatPanel->findChild<QPlainTextEdit *>("toolTaskInput");
+                checkC(m_stack->currentIndex() == PanelChat && task && task->isVisible() && task->toPlainText() == "List the files in my inbox",
+                       "Tool mode in Home's prompt opens Chat's Tool mode with the task written in");
+                if (task) task->clear();
+                QMetaObject::invokeMethod(m_chatPanel, "onClearChat", Qt::DirectConnection);   // back to ordinary Chat
+            }
+        }
+        {
+            // Search: Ctrl K opens the palette over the title bar; what is chosen opens in its place; Esc gives focus back.
+            auto pumpFor = [](int ms) { QElapsedTimer t; t.start(); while (t.elapsed() < ms) QCoreApplication::processEvents(QEventLoop::AllEvents, 10); };
+            switchPanel(PanelHome);
+            activateWindow(); pumpFor(50);
+            QWidget *before = m_searchField; before->setFocus(); pumpFor(20);
+            QShortcut *ctrlK = nullptr;
+            for (auto *shortcut : findChildren<QShortcut *>()) if (shortcut->parent() == this && shortcut->key() == QKeySequence("Ctrl+K")) ctrlK = shortcut;
+            if (ctrlK) emit ctrlK->activated();
+            pumpFor(400);   // the backend's lists arrive
+            int ctrlKs = 0;
+            for (auto *shortcut : findChildren<QShortcut *>()) if (shortcut->key() == QKeySequence("Ctrl+K")) ++ctrlKs;
+            checkC(ctrlKs == 1, "Ctrl K has one meaning in the whole window (two would cancel each other out in Docs)");
+            auto *palette = findChild<SearchPalette *>("searchPalette");
+            auto *input = palette ? palette->findChild<QLineEdit *>("searchPaletteInput") : nullptr;
+            checkC(palette && palette->isVisible() && input && input->hasFocus(), "Ctrl K opens the search with the caret in it");
+            if (palette && input) {
+                m_searchIndex.setItems("adapter", {{"adapter", "search-check-adapter", "search-check-adapter", "Qwen3-0.6B", {}}});
+                input->setText("search-check"); pumpFor(30);
+                int row = -1;
+                for (int i = 0; i < palette->shownHits().size(); ++i) if (palette->shownHits()[i].item.id == "search-check-adapter") row = i;
+                for (int i = 0; i < row; ++i) { QKeyEvent down(QEvent::KeyPress, Qt::Key_Down, Qt::NoModifier); QCoreApplication::sendEvent(input, &down); }
+                QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+                QCoreApplication::sendEvent(input, &enter);
+                pumpFor(50);
+                checkC(row >= 0 && !palette->isVisible() && m_stack->currentIndex() == PanelModels &&
+                       m_modelsWorkspace->currentTab() == ModelsTab::Library && m_libraryPanel->isVisible() &&
+                       m_libraryPanel->currentSection() == "adapters" && m_libraryPanel->revealedId() == "search-check-adapter",
+                       "Enter on an adapter found by search opens Models › Library at that adapter");
+                switchPanel(PanelHome); before->setFocus(); pumpFor(20);
+                openSearch(); pumpFor(30);
+                QKeyEvent escape(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+                QCoreApplication::sendEvent(input, &escape);
+                pumpFor(30);
+                checkC(!palette->isVisible() && before->hasFocus(), "Esc closes the search and focus goes back to where it was");
+            }
+            // Library sections (Task 5.1): datasets and knowledge open at the item, not their old lists.
+            openSearchItem({"dataset", "search-check-dataset", "search-check-dataset", {}, {}});
+            checkC(m_stack->currentIndex() == PanelModels && m_modelsWorkspace->currentTab() == ModelsTab::Library &&
+                   m_libraryPanel->currentSection() == "datasets" && m_libraryPanel->revealedId() == "search-check-dataset",
+                   "a dataset found by search opens Models › Library › Datasets at that dataset");
+            openSearchItem({"knowledge", "search-check-doc", "search-check-doc", {}, {}});
+            checkC(m_stack->currentIndex() == PanelModels && m_libraryPanel->currentSection() == "knowledge" &&
+                   m_libraryPanel->revealedId() == "search-check-doc",
+                   "a knowledge source found by search opens Models › Library › Knowledge at that source");
+            switchPanel(PanelHome);
+            openModels(ModelsTab::Library, "adapters");
+            checkC(m_libraryPanel->currentSection() == "adapters", "Models › Library › Adapters opens the Adapters section");
+            switchPanel(PanelChat);
+            m_chatPanel->showKnowledge();
+            auto *manage = m_chatPanel->findChild<QPushButton *>("knowledgeManageLink");
+            if (manage) manage->click();
+            checkC(manage && m_stack->currentIndex() == PanelModels && m_modelsWorkspace->currentTab() == ModelsTab::Library &&
+                   m_libraryPanel->currentSection() == "knowledge",
+                   "Chat's Knowledge pane links to Models › Library › Knowledge");
+            switchPanel(PanelHome);
+            openSearchItem({"setting", "page:1", "Appearance", {}, {}});
+            checkC(m_settingsWindow->isVisible(), "a setting found by search opens Settings");
+            const auto articles = m_docsPanel->library().articles();
+            if (!articles.isEmpty()) openSearchItem({"help", articles.first().id, articles.first().title, {}, {}});
+            checkC(!articles.isEmpty() && m_stack->currentIndex() == PanelDocs, "a help article found by search opens Docs");
+            openSearchItem({"command", "find-model", "Find a model", {}, {}});
+            checkC(m_stack->currentIndex() == PanelModels && m_modelsWorkspace->currentTab() == ModelsTab::Discover,
+                   "the Find a model command opens Models › Discover");
+            m_searchIndex.setItems("adapter", {});
+            switchPanel(PanelHome);
+        }
+        {
+            // Chat header: the title's Rename and Delete use the same questions as Recents.
+            ChatTree tree; tree.addChild(ChatTree::kRoot, "user", "Header menu check");
+            const QString id = m_chatStore->create(); m_chatStore->save(id, tree);
+            const auto askTitle = m_historyController->askTitle; const auto confirmDelete = m_historyController->confirmDelete;
+            QString asked;
+            m_historyController->askTitle = [&asked](const QString &current) { asked = current; return QStringLiteral("Renamed from the header"); };
+            m_historyController->confirmDelete = [](const QString &) { return true; };
+            switchPanel(PanelChat);
+            m_chatPanel->openChat(id);
+            auto *title = m_chatPanel->findChild<QPushButton *>("chatTitleMenu");
+            auto trigger = [title](const QString &text) { if (title && title->menu()) for (auto *a : title->menu()->actions()) if (a->text() == text) { a->trigger(); return; } };
+            trigger("Rename…");
+            QString now; for (const auto &row : m_chatStore->list()) if (row.id == id) now = row.title;
+            checkC(asked == "Header menu check" && now == "Renamed from the header" && title && title->toolTip() == now,
+                   "the chat header's Rename asks for a name and renames the chat");
+            trigger("Delete…");
+            bool gone = true; for (const auto &row : m_chatStore->list()) gone = gone && row.id != id;
+            checkC(gone && m_chatPanel->currentChatId().isEmpty(), "the chat header's Delete deletes the chat and leaves a blank one");
+            m_historyController->askTitle = askTitle; m_historyController->confirmDelete = confirmDelete;
+            if (m_blueprintPanel) {
+                openSearchItem({"command", "run-workflow", "Run workflow…", {}, {}});
+                checkC(m_stack->currentIndex() == PanelBlueprints && m_blueprintPanel->showingConversation(),
+                       "the Run workflow… command opens Run a workflow in Blueprints");
+                QStringList modes; for (auto *b : m_chatPanel->findChildren<QPushButton *>("conversationMode")) modes << b->text();
+                checkC(modes == QStringList{"Chat", "Tool mode"}, "Chat offers Chat and Tool mode; workflows run from Blueprints");
+                m_blueprintPanel->showLibrary();
+            }
+        }
+        {
+            // Help and docs (profile menu) and F1 open Docs; the sidebar has no Docs or Settings item.
+            switchPanel(PanelChat);
+            emit m_sidebar->profile()->helpRequested();
+            const bool viaMenu = m_stack->currentIndex() == PanelDocs;
+            switchPanel(PanelChat);
+            QShortcut *f1 = nullptr;
+            for (auto *shortcut : findChildren<QShortcut *>()) if (shortcut->key() == QKeySequence(Qt::Key_F1)) f1 = shortcut;
+            if (f1) emit f1->activated();
+            QStringList nav; for (auto *b : m_sidebar->findChildren<QPushButton *>("navBtn")) nav << b->property("label").toString();
+            checkC(viaMenu && f1 && m_stack->currentIndex() == PanelDocs && !nav.contains("Docs") && !nav.contains("Settings"),
+                   "Help and docs and F1 open Docs; the sidebar lists no Docs or Settings item");
+        }
+        checkC(findChild<QWidget *>("appStatusBar") && findChild<QWidget *>("appStatusBar")->isVisible() &&
+               !findChild<QWidget *>("statusPill") && !findChild<QWidget *>("connectionStatus"),
+               "the status bar replaces the connection pill");
+        {
+            QStringList titleText;
+            auto *titleBar = findChild<QWidget *>("workspaceBar");
+            for (auto *label : titleBar ? titleBar->findChildren<QLabel *>() : QList<QLabel *>()) titleText << label->text();
+            checkC(!titleText.join(" ").contains("Intelligence, on your terms") && !titleText.join(" ").contains("LOCAL WORKSPACE") && titleBar,
+                   "the title bar shows no tagline");
+        }
+        {
+            // Back and forward walk the panels visited; both are off at the ends.
+            auto *backButton = findChild<QPushButton *>("navBack");
+            auto *forwardButton = findChild<QPushButton *>("navForward");
+            switchPanel(PanelChat);
+            switchPanel(PanelTraining);
+            goBack();
+            const bool backed = m_stack->currentIndex() == PanelChat && forwardButton && forwardButton->isEnabled();
+            goForward();
+            checkC(backButton && forwardButton && backed && m_stack->currentIndex() == PanelTraining && !forwardButton->isEnabled() &&
+                   backButton->isEnabled(), "back and forward walk the panel history");
+        }
+        {
+            // Tab from the search field reaches the model chip, then the window controls.
+            auto *titleBar = findChild<QWidget *>("workspaceBar");
+            auto *search = findChild<QWidget *>("globalSearch");
+            auto *chip = findChild<QWidget *>("modelChip");
+            QStringList order;
+            for (QWidget *w = search; w && order.size() < 12; w = w->nextInFocusChain()) {
+                if (w->focusPolicy() & Qt::TabFocus && !w->objectName().isEmpty() && titleBar && titleBar->isAncestorOf(w)) order << w->objectName();
+                if (w->objectName() == "windowClose" || w->objectName() == "windowMaximize") break;
+            }
+            const int searchAt = order.indexOf("globalSearch"), chipAt = order.indexOf("modelChip");
+            const int controlsAt = std::max(order.indexOf("windowMinimize"), order.indexOf("windowClose"));
+#ifdef Q_OS_MACOS
+            const bool controlsOk = true;
+#else
+            const bool controlsOk = controlsAt > chipAt;
+#endif
+            checkC(search && chip && searchAt == 0 && chipAt > searchAt && controlsOk,
+                   qUtf8Printable("title bar is reachable by keyboard: " + order.join(" > ")));
+        }
 
+        {
+            // SP3 in the real window: the open palette's card hangs just below the title-bar field, at its left edge,
+            // and the field's outline turns orange; Esc puts it back.
+            auto *field = qobject_cast<SearchField *>(findChild<QWidget *>("globalSearch"));
+            if (field) emit field->activated();
+            QCoreApplication::processEvents();
+            auto *card = m_searchPalette ? m_searchPalette->findChild<QFrame *>("searchPaletteCard") : nullptr;
+            const QPoint fieldAt = field ? field->mapTo(this, QPoint(0, 0)) : QPoint(), cardAt = card ? card->mapTo(this, QPoint(0, 0)) : QPoint(-1, -1);
+            const int gap = field ? cardAt.y() - (fieldAt.y() + field->height()) : -1;
+            checkC(field && card && card->isVisible() && field->isOpen() && cardAt.x() == fieldAt.x() && gap >= 0 && gap <= 4,
+                   qUtf8Printable(QString("SP3: in the window the search card drops below the field at its left edge (card %1,%2; field %3,%4)")
+                                      .arg(cardAt.x()).arg(cardAt.y()).arg(fieldAt.x()).arg(fieldAt.y())));
+            if (m_searchPalette) m_searchPalette->close();
+            checkC(field && !field->isOpen(), "SP3: closing the search returns the field's outline");
+        }
+        {
+            // T1, B1: the title bar and the status bar span the window; the sidebar sits between them.
+            auto *titleBar = findChild<QWidget *>("workspaceBar");
+            auto *status = findChild<QWidget *>("appStatusBar");
+            auto *root = centralWidget();
+            auto at = [this](QWidget *w) { return QRect(w->mapTo(this, QPoint(0, 0)), w->size()); };
+            checkC(titleBar && status && at(titleBar).x() == 0 && titleBar->width() == root->width() &&
+                   at(status).x() == 0 && status->width() == root->width() &&
+                   at(m_sidebar).top() >= at(titleBar).bottom() && at(m_sidebar).bottom() < at(status).top(),
+                   "T1/B1: title bar and status bar span the window; the sidebar sits between them");
+            // T2: logo, wordmark, sidebar toggle, back, forward from the left.
+            QList<QWidget *> cluster;
+            for (const char *name : {"titleLogo", "titleWordmark", "sidebarToggle", "navBack", "navForward"})
+                cluster << (titleBar ? titleBar->findChild<QWidget *>(name) : nullptr);
+            bool ordered = !cluster.contains(nullptr);
+            for (int i = 0; ordered && i + 1 < cluster.size(); ++i) ordered = at(cluster[i]).right() < at(cluster[i + 1]).left();
+            auto *wordmark = titleBar ? titleBar->findChild<QLabel *>("titleWordmark") : nullptr;
+            checkC(ordered && wordmark && wordmark->text() == "magnite" && cluster[0]->width() <= 24 &&
+                   at(cluster[2]).right() <= at(m_sidebar).right() + 8,
+                   "T2: logo, magnite, sidebar toggle, back and forward lead the title bar; the toggle ends over the sidebar");
+#ifndef Q_OS_MACOS
+            // T6: a short vertical divider between the model chip and the window controls.
+            QWidget *divider = nullptr;
+            for (auto *w : findChildren<QWidget *>("hairline")) if (w->property("titleControlsDivider").toBool()) divider = w;
+            auto *chip = findChild<QWidget *>("modelChip");
+            auto *minimize = findChild<QWidget *>("windowMinimize");
+            bool inked = false;
+            if (divider && titleBar) {
+                const QImage bar = titleBar->grab().toImage();
+                const qreal dpr = bar.devicePixelRatio();
+                const QPoint mid = divider->mapTo(titleBar, QPoint(0, divider->height() / 2));
+                const QColor line = bar.pixelColor(qRound(mid.x() * dpr), qRound(mid.y() * dpr));
+                const QColor back = bar.pixelColor(qRound((mid.x() + 4) * dpr), qRound(mid.y() * dpr));
+                const QColor want(Theme::divider());
+                inked = qAbs(line.red() - want.red()) + qAbs(line.green() - want.green()) + qAbs(line.blue() - want.blue()) <= 24 && line != back;
+            }
+            checkC(divider && chip && minimize && divider->width() == 1 && at(divider).left() > at(chip).right() &&
+                   at(divider).right() < at(minimize).left() && inked, "T6: a visible divider sits between the model chip and the window controls");
+#endif
+        }
         // Overview shortcuts are native buttons: keyboard activation must navigate.
         const auto tiles = m_modelsPanel->findChildren<OverviewTile *>();
         checkC(tiles.size() == 4, "four accessible overview shortcuts");
@@ -114,7 +362,9 @@ void MainWindow::runSelfTest() {
             QKeyEvent release(QEvent::KeyRelease, Qt::Key_Space, Qt::NoModifier);
             QApplication::sendEvent(tile, &press);
             QApplication::sendEvent(tile, &release);
-            checkC(m_stack->currentIndex() == (tile->panel() == PanelAdapters ? PanelModels : tile->panel() == PanelRag ? PanelChat : tile->panel()), "Space activates overview shortcut");
+            // Tiles: 1 Training, 2 Knowledge (Chat's drawer), 3 Adapters (Models › Library), 4 Chat.
+            const int expected = tile->panel() == 1 ? PanelTraining : tile->panel() == 3 ? PanelModels : PanelChat;
+            checkC(m_stack->currentIndex() == expected, "Space activates overview shortcut");
         }
         switchPanel(PanelChat);
         QMetaObject::invokeMethod(m_chatPanel, "onClearChat", Qt::DirectConnection);
@@ -134,7 +384,7 @@ void MainWindow::runSelfTest() {
         QApplication::sendEvent(composer, &send);
         checkC(composer->toPlainText().isEmpty(), "Enter does not insert composer newline");
         auto *chatSettings = m_chatPanel->findChild<QWidget *>("chatSettings");
-        auto *settingsToggle = m_chatPanel->findChild<QPushButton *>("chatSettingsToggle");
+        auto *settingsToggle = m_chatPanel->findChild<QPushButton *>("chatSettingsButton");
         checkC(chatSettings->isHidden(), "chat model settings collapsed by default");
         settingsToggle->click();
         checkC(!chatSettings->isHidden(), "chat model settings expand");
@@ -145,16 +395,27 @@ void MainWindow::runSelfTest() {
         ChatBubble twoLines(ChatBubble::Assistant, "First line\nSecond line", &bubbleHost);
         checkC(twoLines.height() > oneLine.height(), "chat bubbles respect explicit newlines");
 
-        // Exercise every panel by switching to it.
+        // Exercise every panel by switching to it; Settings (last) opens as a window over Docs.
         for (int i = 0; i < PanelCount; ++i) {
             switchPanel(i);
         }
-
-        // Switched-off builds redirect the Blueprints slot to Conversation.
-        const int lastWorkspace = Features::blueprintsAndTools ? int(PanelBlueprints) : int(PanelChat);
-        checkC(m_settingsWindow->isVisible() && !m_downloadsWindow->isVisible() && m_stack->currentIndex()==lastWorkspace, "settings opens as a window above the current workspace");
+        checkC(m_settingsWindow->isVisible() && m_stack->currentIndex()==PanelDocs, "settings opens as a window above the current workspace");
         checkC((m_blueprintPanel != nullptr) == Features::blueprintsAndTools, "Blueprints exist only when the build profile enables them");
-        checkC(m_stack->count() == PanelCount-2, "eight workspace slots plus Downloads and Settings windows");
+        checkC(m_stack->count() == PanelCount-1, "six workspace slots (Home, Chat, Models, Training, Blueprints, Docs) plus the Settings window");
+        {
+            // Models hosts Library, Discover and Downloads; a finished download's Open goes to Discover.
+            openModels(ModelsTab::Downloads);
+            const bool downloadsTab = m_stack->currentIndex() == PanelModels && m_modelsWorkspace->currentTab() == ModelsTab::Downloads;
+            switchPanel(PanelChat);
+            emit m_downloads->finished("selftest/finished-model", true, QString());
+            if (m_toastCallback) m_toastCallback();
+            checkC(downloadsTab && m_stack->currentIndex() == PanelModels && m_modelsWorkspace->currentTab() == ModelsTab::Discover,
+                   "a finished download's Open goes to Models › Discover");
+            QStringList nav; for (auto *b : m_sidebar->findChildren<QPushButton *>("navBtn")) nav << b->property("label").toString();
+            const QStringList expected = Features::blueprintsAndTools ? QStringList{"Home", "Chat", "Models", "Training", "Blueprints"}
+                                                                      : QStringList{"Home", "Chat", "Models", "Training"};
+            checkC(nav == expected, qUtf8Printable("the sidebar lists Home, Chat, Models, Training, Blueprints: " + nav.join(", ")));
+        }
         switchPanel(PanelDocs);
         checkC(m_docsPanel->openArticle("model-learning"), "Docs opens a bundled reference in the real workspace");
         const bool sidebarCollapsed=m_sidebar->isCollapsed();
@@ -167,23 +428,40 @@ void MainWindow::runSelfTest() {
         checkC(!m_sidebar->isHidden(), "leaving focus mode restores the app sidebar");
 
 
-        switchPanel(PanelTraining);
-        m_trainingPanel->runDetailsRequested("selftest-missing-run");
-        checkC(m_workspacePages->currentWidget()==m_runPanel,"training opens contextual run page");
-        m_runPanel->backRequested();
-        checkC(m_workspacePages->currentWidget()==m_stack && m_stack->currentIndex()==PanelTraining,"run review returns to training");
-        switchPanel(PanelAdapters);
-        m_adaptersPanel->runDetailsRequested("selftest-missing-run");
-        checkC(m_workspacePages->currentWidget()==m_runPanel,"adapters opens contextual run page");
-        switchPanel(PanelSettings);
-        checkC(m_workspacePages->currentWidget()==m_runPanel && m_settingsWindow->isVisible(),"settings preserves the contextual run review underneath");
+        // Task 6.1: every link to a run opens Training with that run selected (no separate run page).
+        {
+            const auto opensRun = [this](const QString &id) {
+                return m_stack->currentIndex() == PanelTraining && m_workspacePages->currentWidget() == m_stack &&
+                       m_trainingPanel->requestedRunId() == id;
+            };
+            switchPanel(PanelHome);
+            openTrainingRun("selftest-run-a");
+            checkC(opensRun("selftest-run-a"), "a run link opens Training on that run");
+            switchPanel(PanelHome);
+            if (auto *home = qobject_cast<HomePanel *>(m_stack->widget(PanelHome))) emit home->openRunRequested("selftest-run-b");
+            checkC(opensRun("selftest-run-b"), "Home's Continue card opens its run in Training");
+            openModels(ModelsTab::Library, "adapters");
+            emit m_libraryPanel->runDetailsRequested("selftest-run-c");
+            checkC(opensRun("selftest-run-c"), "an adapter's View run selects its run in Training");
+            switchPanel(PanelHome);
+            emit m_statusBar->itemActivated("training", "training:selftest-run-d");
+            checkC(opensRun("selftest-run-d"), "the status bar's training item opens that run");
+            switchPanel(PanelHome);
+            openSearchItem({"run", "selftest-run-e", "selftest-run-e", {}, {}});
+            checkC(opensRun("selftest-run-e"), "a search result for a run opens that run");
+            switchPanel(PanelHome);
+            emit m_history->itemOpenRequested("run", "selftest-run-f");
+            checkC(opensRun("selftest-run-f"), "a run in Recents opens that run");
+            switchPanel(PanelSettings);
+            checkC(m_settingsWindow->isVisible() && m_stack->currentIndex() == PanelTraining, "Settings opens over the run without leaving Training");
+        }
 
         // The collapsed sidebar keeps the new conversation action available.
         {
             const SidebarState storedSidebar = SidebarState::load();
             m_sidebar->setAnimationsEnabled(false);
             m_sidebar->setCollapsed(false);   // start from expanded whatever was stored
-            auto *toggle = m_sidebar->findChild<QPushButton *>("sidebarToggle");
+            auto *toggle = findChild<QPushButton *>("sidebarToggle");
             auto *plus = m_sidebar->findChild<QPushButton *>("sidebarNewChat");
             auto *listNew = m_history->findChild<QPushButton *>("historyNew");
             checkC(toggle && plus && listNew && m_sidebar->width() == SidebarState::kExpandedWidth, "sidebar: the real window has the toggle, the + and the New chat row");
@@ -210,7 +488,7 @@ void MainWindow::runSelfTest() {
         }
 
         ragParamsChecks(checkC);
-        switchPanel(PanelRag);
+        openKnowledge();
         auto *drawer = m_chatPanel->findChild<QWidget *>("conversationKnowledge");
         auto *knowledgeToggle = m_chatPanel->findChild<QPushButton *>("conversationKnowledgeToggle");
         checkC(m_stack->currentIndex() == PanelChat && drawer && drawer->isVisibleTo(m_chatPanel),
@@ -223,8 +501,10 @@ void MainWindow::runSelfTest() {
                "Knowledge replaces the Model settings drawer");
         if (knowledgeToggle) knowledgeToggle->click();
         checkC(drawer && !drawer->isVisibleTo(m_chatPanel), "Knowledge can be closed while keeping Conversation open");
-        checkC(m_chatPanel->findChild<QWidget *>("conversationLogo") && emptyChat && emptyChat->isVisibleTo(m_chatPanel),
-               "New conversation shows the static logo and greeting");
+        // Rewritten (Phase 4): Home carries the welcome; an empty chat keeps its greeting, without the logo.
+        auto *logo = m_chatPanel->findChild<QWidget *>("conversationLogo");
+        checkC(!(logo && logo->isVisibleTo(m_chatPanel)) && emptyChat && emptyChat->isVisibleTo(m_chatPanel),
+               "a new chat shows its greeting without the logo");
         switchPanel(PanelSettings);
 
         // Settings round-trips.
@@ -343,14 +623,14 @@ void MainWindow::chatErrorSelfTest(std::shared_ptr<int> failures,
         connect(timer, &QTimer::timeout, probe, [this, probe, timer, attempts, failures, finish, scenario]() {
             const QString status = probe->findChild<QLabel *>("statusLabel")->text();
             auto *send = probe->findChild<QPushButton *>("primaryBtn");
-            const bool ready = probe->findChild<QWidget *>("chatActivity")->isHidden() && status.startsWith("Generation ") && status != "Generating...";
+            const bool ready = probe->findChild<QWidget *>("chatActivity")->isHidden() && status.startsWith("Generation ") && status != "Generating…";
             if (!ready && ++*attempts < 100) return;
             timer->stop();
             const bool visible = scenario == 0 ? status.contains("audit SSE failure") :
                                  scenario == 1 ? status.contains("audit HTTP failure") :
                                  scenario == 3 ? status.contains("unexpectedly") : status.contains("error");
             const bool activityStopped = probe->findChild<QWidget *>("chatActivity")->isHidden()
-                && send->text() == QStringLiteral("Send  ↑");
+                && send->accessibleName() == QStringLiteral("Send");
             probe->findChild<QPlainTextEdit *>("chatInput")->setPlainText("Retry message");
             const bool ok = ready && visible && activityStopped && send->isEnabled();
             if (!ok) ++*failures;

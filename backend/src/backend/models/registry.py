@@ -82,6 +82,16 @@ _STALL_SECONDS = 60.0
 _DOWNLOAD_ENV = {"HF_HUB_DISABLE_XET": "1"}
 
 
+def _utc_text(moment) -> str:
+    """A Hub timestamp as "YYYY-MM-DDTHH:MM:SSZ"; a naive one is taken as UTC; anything else is ""."""
+    import datetime
+    if not isinstance(moment, datetime.datetime):
+        return ""
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=datetime.timezone.utc)
+    return moment.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 class _WorkerFailed(RuntimeError):
     def __init__(self, message: str, retryable: bool, kind: Optional[str] = None,
                  url: Optional[str] = None, detail: Optional[str] = None) -> None:
@@ -298,7 +308,7 @@ class ModelRegistry:
         if discover:
             options.update(sort="downloads", expand=[
                 "downloads", "likes", "gated", "cardData", "tags", "config",
-                "safetensors", "gguf", "pipeline_tag", "library_name",
+                "safetensors", "gguf", "pipeline_tag", "library_name", "lastModified",
             ])
         infos = itertools.islice(self._api.list_models(**options), offset, offset + limit)
         downloaded = self._downloaded_hub_repos()
@@ -316,6 +326,7 @@ class ModelRegistry:
                     **metadata,
                     tags=list(getattr(info, "tags", []) or []),
                     downloaded=info.id.lower() in downloaded,
+                    last_modified=_utc_text(getattr(info, "last_modified", None)),
                 )
             )
         return results

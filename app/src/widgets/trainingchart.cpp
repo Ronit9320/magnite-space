@@ -42,19 +42,11 @@ TrainingChart::TrainingChart(const QString &metric, QWidget *parent)
         }
         update();
     });
-    m_expandButton = new Button("Expand", this);
-    m_expandButton->setObjectName("trainingChartExpand");
-    m_expandButton->setFlat(true);
-    m_expandButton->setFixedSize(72, 28);
-    m_expandButton->setToolTip("Open this graph in a larger, resizable window");
-    connect(m_expandButton, &QPushButton::clicked, this, &TrainingChart::expand);
-    m_expandButton->hide();   // shown once the chart has samples
     setMouseTracking(true);
     setMinimumHeight(150);
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     setAccessibleName(metric == "loss" ? "Training and validation loss" :
                       metric == "learning_rate" ? "Learning rate" : metric == "step_rate" ? "Measured throughput in steps per second" : "Gradient norm");
-    m_expandButton->setAccessibleName("Expand " + accessibleName());
     m_hoverLabel=new QLabel(this); m_hoverLabel->setObjectName("trainingChartHover");
     m_hoverLabel->setAccessibleName("Measured chart values"); m_hoverLabel->setTextFormat(Qt::PlainText);
     m_hoverLabel->setAttribute(Qt::WA_TransparentForMouseEvents); m_hoverLabel->setFocusPolicy(Qt::NoFocus); m_hoverLabel->hide();
@@ -76,8 +68,6 @@ void TrainingChart::setHistory(const QJsonArray &history, int totalSteps) {
     m_reveal=1.0;
     if (!values.isEmpty() && isVisible() && !QSettings().value("appearance/studio3ReducedMotion",false).toBool())
         { m_reveal=0.0; m_animation->start(); }
-    // Nothing to enlarge until a sample arrives.
-    m_expandButton->setVisible(m_canExpand && !values.isEmpty());
     syncExpanded();
     updateHover(); update();
 }
@@ -135,7 +125,7 @@ void TrainingChart::expand() {
     layout->addLayout(heading);
     m_expandedDialog = dialog;
     m_expandedChart = new TrainingChart(m_metric, dialog);
-    m_expandedChart->m_canExpand=false; m_expandedChart->m_expandButton->hide();
+    m_expandedChart->m_canExpand=false;
     layout->addWidget(m_expandedChart);
     auto *close = new Button("Close", dialog);
     layout->addWidget(close, 0, Qt::AlignRight);
@@ -146,16 +136,18 @@ void TrainingChart::expand() {
 
 void TrainingChart::resizeEvent(QResizeEvent *event) {
     QWidget::resizeEvent(event);
-    m_expandButton->move(qMax(0, width() - m_expandButton->width() - 6), 0);
     updateHover();
 }
 
-QPair<double, double> TrainingChart::stepRange(const QList<Sample> &values) {
-    // Polling retains only the most recent history. Fit the measured window,
-    // rather than reserving empty space for steps that are no longer available.
+QPair<double, double> TrainingChart::stepRange(const QList<Sample> &values) const {
+    // Polling retains only the most recent history: the axis starts at the first step still held. It ends at the
+    // run's planned last step, so a live run's line stops where it has got to and a dotted projection runs on (TR6).
     if (values.isEmpty()) return {0, 1};
     const double first = values.first().step;
-    const double last = values.last().step;
+    double last = values.last().step;
+    // Only when the held history starts near the run's beginning: a long run whose early steps were trimmed keeps the
+    // measured window, or its curve would be squeezed into a sliver.
+    if (!m_comparison && m_totalSteps > last && first <= m_totalSteps * 0.05) last = m_totalSteps;
     return first == last ? qMakePair(qMax(0.0, first - 1), first + 1)
                          : qMakePair(first, last);
 }
@@ -218,12 +210,16 @@ void TrainingChart::paintEvent(QPaintEvent *) {
     const double minStep = stepBounds.first, maxStep = stepBounds.second;
     const double stepSpan = maxStep - minStep;
     for (const auto &s : values) { low=qMin(low,s.value); high=qMax(high,s.value); }
-    // Value axis: round tick values from a round low end. Loss, rates and norms are never negative, so the axis starts at 0.
+    // Value axis: round ticks around the measured range, so a curve from 2.1 to 1.3 fills the plot instead of
+    // lying flat on a 0-based axis. Loss, rates and norms are never negative, so the axis never goes below 0.
     const double padding = high == low ? qMax(std::abs(high)*0.1, 0.000001) : (high-low)*0.1;
-    const double valueTick = niceTick((high+padding-qMin(0.0,low-padding))/4, true);
-    low = low>=0 ? 0.0 : std::floor((low-padding)/valueTick)*valueTick;
+    const double valueTick = niceTick((high-low+2*padding)/4, true);
+    const bool nonNegative = low>=0;
+    low = std::floor((low-padding)/valueTick)*valueTick;
+    if (nonNegative) low = qMax(0.0, low);
     high = std::ceil((high+padding*0.5)/valueTick-1e-9)*valueTick;   // headroom: a flat line never sits on the top rule
     if (high<=low) high=low+valueTick;
+    m_valueAxis = {low, high};
     auto point = [&](const Sample &s) { return QPointF(area.left()+(s.step-minStep)/stepSpan*area.width(), area.bottom()-(s.value-low)/(high-low)*area.height()); };
     int decimals=0;
     while (decimals<6 && std::abs(valueTick*std::pow(10,decimals)-std::round(valueTick*std::pow(10,decimals)))>1e-6) ++decimals;
@@ -250,11 +246,12 @@ void TrainingChart::paintEvent(QPaintEvent *) {
     p.save();
     p.setOpacity(0.55+0.45*m_reveal);
     p.setClipRect(QRectF(area.left()-3,area.top()-3,area.width()*qBound(0.0,(revealStep-minStep)/stepSpan,1.0)+6,area.height()+6));
+    QPointF projectionStart(-1,-1);
     for (const QString &key : {m_metric, m_metric == "loss" ? QString("eval_loss") : QString(),
                               "compare_"+m_metric, m_metric == "loss" ? QString("compare_eval_loss") : QString()}) {
         if (key.isEmpty()) continue;
-        const QColor color(key.startsWith("compare_") ? Theme::comparisonSeries() :
-            key == "eval_loss" && !m_comparison ? Theme::statusSuccess() : Theme::accentPrimary());
+        // Training solid orange, validation dashed blue (TR6); in a comparison the second run is blue.
+        const QColor color(key.startsWith("compare_") || (key == "eval_loss" && !m_comparison) ? Theme::comparisonSeries() : Theme::accentPrimary());
         p.setPen(QPen(color,2,key.endsWith("eval_loss") ? Qt::DashLine : Qt::SolidLine));
         QPainterPath path;
         bool first=true; double smoothed=0;
@@ -264,22 +261,30 @@ void TrainingChart::paintEvent(QPaintEvent *) {
             if (first) path.moveTo(point(shown)); else path.lineTo(point(shown));
             first=false;
         }
-        if (key==m_metric && !path.isEmpty()) {
-            auto fill=path;
-            fill.lineTo(path.currentPosition().x(),area.bottom());
-            const auto firstSample=std::find_if(values.begin(),values.end(),[&key](const Sample &s) { return s.key==key; });
-            fill.lineTo(point(*firstSample).x(),area.bottom()); fill.closeSubpath();
-            QColor top(color),bottom(color); top.setAlphaF(0.10); bottom.setAlpha(0);
-            QLinearGradient gradient(area.topLeft(),area.bottomLeft());
-            gradient.setColorAt(0,top); gradient.setColorAt(1,bottom);
-            p.fillPath(fill,gradient);
-        }
         p.drawPath(path);
+        if (key==m_metric && !path.isEmpty()) projectionStart=path.currentPosition();
         p.setBrush(color);
         if (!first) p.drawEllipse(path.currentPosition(),3,3);
         p.setBrush(Qt::NoBrush);
     }
     p.restore();
+    // The projection: a dotted line from the latest training loss to the planned last step, along the slope of the
+    // last third of the measured samples (never rising: it shows where the run is heading, not a forecast of trouble).
+    if (m_metric=="loss" && !m_comparison && m_reveal>=1.0 && projectionStart.x()>=0 && m_totalSteps>latest && maxStep>=m_totalSteps) {
+        QList<Sample> recent;
+        for (const auto &s : values) if (s.key==m_metric && s.step>=latest-(latest-minStep)/3) recent << s;
+        double slope=0;
+        if (recent.size()>=2) {
+            double meanX=0, meanY=0; for (const auto &s : recent) { meanX+=s.step; meanY+=s.value; }
+            meanX/=recent.size(); meanY/=recent.size();
+            double num=0, den=0; for (const auto &s : recent) { num+=(s.step-meanX)*(s.value-meanY); den+=(s.step-meanX)*(s.step-meanX); }
+            if (den>0) slope=qMin(0.0,num/den);
+        }
+        const double startValue=low+(area.bottom()-projectionStart.y())/area.height()*(high-low);
+        const double endValue=qMax(low,startValue+slope*(m_totalSteps-latest));
+        QColor dotted(Theme::textMuted()); p.setPen(QPen(dotted,1.5,Qt::DotLine));
+        p.drawLine(projectionStart,point({double(m_totalSteps),endValue,m_metric}));
+    }
     if (m_hoverX>=area.left() && m_hoverX<=area.right()) {
         QColor cursor(Theme::textMuted()); cursor.setAlphaF(0.65); p.setPen(QPen(cursor,1,Qt::DashLine));
         p.drawLine(QPointF(m_hoverX,area.top()),QPointF(m_hoverX,area.bottom()));

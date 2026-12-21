@@ -43,6 +43,17 @@ signals:
     void loadRequested(const QString &id);
     void workspaceRequested(int panel);
     void hubRequested();
+    // Every status line this panel shows (Library shows them while the panel itself is hidden).
+    void statusChanged(const QString &text, const QString &tone);
+
+public:
+    // Selects the card with this id and scrolls to it (now, or once the list has loaded).
+    void reveal(const QString &id);
+    QString revealedId() const { return m_revealId; }
+    // The local models the last /models listing returned.
+    QJsonArray localModels() const { return m_localModels; }
+    // Asks to delete this local model (with the same confirmation as the card's Delete).
+    void deleteModel(const QString &id);
 
 public slots:
     void refresh();
@@ -96,6 +107,8 @@ private:
     QPushButton *m_cancelButton = nullptr;
     QComboBox *m_viewCombo;
     QScrollArea *m_scrollArea;
+    QString m_revealId;
+    void applyReveal();
     FlowLayout *m_flowLayout;
     QWidget *m_cardHost;
     QLabel *m_statusLabel;
@@ -124,4 +137,5 @@ private:
     int m_hubOffset = 0;
     bool m_hasMoreResults = false;
     QSet<QString> m_hubIds;
+    QJsonArray m_localModels;
 };

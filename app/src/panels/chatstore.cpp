@@ -1,4 +1,5 @@
 #include "panels/chatstore.h"
+#include "widgets/chathistorylist.h"
 
 #include <algorithm>
 
@@ -10,6 +11,7 @@
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QTimeZone>
+#include <QSet>
 #include <QSettings>
 #include <QUuid>
 
@@ -293,4 +295,38 @@ bool ChatStore::exportAll(QJsonObject *result, QString *error) const {
     }
     *result=QJsonObject{{"format","magnite-chat-export"},{"version",1},{"exported_at",QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)},{"chats",chats}};
     return true;
+}
+
+QList<SearchItem> ChatStore::searchItems() const {
+    constexpr int kMaxText = 20000;   // enough to find a chat by what was said, without holding whole books
+    QList<SearchItem> items;
+    QSet<QString> live;
+    const QDateTime now = QDateTime::currentDateTime();
+    for (const ChatSummary &chat : m_chats) {
+        live.insert(chat.id);
+        auto cached = m_searchText.constFind(chat.id);
+        QString text;
+        if (cached != m_searchText.constEnd() && cached->first == chat.updated) {
+            text = cached->second;
+        } else {
+            if (const auto tree = load(chat.id)) {
+                QStringList parts;
+                int size = 0;
+                for (const QJsonObject &message : tree->messages()) {
+                    const QString content = message.value("content").toString();
+                    parts << content;
+                    size += content.size();
+                    if (size > kMaxText) break;
+                }
+                text = parts.join('\n').left(kMaxText);
+            }
+            m_searchText.insert(chat.id, {chat.updated, text});
+        }
+        items.append({"chat", chat.id, chat.title, ChatHistoryList::relativeAge(chat.updated, now), text});
+    }
+    for (auto it = m_searchText.begin(); it != m_searchText.end();) {
+        if (live.contains(it.key())) ++it;
+        else it = m_searchText.erase(it);
+    }
+    return items;
 }

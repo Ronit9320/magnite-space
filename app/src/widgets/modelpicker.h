@@ -18,6 +18,8 @@ class QListWidget;
 class ModelPicker : public Button {
     Q_OBJECT
 public:
+    // Opens under this widget when the picker itself is hidden (the title bar's model chip).
+    void setAnchor(QWidget *anchor) { m_anchor = anchor; }
     explicit ModelPicker(QWidget *parent = nullptr);
 
     // Rows as (readable name, model ID).
@@ -67,4 +69,5 @@ private:
     QListWidget *m_list = nullptr;
     QFrame *m_unloadRule = nullptr;
     Button *m_unload = nullptr;
+    QPointer<QWidget> m_anchor;
 };
