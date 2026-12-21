@@ -125,9 +125,22 @@ BlueprintPanel::BlueprintPanel(BlueprintPreview *preview, QWidget *parent)
     // The open project: Projects / name breadcrumb and one tab per open workflow.
     m_projectBar = new QWidget;
     m_projectBar->setObjectName("projectBar");
-    auto *crumbs = new QHBoxLayout(m_projectBar);
+    auto *strip = new QVBoxLayout(m_projectBar);
+    strip->setContentsMargins(0, 0, 0, 0);
+    strip->setSpacing(0);
+    auto *crumbs = new QHBoxLayout;
+    strip->addLayout(crumbs);
+    strip->addWidget(UiKit::hairline(Qt::Horizontal, m_projectBar));
     crumbs->setContentsMargins(14, 6, 20, 6);
     crumbs->setSpacing(6);
+    m_explorerToggle = iconAction("panel-left", "Hide project files");
+    m_explorerToggle->setObjectName("projectExplorerToggle");
+    m_explorerToggle->setFixedSize(28, 28);
+    crumbs->addWidget(m_explorerToggle);
+    connect(m_explorerToggle, &Button::clicked, this, [this] {
+        m_explorerChosen = m_explorerColumn->isHidden();
+        placeExplorer();
+    });
     auto *projectsCrumb = action("‹ Projects", false, true);
     projectsCrumb->setObjectName("projectBack");
     projectsCrumb->setAccessibleName("Back to projects");
@@ -151,7 +164,6 @@ BlueprintPanel::BlueprintPanel(BlueprintPreview *preview, QWidget *parent)
     crumbs->addWidget(m_workflowTabs, 1);
     m_projectBar->hide();
     workspace->addWidget(m_projectBar);
-    workspace->addWidget(UiKit::hairline(Qt::Horizontal, m_projectBar));
     m_barSlot = new QVBoxLayout;
     m_barSlot->setContentsMargins(20 - shadow, 0, 20 - shadow, 0);
     workspace->addLayout(m_barSlot);
@@ -184,6 +196,11 @@ BlueprintPanel::BlueprintPanel(BlueprintPreview *preview, QWidget *parent)
     connect(m_workflowTabs, &QTabBar::currentChanged, this, [this](int index) {
         const auto id = index < 0 ? QString() : m_workflowTabs->tabData(index).toString();
         if (!id.isEmpty() && id != m_graph["id"].toString()) openBlueprint(id);
+    });
+    // A run whose workflow is gone shows no workflow; its tabs still lead back to theirs.
+    connect(m_workflowTabs, &QTabBar::tabBarClicked, this, [this](int index) {
+        if (index >= 0 && index == m_workflowTabs->currentIndex() && m_graph.isEmpty())
+            openBlueprint(m_workflowTabs->tabData(index).toString());
     });
     connect(m_workflowTabs, &QTabBar::tabCloseRequested, this, &BlueprintPanel::closeWorkflowTab);
     connect(m_explorer, &BlueprintExplorer::workflowActivated, this, [this](const QString &id) {
@@ -234,7 +251,9 @@ BlueprintPanel::BlueprintPanel(BlueprintPreview *preview, QWidget *parent)
     });
     connect(m_bar, &BlueprintTopBar::fullscreenClicked, this, &BlueprintPanel::toggleFullscreen);
     connect(m_preview, &BlueprintPreview::savedChanged, this, &BlueprintPanel::refreshLibrary);
+    connect(m_preview, &BlueprintPreview::savedChanged, this, &BlueprintPanel::syncProject);
     connect(m_preview, &BlueprintPreview::projectsChanged, this, [this] {
+        syncProject();
         if (m_pages->currentWidget() == m_library) refreshLibrary();
     });
     connect(m_preview, &BlueprintPreview::runChanged, this, [this](const QString &id) {
@@ -278,13 +297,19 @@ void BlueprintPanel::showProjects() {
 }
 
 void BlueprintPanel::openProject(const QString &id) {
-    if (id != m_preview->currentProject()) {
+    enterProject(id);
+    m_launcher->select(id);
+    showLibrary();
+}
+
+void BlueprintPanel::enterProject(const QString &id) {
+    if (id == m_preview->currentProject()) return;
+    m_explorerYielded = false;
+    {
         const QSignalBlocker blocker(m_workflowTabs);
         while (m_workflowTabs->count()) m_workflowTabs->removeTab(0);
     }
     m_preview->setCurrentProject(id);
-    m_launcher->select(id);
-    showLibrary();
 }
 
 void BlueprintPanel::newProject(const QString &templateId) {
@@ -298,55 +323,81 @@ void BlueprintPanel::newProject(const QString &templateId) {
 }
 
 namespace {
-constexpr int kExplorerMinPanelWidth = 1140;   // the canvas keeps about 900px beside the explorer
+constexpr int kExplorerRoomyPanelWidth = 1280;   // fits the explorer, node library, canvas and inspector
+constexpr int kExplorerMinPanelWidth = 1040;   // the window's default size (a 1060px panel) shows the explorer
+}
+
+void BlueprintPanel::placeExplorer() {
+    const bool open = !m_projectBar->isHidden();
+    const bool shown = open && m_explorerChosen.value_or(width() >= kExplorerMinPanelWidth
+                                                              && (!m_explorerYielded || width() >= kExplorerRoomyPanelWidth));
+    m_explorerColumn->setVisible(shown);
+    const QString name = shown ? "Hide project files" : "Show project files";
+    m_explorerToggle->setAccessibleName(name);
+    m_explorerToggle->setToolTip(name);
 }
 
 void BlueprintPanel::syncProject() {
     const auto projectId = m_preview->currentProject();
     const auto project = m_preview->project(projectId);
-    const bool open = !project.isEmpty();
-    m_projectBar->setVisible(open);
-    // The explorer only shows when the canvas keeps a usable width beside it.
-    m_explorerColumn->setVisible(open && width() >= kExplorerMinPanelWidth);
-    if (!open) return;
+    m_projectBar->setVisible(!project.isEmpty());
+    placeExplorer();
+    if (project.isEmpty()) return;
     m_projectCrumb->setText(project["name"].toString());
     const auto id = m_graph["id"].toString();
     m_explorer->setProject(projectId, id);
-    if (id.isEmpty()) return;
     const QSignalBlocker blocker(m_workflowTabs);
-    int at = -1;
-    for (int i = 0; i < m_workflowTabs->count(); ++i)
-        if (m_workflowTabs->tabData(i).toString() == id) at = i;
-    if (at < 0) {
-        at = m_workflowTabs->addTab(m_graph["name"].toString());
-        m_workflowTabs->setTabData(at, id);
-        auto *close = new Button(m_workflowTabs);
-        close->setObjectName("projectTabClose");
-        close->setFlat(true);
-        close->setFixedSize(18, 18);
-        close->setIconSize(QSize(12, 12));
-        close->setProperty("themeIcon", "window-close");
-        close->setIcon(Theme::coloredIcon("window-close", QColor(Theme::textSecondary()), 12));
-        close->setAccessibleName("Close " + m_graph["name"].toString());
-        close->setToolTip("Close");
-        connect(close, &Button::clicked, this, [this, close] {
-            for (int i = 0; i < m_workflowTabs->count(); ++i)
-                if (m_workflowTabs->tabButton(i, QTabBar::RightSide) == close) { closeWorkflowTab(i); return; }
-        });
-        m_workflowTabs->setTabButton(at, QTabBar::RightSide, close);
+    // Tabs follow their workflows: renamed with them, gone once they are deleted or in another project.
+    const auto saved = m_preview->saved();
+    for (int i = m_workflowTabs->count() - 1; i >= 0; --i) {
+        const auto tab = m_workflowTabs->tabData(i).toString();
+        const auto entry = findById(saved, tab);
+        const bool gone = entry.isEmpty() ? m_preview->blueprint(tab).isEmpty() : m_preview->projectOf(entry) != projectId;
+        if (gone) { m_workflowTabs->removeTab(i); continue; }
+        const auto name = entry.isEmpty() ? m_workflowTabs->tabText(i) : entry["name"].toString();
+        m_workflowTabs->setTabText(i, name);
+        m_workflowTabs->setTabToolTip(i, name);
+        if (auto *close = m_workflowTabs->tabButton(i, QTabBar::RightSide)) close->setAccessibleName("Close " + name);
     }
-    m_workflowTabs->setTabText(at, m_graph["name"].toString());
-    m_workflowTabs->setTabToolTip(at, m_graph["name"].toString());
-    m_workflowTabs->setCurrentIndex(at);
+    for (int i = 0; i < m_workflowTabs->count(); ++i)
+        if (m_workflowTabs->tabData(i).toString() == id) m_workflowTabs->setCurrentIndex(i);
+}
+
+void BlueprintPanel::addWorkflowTab() {
+    const auto id = m_graph["id"].toString();
+    for (int i = 0; i < m_workflowTabs->count(); ++i)
+        if (m_workflowTabs->tabData(i).toString() == id) return;
+    const QSignalBlocker blocker(m_workflowTabs);
+    const int at = m_workflowTabs->addTab(m_graph["name"].toString());
+    m_workflowTabs->setTabData(at, id);
+    auto *close = new Button(m_workflowTabs);
+    close->setObjectName("projectTabClose");
+    close->setFlat(true);
+    close->setFixedSize(18, 18);
+    close->setIconSize(QSize(12, 12));
+    close->setProperty("themeIcon", "window-close");
+    close->setIcon(Theme::coloredIcon("window-close", QColor(Theme::textSecondary()), 12));
+    close->setAccessibleName("Close " + m_graph["name"].toString());
+    close->setToolTip("Close");
+    connect(close, &Button::clicked, this, [this, close] {
+        for (int i = 0; i < m_workflowTabs->count(); ++i)
+            if (m_workflowTabs->tabButton(i, QTabBar::RightSide) == close) { closeWorkflowTab(i); return; }
+    });
+    m_workflowTabs->setTabButton(at, QTabBar::RightSide, close);
 }
 
 void BlueprintPanel::closeWorkflowTab(int index) {
     const bool current = m_workflowTabs->tabData(index).toString() == m_graph["id"].toString();
+    const bool opening = !current && index == m_workflowTabs->currentIndex();
     {
         const QSignalBlocker blocker(m_workflowTabs);
         m_workflowTabs->removeTab(index);
     }
-    if (!current) return;
+    if (!current) {
+        if (opening) ++m_navigation;   // its reply must not bring the closed tab back
+        syncProject();
+        return;
+    }
     if (m_workflowTabs->count() == 0) { showLibrary(); return; }
     openBlueprint(m_workflowTabs->tabData(qMin(index, m_workflowTabs->count() - 1)).toString());
 }
@@ -604,6 +655,9 @@ void BlueprintPanel::setupCreatePage() {
     form->setContentsMargins(22, 22, 22, 20);
     form->setSpacing(9);
     form->addWidget(label("New blueprint", "blueprintTitle"));
+    m_createProject = label({}, "hubMeta");
+    m_createProject->setObjectName("blueprintCreateProject");
+    form->addWidget(m_createProject);
     form->addSpacing(5);
     m_newName = new QLineEdit;
     m_newName->setMaxLength(60);
@@ -643,6 +697,10 @@ void BlueprintPanel::showCreatePage() {
     m_newName->clear();
     m_newDescription->clear();
     m_createError->hide();
+    // Home opens this page directly, so it says where the blueprint goes.
+    const auto project = m_preview->project(m_preview->projectOf({{"project_id", m_preview->currentProject()}}));
+    m_createProject->setText("In the project “" + project["name"].toString() + "”");
+    m_createProject->setVisible(!project.isEmpty());
     m_pages->setCurrentWidget(m_createPage);
     m_newName->setFocus();
 }
@@ -742,7 +800,11 @@ void BlueprintPanel::openBlueprint(const QString &id) {
         const auto nav = ++m_navigation;
         m_preview->getBlueprint(id, false, [self = QPointer(this), nav](const QJsonObject &graph, const QString &error) {
             if (!self || nav != self->m_navigation) return;
-            if (!error.isEmpty()) { Ui::showNotice(self, "Blueprints", error); return; }
+            if (!error.isEmpty()) {
+                self->syncProject();   // the tab goes back to the workflow still shown
+                Ui::showNotice(self, "Blueprints", error);
+                return;
+            }
             self->showBlueprint(graph);
         });
         return;
@@ -767,7 +829,13 @@ void BlueprintPanel::showBlueprint(const QJsonObject &graph) {
     m_comparison = false;
     m_runSetup->show();
     m_pages->setCurrentWidget(m_workspace);
+    // A workflow always opens inside its own project, wherever it was opened from.
+    const auto entry = findById(m_preview->saved(), id);
+    const auto project = m_preview->projectOf(entry.isEmpty() ? graph : entry);
+    if (!project.isEmpty()) enterProject(project);
+    addWorkflowTab();
     syncProject();
+    m_explorer->refreshRuns();
     refreshEditor(true);
     showTest();
     showView(BlueprintTopBar::View::Build);
@@ -1123,8 +1191,19 @@ void BlueprintPanel::placeBar() {
 }
 
 void BlueprintPanel::applyCompactRule() {
-    if (m_selected.isEmpty() || m_inspectorPanel->isHidden() || !m_canvas->libraryShown()) return;
-    if (m_canvas->freeArea().width() < 240) m_canvas->setLibraryShown(false);
+    if (m_makingRoom || m_selected.isEmpty() || m_inspectorPanel->isHidden() || !m_canvas->libraryShown()) return;
+    if (m_canvas->freeArea().width() >= 240) return;
+    // The explorer makes room before the node library closes, unless the person asked for it.
+    if (!m_explorerColumn->isHidden() && !m_explorerChosen && width() < kExplorerRoomyPanelWidth) {
+        m_explorerYielded = true;
+        placeExplorer();
+        // Resize the canvas now. Its resize event asks for this rule again before the canvas has its new size.
+        m_makingRoom = true;
+        m_workspace->layout()->activate();
+        m_makingRoom = false;
+        if (m_canvas->freeArea().width() >= 240) return;
+    }
+    m_canvas->setLibraryShown(false);
 }
 
 void BlueprintPanel::refreshInspector() {
@@ -1835,7 +1914,7 @@ bool BlueprintPanel::eventFilter(QObject *watched, QEvent *event) {
 
 void BlueprintPanel::resizeEvent(QResizeEvent *event) {
     QWidget::resizeEvent(event);
-    if (m_explorerColumn) m_explorerColumn->setVisible(!m_projectBar->isHidden() && width() >= kExplorerMinPanelWidth);
+    if (m_explorerColumn) placeExplorer();
 }
 
 void BlueprintPanel::changeEvent(QEvent *event) {

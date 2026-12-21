@@ -48,8 +48,8 @@ Source: `backend/src/backend/routes/blueprints.py`
 
 | Method | Path | Handler | Desktop callers |
 | --- | --- | --- | --- |
-| GET | `/blueprints` | `list_blueprints` | `mainwindow.cpp`, `panels/blueprintbackend.cpp` |
-| POST | `/blueprints` | `create_blueprint` | `mainwindow.cpp` |
+| GET | `/blueprints` | `list_blueprints` | `mainwindow.cpp`, `panels/blueprintbackend.cpp`, `testing/blueprint_tests.cpp` |
+| POST | `/blueprints` | `create_blueprint` | `mainwindow.cpp`, `testing/blueprint_tests.cpp` |
 | POST | `/blueprints/capabilities` | `blueprint_capabilities` | `panels/blueprintbackend.cpp` |
 | GET | `/blueprints/checkpoints` | `blueprint_checkpoints` | `panels/blueprintbackend.cpp` |
 | GET | `/blueprints/checkpoints/{model_id}` | `blueprint_checkpoint` | `panels/blueprintbackend.cpp` |
@@ -62,18 +62,18 @@ Source: `backend/src/backend/routes/blueprints.py`
 | POST | `/blueprints/projects` | `create_project` | `panels/blueprintbackend.cpp`, `testing/blueprint_tests.cpp` |
 | POST | `/blueprints/projects/import` | `import_project` | `panels/blueprintbackend.cpp` |
 | POST | `/blueprints/projects/open` | `open_project` | `panels/blueprintbackend.cpp` |
-| GET | `/blueprints/projects/templates` | `project_templates` | `panels/blueprintbackend.cpp` |
-| DELETE | `/blueprints/projects/{project_id}` | `delete_project` | `panels/blueprintbackend.cpp` |
-| GET | `/blueprints/projects/{project_id}` | `get_project` | `panels/blueprintbackend.cpp` |
-| PUT | `/blueprints/projects/{project_id}` | `update_project` | `panels/blueprintbackend.cpp` |
+| GET | `/blueprints/projects/templates` | `project_templates` | `panels/blueprintbackend.cpp`, `testing/blueprint_tests.cpp` |
+| DELETE | `/blueprints/projects/{project_id}` | `delete_project` | `panels/blueprintbackend.cpp`, `testing/blueprint_tests.cpp` |
+| GET | `/blueprints/projects/{project_id}` | `get_project` | `panels/blueprintbackend.cpp`, `testing/blueprint_tests.cpp` |
+| PUT | `/blueprints/projects/{project_id}` | `update_project` | `panels/blueprintbackend.cpp`, `testing/blueprint_tests.cpp` |
 | GET | `/blueprints/projects/{project_id}/export` | `export_project` | — |
-| GET | `/blueprints/runs` | `list_runs` | `panels/blueprintbackend.cpp` |
+| GET | `/blueprints/runs` | `list_runs` | `panels/blueprintbackend.cpp`, `panels/blueprintexplorer.cpp`, `panels/blueprintlauncher.cpp`, `testing/blueprint_tests.cpp` |
 | GET | `/blueprints/runs/{run_id}` | `get_run` | `panels/blueprintbackend.cpp`, `testing/toolmode_tests.cpp` |
 | POST | `/blueprints/runs/{run_id}/cancel` | `cancel_run` | `panels/blueprintbackend.cpp` |
 | GET | `/blueprints/runs/{run_id}/events` | `run_events` | `panels/blueprintbackend.cpp`, `testing/toolmode_tests.cpp` |
 | POST | `/blueprints/validate` | `validate_blueprint` | — |
 | DELETE | `/blueprints/{blueprint_id}` | `delete_blueprint` | `panels/blueprintbackend.cpp`, `testing/blueprint_tests.cpp` |
-| GET | `/blueprints/{blueprint_id}` | `get_blueprint` | `panels/blueprintbackend.cpp`, `panels/blueprintconnections.cpp`, `testing/blueprint_tests.cpp` |
+| GET | `/blueprints/{blueprint_id}` | `get_blueprint` | `panels/blueprintbackend.cpp`, `panels/blueprintconnections.cpp`, `panels/blueprintexplorer.cpp`, `panels/blueprintlauncher.cpp`, `testing/blueprint_tests.cpp` |
 | PUT | `/blueprints/{blueprint_id}` | `update_blueprint` | `panels/blueprintbackend.cpp`, `testing/blueprint_tests.cpp` |
 | GET | `/blueprints/{blueprint_id}/evaluation-cases` | `get_cases` | `panels/blueprintautomation.cpp` |
 | PUT | `/blueprints/{blueprint_id}/evaluation-cases` | `put_cases` | `panels/blueprintautomation.cpp` |
@@ -85,7 +85,7 @@ Source: `backend/src/backend/routes/blueprints.py`
 | PUT | `/blueprints/{blueprint_id}/nodes/{node_id}/child` | `repin_child` | `panels/blueprintconnections.cpp` |
 | POST | `/blueprints/{blueprint_id}/nodes/{node_id}/training` | `train_node` | `panels/blueprintbackend.cpp` |
 | PUT | `/blueprints/{blueprint_id}/project` | `move_to_project` | `panels/blueprintbackend.cpp` |
-| POST | `/blueprints/{blueprint_id}/runs` | `start_run` | `panels/blueprintbackend.cpp` |
+| POST | `/blueprints/{blueprint_id}/runs` | `start_run` | `panels/blueprintbackend.cpp`, `testing/blueprint_tests.cpp` |
 | DELETE | `/blueprints/{blueprint_id}/trigger` | `delete_trigger` | `panels/blueprintautomation.cpp` |
 | GET | `/blueprints/{blueprint_id}/trigger` | `get_trigger` | `panels/blueprintautomation.cpp` |
 | PUT | `/blueprints/{blueprint_id}/trigger` | `put_trigger` | `panels/blueprintautomation.cpp`, `testing/blueprint_tests.cpp` |
@@ -238,6 +238,8 @@ Source: `backend/src/backend/routes/training.py`
 | `panels/blueprintautomation.cpp` | `GET /blueprints/evaluations/{evaluation_id}`<br>`GET /blueprints/{blueprint_id}/evaluation-cases`<br>`PUT /blueprints/{blueprint_id}/evaluation-cases`<br>`GET /blueprints/{blueprint_id}/evaluations`<br>`POST /blueprints/{blueprint_id}/evaluations`<br>`DELETE /blueprints/{blueprint_id}/trigger`<br>`GET /blueprints/{blueprint_id}/trigger`<br>`PUT /blueprints/{blueprint_id}/trigger` |
 | `panels/blueprintbackend.cpp` | `GET /adapters`<br>`POST /attachments/extract`<br>`GET /blueprints`<br>`POST /blueprints/capabilities`<br>`GET /blueprints/checkpoints`<br>`GET /blueprints/checkpoints/{model_id}`<br>`GET /blueprints/projects`<br>`POST /blueprints/projects`<br>`POST /blueprints/projects/import`<br>`POST /blueprints/projects/open`<br>`GET /blueprints/projects/templates`<br>`DELETE /blueprints/projects/{project_id}`<br>`GET /blueprints/projects/{project_id}`<br>`PUT /blueprints/projects/{project_id}`<br>`GET /blueprints/runs`<br>`GET /blueprints/runs/{run_id}`<br>`GET /blueprints/runs/{run_id}/approvals`<br>`POST /blueprints/runs/{run_id}/approvals/{approval_id}/decision`<br>`POST /blueprints/runs/{run_id}/cancel`<br>`GET /blueprints/runs/{run_id}/events`<br>`DELETE /blueprints/{blueprint_id}`<br>`GET /blueprints/{blueprint_id}`<br>`PUT /blueprints/{blueprint_id}`<br>`POST /blueprints/{blueprint_id}/node-tests`<br>`PUT /blueprints/{blueprint_id}/nodes/{node_id}/adapter`<br>`POST /blueprints/{blueprint_id}/nodes/{node_id}/training`<br>`PUT /blueprints/{blueprint_id}/project`<br>`POST /blueprints/{blueprint_id}/runs`<br>`GET /datasets`<br>`POST /inference/tool-runs`<br>`GET /inference/tool-runs/capabilities`<br>`GET /training/jobs` |
 | `panels/blueprintconnections.cpp` | `GET /blueprints/connections`<br>`GET /blueprints/{blueprint_id}`<br>`PUT /blueprints/{blueprint_id}/nodes/{node_id}/child` |
+| `panels/blueprintexplorer.cpp` | `GET /blueprints/runs`<br>`GET /blueprints/{blueprint_id}` |
+| `panels/blueprintlauncher.cpp` | `GET /blueprints/runs`<br>`GET /blueprints/{blueprint_id}` |
 | `panels/blueprintpreview.cpp` | `POST /blueprints/examples` |
 | `panels/chatpanel.cpp` | `POST /attachments/extract`<br>`POST /inference/adapter`<br>`POST /inference/chat`<br>`POST /inference/compact`<br>`POST /inference/context-usage`<br>`POST /inference/load`<br>`GET /inference/status`<br>`POST /inference/unload`<br>`GET /models` |
 | `panels/datasethubview.cpp` | `GET /datasets`<br>`GET /datasets/hub/detail`<br>`GET /datasets/hub/search` |
@@ -253,7 +255,7 @@ Source: `backend/src/backend/routes/training.py`
 | `panels/trainingpanel.cpp` | `GET /datasets`<br>`GET /models`<br>`POST /training/cancel/{job_id}`<br>`GET /training/capabilities`<br>`GET /training/jobs`<br>`DELETE /training/jobs/{job_id}`<br>`POST /training/start`<br>`GET /training/status/{job_id}`<br>`GET /training/telemetry` |
 | `testing/attachment_tests.cpp` | `POST /attachments/extract`<br>`POST /inference/chat`<br>`POST /inference/context-usage`<br>`GET /inference/status`<br>`POST /inference/unload`<br>`GET /models` |
 | `testing/behaviour_tests.cpp` | `GET /datasets`<br>`GET /datasets/hub/detail`<br>`GET /datasets/hub/info`<br>`GET /datasets/hub/preview`<br>`POST /datasets/hub/pull`<br>`GET /datasets/hub/pull/{job_id}`<br>`GET /datasets/hub/search`<br>`POST /datasets/ingest`<br>`POST /datasets/inspect`<br>`DELETE /datasets/{dataset_id}`<br>`GET /datasets/{dataset_id}`<br>`GET /datasets/{dataset_id}/preview`<br>`POST /inference/adapter`<br>`POST /inference/load`<br>`GET /models`<br>`GET /models/discover`<br>`GET /models/hub-detail`<br>`POST /models/pull`<br>`GET /models/pull/{job_id}`<br>`GET /models/sizes`<br>`DELETE /models/{model_id}`<br>`GET /models/{model_id}`<br>`POST /training/cancel/{job_id}`<br>`GET /training/capabilities`<br>`POST /training/estimate`<br>`GET /training/jobs`<br>`DELETE /training/jobs/{job_id}`<br>`GET /training/status/{job_id}`<br>`GET /training/telemetry` |
-| `testing/blueprint_tests.cpp` | `GET /blueprints/connections`<br>`POST /blueprints/examples`<br>`GET /blueprints/projects`<br>`POST /blueprints/projects`<br>`DELETE /blueprints/{blueprint_id}`<br>`GET /blueprints/{blueprint_id}`<br>`PUT /blueprints/{blueprint_id}`<br>`PUT /blueprints/{blueprint_id}/trigger`<br>`POST /inference/load`<br>`POST /rag/config`<br>`POST /rag/documents` |
+| `testing/blueprint_tests.cpp` | `GET /blueprints`<br>`POST /blueprints`<br>`GET /blueprints/connections`<br>`POST /blueprints/examples`<br>`GET /blueprints/projects`<br>`POST /blueprints/projects`<br>`GET /blueprints/projects/templates`<br>`DELETE /blueprints/projects/{project_id}`<br>`GET /blueprints/projects/{project_id}`<br>`PUT /blueprints/projects/{project_id}`<br>`GET /blueprints/runs`<br>`DELETE /blueprints/{blueprint_id}`<br>`GET /blueprints/{blueprint_id}`<br>`PUT /blueprints/{blueprint_id}`<br>`POST /blueprints/{blueprint_id}/runs`<br>`PUT /blueprints/{blueprint_id}/trigger`<br>`POST /inference/load`<br>`POST /rag/config`<br>`POST /rag/documents` |
 | `testing/modelhub_tests.cpp` | `GET /models/discover`<br>`GET /models/hub-detail`<br>`DELETE /models/partials`<br>`GET /models/partials`<br>`POST /models/pull`<br>`GET /models/pull/{job_id}`<br>`POST /models/pull/{job_id}/cancel`<br>`GET /models/sizes`<br>`DELETE /models/{model_id}`<br>`GET /models/{model_id}`<br>`GET /training/telemetry` |
 | `testing/toolmode_tests.cpp` | `POST /attachments/extract`<br>`GET /blueprints/runs/{run_id}`<br>`GET /blueprints/runs/{run_id}/approvals`<br>`GET /blueprints/runs/{run_id}/events`<br>`POST /inference/tool-runs`<br>`GET /inference/tool-runs/capabilities` |
 | `testing/uicheck.cpp` | `GET /adapters`<br>`DELETE /adapters/{adapter_id}`<br>`GET /adapters/{adapter_id}`<br>`GET /datasets`<br>`DELETE /datasets/{dataset_id}`<br>`GET /datasets/{dataset_id}`<br>`GET /datasets/{dataset_id}/preview`<br>`POST /inference/adapter`<br>`POST /inference/chat`<br>`POST /inference/compact`<br>`POST /inference/context-usage`<br>`POST /inference/load`<br>`GET /inference/status`<br>`POST /inference/unload`<br>`GET /models`<br>`POST /models/pull`<br>`GET /models/pull/{job_id}`<br>`POST /models/pull/{job_id}/cancel`<br>`GET /models/search`<br>`GET /models/sizes`<br>`DELETE /models/{model_id}`<br>`GET /models/{model_id}`<br>`GET /rag/activity`<br>`POST /rag/clear`<br>`GET /rag/config`<br>`POST /rag/config`<br>`GET /rag/documents`<br>`POST /rag/documents`<br>`GET /rag/embedders`<br>`POST /rag/query`<br>`POST /rag/reindex`<br>`GET /rag/status`<br>`GET /storage/scan`<br>`POST /storage/scan`<br>`GET /system/huggingface`<br>`DELETE /system/huggingface/token`<br>`PUT /system/huggingface/token`<br>`GET /system/info`<br>`GET /system/logs`<br>`GET /system/packages`<br>`GET /system/packages/install`<br>`POST /system/packages/install/cancel`<br>`POST /system/packages/{package_id}/install`<br>`GET /system/storage`<br>`POST /training/cancel/{job_id}`<br>`POST /training/estimate`<br>`GET /training/jobs`<br>`POST /training/start`<br>`GET /training/status/{job_id}`<br>`GET /training/telemetry` |

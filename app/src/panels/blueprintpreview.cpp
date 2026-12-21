@@ -585,8 +585,9 @@ bool BlueprintPreview::saveBlueprint(const QJsonObject &blueprint) {
     // A blueprint stays in its project: a saved one keeps the project it had, a new one joins the open project.
     auto entry = blueprint;
     if (!entry.contains("project_id")) {
-        const auto previous = index < saved.size() ? saved.at(index).toObject()["project_id"].toString() : QString();
-        const auto project = index < saved.size() ? previous : m_currentProject;
+        const auto server = findById(m_published, key);
+        const auto project = !server.isEmpty() ? server["project_id"].toString()
+            : index < saved.size() ? saved.at(index).toObject()["project_id"].toString() : m_currentProject;
         if (!project.isEmpty()) entry["project_id"] = project;
     }
     if (index == saved.size()) saved.prepend(entry);

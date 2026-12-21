@@ -12,6 +12,7 @@
 #include "widgets/tabwidget.h"
 #include "widgets/uikit.h"
 
+#include <QApplication>
 #include <QDesktopServices>
 #include <QDir>
 #include <QDirIterator>
@@ -26,10 +27,13 @@
 #include <QPainter>
 #include <QPointer>
 #include <QStackedWidget>
+#include <QThreadPool>
 #include <QTimer>
 #include <QTreeWidget>
 #include <QUrl>
 #include <QVBoxLayout>
+
+#include <utility>
 
 using namespace BlueprintUi;
 
@@ -161,6 +165,10 @@ BlueprintLauncher::BlueprintLauncher(BlueprintPreview *preview, QWidget *parent)
     root->addLayout(header);
     root->addWidget(UiKit::hairline(Qt::Horizontal, this));
 
+    m_service = wrapped({}, "blueprintWarning");
+    m_service->setObjectName("projectServiceError");
+    m_service->setContentsMargins(0, 8, 0, 0);
+    root->addWidget(m_service);
     m_pages = new QStackedWidget;
     root->addWidget(m_pages, 1);
 
@@ -191,8 +199,8 @@ BlueprintLauncher::BlueprintLauncher(BlueprintPreview *preview, QWidget *parent)
     m_empty = wrapped("No projects match that filter.", "hubMeta");
     m_empty->hide();
     listSide->addWidget(m_empty);
-    auto *note = wrapped("Each project is a folder on disk: its workflows, input files and run history live together, "
-                         "so it can be copied, backed up or put in git.", "hubMeta");
+    auto *note = wrapped("Each project has a folder on disk for its input files and results. Its workflows and run "
+                         "history stay in Magnite.", "hubMeta");
     note->setObjectName("projectNote");
     listSide->addSpacing(16);
     listSide->addWidget(note);
@@ -276,6 +284,7 @@ BlueprintLauncher::BlueprintLauncher(BlueprintPreview *preview, QWidget *parent)
     // Double-click activates a row; Enter is handled in eventFilter, since macOS item views do not activate on it.
     connect(m_list, &QTreeWidget::itemActivated, this, &BlueprintLauncher::activate);
     m_list->installEventFilter(this);
+    m_graph->viewport()->installEventFilter(this);
     connect(m_open, &Button::clicked, this, [this] { if (!m_selected.isEmpty()) emit openRequested(m_selected); });
     connect(m_locate, &Button::clicked, this, [this] { locate(m_selected); });
     connect(m_reveal, &Button::clicked, this, [this] {
@@ -294,6 +303,7 @@ BlueprintLauncher::BlueprintLauncher(BlueprintPreview *preview, QWidget *parent)
         });
     });
     connect(m_preview, &BlueprintPreview::projectsChanged, this, &BlueprintLauncher::refresh);
+    connect(m_preview, &BlueprintPreview::serviceChanged, this, &BlueprintLauncher::showServiceError);
     refresh();
 }
 
@@ -309,7 +319,21 @@ QColor BlueprintLauncher::tintColor(const QString &tint) {
 
 QString BlueprintLauncher::selected() const { return m_selected; }
 
+void BlueprintLauncher::showServiceError() {
+    const auto error = m_preview->serviceError().isEmpty() ? m_preview->projectsError() : m_preview->serviceError();
+    m_service->setText(error);
+    m_service->setVisible(!error.isEmpty());
+}
+
+void BlueprintLauncher::fitGraph() {
+    if (m_graph->isVisible())
+        m_graph->fitInView(m_graph->scene()->itemsBoundingRect().adjusted(-24, -24, 24, 24), Qt::KeepAspectRatio);
+}
+
 bool BlueprintLauncher::eventFilter(QObject *watched, QEvent *event) {
+    // The preview is loaded while the pane may still be hidden or unsized; fit it to the room it gets.
+    if (watched == m_graph->viewport() && event->type() == QEvent::Resize)
+        QTimer::singleShot(0, this, &BlueprintLauncher::fitGraph);
     if (watched == m_list && event->type() == QEvent::KeyPress) {
         const auto key = static_cast<QKeyEvent *>(event)->key();
         if (key == Qt::Key_Return || key == Qt::Key_Enter) {
@@ -330,6 +354,7 @@ void BlueprintLauncher::changeEvent(QEvent *event) {
 void BlueprintLauncher::showEvent(QShowEvent *event) {
     QWidget::showEvent(event);
     fitColumns();
+    QTimer::singleShot(0, this, &BlueprintLauncher::fitGraph);
 }
 
 void BlueprintLauncher::activate(QTreeWidgetItem *item) {
@@ -411,6 +436,7 @@ QTreeWidgetItem *BlueprintLauncher::addRow(const QJsonObject &project) {
 }
 
 void BlueprintLauncher::refresh() {
+    showServiceError();
     const auto keep = m_selected;
     const auto query = m_filter->text().trimmed();
     const QSignalBlocker blocker(m_list);
@@ -437,6 +463,23 @@ void BlueprintLauncher::refresh() {
     showDetail();
 }
 
+// Counted off the interface thread: a project can point at a folder with a great many files, or a slow disk.
+void BlueprintLauncher::countFiles(const QString &id, const QString &folder) {
+    const auto show = [self = QPointer(this), id](int files) {
+        if (self && self->m_selected == id)
+            self->m_files->setText(files >= 10000 ? QString("10,000+") : QLocale().toString(files));
+    };
+    QThreadPool::globalInstance()->start([folder, show] {
+        int files = 0;
+        QDirIterator it(folder, QDir::Files | QDir::NoSymLinks, QDirIterator::Subdirectories);
+        while (it.hasNext() && files < 10000) {
+            it.next();
+            if (it.fileName() != "magnite-project.json") ++files;
+        }
+        QMetaObject::invokeMethod(qApp, [show, files] { show(files); }, Qt::QueuedConnection);
+    });
+}
+
 void BlueprintLauncher::showDetail() {
     const auto project = m_preview->project(m_selected);
     if (project.isEmpty()) return;
@@ -452,21 +495,17 @@ void BlueprintLauncher::showDetail() {
     m_open->setVisible(exists);
     m_locate->setVisible(!exists);
     m_reveal->setEnabled(exists);
-    // Files on disk, counted here (the folder is local); Runs and the newest graph come from the service.
-    int files = 0;
-    if (exists) {
-        QDirIterator it(project["folder"].toString(), QDir::Files | QDir::NoSymLinks, QDirIterator::Subdirectories);
-        while (it.hasNext() && files < 10000) {
-            it.next();
-            if (it.fileName() != "magnite-project.json") ++files;
-        }
+    // Files on disk are counted here (the folder is local); Runs and the newest graph come from the service.
+    if (std::exchange(m_detailShown, m_selected) != m_selected) {
+        m_files->setText("—");
+        m_runs->setText("—");
+        m_model->setText("—");
+        m_graph->hide();
+        m_graphNote->show();
+        m_graphNote->setText(project["workflow_count"].toInt() ? "Loading the newest workflow…" : "No workflows yet");
     }
-    m_files->setText(files >= 10000 ? QString("10,000+") : QLocale().toString(files));
-    m_runs->setText("—");
-    m_model->setText("—");
-    m_graph->hide();
-    m_graphNote->show();
-    m_graphNote->setText(project["workflow_count"].toInt() ? "Loading the newest workflow…" : "No workflows yet");
+    if (exists) countFiles(m_selected, project["folder"].toString());
+    else m_files->setText("—");
     const auto request = ++m_detailRequest;
     const auto id = m_selected;
     m_preview->api("GET", "/blueprints/runs?limit=100&project_id=" + QUrl::toPercentEncoding(id), {},
@@ -479,7 +518,10 @@ void BlueprintLauncher::showDetail() {
         if (!self || request != self->m_detailRequest) return;
         const auto workflows = loaded["workflows"].toArray();
         if (!error.isEmpty() || workflows.isEmpty()) {
+            self->m_graph->hide();
+            self->m_graphNote->show();
             self->m_graphNote->setText(error.isEmpty() ? QString("No workflows yet") : error);
+            if (error.isEmpty()) self->m_model->setText("—");
             if (!self->m_preview->live()) self->m_runs->setText("0");
             return;
         }
@@ -492,6 +534,8 @@ void BlueprintLauncher::showDetail() {
             [self, request](const QJsonObject &graph, const QString &graphError) {
             if (!self || request != self->m_detailRequest) return;
             if (!graphError.isEmpty() || graph["nodes"].toArray().isEmpty()) {
+                self->m_graph->hide();
+                self->m_graphNote->show();
                 self->m_graphNote->setText(graphError.isEmpty() ? QString("This workflow has no steps yet") : graphError);
                 return;
             }
@@ -505,7 +549,7 @@ void BlueprintLauncher::showDetail() {
             scene->setGraph(graph);
             self->m_graphNote->hide();
             self->m_graph->show();
-            self->m_graph->fitInView(scene->itemsBoundingRect().adjusted(-24, -24, 24, 24), Qt::KeepAspectRatio);
+            self->fitGraph();
         });
     });
 }
@@ -514,8 +558,12 @@ void BlueprintLauncher::locate(const QString &id) {
     const auto project = m_preview->project(id);
     if (project.isEmpty()) return;
     const auto folder = QFileDialog::getExistingDirectory(this, "Locate " + project["name"].toString(), QDir::homePath());
-    if (folder.isEmpty()) return;
-    m_preview->openProjectFolder(folder, [self = QPointer(this)](const QJsonObject &found, const QString &error) {
+    if (!folder.isEmpty()) relocate(id, folder);
+}
+
+void BlueprintLauncher::relocate(const QString &id, const QString &folder) {
+    // This project takes the folder, whatever is in it: a restored copy may have lost its manifest.
+    m_preview->updateProject(id, {{"folder", folder}}, [self = QPointer(this)](const QJsonObject &found, const QString &error) {
         if (!self) return;
         if (!error.isEmpty()) { Ui::showNotice(self, "Locate folder", error); return; }
         self->refresh();
@@ -532,10 +580,8 @@ void BlueprintLauncher::refreshTemplates() {
         auto *list = listSurface(self->m_templates);
         for (const auto &value : reply["items"].toArray()) {
             const auto item = value.toObject();
-            QStringList names;
-            for (const auto &name : item["workflows"].toArray()) names << name.toString();
             auto *row = listRow(list, "workflow", QColor(Theme::textSecondary()), item["name"].toString(),
-                                countOf(names.size(), "workflow") + " · " + names.join(", "));
+                                countOf(item["workflows"].toInt(), "workflow"));
             auto *use = action("New project from this");
             use->setObjectName("projectFromTemplate");
             use->setAccessibleName("New project from " + item["name"].toString());

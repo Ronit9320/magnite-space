@@ -66,12 +66,20 @@ private:
     void showRecentRuns();
     void setupLibrary(QVBoxLayout *page);
     void newProject(const QString &templateId);
-    // Shows the project bar and explorer for the open project, with a tab for the open workflow.
+    // The one place that keeps the project strip, its workflow tabs and the explorer in step with the open
+    // project, the open workflow and the saved list. Called whenever any of those change.
     void syncProject();
+    void addWorkflowTab();
+    // Makes id the open project; another project's tabs go.
+    void enterProject(const QString &id);
+    // The explorer shows beside a wide enough canvas, or as last chosen with its button.
+    void placeExplorer();
     void closeWorkflowTab(int index);
     void refreshLibrary();
     void showBlueprint(const QJsonObject &graph);
     void showRun(const QString &id, const QJsonObject &run);
+    // The run's page around the graph already open (or none, when its blueprint is gone).
+    void showRunPage(const QString &id, const QJsonObject &run);
     void setupCreatePage();
     void createBlueprint();
     void editDetails();
@@ -159,6 +167,10 @@ private:
     QTabBar *m_workflowTabs = nullptr;
     BlueprintExplorer *m_explorer = nullptr;
     QWidget *m_explorerColumn = nullptr;
+    Button *m_explorerToggle = nullptr;
+    std::optional<bool> m_explorerChosen;
+    bool m_makingRoom = false;
+    bool m_explorerYielded = false;   // made room for the node library and inspector in this project
     QWidget *m_libraryTools = nullptr;
     QLineEdit *m_librarySearch = nullptr;
     ComboBox *m_libraryFilter = nullptr;
@@ -170,6 +182,7 @@ private:
     QLineEdit *m_newName;
     QPlainTextEdit *m_newDescription;
     QLabel *m_createError;
+    QLabel *m_createProject;
     QVBoxLayout *m_libraryBody;
     QLabel *m_service;
     BlueprintTopBar *m_bar;

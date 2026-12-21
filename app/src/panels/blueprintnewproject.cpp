@@ -8,6 +8,7 @@
 #include <QComboBox>
 #include <QDir>
 #include <QFileDialog>
+#include <QFileInfo>
 #include <QHBoxLayout>
 #include <QJsonArray>
 #include <QLabel>
@@ -15,6 +16,7 @@
 #include <QPainter>
 #include <QPlainTextEdit>
 #include <QPointer>
+#include <QTextCursor>
 #include <QToolButton>
 
 namespace {
@@ -48,6 +50,15 @@ QString expanded(const QString &folder) {
 QString shown(const QString &folder) {
     const auto home = QDir::homePath();
     return folder.startsWith(home + "/") ? "~" + folder.mid(home.size()) : folder;
+}
+
+// What the service will pick when the folder is left alone: the slug, or slug-2, slug-3… when it is taken.
+QString freeFolder(const QString &slug) {
+    const auto base = QDir::homePath() + "/Magnite/projects/" + slug;
+    auto folder = base;
+    for (int number = 2; QFileInfo(folder).exists() || QFileInfo(folder).isSymLink(); ++number)
+        folder = base + "-" + QString::number(number);
+    return folder;
 }
 
 // A round swatch of a tint; the checked one gets a ring from the stylesheet.
@@ -99,6 +110,16 @@ BlueprintNewProjectDialog::BlueprintNewProjectDialog(BlueprintPreview *preview, 
     m_description->setPlaceholderText("What this project's workflows are for (optional)");
     m_description->setTabChangesFocus(true);
     m_description->setFixedHeight(72);
+    connect(m_description, &QPlainTextEdit::textChanged, this, [this] {
+        constexpr int limit = 500;   // the service refuses longer ones
+        if (m_description->toPlainText().size() <= limit) return;
+        auto cursor = m_description->textCursor();
+        const int at = cursor.position();
+        const int extra = int(m_description->toPlainText().size()) - limit;
+        cursor.setPosition(qMax(0, at - extra));
+        cursor.setPosition(qMax(extra, at), QTextCursor::KeepAnchor);
+        cursor.removeSelectedText();
+    });
     form->addWidget(fieldLabel("Description", m_description, this));
     form->addWidget(m_description);
 
@@ -116,7 +137,7 @@ BlueprintNewProjectDialog::BlueprintNewProjectDialog(BlueprintPreview *preview, 
     form->addLayout(folderRow);
     m_folderError = errorLabel("projectFolderError", this);
     form->addWidget(m_folderError);
-    auto *folderNote = new QLabel("Workflows, input files and run history are kept in this folder.", this);
+    auto *folderNote = new QLabel("Input files and results are kept in this folder. Workflows and run history stay in Magnite.", this);
     folderNote->setObjectName("hubMeta");
     folderNote->setWordWrap(true);
     form->addWidget(folderNote);
@@ -159,7 +180,7 @@ BlueprintNewProjectDialog::BlueprintNewProjectDialog(BlueprintPreview *preview, 
         const auto trimmed = name.trimmed();
         if (!m_folderEdited) {
             m_folder->setText(trimmed.isEmpty() ? QString()
-                                                : "~/Magnite/projects/" + BlueprintPreview::projectSlug(trimmed));
+                                                : shown(freeFolder(BlueprintPreview::projectSlug(trimmed))));
             m_folderError->hide();
         }
         acceptButton()->setEnabled(!m_pending && !trimmed.isEmpty() && !m_folder->text().trimmed().isEmpty());
@@ -192,8 +213,8 @@ BlueprintNewProjectDialog::BlueprintNewProjectDialog(BlueprintPreview *preview, 
 
 QJsonObject BlueprintNewProjectDialog::body() const {
     QJsonObject body{{"name", m_name->text().trimmed()}, {"description", m_description->toPlainText().trimmed()},
-                     {"tint", m_tints->checkedButton() ? m_tints->checkedButton()->property("tint").toString() : QString("orange")},
-                     {"folder", expanded(m_folder->text())}};
+                     {"tint", m_tints->checkedButton() ? m_tints->checkedButton()->property("tint").toString() : QString("orange")}};
+    if (m_folderEdited) body["folder"] = expanded(m_folder->text());   // else the service picks a free one
     const auto chosen = m_template->currentData().toString();
     if (!chosen.isEmpty()) body["template"] = chosen;
     return body;
@@ -219,8 +240,9 @@ void BlueprintNewProjectDialog::submit() {
 // A refusal goes under the field it is about: the name, the folder, or (anything else) above the buttons.
 void BlueprintNewProjectDialog::showError(const QString &error) {
     QLabel *target = m_formError;
-    if (error.contains("name", Qt::CaseInsensitive)) target = m_nameError;
-    else if (error.contains("folder", Qt::CaseInsensitive)) target = m_folderError;
+    if (error.startsWith("A project with that name")) target = m_nameError;
+    else if (error.contains("folder", Qt::CaseInsensitive) || error.startsWith("Magnite cannot write in ")) target = m_folderError;
+    else if (error.contains("name", Qt::CaseInsensitive)) target = m_nameError;
     target->setText(error);
     target->show();
 }

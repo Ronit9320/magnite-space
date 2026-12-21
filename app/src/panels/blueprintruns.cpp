@@ -491,15 +491,32 @@ void BlueprintPanel::showRun(const QString &id, const QJsonObject &run) {
         m_target->setCurrentIndex(qMax(0, m_target->findData(run["target"].toString())));
         m_scenario->setCurrentIndex(qMax(0, m_scenario->findData(run["scenario"].toString())));
         m_input->setPlainText(run["input"].toString());
-    } else {
+    } else if (m_preview->live() && !findById(m_preview->saved(), graphId).isEmpty()) {
+        // Open the run's workflow first, so the project, its tabs and the page all name the same one.
+        const auto nav = ++m_navigation;
+        m_preview->getBlueprint(graphId, false, [self = QPointer(this), nav, id, run](const QJsonObject &graph, const QString &error) {
+            if (!self || nav != self->m_navigation) return;
+            if (error.isEmpty()) self->showBlueprint(graph);
+            else self->m_graph = {};
+            self->showRunPage(id, run);
+        });
+        return;
+    }
+    if (m_graph["id"] != graphId || graphId.isEmpty()) m_graph = {};
+    showRunPage(id, run);
+}
+
+void BlueprintPanel::showRunPage(const QString &id, const QJsonObject &run) {
+    if (m_graph.isEmpty()) {
+        const auto graphId = run["blueprintId"].toString();
         if (m_fullscreenDialog) m_fullscreenDialog->reject();
-        m_graph = {};
         m_bar->setBlueprint(run["name"].toString(), m_preview->live() || graphId.isEmpty()
             ? "Inspect the run and its recorded steps." : "This run was recorded before its blueprint was deleted.",
             false, !m_preview->live());
         m_bar->setEditable(false);
         m_runSetup->hide();
         m_pages->setCurrentWidget(m_workspace);
+        syncProject();
     }
     showView(BlueprintTopBar::View::TestCases);
     m_runId = id;

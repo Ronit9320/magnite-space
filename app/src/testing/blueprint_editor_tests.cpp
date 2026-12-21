@@ -7,6 +7,7 @@
 #include "panels/blueprintexplorer.h"
 #include "panels/blueprintinspector.h"
 #include "panels/hubdetailpage.h"
+#include "panels/blueprintlauncher.h"
 #include "panels/blueprintlibrarydock.h"
 #include "panels/blueprintnewproject.h"
 #include "panels/blueprintnodefields.h"
@@ -14,6 +15,7 @@
 #include "panels/blueprintquickadd.h"
 #include "panels/blueprintpreview.h"
 #include "panels/blueprinttopbar.h"
+#include "panels/blueprintui.h"
 #include "testing/blueprint_test_support.h"
 #include "testing/dialogchrome.h"
 #include "testing/textfit.h"
@@ -35,6 +37,13 @@
 #include <QDir>
 #include <QSet>
 #include <QSettings>
+#include <QFile>
+#include <QFileInfo>
+#include <QGraphicsScene>
+#include <QGraphicsView>
+#include <QTabBar>
+#include <QTemporaryDir>
+#include <QTreeView>
 #include <QTreeWidget>
 #include <QMenu>
 #include <QRegularExpression>
@@ -2476,6 +2485,11 @@ void checkModelInspectorFit(BlueprintPreview &fixture, const QString &captures) 
 void checkLauncher(BlueprintPreview &preview, const QString &captures) {
     const bool original = Theme::isDark();
     preview.setCurrentProject({});
+    auto sorter = preview.example();
+    sorter["id"] = "launcher-sorter";
+    sorter["name"] = "Sort invoices";
+    sorter["project_id"] = "fixture-invoices";
+    preview.saveBlueprint(sorter);
     BlueprintPanel panel(&preview);
     panel.resize(1120, 720);
     panel.show();
@@ -2517,7 +2531,7 @@ void checkLauncher(BlueprintPreview &preview, const QString &captures) {
     auto *detailName = named("projectDetailName");
     auto *detailFolder = named("projectFolder");
     check(detailName && detailName->fullText() == "Invoice sorter" && detailFolder
-              && detailFolder->fullText() == "~/Magnite/projects/invoice-sorter" && statValue(0) == "3",
+              && detailFolder->fullText() == "~/Magnite/projects/invoice-sorter" && statValue(0) == "1",
           "selecting a row fills the detail pane with its name, folder and workflow count");
     check(open && open->isVisible() && reveal && reveal->isVisible() && locate && !locate->isVisible(),
           "a project with its folder shows Open project and Show in folder");
@@ -2591,6 +2605,7 @@ void checkLauncher(BlueprintPreview &preview, const QString &captures) {
     check(launcher->isVisible() && list->currentItem() && list->currentItem()->data(0, Qt::AccessibleTextRole) == "Invoice sorter",
           "Back to projects returns to the launcher with the project still selected");
     preview.setCurrentProject({});
+    preview.deleteBlueprint("launcher-sorter");
 }
 
 // New project: the folder follows the name's slug until edited, Create waits for a name, a refused name is
@@ -2807,6 +2822,170 @@ void checkOpenProject(BlueprintPreview &preview, const QString &captures) {
     pump(30);
 }
 
+// The strip, tabs and explorer follow every change: another project's workflow, a rename, a move, a delete, a
+// finished run and the files on disk. The launcher draws the newest workflow and says what a folder holds.
+void checkProjectSync(BlueprintPreview &preview) {
+    preview.setCurrentProject({});
+    const auto workflow = [&](const QString &name, const QString &project) {
+        auto graph = preview.example();
+        graph["id"] = BlueprintPreview::id();
+        graph["name"] = name;
+        graph["project_id"] = project;
+        preview.saveBlueprint(graph);
+        return graph["id"].toString();
+    };
+    const auto first = workflow("Read invoices", "fixture-invoices");
+    const auto second = workflow("File invoices", "fixture-invoices");
+    const auto report = workflow("Quarter totals", "fixture-reports");
+    BlueprintPanel panel(&preview);
+    panel.resize(1060, 720);   // the panel's size in the window's default size
+    panel.show();
+    pump(60);
+    auto *launcher = panel.findChild<BlueprintLauncher *>("projectLauncher");
+    auto *graph = panel.findChild<QGraphicsView *>("projectGraph");
+    if (!launcher || !graph) { check(false, "the launcher has a workflow preview"); return; }
+    launcher->select("fixture-invoices");
+    pump(120);
+    const auto drawn = [&] {
+        const auto image = graph->grab().toImage();
+        QSet<QRgb> colors;
+        for (int y = 0; y < image.height(); y += 2)
+            for (int x = 0; x < image.width(); x += 2) colors.insert(image.pixel(x, y));
+        const auto content = graph->mapFromScene(graph->scene()->itemsBoundingRect()).boundingRect();
+        return graph->isVisible() && colors.size() > 6 && graph->viewport()->rect().contains(content)
+            && content.width() > graph->viewport()->width() / 2;
+    };
+    check(drawn(), "the launcher draws the selected project's newest workflow, whole and at a readable size");
+    int counted = -1;
+    for (const auto &value : preview.projects())
+        if (value.toObject()["id"] == "fixture-invoices") counted = value.toObject()["workflow_count"].toInt();
+    check(counted == 2, qUtf8Printable(QString("a sample project counts the workflows it has: %1").arg(counted)));
+    const auto *note = panel.findChild<QLabel *>("projectNote");
+    check(note && note->text().contains("stay in Magnite") && !note->text().contains("run history live together"),
+          "the launcher says workflows and run history stay in Magnite, not in the folder");
+
+    panel.openProject("fixture-invoices");
+    panel.openBlueprint(first);
+    pump(80);
+    auto *explorer = panel.findChild<BlueprintExplorer *>("projectExplorer");
+    auto *crumb = panel.findChild<QPushButton *>("projectCrumb");
+    auto *tabs = panel.findChild<QTabBar *>("projectWorkflowTabs");
+    auto *toggle = panel.findChild<QPushButton *>("projectExplorerToggle");
+    const auto tabNames = [&] {
+        QStringList names;
+        for (int i = 0; i < tabs->count(); ++i) names << tabs->tabText(i);
+        return names;
+    };
+    check(explorer->isVisible(), "the explorer shows at the window's default size");
+    auto *canvas = panel.findChild<BlueprintView *>();
+    if (auto *item = canvas->graphScene()->node(preview.example()["nodes"].toArray().first().toObject()["id"].toString()))
+        click(canvas->viewport(), viewPoint(*canvas, item->sceneBoundingRect().center()));
+    pump(60);
+    check(!canvas->selection().isEmpty() && canvas->libraryShown() && !explorer->isVisible(),
+          "selecting a node makes room by hiding the explorer, not the node library");
+    check(toggle && toggle->isVisible() && !toggle->accessibleName().isEmpty(), "the project strip has an explorer button");
+    if (toggle) {
+        toggle->click();
+        pump(40);
+        check(explorer->isVisible(), "the explorer button brings it back");
+        toggle->click();
+        pump(40);
+        check(!explorer->isVisible(), "the explorer button hides it");
+        panel.resize(900, 720);
+        pump(40);
+        toggle->click();
+        pump(40);
+        check(explorer->isVisible(), "and brings it back in a narrow panel");
+        panel.resize(1060, 720);
+        pump(40);
+    }
+
+    panel.openBlueprint(second);
+    pump(60);
+    auto renamed = preview.blueprint(second);
+    renamed["name"] = "Archive invoices";
+    preview.saveBlueprint(renamed);
+    pump(40);
+    check(tabNames() == QStringList{"Read invoices", "Archive invoices"},
+          qUtf8Printable("renaming a workflow renames its tab: " + tabNames().join(", ")));
+    preview.moveToProject(first, "fixture-reports", [](const QJsonObject &, const QString &) {});
+    pump(40);
+    check(tabNames() == QStringList{"Archive invoices"}, qUtf8Printable("a workflow moved away loses its tab: " + tabNames().join(", ")));
+
+    panel.openBlueprint(report);
+    pump(80);
+    check(preview.currentProject() == "fixture-reports" && crumb->text() == "Quarterly reports"
+              && tabNames() == QStringList{"Quarter totals"},
+          qUtf8Printable("opening another project's workflow opens that project: " + crumb->text() + " / " + tabNames().join(", ")));
+    panel.openBlueprint(first);
+    pump(60);
+    preview.deleteBlueprint(first);
+    pump(40);
+    check(tabNames() == QStringList{"Quarter totals"}, qUtf8Printable("a deleted workflow loses its tab: " + tabNames().join(", ")));
+
+    panel.openBlueprint(report);
+    pump(60);
+    auto *runs = explorer->findChild<QListWidget *>("projectRuns");
+    const int before = runs->count();
+    QString error;
+    const auto sample = preview.fixtures()["samples"].toArray().first().toObject();
+    const auto runId = preview.start(preview.blueprint(report), BlueprintUi::sampleText(sample), {}, "normal", "Blueprints", &error);
+    pump(500);
+    check(!runId.isEmpty() && runs->count() == before + 1, qUtf8Printable("a run joins the open project's Runs " + error));
+
+    // Files: what the person keeps there is readable, and the tree returns when a missing folder does.
+    QTemporaryDir disk;
+    const QDir dir(disk.path());
+    const auto write = [&](const QString &name) {
+        QFile file(dir.filePath("work/" + name));
+        QDir().mkpath(QFileInfo(file).path());
+        if (file.open(QIODevice::WriteOnly)) file.write("x");
+    };
+    write("notes.txt");
+    write("magnite-project.json");
+    QString madeId;
+    preview.createProject({{"name", "On disk"}, {"folder", dir.filePath("work")}},
+                          [&](const QJsonObject &made, const QString &) { madeId = made["id"].toString(); });
+    const auto diskFlow = workflow("Disk flow", madeId);
+    panel.openBlueprint(diskFlow);
+    auto *files = explorer->findChild<QTreeView *>("projectFiles");
+    const auto fileNames = [&] {
+        QStringList names;
+        for (int i = 0; i < files->model()->rowCount(files->rootIndex()); ++i) {
+            const auto index = files->model()->index(i, 0, files->rootIndex());
+            names << index.data().toString() + (files->model()->flags(index).testFlag(Qt::ItemIsEnabled) ? "" : " (disabled)");
+        }
+        names.sort();
+        return names;
+    };
+    check(BlueprintTest::waitFor([&] { return fileNames() == QStringList{"magnite-project.json", "notes.txt"}; }),
+          qUtf8Printable("the project's files can be opened: " + fileNames().join(", ")));
+    QDir(dir.filePath("work")).removeRecursively();
+    preview.refreshProjects();
+    pump(200);
+    check(!files->isVisible(), "a deleted folder hides the file list");
+    write("back.txt");
+    preview.refreshProjects();
+    check(BlueprintTest::waitFor([&] { return files->isVisible() && fileNames() == QStringList{"back.txt"}; }),
+          qUtf8Printable("a restored folder lists its own files: " + fileNames().mid(0, 5).join(", ")));
+
+    // An empty project's "No workflows yet" is a note, not a workflow.
+    preview.deleteBlueprint(diskFlow);
+    int activated = 0;
+    QObject::connect(explorer, &BlueprintExplorer::workflowActivated, [&] { ++activated; });
+    auto *list = explorer->findChild<QListWidget *>("projectWorkflows");
+    explorer->setProject(madeId, {});
+    pump(30);
+    if (list->count() == 1) emit list->itemClicked(list->item(0));
+    check(list->count() == 1 && list->item(0)->text() == "No workflows yet" && activated == 0,
+          "No workflows yet opens nothing");
+    preview.deleteProject(madeId, [](const QJsonObject &, const QString &) {});
+    preview.deleteBlueprint(second);
+    preview.deleteBlueprint(report);
+    preview.setCurrentProject({});
+    pump(30);
+}
+
 int runBlueprintEditorChecks(const QString &captures) {
     g_failures = 0;
     const bool original = Theme::isDark();
@@ -2816,6 +2995,7 @@ int runBlueprintEditorChecks(const QString &captures) {
     checkLauncher(preview, captures);
     checkNewProject(preview, captures);
     checkOpenProject(preview, captures);
+    checkProjectSync(preview);
     checkScene(preview);
     checkView(preview);
     checkConnecting(preview);

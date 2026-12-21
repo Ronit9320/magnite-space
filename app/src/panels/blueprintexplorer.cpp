@@ -17,11 +17,13 @@
 #include <QLabel>
 #include <QListWidget>
 #include <QPointer>
+#include <QTimer>
 #include <QTreeView>
 #include <QUrl>
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <utility>
 
 using namespace BlueprintUi;
 
@@ -96,8 +98,6 @@ BlueprintExplorer::BlueprintExplorer(BlueprintPreview *preview, QWidget *parent)
     m_fileModel = new QFileSystemModel(this);
     m_fileModel->setReadOnly(true);
     m_fileModel->setFilter(QDir::AllEntries | QDir::NoDotAndDotDot);
-    m_fileModel->setNameFilters({"magnite-project.json"});
-    m_fileModel->setNameFilterDisables(true);   // the manifest is shown (greyed), never hidden away
     m_files = new QTreeView;
     m_files->setObjectName("projectFiles");
     m_files->setAccessibleName("Files");
@@ -124,12 +124,12 @@ BlueprintExplorer::BlueprintExplorer(BlueprintPreview *preview, QWidget *parent)
     root->addStretch(0);
 
     connect(newWorkflow, &Button::clicked, this, &BlueprintExplorer::newWorkflowRequested);
-    connect(m_workflowList, &QListWidget::itemActivated, this, [this](QListWidgetItem *item) {
-        emit workflowActivated(item->data(kIdRole).toString());
-    });
-    connect(m_workflowList, &QListWidget::itemClicked, this, [this](QListWidgetItem *item) {
-        emit workflowActivated(item->data(kIdRole).toString());
-    });
+    const auto activate = [this](QListWidgetItem *item) {
+        const auto id = item->data(kIdRole).toString();
+        if (!id.isEmpty()) emit workflowActivated(id);   // "No workflows yet" has none
+    };
+    connect(m_workflowList, &QListWidget::itemActivated, this, activate);
+    connect(m_workflowList, &QListWidget::itemClicked, this, activate);
     connect(m_runList, &QListWidget::itemActivated, this, [this](QListWidgetItem *item) {
         emit runActivated(item->data(kIdRole).toString());
     });
@@ -143,14 +143,25 @@ BlueprintExplorer::BlueprintExplorer(BlueprintPreview *preview, QWidget *parent)
         const auto folder = m_preview->project(m_project)["folder"].toString();
         if (!folder.isEmpty()) QDesktopServices::openUrl(QUrl::fromLocalFile(folder));
     });
+    // Runs start and finish while the project is open; only a new status changes the list.
+    m_runsRefresh = new QTimer(this);
+    m_runsRefresh->setSingleShot(true);
+    m_runsRefresh->setInterval(200);
+    connect(m_runsRefresh, &QTimer::timeout, this, &BlueprintExplorer::refreshRuns);
+    connect(m_preview, &BlueprintPreview::runChanged, this, [this](const QString &id) {
+        const auto status = m_preview->run(id)["status"].toString();
+        if (std::exchange(m_runStatuses[id], status) != status && !m_project.isEmpty()) m_runsRefresh->start();
+    });
     connect(m_preview, &BlueprintPreview::savedChanged, this, &BlueprintExplorer::refresh);
     connect(m_preview, &BlueprintPreview::projectsChanged, this, &BlueprintExplorer::refresh);
 }
 
 void BlueprintExplorer::setProject(const QString &projectId, const QString &current) {
+    if (projectId == m_project && current == m_current) return;   // its own signals keep the rest current
     const bool changed = projectId != m_project;
     m_project = projectId;
     m_current = current;
+    if (changed) showRuns({});   // never another project's runs, even for a moment
     refresh();
     if (changed) refreshRuns();
 }
@@ -163,7 +174,9 @@ void BlueprintExplorer::refresh() {
     for (const auto &value : m_preview->saved())
         if (m_preview->projectOf(value.toObject()) == m_project) rows << value.toObject();
     std::stable_sort(rows.begin(), rows.end(), [](const QJsonObject &a, const QJsonObject &b) {
-        return a["updated_at"].toString() > b["updated_at"].toString();
+        // A draft that was never saved has no date yet: it is the newest.
+        const auto first = a["updated_at"].toString(), second = b["updated_at"].toString();
+        return first.isEmpty() != second.isEmpty() ? first.isEmpty() : first > second;
     });
     m_workflowList->clear();
     for (const auto &row : rows) {
@@ -187,7 +200,11 @@ void BlueprintExplorer::refresh() {
     const auto home = QDir::homePath();
     const auto shown = folder.startsWith(home + "/") ? "~" + folder.mid(home.size()) : folder;
     m_filesNote->setText(folder.isEmpty() ? QString("This project has no folder.") : "Folder missing: " + shown);
-    if (exists && m_fileModel->rootPath() != folder) m_files->setRootIndex(m_fileModel->setRootPath(folder));
+    // The index goes stale when the folder disappears, so a restored folder is shown again from its path.
+    if (exists && (!m_files->rootIndex().isValid() || m_fileModel->filePath(m_files->rootIndex()) != QDir::cleanPath(folder))) {
+        m_fileModel->setRootPath({});
+        m_files->setRootIndex(m_fileModel->setRootPath(folder));
+    }
     if (!m_preview->live()) refreshRuns();   // offline runs come from the workflows just listed
 }
 
@@ -196,14 +213,18 @@ void BlueprintExplorer::refreshRuns() {
     if (!m_preview->live()) {
         QJsonArray runs;
         for (const auto &value : m_workflows)
-            for (const auto &run : m_preview->runs(value.toObject()["id"].toString())) runs.append(run);
+            for (const auto &item : m_preview->runs(value.toObject()["id"].toString())) {
+                auto run = item.toObject();
+                run["created_at"] = QDateTime::fromMSecsSinceEpoch(run["created"].toInteger()).toUTC().toString(Qt::ISODate);
+                runs.append(run);
+            }
         showRuns(runs);
         return;
     }
     m_preview->api("GET", "/blueprints/runs?limit=20&project_id=" + QUrl::toPercentEncoding(m_project), {},
         [self = QPointer(this), request](const QJsonObject &reply, const QString &error) {
-        if (!self || request != self->m_runsRequest) return;
-        self->showRuns(error.isEmpty() ? reply["items"].toArray() : QJsonArray{});
+        if (!self || request != self->m_runsRequest || !error.isEmpty()) return;   // keep the last list
+        self->showRuns(reply["items"].toArray());
     });
 }
 

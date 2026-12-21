@@ -26,6 +26,8 @@ public:
     void refresh();
     QString selected() const;
     void select(const QString &id);
+    // Points a project at the folder it lives in now (Locate…, once a folder is chosen).
+    void relocate(const QString &id, const QString &folder);
     // The six project tints (orange, purple, blue, green, amber, slate) as theme tones.
     static QColor tintColor(const QString &tint);
 
@@ -45,6 +47,9 @@ private:
     void refreshTemplates();
     void activate(QTreeWidgetItem *item);
     void fitColumns();
+    void fitGraph();
+    void countFiles(const QString &id, const QString &folder);
+    void showServiceError();
 
     BlueprintPreview *m_preview;
     SegmentedTabBar *m_tabs;
@@ -52,6 +57,7 @@ private:
     QLineEdit *m_filter;
     QTreeWidget *m_list;
     QLabel *m_empty;
+    QLabel *m_service;
     QWidget *m_detail;
     QGraphicsView *m_graph;
     QLabel *m_graphNote;
@@ -69,5 +75,6 @@ private:
     Button *m_locate;
     QVBoxLayout *m_templates;
     QString m_selected;
+    QString m_detailShown;   // the project the detail pane has loaded, so a refresh does not blank it
     quint64 m_detailRequest = 0;
 };

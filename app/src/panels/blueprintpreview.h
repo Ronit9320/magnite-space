@@ -54,6 +54,8 @@ public:
     QJsonArray recentRuns() const;
     QJsonArray datasets() const { return m_datasets; }
     QString serviceError() const { return m_serviceError; }
+    // Why the service last refused to list the projects, or empty.
+    QString projectsError() const { return m_projectsError; }
     void refreshSaved();
     // Any Blueprint route; an array reply arrives as {"items": [...]}, an empty reply as {}.
     void api(const QString &method, const QString &path, const QJsonObject &body, Result done);
@@ -163,6 +165,7 @@ private:
     QJsonArray m_projects;
     QString m_currentProject;
     quint64 m_projectsRequest = 0;
+    QString m_projectsError;
     QJsonArray m_datasets;
     QString m_serviceError;
     quint64 m_session = 0;

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QHash>
 #include <QJsonArray>
 #include <QWidget>
 
@@ -7,6 +8,7 @@ class BlueprintPreview;
 class QFileSystemModel;
 class QLabel;
 class QListWidget;
+class QTimer;
 class QTreeView;
 class QVBoxLayout;
 
@@ -22,6 +24,7 @@ public:
     // The workflows listed, as saved summaries.
     QJsonArray workflows() const { return m_workflows; }
     void refresh();
+    void refreshRuns();
 
 signals:
     void workflowActivated(const QString &id);
@@ -29,7 +32,6 @@ signals:
     void newWorkflowRequested();
 
 private:
-    void refreshRuns();
     void showRuns(const QJsonArray &runs);
 
     BlueprintPreview *m_preview;
@@ -44,4 +46,6 @@ private:
     QListWidget *m_runList;
     QLabel *m_runsNote;
     quint64 m_runsRequest = 0;
+    QTimer *m_runsRefresh;
+    QHash<QString, QString> m_runStatuses;
 };
