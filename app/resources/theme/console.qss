@@ -851,12 +851,12 @@ QLabel#projectMissing { font-size: 12px; font-weight: 500; color: @statusWarning
 QFrame#projectStat { background: @surfaceFill; border: none; border-radius: 8px; }
 QLabel#projectStatValue { font-family: @headingFont; font-size: 18px; font-weight: 600; color: @textPrimary; }
 QLabel#projectFactValue { font-size: 13px; color: @textPrimary; }
-QGraphicsView#projectGraph { background: @canvasBackground; border: 1px solid @divider; border-radius: 8px; }
+QGraphicsView#projectGraph { background: @insetBackground; border: none; border-radius: 8px; }
 QLabel#projectNameError, QLabel#projectFolderError, QLabel#projectFormError { font-size: 12px; color: @statusError; }
 QToolButton#projectTint { background: transparent; border: 2px solid transparent; border-radius: 14px; padding: 0; }
-QToolButton#projectTint:hover { border-color: @divider; }
+QToolButton#projectTint:hover { background: @surfaceFillHover; }
 QToolButton#projectTint:checked { border-color: @textPrimary; }
-QLabel#projectGraphEmpty { background: @canvasBackground; border: 1px solid @divider; border-radius: 8px; font-size: 12px; color: @textMuted; }
+QLabel#projectGraphEmpty { background: @insetBackground; border: none; border-radius: 8px; font-size: 12px; color: @textMuted; }
 /* The open project: breadcrumb, workflow tabs and the explorer beside the canvas. */
 QWidget#projectBar { background: transparent; }
 QLabel#projectCrumbSeparator { font-size: 14px; color: @textMuted; }
