@@ -66,7 +66,7 @@ QMenu *ModelChip::menuForState() {
         const QList<QPair<QString, QString>> choices{{tr("Automatic"), ""}, {"vLLM", "vllm"}, {"llama.cpp", "llamacpp"},
                                                      {"torch", "torch"}, {"Ollama", "ollama"}};
         for (const auto &[label, id] : choices)
-            engines->addAction(label, this, [this, id] { emit engineRequested(id); });
+            engines->addAction(label, this, [this, id = id] { emit engineRequested(id); });
         m_menu->addSeparator();
         m_menu->addAction(tr("Unload"), this, &ModelChip::unloadRequested);
     }
