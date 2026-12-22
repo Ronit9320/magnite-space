@@ -101,16 +101,11 @@ BlueprintExplorer::BlueprintExplorer(BlueprintPreview *preview, QWidget *parent)
     filesHead->addWidget(reveal);
     m_reveal = reveal;
     root->addLayout(filesHead);
-    m_fileModel = new QFileSystemModel(this);
-    m_fileModel->setReadOnly(true);
-    m_fileModel->setFilter(QDir::AllEntries | QDir::NoDotAndDotDot);
     m_files = new QTreeView;
     m_files->setObjectName("projectFiles");
     m_files->setAccessibleName("Files");
     m_files->setFrameShape(QFrame::NoFrame);
     m_files->setHeaderHidden(true);
-    m_files->setModel(m_fileModel);
-    for (int column = 1; column < m_fileModel->columnCount(); ++column) m_files->hideColumn(column);
     m_files->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_files->setDragEnabled(false);
     m_files->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
@@ -143,7 +138,7 @@ BlueprintExplorer::BlueprintExplorer(BlueprintPreview *preview, QWidget *parent)
         emit runActivated(item->data(kIdRole).toString());
     });
     connect(m_files, &QTreeView::activated, this, [this](const QModelIndex &index) {
-        if (!m_fileModel->isDir(index)) QDesktopServices::openUrl(QUrl::fromLocalFile(m_fileModel->filePath(index)));
+        if (m_fileModel && !m_fileModel->isDir(index)) QDesktopServices::openUrl(QUrl::fromLocalFile(m_fileModel->filePath(index)));
     });
     connect(reveal, &Button::clicked, this, [this] {
         const auto folder = m_preview->project(m_project)["folder"].toString();
@@ -206,12 +201,24 @@ void BlueprintExplorer::refresh() {
     const auto home = QDir::homePath();
     const auto shown = folder.startsWith(home + "/") ? "~" + folder.mid(home.size()) : folder;
     m_filesNote->setText(folder.isEmpty() ? QString("This project has no folder.") : "Folder missing: " + shown);
-    // The index goes stale when the folder disappears, so a restored folder is shown again from its path.
-    if (exists && (!m_files->rootIndex().isValid() || m_fileModel->filePath(m_files->rootIndex()) != QDir::cleanPath(folder))) {
-        m_fileModel->setRootPath({});
-        m_files->setRootIndex(m_fileModel->setRootPath(folder));
-    }
+    if (!exists) m_shownFolder.clear();
+    else if (m_shownFolder != folder || !m_files->rootIndex().isValid()) showFolder(folder);
     if (!m_preview->live()) refreshRuns();   // offline runs come from the workflows just listed
+}
+
+// A new model each time: QFileSystemModel remembers a folder's old files, and a deleted folder that comes back would list them.
+void BlueprintExplorer::showFolder(const QString &folder) {
+    auto *oldModel = m_fileModel;
+    auto *oldSelection = m_files->selectionModel();
+    m_fileModel = new QFileSystemModel(this);
+    m_fileModel->setReadOnly(true);
+    m_fileModel->setFilter(QDir::AllEntries | QDir::NoDotAndDotDot);
+    m_files->setModel(m_fileModel);
+    for (int column = 1; column < m_fileModel->columnCount(); ++column) m_files->hideColumn(column);
+    m_files->setRootIndex(m_fileModel->setRootPath(folder));
+    delete oldSelection;
+    delete oldModel;
+    m_shownFolder = folder;
 }
 
 void BlueprintExplorer::refreshRuns() {

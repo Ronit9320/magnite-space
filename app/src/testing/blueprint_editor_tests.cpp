@@ -37,6 +37,7 @@
 #include <QDir>
 #include <QSet>
 #include <QSettings>
+#include <QFileSystemModel>
 #include <QFile>
 #include <QFileInfo>
 #include <QGraphicsScene>
@@ -2960,6 +2961,8 @@ void checkProjectSync(BlueprintPreview &preview) {
     };
     check(BlueprintTest::waitFor([&] { return fileNames() == QStringList{"magnite-project.json", "notes.txt"}; }),
           qUtf8Printable("the project's files can be opened: " + fileNames().join(", ")));
+    // Some systems report a deleted folder late or not at all; the old files must not come back with it.
+    if (auto *model = qobject_cast<QFileSystemModel *>(files->model())) model->setOption(QFileSystemModel::DontWatchForChanges);
     QDir(dir.filePath("work")).removeRecursively();
     preview.refreshProjects();
     pump(200);
