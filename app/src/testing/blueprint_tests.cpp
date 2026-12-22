@@ -14,6 +14,8 @@
 #include "panels/blueprinttopbar.h"
 #include "panels/blueprintquickadd.h"
 #include "panels/chatpanel.h"
+#include "panels/workflowinputs.h"
+#include "widgets/attachmenttray.h"
 #include "theme.h"
 #include "widgets/blueprintscene.h"
 #include "widgets/blueprintview.h"
@@ -85,23 +87,6 @@ QListWidget *nodeTree(QWidget &panel) {
     for (auto *list : panel.findChildren<QListWidget *>())
         if (list->accessibleName() == "Workflow nodes") return list;
     return nullptr;
-}
-
-// The texts of the top bar's ⋯ menu (the popup closes again).
-QStringList moreActions(QWidget &panel) {
-    QStringList texts;
-    auto *more = visibleNamed<QPushButton>(panel, "More blueprint actions");
-    if (!more) return texts;
-    QTimer::singleShot(0, more, [&texts] {
-        if (auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget())) {
-            for (const auto *action : menu->actions())
-                if (action->isVisible() && !action->isSeparator()) texts << action->text();
-            menu->close();
-        }
-    });
-    more->click();
-    pump();
-    return texts;
 }
 
 QString modelId(QString repo) {
@@ -283,19 +268,20 @@ bool runModelBlueprintAcceptance(BlueprintPreview &session, BlueprintPanel &pane
     if (!captures.isEmpty()) panel.grab().save(QDir(captures).filePath("trained-blueprint-run.png"));
     back();
     if (!check(open() && visibleText(panel, "Revision 2"), "the trained revision reopens from the native library")) return false;
-    panel.showConversation(id);   // "Run a workflow" lives in Blueprints (Phase 4)
-    if (!check(waitFor([&] { return visibleNamed<QPlainTextEdit>(panel, "Workflow inputs"); }),
-               "Conversation loads inputs from the saved trained revision")) return false;
-    visibleNamed<QPlainTextEdit>(panel, "Workflow inputs")->setPlainText(question);
-    const auto send = [&] { return visibleButton(panel, "Run workflow"); };
+    // Rewritten (projects, Phase 3): the Run tab replaced the Run a workflow page.
+    panel.showRunTab(id);
+    if (!check(waitFor([&] { return panel.showingRunTab() && visibleNamed<QPlainTextEdit>(panel, "Run input"); }),
+               "the Run tab loads inputs from the saved trained revision")) return false;
+    visibleNamed<QPlainTextEdit>(panel, "Run input")->setPlainText(question);
+    const auto send = [&] { return visibleButton(panel, "Start run"); };
     if (waitFor([&] { return send() && send()->isEnabled(); })) send()->click();
-    const bool chatFinished = waitFor([&] {
+    const bool tabFinished = waitFor([&] {
         const auto run = latest();
-        return run["source"] == "Local chat" && (run["status"] == "passed" || run["status"] == "failed");
+        return run["id"] != editorRun["id"] && (run["status"] == "passed" || run["status"] == "failed");
     }, 35000);
-    if (!check(chatFinished && latest()["status"] == "passed" && latest()["revision"].toInt() == 2 &&
-               latest()["result"] == editorRun["result"], "chat runs the same saved revision and returns the same result")) return false;
-    if (!captures.isEmpty()) panel.grab().save(QDir(captures).filePath("trained-blueprint-chat.png"));
+    if (!check(tabFinished && latest()["status"] == "passed" && latest()["revision"].toInt() == 2 &&
+               latest()["result"] == editorRun["result"], "the Run tab runs the same saved revision and returns the same result")) return false;
+    if (!captures.isEmpty()) panel.grab().save(QDir(captures).filePath("trained-blueprint-run-tab.png"));
 
     auto linked = trained;
     auto linkedNodes = linked["nodes"].toArray();
@@ -373,7 +359,7 @@ bool runModelBlueprintAcceptance(BlueprintPreview &session, BlueprintPanel &pane
         }
     });
     const auto beforeCanvas = latest()["id"].toString();
-    if (auto *run = visibleButton(panel, "Run")) run->click();
+    if (auto *run = visibleNamed<QPushButton>(panel, "Run")) run->click();
     if (!check(offered && waitFor([&] {
                    const auto run = latest();
                    return publishedRevision(id) == 4 && run["id"] != beforeCanvas && run["revision"].toInt() == 4
@@ -395,7 +381,7 @@ bool runModelBlueprintAcceptance(BlueprintPreview &session, BlueprintPanel &pane
         reason["model"] = modelId(repo);
         auto response = std::make_shared<QJsonObject>();
         const QJsonObject graph{{"id", BlueprintPreview::id()}, {"name", "Check typed reasoning"}, {"nodes", QJsonArray{reason}}};
-        session.runLive(graph, QJsonObject{{"index", 2}}, "reason", false,
+        session.runLive(graph, QJsonObject{{"index", 2}}, "reason", {},
             [response](const auto &run, const auto &error) { *response = {{"run", run}, {"error", error}}; });
         waitFor([&] { return !response->isEmpty(); }, 20000);
         return *response;
@@ -423,6 +409,7 @@ struct ProjectService : QTcpServer {
     QJsonArray saved;              // GET /blueprints
     QSet<QString> broken;          // paths answered with a 500
     QHash<QString, QJsonObject> bodies;  // last body per "METHOD /path"
+    QHash<QString, QJsonArray> nodes;    // a workflow's nodes, by its ID
     QJsonArray listing{
         QJsonObject{{"id", "home"}, {"name", "My workflows"}, {"builtin", "workflows"}, {"tint", "orange"},
                     {"folder", "/data/tool-workspace"}, {"folder_exists", true}, {"workflow_count", 2}},
@@ -461,8 +448,12 @@ struct ProjectService : QTcpServer {
                     else if (method == "GET" && path == "/blueprints") answer = reply(200, QJsonDocument(saved));
                     else if (method == "GET" && path.startsWith("/blueprints/wf-"))
                         answer = reply(200, QJsonDocument(QJsonObject{{"id", path.section('/', 2, 2)}, {"revision", 1},
-                            {"blueprint", QJsonObject{{"version", 1}, {"name", path.section('/', 2, 2)}, {"nodes", QJsonArray{}},
-                                                      {"edges", QJsonArray{}}}}}));
+                            {"blueprint", QJsonObject{{"version", 1}, {"name", path.section('/', 2, 2)},
+                                                      {"nodes", nodes.value(path.section('/', 2, 2))}, {"edges", QJsonArray{}}}}}));
+                    else if (method == "POST" && path.startsWith("/blueprints/wf-") && path.endsWith("/runs"))
+                        answer = reply(202, QJsonDocument(QJsonObject{{"id", "run-1"}, {"blueprint_id", path.section('/', 2, 2)},
+                            {"name", "Read"}, {"revision", 1}, {"status", "queued"}, {"surface", "blueprints"},
+                            {"created_at", "2026-12-21T10:00:00.000Z"}}));
                     else if (method == "GET" && path == "/blueprints/projects") answer = reply(200, QJsonDocument(listing));
                     else if (method == "GET" && path == "/blueprints/projects/templates")
                         answer = reply(200, QJsonDocument(QJsonArray{QJsonObject{{"id", "a"}, {"name", "Summarize one file"}, {"workflows", 1}},
@@ -498,6 +489,130 @@ struct ProjectService : QTcpServer {
         });
     }
 };
+
+// Drives the next folder dialog to pick this folder.
+void chooseFolder(QWidget *owner, const QString &folder) {
+    auto *poll = new QTimer(owner);
+    QObject::connect(poll, &QTimer::timeout, poll, [poll, folder] {
+        auto *dialog = qobject_cast<QFileDialog *>(QApplication::activeModalWidget());
+        if (!dialog) return;
+        poll->stop();
+        poll->deleteLater();
+        dialog->selectFile(folder);
+        static_cast<QDialog *>(dialog)->accept();
+    });
+    poll->start(20);
+}
+
+// The project's Run tab against a service: which revision, inputs and folder a run is started with.
+int checkRunTabCalls() {
+    int failures = 0;
+    auto check = [&failures](bool condition, const char *message) {
+        failures += !condition;
+        fprintf(stderr, "[blueprints] %s %s\n", condition ? "ok:" : "FAIL:", message);
+        return condition;
+    };
+    const auto waitFor = [](const std::function<bool()> &done) {
+        QElapsedTimer timer;
+        timer.start();
+        while (!done() && timer.elapsed() < 3000) pump(20);
+        return done();
+    };
+    ProjectService service;
+    service.listen(QHostAddress::LocalHost, 0);
+    const auto input = [](const QString &id) {
+        return QJsonArray{QJsonObject{{"id", id}, {"kind", "input"}, {"name", id}, {"input_type", "json"}, {"inputs", QJsonObject{}},
+                                      {"outputs", QJsonObject{{"value", QJsonObject{{"type", "string"}}}}}}};
+    };
+    service.nodes = {{"wf-a", input("request")}, {"wf-b", input("topic")}};
+    const auto entry = [](const QString &id, const QString &name, const QString &project) {
+        return QJsonObject{{"id", id}, {"name", name}, {"revision", 1}, {"project_id", project}};
+    };
+    service.saved = QJsonArray{entry("wf-a", "Read", "invoices"), entry("wf-b", "Sort", "invoices"), entry("wf-c", "Other", "home")};
+    BackendClient client;
+    client.setBaseUrl(QString("http://127.0.0.1:%1").arg(service.serverPort()));
+    BlueprintPreview live(client, nullptr);
+    live.refreshProjects();
+    live.refreshSaved();
+    if (!check(waitFor([&] { return live.projects().size() == 3 && live.published().size() == 3; }), "the Run tab check has a project"))
+        return failures;
+    BlueprintPanel panel(&live);
+    panel.resize(1060, 720);
+    panel.show();
+    panel.openProject("invoices");
+    panel.showRunTab();
+    pump(60);
+    auto *picker = visibleNamed<QComboBox>(panel, "Workflow");
+    auto *start = visibleButton(panel, "Start run");
+    if (!check(picker && start && !start->isEnabled() && visibleText(panel, "Choose a workflow"),
+               "with no workflow open, the Run tab asks for one")) return failures;
+    QStringList offered;
+    for (int i = 1; i < picker->count(); ++i) offered << picker->itemText(i);
+    check(offered == QStringList{"Read · Rev 1", "Sort · Rev 1"},
+          qUtf8Printable("it offers this project's workflows only: " + offered.join(", ")));
+    picker->setCurrentIndex(picker->findData("wf-a"));
+    check(waitFor([&] { return visibleNamed<QPlainTextEdit>(panel, "Run input"); }) && panel.showingRunTab()
+              && visibleText(panel, "Enter text for request"),
+          "the Run tab shows the selected workflow's inputs");
+    check(visibleText(panel, "invoice-sorter"), "it names the project folder the run works in");
+    check(!start->isEnabled(), "Start run waits for the inputs");
+    const QString target = "POST /blueprints/wf-a/runs";
+    const auto runWith = [&](const QString &text) {
+        service.bodies.remove(target);
+        if (auto *box = visibleNamed<QPlainTextEdit>(panel, "Run input")) box->setPlainText(text);
+        waitFor([&] { return start->isEnabled(); });
+        start->click();
+        waitFor([&] { return service.bodies.contains(target); });
+        waitFor([&] { return start->isEnabled(); });
+        return service.bodies.value(target);
+    };
+    const QJsonObject plain{{"revision", 1}, {"mode", "local"}, {"inputs", QJsonObject{{"request", "hello"}}}};
+    check(runWith("hello") == plain && service.targets.contains(target),
+          "Start run sends the revision and inputs, and leaves the folder to the project");
+
+    QTemporaryDir other;
+    auto *change = panel.findChild<QPushButton *>("blueprintRunFolderChange");
+    auto *reset = panel.findChild<QPushButton *>("blueprintRunFolderReset");
+    if (check(change && change->isVisible() && reset && !reset->isVisible(), "the run's folder can be changed")) {
+        chooseFolder(&panel, other.path());
+        change->click();
+        pump(40);
+        check(reset->isVisible() && visibleText(panel, QFileInfo(other.path()).fileName()), "the Run tab names the chosen folder");
+        auto elsewhere = plain;
+        elsewhere["working_directory"] = QDir(other.path()).absolutePath();
+        check(runWith("hello") == elsewhere, "a chosen folder is sent with the run");
+        reset->click();
+        pump(40);
+        check(!reset->isVisible() && runWith("hello") == plain, "Use project folder goes back to the project's");
+    }
+
+    // Unpublished edits stay out of a run started here: it uses the last saved revision, and says so.
+    auto draft = live.blueprint("wf-a");
+    if (draft.isEmpty()) draft = QJsonObject{{"id", "wf-a"}, {"revision", 1}, {"edges", QJsonArray{}}, {"project_id", "invoices"}};
+    draft["name"] = "Read, edited";
+    draft["dirty"] = true;
+    draft["nodes"] = QJsonArray{live.makeNode("input", "renamed", 0, 0)};
+    live.saveBlueprint(draft);
+    panel.openBlueprint("wf-b");
+    pump(60);
+    panel.showRunTab("wf-a");
+    check(waitFor([&] { return visibleText(panel, "Runs revision 1") && visibleText(panel, "Enter text for request"); })
+              && runWith("hello") == plain,
+          "a draft with unpublished edits runs its saved revision and says so");
+
+    service.broken << "/blueprints/wf-a/runs";
+    runWith("again");
+    check(waitFor([&] { return visibleText(panel, "database disk image is malformed"); }), "a refused run says why");
+    service.broken.clear();
+
+    // One workflow in the project: nothing to choose.
+    panel.openProject("home");
+    panel.showRunTab();
+    check(waitFor([&] { return picker->currentData().toString() == "wf-c"; }) && panel.showingRunTab(),
+          "a project with one workflow opens it on the Run tab");
+    live.deleteBlueprint("wf-a");
+    return failures;
+}
 
 int checkProjectCalls() {
     int failures = 0;
@@ -801,6 +916,7 @@ int checkProjectCalls() {
 int runBlueprintChecks(const QString &captures) {
     int failures = 0;
     failures += checkProjectCalls();
+    failures += checkRunTabCalls();
     auto check = [&failures](bool condition, const char *message) {
         failures += !condition;
         fprintf(stderr, "[blueprints] %s %s\n", condition ? "ok:" : "FAIL:", message);
@@ -1084,8 +1200,8 @@ int runBlueprintChecks(const QString &captures) {
     const QJsonObject badEdge{{"from", "input"}, {"out", "text"}, {"to", "lookup"}, {"in", "index"}};
     check(preview.connectionError(graph, badEdge).contains("Text cannot connect to Integer"),
           "editor rejects incompatible typed ports");
-    // Run now runs on the canvas; the full run setup lives in Test cases.
-    if (auto *testCases = visibleButton(panel, "Test cases")) testCases->click();
+    // Run now runs on the canvas; the full run setup lives on the Run tab.
+    if (auto *testCases = visibleNamed<QPushButton>(panel, "Run tab")) testCases->click();
     pump();
     auto *start = visibleButton(panel, "Start run");
     auto *scenario = visibleNamed<QComboBox>(panel, "Fixture scenario");
@@ -1116,7 +1232,7 @@ int runBlueprintChecks(const QString &captures) {
         pump();
         check(visibleText(panel, "Full blueprint"), "Run history lists the runs just made");
         capture(panel, "blueprints-history-dark");
-        if (auto *cases = visibleButton(panel, "Test cases")) cases->click();
+        if (auto *cases = visibleNamed<QPushButton>(panel, "Run tab")) cases->click();
         pump();
     }
 
@@ -1135,13 +1251,13 @@ int runBlueprintChecks(const QString &captures) {
     capture(chat, "tool-task-approval");
     panel.openRun(toolId);
     pump();
-    check(visibleText(panel, "Working directory") && moreActions(panel).contains("Back to Conversation"),
-          "the exact chat run shares the approval view in Blueprints");
+    check(visibleText(panel, "Working directory") && !visibleButton(panel, "Start run"),
+          "the exact chat run shares the approval view in Blueprints, with no workflow to set up");
     if (auto *deny = visibleButton(panel, "Deny")) deny->click();
     pump();
     check(preview.run(toolId)["status"].toString() == "denied" && visibleText(chat, "The action was denied"),
           "denial updates the shared run and the chat result");
-    {   // Both conversation modes keep sessions: New starts a branded blank screen, history reopens a saved run.
+    {   // A new task starts a branded blank screen.
         const auto logoShown = [](QWidget &host) {
             auto *logo = host.findChild<QWidget *>("conversationLogo");
             return logo && logo->isVisible();
@@ -1149,40 +1265,34 @@ int runBlueprintChecks(const QString &captures) {
         if (auto *fresh = visibleButton(chat, "New task")) fresh->click();
         pump();
         check(logoShown(chat) && visibleText(chat, "What would you like to do?"), "a new task shows the Magnite logo");
-        ConversationRunPanel flows(&preview, ConversationRunPanel::Mode::Blueprint);
-        flows.resize(900, 650);
-        flows.show();
-        flows.activate();
+    }
+    {   // Rewritten (projects, Phase 3): workflow sessions moved from Chat's Blueprint mode to the Run tab.
+        panel.showRunTab();
         pump();
-        check(logoShown(flows) && visibleText(flows, "Run a saved workflow") && !flows.findChild<QWidget *>("conversationWorkflowRun"),
-              "Blueprint mode opens on a new session with the Magnite logo");
-        auto *picker = visibleNamed<QComboBox>(flows, "Saved blueprint");
-        if (picker && picker->count() > 1) picker->setCurrentIndex(1);
+        auto *picker = visibleNamed<QComboBox>(panel, "Workflow");
+        check(picker && picker->currentData().toString().isEmpty() && visibleText(panel, "Choose a workflow to see its inputs.")
+                  && visibleText(panel, "to see its steps here") && !visibleText(panel, toolId),
+              "after a run with no workflow, the Run tab starts empty and asks for one");
+        capture(panel, "run-tab-empty");
+        if (picker) picker->setCurrentIndex(picker->findData(graphId));
         pump();
-        if (auto *inputs = visibleNamed<QPlainTextEdit>(flows, "Workflow inputs")) {
+        const auto before = preview.runs(graphId).size();
+        if (auto *inputs = visibleNamed<QPlainTextEdit>(panel, "Run input")) {
             inputs->setPlainText("Session check");
-            key(inputs, Qt::Key_Return, {}, "\n");   // Enter sends here as in Chat and Tool mode
+            key(inputs, Qt::Key_Return, {}, "\n");   // Enter starts the run, as it sends in Chat and Tool mode
         }
         pump(120);
-        const auto workflowCards = [&flows] {
-            int count = 0;
-            for (auto *card : flows.findChildren<QWidget *>("conversationWorkflowRun")) count += card->isVisible();
-            return count;
-        };
-        check(workflowCards() == 1 && !logoShown(flows), "running a workflow adds it to the session");
-        if (auto *fresh = visibleButton(flows, "New run")) fresh->click();
-        pump(400);   // the earlier run keeps reporting progress meanwhile
-        check(workflowCards() == 0 && logoShown(flows), "New run starts an empty session that stays empty");
-        QTimer::singleShot(150, qApp, [] {
-            if (auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget())) dialog->accept();
-        });
-        if (auto *history = visibleButton(flows, "Run history")) history->click();
+        const auto started = preview.runs(graphId).first().toObject();
+        const auto startedId = started["id"].toString();
+        check(preview.runs(graphId).size() == before + 1 && started["input"] == "Session check" && visibleText(panel, startedId),
+              "Enter runs the chosen workflow and shows its run");
+        if (auto *build = visibleButton(panel, "Build")) build->click();
+        if (auto *history = visibleButton(panel, "Run history")) history->click();
         pump(120);
-        check(workflowCards() == 1, "Run history reopens a saved workflow run");
-        capture(flows, "conversation-blueprint-session");
-        if (auto *fresh = visibleButton(flows, "New run")) fresh->click();
-        pump(300);
-        capture(flows, "conversation-blueprint-new");
+        if (auto *inspect = visibleButton(panel, "Inspect")) inspect->click();
+        pump(120);
+        check(panel.showingRunTab() && visibleText(panel, startedId), "Run history reopens a saved workflow run");
+        capture(panel, "run-tab-reopened");
     }
     if (auto *library = visibleNamed<QPushButton>(panel, "Back to library")) library->click();
     pump();
@@ -1234,13 +1344,11 @@ int runLiveBlueprintChecks(const QString &captures) {
     BlueprintPanel panel(&session);
     ChatPanel chat;
     auto *tasks = new ConversationRunPanel(&session, ConversationRunPanel::Mode::Tool);
-    auto *workflows = new ConversationRunPanel(&session, ConversationRunPanel::Mode::Blueprint);
     chat.setRunPanels(tasks);
-    panel.setConversationPanel(workflows);   // Phase 4: "Run a workflow" is a Blueprints page, not a Chat mode
-    // The workflow conversation's widgets, shown or not (the page is behind the editor while it publishes).
-    const auto workflowNamed = [workflows](const QString &name) -> QWidget * {
-        for (auto *widget : workflows->findChildren<QWidget *>())
-            if (widget->accessibleName() == name) return widget;
+    // The Run tab's workflow picker, shown or not (it is behind the canvas while a draft is published).
+    const auto workflowPicker = [&panel]() -> QComboBox * {
+        for (auto *combo : panel.findChildren<QComboBox *>())
+            if (combo->accessibleName() == "Workflow") return combo;
         return nullptr;
     };
     Theme::setDark(true);
@@ -1280,10 +1388,12 @@ int runLiveBlueprintChecks(const QString &captures) {
     check(visibleNamed<ModelPicker>(chat, "Model") && visibleNamed<QPlainTextEdit>(chat, "Chat message"),
           "Chat opens with the local model controls and model test composer");
     capture(chat, "live-conversation-chat-dark");
+    // Rewritten (projects, Phase 3): the Run tab replaced the Run a workflow page. The main window still opens
+    // it by the old name.
     panel.showConversation();
-    check(panel.showingConversation() && visibleText(panel, "Open your draft in Blueprints") &&
-          visibleButton(panel, "Open Blueprints") && !visibleNamed<ModelPicker>(panel, "Model"),
-          "Blueprints' Run a workflow page explains unpublished drafts and links to the library");
+    check(panel.showingConversation() && until([&] { return visibleText(panel, "Save a revision before starting a full run."); }) &&
+          visibleButton(panel, "Start run") && !visibleButton(panel, "Start run")->isEnabled() && !visibleNamed<ModelPicker>(panel, "Model"),
+          "the Run tab explains that a draft needs a saved revision");
     panel.showLibrary();
 
     pump();
@@ -1297,7 +1407,7 @@ int runLiveBlueprintChecks(const QString &captures) {
             auto response = std::make_shared<QJsonObject>();
             const QJsonObject graph{{"id", BlueprintPreview::id()}, {"name", "Check new nodes"},
                                     {"nodes", QJsonArray{node}}};
-            session.runLive(graph, inputs, node["id"].toString(), false,
+            session.runLive(graph, inputs, node["id"].toString(), {},
                 [response](const auto &run, const auto &error) { *response = {{"run", run}, {"error", error}}; });
             waitFor([&] { return !response->isEmpty(); }, 10000);
             const auto id = (*response)["run"].toObject()["id"].toString();
@@ -1394,10 +1504,11 @@ int runLiveBlueprintChecks(const QString &captures) {
     if (auto *test = visibleButton(panel, "Test this node")) test->click();
     if (check(until([&] {
         const auto *start = visibleButton(panel, "Test node");
-        return start && start->isEnabled() && visibleNamed<QPlainTextEdit>(panel, "Run input");
-    }), "the isolated draft test exposes a typed input editor")) {
+        return start && !start->isEnabled() && visibleNamed<QPlainTextEdit>(panel, "Run input");
+    }), "the isolated draft test exposes a typed input editor and waits for it")) {
         auto *message = visibleNamed<QPlainTextEdit>(panel, "Run input");
         message->setPlainText(R"({"value":{"message":"isolated test"}})");
+        check(visibleButton(panel, "Test node")->isEnabled(), "typing the input turns Test node on");
         visibleButton(panel, "Test node")->click();
         check(until([&] { return visibleText(panel, "isolated test"); }, 15000),
               "isolated draft node returns the supplied typed input");
@@ -1406,15 +1517,10 @@ int runLiveBlueprintChecks(const QString &captures) {
     if (auto *save = visibleButton(panel, "Publish")) save->click();
     if (!check(until([&] { return !session.published().isEmpty() && visibleText(panel, "Revision 1"); }),
                "saving publishes a backend revision from the native editor")) return failures;
-    // The bundled examples are listed too, so the picker keeps its choice; the new revision joins the list.
-    // Rewritten (Phase 4): the workflow page sits behind the editor in the same workspace, so its picker
-    // is checked without being on screen.
     check(until([&] {
-        auto *picker = qobject_cast<QComboBox *>(workflowNamed("Saved blueprint"));
-        if (!picker || picker->findData(graphId) < 0) return false;
-        if (picker->currentData().toString() != graphId) picker->setCurrentIndex(picker->findData(graphId));
-        return picker->currentData().toString() == graphId && workflowNamed("Workflow inputs");
-    }), "the Run a workflow picker updates when the draft is published");
+        auto *picker = workflowPicker();
+        return picker && picker->currentData().toString() == graphId && picker->currentText().contains("Rev 1");
+    }), "the Run tab's workflow picker updates when the draft is published");
     if (auto *mode = visibleButton(chat, "Tool mode")) mode->click();
     auto *taskSend = visibleButton(chat, "Send ↑");
     if (auto *message = visibleNamed<QPlainTextEdit>(chat, "Task message")) message->setPlainText("Help with a task.");
@@ -1422,20 +1528,21 @@ int runLiveBlueprintChecks(const QString &captures) {
           visibleNamed<ModelPicker>(chat, "Model") && taskSend && !taskSend->isEnabled(),
           "Tool mode offers a model picker and disables sending without a loaded model");
     capture(chat, "live-conversation-tool-light");
-    if (auto *open = visibleButton(panel, "Open in Conversation")) open->click();
-    auto *picker = visibleNamed<QComboBox>(panel, "Saved blueprint");
-    auto *send = visibleButton(panel, "Run workflow");
-    check(picker && picker->currentData().toString() == graphId && picker->currentText().contains("Rev 1") &&
-          until([&] { return visibleNamed<QPlainTextEdit>(panel, "Workflow inputs"); }) &&
-          panel.showingConversation(),
-          "Open in Conversation shows Run a workflow with the saved revision and its Workflow inputs");
-    // Dirty edits to the editor must not change what runs from chat.
+    // Dirty edits in the editor must not change what the Run tab runs.
+    const auto unedited = session.blueprint(graphId);
     auto changed = draft;
     changed["revision"] = 1;
     changed["name"] = "Unpublished edits";
     session.saveBlueprint(changed);
+    panel.openBlueprint(graphId);
+    pump();
+    panel.showRunTab();
+    auto *send = visibleButton(panel, "Start run");
+    check(until([&] { return visibleNamed<QPlainTextEdit>(panel, "Run input") && visibleText(panel, "Runs revision 1"); }) &&
+              panel.showingRunTab() && visibleText(panel, "tool-workspace"),
+          "the Run tab shows the saved revision's inputs, its folder, and that the edits are left out");
     const auto openRequest = QString::fromUtf8(R"({"request":{"action":"open","target":"https://example.com/blueprint-check"}})");
-    if (auto *message = visibleNamed<QPlainTextEdit>(panel, "Workflow inputs")) message->setPlainText(openRequest);
+    if (auto *message = visibleNamed<QPlainTextEdit>(panel, "Run input")) message->setPlainText(openRequest);
     if (until([&] { return send && send->isEnabled(); })) {
         send->setFocus();
         QKeyEvent press(QEvent::KeyPress, Qt::Key_Space, Qt::NoModifier);
@@ -1443,23 +1550,19 @@ int runLiveBlueprintChecks(const QString &captures) {
         QCoreApplication::sendEvent(send, &press);
         QCoreApplication::sendEvent(send, &release);
     }
-    if (!check(until([&] { return visibleButton(panel, "Deny") && visibleText(panel, "Check an action"); }),
-               "keyboard send runs the saved graph and pauses at the exact approval")) return failures;
-    const auto runId = session.chatRuns().last().toObject()["id"].toString();
+    if (!check(until([&] { return visibleButton(panel, "Deny") != nullptr; }),
+               "a run started from the keyboard uses the saved graph and pauses at the exact approval")) return failures;
+    const auto runId = session.runs(graphId).first().toObject()["id"].toString();
     const auto record = session.run(runId);
-    check(record["revision"] == 1 && record["blueprintId"] == graphId &&
+    check(record["revision"] == 1 && record["blueprintId"] == graphId && record["name"] == "Check an action" &&
           visibleText(panel, "https://example.com/blueprint-check") && !visibleText(panel, "\"messages\": null"),
-          "chat shows the persisted revision, submitted inputs, and exact target");
-    capture(panel, "live-chat-approval-light");
-
-    auto *openRun = visibleButton(panel, "Open full run");
-    if (openRun) openRun->click();
+          "the Run tab shows the persisted revision and exact target");
+    capture(panel, "live-run-tab-approval-light");
+    session.saveBlueprint(unedited);
+    panel.openBlueprint(graphId, BlueprintTopBar::View::Run);
     // The run page loads its record from the backend; a slow runner needs more than one pump.
-    if (!check(until([&] { return visibleText(panel, runId) && visibleButton(panel, "Deny"); }),
-               "Run a workflow links to the same pending run"))
-        std::fprintf(stderr, "[blueprints-live]   Open full run %s; run id shown: %s; Deny shown: %s\n",
-                     openRun ? "clicked" : "button not found", visibleText(panel, runId) ? "yes" : "no",
-                     visibleButton(panel, "Deny") ? "yes" : "no");
+    check(until([&] { return visibleText(panel, runId) && visibleButton(panel, "Deny"); }),
+          "reopening the workflow shows the same pending run");
     client.abortAll();
     client.setBaseUrl({});
     check(until([&] {
@@ -1470,16 +1573,13 @@ int runLiveBlueprintChecks(const QString &captures) {
     check(until([&] { return visibleButton(panel, "Deny") && visibleButton(panel, "Deny")->isEnabled(); }),
           "the pending decision is restored on reconnect");
     if (auto *deny = visibleButton(panel, "Deny")) deny->click();
-    // Rewritten (Phase 4): run and conversation are pages of one workspace, so the denial is checked on the
-    // run, then on the conversation it came from.
+    // Rewritten (projects, Phase 3): the run and its inputs share one page, so the denial is checked there.
     check(waitForState(session, runId, "failed") && until([&] { return visibleText(panel, "Tool action ended"); }),
           "denial ends the durable run");
-    panel.showConversation();
-    check(until([&] { return visibleText(panel, "Denied"); }), "the conversation the run came from shows the denial");
+    check(until([&] { return visibleText(panel, "Denied"); }), "the Run tab shows the denial");
     if (auto *details = visibleButton(panel, "Show action details")) details->click();
     check(visibleText(panel, "https://example.com/blueprint-check"),
           "a settled activity block can reopen the action details reviewed in this session");
-    panel.openRun(runId);   // back to the run page for the checks below
     Theme::setDark(true);
     pump();
     capture(panel, "live-run-failure-dark");
@@ -1608,7 +1708,7 @@ int runLiveBlueprintChecks(const QString &captures) {
         if (auto *build = visibleButton(panel, "Build")) build->click();
         pump();
         auto *bar = panel.findChild<BlueprintTopBar *>();
-        if (auto *run = bar ? visibleButton(*bar, "Run") : nullptr) run->click();
+        if (auto *run = bar ? visibleNamed<QPushButton>(*bar, "Run") : nullptr) run->click();
         const auto canvasApproval = [&]() -> QWidget * {
             for (auto *widget : panel.findChildren<QWidget *>("blueprintCanvasApproval"))
                 if (widget->isVisible()) return widget;
@@ -1671,7 +1771,7 @@ int runLiveBlueprintChecks(const QString &captures) {
         if (check(until([&] { return publishDone; }, 15000) && !published.isEmpty(),
                   qPrintable("the Files check blueprint publishes " + publishError))) {
             QString filesRun;
-            session.runLive(published, QJsonObject{{"folder", "inbox"}}, {}, false,
+            session.runLive(published, QJsonObject{{"folder", "inbox"}}, {}, {},
                             [&](const auto &run, const auto &) { filesRun = run["id"].toString(); });
             // Nothing on screen watches this run, so reload it while waiting.
             QElapsedTimer sinceLoad;
@@ -1719,8 +1819,10 @@ int runLiveBlueprintChecks(const QString &captures) {
             auto longName = published;
             longName["nodes"] = pathNodes;
             longName["dirty"] = true;
-            session.saveBlueprint(longName);
-            pump();
+            // Published, because the Run tab shows the Inputs of the saved revision.
+            bool renamed = false;
+            session.publish(longName, [&](const auto &, const auto &error) { renamed = error.isEmpty(); });
+            check(until([&] { return renamed; }, 15000), "the renamed folder Input publishes");
             panel.showLibrary();
             pump();
             for (auto *button : panel.findChildren<QPushButton *>()) {
@@ -1730,15 +1832,22 @@ int runLiveBlueprintChecks(const QString &captures) {
                     break;
                 }
             }
-            if (until([&] { return visibleButton(panel, "Test cases"); })) visibleButton(panel, "Test cases")->click();
+            if (until([&] { return visibleNamed<QPushButton>(panel, "Run tab"); })) visibleNamed<QPushButton>(panel, "Run tab")->click();
             pump();
-            auto *choose = panel.findChild<QPushButton *>("blueprintChoosePath");
+            auto *choose = panel.findChild<QPushButton *>("composerAttach");
+            auto *form = panel.findChild<WorkflowInputsForm *>();
             QScrollArea *setup = nullptr;
             for (QWidget *up = panel.findChild<QWidget *>("blueprintRunSetup"); up && !setup; up = up->parentWidget())
                 setup = qobject_cast<QScrollArea *>(up);
-            const bool fits = until([&] { return choose && choose->isVisible(); }) && setup
-                              && choose->mapTo(setup->viewport(), QPoint(choose->width(), 0)).x() <= setup->viewport()->width();
-            check(fits, "a long folder Input name keeps the Run setup card inside its column");
+            const auto inside = [&] {
+                return form->mapTo(setup->viewport(), QPoint(form->width(), 0)).x() <= setup->viewport()->width();
+            };
+            const bool shown = until([&] { return choose && choose->isVisible() && choose->isEnabled(); }) && setup && form;
+            check(shown && inside(), "a long folder Input name keeps the Run setup card inside its column");
+            // The attached folder's chip carries the same name.
+            auto *tray = panel.findChild<AttachmentTray *>();
+            if (shown && tray) tray->addPaths({workspace.filePath("inbox")});
+            check(shown && tray && until([&] { return form->hasPaths(); }) && inside(), "and so does its attached folder");
             capture(panel, "live-run-setup-long-path");
         }
     }
@@ -1805,7 +1914,7 @@ int runLiveBlueprintChecks(const QString &captures) {
                 {"edges", QJsonArray{edge("rows", "rows", "each", "items"), edge("each", "results", "result", "value")}}});
             QString w4Run;
             if (!w4.isEmpty())
-                session.runLive(w4, QJsonObject{}, {}, false, [&](const auto &run, const auto &) { w4Run = run["id"].toString(); });
+                session.runLive(w4, QJsonObject{}, {}, {}, [&](const auto &run, const auto &) { w4Run = run["id"].toString(); });
             QElapsedTimer sinceLoad;
             sinceLoad.start();
             const auto settled = [&](const QString &id) {
@@ -1861,7 +1970,7 @@ int runLiveBlueprintChecks(const QString &captures) {
                                      edge("write", "receipt", "result", "value")}}});
             QString w5Run;
             if (!w5.isEmpty())
-                session.runLive(w5, QJsonObject{{"folder", "inbox"}}, {}, false,
+                session.runLive(w5, QJsonObject{{"folder", "inbox"}}, {}, {},
                                 [&](const auto &run, const auto &) { w5Run = run["id"].toString(); });
             const auto approve = [&](const QString &type) {
                 QJsonObject waiting;
@@ -1913,7 +2022,7 @@ int runLiveBlueprintChecks(const QString &captures) {
             const QString hostile = "triage report; touch pwned.txt.csv";
             QString w6Run;
             if (!w6.isEmpty())
-                session.runLive(w6, QJsonObject{{"path", hostile}}, {}, false,
+                session.runLive(w6, QJsonObject{{"path", hostile}}, {}, {},
                                 [&](const auto &run, const auto &) { w6Run = run["id"].toString(); });
             QJsonObject commandCard;
             const bool w6Asked = until([&] { return !w6Run.isEmpty(); }) && until([&] {
@@ -1982,7 +2091,7 @@ int runLiveBlueprintChecks(const QString &captures) {
                                         {"refund_amount", 640}, {"summary", "Broken machine."}};
             QString rulesRun;
             if (!rules.isEmpty())
-                session.runLive(rules, QJsonObject{{"triage", bigRefund}}, {}, false,
+                session.runLive(rules, QJsonObject{{"triage", bigRefund}}, {}, {},
                                 [&](const auto &run, const auto &) { rulesRun = run["id"].toString(); });
             QJsonObject decision;
             if (until([&] { return !rulesRun.isEmpty(); }) && settled(rulesRun))
@@ -2012,7 +2121,7 @@ int runLiveBlueprintChecks(const QString &captures) {
                 {"edges", QJsonArray{edge("rows", "rows", "save", "rows"), edge("save", "receipt", "result", "value")}}});
             QString saveRun;
             if (!saving.isEmpty())
-                session.runLive(saving, QJsonObject{}, {}, false, [&](const auto &run, const auto &error) {
+                session.runLive(saving, QJsonObject{}, {}, {}, [&](const auto &run, const auto &error) {
                     saveRun = run["id"].toString();
                     if (!error.isEmpty()) std::fprintf(stderr, "[blueprints-live] save rows start: %s\n", qPrintable(error));
                 });
@@ -2184,7 +2293,7 @@ int runLiveBlueprintChecks(const QString &captures) {
             const QJsonObject integer{{"type", "integer"}}, boolean{{"type", "boolean"}};
             const auto runAndOpen = [&](const QJsonObject &graph, const QJsonObject &inputs) {
                 QString id;
-                session.runLive(graph, inputs, {}, false, [&](const auto &run, const auto &) { id = run["id"].toString(); });
+                session.runLive(graph, inputs, {}, {}, [&](const auto &run, const auto &) { id = run["id"].toString(); });
                 const bool done = until([&] { return !id.isEmpty(); }) && settled(id);
                 if (done) {
                     panel.openRun(id);
@@ -2304,7 +2413,7 @@ int runLiveBlueprintChecks(const QString &captures) {
                         edge("listed", "value", "list", "value")}}});
                 QString tableRun;
                 if (!table.isEmpty())
-                    session.runLive(table, QJsonObject{{"folder", "papers"}}, {}, false,
+                    session.runLive(table, QJsonObject{{"folder", "papers"}}, {}, {},
                                     [&](const auto &run, const auto &) { tableRun = run["id"].toString(); });
                 const auto approveTable = [&](const QString &type) {
                     QJsonObject waiting;
@@ -2444,7 +2553,7 @@ int runLiveBlueprintChecks(const QString &captures) {
                 if (auto *publish = visibleButton(panel, "Publish")) publish->click();
                 if (check(until([&] { return visibleText(panel, "Revision 1"); }),
                           "the Model node, constant, and object builder publish together")) {
-                    if (auto *tests = visibleButton(panel, "Test cases")) tests->click();
+                    if (auto *tests = visibleNamed<QPushButton>(panel, "Run tab")) tests->click();
                     if (auto *message = visibleNamed<QPlainTextEdit>(panel, "Run input"))
                         message->setPlainText("Please send replacement labels for order 245.");
                     if (auto *start = visibleButton(panel, "Start run")) start->click();
@@ -2459,9 +2568,9 @@ int runLiveBlueprintChecks(const QString &captures) {
                     if (auto *history = visibleButton(panel, "Run history")) history->click();
                     pump(300);
                     capture(panel, "live-run-history");
-                    panel.showConversation();
+                    panel.showRunTab();
                     pump(500);
-                    capture(panel, "live-conversation-blueprint");
+                    capture(panel, "live-run-tab");
                 }
             }
         }

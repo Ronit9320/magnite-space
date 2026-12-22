@@ -33,6 +33,8 @@ void clear(QLayout *layout);
 QJsonObject withoutEdge(QJsonObject graph, const QJsonObject &edge, bool *found = nullptr);
 QFrame *rule();
 QScrollArea *scroller(QVBoxLayout **body);
+// A folder as people read it: the home folder shown as ~.
+QString shownFolder(const QString &folder);
 QJsonObject findById(const QJsonArray &array, const QString &id);
 QString sampleText(const QJsonObject &sample);
 void titleBar(QVBoxLayout *body, const QString &title);

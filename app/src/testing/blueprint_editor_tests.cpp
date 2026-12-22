@@ -887,8 +887,8 @@ void checkShell(BlueprintPreview &preview, const QString &captures) {
     }
     bool tabs = false;
     for (auto *tab : panel.findChildren<QTabWidget *>()) tabs |= tab->isVisible();
-    check(!tabs && visibleButton(panel, "Build") && visibleButton(panel, "Test cases") && visibleButton(panel, "Run history")
-              && visibleButton(panel, "Run"),
+    check(!tabs && visibleButton(panel, "Build") && visibleNamed<QPushButton>(panel, "Run tab") && visibleButton(panel, "Run history")
+              && visibleNamed<QPushButton>(panel, "Run"),
           "a segmented control replaces the editor tabs");
     auto *bar = panel.findChild<QWidget *>("blueprintTopBar");
     auto *validation = bar ? bar->findChild<QPushButton *>("blueprintValidation") : nullptr;
@@ -928,14 +928,14 @@ void checkShell(BlueprintPreview &preview, const QString &captures) {
 
     const auto more = menuTexts(bar ? visibleNamed<QPushButton>(*bar, "More blueprint actions") : nullptr);
     check(more.contains("Edit details…") && more.contains("Duplicate") && more.contains("Delete blueprint…")
-              && !more.contains("Back to Conversation"),
+              && !more.contains("Back to Conversation") && !more.contains("Open in Conversation"),
           "the ⋯ menu holds blueprint actions");
 
     // The segmented control switches views; the bar sits above the other views' pages.
-    if (auto *tests = visibleButton(panel, "Test cases")) tests->click();
+    if (auto *tests = visibleNamed<QPushButton>(panel, "Run tab")) tests->click();
     pump(50);
     check(!view->isVisible() && bar && bar->isVisible() && !view->isAncestorOf(bar) && visibleButton(panel, "Start run"),
-          "Test cases shows its page under the top bar");
+          "the Run tab shows its page under the top bar");
     if (auto *history = visibleButton(panel, "Run history")) history->click();
     pump(50);
     check(bar && bar->isVisible() && visibleText(panel, "Run history") && !view->isVisible(), "Run history is reached from the top bar");
@@ -979,20 +979,19 @@ void checkShell(BlueprintPreview &preview, const QString &captures) {
         pump(200);
         panel.grab().save(QDir(captures).filePath("blueprint-editor-shell-compact-dark.png"));
     }
-    // Live drafts add Publish, Reload and Open in Conversation; at the narrowest live check width the bar
+    // Live drafts add Publish and Reload; at the narrowest live check width the bar
     // folds the least important of them into the ⋯ menu instead of cutting text.
     if (auto *topBar = qobject_cast<BlueprintTopBar *>(bar)) {
-        topBar->setActions(true, true, true, false);
+        topBar->setActions(true, true);
         panel.resize(740, 620);
         pump(50);
         const auto crowded = TextFit::clippedText(bar);
         const auto folded = menuTexts(visibleNamed<QPushButton>(*bar, "More blueprint actions"));
         check(crowded.isEmpty() && visibleButton(*bar, "Publish")
-                  && (visibleNamed<QPushButton>(*bar, "Open in Conversation") || folded.contains("Open in Conversation"))
                   && (visibleNamed<QPushButton>(*bar, "Discard draft edits") || folded.contains("Discard draft edits…")),
               qPrintable("a crowded bar folds actions into the ⋯ menu instead of cutting text" +
                          (crowded.isEmpty() ? QString() : " — " + crowded.join("; "))));
-        topBar->setActions(false, false, false, false);
+        topBar->setActions(false, false);
     } else check(false, "the top bar is a BlueprintTopBar");
     panel.resize(1120, 720);
     pump(50);
@@ -1109,10 +1108,10 @@ void checkWorkspaceFixes(BlueprintPreview &preview, const QString &captures) {
         }
     pump(100);
     if (auto *bar = panel.findChild<BlueprintTopBar *>())
-        if (auto *tests = visibleButton(*bar, "Test cases")) tests->click();
+        if (auto *tests = visibleNamed<QPushButton>(*bar, "Run tab")) tests->click();
     pump(50);
     auto *input = visibleNamed<QPlainTextEdit>(panel, "Run input");
-    check(input, "Test cases shows the run input");
+    check(input, "the Run tab shows the run input");
     if (input) {
         const auto before = input->toPlainText();
         input->moveCursor(QTextCursor::End);
@@ -1695,7 +1694,7 @@ void checkCanvasRun(BlueprintPreview &preview) {
     };
     const auto latest = [&] { return preview.runs(graphId).first().toObject()["id"].toString(); };
 
-    if (auto *run = visibleButton(*bar, "Run")) run->click();
+    if (auto *run = visibleNamed<QPushButton>(*bar, "Run")) run->click();
     check(waitFor([&] { return anyStatus("running"); }) && bar->view() == BlueprintTopBar::View::Build,
           "Run starts from the Build view and shows the running node");
     const auto runId = preview.runs(graphId).isEmpty() ? QString() : latest();
@@ -1732,7 +1731,7 @@ void checkCanvasRun(BlueprintPreview &preview) {
     if (auto *options = visibleNamed<QPushButton>(*bar, "Run options")) options->click();
     pump(50);
     check(chosen, "Run ▾ lists the test cases to run with");
-    if (auto *run = visibleButton(*bar, "Run")) run->click();
+    if (auto *run = visibleNamed<QPushButton>(*bar, "Run")) run->click();
     pump(50);
     const auto failureId = latest();
     QString failedNode;
@@ -1742,7 +1741,7 @@ void checkCanvasRun(BlueprintPreview &preview) {
         if (step.toObject()["status"] == "failed") failedNode = step.toObject()["id"].toString();
     check(failed && !failedNode.isEmpty() && statuses().value(failedNode) == "failed", "a failed step is marked on the canvas");
 
-    // A run that needs an approval asks for it on the canvas, not only in Test cases.
+    // A run that needs an approval asks for it on the canvas, not only on the Run tab.
     bool approvalChosen = false;
     QTimer::singleShot(0, &panel, [&] {
         auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
@@ -1759,7 +1758,7 @@ void checkCanvasRun(BlueprintPreview &preview) {
     });
     if (auto *options = visibleNamed<QPushButton>(*bar, "Run options")) options->click();
     pump(50);
-    if (auto *run = visibleButton(*bar, "Run")) run->click();
+    if (auto *run = visibleNamed<QPushButton>(*bar, "Run")) run->click();
     const auto approvals = [&]() -> FloatingPanel * {
         for (auto *panelWidget : view->findChildren<FloatingPanel *>())
             if (panelWidget->isVisible() && panelWidget->objectName() == "blueprintCanvasApproval") return panelWidget;
@@ -1898,7 +1897,7 @@ void checkDetails(BlueprintPreview &preview) {
           "details show what each pin is wired to");
 
     if (auto *bar = panel.findChild<BlueprintTopBar *>())
-        if (auto *run = visibleButton(*bar, "Run")) run->click();
+        if (auto *run = visibleNamed<QPushButton>(*bar, "Run")) run->click();
     pump(50);
     const auto runs = preview.runs(graphId);
     check(!runs.isEmpty() && waitForState(preview, runs.first().toObject()["id"].toString(), "passed"), "the example runs");
@@ -3187,6 +3186,87 @@ void checkProjectActions(BlueprintPreview &preview, const QString &captures) {
     pump(30);
 }
 
+// The Run tab inside an open project: where it is reached from and how it follows the chosen workflow.
+void checkRunTab(BlueprintPreview &preview, const QString &captures) {
+    preview.setCurrentProject({});
+    const auto workflow = [&](const QString &name) {
+        auto graph = preview.example();
+        graph["id"] = BlueprintPreview::id();
+        graph["name"] = name;
+        graph["revision"] = 1;
+        graph["dirty"] = false;
+        graph["project_id"] = "fixture-invoices";
+        preview.saveBlueprint(graph);
+        return graph["id"].toString();
+    };
+    const auto first = workflow("Read invoices");
+    const auto second = workflow("File invoices");
+    BlueprintPanel panel(&preview);
+    panel.resize(1240, 760);
+    panel.show();
+    panel.openProject("fixture-invoices");
+    pump(60);
+    QPushButton *rowRun = nullptr;
+    for (auto *button : panel.findChildren<QPushButton *>())
+        if (button->isVisible() && button->accessibleName() == "Run workflow" && visibleText(*button->parentWidget(), "Read invoices"))
+            rowRun = button;
+    check(rowRun && !visibleButton(panel, "Run a workflow"), "each saved workflow in the project has its own Run button");
+    if (rowRun) rowRun->click();
+    pump(80);
+    auto *picker = visibleNamed<QComboBox>(panel, "Workflow");
+    auto *bar = panel.findChild<BlueprintTopBar *>();
+    const auto chosen = [&] { return picker ? picker->currentData().toString() : QString(); };
+    check(panel.showingRunTab() && chosen() == first, "it opens that workflow's Run tab");
+    check(visibleNamed<QPushButton>(*bar, "Run tab") && !visibleButton(*bar, "Test cases")
+              && !visibleNamed<QPushButton>(*bar, "Open in Conversation"),
+          "the editor bar has a Run tab in place of Test cases and Open in Conversation");
+    if (auto *explorer = panel.findChild<BlueprintExplorer *>("projectExplorer")) emit explorer->workflowActivated(second);
+    pump(80);
+    check(panel.showingRunTab() && chosen() == second, "choosing a workflow in the explorer stays on the Run tab");
+    if (picker) picker->setCurrentIndex(picker->findData(first));
+    pump(80);
+    auto *tabs = panel.findChild<QTabBar *>("projectWorkflowTabs");
+    check(panel.showingRunTab() && tabs && tabs->tabText(tabs->currentIndex()) == "Read invoices",
+          "choosing one in the picker selects its tab");
+    if (auto *start = visibleButton(panel, "Start run")) start->click();
+    const auto runs = preview.runs(first);
+    const auto runId = runs.isEmpty() ? QString() : runs.first().toObject()["id"].toString();
+    check(!runId.isEmpty() && waitForState(preview, runId, "passed") && visibleText(panel, runId), "a run started here shows its steps");
+    bool cards = false, stretched = false;
+    for (auto *card : panel.findChildren<QFrame *>("blueprintStepCard")) {
+        if (!card->isVisible()) continue;
+        cards = true;
+        stretched |= card->height() > card->sizeHint().height() + 2;
+    }
+    check(cards && !stretched, "closed step cards are as tall as their header, however tall the page is");
+    const auto clipped = TextFit::clippedText(&panel);
+    check(clipped.isEmpty(), qPrintable("the Run tab shows its text in full" + (clipped.isEmpty() ? QString() : " — " + clipped.join("; "))));
+    if (!captures.isEmpty()) {
+        const bool dark = Theme::isDark();
+        for (const bool mode : {true, false}) {
+            Theme::setDark(mode);
+            pump(200);
+            panel.grab().save(QDir(captures).filePath(mode ? "project-run-tab-dark.png" : "project-run-tab-light.png"));
+        }
+        Theme::setDark(dark);
+        pump(60);
+    }
+    if (auto *history = visibleButton(panel, "Run history")) history->click();
+    pump(60);
+    check(visibleButton(panel, "Inspect"), "Run history lists it");
+    if (auto *inspect = visibleButton(panel, "Inspect")) inspect->click();
+    pump(80);
+    check(panel.showingRunTab() && visibleText(panel, runId), "and opens it again on the Run tab");
+    if (auto *build = visibleButton(panel, "Build")) build->click();
+    pump(40);
+    panel.openBlueprint(second);
+    pump(80);
+    check(!panel.showingRunTab(), "opening a workflow from elsewhere still shows its canvas");
+    preview.deleteBlueprint(first);
+    preview.deleteBlueprint(second);
+    preview.setCurrentProject({});
+}
+
 int runBlueprintEditorChecks(const QString &captures) {
     g_failures = 0;
     const bool original = Theme::isDark();
@@ -3197,6 +3277,7 @@ int runBlueprintEditorChecks(const QString &captures) {
     checkNewProject(preview, captures);
     checkOpenProject(preview, captures);
     checkProjectSync(preview);
+    checkRunTab(preview, captures);
     checkProjectActions(preview, captures);
     checkScene(preview);
     checkView(preview);

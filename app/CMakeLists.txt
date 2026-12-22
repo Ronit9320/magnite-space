@@ -123,6 +123,8 @@ set(MAGNITE_SOURCES
     src/panels/blueprintui.cpp
     src/panels/blueprintui.h
     src/panels/conversationrunpanel.cpp
+    src/panels/workflowinputs.cpp
+    src/panels/workflowinputs.h
     src/widgets/blueprintitems.cpp
     src/widgets/blueprintitems.h
     src/widgets/blueprintminimap.cpp

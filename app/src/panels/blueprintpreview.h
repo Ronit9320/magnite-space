@@ -65,8 +65,9 @@ public:
     void publish(const QJsonObject &graph, Result done);
     void removeBlueprint(const QString &id, Result done);
     void validateLive(const QJsonObject &graph, Result done);
+    // folder: where the run works, when not in its project's folder.
     void runLive(const QJsonObject &graph, const QJsonValue &input, const QString &target,
-                 bool chat, Result done);
+                 const QString &folder, Result done);
     void runToolTask(const QJsonArray &messages, Result done);
     // POST /attachments/extract for a file attached in Tool mode. Fixture previews refuse with a 422.
     void extractAttachment(const QString &path, int reserve, std::function<void(int, const QJsonObject &)> done);
