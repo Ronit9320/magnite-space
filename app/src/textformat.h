@@ -46,16 +46,6 @@ inline QString compactSize(double bytes) {
     return QString::number(gb, 'f', gb < 10 ? 1 : 0) + QStringLiteral("G");
 }
 
-// Memory in use as a short pair for the status bar: "7.3/12 GB" (or "512 MB/6.4 GB" below 0.1 GB).
-inline QString memoryShort(double usedBytes, double totalBytes) {
-    const auto gb = [](double bytes) {
-        const double value = bytes / 1e9;
-        return value >= 10 || qFuzzyCompare(value, qRound(value) + 0.0) ? QString::number(qRound(value)) : QString::number(value, 'f', 1);
-    };
-    const QString used = usedBytes < 1e8 ? QString::number(qRound(qMax(0.0, usedBytes) / 1e6)) + QStringLiteral(" MB") : gb(usedBytes);
-    return used + QStringLiteral("/") + gb(totalBytes) + QStringLiteral(" GB");
-}
-
 // A GPU's model without the vendor's marketing words: "NVIDIA GeForce RTX 3060 Laptop GPU" -> "RTX 3060".
 inline QString shortDeviceName(QString name) {
     for (const char *word : {"NVIDIA ", "GeForce ", "AMD ", "Intel(R) ", "(R)", "(TM)", " Laptop GPU", " GPU"})

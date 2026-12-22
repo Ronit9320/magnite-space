@@ -136,14 +136,15 @@ public:
         painter->setFont(opt.font);
         if (index.column() == 0) {
             const int line = metrics.height();
-            const int top = area.center().y() - line - 1;
+            const QString second = index.data(kLineRole).toString();
+            // A name with no second line sits in the middle, level with the other columns.
+            const int top = second.isEmpty() ? area.center().y() - line / 2 : area.center().y() - line - 1;
             painter->setPen(QColor(Theme::textPrimary()));
             painter->drawText(QRect(area.left(), top, area.width(), line), Qt::AlignLeft | Qt::AlignVCenter,
                               metrics.elidedText(value, Qt::ElideRight, area.width()));
-            painter->setPen(QColor(Theme::textSecondary()));
             painter->setPen(QColor(Theme::textMuted()));
             painter->drawText(QRect(area.left(), top + line + 2, area.width(), line), Qt::AlignLeft | Qt::AlignVCenter,
-                              metrics.elidedText(index.data(kLineRole).toString(), Qt::ElideRight, area.width()));
+                              metrics.elidedText(second, Qt::ElideRight, area.width()));
             if (opt.state & QStyle::State_Selected) {
                 // L8: the selected row's accent edge.
                 painter->fillRect(QRect(opt.rect.left(), opt.rect.top(), 3, opt.rect.height()), QColor(Theme::accentPrimary()));
@@ -243,7 +244,6 @@ LibraryPanel::LibraryPanel(ModelsPanel *models, QWidget *parent)
     // its own keeps it under the sections.
     m_action = new Button(side);
     m_action->setObjectName("libraryAction");
-    m_action->setProperty("outlined", true);
     sideLayout->addWidget(m_action);
     sideLayout->addStretch(1);
     m_storageCard = new QFrame(side);
@@ -368,10 +368,8 @@ LibraryPanel::LibraryPanel(ModelsPanel *models, QWidget *parent)
     m_primary->setProperty("primary", true);
     m_secondary = new Button(m_detail);
     m_secondary->setObjectName("librarySecondary");
-    m_secondary->setProperty("outlined", true);
     m_more = new Button(m_detail);
     m_more->setObjectName("libraryMore");
-    m_more->setProperty("outlined", true);
     m_more->setProperty("themeIcon", "ellipsis");
     m_more->setIcon(Theme::coloredIcon("ellipsis", QColor(Theme::textSecondary()), 16));
     m_more->setIconSize(QSize(16, 16));

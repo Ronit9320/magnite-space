@@ -2,8 +2,9 @@
 
 Packages for Linux (AppImage), macOS (DMG plus an update `.zip`) and Windows
 (per-user installer) are built by the recipes below and, in CI, by the reusable
-`build-{linux,macos,windows}.yml` workflows. The current release is
-**v0.2-preview** (magnite-spacev0.2) from `release/magnite-spacev0.2`. See
+`build-{linux,macos,windows}.yml` workflows. They now build
+**v0.3-preview** (magnite-spacev0.3, not published yet); the published release is
+v0.2-preview from `release/magnite-spacev0.2`. See
 [native evidence](../docs/development/NATIVE_PACKAGES.md) and
 [the release pipeline](../docs/development/RELEASE_PIPELINE.md) for CI, signing,
 updater behavior and publication.
@@ -67,7 +68,7 @@ included. An adjacent packaged runtime is mandatory; packaged startup never
 falls back to host Python. Source checkout discovery remains available otherwise.
 
 ```sh
-python3 packaging/smoke_appimage.py dist/Magnite-v0.2-preview-linux-x86_64.AppImage \
+python3 packaging/smoke_appimage.py dist/Magnite-v0.3-preview-linux-x86_64.AppImage \
   --logs build/packaging/relocated-tests --cache build/packaging/test-cache --features
 ```
 
@@ -83,8 +84,8 @@ The macOS recipe lives in [`macos/`](macos/README.md). It needs Command Line Too
 
 ```sh
 bash packaging/macos/build_app.sh     # Qt + isolated Python 3.12 runtime + backend -> ad-hoc signed Magnite.app, verify_bundle.py gate
-bash packaging/macos/build_dmg.sh     # -> dist/Magnite-v0.2-preview-arm64.dmg and dist/SHA256SUMS-macos
-bash packaging/macos/check_dmg.sh dist/Magnite-v0.2-preview-arm64.dmg
+bash packaging/macos/build_dmg.sh     # -> dist/Magnite-v0.3-preview-arm64.dmg and dist/SHA256SUMS-macos
+bash packaging/macos/check_dmg.sh dist/Magnite-v0.3-preview-arm64.dmg
 bash packaging/macos/verify_installed.sh <app> <log-dir> <hf-cache>   # full acceptance set on an installed copy
 ```
 

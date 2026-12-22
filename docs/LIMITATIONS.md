@@ -1,12 +1,12 @@
 # Preview limitations
 
-Reviewed 2026-11-20 for magnite-spacev0.2 (v0.2-preview).
+For magnite-spacev0.3 (v0.3-preview), not published yet. Last full review: 2026-11-20, for v0.2-preview.
 See [native package evidence](development/NATIVE_PACKAGES.md) for exact builds
 and [the release checklist](../RELEASE_CHECKLIST.md) for remaining acceptance work.
 
 ## Distribution and platform coverage
 
-- v0.2-preview publishes a Linux x86-64 CPU AppImage, a macOS Apple-silicon DMG
+- v0.3-preview packages are a Linux x86-64 CPU AppImage, a macOS Apple-silicon DMG
   and a Windows x86-64 per-user CPU installer from one source commit, each with
   signed in-app preview updates.
 - Blueprints, Tool mode and the bundled Node.js/Pi worker are switched off in this
@@ -21,7 +21,7 @@ and [the release checklist](../RELEASE_CHECKLIST.md) for remaining acceptance wo
   can't update itself. The macOS and Windows install steps are covered by hosted
   checks and script tests, not yet by an update between two published releases
   on physical machines.
-- v0.1-preview cannot update to v0.2-preview in place because `DATA_SCHEMA`
+- v0.1-preview cannot update to v0.2-preview or later in place because `DATA_SCHEMA`
   changed; install the new package manually. There is no migration framework.
 - Linux CI builds on Ubuntu 22.04 and gates ELF glibc requirements at 2.35.
   Broader native desktop/distro checks remain open.

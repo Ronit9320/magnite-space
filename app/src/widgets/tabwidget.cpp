@@ -48,13 +48,11 @@ void SegmentedTabBar::paintEvent(QPaintEvent *) {
     QPainter painter(this); painter.setRenderHint(QPainter::Antialiasing);
     painter.setBrush(QColor(Theme::insetBackground())); painter.setPen(Qt::NoPen);
     const bool underline=property("underline").toBool();
-    if (property("outlined").toBool() && !underline) {
-        // A bordered group on the page colour (Models header): the outline carries the shape.
-        painter.setBrush(Qt::NoBrush); painter.setPen(QPen(QColor(Theme::controlBorder()),1));
-        painter.drawRoundedRect(QRectF(rect()).adjusted(0.5,0.5,-0.5,-0.5),10,10);
-    } else if (underline) {
-        painter.setPen(QPen(QColor(Theme::divider()),1));
-        painter.drawLine(0,height()-1,width(),height()-1);
+    if (underline) {
+        if (!property("outerRule").toBool()) {   // "outerRule": the row around the tabs draws the line
+            painter.setPen(QPen(QColor(Theme::divider()),1));
+            painter.drawLine(0,height()-1,width(),height()-1);
+        }
     } else painter.drawRoundedRect(QRectF(rect()).adjusted(0.5,0.5,-0.5,-0.5),10,10);
     if (m_indicator.isValid()) {
         painter.setBrush(QColor(Theme::fieldFillHover())); painter.setPen(Qt::NoPen);

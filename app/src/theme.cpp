@@ -148,12 +148,6 @@ std::vector<Token> tokens() {
         {"@chartHoverText",     Theme::chartHoverText()},
         {"@statusWarning",      Theme::statusWarning()},
         {"@statusError",        Theme::statusError()},
-        {"@badgeBorderOk",      Theme::badgeBorder("ok")},
-        {"@badgeBorderWarn",    Theme::badgeBorder("warn")},
-        {"@badgeBorderError",   Theme::badgeBorder("error")},
-        {"@badgeBorderAccent",  Theme::badgeBorder("accent")},
-        {"@badgeBorderInfo",    Theme::badgeBorder("info")},
-        {"@badgeBorderMuted",   Theme::badgeBorder("muted")},
         {"@badgeRadius",        QString::number(Theme::badgeRadius())},
         {"@keycapFill",         Theme::keycapFill()},
         {"@sidebarFill",        Theme::sidebarFill()},
@@ -497,6 +491,9 @@ int Theme::selfCheck() {
         check("qss base layer makes frames borderless",
               tpl.contains(QStringLiteral("QFrame, QAbstractScrollArea { border: none; }")));
         check("qss dividers use @divider, not @surfaceBorder", !tpl.contains(QStringLiteral("@surfaceBorder")));
+        // Cards, badges, chips and buttons are set apart by their fill. One-sided dividers and focus rings are the only lines.
+        check("qss draws no box outlines at rest",
+              !tpl.contains(QRegularExpression("border(-color)?:[^;]*@(divider|controlBorder|badgeBorder)")));
         check("divider token valid", QColor(Theme::divider()).isValid() && Theme::divider() != Theme::surfaceFill());
     }
 
@@ -678,12 +675,11 @@ int Theme::selfCheck() {
               QColor(sidebarFill())!=QColor(canvasBackground()) && contrast(textPrimary(),sidebarFill())>=4.5 && contrast(textMuted(),sidebarFill())>=4.5);
         check(dark ? "dark keycap text reads on the keycap fill" : "light keycap text reads on the keycap fill",
               contrast(textSecondary(),keycapFill())>=4.5 && QColor(keycapFill())!=QColor(fieldFill()));
-        bool badgesRead=true, outlinesShow=true;
+        bool badgesRead=true;
         for (const char *tone : {"ok","warn","error","accent","info","muted"}) {
-            badgesRead &= contrast(badgeToneColor(tone),surfaceFill())>=4.5 && contrast(badgeToneColor(tone),canvasBackground())>=4.5;
-            outlinesShow &= contrast(badgeBorder(tone),surfaceFill())>=1.5;
+            badgesRead &= contrast(badgeToneColor(tone),badgeFill(tone))>=4.5 && QColor(badgeFill(tone))!=QColor(surfaceFill());
         }
-        check(dark ? "dark badge text reads and its outline shows" : "light badge text reads and its outline shows",badgesRead && outlinesShow);
+        check(dark ? "dark badge text reads on its tint" : "light badge text reads on its tint",badgesRead);
         {
             const QStringList kinds{statusSuccess(),accentPrimary(),textMuted(),activityBlueprint(),activityFinishedRun()};
             bool distinct=true;

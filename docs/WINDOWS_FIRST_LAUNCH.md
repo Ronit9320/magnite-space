@@ -10,7 +10,7 @@ Only install a copy downloaded from the
 and compare its checksum with the release's `SHA256SUMS` first. In PowerShell:
 
 ```powershell
-Get-FileHash "$HOME\Downloads\Magnite-v0.2-preview-windows-x86_64-setup.exe" -Algorithm SHA256
+Get-FileHash "$HOME\Downloads\Magnite-v0.3-preview-windows-x86_64-setup.exe" -Algorithm SHA256
 ```
 
 The hash must match the line for that file in `SHA256SUMS` (letter case doesn't matter).

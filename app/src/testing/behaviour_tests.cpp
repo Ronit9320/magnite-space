@@ -1799,7 +1799,7 @@ void datasetHubViewChecks() {
         for (auto *label : frame->findChildren<QLabel *>()) allRowText << label->text();
     check(!allRowText.join("").contains(QChar(0x2713)), "rows use words, not check marks");
     capture(&hub, "hub-datasets");
-    {   // E11 (DS1, DS2): divided rows, Needs access right after the name, status as outlined badges at the right, count at the right.
+    {   // E11 (DS1, DS2): divided rows, Needs access right after the name, status as badges at the right, count at the right.
         bool divided = true; QStringList badges; bool rightAligned = true;
         for (auto *frame : hub.findChildren<QFrame *>("datasetHubRow")) {
             divided &= frame->property("rowDivider").toBool();
@@ -1810,7 +1810,7 @@ void datasetHubViewChecks() {
                 }
         }
         check(divided && rightAligned && badges.contains("In library:ok") && badges.contains("Ready to train:muted"),
-              "dataset rows are divided and their status is an outlined badge at the right (DS1): " + badges.join(", "));
+              "dataset rows are divided and their status is a badge at the right (DS1): " + badges.join(", "));
         QLabel *gated = nullptr, *qaName = nullptr;
         for (auto *frame : hub.findChildren<QFrame *>("datasetHubRow"))
             if (frame->property("repo").toString() == "org/qa") {

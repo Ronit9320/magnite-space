@@ -272,29 +272,29 @@ int runModelHubChecks(const QString &directory) {
                 const QString chrome = DialogChrome::problem(dialog, dialog->findChild<QLabel *>("hubDialogTitle"), dialog->findChild<QPushButton *>("hubFilterShow"));
                 check(chrome.isEmpty(), "Filter models has a small title and dividers under the header and above the footer: " + chrome);
             }
-            {   // E8 (F2–F4): outlined chips, the selected one in an accent outline with no fill; the fit card; the footer.
+            {   // E8 (F2–F4): filled chips, the selected one in an accent tint; the fit card; the footer.
                 const QImage image = dialog->grab().toImage(); const qreal dpr = image.devicePixelRatio();
                 const auto closeTo = [](const QColor &a, const QColor &b, int tol) { return qAbs(a.red() - b.red()) < tol && qAbs(a.green() - b.green()) < tol && qAbs(a.blue() - b.blue()) < tol; };
                 const auto pixel = [&](QWidget *w, QPoint at) { const QPoint p = w->mapTo(dialog, at); return image.pixelColor(int(p.x() * dpr), int(p.y() * dpr)); };
                 QPushButton *on = nullptr, *off = nullptr;
                 for (auto *chip : dialog->findChildren<QPushButton *>("hubFilterChip")) { if (chip->isChecked()) on = chip; else if (!off) off = chip; }
-                const QColor page = on ? pixel(on->parentWidget(), QPoint(1, 1)) : QColor();
-                const bool offBorder = off && closeTo(pixel(off, QPoint(off->width() / 2, 0)), QColor(Theme::controlBorder()), 30);
-                const bool onBorder = on && closeTo(pixel(on, QPoint(on->width() / 2, 0)), QColor(Theme::accentLabel()), 30);
-                const bool onFlat = on && closeTo(pixel(on, QPoint(4, on->height() / 2)), page, 6);
-                check(offBorder && onBorder && onFlat, "chips have a 1px outline; the selected one an accent outline and text with no fill (F2)");
+                const auto flat = [&](QPushButton *chip, const QString &fill) {   // the fill reaches the edge: no outline
+                    return chip && closeTo(pixel(chip, QPoint(chip->width() / 2, 1)), QColor(fill), 6) && closeTo(pixel(chip, QPoint(4, chip->height() / 2)), QColor(fill), 6);
+                };
+                check(flat(off, Theme::fieldFill()) && flat(on, Theme::accentSelectedFill()), "chips are filled with no outline; the selected one has an accent tint (F2): " +
+                      (off && on ? pixel(off, QPoint(off->width() / 2, 1)).name() + " " + pixel(off, QPoint(4, off->height() / 2)).name() + " " + pixel(on, QPoint(on->width() / 2, 1)).name() + " " + pixel(on, QPoint(4, on->height() / 2)).name() : QString()));
                 auto *card = dialog->findChild<QFrame *>("hubFilterFitCard");
                 auto *fits = dialog->findChild<ToggleSwitch *>("hubFilterFits");
                 auto *device = dialog->findChild<QPushButton *>("hubFilterDevice");
                 check(card && fits && device && fits->parentWidget() == card && fits->geometry().right() >= card->width() - 20 &&
                       device->geometry().left() < card->width() / 2 && device->text().contains("Test GPU"),
-                      "Only models that fit is a bordered card, the hardware under its label and the switch at the right (F3)");
+                      "Only models that fit is a card, the hardware under its label and the switch at the right (F3)");
                 auto *reset = dialog->findChild<QPushButton *>("hubFilterReset");
                 auto *cancel = dialog->findChild<QPushButton *>("hubFilterCancel");
                 auto *showButton = dialog->findChild<QPushButton *>("hubFilterShow");
-                check(reset && cancel && showButton && reset->property("outlined").toBool() && cancel->property("outlined").toBool() &&
+                check(reset && cancel && showButton &&
                       showButton->property("primary").toBool() && reset->x() < cancel->x() && cancel->x() < showButton->x(),
-                      "the footer has Reset (outlined) on the left, Cancel (outlined) and the orange Show on the right (F4)");
+                      "the footer has Reset on the left, Cancel and the orange Show on the right (F4)");
                 check(showButton && closeTo(pixel(showButton, QPoint(6, showButton->height() / 2)), QColor(Theme::accentPrimary()), 8),
                       "Show uses the same orange as every primary button, not the lighter hover orange (F4): " +
                       (showButton ? pixel(showButton, QPoint(6, showButton->height() / 2)).name() : QString()));
@@ -367,7 +367,7 @@ int runModelHubChecks(const QString &directory) {
         check(heads.mid(0, 8) == QStringList{"Model", "Params", "Context", "Format", "Downloads", "Likes", "Updated", "On this PC"} && values.size() == 7 && misaligned == 0,
               qUtf8Printable("row values line up under Model, Params, Context, Format, Downloads, Likes, Updated, On this PC: " + heads.join(", ")));
     }
-    {   // E6, E7 (D1–D9): divider lines, a bordered Models | Datasets group, the toolbar's words, the summary line, the rows.
+    {   // E6, E7 (D1–D9): divider lines, a Models | Datasets group, the toolbar's words, the summary line, the rows.
         const auto bottomOf = [&hub](QWidget *w) { return w ? w->mapTo(&hub, QPoint(0, w->height())).y() : -99; };
         const auto lineAt = [&hub](int y, int minWidth) {
             for (auto *line : hub.findChildren<QFrame *>("hairline"))
@@ -382,20 +382,16 @@ int runModelHubChecks(const QString &directory) {
         for (auto *row : hub.findChildren<QFrame *>("hubModelRow")) if (row->isVisibleTo(&hub)) { ++rows; divided &= row->property("rowDivider").toBool(); }
         check(rows > 0 && divided, "every Discover row has a divider under it (D1)");
         auto *kind = hub.findChild<QWidget *>("hubKind");
-        bool bordered = false;
-        if (kind) {
+        bool grouped = false;
+        if (kind) {   // The fill reaches the group's edge: no line around it.
             const QImage image = hub.grab().toImage(); const qreal dpr = image.devicePixelRatio();
-            // The 1px top edge at any scale: one of the first device rows is the border colour.
             const QPoint at = kind->mapTo(&hub, QPoint(kind->width() / 2, 0));
-            const QColor want(Theme::controlBorder());
-            for (int dy = 0; dy < qMax(2, int(2 * dpr)); ++dy) {
-                const QColor edge = image.pixelColor(int(at.x() * dpr), int(at.y() * dpr) + dy);
-                bordered |= qAbs(edge.red() - want.red()) < 30 && qAbs(edge.green() - want.green()) < 30 && qAbs(edge.blue() - want.blue()) < 30;
-            }
+            const QColor want(Theme::insetBackground()), edge = image.pixelColor(int(at.x() * dpr), int(at.y() * dpr));
+            grouped = qAbs(edge.red() - want.red()) < 8 && qAbs(edge.green() - want.green()) < 8 && qAbs(edge.blue() - want.blue()) < 8;
         }
         auto *search = hub.findChild<QLineEdit *>("hubSearch");
         auto *filters = hub.findChild<QPushButton *>("hubFilters");
-        check(bordered, "Models | Datasets sits in a bordered group (D2)");
+        check(grouped, "Models | Datasets sits in a filled group with no outline (D2)");
         check(search && search->placeholderText() == "Search Hugging Face models: qwen, llama, coder…" && hub.findChild<QComboBox *>("hubSort") &&
               filters && filters->property("themeIcon").toString() == "list-filter",
               "the toolbar has the Hugging Face search, the sort and Filters with a filter icon (D2)");
@@ -415,7 +411,7 @@ int runModelHubChecks(const QString &directory) {
         if (libraryRow) for (auto *label : libraryRow->findChildren<QLabel *>()) if (label->property("hubFit").toBool()) fit = label;
         check(fit && fit->objectName() == "statusBadge" && fit->text() == "Fits" && fit->property("tone").toString() == "ok" &&
               fit->parentWidget() && fit->geometry().right() >= fit->parentWidget()->width() - 2,
-              "On this PC is an outlined badge at the right of its column: Fits green (D5)");
+              "On this PC is a badge at the right of its column: Fits green (D5)");
         check(HubUi::countLabel(3400) == "3.4k" && HubUi::countLabel(980000) == "980k" && HubUi::countLabel(2100000) == "2.1M" && HubUi::countLabel(870) == "870",
               "counts read 3.4k, 980k, 2.1M and 870 (D8)");
         auto *discovery = hub.findChild<QWidget *>("hubListHeader") ? hub.findChild<QWidget *>("hubListHeader")->parentWidget() : nullptr;
@@ -602,7 +598,7 @@ int runModelHubChecks(const QString &directory) {
             QLabel *fit = nullptr;
             for (auto *badge : hub.findChildren<QLabel *>("statusBadge")) if (badge->isVisibleTo(&hub) && title && badge->parentWidget() == title->parentWidget()) fit = badge;
             check(title && QFontInfo(title->font()).pixelSize() <= 26 && fit && meta && meta->accessibleName().contains("updated 3mo ago"),
-                  "the title is page-title size with an outlined fit badge, and the meta line ends with when it was updated (MD3): " +
+                  "the title is page-title size with a fit badge, and the meta line ends with when it was updated (MD3): " +
                   (meta ? meta->accessibleName() : QString()));
             bool setupCard = false;
             for (auto *label : hub.findChildren<QLabel *>()) setupCard |= label->isVisibleTo(&hub) && label->text() == "Your local setup";
@@ -744,8 +740,8 @@ int runModelHubChecks(const QString &directory) {
         bool offered = false;
         for (auto *button : downloads.findChildren<QPushButton *>())
             offered = offered || (button->property("failureAction").toBool() && button->isVisibleTo(&downloads) &&
-                                  button->text() == "Request access" && button->property("outlined").toBool());
-        check(offered, "Downloads offers Request access on the failed row, outlined like every row action (DL3)");
+                                  button->text() == "Request access");
+        check(offered, "Downloads offers Request access on the failed row (DL3)");
         if (item) {
             DownloadManager::Item forged = *item;
             forged.errorUrl = "https://example.com/huggingface.co/";

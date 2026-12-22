@@ -8,7 +8,7 @@ Only install a copy downloaded from the [project's GitHub releases](https://gith
 compare its checksum with the release's `SHA256SUMS` first:
 
 ```sh
-shasum -a 256 ~/Downloads/Magnite-v0.2-preview-arm64.dmg
+shasum -a 256 ~/Downloads/Magnite-v0.3-preview-arm64.dmg
 ```
 
 The result must match the line for that file in `SHA256SUMS`.
