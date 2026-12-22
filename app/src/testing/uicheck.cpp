@@ -670,14 +670,14 @@ int runThemeFadeChecks() {
 bool withoutOutline(QWidget *w) {
     if (!w || !w->parentWidget()) return false;
     const QImage image=w->parentWidget()->grab(w->geometry()).toImage(); const qreal dpr=image.devicePixelRatio();
-    const auto near=[](const QColor &a,const QColor &b) { return qAbs(a.red()-b.red())+qAbs(a.green()-b.green())+qAbs(a.blue()-b.blue())<=24; };
+    const auto similar=[](const QColor &a,const QColor &b) { return qAbs(a.red()-b.red())+qAbs(a.green()-b.green())+qAbs(a.blue()-b.blue())<=24; };
     const auto at=[&](qreal x,qreal y) { return image.pixelColor(qBound(0,int(x*dpr),image.width()-1),qBound(0,int(y*dpr),image.height()-1)); };
     const QColor outsideTop=at(w->width()/2.0,0), inside=at(w->width()/2.0,4), insideLeft=at(4,w->height()/2.0);
     // Each of the first two rows/columns must be the fill or a blend towards what is outside, never a third colour.
     const auto edgeOk=[&](const QColor &edge,const QColor &fill) {
         const QColor behind=w->parentWidget()->grab().toImage().pixelColor(int(qMax(0,w->x()-3)*dpr),int(qMax(0,w->y()-3)*dpr));
         const auto within=[](int v,int a,int b) { return v>=qMin(a,b)-10 && v<=qMax(a,b)+10; };
-        return near(edge,fill) || (within(edge.red(),fill.red(),behind.red()) && within(edge.green(),fill.green(),behind.green()) && within(edge.blue(),fill.blue(),behind.blue()));
+        return similar(edge,fill) || (within(edge.red(),fill.red(),behind.red()) && within(edge.green(),fill.green(),behind.green()) && within(edge.blue(),fill.blue(),behind.blue()));
     };
     return edgeOk(outsideTop,inside) && edgeOk(at(w->width()/2.0,1.2),inside) && edgeOk(at(0,w->height()/2.0),insideLeft) && edgeOk(at(1.2,w->height()/2.0),insideLeft);
 }
