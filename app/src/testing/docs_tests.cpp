@@ -111,6 +111,32 @@ int runDocsChecks(const QString &captures) {
             check(mentions == QStringList{"conversations/modes"} && !title.contains("Blueprint"),
                   "switched-off builds describe only the features they ship");
         }
+        if (Features::blueprintsAndTools) {
+            // Workflows live in projects and run from their Run tab; no page may send readers to the old places.
+            const QStringList gone{"Test cases", "Open in Conversation", "Blueprint mode", "Blueprints library"};
+            QStringList stale;
+            const auto look = [&](const QString &where, const QString &text) {
+                for (const auto &name : gone) if (text.contains(name)) stale << where + ": " + name;
+            };
+            QString projects;
+            for (const auto &article : docs.library().articles())
+                for (const auto &section : article.sections) {
+                    look(article.id + "/" + section.id, section.text);
+                    if (article.id == "blueprints" && section.id == "projects") projects = section.text;
+                }
+            for (const auto *name : {"BLUEPRINTS.md", "WORKFLOWS.md"}) {
+                QFile file(QStringLiteral(":/docs/reference/") + name);
+                check(file.open(QIODevice::ReadOnly), "the bundled reference opens");
+                const auto text = QString::fromUtf8(file.readAll()).simplified().remove("**");
+                look(name, text);
+                check(text.contains("Magnite/projects"), "the bundled reference says where project folders are");
+            }
+            check(stale.isEmpty(), ("the docs name only screens the app has: " + stale.join("; ")).toUtf8().constData());
+            bool complete = !projects.isEmpty();
+            for (const auto *word : {"Open folder…", "Locate…", "Export…", "Import…", "Templates", "stay on your disk"})
+                complete &= projects.contains(QString::fromUtf8(word));
+            check(complete, "the Blueprints guide explains projects, their folders, export and import");
+        }
         {
             QString previousGroup;
             QStringList closed;

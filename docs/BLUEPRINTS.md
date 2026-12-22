@@ -4,18 +4,68 @@
 > switched off in the magnite-spacev0.2 packages. This guide describes builds with
 > them switched on, such as the `dev` branch.
 
-**Conversation** has three modes. **Chat** lets you test a local model and
+The **Chat** workspace has two modes. **Chat** lets you test a local model and
 its active adapter with ordinary messages. Activate trained weights in
 **Library → Adapters** and check the active adapter under **Model settings**.
 **Tool mode** uses a loaded local model through Pi for an ad hoc task.
-**Blueprint** runs a saved workflow and shows its inputs, progress, approvals,
-and result.
+Saved workflows run from **Blueprints**, which shows their inputs, progress,
+approvals and result.
 
 Open **Blueprints** from the desktop sidebar to build a workflow from typed steps.
-**Create new** starts an empty workflow. The library lists every blueprint with its
-revision and last run; search it by name or description. **Recent runs** updates
+Workflows are kept in projects. Open one, then choose **Create new** (or **+** beside
+Workflows) for an empty workflow. An open project lists its workflows with their
+revision and last run; search them by name or description. **Recent runs** updates
 while it is open. Enter starts a run from an input box and Shift+Enter adds a line
 (Settings can change the send key).
+
+## Projects
+
+Every workflow belongs to a **project**. A project has a name, a description, a
+color and one folder on disk. Its runs work in that folder: a relative path in a
+Files or Tool step starts there. The input files and results are ordinary files
+you can open in any app. Workflows, revisions and run history stay in Magnite's
+own data, so copying the folder does not copy the workflows; use **Export…** for that.
+
+**Blueprints** opens on the list of projects. Two are always there:
+
+- **My workflows** holds every workflow that is not in another project,
+  including those made before projects existed. It uses `tool-workspace` in the
+  data folder.
+- **Examples** holds the bundled examples and uses `tool-workspace/examples`.
+
+Add your own in one of these ways:
+
+- **New project**: give it a name. Magnite creates
+  `~/Magnite/projects/<name>`, or choose another folder with **Browse…**.
+- **Templates**: start from a copy of an example, with its sample files in the
+  new project's `examples` folder.
+- **Open folder…**: use a folder you already have. If it belongs to one of your
+  projects, that project opens.
+- **Import…**: add a project from a file made with **Export…**.
+
+**Open project** shows its workflows, files and recent runs at the left, and each
+open workflow as a tab. **+** beside Workflows adds one. Right-click a workflow
+and choose **Move to project** to put it in another project; files are not moved.
+
+- **Edit details…** (in the **…** menu) changes the name, description, tint or
+  folder. Choosing another folder does not move any files.
+- **Locate…** appears when a project's folder is missing, for example after you
+  renamed or moved it. Choose where it is now. Runs are refused until then.
+- **Export…** saves a zip with the latest revision of each workflow and the files
+  in the project's folder, up to 500 MB. Run history, models and adapters are not
+  included. Edits you have not published are left out, and Magnite says so.
+- **Import…** always creates a new project in its own folder and never changes an
+  existing one.
+- **Delete project…** removes the project from the list. The files in its folder
+  stay on your disk, and its workflows move to My workflows. Wait for its runs to
+  finish, or cancel them, first. The two built-in projects cannot be deleted.
+
+Projects also appear in the sidebar's **Recents**, with a dot while one of their
+runs is active, and in search (Ctrl+K, or ⌘K on a Mac). The status bar names a project
+while it runs. When a run needs your approval and you are elsewhere in the app, a
+notice with **Review** opens it.
+
+## Build and run a workflow
 
 1. Open **Add node** on the canvas, or pick a card from the node library on the
    left (search it, or press `/`). **Saved** holds reusable copies of configured
@@ -41,16 +91,18 @@ while it is open. Enter starts a run from an input box and Shift+Enter adds a li
    completes, **Bind completed adapter** makes a new revision that uses it (or
    select the weights on a legacy Adapter node).
 4. Choose **Run** to run the whole workflow; a draft with unpublished changes
-   asks to **Save and run** first. The **Test cases** tab holds the run setup:
-   choose the whole blueprint or one node, a sample or your own input, then
-   **Start run**. An isolated node test accepts inputs keyed by port name. A full
+   asks to **Save and run** first. The **Run** tab holds the run setup:
+   choose the workflow, the whole blueprint or one node, and your input, then
+   **Start run**. It runs the latest published revision, and says so when you have
+   unpublished edits. An isolated node test accepts inputs keyed by port name. A full
    run accepts a JSON object keyed by Input node ID. Both accept plain text when
-   there is only one string input. **Run history** reopens a run and its trace,
-   even if the graph has since changed.
-5. Choose **Open in Conversation** in the editor, or select **Blueprint** in
-   Conversation and pick a workflow. The picker shows each workflow's latest
-   published revision, so **Publish** a new draft or an edit to make it available
-   there. **Open full run** opens the recorded steps in Blueprints.
+   there is only one string input. The paperclip fills a file or folder Input with
+   a path; a menu asks which one when there are several. **Run history** reopens a
+   run and its trace, even if the graph has since changed.
+5. **Working folder** on the Run tab shows where the run's Files and Tool steps
+   work: the project's folder. **Change…** uses another folder until you
+   choose **Use project folder** or open another workflow. Progress, approvals and
+   results appear on the same tab.
 
 A Dataset node can supply inline JSON rows or use a dataset registered in
 Training. Set the row schema on the Dataset's output port.
@@ -66,13 +118,12 @@ Choose **Create new** and add the steps in the table below. Select the Model nod
 (**Summarize request**), choose a local Transformers or GGUF checkpoint in
 **Configure node…**, set **Response format** to **Plain text**, then choose
 **Publish**. Changing the response format also changes the format instruction in
-the system prompt and keeps the rest of it. Open **Test cases**, enter a request such as
+the system prompt and keeps the rest of it. Open the **Run** tab, enter a request such as
 “Please send replacement labels for order 245.”, and choose **Start run**. The run returns a JSON object
 with a model-written `summary` and a fixed `status` of `Needs review`. Each
-step shows its inputs and outputs in the run trace. The saved revision can also
-run from Blueprint mode in Conversation. There, **+** fills a workflow's file or
-folder Input with a path (a menu asks which Input when there are several), and
-dropping a file or folder fills the first matching Input; typing the path still works.
+step shows its inputs and outputs in the run trace. To run it
+again later, choose **Run workflow…** in search (Ctrl+K, or ⌘K on a Mac), or open its
+project and the **Run** tab.
 
 | Step | Input | Output |
 | --- | --- | --- |
@@ -97,12 +148,14 @@ others are listed as “no thinking”.
 The Pi Agent node was removed. Older graphs that contain one still open, and
 the node shows a validation error until you replace it with a Model node that
 uses **Plain text** responses and holds the instructions in its system prompt.
-Workflows run from **Run**, **Test cases** or Blueprint mode in Conversation.
+Workflows run from **Run** on the canvas or the **Run** tab.
 
 ## Examples
 
-The first time the app connects, the Blueprints workspace gets nine example
-blueprints, with sample files in `tool-workspace/examples/`:
+The first time the app connects, the **Examples** project gets nine example
+blueprints, with sample files in `tool-workspace/examples/`. To keep your own
+version, start a project from **Templates** instead of editing an example. The
+examples are:
 
 - **Example A · Summarize one file**: try folder `examples/documents` and file
   `report.md`. It saves `summary.md`.
@@ -123,7 +176,7 @@ one. Each example is saved once; one you delete does not come back.
 
 ## Connections
 
-**Connections** (beside Recent runs in the Blueprints library) shows every
+**Connections** (beside Recent runs in an open project) shows every
 saved blueprint as a card and every Run blueprint or For each step as a line to
 the blueprint it runs, labeled with the step and the revision it pins. Callers
 are on the left and the blueprints they run on the right. A dashed amber line
@@ -151,10 +204,10 @@ already calls the caller cannot be chosen, since the two would call each other.
 - **Train adapter** queues a LoRA adapter on a base checkpoint from a Training
   dataset after you approve it (the card shows the dataset, its rows, the
   checkpoint and the settings) and returns at once; follow the job in Training.
-- An **Input** can be a file or a folder. **Test cases** then shows a Choose
-  button that fills in the path. **Read files** can take an optional `names`
+- An **Input** can be a file or a folder. The paperclip on the
+  **Run** tab fills in the path. **Read files** can take an optional `names`
   list: when it is not empty, only those files in the folder are read.
-- **Run automatically…** (in Test cases, for a saved blueprint) starts the
+- **Run automatically…** (on the Run tab, for a published blueprint) starts the
   latest revision on a schedule (every day at a time, or every few minutes) or
   when new files arrive in a folder and stay unchanged for a few seconds. A
   folder trigger passes the folder to one Input and the new file names to
@@ -222,7 +275,7 @@ each read or write asks for approval:
 
 Workflows nest at most three levels deep, and a blueprint cannot call itself.
 Runs with Tool, Files or Workflow steps start only from the desktop app.
-Approvals that a child asks for appear on the parent step, in Test cases, and
+Approvals that a child asks for appear on the parent step, on the Run tab and
 on the canvas. While a For each step runs, the canvas shows `12 / 200` on the
 node, and the run trace lists the items (the first 200, then a count of the rest).
 
@@ -306,7 +359,7 @@ queued runs and executes one at a time. Linked dataset snapshots are limited to
 
 ## Tool requests and approvals
 
-Choose **Tool mode** in Conversation and load a supported local model from the
+Choose **Tool mode** in Chat and load a supported local model from the
 model toolbar. Send a task and follow up in the same conversation, or choose
 **New task** for a fresh context. **Task history** opens a recent turn.
 Select **+** (or drop files) to attach files to a task; they work as in Chat
