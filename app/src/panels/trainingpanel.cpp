@@ -133,6 +133,7 @@ private:
 #include <QLabel>
 #include <QLineEdit>
 #include <QPlainTextEdit>
+#include <QPointer>
 #include <QPushButton>
 #include "widgets/button.h"
 #include <QSpinBox>
@@ -805,7 +806,9 @@ void TrainingPanel::deleteRun() {
     const bool adapter=!m_displayedJob.value("adapter_id").toString().isEmpty();
     if (!Ui::confirmRemoval(this,"Delete run?",QString("Delete “%1” from your training runs? Its measurements and event log are removed.%2")
                                                  .arg(name,adapter?"\n\nThe adapter it saved stays in Library.":""))) return;
-    m_client->remove("/training/jobs/"+id,[this,id,name](int status,const QJsonDocument &doc) {
+    // The client outlives this panel, so any reply here can arrive after the panel is gone.
+    m_client->remove("/training/jobs/"+id,[this,panel=QPointer<TrainingPanel>(this),id,name](int status,const QJsonDocument &doc) {
+        if (!panel) return;
         if (status!=204 && status!=200) {
             const auto detail=doc.object().value("detail").toString();
             setStatus(QString("Could not delete “%1”%2").arg(name,detail.isEmpty()?QString(" (HTTP %1).").arg(status):": "+detail),"error");
@@ -1031,7 +1034,8 @@ void TrainingPanel::refreshOptions() {
 
 void TrainingPanel::refreshCapabilities() {
     if (!m_client || !m_client->isReady()) return;
-    m_client->get("/training/capabilities", [this](int status, const QJsonDocument &doc) {
+    m_client->get("/training/capabilities", [this,panel=QPointer<TrainingPanel>(this)](int status, const QJsonDocument &doc) {
+        if (!panel) return;
         if (status != 200 || !doc.isObject()) return;   // older backend: keep every option
         m_quantizationAvailable = doc.object()["quantization"].toBool(true);
         m_quantizationDetail = doc.object()["quantization_detail"].toString();
@@ -1071,7 +1075,8 @@ void TrainingPanel::applyQuantizationAvailability() {
 
 void TrainingPanel::refreshModels() {
     if (!m_client || !m_client->isReady()) return;
-    m_client->get("/models", [this](int status, const QJsonDocument &doc) {
+    m_client->get("/models", [this,panel=QPointer<TrainingPanel>(this)](int status, const QJsonDocument &doc) {
+        if (!panel) return;
         if (status != 200 || !doc.isArray()) { setStatus("Could not refresh the model list. Your current selection is preserved.","warn",false); return; }
         const auto prev=m_modelCombo->currentText();
         auto *draft=m_runDialog->isConfiguring()?qobject_cast<QComboBox *>(m_runDialog->editor("baseModel")):nullptr;
@@ -1112,7 +1117,8 @@ QString TrainingPanel::datasetName(const QString &id) const {
 
 void TrainingPanel::refreshDatasets(const QString &selectId) {
     if (!m_client || !m_client->isReady()) return;
-    m_client->get("/datasets", [this, selectId](int status, const QJsonDocument &doc) {
+    m_client->get("/datasets", [this,panel=QPointer<TrainingPanel>(this),selectId](int status, const QJsonDocument &doc) {
+        if (!panel) return;
         if (status != 200 || !doc.isArray()) { setStatus("Could not refresh datasets. Your current selection is preserved.","warn",false); return; }
         const auto prev=m_datasetCombo->currentText();
         auto *draft=m_runDialog->isConfiguring()?qobject_cast<QComboBox *>(m_runDialog->editor("dataset")):nullptr;
@@ -1255,7 +1261,8 @@ void TrainingPanel::onStart() {
     m_startButton->setText("Preparing…");
     setStatus("Submitting training job…");
     m_client->post("/training/start", body,
-        [this,previousJob](int status, const QJsonDocument &doc) {
+        [this,panel=QPointer<TrainingPanel>(this),previousJob](int status, const QJsonDocument &doc) {
+            if (!panel) return;
             if (status != 202) {
                 m_runs->setEnabled(true);
                 m_startButton->setEnabled(true);
@@ -1305,8 +1312,8 @@ void TrainingPanel::onStop() {
     addRunEvent("Stop requested. Waiting for the current step to finish.","warn",m_jobId);
     const auto id=m_jobId;
     m_client->post("/training/cancel/" + id, QJsonObject(),
-        [this,id](int status, const QJsonDocument &) {
-            if (m_jobId != id) return;
+        [this,panel=QPointer<TrainingPanel>(this),id](int status, const QJsonDocument &) {
+            if (!panel || m_jobId != id) return;
             if (status == 200) {
                 setStatus("Cancelling…");
             } else {
@@ -1326,7 +1333,8 @@ void TrainingPanel::onPollStatus() {
     const QString id=m_jobId;
     m_pollPending=true;
     m_client->get("/training/status/" + id,
-        [this,id](int status, const QJsonDocument &doc) {
+        [this,panel=QPointer<TrainingPanel>(this),id](int status, const QJsonDocument &doc) {
+            if (!panel) return;
             m_pollPending=false;
             if (m_jobId != id) return;
             if (status != 200 || !doc.isObject()) {
@@ -1493,8 +1501,8 @@ void TrainingPanel::renderJob(const QJsonObject &job) {
 void TrainingPanel::refreshJobs() {
     if (!m_client || !m_client->isReady()) return;
     const int request=++m_jobsRequest;
-    m_client->get("/training/jobs",[this,request](int status,const QJsonDocument &doc) {
-        if (request!=m_jobsRequest) return;
+    m_client->get("/training/jobs",[this,panel=QPointer<TrainingPanel>(this),request](int status,const QJsonDocument &doc) {
+        if (!panel || request!=m_jobsRequest) return;
         if (status!=200 || !doc.isArray()) { setStatus("Could not refresh training runs. Existing measurements are preserved.","warn",false); return; }
         m_jobs=doc.array(); m_jobsKnown=true;
         bool selectedExists=false;
@@ -1734,7 +1742,8 @@ void TrainingPanel::reuseRun() {
 void TrainingPanel::refreshTelemetry() {
     if (m_telemetryPending || !m_client || !m_client->isReady()) return;
     m_telemetryPending=true;
-    m_client->get("/training/telemetry",[this](int status,const QJsonDocument &doc) {
+    m_client->get("/training/telemetry",[this,panel=QPointer<TrainingPanel>(this)](int status,const QJsonDocument &doc) {
+        if (!panel) return;
         m_telemetryPending=false;
         applyTelemetry(status==200 && doc.isObject()?doc.object():QJsonObject());
     });
