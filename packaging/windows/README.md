@@ -42,7 +42,7 @@ The installation root is `%LOCALAPPDATA%/Programs/Magnite`; user data stays in
 
 All display labels derive from `_version.py`. Native numeric fields map the
 canonical major/minor/patch (missing patch becomes zero) plus UPDATE_SEQUENCE:
-`v0.2-preview`, sequence 2 → `0.2.0.2`. Each field is limited to 65535.
+`v0.3-preview`, sequence 3 → `0.3.0.3`. Each field is limited to 65535.
 The executable version resource and installer numeric version use this mapping.
 Stable identity parsing remains Phase 4.
 

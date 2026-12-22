@@ -188,7 +188,6 @@ HubFilterDialog::HubFilterDialog(const HubFilters &filters, const QString &defau
     auto *reset = new Button("Reset", this);
     reset->setObjectName("hubFilterReset");
     reset->setAutoDefault(false);
-    reset->setProperty("outlined", true);
     connect(reset, &QPushButton::clicked, this, [this] {
         m_filters = HubFilters{};
         m_filters.task = m_defaultTask;
@@ -199,7 +198,6 @@ HubFilterDialog::HubFilterDialog(const HubFilters &filters, const QString &defau
     auto *cancel = new Button("Cancel", this);
     cancel->setAutoDefault(false);
     cancel->setObjectName("hubFilterCancel");
-    cancel->setProperty("outlined", true);
     connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
     buttons->addWidget(cancel);
     m_show = new Button({}, this);
