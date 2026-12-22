@@ -33,6 +33,7 @@ signals:
     void workflowMenuRequested(const QString &id, const QPoint &globalPosition);
 
 private:
+    void showFolder(const QString &folder);
     void showRuns(const QJsonArray &runs);
 
     BlueprintPreview *m_preview;
@@ -41,7 +42,8 @@ private:
     QJsonArray m_workflows;
     QListWidget *m_workflowList;
     QTreeView *m_files;
-    QFileSystemModel *m_fileModel;
+    QFileSystemModel *m_fileModel = nullptr;
+    QString m_shownFolder;   // empty while the folder is missing
     QLabel *m_filesNote;
     QWidget *m_reveal;
     QListWidget *m_runList;
