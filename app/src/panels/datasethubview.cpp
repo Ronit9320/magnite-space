@@ -656,7 +656,6 @@ void DatasetHubView::renderDetails() {
     // ---- Heading: Hugging Face and Download for training; the name, In library, one line of facts.
     auto *page = new Button("Hugging Face", m_page);
     page->setObjectName("datasetDetailPage");
-    page->setProperty("outlined", true);
     page->setProperty("themeIcon", "external-link");
     page->setIcon(Theme::coloredIcon("external-link", QColor(Theme::textSecondary()), 14));
     page->setAccessibleName("Open " + repo + " on Hugging Face");

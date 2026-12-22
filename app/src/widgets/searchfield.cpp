@@ -8,10 +8,9 @@
 #include <QLabel>
 
 SearchField::SearchField(QWidget *parent)
-    : Button(parent), m_placeholder(new QLabel(tr("Search chats, models, adapters, runs, blueprints…"), this)),
+    : Button(parent), m_placeholder(new QLabel(tr("Search chats, models, runs, blueprints…"), this)),
       m_hint(UiKit::keycap(tr("Ctrl K"), this)), m_icon(new QLabel(this)) {
     setObjectName("globalSearch");
-    setProperty("outlined", true);
     setCursor(Qt::PointingHandCursor);
     setFocusPolicy(Qt::StrongFocus);
     setFixedHeight(32);
@@ -41,7 +40,7 @@ QString SearchField::placeholderText() const { return m_placeholder->text(); }
 void SearchField::setOpen(bool open) {
     if (m_open == open) return;
     m_open = open;
-    setProperty("outlined", open ? QVariant(QStringLiteral("accent")) : QVariant(true));
+    setProperty("activeOutline", open);
     for (auto *part : {m_placeholder, m_hint, m_icon}) part->setVisible(!open);
     update();
 }

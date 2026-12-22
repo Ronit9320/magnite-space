@@ -120,7 +120,6 @@ Button *rowButton(const QString &text, QWidget *parent, const QString &name = {}
     auto *button = new Button(text, parent);
     if (!name.isEmpty()) button->setObjectName(name);
     button->setAutoDefault(false);
-    button->setProperty("outlined", true);   // DL3: outlined actions
     return button;
 }
 
@@ -133,9 +132,10 @@ QString shortTitle(const QString &repo, const QString &file) {
 QString publisher(const QString &repo) { return repo.contains('/') ? repo.section('/', 0, 0) : QString(); }
 
 // One download (DL3): a box tile, the title and a sub-line ("publisher · …"), an optional bar under them,
-// the time at the right of the text, then the actions.
+// the time at the right of the text, then the actions. With no bar (`centred`) the time lines up with the actions;
+// over a bar it sits on the title's line.
 struct RowParts { QFrame *frame; QLabel *title; QLabel *sub; QLabel *time; QHBoxLayout *actions; QVBoxLayout *text; };
-RowParts downloadRow(QWidget *parent, bool first, const QString &repo, const QString &title, const QString &sub, const QString &time) {
+RowParts downloadRow(QWidget *parent, bool first, const QString &repo, const QString &title, const QString &sub, const QString &time, bool centred) {
     RowParts parts{};
     parts.frame = row(parent, first);
     parts.frame->setProperty("repo", repo);
@@ -161,11 +161,12 @@ RowParts downloadRow(QWidget *parent, bool first, const QString &repo, const QSt
     parts.time = label(time, "downloadTime", parts.frame);
     parts.time->setWordWrap(false);
     parts.time->setVisible(!time.isEmpty());
-    top->addWidget(parts.time, 0, Qt::AlignTop);
+    if (!centred) top->addWidget(parts.time, 0, Qt::AlignTop);
     parts.text->addLayout(top);
     parts.sub = label(sub, "hubSmallMeta", parts.frame);
     parts.text->addWidget(parts.sub);
     line->addLayout(parts.text, 1);
+    if (centred) line->addWidget(parts.time, 0, Qt::AlignVCenter);
     parts.actions = new QHBoxLayout;
     parts.actions->setSpacing(8);
     line->addLayout(parts.actions);
@@ -328,7 +329,7 @@ void DownloadsPanel::renderPending() {
         QWidget *host = group->parentWidget();
         const bool frontOfQueue = waiting && firstQueued;
         auto parts = downloadRow(host, waiting ? firstQueued : firstRunning, item.repo, shortTitle(item.repo, item.file), {},
-                                 waiting ? (frontOfQueue ? QStringLiteral("Next") : QString()) : DownloadManager::formatEta(item));
+                                 waiting ? (frontOfQueue ? QStringLiteral("Next") : QString()) : DownloadManager::formatEta(item), waiting);
         (waiting ? firstQueued : firstRunning) = false;
         auto *pill = new QLabel(DownloadManager::stateLabel(item.state), parts.frame);   // read by screen readers with the row
         pill->setObjectName(pillName(item.state));
@@ -392,7 +393,7 @@ void DownloadsPanel::renderPartials() {
         QStringList sub;
         if (!publisher(repo).isEmpty()) sub << publisher(repo);
         sub << ModelCard::formatBytes(qint64(partial.value("bytes").toDouble())) + " already downloaded";
-        auto parts = downloadRow(host, first, repo, shortTitle(repo, {}), sub.join(" · "), when(modified));
+        auto parts = downloadRow(host, first, repo, shortTitle(repo, {}), sub.join(" · "), when(modified), true);
         first = false;
         auto *resume = rowButton("Resume", parts.frame);
         resume->setAccessibleName("Resume download " + repo);
@@ -425,7 +426,7 @@ void DownloadsPanel::renderHistory() {
         if (item.bytesTotal > 0) sub << ModelCard::formatBytes(done ? item.bytesTotal : item.bytesDone) +
                                           (done ? QString() : " of " + ModelCard::formatBytes(item.bytesTotal));
         if (!done && !item.message.isEmpty()) sub << item.message;   // DL6: the reason beside "Failed"
-        auto parts = downloadRow(host, first, item.repo, shortTitle(item.repo, item.file), sub.join(" · "), done ? when(item.finished) : QString());
+        auto parts = downloadRow(host, first, item.repo, shortTitle(item.repo, item.file), sub.join(" · "), done ? when(item.finished) : QString(), true);
         first = false;
         if (!done) {
             // DL6: "Failed" (or "Cancelled") in the error tone where the time would be; the time moves to the tooltip.
@@ -458,8 +459,11 @@ void DownloadsPanel::renderHistory() {
             connect(open, &QPushButton::clicked, this, [this, repo = item.repo] { emit openRepository(repo); });
             parts.actions->addWidget(open);
         }
-        auto *remove = rowButton("×", parts.frame, "downloadRemove");
-        remove->setProperty("outlined", false);
+        auto *remove = rowButton({}, parts.frame, "downloadRemove");
+        remove->setProperty("themeIcon", "x");
+        remove->setProperty("themeIconSize", 14);
+        remove->setIcon(Theme::coloredIcon("x", QColor(Theme::textMuted()), 14));
+        remove->setIconSize(QSize(14, 14));
         remove->setFlat(true);
         remove->setToolTip("Remove from history");
         remove->setAccessibleName("Remove " + item.repo + " from history");

@@ -10,7 +10,6 @@
 #include <QCoreApplication>
 #include <QHBoxLayout>
 #include <QLabel>
-#include <QLocale>
 #include <QPainter>
 #include <QScreen>
 #include <QVBoxLayout>
@@ -37,19 +36,12 @@ AppStatusBar::AppStatusBar(AppState *state, QWidget *parent)
     m_restart->hide();
     connect(m_restart, &QPushButton::clicked, this, &AppStatusBar::restartRequested);
     m_row->addWidget(m_restart);
-    // AS3: the three-dot loader beside the model while it loads.
-    m_modelDots = new BusyDots(12, this);
-    m_modelDots->setRunning(false);
-    m_row->addWidget(m_modelDots);
-    m_model = makeItem("model");
     m_activityRow = new QHBoxLayout;
     m_activityRow->setContentsMargins(0, 0, 0, 0);
     m_activityRow->setSpacing(4);
     m_row->addLayout(m_activityRow);
     m_row->addStretch(1);
-    m_gpu = makeItem("gpu");
     m_version = makeItem("version");
-    applyTelemetry({});
     setVersion(QCoreApplication::applicationVersion());
     connect(m_state, &AppState::changed, this, &AppStatusBar::sync);
     sync();
@@ -80,14 +72,7 @@ QPushButton *AppStatusBar::makeItem(const QString &kind, const QString &id) {
     return item;
 }
 
-QString AppStatusBar::formatBytes(qint64 bytes) {
-    if (bytes < 0) return {};
-    const double gb = bytes / 1e9;
-    if (gb >= 1) return QLocale(QLocale::English).toString(gb, 'f', gb >= 10 ? 0 : 1) + " GB";
-    return QLocale(QLocale::English).toString(qRound(bytes / 1e6)) + " MB";
-}
-
-QString AppStatusBar::hardwareText(const QJsonObject &telemetry, bool compact) {
+QString AppStatusBar::hardwareText(const QJsonObject &telemetry) {
     const auto gpu = telemetry["utilization_percent"];
     const bool cpu = !gpu.isDouble() && telemetry["cpu_percent"].isDouble();
     const double percent = (cpu ? telemetry["cpu_percent"] : gpu).toDouble(-1);
@@ -96,19 +81,9 @@ QString AppStatusBar::hardwareText(const QJsonObject &telemetry, bool compact) {
     const double used = telemetry["used_bytes"].toDouble(-1), total = telemetry["total_bytes"].toDouble(-1);
     if (used >= 0 && total > 0) {
         const QString kind = telemetry["kind"].toString(cpu ? "RAM" : "VRAM");
-        // The full reading is the one Home and Training show; the status bar uses the short pair.
-        text += QString(" · %1 %2").arg(kind, compact ? memoryShort(used, total) : memoryUse(used, total));
+        text += QString(" · %1 %2").arg(kind, memoryUse(used, total));
     }
     return text;
-}
-
-void AppStatusBar::applyTelemetry(const QJsonObject &telemetry) {
-    const QString text = hardwareText(telemetry, true);
-    const QString full = hardwareText(telemetry);
-    m_gpu->setText(text);
-    const QString detail = telemetry["detail"].toString(tr("Hardware readings"));
-    m_gpu->setToolTip(full == text ? detail : full + "\n" + detail);
-    m_gpu->setAccessibleName(full);
 }
 
 void AppStatusBar::setVersion(const QString &version) {
@@ -143,29 +118,6 @@ void AppStatusBar::sync() {
     m_backend->setIcon(busy ? QIcon() : dot(backendState == AppState::Backend::Ready ? Theme::statusSuccess()
                                             : backendState == AppState::Backend::Stopped ? Theme::statusError() : Theme::statusWarning()));
     m_backend->setIconSize(QSize(8, 8));
-
-    // The model.
-    const auto loaded = m_state->loadedModel();
-    QString model;
-    switch (m_state->model()) {
-    case AppState::Model::None: model = tr("No model loaded"); break;
-    case AppState::Model::Loading: model = tr("Loading %1").arg(loaded.name); break;
-    case AppState::Model::Loaded:
-        model = loaded.name + " · " + loaded.engine + (loaded.memoryBytes > 0 ? " · " + formatBytes(loaded.memoryBytes) : QString());
-        break;
-    case AppState::Model::Generating: model = tr("Responding"); break;
-    case AppState::Model::Failed: model = tr("Load failed"); break;   // the reason is in the tooltip and the composer
-    }
-    const auto modelState = m_state->model();
-    m_model->setText(fontMetrics().elidedText(model, Qt::ElideMiddle, 320));
-    m_model->setToolTip(modelState == AppState::Model::Failed ? tr("%1 could not be loaded: %2").arg(loaded.name, m_state->modelError()) : model);
-    m_modelDots->setRunning(modelState == AppState::Model::Loading);
-    // An orange dot while a reply is written, a red one when a load failed (mockup 15).
-    m_model->setIcon(modelState == AppState::Model::Generating ? dot(Theme::accentPrimary())
-                     : modelState == AppState::Model::Failed ? dot(Theme::statusError()) : QIcon());
-    m_model->setIconSize(QSize(8, 8));
-    m_model->setAccessibleName(tr("Model: %1").arg(model));
-    m_model->setProperty("tone", m_state->model() == AppState::Model::Failed ? "error" : "");
 
     // Background work: one item per activity, only while it exists.
     QSet<QString> live;
@@ -240,7 +192,7 @@ QString AppStatusBar::itemTooltip(const QString &kind) const {
 
 QString AppStatusBar::itemText(const QString &kind) const {
     for (auto *item : findChildren<QPushButton *>("statusItem"))
-        if (!item->isHidden() && item->property("statusKind").toString() == kind) return kind == "gpu" || kind == "backend" || kind == "version" || item->toolTip().isEmpty() ? item->text() : item->toolTip();
+        if (!item->isHidden() && item->property("statusKind").toString() == kind) return kind == "backend" || kind == "version" || item->toolTip().isEmpty() ? item->text() : item->toolTip();
     return {};
 }
 
@@ -264,7 +216,6 @@ DownloadsPopover::DownloadsPopover(AppState *state, QWidget *parent)
     auto *open = new Button(tr("Open Downloads"), this);
     open->setObjectName("downloadsPopoverOpen");
     open->setAutoDefault(false);
-    open->setProperty("outlined", true);
     connect(open, &QPushButton::clicked, this, [this] {
         hide();
         emit openDownloadsRequested();

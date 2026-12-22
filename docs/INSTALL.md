@@ -1,8 +1,9 @@
 # Installation
 
-The current release is **magnite-spacev0.2 (v0.2-preview)**, a development
-preview with packages for Linux, macOS and Windows on the
-[releases page](https://github.com/Ronit9320/magnite_llm/releases). Each package
+This guide covers **magnite-spacev0.3 (v0.3-preview)**, a development preview
+for Linux, macOS and Windows. It is not published yet: until it is, the
+[releases page](https://github.com/Ronit9320/magnite_llm/releases) has
+v0.2-preview, so use that version in the file names below. Each package
 bundles Qt and its own Python runtime and updates itself
 from Settings → Updates. Source builds are described below.
 
@@ -10,9 +11,9 @@ from Settings → Updates. Source builds are described below.
 
 | Platform | Package | First launch |
 | --- | --- | --- |
-| Linux x86-64, glibc 2.35+ | `Magnite-v0.2-preview-linux-x86_64.AppImage` | `chmod +x` it, keep it in a folder you can write to, and run it. Without FUSE, run it with `--appimage-extract-and-run`. [Tester notes](../packaging/TESTING.md) |
-| macOS 14+, Apple silicon | `Magnite-v0.2-preview-arm64.dmg` | Drag it to Applications, then approve it once. [First launch on macOS](MACOS_FIRST_LAUNCH.md) |
-| Windows 10 (1809+) / 11, x64 | `Magnite-v0.2-preview-windows-x86_64-setup.exe` | Per-user installer; approve it once. [First launch on Windows](WINDOWS_FIRST_LAUNCH.md) |
+| Linux x86-64, glibc 2.35+ | `Magnite-v0.3-preview-linux-x86_64.AppImage` | `chmod +x` it, keep it in a folder you can write to, and run it. Without FUSE, run it with `--appimage-extract-and-run`. [Tester notes](../packaging/TESTING.md) |
+| macOS 14+, Apple silicon | `Magnite-v0.3-preview-arm64.dmg` | Drag it to Applications, then approve it once. [First launch on macOS](MACOS_FIRST_LAUNCH.md) |
+| Windows 10 (1809+) / 11, x64 | `Magnite-v0.3-preview-windows-x86_64-setup.exe` | Per-user installer; approve it once. [First launch on Windows](WINDOWS_FIRST_LAUNCH.md) |
 
 Compare each download with the release's `SHA256SUMS` before opening it. The
 macOS and Windows packages are not signed with Apple or Microsoft certificates
@@ -121,7 +122,7 @@ and your data stays where it is.
 - **Windows:** updates need the copy made by the installer. The new installer runs
   silently over it; a version that installs but doesn't start is reported, not
   rolled back.
-- v0.1-preview cannot update to v0.2-preview in place (the data format changed).
+- v0.1-preview cannot update to v0.2-preview or later in place (the data format changed).
   Download the new AppImage; it opens your existing data.
 
 For source builds: stop running jobs and close the app. Back up the application

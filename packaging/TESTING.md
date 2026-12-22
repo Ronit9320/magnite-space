@@ -1,6 +1,6 @@
-# Magnite Space v0.2-preview testing (Linux)
+# Magnite Space v0.3-preview testing (Linux)
 
-This is an unfinished Linux x86-64 development preview (magnite-spacev0.2).
+This is an unfinished Linux x86-64 development preview (magnite-spacev0.3).
 Blueprints and Tool mode are not included in this release.
 
 The package contains Qt, isolated Python, CPU llama.cpp/PyTorch, LoRA/PEFT and
@@ -8,8 +8,8 @@ RAG dependencies. It excludes model weights, CUDA, vLLM and Ollama. Initial mode
 and embedding downloads require internet access. CPU training suits small tests.
 
 ```sh
-chmod +x Magnite-v0.2-preview-linux-x86_64.AppImage
-./Magnite-v0.2-preview-linux-x86_64.AppImage
+chmod +x Magnite-v0.3-preview-linux-x86_64.AppImage
+./Magnite-v0.3-preview-linux-x86_64.AppImage
 ```
 
 If FUSE is unavailable, add `--appimage-extract-and-run`. Extracted `AppRun` can
@@ -27,7 +27,7 @@ Keep testing stores separate from existing work:
 MAGNITE_HOME="$HOME/.magnite-testing" \
 XDG_CONFIG_HOME="$HOME/.config/magnite-testing" \
 HF_HOME="$HOME/.cache/magnite-testing-hf" \
-./Magnite-v0.2-preview-linux-x86_64.AppImage
+./Magnite-v0.3-preview-linux-x86_64.AppImage
 ```
 
 Without these overrides the package shares the normal application store and

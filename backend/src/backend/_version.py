@@ -1,9 +1,9 @@
 """Canonical application release identity; consumed by CMake and packaging too."""
 import re
 
-RELEASE_VERSION = "v0.2-preview"
+RELEASE_VERSION = "v0.3-preview"
 # The GitHub release title for this version.
-RELEASE_NAME = "magnite-spacev0.2"
+RELEASE_NAME = "magnite-spacev0.3"
 UPDATE_SEQUENCE = 2
 DATA_SCHEMA = 2
 

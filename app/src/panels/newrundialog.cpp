@@ -210,7 +210,6 @@ void NewRunDialog::build() {
     method->hide();
     auto *methodTabs = new SegmentedTabBar(body);
     methodTabs->setObjectName("trainingDraftMethodTabs");
-    methodTabs->setProperty("outlined", true);
     methodTabs->setExpanding(true);
     methodTabs->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     methodTabs->addTab("LoRA");
