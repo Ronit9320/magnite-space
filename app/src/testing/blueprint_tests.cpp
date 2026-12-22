@@ -561,7 +561,10 @@ int checkProjectCalls() {
             check(waitFor([&] { return !notices.isEmpty(); }) && QFileInfo(archive).size() > 0
                       && service.targets.contains("GET /blueprints/projects/invoices/export"),
                   "Export… saves the project's archive");
-            check(!notices.isEmpty() && notices.first().contains(archive) && notices.first().contains("1 workflow has unsaved edits"),
+            // The message shortens the home folder to ~, and Windows keeps its temporary folder in there.
+            const auto home = QDir::homePath();
+            const auto shown = archive.startsWith(home + "/") ? "~" + archive.mid(home.size()) : archive;
+            check(!notices.isEmpty() && notices.first().contains(shown) && notices.first().contains("1 workflow has unsaved edits"),
                   qUtf8Printable("it says where, and that unsaved edits are not in it: " + notices.join(" / ")));
             notices.clear();
             service.broken << "/blueprints/projects/invoices/export";
