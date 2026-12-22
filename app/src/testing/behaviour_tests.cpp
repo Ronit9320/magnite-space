@@ -58,7 +58,9 @@
 #include <QUrl>
 #include <cmath>
 #include <cstdio>
+#include <algorithm>
 #include <functional>
+#include <memory>
 
 namespace {
 int failures = 0;
@@ -1995,6 +1997,58 @@ void datasetLiveChecks() {
         view->backToList();
     }
 }
+
+// Closing Training while its requests are unanswered must not touch the panel that is gone. A stale reply
+// crashes only when the freed memory was reused, so run this with MallocScribble=1 to make a mistake certain.
+void trainingClosedChecks() {
+    RouteFixture fixture;
+    if (!fixture.listen(QHostAddress::LocalHost)) { check(false, "fixture listens"); return; }
+    fixture.routes["/models"] = "[]";
+    fixture.routes["/datasets"] = "[]";
+    fixture.routes["/training/capabilities"] = R"({"quantization":true})";
+    fixture.routes["/training/telemetry"] = R"({"accelerator":"SYSTEM","used_bytes":1,"total_bytes":2})";
+    const auto running = trainingJob("run1", "tone-v1", "running", "2026-12-04T10:00:00Z");
+    const auto done = trainingJob("run2", "tone-v2", "done", "2026-12-05T10:00:00Z");
+    BackendClient client;
+    client.setBaseUrl(QString("http://127.0.0.1:%1").arg(fixture.serverPort()));
+    // Opens the page, sends one more request, closes the page with it unanswered, then lets the reply arrive.
+    const auto close = [&](const QJsonObject &job, const QStringList &paths, const std::function<void(TrainingPanel &)> &act) {
+        fixture.requests.clear();
+        fixture.delays.clear();
+        fixture.routes["/training/jobs"] = json(QJsonArray{job});
+        fixture.routes["/training/status/run1"] = json(job);
+        if (!act) for (const auto &path : paths) fixture.delays[path.section(' ', 1)] = 400;
+        auto training = std::make_unique<TrainingPanel>();
+        training->resize(1300, 900);
+        training->setBackendClient(&client);
+        training->show();
+        if (act) {
+            auto *runs = training->findChild<QListWidget *>("trainingRuns");
+            check(waitFor([runs] { return runRowIds(runs).size() == 1; }), "the run is listed");
+            pump(60);
+            for (const auto &path : paths) fixture.delays[path.section(' ', 1)] = 400;
+            fixture.requests.clear();   // only a request sent from here on is still unanswered below
+            act(*training);
+        }
+        const auto sent = [&] { return std::all_of(paths.begin(), paths.end(), [&](const QString &path) { return fixture.requests.contains(path); }); };
+        check(waitFor(sent), "Training asks for " + paths.join(", ") + ": " + fixture.requests.join(", "));
+        training.reset();
+        pump(700);
+        check(true, "closing Training ignores the late reply to " + paths.join(", "));
+    };
+    close(running, {"GET /models", "GET /datasets", "GET /training/capabilities", "GET /training/telemetry", "GET /training/jobs"}, {});
+    close(running, {"GET /training/status/run1"}, [](TrainingPanel &) {});
+    fixture.routes["/training/cancel/run1"] = "{}";
+    close(running, {"POST /training/cancel/run1"}, [](TrainingPanel &training) {
+        if (auto *stop = runMenuAction(training, "Stop run")) stop->trigger();
+    });
+    fixture.routes["/training/jobs/run2"] = "";
+    fixture.codes["/training/jobs/run2"] = 204;
+    close(done, {"DELETE /training/jobs/run2"}, [](TrainingPanel &training) {
+        answerConfirmation(true);
+        if (auto *remove = runMenuAction(training, "Delete run…")) remove->trigger();
+    });
+}
 }
 
 int runBehaviourChecks() {
@@ -2012,6 +2066,7 @@ int runBehaviourChecks() {
     trainingStopChecks();
     runDeleteChecks();
     liveRunDeleteChecks();
+    trainingClosedChecks();
     baselineChooserChecks();
     runNameChecks();
     staleDatasetChecks();
