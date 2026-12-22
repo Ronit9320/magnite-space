@@ -14,6 +14,7 @@ panels, hands them the shared `BackendClient`, and wires the signals between the
 | The same class's HTTP half: runs, approvals, events, checkpoints | `blueprintbackend.cpp` (implements `BlueprintPreview`) |
 | Inspector and node settings | `blueprintinspector.*`, `blueprintnodefields.*`, `blueprintbindingfields.*`, `blueprintnodedialog.*` |
 | Top bar, quick-add, library dock, details | `blueprinttopbar.*`, `blueprintquickadd.*`, `blueprintlibrarydock.*`, `blueprintdetails.*` |
+| What Recents, Home, the status bar and the approval notice show about projects and runs | `blueprintactivity.*` (`BlueprintActivity`) |
 | Triggers and evaluations | `blueprintautomation.*` |
 | Workflow-to-workflow connections | `blueprintconnections.*` |
 | Canvas drawing (scene, items, minimap, style) | `../widgets/blueprint*.*` |
@@ -33,7 +34,7 @@ Tests: `../testing/blueprint_tests.cpp` (behaviour) and `../testing/blueprint_ed
 ## Other workspaces
 
 - Chat: `chatpanel` sends; `chatstore` persists conversations as files; `chattree` holds the
-  branching history; `messagerow`/`chatbubble` render. Tool mode and Blueprint conversation
-  modes are behind the feature flag.
+  branching history; `messagerow`/`chatbubble` render. Tool mode is behind the
+  feature flag.
 - Training: `trainingpanel` lists runs and follows the selected one (run view, inspector, comparison).
 - Knowledge: `ragpanel`; `ragparams` holds the query parameters that are shared and tested.

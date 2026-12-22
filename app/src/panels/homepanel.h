@@ -37,7 +37,8 @@ public:
     void setChatStore(ChatStore *store);
     // The model the chat picker remembers, offered as "Load <label>" when no model is loaded.
     void setLastModel(const QString &id, const QString &label);
-    // Blueprint runs, newest first: the first is the Continue card, all appear in Recent activity.
+    // Blueprint runs, newest first, each with its project's name as "project": the first is the Continue card,
+    // all appear in Recent activity.
     void setBlueprintRuns(const QJsonArray &runs);
     // The active training job as Training reports it (history, loss, config); empty when none runs.
     void setTrainingJob(const QJsonObject &job);
@@ -69,7 +70,7 @@ signals:
     void attachRequested();   // the prompt's +: a new chat that asks for files
     void newRunRequested();
     void findModelRequested();
-    void newBlueprintRequested();
+    void newBlueprintProjectRequested();
     void openChatRequested(const QString &id);
     void openRunRequested(const QString &id);
     void openDownloadsRequested();

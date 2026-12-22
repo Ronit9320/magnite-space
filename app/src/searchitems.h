@@ -11,7 +11,9 @@ QList<SearchItem> adapters(const QJsonArray &records);     // GET /adapters
 QList<SearchItem> datasets(const QJsonArray &records);     // GET /datasets
 QList<SearchItem> knowledge(const QJsonArray &records);    // GET /rag/documents
 QList<SearchItem> runs(const QJsonArray &jobs);            // GET /training/jobs
-QList<SearchItem> blueprints(const QJsonArray &revisions); // GET /blueprints
+// GET /blueprints and GET /blueprints/projects: the projects, then their workflows. A project's id is
+// "project:<id>", a workflow's is its own.
+QList<SearchItem> blueprints(const QJsonArray &revisions, const QJsonArray &projects = {});
 // The commands the palette offers (ids are routed by MainWindow::openSearchItem).
 QList<SearchItem> commands();
 // "Activate adapter support-tone-v1": one command per saved adapter (id "activate-adapter:<adapter id>").

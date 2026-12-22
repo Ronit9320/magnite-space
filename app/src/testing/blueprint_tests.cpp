@@ -2,7 +2,9 @@
 #include "testing/blueprint_test_support.h"
 
 #include "backend_client.h"
+#include "appstate.h"
 #include "backend_manager.h"
+#include "panels/blueprintactivity.h"
 #include "panels/blueprintautomation.h"
 #include "panels/blueprintconnections.h"
 #include "panels/blueprintnodefields.h"
@@ -410,6 +412,8 @@ struct ProjectService : QTcpServer {
     QSet<QString> broken;          // paths answered with a 500
     QHash<QString, QJsonObject> bodies;  // last body per "METHOD /path"
     QHash<QString, QJsonArray> nodes;    // a workflow's nodes, by its ID
+    QJsonArray runs;                     // GET /blueprints/runs, and /runs/<id>
+    QHash<QString, QJsonArray> approvals;  // GET /blueprints/runs/<id>/approvals
     QJsonArray listing{
         QJsonObject{{"id", "home"}, {"name", "My workflows"}, {"builtin", "workflows"}, {"tint", "orange"},
                     {"folder", "/data/tool-workspace"}, {"folder_exists", true}, {"workflow_count", 2}},
@@ -446,6 +450,20 @@ struct ProjectService : QTcpServer {
                     QByteArray answer = reply(200, QJsonDocument(QJsonArray{}));
                     if (broken.contains(path)) answer = reply(500, QJsonDocument(QJsonObject{{"detail", "database disk image is malformed"}}));
                     else if (method == "GET" && path == "/blueprints") answer = reply(200, QJsonDocument(saved));
+                    else if (method == "GET" && path == "/blueprints/runs") {
+                        QJsonArray listed;
+                        for (const auto &value : runs)
+                            if (!target.contains("active=true") || !value.toObject().contains("finished_at")) listed.append(value);
+                        answer = reply(200, QJsonDocument(listed));
+                    }
+                    else if (method == "GET" && path.endsWith("/events")) answer = reply(404, QJsonDocument(QJsonObject{}));
+                    else if (method == "GET" && path.endsWith("/approvals"))
+                        answer = reply(200, QJsonDocument(approvals.value(path.section('/', 3, 3))));
+                    else if (method == "GET" && path.startsWith("/blueprints/runs/")) {
+                        answer = reply(404, QJsonDocument(QJsonObject{{"detail", "Blueprint run not found"}}));
+                        for (const auto &value : runs)
+                            if (value.toObject()["id"] == path.section('/', 3, 3)) answer = reply(200, QJsonDocument(value.toObject()));
+                    }
                     else if (method == "GET" && path.startsWith("/blueprints/wf-"))
                         answer = reply(200, QJsonDocument(QJsonObject{{"id", path.section('/', 2, 2)}, {"revision", 1},
                             {"blueprint", QJsonObject{{"version", 1}, {"name", path.section('/', 2, 2)},
@@ -911,11 +929,117 @@ int checkProjectCalls() {
     }
     return failures;
 }
+
+// What Recents, Home, the status bar and the approval notice are told about projects and their runs.
+int checkActivity() {
+    int failures = 0;
+    auto check = [&failures](bool condition, const QString &message) {
+        failures += !condition;
+        fprintf(stderr, "[blueprints] %s %s\n", condition ? "ok:" : "FAIL:", qUtf8Printable(message));
+        return condition;
+    };
+    const auto waitFor = [](const std::function<bool()> &done) {
+        QElapsedTimer timer;
+        timer.start();
+        while (!done() && timer.elapsed() < 4000) pump(20);
+        return done();
+    };
+    const auto run = [](const QString &id, const QString &blueprint, const QString &name, const QString &status, int minute) {
+        const QJsonObject tool{{"id", "act"}, {"name", "Act"}, {"kind", "tool"}, {"inputs", QJsonObject{}}, {"outputs", QJsonObject{}}};
+        QJsonObject raw{{"id", id}, {"blueprint_id", blueprint}, {"name", name}, {"revision", 1}, {"mode", "local"},
+            {"status", status}, {"surface", "blueprints"}, {"steps", QJsonArray{}},
+            {"created_at", QString("2026-12-20T10:%1:00.000Z").arg(minute, 2, 10, QChar('0'))},
+            {"snapshot", QJsonObject{{"blueprint", QJsonObject{{"name", name}, {"nodes", QJsonArray{tool}}}}}}};
+        if (status == "passed") raw["finished_at"] = "2026-12-20T11:00:00.000Z";
+        return raw;
+    };
+    const auto entry = [](const QString &id, const QString &name, const QString &project) {
+        return QJsonObject{{"id", id}, {"name", name}, {"revision", 1}, {"project_id", project}};
+    };
+    ProjectService service;
+    service.listen(QHostAddress::LocalHost, 0);
+    service.saved = QJsonArray{entry("wf-a", "Read invoices", "invoices"), entry("wf-b", "Tidy notes", "home"), entry("wf-c", "Example A", "examples")};
+    auto task = run("task", "tool-chat", "Tool chat", "running", 50);
+    task["surface"] = "chat";
+    task["tool_chat"] = true;
+    service.runs = QJsonArray{task, run("later", "wf-a", "Read invoices", "queued", 40), run("asks", "wf-a", "Read invoices", "running", 30),
+                              run("old", "wf-b", "Tidy notes", "passed", 10)};
+    const QJsonObject action{{"target", "report.md"}, {"content", "done"}, {"bytes", 4}};
+    service.approvals["asks"] = {QJsonObject{{"id", "ok-1"}, {"node_id", "act"}, {"status", "pending"}, {"kind", "file"},
+                                             {"fingerprint", "f1"}, {"action", action}}};
+    BackendClient client;
+    client.setBaseUrl(QString("http://127.0.0.1:%1").arg(service.serverPort()));
+    BlueprintPreview live(client, nullptr);
+    AppState state;
+    BlueprintActivity activity(&live, &state);
+    QStringList asked;
+    QObject::connect(&activity, &BlueprintActivity::approvalNeeded, &live,
+                     [&asked](const QString &id, const QString &project) { asked << id + " " + project; });
+    const auto item = [&](const QString &id) {
+        for (const auto &row : activity.recents()) if (row.id == id) return row;
+        return RecentItem{};
+    };
+    const auto shown = [&] {
+        QStringList lines;
+        for (const auto &one : state.activities()) lines << one.kind + "|" + one.id + "|" + one.title + "|" + one.detail;
+        return lines.join("; ");
+    };
+    check(waitFor([&] { return item("invoices").live && !item("home").id.isEmpty(); }) && item("invoices").kind == "blueprint"
+              && item("invoices").title == "Invoice sorter" && !item("home").live
+              && item("home").updated == QDateTime::fromString("2026-12-20T10:10:00.000Z", Qt::ISODateWithMs),
+          "Recents lists projects, live while one of their runs is active, dated by their last run");
+    check(!activity.recents().isEmpty() && item("examples").id.isEmpty(), "a built-in project no one has run stays out of Recents");
+    check(waitFor([&] { return shown() == "blueprint|blueprint:invoices|Invoice sorter|needs approval · 1 more"; }),
+          "the status bar gets one item per project, the run that needs approval first: " + shown());
+    check(activity.activeRun("blueprint:invoices") == "asks", "that item opens the run waiting for approval");
+    pump(300);
+    check(asked == QStringList{"asks Invoice sorter"}, "a waiting action asks once, naming its project: " + asked.join(", "));
+    const auto runs = activity.runs();
+    QStringList ids;
+    for (const auto &value : runs) ids << value.toObject()["id"].toString() + ":" + value.toObject()["project"].toString();
+    check(ids == QStringList{"later:Invoice sorter", "asks:Invoice sorter", "old:My workflows"},
+          "Home gets each run with its project and no Tool mode task: " + ids.join(", "));
+    // A schedule starts a run while nothing on screen asks for runs.
+    activity.watch(500);
+    service.runs.prepend(run("scheduled", "wf-b", "Tidy notes", "running", 55));
+    check(waitFor([&] { return shown().contains("My workflows|Tidy notes"); }) && item("home").live,
+          "a run started by a schedule is noticed: " + shown());
+    service.approvals.clear();
+    service.runs = QJsonArray{run("scheduled", "wf-b", "Tidy notes", "passed", 55), run("later", "wf-a", "Read invoices", "passed", 40),
+                              run("asks", "wf-a", "Read invoices", "passed", 30), run("old", "wf-b", "Tidy notes", "passed", 10)};
+    for (const auto *id : {"scheduled", "later", "asks"}) live.loadRun(id);
+    check(waitFor([&] { return state.activities().isEmpty() && !item("invoices").live; }), "finished runs leave the status bar: " + shown());
+    service.runs.prepend(run("lost", "wf-a", "Read invoices", "running", 58));
+    const bool back = waitFor([&] { return !state.activities().isEmpty(); });
+    client.setBaseUrl({});
+    check(back && waitFor([&] { return state.activities().isEmpty(); }), "a stopped service leaves no run in the status bar");
+
+    // The panel's own entries for the rest of the app.
+    BlueprintPreview offline(nullptr, false);
+    BlueprintPanel panel(&offline);
+    panel.resize(1120, 720);
+    panel.show();
+    panel.newProject();
+    pump(60);
+    auto *dialog = panel.findChild<BlueprintNewProjectDialog *>();
+    check(dialog && dialog->isVisible(), "New blueprint project opens the New project dialog");
+    if (dialog) dialog->reject();
+    const auto sample = offline.recentRuns().first().toObject()["id"].toString();
+    check(!panel.showsRun(sample), "a run that is not open is not on screen");
+    panel.openRun(sample);
+    pump(60);
+    const bool there = panel.showsRun(sample);
+    panel.showLibrary();
+    pump(20);
+    check(there && !panel.showsRun(sample), "an open run is on screen until another page replaces it");
+    return failures;
+}
 }  // namespace
 
 int runBlueprintChecks(const QString &captures) {
     int failures = 0;
     failures += checkProjectCalls();
+    failures += checkActivity();
     failures += checkRunTabCalls();
     auto check = [&failures](bool condition, const char *message) {
         failures += !condition;
@@ -1236,7 +1360,7 @@ int runBlueprintChecks(const QString &captures) {
         pump();
     }
 
-    ConversationRunPanel chat(&preview, ConversationRunPanel::Mode::Tool);
+    ConversationRunPanel chat(&preview);
     chat.resize(900, 650);
     chat.show();
     chat.activate();
@@ -1343,7 +1467,7 @@ int runLiveBlueprintChecks(const QString &captures) {
     BlueprintPreview session(client, nullptr);
     BlueprintPanel panel(&session);
     ChatPanel chat;
-    auto *tasks = new ConversationRunPanel(&session, ConversationRunPanel::Mode::Tool);
+    auto *tasks = new ConversationRunPanel(&session);
     chat.setRunPanels(tasks);
     // The Run tab's workflow picker, shown or not (it is behind the canvas while a draft is published).
     const auto workflowPicker = [&panel]() -> QComboBox * {
@@ -1390,8 +1514,8 @@ int runLiveBlueprintChecks(const QString &captures) {
     capture(chat, "live-conversation-chat-dark");
     // Rewritten (projects, Phase 3): the Run tab replaced the Run a workflow page. The main window still opens
     // it by the old name.
-    panel.showConversation();
-    check(panel.showingConversation() && until([&] { return visibleText(panel, "Save a revision before starting a full run."); }) &&
+    panel.showRunTab();
+    check(panel.showingRunTab() && until([&] { return visibleText(panel, "Save a revision before starting a full run."); }) &&
           visibleButton(panel, "Start run") && !visibleButton(panel, "Start run")->isEnabled() && !visibleNamed<ModelPicker>(panel, "Model"),
           "the Run tab explains that a draft needs a saved revision");
     panel.showLibrary();

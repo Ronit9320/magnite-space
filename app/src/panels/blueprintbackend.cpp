@@ -917,6 +917,10 @@ void BlueprintPreview::refreshHistory(const QString &id) {
     if (live() && connected()) refreshRuns(id.isEmpty() ? "?limit=50" : "?blueprint_id=" + segment(id));
 }
 
+void BlueprintPreview::refreshActiveRuns() {
+    if (live() && connected()) refreshRuns("?active=true");
+}
+
 void BlueprintPreview::refreshRuns(const QString &query, bool openChat) {
     request("GET", "/blueprints/runs" + query, {}, [this, openChat](int status, const QJsonDocument &doc) {
         if (status != 200) return;

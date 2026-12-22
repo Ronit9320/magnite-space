@@ -1962,8 +1962,3 @@ void BlueprintPanel::changeEvent(QEvent *event) {
         if (m_bar->view() == BlueprintTopBar::View::RunHistory) refreshHistory();
     });
 }
-
-void BlueprintPanel::setConversationPanel(ConversationRunPanel *panel) {
-    // The Run tab does what this panel did. Nothing shows it, so it goes.
-    if (panel) panel->deleteLater();
-}

@@ -48,17 +48,17 @@ public:
     // The project launcher: every project, its details and the templates.
     void showProjects();
     void openProject(const QString &id);
-    // The page that names a new Blueprint (Home's "New blueprint" and the library's Create).
+    // The New project dialog; the project it makes opens (Home's "New blueprint project" and the launcher).
+    void newProject(const QString &templateId = {});
+    // The page that names a new Blueprint (the library's Create new).
     void showCreatePage();
     // Opens one saved Blueprint in the editor (search), on its canvas unless another view is asked for.
     void openBlueprint(const QString &id, BlueprintTopBar::View view = BlueprintTopBar::View::Build);
     // The Run tab: this workflow's, or (with none given) the open one's, else a workflow to choose.
     void showRunTab(const QString &blueprint = {});
     bool showingRunTab() const;
-    // The names the main window still uses for the page the Run tab replaced.
-    void setConversationPanel(ConversationRunPanel *panel);
-    void showConversation(const QString &blueprint = {}) { showRunTab(blueprint); }
-    bool showingConversation() const { return showingRunTab(); }
+    // This run's steps and approvals are on screen: on the Run tab, or followed on the canvas.
+    bool showsRun(const QString &id) const;
 
 protected:
     void changeEvent(QEvent *event) override;
@@ -69,7 +69,6 @@ protected:
 private:
     void showRecentRuns();
     void setupLibrary(QVBoxLayout *page);
-    void newProject(const QString &templateId);
     // The one place that keeps the project strip, its workflow tabs and the explorer in step with the open
     // project, the open workflow and the saved list. Called whenever any of those change.
     void syncProject();
@@ -262,9 +261,7 @@ private:
 class ConversationRunPanel : public QWidget {
     Q_OBJECT
 public:
-    // Blueprint is the mode the Blueprints Run tab replaced; the main window still names it.
-    enum class Mode { Tool, Blueprint };
-    explicit ConversationRunPanel(BlueprintPreview *preview, Mode mode = Mode::Tool, QWidget *parent = nullptr);
+    explicit ConversationRunPanel(BlueprintPreview *preview, QWidget *parent = nullptr);
     void activate();
     void modelChanged(bool changing);
     bool hasActiveTask() const;

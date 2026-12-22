@@ -222,7 +222,7 @@ void withWriteCard(ToolService &service, const std::function<void(QWidget &)> &i
     BackendClient client;
     client.setBaseUrl(QString("http://127.0.0.1:%1").arg(service.serverPort()));
     BlueprintPreview preview(client, nullptr);
-    ConversationRunPanel panel(&preview, ConversationRunPanel::Mode::Tool);
+    ConversationRunPanel panel(&preview);
     panel.resize(900, 700);
     panel.show();
     pump(200);
@@ -348,7 +348,7 @@ void anUnrecordedActionIsNotCalledCancelled(const Check &check) {
     BackendClient client;
     client.setBaseUrl(QString("http://127.0.0.1:%1").arg(service.serverPort()));
     BlueprintPreview preview(client, nullptr);
-    ConversationRunPanel panel(&preview, ConversationRunPanel::Mode::Tool);
+    ConversationRunPanel panel(&preview);
     panel.resize(900, 700);
     panel.show();
     pump(200);
@@ -368,7 +368,7 @@ void anUnsettledCardIsCheckedAgain(const Check &check) {
     BackendClient client;
     client.setBaseUrl(QString("http://127.0.0.1:%1").arg(service.serverPort()));
     BlueprintPreview preview(client, nullptr);
-    ConversationRunPanel panel(&preview, ConversationRunPanel::Mode::Tool);
+    ConversationRunPanel panel(&preview);
     panel.resize(900, 700);
     panel.show();
     pump(200);
@@ -394,7 +394,7 @@ void aReplyWithoutActionsIsFlagged(const Check &check) {
         BackendClient client;
         client.setBaseUrl(QString("http://127.0.0.1:%1").arg(service.serverPort()));
         BlueprintPreview preview(client, nullptr);
-        ConversationRunPanel panel(&preview, ConversationRunPanel::Mode::Tool);
+        ConversationRunPanel panel(&preview);
         panel.resize(900, 700);
         panel.show();
         pump(200);
@@ -434,7 +434,7 @@ void filesCanBeAttachedToATask(const Check &check) {
     BackendClient client;
     client.setBaseUrl(QString("http://127.0.0.1:%1").arg(service.serverPort()));
     BlueprintPreview preview(client, nullptr);
-    ConversationRunPanel panel(&preview, ConversationRunPanel::Mode::Tool);
+    ConversationRunPanel panel(&preview);
     panel.resize(900, 700);
     panel.show();
     pump(300);
@@ -642,7 +642,7 @@ void modeButtonsSitUnderTheComposer(const Check &check) {
     BackendClient client;
     BlueprintPreview preview(client, nullptr);
     ChatPanel chat;
-    auto *tool = new ConversationRunPanel(&preview, ConversationRunPanel::Mode::Tool);
+    auto *tool = new ConversationRunPanel(&preview);
     chat.setRunPanels(tool);
     chat.resize(1100, 760);
     chat.show();

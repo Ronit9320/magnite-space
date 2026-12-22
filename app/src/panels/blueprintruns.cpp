@@ -209,6 +209,12 @@ bool BlueprintPanel::showingRunTab() const {
     return m_pages->currentWidget() == m_workspace && m_bar->view() == BlueprintTopBar::View::Run;
 }
 
+bool BlueprintPanel::showsRun(const QString &id) const {
+    if (id.isEmpty() || !isVisible() || m_pages->currentWidget() != m_workspace) return false;
+    return m_bar->view() == BlueprintTopBar::View::Run ? m_runId == id
+           : m_bar->view() == BlueprintTopBar::View::Build && m_canvasRunId == id;
+}
+
 void BlueprintPanel::showRunTab(const QString &blueprint) {
     const auto open = openId();
     // With none named, the open workflow counts only while its project is the open one.

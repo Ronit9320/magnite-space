@@ -28,6 +28,7 @@
 #include "panels/chatbubble.h"
 #include "widgets/attachmenttray.h"
 #include "panels/blueprintpanel.h"
+#include "panels/blueprintactivity.h"
 #include "panels/blueprintpreview.h"
 #include "panels/homepanel.h"
 #include "panels/chathistorycontroller.h"
@@ -286,7 +287,10 @@ void MainWindow::setupUi() {
             // A run's activity opens that run; the bare item opens the workspace.
             if (id.startsWith("training:")) openTrainingRun(id.mid(9)); else switchPanel(PanelTraining);
         }
-        else if (kind == "blueprint") switchPanel(PanelBlueprints);
+        else if (kind == "blueprint") {
+            const auto run = m_blueprintActivity ? m_blueprintActivity->activeRun(id) : QString();
+            if (run.isEmpty()) switchPanel(PanelBlueprints); else openBlueprintRun(run);
+        }
         else if (kind == "indexing") openKnowledge();
         else if (kind == "model") { switchPanel(PanelChat); if (m_appState->model() == AppState::Model::None) m_chatPanel->openModelPicker(); }
         else if (kind == "gpu" || kind == "backend" || kind == "version") {
@@ -392,7 +396,7 @@ void MainWindow::setupUi() {
     m_homePanel->setChatStore(m_chatStore);
     connect(m_appState, &AppState::changed, this, &MainWindow::refreshHome);
     connect(m_libraryPanel, &LibraryPanel::organizationChanged, this, &MainWindow::refreshHome);
-    if (m_blueprintPreview) connect(m_blueprintPreview, &BlueprintPreview::runChanged, this, &MainWindow::refreshHome);
+    if (m_blueprintActivity) connect(m_blueprintActivity, &BlueprintActivity::changed, this, &MainWindow::refreshHome);
     connect(m_homePanel, &HomePanel::promptSubmitted, this, [this](const QString &text, bool toolMode) {
         if (m_chatPanel->isBusy()) return;
         switchPanel(PanelChat);
@@ -407,15 +411,11 @@ void MainWindow::setupUi() {
     connect(m_homePanel, &HomePanel::newRunRequested, this, [this] { switchPanel(PanelTraining); m_trainingPanel->openNewRun(); });
     connect(m_homePanel, &HomePanel::findModelRequested, this, [this] { openModels(ModelsTab::Discover); });
     connect(m_homePanel, &HomePanel::openDownloadsRequested, this, [this] { openModels(ModelsTab::Downloads); });
-    connect(m_homePanel, &HomePanel::newBlueprintRequested, this, [this] {
+    connect(m_homePanel, &HomePanel::newBlueprintProjectRequested, this, [this] {
         switchPanel(PanelBlueprints);
-        if (m_blueprintPanel) m_blueprintPanel->showCreatePage();
+        if (m_blueprintPanel) m_blueprintPanel->newProject();
     });
-    connect(m_homePanel, &HomePanel::openBlueprintRunRequested, this, [this](const QString &id) {
-        if (!m_blueprintPanel) return;
-        m_blueprintPanel->openRun(id);
-        switchPanel(PanelBlueprints);
-    });
+    connect(m_homePanel, &HomePanel::openBlueprintRunRequested, this, &MainWindow::openBlueprintRun);
     connect(m_homePanel, &HomePanel::openChatRequested, this, [this](const QString &id) {
         if (m_chatPanel->openChat(id)) switchPanel(PanelChat);
     });
@@ -658,13 +658,24 @@ void MainWindow::setupUi() {
     auto openRun=[this](const QString &id) { openTrainingRun(id); };
     connect(m_homePanel,&HomePanel::openRunRequested,this,openRun);
     connect(m_libraryPanel,&LibraryPanel::runDetailsRequested,this,openRun);
-    connect(m_history,&ChatHistoryList::itemOpenRequested,this,[this](const QString &kind,const QString &id) { if (kind=="run") openTrainingRun(id); });
+    connect(m_history,&ChatHistoryList::itemOpenRequested,this,[this](const QString &kind,const QString &id) {
+        if (kind=="run") openTrainingRun(id);
+        else if (kind=="blueprint") openBlueprintProject(id);
+    });
     connect(m_trainingPanel,&TrainingPanel::runsChanged,this,[this] {
         const auto runs = m_trainingPanel->recentRuns();
-        m_history->setExtraItems(runs);
+        refreshRecents();
         int live = 0; for (const auto &run : runs) live += run.live ? 1 : 0;
         m_sidebar->setNavCount(PanelTraining, live, live > 0);   // S4: Training ● 1 while a run trains
     });
+    if (m_blueprintActivity) {
+        connect(m_blueprintActivity, &BlueprintActivity::changed, this, &MainWindow::refreshRecents);
+        connect(m_blueprintActivity, &BlueprintActivity::approvalNeeded, this, [this](const QString &run, const QString &project) {
+            if (m_blueprintPanel->showsRun(run)) return;   // its approval card is already in front of the user
+            showToast(QString("%1 needs approval to continue.").arg(project), "attention", "Review", [this, run] { openBlueprintRun(run); });
+        });
+        m_blueprintActivity->watch();
+    }
     connect(m_homePanel,&HomePanel::storageChanged,this,[this](const QJsonObject &storage) {
         m_sidebar->profile()->setDataDirectory(storage.value("data_directory").toString());   // P1
     });
@@ -749,16 +760,12 @@ void MainWindow::setupUi() {
 void MainWindow::setUpBlueprints() {
     auto *blueprintPreview = new BlueprintPreview(*m_backendClient, this);
     m_blueprintPreview = blueprintPreview;
+    m_blueprintActivity = new BlueprintActivity(blueprintPreview, m_appState, this);
     m_blueprintPanel = new BlueprintPanel(blueprintPreview);
-    auto *toolMode = new ConversationRunPanel(blueprintPreview, ConversationRunPanel::Mode::Tool);
-    auto *blueprintMode = new ConversationRunPanel(blueprintPreview, ConversationRunPanel::Mode::Blueprint);
+    auto *toolMode = new ConversationRunPanel(blueprintPreview);
     m_chatPanel->setRunPanels(toolMode);
-    m_blueprintPanel->setConversationPanel(blueprintMode);   // "Run a workflow" lives in Blueprints
     connect(m_modelsPanel, &ModelsPanel::modelsChanged, blueprintPreview, &BlueprintPreview::refreshOptions);
-    connect(toolMode, &ConversationRunPanel::runRequested, this, [this](const QString &id) {
-        m_blueprintPanel->openRun(id);
-        switchPanel(PanelBlueprints);
-    });
+    connect(toolMode, &ConversationRunPanel::runRequested, this, &MainWindow::openBlueprintRun);
 }
 
 void MainWindow::switchPanel(int index) {
@@ -798,8 +805,13 @@ void MainWindow::refreshHome() {
     if (!m_homePanel) return;
     m_homePanel->setLastModel(m_chatPanel->chosenModelId(), m_chatPanel->chosenModelLabel());
     m_homePanel->setRecentActivity(m_libraryPanel->recentActivity(30));
-    const auto runs = m_blueprintPreview ? m_blueprintPreview->recentRuns() : QJsonArray{};
-    m_homePanel->setBlueprintRuns(runs);
+    if (m_blueprintActivity) m_homePanel->setBlueprintRuns(m_blueprintActivity->runs());
+}
+
+void MainWindow::refreshRecents() {
+    auto items = m_trainingPanel->recentRuns();
+    if (m_blueprintActivity) items += m_blueprintActivity->recents();
+    if (items != m_history->extraItems()) m_history->setExtraItems(items);
 }
 
 void MainWindow::openModels(ModelsTab tab, const QString &focusId) {
@@ -813,6 +825,19 @@ void MainWindow::openModels(ModelsTab tab, const QString &focusId) {
 void MainWindow::openTrainingRun(const QString &id) {
     switchPanel(PanelTraining);
     m_trainingPanel->showRun(id);
+}
+
+void MainWindow::openBlueprintRun(const QString &id) {
+    if (!m_blueprintPanel) return;
+    if (m_toast && m_toastText->property("tone") == "attention") m_toast->hide();   // answered by opening the run
+    m_blueprintPanel->openRun(id);
+    switchPanel(PanelBlueprints);
+}
+
+void MainWindow::openBlueprintProject(const QString &id) {
+    if (!m_blueprintPanel) return;
+    m_blueprintPanel->openProject(id);
+    switchPanel(PanelBlueprints);
 }
 
 void MainWindow::openSearch() {
@@ -837,10 +862,9 @@ void MainWindow::refreshSearchItems() {
     if (m_appState->backend() != AppState::Backend::Ready) return;
     const QList<QPair<QString, std::function<QList<SearchItem>(const QJsonArray &)>>> lists = {
         {"/models", SearchItems::models}, {"/adapters", SearchItems::adapters}, {"/datasets", SearchItems::datasets},
-        {"/rag/documents", SearchItems::knowledge}, {"/training/jobs", SearchItems::runs}, {"/blueprints", SearchItems::blueprints}};
-    const QStringList kinds = {"model", "adapter", "dataset", "knowledge", "run", "blueprint"};
+        {"/rag/documents", SearchItems::knowledge}, {"/training/jobs", SearchItems::runs}};
+    const QStringList kinds = {"model", "adapter", "dataset", "knowledge", "run"};
     for (int i = 0; i < lists.size(); ++i) {
-        if (kinds[i] == "blueprint" && !Features::blueprintsAndTools) continue;
         const QString kind = kinds[i];
         const auto convert = lists[i].second;
         m_backendClient->get(lists[i].first, [this, kind, convert](int status, const QJsonDocument &doc) {
@@ -851,6 +875,14 @@ void MainWindow::refreshSearchItems() {
             if (m_searchPalette) m_searchPalette->refresh();
         });
     }
+    if (!m_blueprintPreview) return;
+    m_backendClient->get("/blueprints/projects", [this](int listed, const QJsonDocument &projects) {
+        m_backendClient->get("/blueprints", [this, listed, projects](int status, const QJsonDocument &doc) {
+            if (status != 200) return;
+            m_searchIndex.setItems("blueprint", SearchItems::blueprints(doc.array(), listed == 200 ? projects.array() : QJsonArray{}));
+            if (m_searchPalette) m_searchPalette->refresh();
+        });
+    });
 }
 
 void MainWindow::openSearchItem(const SearchItem &item) {
@@ -872,6 +904,7 @@ void MainWindow::openSearchItem(const SearchItem &item) {
     } else if (kind == "run") {
         openTrainingRun(id);
     } else if (kind == "blueprint") {
+        if (id.startsWith("project:")) { openBlueprintProject(id.mid(8)); return; }
         if (!m_blueprintPanel) return;
         switchPanel(PanelBlueprints);
         m_blueprintPanel->openBlueprint(id);
@@ -912,7 +945,7 @@ void MainWindow::openSearchItem(const SearchItem &item) {
         } else if (id == "run-workflow") {
             if (!m_blueprintPanel) return;
             switchPanel(PanelBlueprints);
-            m_blueprintPanel->showConversation();
+            m_blueprintPanel->showRunTab();
         }
     }
 }
@@ -1230,10 +1263,11 @@ void MainWindow::onBackendError(QProcess::ProcessError error) {
 void MainWindow::showToast(const QString &message, const QString &tone, const QString &action,
                            std::function<void()> onAction) {
     // With Models › Downloads open the outcome is already in front of the user, in its list.
-    if (m_stack->currentIndex() == PanelModels && m_modelsWorkspace->currentTab() == ModelsTab::Downloads &&
+    const bool error = tone == "error", attention = tone == "attention";
+    if (!attention && m_stack->currentIndex() == PanelModels && m_modelsWorkspace->currentTab() == ModelsTab::Downloads &&
         m_workspacePages->currentWidget() == m_stack && isActiveWindow()) return;
-    // Settings > Notifications can turn off completion toasts; problems always show.
-    if (tone != "error" && !QSettings().value("notifications/inApp", true).toBool()) return;
+    // Settings > Notifications can turn off completion toasts; problems, and work waiting for an answer, always show.
+    if (!error && !attention && !QSettings().value("notifications/inApp", true).toBool()) return;
     if (!m_toast) {
         // A direct child of the window: a stacked page would raise itself above it on every switch.
         m_toast = new FloatingPanel(this);
@@ -1272,12 +1306,11 @@ void MainWindow::showToast(const QString &message, const QString &tone, const QS
         m_toastTimer->setSingleShot(true);
         connect(m_toastTimer, &QTimer::timeout, m_toast, &QWidget::hide);
     }
-    const bool error = tone == "error";
     m_toastText->setProperty("tone", tone);
     m_toastText->style()->unpolish(m_toastText);
     m_toastText->style()->polish(m_toastText);
     m_toastText->setText(message);
-    const QString icon = error ? "info" : tone == "ok" ? "check" : "download";
+    const QString icon = error || attention ? "info" : tone == "ok" ? "check" : "download";
     m_toastIcon->setProperty("themeIcon", icon);
     m_toastIcon->setPixmap(Theme::iconPixmap(icon, QColor(error ? Theme::statusError() : tone == "ok" ? Theme::statusSuccess() : Theme::textSecondary()),
                                              16, devicePixelRatioF()));
@@ -1288,7 +1321,7 @@ void MainWindow::showToast(const QString &message, const QString &tone, const QS
     m_toast->show();
     m_toast->raise();
     // Errors stay longer so they can be read; hovering is not needed to keep them.
-    m_toastTimer->start(error ? 12000 : 6000);
+    m_toastTimer->start(error || attention ? 12000 : 6000);
 }
 
 void MainWindow::openHubSignIn() {

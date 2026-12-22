@@ -140,9 +140,9 @@ void addWelcome(QVBoxLayout *layout, const QString &eyebrow, const QString &titl
 }
 }
 
-ConversationRunPanel::ConversationRunPanel(BlueprintPreview *preview, Mode mode, QWidget *parent)
+ConversationRunPanel::ConversationRunPanel(BlueprintPreview *preview, QWidget *parent)
     : QWidget(parent), m_preview(preview), m_dark(Theme::isDark()) {
-    setObjectName(mode == Mode::Tool ? "conversationToolMode" : "conversationBlueprintMode");
+    setObjectName("conversationToolMode");
     auto *outer = new QHBoxLayout(this);
     outer->setContentsMargins(0, 0, 0, 0);
     auto *column = new QWidget(this);

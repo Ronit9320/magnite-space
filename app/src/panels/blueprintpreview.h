@@ -73,6 +73,7 @@ public:
     void extractAttachment(const QString &path, int reserve, std::function<void(int, const QJsonObject &)> done);
     void loadRun(const QString &id, Result done = {});
     void refreshHistory(const QString &id);
+    void refreshActiveRuns();   // finds runs a schedule or folder watch started
     void toolCapability(Result done);
     // Projects group blueprints and give their runs a folder. Offline previews keep fixture projects in memory.
     void refreshProjects();

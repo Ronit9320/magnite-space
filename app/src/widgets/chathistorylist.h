@@ -21,6 +21,7 @@ struct RecentItem {
     QString id, kind /* "run" | "blueprint" */, title, meta /* a live run's percent */;
     bool live = false;
     QDateTime updated;   // places it among the chats, newest first
+    bool operator==(const RecentItem &) const = default;
 };
 
 // The saved chats under "Playground" in the left menu: a "New chat" row and a list that shows about
@@ -57,7 +58,7 @@ public:
     void setChats(const QList<ChatSummary> &chats, const QString &openId);
     // True while a saved chat is open; false on a new, not yet saved conversation.
     bool hasOpenChat() const { return !m_openId.isEmpty(); }
-    // Training runs and blueprint projects listed with the chats (none until those workspaces report them).
+    // Training runs and blueprint projects listed with the chats.
     void setExtraItems(const QList<RecentItem> &items);
     QList<RecentItem> extraItems() const { return m_extraItems; }
     // "N chats could not be read" under the list (hidden at zero). Damaged chat files are never touched.
