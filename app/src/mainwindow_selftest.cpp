@@ -362,9 +362,9 @@ void MainWindow::runSelfTest() {
             bool ordered = !cluster.contains(nullptr);
             for (int i = 0; ordered && i + 1 < cluster.size(); ++i) ordered = at(cluster[i]).right() < at(cluster[i + 1]).left();
             auto *wordmark = titleBar ? titleBar->findChild<QLabel *>("titleWordmark") : nullptr;
-            checkC(ordered && wordmark && wordmark->text() == "magnite" && cluster[0]->width() <= 24 &&
+            checkC(ordered && wordmark && wordmark->text() == "Magnite Space" && wordmark->width() >= wordmark->sizeHint().width() && cluster[0]->width() <= 24 &&
                    at(cluster[2]).right() <= at(m_sidebar).right() + 8,
-                   "T2: logo, magnite, sidebar toggle, back and forward lead the title bar; the toggle ends over the sidebar");
+                   "T2: logo, the whole Magnite Space name, sidebar toggle, back and forward lead the title bar; the toggle ends over the sidebar");
 #ifndef Q_OS_MACOS
             // T6: a short vertical divider between the model chip and the window controls.
             QWidget *divider = nullptr;

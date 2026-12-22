@@ -594,7 +594,7 @@ void MainWindow::setupUi() {
     seal->setObjectName("titleLogo");
     seal->setFixedSize(20, 20);
     seal->setToolTip("Magnite Space · Intelligence on your own terms");
-    auto *wordmark = new QLabel("magnite", brand);
+    auto *wordmark = new QLabel("Magnite Space", brand);
     wordmark->setObjectName("titleWordmark");
     wordmark->setAccessibleName("Magnite Space");
     brandLayout->addWidget(seal);

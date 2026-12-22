@@ -6292,6 +6292,27 @@ int runUiCheck(const QString &captures) {
         check(plus->accessibleName()=="New chat"&&plus->text().isEmpty()&&!plus->icon().isNull()&&plus->property("primary").toBool()&&
               pr.bottom()<first.top()&&qAbs(pr.center().x()-bar.width()/2)<=2&&pr.width()<=40,
               "S1: collapsed, New chat is an orange + square, centred above the workspaces");
+        // Where the + itself is drawn: the bounds of its strokes, against the middle of the button.
+        const auto inkBounds=[](QPushButton *button) {
+            const QImage image=button->grab().toImage().convertToFormat(QImage::Format_RGB32);
+            const qreal scale=image.devicePixelRatio();
+            const QColor ink(Theme::accentText()), fill(Theme::accentPrimary());
+            const auto distance=[](const QColor &x,const QColor &y) { return qAbs(x.red()-y.red())+qAbs(x.green()-y.green())+qAbs(x.blue()-y.blue()); };
+            const int edge=qRound(4*scale);   // skip the border and the rounded corners
+            int left=image.width(), right=-1, top=image.height(), bottom=-1;
+            for (int y=edge;y<image.height()-edge;++y) for (int x=edge;x<image.width()-edge;++x) {
+                const QColor c=image.pixelColor(x,y);
+                if (distance(c,ink)<distance(c,fill)) { left=qMin(left,x); right=qMax(right,x); top=qMin(top,y); bottom=qMax(bottom,y); }
+            }
+            return right<0 ? QRectF() : QRectF(left/scale,top/scale,(right-left+1)/scale,(bottom-top+1)/scale);
+        };
+        const QRectF plusInk=inkBounds(plus);
+        check(!plusInk.isEmpty()&&qAbs(plusInk.center().x()-plus->width()/2.0)<=1&&qAbs(plusInk.center().y()-plus->height()/2.0)<=1,
+              QString("sidebar: collapsed, the + is drawn in the middle of its button (%1,%2 in %3x%4)").arg(plusInk.center().x()).arg(plusInk.center().y()).arg(plus->width()).arg(plus->height()));
+        bar.setCollapsed(false); pump();
+        const QRectF rowInk=inkBounds(plus);
+        check(!rowInk.isEmpty()&&rowInk.left()<=20,"sidebar: expanded again, New chat keeps its + at the left edge");
+        bar.setCollapsed(true); pump();
         int asked=0; QObject::connect(&bar,&Sidebar::newChatRequested,[&]{ ++asked; });
         plus->click();
         check(asked==1,"sidebar: the + asks for a new chat");
