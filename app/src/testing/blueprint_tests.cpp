@@ -498,10 +498,13 @@ void chooseFolder(QWidget *owner, const QString &folder) {
         if (!dialog) return;
         poll->stop();
         poll->deleteLater();
-        dialog->selectFile(folder);
-        // done(), not accept(): accept() checks the folder against the dialog's file list, which fills in on a
-        // background thread. When that has not caught up, it opens a "not found" box of its own that nothing
-        // closes, and the check hangs. The dialog still returns the folder typed by selectFile().
+        // Open the folder itself and close with done(), not selectFile() and accept(): accept() checks the typed
+        // name against the dialog's file list, which fills in on a background thread. When that has not caught
+        // up, it opens a "not found" box of its own that nothing closes, and the check hangs. With nothing
+        // selected and the name box empty, a folder picker returns the folder it shows. (The box can hold a name:
+        // opened at a folder that does not exist yet, the dialog puts that folder's name in it.)
+        dialog->setDirectory(folder);
+        if (auto *name = dialog->findChild<QLineEdit *>("fileNameEdit")) name->clear();
         static_cast<QDialog *>(dialog)->done(QDialog::Accepted);
     });
     poll->start(20);
@@ -583,7 +586,10 @@ int checkRunTabCalls() {
         check(reset->isVisible() && visibleText(panel, QFileInfo(other.path()).fileName()), "the Run tab names the chosen folder");
         auto elsewhere = plain;
         elsewhere["working_directory"] = QDir(other.path()).absolutePath();
-        check(runWith("hello") == elsewhere, "a chosen folder is sent with the run");
+        const QJsonObject sent = runWith("hello");
+        check(sent == elsewhere, qUtf8Printable("a chosen folder is sent with the run: "
+                                                + sent.value("working_directory").toString() + " (expected "
+                                                + elsewhere.value("working_directory").toString() + ")"));
         reset->click();
         pump(40);
         check(!reset->isVisible() && runWith("hello") == plain, "Use project folder goes back to the project's");
