@@ -8,12 +8,14 @@
 #include <QDialog>
 #include <QElapsedTimer>
 #include <QEventLoop>
+#include <QFrame>
 #include <QJsonObject>
 #include <QKeyEvent>
 #include <QContextMenuEvent>
 #include <QLabel>
 #include <QMenu>
 #include <QMouseEvent>
+#include <QPointer>
 #include <QPushButton>
 #include <QTimer>
 #include <functional>
@@ -51,6 +53,13 @@ inline bool visibleText(QWidget &parent, const QString &fragment) {
     for (const auto *label : parent.findChildren<QLabel *>())
         if (label->isVisible() && label->text().contains(fragment)) return true;
     return false;
+}
+
+// A visible row of the open project's list whose name contains the text.
+inline QFrame *libraryRow(QWidget &panel, const QString &name) {
+    for (auto *row : panel.findChildren<QFrame *>("blueprintListRow"))
+        if (row->isVisible() && row->accessibleName().contains(name)) return row;
+    return nullptr;
 }
 
 inline void drag(QWidget *widget, const QPointF &from, const QPointF &to, int holdMs = 0) {
@@ -107,6 +116,39 @@ inline void click(QWidget *w, QPointF at, Qt::KeyboardModifiers modifiers = {}) 
     QMouseEvent release(QEvent::MouseButtonRelease, at, global, Qt::LeftButton, Qt::NoButton, modifiers);
     QCoreApplication::sendEvent(w, &press);
     QCoreApplication::sendEvent(w, &release);
+}
+
+// Opens a blueprint as a person does: a click on its row.
+inline bool openFromLibrary(QWidget &panel, const QString &name) {
+    auto *row = libraryRow(panel, name);
+    if (row) click(row, QPointF(40, row->height() / 2.0));
+    return row;
+}
+
+// Opens a menu with open(), records its actions ("- " marks a disabled one, "›" a submenu's) and chooses one.
+inline QStringList useMenu(QWidget *host, const std::function<void()> &open, const QString &choose = {}) {
+    QStringList texts;
+    QPointer<QMenu> shown;
+    QAction *chosen = nullptr;
+    QTimer::singleShot(0, host, [&] {
+        shown = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+        if (!shown) return;
+        for (auto *action : shown->actions()) {
+            if (action->isSeparator()) continue;
+            texts << (action->isEnabled() ? "" : "- ") + action->text();
+            if (action->text() == choose) chosen = action;
+            if (!action->menu()) continue;
+            for (auto *inner : action->menu()->actions()) {
+                texts << "› " + inner->text();
+                if (inner->text() == choose) chosen = inner;
+            }
+        }
+        shown->close();
+        if (chosen) chosen->trigger();   // before the menu, often on the stack, is gone
+    });
+    open();
+    pump(80);
+    return texts;
 }
 
 inline void key(QWidget *w, int key, Qt::KeyboardModifiers modifiers = {}, const QString &text = {}) {

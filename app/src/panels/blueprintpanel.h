@@ -21,6 +21,7 @@ class AttachmentTray;
 class Button;
 class ComboBox;
 class QDialog;
+class HubElideLabel;
 class QLabel;
 class QLineEdit;
 class QMenu;
@@ -82,6 +83,9 @@ private:
     void addMoveActions(QMenu *menu, const QString &blueprintId);
     void moveWorkflow(const QString &blueprintId, const QString &projectId);
     void refreshLibrary();
+    void addLibraryRow(const QJsonObject &graph, const QList<int> &columns);
+    // Open, Run, Duplicate, Move and Delete, from a row's ⋯ and its right-click menu.
+    void showLibraryMenu(const QJsonObject &graph, const QPoint &globalPosition);
     void showBlueprint(const QJsonObject &graph, BlueprintTopBar::View view = BlueprintTopBar::View::Build);
     // Moving between workflows stays on the Run tab when that is what is shown.
     BlueprintTopBar::View switchView() const;
@@ -177,7 +181,7 @@ private:
     QWidget *m_library;
     QWidget *m_launcherPage = nullptr;
     BlueprintLauncher *m_launcher = nullptr;
-    QLabel *m_libraryTitle = nullptr;
+    HubElideLabel *m_libraryTitle = nullptr;
     // The open project around the editor: breadcrumb and workflow tabs above it, the explorer beside it.
     QWidget *m_projectBar = nullptr;
     Button *m_projectCrumb = nullptr;
@@ -191,7 +195,10 @@ private:
     QWidget *m_libraryTools = nullptr;
     QLineEdit *m_librarySearch = nullptr;
     ComboBox *m_libraryFilter = nullptr;
+    QWidget *m_librarySummary = nullptr;
+    QLabel *m_libraryShown = nullptr;    // which filter the list follows, opposite the count
     QLabel *m_libraryCount = nullptr;
+    QWidget *m_libraryHead = nullptr;    // the column heads, rebuilt with the rows
     QTimer *m_libraryRefresh = nullptr;
     QHash<QString, QString> m_runStatuses;
     QWidget *m_workspace;

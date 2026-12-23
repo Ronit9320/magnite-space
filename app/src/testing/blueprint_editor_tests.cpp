@@ -599,12 +599,7 @@ void checkPanelCanvas(BlueprintPreview &preview) {
     const auto id = example["id"].toString();
     preview.saveBlueprint(example);
     pump();
-    for (auto *button : panel.findChildren<QPushButton *>()) {
-        if (button->isVisible() && button->text() == "Open" && visibleText(*button->parentWidget(), "Order intake")) {
-            button->click();
-            break;
-        }
-    }
+    openFromLibrary(panel, "Order intake");
     pump(100);
     const auto before = preview.saved();
     auto *view = panel.findChild<BlueprintView *>();
@@ -703,12 +698,7 @@ void checkPanelCanvas(BlueprintPreview &preview) {
         preview.saveBlueprint(blueprint);
         if (auto *library = visibleNamed<QPushButton>(panel, "Back to library")) library->click();
         pump();
-        for (auto *button : panel.findChildren<QPushButton *>())
-            if (button->isVisible() && button->text() == "Open"
-                    && visibleText(*button->parentWidget(), blueprint["name"].toString())) {
-                button->click();
-                break;
-            }
+        openFromLibrary(panel, blueprint["name"].toString());
         pump(100);
         auto *opened = panel.findChild<BlueprintView *>();
         if (!opened || !opened->graphScene()->node("o2")) return nullptr;
@@ -875,11 +865,7 @@ void checkShell(BlueprintPreview &preview, const QString &captures) {
     const auto example = preview.example();
     preview.saveBlueprint(example);
     pump();
-    for (auto *button : panel.findChildren<QPushButton *>())
-        if (button->isVisible() && button->text() == "Open" && visibleText(*button->parentWidget(), "Order intake")) {
-            button->click();
-            break;
-        }
+    openFromLibrary(panel, "Order intake");
     pump(100);
     auto *view = panel.findChild<BlueprintView *>();
     if (!view || !view->isVisible()) {
@@ -1039,11 +1025,70 @@ void checkWorkspaceFixes(BlueprintPreview &preview, const QString &captures) {
     check(visibleText(panel, "Second workflow") && !visibleText(panel, "Fix check"), "searching the library narrows the list");
     if (auto *search = visibleNamed<QLineEdit>(panel, "Search blueprints")) search->clear();
     pump(50);
-    for (auto *button : panel.findChildren<QPushButton *>())
-        if (button->isVisible() && button->text() == "Open" && visibleText(*button->parentWidget(), "Fix check")) {
-            button->click();
-            break;
+    // The list is a table like Models › Discover: heads over values, the whole row opens, ⋯ holds the actions.
+    for (const int width : {782, 1120}) {
+        panel.resize(width, 720);
+        pump(50);
+        QStringList heads;
+        QList<int> left;
+        for (auto *head : panel.findChildren<QLabel *>("hubColumnHead"))
+            if (head->isVisible()) { heads << head->accessibleName(); left << head->mapTo(&panel, QPoint()).x(); }
+        int misaligned = 0;
+        auto *row = libraryRow(panel, "Fix check");
+        const auto values = row ? row->findChildren<QLabel *>("hubRowValue") : QList<QLabel *>{};
+        for (int i = 0; i < qMin(values.size(), left.size() - 1); ++i)
+            misaligned += values[i]->mapTo(&panel, QPoint()).x() != left[i + 1];
+        check(heads == QStringList{"Blueprint", "Nodes", "Revision", "Updated", "Last run", "Result"} && values.size() == 4 && !misaligned,
+              qUtf8Printable(QString("a project's rows line up under their heads at %1px: %2").arg(width).arg(heads.join(", "))));
+        check(row && row->mapTo(&panel, QPoint()).x() == 0 && row->width() == panel.width() && visibleText(*row, "Counts the items of a list.")
+                  && visibleText(*row, "Not run"), "a row runs edge to edge and shows its description and result");
+    }
+    if (auto *row = libraryRow(panel, "Fix check")) {
+        const QStringList wanted{"Open", "Run", "Duplicate", "Move to project"};
+        const auto dots = useMenu(&panel, [&] { if (auto *more = visibleNamed<QPushButton>(*row, "Blueprint actions")) more->click(); });
+        const auto right = useMenu(&panel, [&] { emit row->customContextMenuRequested(QPoint(40, 20)); });
+        check(dots.mid(0, 4) == wanted && dots.last() == "Delete blueprint…" && right == dots,
+              qUtf8Printable("a row's ⋯ and right-click offer the same actions: " + dots.join(", ")));
+        row->setFocus();
+        key(row, Qt::Key_Down);
+        auto *next = qobject_cast<QFrame *>(panel.focusWidget());
+        check(next && next != row && next->objectName() == "blueprintListRow", "the arrows move between rows");
+        const auto focused = next ? next->accessibleName() : QString();
+        preview.saveBlueprint(QJsonObject{{"id", "fix-draft"}, {"name", "A draft with a name long enough to run into the first column of numbers at a compact width"},
+                                          {"revision", 0}, {"dirty", true}, {"nodes", QJsonArray{}}, {"edges", QJsonArray{}}});
+        preview.saveBlueprint(QJsonObject{{"id", "fix-edited"}, {"name", "Edited workflow"}, {"revision", 2}, {"dirty", true},
+                                          {"nodes", QJsonArray{cnt}}, {"edges", QJsonArray{}}});
+        pump(50);
+        next = qobject_cast<QFrame *>(panel.focusWidget());
+        check(next && next->isVisible() && next->accessibleName() == focused, "a rebuilt list keeps the keyboard on its row");
+        auto *draft = libraryRow(panel, "A draft");
+        auto *edited = libraryRow(panel, "Edited workflow");
+        check(draft && visibleText(*draft, "Draft") && visibleText(*draft, "No description") && !visibleText(*draft, "Unsaved edits")
+                  && edited && visibleText(*edited, "Unsaved edits"), "a draft and unsaved edits are marked in their rows");
+        const auto draftMenu = useMenu(&panel, [&] {
+            if (auto *more = draft ? visibleNamed<QPushButton>(*draft, "Blueprint actions") : nullptr) more->click();
+        });
+        check(draftMenu.contains("Open") && !draftMenu.contains("Run"), "a draft has no Run action until it has a revision");
+        for (const int size : {2, 1}) {
+            QSettings().setValue("appearance/interfaceSize", size);
+            Theme::applyPreferences();
+            panel.resize(782, 720);
+            pump(80);
+            panel.showLibrary();
+            pump(50);
+            QStringList clipped;
+            for (auto *label : panel.findChildren<QLabel *>())
+                if (label->isVisible() && (label->objectName() == "hubRowValue" || label->objectName() == "hubColumnHead" || label->objectName() == "statusBadge")
+                        && label->sizeHint().width() > label->width()) clipped << label->text();
+            check(clipped.isEmpty(), qUtf8Printable(QString("a project's columns show their values whole at ") + TextFit::sizeName(size) + ": " + clipped.join(", ")));
+            save(panel, size == 2 ? "blueprints-library-list-compact-large.png" : "blueprints-library-list-compact.png");
         }
+        panel.resize(1120, 720);
+        preview.deleteBlueprint("fix-draft");
+        preview.deleteBlueprint("fix-edited");
+        pump(50);
+    }
+    openFromLibrary(panel, "Fix check");
     pump(100);
     auto *view = panel.findChild<BlueprintView *>();
     auto *details = panel.findChild<BlueprintDetails *>();
@@ -1102,11 +1147,7 @@ void checkWorkspaceFixes(BlueprintPreview &preview, const QString &captures) {
     preview.saveBlueprint(example);
     if (auto *library = visibleNamed<QPushButton>(panel, "Back to library")) library->click();
     pump(50);
-    for (auto *button : panel.findChildren<QPushButton *>())
-        if (button->isVisible() && button->text() == "Open" && visibleText(*button->parentWidget(), "Fix run")) {
-            button->click();
-            break;
-        }
+    openFromLibrary(panel, "Fix run");
     pump(100);
     if (auto *bar = panel.findChild<BlueprintTopBar *>())
         if (auto *tests = visibleNamed<QPushButton>(*bar, "Run tab")) tests->click();
@@ -1140,14 +1181,10 @@ void checkWorkspaceFixes(BlueprintPreview &preview, const QString &captures) {
     if (auto *recent = visibleButton(panel, "Recent runs")) recent->click();
     check(listed && updated, "Recent runs updates while it is open");
     pump(250);
-    check(visibleText(panel, "Last run completed"), "the library row shows the newest run result");
+    check(libraryRow(panel, "Fix run") && visibleText(*libraryRow(panel, "Fix run"), "Completed"), "the library row shows the newest run result");
 
     // Opening or closing a step of an inspected run never paints the steps at a size they do not keep.
-    for (auto *button : panel.findChildren<QPushButton *>())
-        if (button->isVisible() && button->text() == "Open" && visibleText(*button->parentWidget(), "Fix run")) {
-            button->click();
-            break;
-        }
+    openFromLibrary(panel, "Fix run");
     pump(100);
     if (auto *bar = panel.findChild<BlueprintTopBar *>())
         if (auto *history = visibleButton(*bar, "Run history")) history->click();
@@ -1326,11 +1363,7 @@ void checkInspector(BlueprintPreview &preview) {
     preview.saveBlueprint(graph);
     if (auto *library = visibleNamed<QPushButton>(panel, "Back to library")) library->click();
     pump();
-    for (auto *button : panel.findChildren<QPushButton *>())
-        if (button->isVisible() && button->text() == "Open" && visibleText(*button->parentWidget(), "Inspector check")) {
-            button->click();
-            break;
-        }
+    openFromLibrary(panel, "Inspector check");
     pump(100);
     auto *view = panel.findChild<BlueprintView *>();
     auto *inspector = panel.findChild<BlueprintInspector *>();
@@ -1491,11 +1524,7 @@ void checkLibrary(BlueprintPreview &preview) {
                                       {"nodes", QJsonArray{preview.makeNode("output", "out", 0, 0)}}, {"edges", QJsonArray{}}});
     if (auto *library = visibleNamed<QPushButton>(panel, "Back to library")) library->click();
     pump();
-    for (auto *button : panel.findChildren<QPushButton *>())
-        if (button->isVisible() && button->text() == "Open" && visibleText(*button->parentWidget(), "Library check")) {
-            button->click();
-            break;
-        }
+    openFromLibrary(panel, "Library check");
     pump(100);
     auto *view = panel.findChild<BlueprintView *>();
     auto *dock = panel.findChild<BlueprintLibraryDock *>();
@@ -1570,11 +1599,7 @@ void checkQuickAdd(BlueprintPreview &preview) {
                                       {"nodes", QJsonArray{preview.makeNode("count", "cnt", 0, 0)}}, {"edges", QJsonArray{}}});
     if (auto *library = visibleNamed<QPushButton>(panel, "Back to library")) library->click();
     pump();
-    for (auto *button : panel.findChildren<QPushButton *>())
-        if (button->isVisible() && button->text() == "Open" && visibleText(*button->parentWidget(), "Quick add check")) {
-            button->click();
-            break;
-        }
+    openFromLibrary(panel, "Quick add check");
     pump(100);
     auto *view = panel.findChild<BlueprintView *>();
     const bool opened = view && view->graphScene()->node("cnt");
@@ -1671,11 +1696,7 @@ void checkCanvasRun(BlueprintPreview &preview) {
     const auto open = [&](const QString &name) {
         if (auto *library = visibleNamed<QPushButton>(panel, "Back to library")) library->click();
         pump();
-        for (auto *button : panel.findChildren<QPushButton *>())
-            if (button->isVisible() && button->text() == "Open" && visibleText(*button->parentWidget(), name)) {
-                button->click();
-                break;
-            }
+        openFromLibrary(panel, name);
         pump(100);
     };
     open(example["name"].toString());
@@ -1813,11 +1834,7 @@ void checkDetails(BlueprintPreview &preview) {
     preview.saveBlueprint(example);
     if (auto *library = visibleNamed<QPushButton>(panel, "Back to library")) library->click();
     pump();
-    for (auto *button : panel.findChildren<QPushButton *>())
-        if (button->isVisible() && button->text() == "Open" && visibleText(*button->parentWidget(), example["name"].toString())) {
-            button->click();
-            break;
-        }
+    openFromLibrary(panel, example["name"].toString());
     pump(100);
     auto *view = panel.findChild<BlueprintView *>();
     auto *details = panel.findChild<BlueprintDetails *>();
@@ -1933,11 +1950,7 @@ void checkPolish(BlueprintPreview &preview, const QString &captures) {
     const auto openGraph = [&] {
         if (auto *library = visibleNamed<QPushButton>(panel, "Back to library")) library->click();
         pump();
-        for (auto *button : panel.findChildren<QPushButton *>())
-            if (button->isVisible() && button->text() == "Open" && visibleText(*button->parentWidget(), "Polish check")) {
-                button->click();
-                break;
-            }
+        openFromLibrary(panel, "Polish check");
         pump(100);
     };
     openGraph();
@@ -2114,11 +2127,7 @@ void checkReviewFixes(BlueprintPreview &preview) {
     preview.saveBlueprint(example);
     if (auto *library = visibleNamed<QPushButton>(panel, "Back to library")) library->click();
     pump();
-    for (auto *button : panel.findChildren<QPushButton *>())
-        if (button->isVisible() && button->text() == "Open" && visibleText(*button->parentWidget(), "Refit check")) {
-            button->click();
-            break;
-        }
+    openFromLibrary(panel, "Refit check");
     pump(100);
     auto *view = panel.findChild<BlueprintView *>();
     const auto first = example["nodes"].toArray().at(0).toObject()["id"].toString();
@@ -2988,32 +2997,6 @@ void checkProjectSync(BlueprintPreview &preview) {
     pump(30);
 }
 
-// Opens a menu with open(), records its actions ("- " marks a disabled one, "›" a submenu's) and chooses one.
-QStringList useMenu(QWidget *host, const std::function<void()> &open, const QString &choose = {}) {
-    QStringList texts;
-    QPointer<QMenu> shown;
-    QAction *chosen = nullptr;
-    QTimer::singleShot(0, host, [&] {
-        shown = qobject_cast<QMenu *>(QApplication::activePopupWidget());
-        if (!shown) return;
-        for (auto *action : shown->actions()) {
-            if (action->isSeparator()) continue;
-            texts << (action->isEnabled() ? "" : "- ") + action->text();
-            if (action->text() == choose) chosen = action;
-            if (!action->menu()) continue;
-            for (auto *inner : action->menu()->actions()) {
-                texts << "› " + inner->text();
-                if (inner->text() == choose) chosen = inner;
-            }
-        }
-        shown->close();
-        if (chosen) chosen->trigger();   // before the menu, often on the stack, is gone
-    });
-    open();
-    pump(80);
-    return texts;
-}
-
 // Managing projects from the launcher (edit, export, delete, import) and moving a workflow between projects
 // from the library, the explorer and the editor's menu.
 void checkProjectActions(BlueprintPreview &preview, const QString &captures) {
@@ -3112,12 +3095,12 @@ void checkProjectActions(BlueprintPreview &preview, const QString &captures) {
     // Moving: every other project except Examples, which holds the bundled ones.
     panel.openProject(madeId);
     pump(60);
-    QPushButton *moveButton = nullptr;
-    for (auto *button : panel.findChildren<QPushButton *>())
-        if (button->isVisible() && button->accessibleName() == "Move to another project" && visibleText(*button->parentWidget(), "Sort contracts"))
-            moveButton = button;
-    check(moveButton != nullptr, "a library row has a move button");
-    const auto targets = useMenu(&panel, [&] { if (moveButton) moveButton->click(); }, "Invoice sorter");
+    auto *sortRow = libraryRow(panel, "Sort contracts");
+    auto *moveButton = sortRow ? visibleNamed<QPushButton>(*sortRow, "Blueprint actions") : nullptr;
+    check(moveButton != nullptr, "a library row has a ⋯ menu that can move it");
+    QStringList targets;
+    for (const auto &entry : useMenu(&panel, [&] { if (moveButton) moveButton->click(); }, "Invoice sorter"))
+        if (entry.startsWith("› ")) targets << entry.mid(2);
     check(targets == QStringList{"My workflows", "Invoice sorter", "Quarterly reports"},
           qUtf8Printable("it lists the other projects: " + targets.join(", ")));
     check(preview.projectOf(preview.blueprint(sort)) == "fixture-invoices" && !visibleText(panel, "Sort contracts"),
@@ -3209,12 +3192,11 @@ void checkRunTab(BlueprintPreview &preview, const QString &captures) {
     panel.show();
     panel.openProject("fixture-invoices");
     pump(60);
-    QPushButton *rowRun = nullptr;
-    for (auto *button : panel.findChildren<QPushButton *>())
-        if (button->isVisible() && button->accessibleName() == "Run workflow" && visibleText(*button->parentWidget(), "Read invoices"))
-            rowRun = button;
-    check(rowRun && !visibleButton(panel, "Run a workflow"), "each saved workflow in the project has its own Run button");
-    if (rowRun) rowRun->click();
+    auto *readRow = libraryRow(panel, "Read invoices");
+    const auto rowActions = useMenu(&panel, [&] {
+        if (auto *more = readRow ? visibleNamed<QPushButton>(*readRow, "Blueprint actions") : nullptr) more->click();
+    }, "Run");
+    check(rowActions.contains("Run") && !visibleButton(panel, "Run a workflow"), "each saved workflow in the project has its own Run action");
     pump(80);
     auto *picker = visibleNamed<QComboBox>(panel, "Workflow");
     auto *bar = panel.findChild<BlueprintTopBar *>();

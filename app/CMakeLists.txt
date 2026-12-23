@@ -210,6 +210,7 @@ set(MAGNITE_SOURCES
     src/widgets/clickfeedback.cpp
     src/widgets/clickfeedback.h
     src/widgets/clicksurface.h
+    src/widgets/listrow.h
     src/widgets/modelpicker.cpp
     src/widgets/modelpicker.h
     src/widgets/combobox.cpp

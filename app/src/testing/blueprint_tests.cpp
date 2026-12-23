@@ -135,14 +135,9 @@ bool runModelBlueprintAcceptance(BlueprintPreview &session, BlueprintPanel &pane
     draft["edges"] = QJsonArray{edge("question", "value", "answer", "value"), edge("answer", "value", "result", "value")};
     if (!session.saveBlueprint(draft)) return false;
     const auto open = [&] {
-        for (auto *button : panel.findChildren<QPushButton *>()) {
-            if (button->isVisible() && button->text() == "Open" && visibleText(*button->parentWidget(), name)) {
-                button->click();
-                pump();
-                return true;
-            }
-        }
-        return false;
+        if (!openFromLibrary(panel, name)) return false;
+        pump();
+        return true;
     };
     back();
     if (!check(open(), "the draft reopens from the native library")) return false;
@@ -1250,12 +1245,7 @@ int runBlueprintChecks(const QString &captures) {
     panel.resize(1120, 720);
     preview.saveBlueprint(preview.example());
     if (auto *library = visibleNamed<QPushButton>(panel, "Back to library")) library->click();
-    for (auto *button : panel.findChildren<QPushButton *>()) {
-        if (button->isVisible() && button->text() == "Open" && visibleText(*button->parentWidget(), "Order intake")) {
-            button->click();
-            break;
-        }
-    }
+    openFromLibrary(panel, "Order intake");
     if (auto *tree = nodeTree(panel))
         tree->setCurrentRow(1);
     pump();
@@ -1432,13 +1422,12 @@ int runBlueprintChecks(const QString &captures) {
     }
     if (auto *library = visibleNamed<QPushButton>(panel, "Back to library")) library->click();
     pump();
-    for (auto *remove : panel.findChildren<QPushButton *>()) {
-        if (!remove->isVisible() || remove->accessibleName() != "Delete blueprint" ||
-            !visibleText(*remove->parentWidget(), "Blank workflow")) continue;
-        confirmDelete(&panel);
-        remove->click();
+    if (auto *blank = libraryRow(panel, "Blank workflow")) {
+        QTimer::singleShot(60, &panel, [&panel] { confirmDelete(&panel); });   // once the menu has asked
+        useMenu(&panel, [&] {
+            if (auto *more = visibleNamed<QPushButton>(*blank, "Blueprint actions")) more->click();
+        }, "Delete blueprint…");
         pump();
-        break;
     }
     check(preview.blueprint(blankId).isEmpty() && visibleButton(panel, "Create new"),
           "deleting a blueprint removes it from the library");
@@ -1533,7 +1522,7 @@ int runLiveBlueprintChecks(const QString &captures) {
     panel.showLibrary();
 
     pump();
-    if (auto *open = visibleButton(panel, "Open")) open->click();
+    openFromLibrary(panel, {});
     pump();
     check(panel.findChild<BlueprintView *>()->isVisible() && visibleText(panel, "Draft"),
           "canvas distinguishes an unpublished draft");
@@ -1961,13 +1950,7 @@ int runLiveBlueprintChecks(const QString &captures) {
             check(until([&] { return renamed; }, 15000), "the renamed folder Input publishes");
             panel.showLibrary();
             pump();
-            for (auto *button : panel.findChildren<QPushButton *>()) {
-                if (button->isVisible() && button->text() == "Open"
-                    && visibleText(*button->parentWidget(), "Folder report check")) {
-                    button->click();
-                    break;
-                }
-            }
+            openFromLibrary(panel, "Folder report check");
             if (until([&] { return visibleNamed<QPushButton>(panel, "Run tab"); })) visibleNamed<QPushButton>(panel, "Run tab")->click();
             pump();
             auto *choose = panel.findChild<QPushButton *>("composerAttach");
@@ -2676,13 +2659,7 @@ int runLiveBlueprintChecks(const QString &captures) {
             }
             pump(300);
             {
-                for (auto *button : panel.findChildren<QPushButton *>()) {
-                    if (button->isVisible() && button->text() == "Open"
-                        && visibleText(*button->parentWidget(), "Request record")) {
-                        button->click();
-                        break;
-                    }
-                }
+                openFromLibrary(panel, "Request record");
                 check(until([&] { return visibleButton(panel, "Publish"); }), "the record draft opens in the editor");
                 pump();
                 capture(panel, "live-record-graph");
@@ -2724,15 +2701,8 @@ int runLiveBlueprintChecks(const QString &captures) {
         session.saveBlueprint(tour);
         if (auto *back = visibleNamed<QPushButton>(panel, "Back to library")) back->click();
         // The library lists the new draft once it has refreshed; open it, then wait for its nodes.
-        QPushButton *openTour = nullptr;
-        until([&] {
-            openTour = nullptr;
-            for (auto *button : panel.findChildren<QPushButton *>())
-                if (button->isVisible() && button->text() == "Open" && visibleText(*button->parentWidget(), "Dialog tour"))
-                    openTour = button;
-            return openTour != nullptr;
-        });
-        if (openTour) openTour->click();
+        const bool openTour = until([&] { return libraryRow(panel, "Dialog tour") != nullptr; });
+        if (openTour) openFromLibrary(panel, "Dialog tour");
         if (!until([&] { auto *list = nodeTree(panel); return list && list->count() >= operations.size(); }))
             std::fprintf(stderr, "[blueprints-live]   the Dialog tour draft %s\n",
                          openTour ? "opened without its nodes" : "never appeared in the library");
