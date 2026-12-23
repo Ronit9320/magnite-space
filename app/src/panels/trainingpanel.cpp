@@ -520,7 +520,7 @@ QWidget *TrainingPanel::buildRunView() {
     for (const auto &name : {"Loss","Learning rate","Gradient norm","Throughput"}) m_metricTabs->addTab(name);
     // One row, as in the mockup: the tabs at their full width (no name is ever cut, TR4), then the legend and the
     // chart's ⋯ menu at the right, with a rule under the row. The legend gives way first when the card is narrow.
-    tabsRow->addWidget(m_metricTabs);
+    tabsRow->addWidget(m_metricTabs,0,Qt::AlignBottom);
     auto *legendRow=tabsRow;
     m_legend=label({},"trainingLegend",m_chartTabs); m_legend->setTextFormat(Qt::RichText); legendRow->addWidget(m_legend,1);
     m_legend->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred); m_legend->setAlignment(Qt::AlignRight|Qt::AlignVCenter);
@@ -544,8 +544,12 @@ QWidget *TrainingPanel::buildRunView() {
     connect(expandAction,&QAction::triggered,this,[this] { if (auto *chart=qobject_cast<TrainingChart *>(m_chartStack->currentWidget())) chart->expand(); });
     connect(chartOptions,&QPushButton::clicked,this,[chartMenu,chartOptions] { chartMenu->exec(chartOptions->mapToGlobal(QPoint(0,chartOptions->height()))); });
     legendRow->addWidget(chartOptions);
-    charts->addLayout(tabsRow);
-    charts->addWidget(UiKit::hairline(Qt::Horizontal,m_chartTabs));
+    // One rule under the whole row, touching the tabs: the open tab's accent line sits on it.
+    m_metricTabs->setProperty("outerRule",true);
+    auto *tabsBlock=new QVBoxLayout(); tabsBlock->setSpacing(0);
+    tabsBlock->addLayout(tabsRow);
+    tabsBlock->addWidget(UiKit::hairline(Qt::Horizontal,m_chartTabs));
+    charts->addLayout(tabsBlock);
     m_chartStack=new QStackedWidget(m_chartTabs); m_chartStack->setObjectName("trainingChartStack"); m_chartStack->setMinimumHeight(170);
     m_lossChart=new TrainingChart("loss",m_chartStack); m_lossChart->setObjectName("trainingLossChart");
     m_lrChart=new TrainingChart("learning_rate",m_chartStack); m_gradChart=new TrainingChart("grad_norm",m_chartStack);

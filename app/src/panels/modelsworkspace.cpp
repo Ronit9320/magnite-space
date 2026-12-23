@@ -11,7 +11,6 @@ ModelsWorkspace::ModelsWorkspace(QWidget *library, QWidget *discover, QWidget *d
     : QWidget(parent), m_tabs(new SegmentedTabBar(this)), m_pages(new QStackedWidget(this)), m_actions(new QStackedWidget(this)) {
     setObjectName("modelsWorkspace");
     m_tabs->setObjectName("modelsTabs");
-    m_tabs->setProperty("outlined", true);
     m_tabs->setExpanding(false);
     m_tabs->setDrawBase(false);
     for (const char *label : {"Library", "Discover", "Downloads"}) m_tabs->addTab(tr(label));

@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.3-preview — magnite-spacev0.3 (not released yet)
+
+### Changed
+
+- Redesigned interface: title-bar search and model chip, Home, Models (Library,
+  Discover, Downloads), Training, Conversation and dialogs.
+- Cards, badges, chips, tabs and buttons are set apart by their fill instead of
+  an outline.
+- The model and the hardware readings are shown once each, in the title bar and
+  the sidebar. The status bar keeps the local service, background work and the
+  version.
+
 ## v0.2-preview — magnite-spacev0.2
 
 First preview for Linux, macOS (Apple silicon) and Windows. See the

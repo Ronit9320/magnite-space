@@ -1,5 +1,6 @@
 #include "widgets/modelchip.h"
 #include "appstate.h"
+#include "textformat.h"
 #include "theme.h"
 #include "widgets/busydots.h"
 
@@ -20,7 +21,6 @@ ModelChip::ModelChip(AppState *state, QWidget *parent)
     : Button(parent), m_state(state), m_dots(new BusyDots(kIcon, this)), m_dot(new QLabel(this)),
       m_name(new QLabel(this)), m_engine(new QLabel(this)), m_chevron(new QLabel(this)) {
     setObjectName("modelChip");
-    setProperty("outlined", true);
     setCursor(Qt::PointingHandCursor);
     setFocusPolicy(Qt::StrongFocus);
     setFixedHeight(32);
@@ -99,7 +99,8 @@ void ModelChip::sync() {
         // AS1: while a reply is written the chip reads "responding" with an orange dash in place of the engine.
         m_engineText = model == AppState::Model::Generating ? tr("responding")
                                                             : loaded.engine + (loaded.adapter.isEmpty() ? QString() : " · " + loaded.adapter);
-        tip = m_display + (model == AppState::Model::Generating ? tr("\nResponding…") : QString());
+        tip = m_display + (loaded.memoryBytes > 0 ? " · " + formatBytes(loaded.memoryBytes) : QString()) +
+              (model == AppState::Model::Generating ? tr("\nResponding…") : QString());
         break;
     case AppState::Model::Failed:
         m_display = tr("Load failed");

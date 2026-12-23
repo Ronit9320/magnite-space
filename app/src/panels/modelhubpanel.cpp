@@ -257,7 +257,7 @@ ModelHubPanel::ModelHubPanel(QWidget *parent)
     m_kind->setObjectName("hubKind");
     m_kind->setAttribute(Qt::WA_StyledBackground);
     auto *views = new QHBoxLayout(m_kind);
-    views->setContentsMargins(2, 2, 2, 2);   // a bordered group (D2)
+    views->setContentsMargins(2, 2, 2, 2);   // a filled group (D2)
     views->setSpacing(2);
     m_viewTabs = new QButtonGroup(this);
     for (const auto &name : {QString("Models"), QString("Datasets")}) {
@@ -353,7 +353,6 @@ void ModelHubPanel::setupDiscovery() {
     m_filterButton->setAccessibleName("Filter models");
     m_filterButton->setIcon(Theme::coloredIcon("list-filter", QColor(Theme::textSecondary()), 14));
     m_filterButton->setProperty("themeIcon", "list-filter");
-    m_filterButton->setProperty("outlined", true);
     auto *filterBox = new QWidget(m_modelTools);
     auto *filterRow = new QHBoxLayout(filterBox);
     filterRow->setContentsMargins(0, 0, 0, 0);
@@ -460,8 +459,6 @@ void ModelHubPanel::setupDiscovery() {
     m_compareButton->setObjectName("hubCompareModels");
     auto *clear = new Button("Clear comparison", m_compareTray);
     clear->setObjectName("hubClearComparison");
-    clear->setProperty("outlined", true);
-    m_compareButton->setProperty("outlined", true);
     compare->addWidget(m_compareCount, 1);
     compare->addWidget(m_compareButton);
     compare->addWidget(clear);
@@ -1094,21 +1091,19 @@ void ModelHubPanel::renderDetails() {
     connect(m_page->backButton(), &QPushButton::clicked, this, &ModelHubPanel::goBack);
     auto *openHub = new Button("Hugging Face", m_page);
     openHub->setObjectName("hubOpenHub");
-    openHub->setProperty("outlined", true);
     openHub->setProperty("themeIcon", "external-link");
     openHub->setIcon(Theme::coloredIcon("external-link", QColor(Theme::textSecondary()), 14));
     openHub->setAccessibleName("Open " + m_detailRepo + " on Hugging Face");
     openHub->setToolTip("The publisher’s model card on huggingface.co");
     connect(openHub, &QPushButton::clicked, this, [this] { QDesktopServices::openUrl(publisherUrl(m_detailRepo)); });
     m_page->addAction(openHub);
-    // Compare keeps its word; while the model is in the comparison it has an accent outline and text.
+    // Compare keeps its word; while the model is in the comparison it has an accent tint and text.
     auto *compare = new Button("Compare", m_page);
     compare->setObjectName("hubDetailCompare");
     compare->setCheckable(true);
     const auto markCompared = [compare](bool on) {
         compare->setChecked(on);
-        compare->setProperty("outlined", on ? QVariant("accent") : QVariant(true));
-        compare->setProperty("accentInk", on);
+        compare->setProperty("accentOn", on);
         compare->setAccessibleName(on ? "Remove from comparison" : "Add to comparison");
         compare->update();
     };

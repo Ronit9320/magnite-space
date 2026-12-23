@@ -1006,8 +1006,6 @@ void RagPanel::setCompact(bool compact) {
     m_documentsHead->removeWidget(m_addButton);
     m_addButton->setObjectName("ragAddFiles");
     m_addButton->setText("Add files");
-    m_addButton->setFlat(true);
-    m_addButton->setProperty("outlined", true);
     m_addButton->setProperty("themeIcon", "plus");
     m_addButton->setIcon(Theme::coloredIcon("plus", QColor(Theme::textSecondary()), 14));
     m_addButton->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);

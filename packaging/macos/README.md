@@ -6,8 +6,8 @@ touch the Linux packaging, the developer virtualenv or `~/.magnite`.
 
 The integrated build takes its display identity from
 `backend/src/backend/_version.py`. The numeric short version pads an omitted
-patch with zero (`v0.2-preview` → `0.2.0`); `CFBundleVersion` uses the monotonic
-`UPDATE_SEQUENCE` (`1` for that preview). CMake's `MagniteBuildLabel`, backend,
+patch with zero (`v0.3-preview` → `0.3.0`); `CFBundleVersion` uses the monotonic
+`UPDATE_SEQUENCE` (a higher number for each published preview). CMake's `MagniteBuildLabel`, backend,
 build provenance and DMG filename share the canonical display identity.
 Existing Mac verification records describe older builds and must be rerun for
 the integrated source. Stable parsing and channel support remain planned work.
@@ -21,8 +21,8 @@ export MAGNITE_QT_ROOT=/path/to/Qt/6.8.3/macos
 bash packaging/macos/build_app.sh            # ends with verify_bundle.py: "0 failure(s)"
 ditto build/packaging/macos/stage/Magnite.app "$TMPDIR/try/Magnite.app"
 bash packaging/macos/smoke_bundle.sh "$TMPDIR/try/Magnite.app"
-bash packaging/macos/build_dmg.sh             # -> dist/Magnite-v0.2-preview-arm64.dmg
-bash packaging/macos/check_dmg.sh dist/Magnite-v0.2-preview-arm64.dmg
+bash packaging/macos/build_dmg.sh             # -> dist/Magnite-v0.3-preview-arm64.dmg
+bash packaging/macos/check_dmg.sh dist/Magnite-v0.3-preview-arm64.dmg
 ```
 
 The plan, current status and evidence live in [`docs/release/macos/`](../../docs/release/macos/):

@@ -1,6 +1,6 @@
-# Magnite Space v0.2-preview — macOS
+# Magnite Space v0.3-preview — macOS
 
-This is magnite-spacev0.2, an unfinished preview packaged for testing, not a stable release. It is **not notarized**.
+This is magnite-spacev0.3, an unfinished preview packaged for testing, not a stable release. It is **not notarized**.
 Blueprints and Tool mode are not included in this release.
 
 The app contains Qt, Python 3.12 and the backend, with llama.cpp (Metal), PyTorch (MPS), LoRA/PEFT and document-retrieval dependencies.
@@ -15,7 +15,7 @@ GPU behavior or the Gatekeeper flow on other chips/OS versions. See
 ## Install
 
 1. Compare the download with the release's `SHA256SUMS`:
-   `shasum -a 256 Magnite-v0.2-preview-arm64.dmg`
+   `shasum -a 256 Magnite-v0.3-preview-arm64.dmg`
 2. Open the disk image and drag **Magnite** into **Applications**. Eject the image.
 3. The first launch of a downloaded copy is blocked by Gatekeeper because the app is not notarized. Follow the
    [first-launch guide](../../docs/MACOS_FIRST_LAUNCH.md) (System Settings → Privacy & Security → Open Anyway). You only do this once.

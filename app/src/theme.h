@@ -130,16 +130,15 @@ inline QString warningSurface() {
 // Small-caps section and column headings (G1): upper-case, letter-spaced, muted.
 inline int eyebrowFontPx()     { return 11; }
 inline int eyebrowTrackingPx() { return 1; }
-// Status badges (G6): tone-coloured text inside a softer tone-coloured outline, no fill.
+// Status badges (G6): tone-coloured text on that tone's tint, no outline.
 inline int badgeRadius()       { return 6; }
 inline QString badgeToneColor(const QString &tone) {
     return tone == "ok" ? statusSuccess() : tone == "warn" ? statusWarning() : tone == "error" ? statusError()
          : tone == "accent" ? accentLabel() : tone == "info" ? comparisonSeries() : textMuted();
 }
-inline QString badgeBorder(const QString &tone) {
-    const QColor base(surfaceFill()), ink(badgeToneColor(tone));
-    return QColor::fromRgbF(base.redF() * 0.55 + ink.redF() * 0.45, base.greenF() * 0.55 + ink.greenF() * 0.45,
-                            base.blueF() * 0.55 + ink.blueF() * 0.45).name();
+inline QString badgeFill(const QString &tone) {
+    return tone == "ok" || tone == "error" || tone == "info" ? statusSurface(badgeToneColor(tone))
+         : tone == "warn" ? warningSurface() : tone == "accent" ? accentSurface() : surfaceFillActive();
 }
 // A shortcut drawn as a key ("Ctrl K"): mono text on a fill a step above the field it sits in.
 inline QString keycapFill()    { return isDark() ? QStringLiteral("#2A2A2F") : QStringLiteral("#D9D6CA"); }

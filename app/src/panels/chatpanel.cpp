@@ -443,15 +443,15 @@ void ChatPanel::setupUi() {
     m_ragCheck->setAccessibleName("Use in this conversation");
     m_ragCheck->setToolTip("Include matching passages from documents in your Knowledge workspace.");
     m_ragCheck->hide();
-    // C2: a "Knowledge on" chip, outlined in the accent while on.
-    m_composerKnowledge = new Button("Knowledge off", this);
+    // C2: an icon like the paperclip beside it, tinted with the accent while Knowledge is on.
+    m_composerKnowledge = new Button(this);
     m_composerKnowledge->setObjectName("composerKnowledgeToggle");
     m_composerKnowledge->setFlat(true);
     m_composerKnowledge->setCursor(Qt::PointingHandCursor);
-    m_composerKnowledge->setIconSize(QSize(14, 14));
+    m_composerKnowledge->setIconSize(QSize(18, 18));
+    m_composerKnowledge->setProperty("conversationIcon", true);   // no text padding, so it keeps its square size
     m_composerKnowledge->setProperty("themeIcon", "database");
-    m_composerKnowledge->setProperty("themeIconSize", 14);
-    m_composerKnowledge->setFixedHeight(30);
+    m_composerKnowledge->setFixedSize(34, 34);
     actions->addWidget(m_composerKnowledge);
     // C2: Chat | Tool mode sit in the composer's own row (placeModeBar puts the switch here in Chat).
     m_chatModeSlot = new QWidget(this);
@@ -1486,8 +1486,6 @@ void ChatPanel::addCitations(MessageRow *row, const QJsonArray &sources) {
         chip->setProperty("themeIcon", "file-text");
         chip->setIcon(Theme::coloredIcon("file-text", QColor(Theme::textSecondary()), 14));
         chip->setIconSize(QSize(14, 14));
-        chip->setFlat(true);
-        chip->setProperty("outlined", true);
         chip->setProperty("wordWrap", true);
         chip->setMaximumWidth(250);
         chip->setToolTip(title);
@@ -1515,11 +1513,9 @@ void ChatPanel::updateKnowledgeContext() {
     const int count = m_knowledge ? m_knowledge->enabledSourceCount() : 0;
     // On: the accent; off: the quiet toolbar tone. The tone is kept as a property so a theme change repaints it.
     m_composerKnowledge->setIcon(Theme::coloredIcon("database",
-        QColor(enabled ? Theme::accentPrimary() : Theme::textSecondary()), 14));
+        QColor(enabled ? Theme::accentPrimary() : Theme::textSecondary()), 18));
     m_composerKnowledge->setProperty("themeIconTone", enabled ? QVariant("accent") : QVariant());
-    m_composerKnowledge->setText(enabled ? "Knowledge on" : "Knowledge off");
-    m_composerKnowledge->setProperty("outlined", enabled ? QVariant("accent") : QVariant(true));
-    m_composerKnowledge->setProperty("accentInk", enabled);
+    m_composerKnowledge->setProperty("accentOn", enabled);
     m_composerKnowledge->update();
     // C1: the header's Knowledge icon says the same.
     m_knowledgeToggle->setProperty("themeIconTone", enabled ? QVariant("accent") : QVariant());
