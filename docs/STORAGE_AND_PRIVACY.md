@@ -15,6 +15,7 @@
 | Qt preferences | QSettings under organization Magnite, application Magnite LLM; on Linux normally under XDG_CONFIG_HOME or `~/.config` |
 | Chat | Desktop conversation history in the application data `chats/` directory |
 | Blueprints | Builds with Blueprints switched on only (not v0.2-preview). Saved revisions, run snapshots, traces, and approval audits in `blueprints.db`. Drafts, canvas layout, and reusable node templates live in profile-scoped Qt settings. |
+| Blueprint project folders | Builds with Blueprints switched on only. Projects and which workflow belongs to which are kept in `blueprints.db`. Each project also has a folder for the files its runs read and write, with a small `magnite-project.json` that names the project. New projects default to `Magnite/projects/<name>` in your home folder (for example `~/Magnite/projects`), outside the application data, so `MAGNITE_HOME` does not move them. The built-in "My workflows" project uses `tool-workspace/` and "Examples" uses `tool-workspace/examples/`. |
 | Tool workspace | Builds with Tool mode switched on only. The default working directory for approved commands is `tool-workspace/` under application data. |
 
 The registry uses the Hub library's cache location: `HF_HUB_CACHE` (exact path),
@@ -84,11 +85,12 @@ inference/training references can block model deletion.
 Deleting an indexed RAG document removes its indexed content; the original source
 file remains. Dataset ingestion makes normalized copies. Adapter deletion does
 not replace the need to manage separately saved export archives or backups.
+Deleting a Blueprint project removes it from Magnite only: its folder and every file in it stay on disk, and its workflows move to "My workflows". Use **Show in folder** to remove the files yourself. An exported project is a zip of its workflows and its folder's files, so check what the folder holds before sharing one.
 Deletion is not a secure erase of storage media.
 
 For a consistent backup, stop jobs, unload inference, close the app/backend, then
 copy the entire application data directory and the Qt settings directory. Back up
-original datasets/documents and needed model caches separately. Restore with the
+original datasets/documents, Blueprint project folders outside the application data, and needed model caches separately. Restore with the
 same application revision and path layout first; records can contain absolute
 paths and automatic cross-version/path migration is not established. Changing
 the storage setting alone does not migrate a store.
