@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 from contextlib import ExitStack
+from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
+import shutil
 import sqlite3
 import stat
 import tempfile
@@ -179,7 +181,7 @@ class ProjectFolderTests(unittest.TestCase):
     def test_check_folder_rejects(self):
         (self.root / "notes.txt").write_text("x")
         for bad in ("relative/folder", str(self.root / "notes.txt"), str(self.home / "models"),
-                    str(self.home / "models" / "new"), str(self.home), ""):
+                    str(self.home / "models" / "new"), str(self.home), str(self.home.parent), "/", ""):
             with self.subTest(folder=bad), self.assertRaises(ValueError):
                 projects.check_folder(bad)
         self.assertEqual(projects.check_folder(str(self.home / "tool-workspace" / "x")),
@@ -269,6 +271,18 @@ class ProjectRouteTests(ProjectApiTestCase):
         workflows = self.listing()["My workflows"]
         self.assertEqual((workflows["builtin"], workflows["folder"]),
                          ("workflows", str(self.home / "tool-workspace")))
+
+    def test_builtin_folders_exist_from_the_start(self):
+        listing = self.listing()
+        self.assertEqual([listing[name]["folder_exists"] for name in ("My workflows", "Examples")], [True, True])
+
+    def test_a_blocked_builtin_folder_does_not_stop_blueprints(self):
+        import shutil
+        from backend.routes import blueprints as routes
+        shutil.rmtree(self.home / "tool-workspace")
+        (self.home / "tool-workspace").write_text("a file in the way")
+        routes.make_builtin_folders(self.home / "tool-workspace")
+        self.assertFalse(self.listing()["My workflows"]["folder_exists"])
 
     def test_create_lists_and_writes_the_manifest(self):
         created = self.create(description="Sort support mail", tint="blue")
@@ -423,6 +437,111 @@ class ProjectRouteTests(ProjectApiTestCase):
         response = self.client.put(f"/blueprints/{saved['id']}/trigger", json={
             "kind": "schedule", "schedule": {"every_minutes": 5}, "inputs": {"folder": "inbox", "only": []}})
         self.assertEqual(response.status_code, 409, response.text)
+
+    def relocate(self, project, name="moved"):
+        """The person moves the folder, then points the project at it (Locate folder)."""
+        moved = self.user / name
+        Path(project["folder"]).rename(moved)
+        response = self.client.put(f"/blueprints/projects/{project['id']}", json={"folder": str(moved)})
+        self.assertEqual(response.status_code, 200, response.text)
+        return moved
+
+    def test_schedule_follows_a_relocated_project(self):
+        project = self.create()
+        saved = self.save_in(project["id"])
+        response = self.client.put(f"/blueprints/{saved['id']}/trigger", json={
+            "kind": "schedule", "schedule": {"every_minutes": 5}, "inputs": {"request": "hi"}})
+        self.assertEqual(response.status_code, 200, response.text)
+        moved = self.relocate(project)
+        started = blueprint_runner().scheduler.tick(datetime.now(timezone.utc) + timedelta(minutes=6))
+        self.assertEqual(len(started), 1)
+        self.approve_until_done(self.client.post(f"/blueprints/{saved['id']}/runs", json={
+            "mode": "local", "revision": saved["revision"], "inputs": {"request": "x"}}))
+        stored = json.loads(blueprint_runner().store.trigger(saved["id"]))
+        self.assertEqual((stored["working_directory"], stored["last_error"]), (str(moved), None))
+
+    def test_folder_watch_follows_a_relocated_project(self):
+        project = self.create()
+        for name in ("inbox", "out"):
+            (Path(project["folder"]) / name).mkdir()
+        (Path(project["folder"]) / "inbox" / "old.txt").write_text("already here")
+        saved = self.save_in(project["id"], inbox_graph())
+        response = self.client.put(f"/blueprints/{saved['id']}/trigger", json={
+            "kind": "folder", "watch": {"folder": "inbox", "pattern": "*.txt", "settle_s": 5},
+            "folder_input": "folder", "names_input": "only", "allow_read": True, "allow_write_in": "out"})
+        self.assertEqual(response.status_code, 200, response.text)
+        moved = self.relocate(project)
+        (moved / "inbox" / "new.txt").write_text("hello")
+        scheduler, now = blueprint_runner().scheduler, datetime.now(timezone.utc)
+        self.assertEqual(scheduler.tick(now), [])
+        started = scheduler.tick(now + timedelta(seconds=6))
+        self.assertEqual(len(started), 1)
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            run = self.client.get(f"/blueprints/runs/{started[0]}").json()
+            if run["status"] not in ("queued", "running"):
+                break
+            time.sleep(0.02)
+        self.assertEqual(run["status"], "passed", run)
+        written = (moved / "out" / "report.json").read_text()
+        self.assertIn("hello", written)
+        self.assertNotIn("already here", written)  # Files handled before the move are not new after it.
+        self.assertFalse(Path(project["folder"]).exists())
+
+    def test_standing_approvals_do_not_follow_a_workflow_into_another_project(self):
+        first, second = self.create(), self.create("Other")
+        for project in (first, second):
+            (Path(project["folder"]) / "inbox").mkdir()
+        saved = self.save_in(first["id"], inbox_graph())
+        body = {"kind": "folder", "watch": {"folder": "inbox", "pattern": "*.txt", "settle_s": 5},
+                "folder_input": "folder", "names_input": "only", "allow_read": True}
+        self.assertEqual(self.client.put(f"/blueprints/{saved['id']}/trigger", json=body).status_code, 200)
+        self.client.put(f"/blueprints/{saved['id']}/project", json={"project_id": second["id"]})
+        (Path(second["folder"]) / "inbox" / "private.txt").write_text("not approved")
+        scheduler, now = blueprint_runner().scheduler, datetime.now(timezone.utc)
+        self.assertEqual(scheduler.tick(now) + scheduler.tick(now + timedelta(seconds=6)), [])
+        view = self.client.get(f"/blueprints/{saved['id']}/trigger").json()
+        self.assertIn("another project", view["last_error"])
+        # Saving it again there is the person's approval for the new folder.
+        response = self.client.put(f"/blueprints/{saved['id']}/trigger", json=body)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["folder"], str(Path(second["folder"]) / "inbox"))
+
+    def test_trigger_in_a_missing_folder_reports_it_and_can_be_turned_off(self):
+        project = self.create()
+        saved = self.save_in(project["id"])
+        body = {"kind": "schedule", "schedule": {"every_minutes": 5}, "inputs": {"request": "hi"}}
+        self.assertEqual(self.client.put(f"/blueprints/{saved['id']}/trigger", json=body).status_code, 200)
+        Path(project["folder"]).rename(self.user / "gone")
+        started = blueprint_runner().scheduler.tick(datetime.now(timezone.utc) + timedelta(minutes=6))
+        self.assertEqual(started, [])
+        self.assertIn("Locate", self.client.get(f"/blueprints/{saved['id']}/trigger").json()["last_error"])
+        off = self.client.put(f"/blueprints/{saved['id']}/trigger", json=body | {"enabled": False})
+        self.assertEqual(off.status_code, 200, off.text)
+        self.assertFalse(off.json()["settings"]["enabled"])
+        on = self.client.put(f"/blueprints/{saved['id']}/trigger", json=body)
+        self.assertEqual(on.status_code, 409, on.text)
+
+    def test_opening_a_copied_folder_makes_a_second_project(self):
+        project = self.create()
+        copy = self.user / "Copies" / "ticket-triage"
+        shutil.copytree(project["folder"], copy)
+        opened = self.client.post("/blueprints/projects/open", json={"folder": str(copy)})
+        self.assertEqual(opened.status_code, 200, opened.text)
+        self.assertNotEqual(opened.json()["id"], project["id"])
+        self.assertEqual((opened.json()["name"], opened.json()["folder"]), ("Ticket triage (2)", str(copy)))
+        self.assertEqual(self.listing()["Ticket triage"]["folder"], project["folder"])
+        self.assertEqual(projects.read_manifest(copy)["id"], opened.json()["id"])
+
+    def test_locate_repairs_a_project_whose_folder_lost_its_manifest(self):
+        project = self.create()
+        shutil.rmtree(project["folder"])
+        fresh = self.user / "Fresh"
+        fresh.mkdir()
+        located = self.client.put(f"/blueprints/projects/{project['id']}", json={"folder": str(fresh)})
+        self.assertEqual(located.status_code, 200, located.text)
+        self.assertEqual((located.json()["id"], located.json()["folder_exists"]), (project["id"], True))
+        self.assertEqual(projects.read_manifest(fresh)["id"], project["id"])
 
     def test_builtin_folders_stay_with_their_projects(self):
         listing = self.listing()

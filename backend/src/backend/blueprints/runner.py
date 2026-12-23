@@ -23,7 +23,7 @@ from backend.blueprints.schemas import (
     RunStatus, RunSummary, RunSurface, Step, StepStatus, ToolNode, TrainingNode, WorkflowNode,
 )
 from backend.blueprints.evaluate import EvaluationReport
-from backend.blueprints.triggers import Scheduler
+from backend.blueprints.triggers import ProjectFolderMissing, Scheduler
 from backend.blueprints.store import BlueprintStore, now
 from backend.inference.engines.base import BaseEngine
 from backend.paths import app_home
@@ -53,10 +53,6 @@ def _saves_rows(blueprint, store, seen: set) -> bool:
 
 class RunnerUnavailable(RuntimeError):
     pass
-
-
-class ProjectFolderMissing(Exception):
-    """The run's project folder was moved or deleted outside the app (not an OSError: it is not wrapped)."""
 
 
 @dataclass

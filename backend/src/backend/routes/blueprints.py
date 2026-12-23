@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 from datetime import datetime
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -25,7 +26,7 @@ from fastapi.routing import APIRoute
 from backend.blueprints.bindings import BindingResolver
 from backend.blueprints.graph import graph_for
 from backend.blueprints import projects as project_folders
-from backend.blueprints.runner import BlueprintRunner, ProjectFolderMissing, RunnerUnavailable, storage_message
+from backend.blueprints.runner import BlueprintRunner, RunnerUnavailable, storage_message
 from backend.blueprints.runtime import check_adapter, gguf_info, read_checkpoint
 from backend.blueprints.schemas import (
     SQLITE_MAX_INTEGER, Blueprint, BlueprintSummary, Contract, GenerationNode, NodeId, NodeTestRequest, Problems,
@@ -36,7 +37,7 @@ from backend.blueprints.store import BlueprintStore, RevisionConflict
 from backend.blueprints import examples
 from backend.blueprints.connections import Unchanged as RepinUnchanged, connections as connection_map, repin
 from backend.blueprints.evaluate import EvalCases, EvaluationReport, EvaluationStart, check_cases
-from backend.blueprints.triggers import Trigger, TriggerSettings, resolve as resolve_trigger
+from backend.blueprints.triggers import ProjectFolderMissing, Trigger, TriggerSettings, resolve as resolve_trigger
 from backend.blueprints.training import NodeAdapterRequest, NodeTrainingRequest, start_node_training
 from backend.paths import app_home
 from backend.routes.adapters import _get_store
@@ -68,6 +69,7 @@ class _BlueprintRoute(APIRoute):
 
 router = APIRouter(prefix="/blueprints", tags=["blueprints"], route_class=_BlueprintRoute)
 _runner: BlueprintRunner | None = None
+logger = logging.getLogger(__name__)
 
 RevisionQuery = Annotated[int | None, Query(ge=1, le=SQLITE_MAX_INTEGER)]
 Limit = Annotated[int, Query(ge=1, le=100)]
@@ -75,10 +77,20 @@ Offset = Annotated[int, Query(ge=0, le=SQLITE_MAX_INTEGER)]
 ProjectQuery = Annotated[NodeId | None, Query()]
 
 
+def make_builtin_folders(workspace: Path) -> None:
+    """The built-in projects' folders cannot be moved or located, so a new install must not list them as missing."""
+    try:
+        (workspace / "examples").mkdir(parents=True, exist_ok=True)
+    except OSError:
+        logger.warning("Could not create the built-in project folders in %s", workspace)
+
+
 def blueprint_setup() -> None:
     global _runner
     store = BlueprintStore(os.path.join(app_home(), "blueprints.db"))
-    store.ensure_builtin_projects(Path(app_home()).absolute() / "tool-workspace")
+    workspace = Path(app_home()).absolute() / "tool-workspace"
+    store.ensure_builtin_projects(workspace)
+    make_builtin_folders(workspace)
     _runner = BlueprintRunner(store, BindingResolver(_get_registry(), _get_store(), _get_datasets()))
     _runner.scheduler.start()
     TrainingHooks.dataset = lambda dataset_id: _get_datasets().get(dataset_id)
@@ -464,6 +476,10 @@ def open_project(body: FolderBody):
         raise HTTPException(422, detail=f"There is no folder at {folder}")
     manifest = project_folders.read_manifest(folder)
     row = store.project(manifest["id"]) if manifest else None
+    copied = (row is not None and not project_folders.same_folder(row["folder"], folder)
+              and (project_folders.read_manifest(Path(row["folder"])) or {}).get("id") == row["id"])
+    if copied:
+        row = None  # The original is still in place, so this is a copy: it becomes a project of its own.
     if row is None:
         # The same folder opened again (or its manifest lost): the project that already points there.
         row = next((item for item in store.projects() if project_folders.same_folder(item["folder"], folder)), None)
@@ -792,6 +808,15 @@ def put_trigger(blueprint_id: NodeId, body: TriggerSettings, request: Request):
     require_tool_auth(request)
     runner = blueprint_runner()
     revision = _revision(blueprint_id, None)
+    if not body.enabled:
+        # Turning a trigger off must work while its folders are missing, so nothing is resolved again.
+        with runner.scheduler.lock:
+            record = runner.store.trigger(blueprint_id)
+            trigger = Trigger.model_validate_json(record) if record else None
+            if trigger is not None and trigger.settings.model_copy(update={"enabled": False}) == body:
+                trigger.settings = body
+                runner.store.put_trigger(blueprint_id, trigger.model_dump_json())
+                return _trigger_view(trigger)
     try:
         default_directory = runner.project_folder(blueprint_id)
     except ProjectFolderMissing as exc:
@@ -800,7 +825,8 @@ def put_trigger(blueprint_id: NodeId, body: TriggerSettings, request: Request):
         previous = runner.store.trigger(blueprint_id)
         try:
             trigger = resolve_trigger(blueprint_id, body, graph_for(revision.blueprint), default_directory,
-                                      Trigger.model_validate_json(previous) if previous else None)
+                                      Trigger.model_validate_json(previous) if previous else None,
+                                      runner.store.project_of(blueprint_id))
         except Problems as exc:
             raise _invalid(exc) from exc
         runner.store.put_trigger(blueprint_id, trigger.model_dump_json())

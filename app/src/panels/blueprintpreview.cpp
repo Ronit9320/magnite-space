@@ -512,7 +512,10 @@ BlueprintPreview::BlueprintPreview(BackendClient *backend, QObject *parent, bool
             emit serviceChanged();
             if (!connected()) return;
             // The bundled examples are saved once per data folder; list blueprints after that.
-            request("POST", "/blueprints/examples", {}, [this](int, const QJsonDocument &) { refreshSaved(); });
+            request("POST", "/blueprints/examples", {}, [this](int, const QJsonDocument &) {
+                refreshSaved();
+                refreshProjects();
+            });
             refreshRuns("?limit=50");
             refreshRuns("?active=true");
             refreshRuns("?surface=chat&limit=20", true);
@@ -537,6 +540,7 @@ BlueprintPreview::BlueprintPreview(BackendClient *backend, QObject *parent, bool
         return;
     }
 
+    seedFixtureProjects();
     if (m_persist) {
         const QSettings settings;
         m_nodeLibrary = QJsonDocument::fromJson(settings.value(nodeLibraryKey).toByteArray()).array();
@@ -578,8 +582,16 @@ bool BlueprintPreview::saveBlueprint(const QJsonObject &blueprint) {
     const auto key = blueprint["id"].toString();
     int index = 0;
     while (index < saved.size() && saved.at(index).toObject()["id"].toString() != key) ++index;
-    if (index == saved.size()) saved.prepend(blueprint);
-    else saved.replace(index, blueprint);
+    // A blueprint stays in its project: a saved one keeps the project it had, a new one joins the open project.
+    auto entry = blueprint;
+    if (!entry.contains("project_id")) {
+        const auto server = findById(m_published, key);
+        const auto project = !server.isEmpty() ? server["project_id"].toString()
+            : index < saved.size() ? saved.at(index).toObject()["project_id"].toString() : m_currentProject;
+        if (!project.isEmpty()) entry["project_id"] = project;
+    }
+    if (index == saved.size()) saved.prepend(entry);
+    else saved.replace(index, entry);
     return storeBlueprints(saved);
 }
 

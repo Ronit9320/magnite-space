@@ -5,6 +5,7 @@
 #include <QStringList>
 
 class Button;
+class QMenu;
 class QButtonGroup;
 class QHBoxLayout;
 class QLabel;
@@ -50,6 +51,8 @@ signals:
     void editDetailsClicked();
     void duplicateClicked();
     void deleteClicked();
+    // The ⋯ menu is being built: the panel adds its Move to project submenu.
+    void moreMenuOpening(QMenu *menu);
     void backToConversationClicked();
     void fullscreenClicked();
 

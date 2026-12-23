@@ -27,6 +27,10 @@ WATCH_LIMIT = 10_000
 Clock = Annotated[str, StringConstraints(pattern=r"^([01][0-9]|2[0-3]):[0-5][0-9]$")]
 
 
+class ProjectFolderMissing(Exception):
+    """The run's project folder was moved or deleted outside the app (not an OSError: it is not wrapped)."""
+
+
 class Schedule(Contract):
     daily_at: Clock | None = None
     every_minutes: Annotated[int, Field(ge=5, le=1440)] | None = None
@@ -77,6 +81,7 @@ class Trigger(BaseModel):
     # Resolved when saved.
     folder: str | None = None
     working_directory: str
+    project_id: str | None = None  # The workflow's project when saved.
     standing: list[StandingApproval] = Field(default_factory=list)
     last_run_at: datetime | None = None
     last_run_id: str | None = None
@@ -98,9 +103,37 @@ def _listing(folder: Path, pattern: str) -> dict[str, list[int]]:
     return found
 
 
-def resolve(blueprint_id: str, settings: TriggerSettings, graph, default_directory: Path, previous=None) -> Trigger:
+def _places(settings: TriggerSettings, directory: Path) -> tuple[Path | None, list[StandingApproval]]:
+    """The watched folder and the standing approvals, resolved from the folder runs work in."""
+    from backend.tooling.actions import _resolve_path
+
+    folder = None
+    standing = []
+    try:
+        if settings.watch is not None:
+            folder = _resolve_path(settings.watch.folder, directory)
+            if not folder.is_dir():
+                raise ValueError("The watched folder does not exist")
+            if settings.allow_read:
+                standing.append(StandingApproval(kind="read-files", folder=str(folder)))
+        if settings.allow_write_in is not None:
+            output = _resolve_path(settings.allow_write_in, directory)
+            if not output.is_dir():
+                raise ValueError("The output folder does not exist")
+            if folder is not None and (output == folder or folder in output.parents):
+                # Results written there would start new runs and could replace the files being watched.
+                raise ValueError("Choose an output folder outside the watched folder")
+            standing.append(StandingApproval(kind="write", folder=str(output)))
+    except (ValueError, OSError) as exc:
+        raise Problems([Issue(code="invalid_trigger", path="watch.folder" if folder is None else "allow_write_in",
+                              message=str(exc))]) from exc
+    return folder, standing
+
+
+def resolve(blueprint_id: str, settings: TriggerSettings, graph, default_directory: Path, previous=None,
+            project_id: str | None = None) -> Trigger:
     """Check a trigger against the blueprint's Inputs and resolve its folders; raise Problems on mistakes."""
-    from backend.tooling.actions import _resolve_path, resolve_directory
+    from backend.tooling.actions import resolve_directory
 
     issues = []
     inputs = {node.id: node for node in graph.nodes.values() if node.kind == "input"}
@@ -129,28 +162,9 @@ def resolve(blueprint_id: str, settings: TriggerSettings, graph, default_directo
         directory = resolve_directory(settings.working_directory or str(default_directory))
     except (ValueError, OSError) as exc:
         raise Problems([Issue(code="invalid_trigger", path="working_directory", message=str(exc))]) from exc
-    folder = None
-    standing = []
-    try:
-        if settings.watch is not None:
-            folder = _resolve_path(settings.watch.folder, directory)
-            if not folder.is_dir():
-                raise ValueError("The watched folder does not exist")
-            if settings.allow_read:
-                standing.append(StandingApproval(kind="read-files", folder=str(folder)))
-        if settings.allow_write_in is not None:
-            output = _resolve_path(settings.allow_write_in, directory)
-            if not output.is_dir():
-                raise ValueError("The output folder does not exist")
-            if folder is not None and (output == folder or folder in output.parents):
-                # Results written there would start new runs and could replace the files being watched.
-                raise ValueError("Choose an output folder outside the watched folder")
-            standing.append(StandingApproval(kind="write", folder=str(output)))
-    except (ValueError, OSError) as exc:
-        raise Problems([Issue(code="invalid_trigger", path="watch.folder" if folder is None else "allow_write_in",
-                              message=str(exc))]) from exc
+    folder, standing = _places(settings, directory)
     trigger = Trigger(blueprint_id=blueprint_id, settings=settings, working_directory=str(directory),
-                      folder=str(folder) if folder else None, standing=standing,
+                      project_id=project_id, folder=str(folder) if folder else None, standing=standing,
                       created_at=previous.created_at if previous else datetime.now(timezone.utc))
     if previous is not None:
         trigger.last_run_at, trigger.last_run_id = previous.last_run_at, previous.last_run_id
@@ -160,6 +174,26 @@ def resolve(blueprint_id: str, settings: TriggerSettings, graph, default_directo
             and previous.settings.watch.pattern == settings.watch.pattern
         trigger.seen = previous.seen if same else _listing(folder, settings.watch.pattern)
     return trigger
+
+
+def follow_project(trigger: Trigger, default_directory: Path, project_id: str | None) -> None:
+    """Point a trigger without its own working folder at its project's folder as it is now, which may have
+    been relocated since the trigger was saved. Handled files stay handled. A workflow moved to another
+    project never takes its standing approvals or its watch to that project's files unasked."""
+    from backend.tooling.actions import resolve_directory
+
+    if trigger.settings.working_directory is not None:
+        return
+    directory = str(resolve_directory(str(default_directory)))
+    if directory == trigger.working_directory:
+        return
+    folder, standing = _places(trigger.settings, Path(directory))
+    folder = str(folder) if folder else None
+    if project_id != trigger.project_id and (folder, standing) != (trigger.folder, trigger.standing):
+        raise ValueError("This workflow moved to another project. Open its schedule and save it again to use "
+                         "that project's folders.")
+    trigger.working_directory, trigger.folder, trigger.standing = directory, folder, standing
+    trigger.project_id = project_id
 
 
 def due(trigger: Trigger, at: datetime) -> bool:
@@ -239,6 +273,11 @@ class Scheduler:
             except Exception:
                 logger.exception("Blueprint trigger check failed")
 
+    def _follow(self, trigger: Trigger) -> None:
+        if trigger.settings.working_directory is None:
+            follow_project(trigger, self.runner.project_folder(trigger.blueprint_id),
+                           self.runner.store.project_of(trigger.blueprint_id))
+
     def tick(self, at: datetime) -> list[str]:
         """Start every due trigger once; returns the run ids started. Saving or removing a trigger takes the
         same lock, so a check never writes back settings that changed while it ran."""
@@ -262,7 +301,9 @@ class Scheduler:
                     if trigger.settings.kind == "schedule":
                         if not due(trigger, at):
                             continue
+                        self._follow(trigger)
                     else:
+                        self._follow(trigger)
                         names, listing = new_files(trigger, at)
                         if not names:
                             self.runner.store.put_trigger(trigger.blueprint_id, trigger.model_dump_json())
@@ -274,7 +315,7 @@ class Scheduler:
                         trigger.seen[name] = listing[name]
                 except Problems as exc:
                     trigger.last_error = exc.issues[0].message
-                except (ValueError, OSError, RuntimeError) as exc:
+                except (ValueError, OSError, RuntimeError, ProjectFolderMissing) as exc:
                     trigger.last_error = str(exc) or "The trigger could not start a run"
                 trigger.last_run_at = at
                 self.runner.store.put_trigger(trigger.blueprint_id, trigger.model_dump_json())

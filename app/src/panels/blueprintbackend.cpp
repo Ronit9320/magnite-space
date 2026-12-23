@@ -4,6 +4,8 @@
 
 #include <QComboBox>
 #include <QDateTime>
+#include <QDir>
+#include <QFileInfo>
 #include <QJsonDocument>
 #include <QPointer>
 #include <QRegularExpression>
@@ -686,6 +688,9 @@ QJsonArray BlueprintPreview::saved() const {
     for (const auto &value : m_saved) {
         auto editor = value.toObject();
         const auto server = findById(m_published, editor["id"].toString());
+        // The service decides which project a saved blueprint is in and when it last changed.
+        for (const auto *field : {"project_id", "updated_at"})
+            if (server.contains(field)) editor[field] = server[field];
         // A clean local copy keeps the layout; only the server can list it as saved.
         if (editor["dirty"].toBool() || (!server.isEmpty() && server["revision"] == editor["revision"]))
             upsert(result, editor);
@@ -730,7 +735,7 @@ void BlueprintPreview::getBlueprint(const QString &id, bool publishedOnly, Resul
     const auto draft = blueprint(id);
     if (!publishedOnly && !draft.isEmpty()) {
         const auto published = findById(m_published, id);
-        if (draft["dirty"].toBool() || draft["revision"] == published["revision"]) {
+        if (!live() || draft["dirty"].toBool() || draft["revision"] == published["revision"]) {
             done(draft, {});
             return;
         }
@@ -746,7 +751,15 @@ void BlueprintPreview::getBlueprint(const QString &id, bool publishedOnly, Resul
 void BlueprintPreview::reviseLocal(const QJsonObject &revision, QJsonObject editor, Result done) {
     auto updated = editorGraph(revision, editor);
     const auto id = revision["id"].toString();
-    upsert(m_published, QJsonObject{{"id", id}, {"revision", revision["revision"]}, {"name", updated["name"]}});
+    QJsonObject summary{{"id", id}, {"revision", revision["revision"]}, {"name", updated["name"]}};
+    if (revision.contains("updated_at")) summary["updated_at"] = revision["updated_at"];
+    const auto previous = findById(m_published, id);
+    const auto projectId = previous["project_id"].toString(editor["project_id"].toString(m_currentProject));
+    if (!projectId.isEmpty()) {
+        summary["project_id"] = projectId;
+        updated["project_id"] = projectId;
+    }
+    upsert(m_published, summary);
     if (!saveBlueprint(updated)) {
         emit savedChanged();
         done(updated, "The revision was saved, but the editor layout could not be stored.");
@@ -754,11 +767,17 @@ void BlueprintPreview::reviseLocal(const QJsonObject &revision, QJsonObject edit
         done(updated, {});
     }
     refreshSaved();
+    refreshProjects();
 }
 
 void BlueprintPreview::publish(const QJsonObject &graph, Result done) {
-    request("PUT", blueprintPath(graph["id"].toString()) + QString("?expected_revision=%1").arg(graph["revision"].toInteger()),
-        apiGraph(graph), [this, graph, done](int status, const QJsonDocument &doc) {
+    const auto revision = graph["revision"].toInteger();
+    auto path = blueprintPath(graph["id"].toString()) + QString("?expected_revision=%1").arg(revision);
+    // A new blueprint joins its own project, else the open one; the server ignores this on later saves.
+    // A draft whose project was deleted goes to My workflows.
+    const auto projectId = graph.contains("project_id") ? projectOf(graph) : m_currentProject;
+    if (revision == 0 && !projectId.isEmpty()) path += "&project_id=" + segment(projectId);
+    request("PUT", path, apiGraph(graph), [this, graph, done](int status, const QJsonDocument &doc) {
         if (status != 200) {
             if (status == 409 || status == 404) refreshSaved();
             done({}, errorText(status, doc));
@@ -1128,4 +1147,245 @@ void BlueprintPreview::bindTraining(const QJsonObject &graph, const QString &nod
             if (status != 200) { done({}, errorText(status, doc)); return; }
             reviseLocal(doc.object(), graph, done);
         });
+}
+
+// ---- Projects ----
+
+QString BlueprintPreview::projectSlug(const QString &name) {
+    static const QRegularExpression outside("[^a-z0-9]+");
+    auto slug = name.toLower().replace(outside, "-");
+    while (slug.startsWith('-')) slug.remove(0, 1);
+    while (slug.endsWith('-')) slug.chop(1);
+    slug = slug.left(60);
+    while (slug.endsWith('-')) slug.chop(1);
+    return slug.isEmpty() ? QString("project") : slug;
+}
+
+namespace {
+
+QString projectPath(const QString &id) { return "/blueprints/projects/" + segment(id); }
+
+}  // namespace
+
+void BlueprintPreview::seedFixtureProjects() {
+    const auto home = QDir::homePath();
+    const auto stamp = [](qint64 hoursAgo) {
+        return QDateTime::currentDateTimeUtc().addSecs(-hoursAgo * 3600).toString(Qt::ISODate);
+    };
+    m_projects = QJsonArray{
+        QJsonObject{{"id", "fixture-workflows"}, {"name", "My workflows"}, {"description", ""}, {"tint", "orange"},
+                    {"folder", home + "/.magnite/tool-workspace"}, {"folder_exists", true}, {"builtin", "workflows"},
+                    {"updated_at", stamp(2)}},
+        QJsonObject{{"id", "fixture-examples"}, {"name", "Examples"}, {"description", "The bundled examples A, B and C."},
+                    {"tint", "slate"}, {"folder", home + "/.magnite/tool-workspace/examples"}, {"folder_exists", true},
+                    {"builtin", "examples"}, {"updated_at", stamp(72)}},
+        QJsonObject{{"id", "fixture-invoices"}, {"name", "Invoice sorter"},
+                    {"description", "Sorts supplier invoices into folders and flags the ones that need a second look."},
+                    {"tint", "purple"}, {"folder", home + "/Magnite/projects/invoice-sorter"}, {"folder_exists", true},
+                    {"builtin", QJsonValue()}, {"updated_at", stamp(5)}},
+        QJsonObject{{"id", "fixture-reports"}, {"name", "Quarterly reports"}, {"description", ""}, {"tint", "blue"},
+                    {"folder", home + "/Documents/Reports/quarterly"}, {"folder_exists", false},
+                    {"builtin", QJsonValue()}, {"updated_at", stamp(24 * 40)}},
+    };
+}
+
+QJsonArray BlueprintPreview::projects() const {
+    if (live()) return m_projects;
+    // Offline projects count the workflows and runs this preview really holds.
+    QHash<QString, int> counts;
+    QHash<QString, QJsonObject> newest;
+    const auto created = [](const QJsonObject &run) { return run["created"].toInteger(); };
+    for (const auto &value : m_saved) {
+        const auto id = projectOf(value.toObject());
+        ++counts[id];
+        for (const auto &run : runs(value.toObject()["id"].toString()))
+            if (created(run.toObject()) > created(newest.value(id))) newest[id] = run.toObject();
+    }
+    auto result = m_projects;
+    for (int i = 0; i < result.size(); ++i) {
+        auto entry = result.at(i).toObject();
+        const auto id = entry["id"].toString();
+        entry["workflow_count"] = counts.value(id);
+        entry["last_run"] = QJsonValue();
+        if (const auto run = newest.value(id); !run.isEmpty())
+            entry["last_run"] = QJsonObject{{"id", run["id"]}, {"name", run["name"]}, {"status", run["status"]},
+                {"created_at", QDateTime::fromMSecsSinceEpoch(created(run)).toUTC().toString(Qt::ISODate)}};
+        result.replace(i, entry);
+    }
+    return result;
+}
+
+QJsonObject BlueprintPreview::project(const QString &id) const { return findById(projects(), id); }
+
+QString BlueprintPreview::projectOf(const QJsonObject &entry) const {
+    const auto id = entry["project_id"].toString();
+    if (!id.isEmpty() && !findById(m_projects, id).isEmpty()) return id;
+    for (const auto &value : m_projects)
+        if (value.toObject()["builtin"] == "workflows") return value.toObject()["id"].toString();
+    return id;
+}
+
+void BlueprintPreview::setCurrentProject(const QString &id) {
+    if (m_currentProject == id) return;
+    m_currentProject = id;
+    emit projectsChanged();
+}
+
+void BlueprintPreview::refreshProjects() {
+    if (!live()) { emit projectsChanged(); return; }
+    request("GET", "/blueprints/projects", {}, [this, generation = ++m_projectsRequest](int status, const QJsonDocument &doc) {
+        if (generation != m_projectsRequest) return;
+        // A lost connection has its own message (serviceError); this one is a refusal.
+        m_projectsError = status == 200 || status == 0 ? QString() : "The projects could not be listed: " + errorText(status, doc);
+        if (status == 200) m_projects = doc.array();
+        emit projectsChanged();
+    });
+}
+
+void BlueprintPreview::projectCall(const QString &method, const QString &path, const QJsonObject &body, Result done) {
+    api(method, path, body, [this, done](const QJsonObject &reply, const QString &error) {
+        if (error.isEmpty()) {
+            // The reply is the project: list it now, so it can be opened before the reload lands.
+            const auto id = reply["id"].toString();
+            int at = 0;
+            while (at < m_projects.size() && m_projects.at(at).toObject()["id"] != id) ++at;
+            if (!id.isEmpty() && at < m_projects.size()) m_projects.replace(at, reply);
+            else if (!id.isEmpty()) m_projects.append(reply);
+            refreshProjects();
+            refreshSaved();
+        }
+        done(reply, error);
+    });
+}
+
+void BlueprintPreview::createProject(const QJsonObject &body, Result done) {
+    if (live()) { projectCall("POST", "/blueprints/projects", body, done); return; }
+    const auto name = body["name"].toString().trimmed();
+    if (name.isEmpty()) { done({}, "Enter a name for the project."); return; }
+    for (const auto &value : m_projects)
+        if (value.toObject()["name"].toString().compare(name, Qt::CaseInsensitive) == 0) {
+            done({}, "A project with that name exists");
+            return;
+        }
+    const auto stamp = QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
+    const auto folder = body["folder"].toString();
+    QJsonObject created{{"id", "fixture-" + id()}, {"name", name}, {"description", body["description"].toString()},
+        {"tint", body["tint"].toString("orange")},
+        {"folder", folder.isEmpty() ? QDir::homePath() + "/Magnite/projects/" + projectSlug(name) : folder},
+        {"folder_exists", true}, {"builtin", QJsonValue()}, {"updated_at", stamp}, {"workflows", QJsonArray{}}};
+    m_projects.append(created);
+    emit projectsChanged();
+    done(created, {});
+}
+
+void BlueprintPreview::updateProject(const QString &id, const QJsonObject &patch, Result done) {
+    if (live()) { projectCall("PUT", projectPath(id), patch, done); return; }
+    for (int i = 0; i < m_projects.size(); ++i) {
+        auto entry = m_projects.at(i).toObject();
+        if (entry["id"] != id) continue;
+        for (const auto &value : std::as_const(m_projects))
+            if (value.toObject()["id"] != id
+                && value.toObject()["name"].toString().compare(patch["name"].toString(), Qt::CaseInsensitive) == 0) {
+                done({}, "A project with that name exists");
+                return;
+            }
+        for (auto it = patch.begin(); it != patch.end(); ++it) entry[it.key()] = it.value();
+        if (patch.contains("folder")) entry["folder_exists"] = true;
+        m_projects.replace(i, entry);
+        emit projectsChanged();
+        done(entry, {});
+        return;
+    }
+    done({}, "That project no longer exists.");
+}
+
+void BlueprintPreview::deleteProject(const QString &id, Result done) {
+    if (live()) {
+        api("DELETE", projectPath(id), {}, [this, id, done](const QJsonObject &reply, const QString &error) {
+            if (error.isEmpty() && m_currentProject == id) m_currentProject.clear();
+            if (error.isEmpty()) { refreshProjects(); refreshSaved(); }
+            done(reply, error);
+        });
+        return;
+    }
+    for (int i = 0; i < m_projects.size(); ++i) {
+        if (m_projects.at(i).toObject()["id"] != id) continue;
+        if (!m_projects.at(i).toObject()["builtin"].isNull()) { done({}, "Built-in projects cannot be deleted"); return; }
+        m_projects.removeAt(i);
+        if (m_currentProject == id) m_currentProject.clear();
+        emit projectsChanged();
+        done({}, {});
+        return;
+    }
+    done({}, "That project no longer exists.");
+}
+
+void BlueprintPreview::openProjectFolder(const QString &folder, Result done) {
+    if (live()) { projectCall("POST", "/blueprints/projects/open", {{"folder", folder}}, done); return; }
+    for (int i = 0; i < m_projects.size(); ++i) {
+        auto entry = m_projects.at(i).toObject();
+        if (QDir::cleanPath(entry["folder"].toString()) != QDir::cleanPath(folder)) continue;
+        entry["folder_exists"] = true;
+        m_projects.replace(i, entry);
+        emit projectsChanged();
+        done(entry, {});
+        return;
+    }
+    createProject({{"name", QFileInfo(QDir::cleanPath(folder)).fileName()}, {"folder", folder}}, done);
+}
+
+void BlueprintPreview::loadProject(const QString &id, Result done) {
+    if (live()) { api("GET", projectPath(id), {}, done); return; }
+    auto entry = project(id);
+    if (entry.isEmpty()) { done({}, "That project no longer exists."); return; }
+    QJsonArray workflows;
+    for (const auto &value : saved())
+        if (projectOf(value.toObject()) == id) workflows.append(value);
+    entry["workflows"] = workflows;
+    done(entry, {});
+}
+
+void BlueprintPreview::moveToProject(const QString &blueprintId, const QString &projectId, Result done) {
+    // A draft the service has never saved is only here, so it moves here; its first save takes the project along.
+    if (live() && (blueprint(blueprintId)["revision"].toInt() || !findById(m_published, blueprintId).isEmpty())) {
+        request("PUT", blueprintPath(blueprintId) + "/project", {{"project_id", projectId}},
+            [this, blueprintId, projectId, done](int status, const QJsonDocument &doc) {
+            if (status != 200) { done({}, status == 0 ? QString("The local service is not connected.") : errorText(status, doc)); return; }
+            auto entry = findById(m_published, blueprintId);
+            if (!entry.isEmpty()) { entry["project_id"] = projectId; upsert(m_published, entry); }
+            auto draft = blueprint(blueprintId);
+            if (!draft.isEmpty()) { draft["project_id"] = projectId; saveBlueprint(draft); }
+            emit savedChanged();
+            refreshProjects();
+            done(doc.object(), {});
+        });
+        return;
+    }
+    auto draft = blueprint(blueprintId);
+    if (draft.isEmpty() || project(projectId).isEmpty()) { done({}, "That blueprint or project no longer exists."); return; }
+    draft["project_id"] = projectId;
+    saveBlueprint(draft);
+    emit savedChanged();
+    emit projectsChanged();
+    done(draft, {});
+}
+
+void BlueprintPreview::exportProject(const QString &id, const QString &zipPath, Result done) {
+    if (!connected()) { done({}, "Exporting a project needs the local service."); return; }
+    m_backend->download(projectPath(id) + "/export", zipPath, [done, zipPath](const QString &error) {
+        done(error.isEmpty() ? QJsonObject{{"path", zipPath}} : QJsonObject{},
+             error.isEmpty() ? QString{} : "The project could not be exported: " + error);
+    });
+}
+
+void BlueprintPreview::importProject(const QString &zipPath, Result done) {
+    if (!live()) { done({}, "Importing a project needs the local service."); return; }
+    projectCall("POST", "/blueprints/projects/import", {{"path", zipPath}}, done);
+}
+
+void BlueprintPreview::templates(Result done) {
+    if (live()) { api("GET", "/blueprints/projects/templates", {}, done); return; }
+    done({{"items", QJsonArray{QJsonObject{{"id", "a"}, {"name", "Summarize one file"}, {"workflows", 1}},
+                               QJsonObject{{"id", "b"}, {"name", "Literature table"}, {"workflows", 2}},
+                               QJsonObject{{"id", "c"}, {"name", "Support inbox triage"}, {"workflows", 6}}}}}, {});
 }

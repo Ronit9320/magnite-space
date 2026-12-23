@@ -24,6 +24,7 @@ class ComboBox;
 class QDialog;
 class QLabel;
 class QLineEdit;
+class QMenu;
 class QPlainTextEdit;
 class QProgressBar;
 class QScrollArea;
@@ -33,12 +34,20 @@ class QVBoxLayout;
 
 class ConversationRunPanel;
 
+class BlueprintExplorer;
+class BlueprintLauncher;
+class QTabBar;
+
 class BlueprintPanel : public QWidget {
     Q_OBJECT
 public:
     explicit BlueprintPanel(BlueprintPreview *preview, QWidget *parent = nullptr);
     void openRun(const QString &id);
+    // The project's own list of blueprints (the open project's library).
     void showLibrary();
+    // The project launcher: every project, its details and the templates.
+    void showProjects();
+    void openProject(const QString &id);
     // The page that names a new Blueprint (Home's "New blueprint" and the library's Create).
     void showCreatePage();
     // Opens one saved Blueprint in the editor (search).
@@ -50,15 +59,31 @@ public:
 
 protected:
     void changeEvent(QEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
     void showEvent(QShowEvent *event) override;
     bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
     void showRecentRuns();
     void setupLibrary(QVBoxLayout *page);
+    void newProject(const QString &templateId);
+    // The one place that keeps the project strip, its workflow tabs and the explorer in step with the open
+    // project, the open workflow and the saved list. Called whenever any of those change.
+    void syncProject();
+    void addWorkflowTab();
+    // Makes id the open project; another project's tabs go.
+    void enterProject(const QString &id);
+    // The explorer shows beside a wide enough canvas, or as last chosen with its button.
+    void placeExplorer();
+    void closeWorkflowTab(int index);
+    // One action per project the workflow can move to; Examples holds only the bundled ones.
+    void addMoveActions(QMenu *menu, const QString &blueprintId);
+    void moveWorkflow(const QString &blueprintId, const QString &projectId);
     void refreshLibrary();
     void showBlueprint(const QJsonObject &graph);
     void showRun(const QString &id, const QJsonObject &run);
+    // The run's page around the graph already open (or none, when its blueprint is gone).
+    void showRunPage(const QString &id, const QJsonObject &run);
     void setupCreatePage();
     void createBlueprint();
     void editDetails();
@@ -137,6 +162,19 @@ private:
 
     QStackedWidget *m_pages;
     QWidget *m_library;
+    QWidget *m_launcherPage = nullptr;
+    BlueprintLauncher *m_launcher = nullptr;
+    QLabel *m_libraryTitle = nullptr;
+    // The open project around the editor: breadcrumb and workflow tabs above it, the explorer beside it.
+    QWidget *m_projectBar = nullptr;
+    Button *m_projectCrumb = nullptr;
+    QTabBar *m_workflowTabs = nullptr;
+    BlueprintExplorer *m_explorer = nullptr;
+    QWidget *m_explorerColumn = nullptr;
+    Button *m_explorerToggle = nullptr;
+    std::optional<bool> m_explorerChosen;
+    bool m_makingRoom = false;
+    bool m_explorerYielded = false;   // made room for the node library and inspector in this project
     QWidget *m_libraryTools = nullptr;
     QLineEdit *m_librarySearch = nullptr;
     ComboBox *m_libraryFilter = nullptr;
@@ -148,6 +186,7 @@ private:
     QLineEdit *m_newName;
     QPlainTextEdit *m_newDescription;
     QLabel *m_createError;
+    QLabel *m_createProject;
     QVBoxLayout *m_libraryBody;
     QLabel *m_service;
     BlueprintTopBar *m_bar;
