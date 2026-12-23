@@ -243,9 +243,10 @@ void MainWindow::runSelfTest() {
                 QStringList modes; for (auto *b : m_chatPanel->findChildren<QPushButton *>("conversationMode")) modes << b->text();
                 checkC(modes == QStringList{"Chat", "Tool mode"}, "Chat offers Chat and Tool mode; workflows run from Blueprints");
                 // A project opens from Recents and from search; a waiting run offers Review until it is on screen.
+                // The list comes from the backend, which can still be starting: allow it as long as waitForBackend does.
                 QString home;
                 QElapsedTimer listing;
-                for (listing.start(); home.isEmpty() && listing.elapsed() < 10000; QCoreApplication::processEvents(QEventLoop::AllEvents, 20))
+                for (listing.start(); home.isEmpty() && listing.elapsed() < 30000 && (!m_backend || m_backend->isRunning()); QCoreApplication::processEvents(QEventLoop::AllEvents, 20))
                     for (const auto &value : m_blueprintPreview->projects())
                         if (value.toObject()["builtin"] == "workflows") home = value.toObject()["id"].toString();
                 switchPanel(PanelHome);
