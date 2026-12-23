@@ -2795,8 +2795,9 @@ int runLiveBlueprintChecks(const QString &captures) {
             const QJsonObject inputs{{"folder", folder + "/examples/documents"}, {"pattern", "report.md"}};
             auto started = post("/blueprints/" + workflow["id"].toString() + "/runs",
                                 {{"revision", workflow["revision"]}, {"mode", "local"}, {"inputs", inputs}});
-            if (started["error"].toString().contains("checkpoint")) {
-                // A clean profile has no model for example A's Summarize node. A model-free workflow in the same
+            const auto refused = started["error"].toString();
+            if (refused.contains("checkpoint") || refused.contains("not registered locally")) {
+                // A clean profile has no model that can write for example A's Summarize node. A model-free workflow in the same
                 // project still proves that a run belongs to its project.
                 fprintf(stderr, "[blueprints-live] note: example A needs a local model here; running a model-free workflow\n");
                 const QJsonObject text{{"type", "string"}};
@@ -2821,9 +2822,8 @@ int runLiveBlueprintChecks(const QString &captures) {
                         *answered = true;
                     });
                 until([&] { return *answered; }, 3000);
-                return !listed->isEmpty() && (*listed)[0].toObject()["status"].toString() != "running"
-                       && (*listed)[0].toObject()["status"].toString() != "queued";
-            }, 60000);
+                return !listed->isEmpty();
+            }, 10000);
             check(!runId.isEmpty() && !listed->isEmpty() && (*listed)[0].toObject()["id"].toString() == runId,
                   "the run is listed under the project");
             session.refreshProjects();
@@ -2885,12 +2885,24 @@ int runLiveBlueprintChecks(const QString &captures) {
             check(until([&] { return tabNames().size() == 1 && !tabNames().contains("Second echo"); }, 10000),
                   "deleting a workflow removes its tab");
             session.removeBlueprint(other["id"].toString(), [](const QJsonObject &, const QString &) {});
+            // With a local model, example A is still waiting for approval to read its file, and a project with a run
+            // going cannot be deleted. Stop it; the fallback workflow has already ended.
+            post("/blueprints/runs/" + runId + "/cancel", {});
+            until([&] {
+                const auto run = std::make_shared<QJsonObject>();
+                session.api("GET", "/blueprints/runs/" + runId, {},
+                    [run](const QJsonObject &reply, const QString &error) { *run = error.isEmpty() ? reply : QJsonObject{{"status", "running"}}; });
+                until([&] { return !run->isEmpty(); }, 3000);
+                const auto status = (*run)["status"].toString();
+                return !status.isEmpty() && status != "running" && status != "queued";
+            }, 20000);
             auto deleted = std::make_shared<std::optional<QString>>();
             session.deleteProject(projectId, [deleted](const QJsonObject &, const QString &error) { *deleted = error; });
             until([&] { return deleted->has_value(); }, 10000);
             check(deleted->has_value() && (*deleted)->isEmpty() && QFile::exists(folder + "/examples/documents/report.md")
                       && QFile::exists(folder + "/magnite-project.json"),
-                  "deleting the project keeps its folder and files");
+                  qUtf8Printable("deleting the project keeps its folder and files "
+                                 + (deleted->has_value() ? **deleted : QString("(no reply)"))));
             session.refreshProjects();
             check(until([&] { return session.project(projectId).isEmpty(); }), "the deleted project leaves the list");
         }

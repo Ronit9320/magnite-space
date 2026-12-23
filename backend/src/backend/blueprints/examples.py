@@ -451,8 +451,9 @@ def write_samples(workspace: Path, only: tuple[str, ...] | None = None) -> None:
 
 
 def pick_model(registry) -> str:
-    """The smallest ready local Transformers checkpoint, else the default the selftests use."""
+    """The smallest ready local text-generation checkpoint, else the default the selftests use."""
     from backend.models.resolution import has_transformer_weights
+    from backend.models.trainability import path_trainability
 
     best = None
     try:
@@ -460,6 +461,9 @@ def pick_model(registry) -> str:
             if record.status != "ready" or not record.path or not os.path.isdir(record.path):
                 continue
             if not has_transformer_weights(Path(record.path)):
+                continue
+            # The same test training uses: Knowledge's embedding model is small and local but cannot write text.
+            if not path_trainability(record.path)[0]:
                 continue
             size = sum(p.stat().st_size for p in Path(record.path).glob("*.safetensors"))
             if best is None or size < best[0]:
