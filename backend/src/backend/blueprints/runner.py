@@ -55,6 +55,10 @@ class RunnerUnavailable(RuntimeError):
     pass
 
 
+class ProjectFolderMissing(Exception):
+    """The run's project folder was moved or deleted outside the app (not an OSError: it is not wrapped)."""
+
+
 @dataclass
 class _Job:
     run: RunSummary
@@ -289,9 +293,7 @@ class BlueprintRunner:
                 try:
                     path = request.working_directory
                     if path is None:
-                        default = Path(app_home()).absolute() / "tool-workspace"
-                        default.mkdir(exist_ok=True)
-                        path = str(default)
+                        path = str(self.project_folder(revision.id))
                     directory = resolve_directory(path)
                 except (ValueError, OSError, RuntimeError) as exc:
                     raise Problems([Issue(code="invalid_working_directory", message=str(exc))]) from exc
@@ -316,6 +318,22 @@ class BlueprintRunner:
             self._jobs[run.id] = job
             (self._triggered if trigger is not None else self._executor).submit(self._work, job)
         return run
+
+    def project_folder(self, blueprint_id: str) -> Path:
+        """Where a run without a chosen folder works: its project's folder. Runs in the built-in projects
+        (My workflows, Examples) keep the tool workspace, created when missing, exactly as before projects
+        existed: the seeded examples name paths such as examples/inbox from there. Any other project's folder
+        must still exist, so a moved folder is never silently recreated."""
+        workspace = Path(app_home()).absolute() / "tool-workspace"
+        project_id = self.store.project_of(blueprint_id)
+        project = self.store.project(project_id) if project_id else None
+        if project is None or project["builtin"] is not None:
+            workspace.mkdir(exist_ok=True)
+            return workspace
+        folder = Path(project["folder"])
+        if not folder.is_dir():
+            raise ProjectFolderMissing(f"The project folder {folder} is missing. Locate it in Blueprints.")
+        return folder
 
     def unsaved(self, run_id: str) -> RunSummary | None:
         """A run that has finished but whose end could not be written yet."""

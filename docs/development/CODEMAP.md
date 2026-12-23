@@ -58,6 +58,15 @@ Source: `backend/src/backend/routes/blueprints.py`
 | POST | `/blueprints/evaluations/{evaluation_id}/cancel` | `cancel_evaluation` | — |
 | POST | `/blueprints/examples` | `seed_examples` | `panels/blueprintpreview.cpp` |
 | POST | `/blueprints/import` | `import_blueprint` | — |
+| GET | `/blueprints/projects` | `list_projects` | — |
+| POST | `/blueprints/projects` | `create_project` | — |
+| POST | `/blueprints/projects/import` | `import_project` | — |
+| POST | `/blueprints/projects/open` | `open_project` | — |
+| GET | `/blueprints/projects/templates` | `project_templates` | — |
+| DELETE | `/blueprints/projects/{project_id}` | `delete_project` | — |
+| GET | `/blueprints/projects/{project_id}` | `get_project` | — |
+| PUT | `/blueprints/projects/{project_id}` | `update_project` | — |
+| GET | `/blueprints/projects/{project_id}/export` | `export_project` | — |
 | GET | `/blueprints/runs` | `list_runs` | `panels/blueprintbackend.cpp` |
 | GET | `/blueprints/runs/{run_id}` | `get_run` | `panels/blueprintbackend.cpp`, `testing/toolmode_tests.cpp` |
 | POST | `/blueprints/runs/{run_id}/cancel` | `cancel_run` | `panels/blueprintbackend.cpp` |
@@ -75,6 +84,7 @@ Source: `backend/src/backend/routes/blueprints.py`
 | PUT | `/blueprints/{blueprint_id}/nodes/{node_id}/adapter` | `bind_node_adapter` | `panels/blueprintbackend.cpp` |
 | PUT | `/blueprints/{blueprint_id}/nodes/{node_id}/child` | `repin_child` | `panels/blueprintconnections.cpp` |
 | POST | `/blueprints/{blueprint_id}/nodes/{node_id}/training` | `train_node` | `panels/blueprintbackend.cpp` |
+| PUT | `/blueprints/{blueprint_id}/project` | `move_to_project` | — |
 | POST | `/blueprints/{blueprint_id}/runs` | `start_run` | `panels/blueprintbackend.cpp` |
 | DELETE | `/blueprints/{blueprint_id}/trigger` | `delete_trigger` | `panels/blueprintautomation.cpp` |
 | GET | `/blueprints/{blueprint_id}/trigger` | `get_trigger` | `panels/blueprintautomation.cpp` |
@@ -265,7 +275,7 @@ and ui-check suites in `app/src/testing/`.
 | `backend.adapters.store` | `live_training_visualisation.py`, `test_datasets.py`, `test_device_scan_routes.py`, `test_inference_requests.py`, `test_linked_models.py`, `test_regressions.py`, `test_startup_and_shutdown.py`, `test_training_worker.py` |
 | `backend.adapters.validation` | — |
 | `backend.attachments` | `test_attachments.py` |
-| `backend.blueprints` | `test_blueprint_actions.py`, `test_blueprint_data.py`, `test_blueprint_evaluate.py`, `test_blueprint_gguf.py`, `test_blueprint_workflows.py`, `test_rag_retrieval_quality.py` |
+| `backend.blueprints` | `test_blueprint_actions.py`, `test_blueprint_data.py`, `test_blueprint_evaluate.py`, `test_blueprint_gguf.py`, `test_blueprint_projects.py`, `test_blueprint_workflows.py`, `test_rag_retrieval_quality.py` |
 | `backend.blueprints.bindings` | `test_blueprint_gguf.py` |
 | `backend.blueprints.children` | `test_blueprint_workflows.py` |
 | `backend.blueprints.commands` | `test_blueprint_actions.py` |
@@ -279,14 +289,15 @@ and ui-check suites in `app/src/testing/`.
 | `backend.blueprints.graph` | `test_blueprint_examples.py`, `test_blueprint_gguf.py` |
 | `backend.blueprints.knowledge` | `test_blueprint_data.py`, `test_blueprints.py`, `test_rag_retrieval_quality.py` |
 | `backend.blueprints.order` | `live_blueprint_benchmark.py`, `order_blueprint_fixture.py` |
+| `backend.blueprints.projects` | `test_blueprint_projects.py` |
 | `backend.blueprints.runner` | `test_blueprints.py`, `test_tool_approvals.py` |
 | `backend.blueprints.runtime` | `test_blueprint_gguf.py` |
-| `backend.blueprints.schemas` | `test_blueprint_constrain.py`, `test_blueprint_data.py`, `test_blueprint_examples.py`, `test_blueprint_flow.py`, `test_blueprint_gguf.py`, `test_blueprint_workflows.py`, `test_blueprints.py` |
-| `backend.blueprints.store` | `test_blueprints.py`, `test_tool_approvals.py`, `test_usage_stats.py` |
+| `backend.blueprints.schemas` | `test_blueprint_constrain.py`, `test_blueprint_data.py`, `test_blueprint_examples.py`, `test_blueprint_flow.py`, `test_blueprint_gguf.py`, `test_blueprint_projects.py`, `test_blueprint_workflows.py`, `test_blueprints.py` |
+| `backend.blueprints.store` | `test_blueprint_projects.py`, `test_blueprints.py`, `test_tool_approvals.py`, `test_usage_stats.py` |
 | `backend.blueprints.training` | `test_blueprints.py` |
 | `backend.blueprints.triggers` | `test_blueprint_triggers.py` |
 | `backend.blueprints.wired` | — |
-| `backend.database` | `test_blueprints.py`, `test_database.py`, `test_startup_and_shutdown.py`, `test_tool_approvals.py`, `test_training_persistence.py`, `test_training_worker.py`, `test_usage_stats.py` |
+| `backend.database` | `test_blueprint_projects.py`, `test_blueprints.py`, `test_database.py`, `test_startup_and_shutdown.py`, `test_tool_approvals.py`, `test_training_persistence.py`, `test_training_worker.py`, `test_usage_stats.py` |
 | `backend.hub_account` | `test_hub_account.py` |
 | `backend.inference` | `test_runtime_packages.py` |
 | `backend.inference.context` | `test_context_window.py` |
@@ -327,7 +338,7 @@ and ui-check suites in `app/src/testing/`.
 | `backend.routes` | `test_adapter_archives.py`, `test_attachments.py`, `test_blueprint_gguf.py`, `test_cache_discovery.py`, `test_dataset_mapping.py`, `test_dataset_preview.py`, `test_device_scan_routes.py`, `test_hub_datasets.py`, `test_hub_metadata.py`, `test_inference_requests.py`, `test_linked_models.py`, `test_model_delete.py`, `test_model_pull.py`, `test_model_search.py`, `test_model_sizes.py`, `test_partial_downloads.py`, `test_quantization_support.py`, `test_rag_cancel_save.py`, `test_rag_context_packing.py`, `test_rag_embedder.py`, `test_rag_embedder_lifecycle.py`, `test_rag_hybrid_search.py`, `test_rag_ingest_input.py`, `test_rag_large_ingest.py`, `test_rag_low_fixes.py`, `test_rag_reindex.py`, `test_rag_speed_hint.py`, `test_rag_store_resilience.py`, `test_rag_ui_contract.py`, `test_regressions.py`, `test_request_limits.py`, `test_runtime_packages.py`, `test_system_settings.py`, `test_trainability.py`, `test_training_estimates.py`, `test_training_persistence.py`, `test_training_worker.py`, `test_usage_stats.py` |
 | `backend.routes.adapters` | `test_blueprints.py`, `test_regressions.py` |
 | `backend.routes.attachments` | — |
-| `backend.routes.blueprints` | `test_blueprint_triggers.py`, `test_blueprints.py`, `test_tool_approvals.py` |
+| `backend.routes.blueprints` | `test_blueprint_projects.py`, `test_blueprint_triggers.py`, `test_blueprints.py`, `test_tool_approvals.py` |
 | `backend.routes.health` | — |
 | `backend.routes.inference` | `test_inference_requests.py`, `test_rag_context_packing.py`, `test_regressions.py` |
 | `backend.routes.models` | `live_blueprint_support.py`, `live_workflow.py`, `test_blueprint_learning.py`, `test_blueprints.py`, `test_cache_discovery.py`, `test_hub_metadata.py`, `test_model_delete.py`, `test_model_pull.py`, `test_model_search.py`, `test_model_sizes.py`, `test_partial_downloads.py`, `test_regressions.py`, `test_trainability.py` |

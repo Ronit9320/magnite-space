@@ -2,11 +2,13 @@
 
 The desktop asks for them when it connects (`POST /blueprints/examples`). Each example is saved once per
 data folder and marked, so an example the person deletes is not brought back. Workflow steps pin the
-child revisions saved here. Sample files go to `tool-workspace/examples/` only when absent.
+child revisions saved here. Sample files go to `tool-workspace/examples/` only when absent. Seeded examples
+belong to the built-in "Examples" project; `TEMPLATES` copies them into a new project of its own.
 """
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 from pathlib import Path
@@ -432,9 +434,13 @@ SAMPLES = {
 }
 
 
-def write_samples(workspace: Path) -> None:
+def write_samples(workspace: Path, only: tuple[str, ...] | None = None) -> None:
+    """Sample files under workspace/examples/, each written only when absent. `only` keeps the files whose
+    path starts with one of the given folders."""
     root = workspace / "examples"
     for relative, text in SAMPLES.items():
+        if only is not None and not relative.startswith(only):
+            continue
         path = root / relative
         if path.exists():
             continue
@@ -473,33 +479,61 @@ def seed(store, registry, workspace: Path) -> list[str]:
         return _seed(store, registry, workspace)
 
 
+# Each example's graph from the chosen model and the revisions saved before it (children come first).
+_BUILDS = {
+    "a-summarize": lambda model, saved: summarize_one_file(model),
+    "b-paper": lambda model, saved: read_one_paper(model),
+    "b-table": lambda model, saved: literature_table(model, saved["b-paper"]),
+    "c-triage": lambda model, saved: triage_one_email(model),
+    "c-answer": lambda model, saved: answer_one_email(model),
+    "c-rules": lambda model, saved: apply_rules(),
+    "c-process": lambda model, saved: process_one_email(saved["c-triage"], saved["c-rules"], saved["c-answer"]),
+    "c-morning": lambda model, saved: morning_inbox(saved["c-process"]),
+    "c-learn": lambda model, saved: learn_from_corrections(model),
+}
+
+# Project templates: the bundled examples copied into a new project with their sample files.
+TEMPLATES = {
+    "a": {"name": "Summarize one file", "keys": ["a-summarize"], "samples": ("documents/",)},
+    "b": {"name": "Literature table", "keys": ["b-paper", "b-table"], "samples": ("papers/",)},
+    "c": {"name": "Support inbox triage", "keys": ["c-triage", "c-answer", "c-rules", "c-process", "c-morning",
+                                                    "c-learn"], "samples": ("inbox/", "scripts/")},
+}
+
+
 def _seed(store, registry, workspace: Path) -> list[str]:
     model = pick_model(registry)
     done = store.seeded()
+    examples = store.builtin_project("examples")
     saved_now = []
     revisions = {}
 
-    def save(key, build):
+    for key, build in _BUILDS.items():
         if key in done:
             revision = store.revision(done[key])
             revisions[key] = {"id": done[key], "revision": revision.revision if revision else 1}
-            return
-        saved = store.save(Blueprint.model_validate(build()))
+            continue
+        saved = store.save(Blueprint.model_validate(build(model, revisions)), project_id=examples)
         store.mark_seeded(key, saved.id)
         revisions[key] = {"id": saved.id, "revision": saved.revision}
         saved_now.append(key)
-
-    save("a-summarize", lambda: summarize_one_file(model))
-    save("b-paper", lambda: read_one_paper(model))
-    save("b-table", lambda: literature_table(model, revisions["b-paper"]))
-    save("c-triage", lambda: triage_one_email(model))
-    save("c-answer", lambda: answer_one_email(model))
-    save("c-rules", apply_rules)
-    save("c-process", lambda: process_one_email(revisions["c-triage"], revisions["c-rules"], revisions["c-answer"]))
-    save("c-morning", lambda: morning_inbox(revisions["c-process"]))
-    save("c-learn", lambda: learn_from_corrections(model))
     if "c-triage" in saved_now:
-        import json
         store.put_cases(revisions["c-triage"]["id"], json.dumps({"cases": TRIAGE_CASES}))
     write_samples(workspace)
     return saved_now
+
+
+def create_from_template(store, registry, template: str, project_id: str, folder: Path) -> list[str]:
+    """Fresh copies of a template's examples in the project (children pinned to the copies) and their sample
+    files in the project folder, under examples/ as the workflows' hints expect. Returns the new ids."""
+    spec = TEMPLATES[template]
+    model = pick_model(registry)
+    revisions, created = {}, []
+    for key in spec["keys"]:
+        saved = store.save(Blueprint.model_validate(_BUILDS[key](model, revisions)), project_id=project_id)
+        revisions[key] = {"id": saved.id, "revision": saved.revision}
+        created.append(saved.id)
+    if "c-triage" in revisions:
+        store.put_cases(revisions["c-triage"]["id"], json.dumps({"cases": TRIAGE_CASES}))
+    write_samples(folder, spec["samples"])
+    return created
