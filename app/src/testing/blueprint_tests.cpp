@@ -502,7 +502,7 @@ void chooseFolder(QWidget *owner, const QString &folder) {
         // done(), not accept(): accept() checks the folder against the dialog's file list, which fills in on a
         // background thread. When that has not caught up, it opens a "not found" box of its own that nothing
         // closes, and the check hangs. The dialog still returns the folder typed by selectFile().
-        dialog->done(QDialog::Accepted);
+        static_cast<QDialog *>(dialog)->done(QDialog::Accepted);
     });
     poll->start(20);
 }
