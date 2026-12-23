@@ -666,6 +666,23 @@ int runThemeFadeChecks() {
 }
 
 // Home on its own, with a fixture AppState: what it shows for each model state and for the work that applies.
+// True when nothing draws a line around `w`: just inside its top and left edges the colour is the one a little further in.
+// Grabbed from the parent, so antialiased edges are blended over what is behind them.
+bool withoutOutline(QWidget *w) {
+    if (!w || !w->parentWidget()) return false;
+    const QImage image=w->parentWidget()->grab(w->geometry()).toImage(); const qreal dpr=image.devicePixelRatio();
+    const auto similar=[](const QColor &a,const QColor &b) { return qAbs(a.red()-b.red())+qAbs(a.green()-b.green())+qAbs(a.blue()-b.blue())<=24; };
+    const auto at=[&](qreal x,qreal y) { return image.pixelColor(qBound(0,int(x*dpr),image.width()-1),qBound(0,int(y*dpr),image.height()-1)); };
+    const QColor outsideTop=at(w->width()/2.0,0), inside=at(w->width()/2.0,4), insideLeft=at(4,w->height()/2.0);
+    // Each of the first two rows/columns must be the fill or a blend towards what is outside, never a third colour.
+    const auto edgeOk=[&](const QColor &edge,const QColor &fill) {
+        const QColor behind=w->parentWidget()->grab().toImage().pixelColor(int(qMax(0,w->x()-3)*dpr),int(qMax(0,w->y()-3)*dpr));
+        const auto within=[](int v,int a,int b) { return v>=qMin(a,b)-10 && v<=qMax(a,b)+10; };
+        return similar(edge,fill) || (within(edge.red(),fill.red(),behind.red()) && within(edge.green(),fill.green(),behind.green()) && within(edge.blue(),fill.blue(),behind.blue()));
+    };
+    return edgeOk(outsideTop,inside) && edgeOk(at(w->width()/2.0,1.2),inside) && edgeOk(at(0,w->height()/2.0),insideLeft) && edgeOk(at(1.2,w->height()/2.0),insideLeft);
+}
+
 int runHomeChecks(const QString &captures) {
     int failures=0;
     auto check = [&failures](bool pass,const QString &message) {
@@ -745,16 +762,16 @@ int runHomeChecks(const QString &captures) {
             QObject::disconnect(c);
             check(attach && chatModeButton && attach->isVisibleTo(&home) && attach->mapTo(&home,QPoint(0,0)).x()<chatModeButton->mapTo(&home,QPoint(0,0)).x() &&
                   attaches==1 && !attach->icon().isNull(),"H12: a + before the Chat / Tool switch asks to add files");
-            // H13: the actions are outlined, unfilled, with accent icons.
-            bool outlined=true; int actionsSeen=0;
+            // H13: the actions are filled, with no outline, and have accent icons.
+            bool plain=true; int actionsSeen=0;
             for (auto *b : home.findChildren<QPushButton *>("homeAction")) {
                 ++actionsSeen;
                 const QImage icon=b->icon().pixmap(16,16).toImage(); QColor ink;
                 for (int y=0;y<icon.height() && !ink.isValid();++y) for (int x=0;x<icon.width();++x) if (icon.pixelColor(x,y).alpha()>200) { ink=icon.pixelColor(x,y); break; }
-                outlined&=b->property("outlined").toBool() && b->isFlat() && ink.isValid() &&
+                plain&=withoutOutline(b) && !b->isFlat() && ink.isValid() &&
                           qAbs(ink.red()-accent.red())+qAbs(ink.green()-accent.green())+qAbs(ink.blue()-accent.blue())<=24;
             }
-            check(actionsSeen==3 && outlined,"H13: the three actions are outlined with orange icons");
+            check(actionsSeen==3 && plain,"H13: the three actions are filled buttons with orange icons and no outline");
         }
 
         state.modelFailed("Qwen2.5-7B","not enough GPU memory"); pump(20);
@@ -932,10 +949,9 @@ int runHomeChecks(const QString &captures) {
             check(badge && badge->text()=="Apple M2","H10: without CUDA the badge names the chip");
             home.setTelemetry(QJsonObject{{"used_bytes",7.3e9},{"total_bytes",12e9},{"kind","VRAM"}}); pump(20);
         }
-        QStringList headers; if (activitySection) for (auto *label : activitySection->findChildren<QLabel *>("homeActivityHeader")) headers << label->accessibleName();
         auto *heading=activitySection ? activitySection->findChild<QLabel *>("homeCardHeading") : nullptr;
-        check(headers==QStringList{"Name","Kind","Model","When"} && heading && heading->mapTo(activitySection,QPoint(0,0)).x()>=12,
-              "Recent activity has padded heading and Name, Kind, Model and When columns: "+headers.join(","));
+        check(heading && heading->mapTo(activitySection,QPoint(0,0)).x()>=12 && !activitySection->findChild<QLabel *>("homeActivityHeader"),
+              "Recent activity has a padded title and no column headings");
         QStringList filterKinds;
         for (auto *filter : home.findChildren<QPushButton *>("homeActivityFilter")) {
             filter->click(); pump(10);
@@ -955,7 +971,7 @@ int runHomeChecks(const QString &captures) {
         home.resize(1180,1400); pump(40); const int tallRows=rowKinds().size();
         check(shortRows>=6 && tallRows>shortRows,QString("a taller window shows more activity rows: %1 then %2").arg(shortRows).arg(tallRows));
         {
-            // Each row is a full-height row with its columns in order under their headings.
+            // Each row is a full-height row with its columns in order.
             QStringList broken;
             for (auto *row : home.findChildren<QPushButton *>("homeActivityRow")) {
                 if (!row->isVisible()) continue;
@@ -970,16 +986,6 @@ int runHomeChecks(const QString &captures) {
                 }
             }
             check(broken.isEmpty(),"activity rows are 40px with Name, Kind, Model and When in order: "+broken.mid(0,3).join(", "));
-            QList<int> headerX, rowX;
-            if (activitySection) for (auto *h : activitySection->findChildren<QLabel *>("homeActivityHeader")) headerX << h->mapTo(activitySection,QPoint(0,0)).x();
-            for (auto *row : home.findChildren<QPushButton *>("homeActivityRow")) if (row->isVisible()) {
-                for (auto *l : {row->findChild<QLabel *>("homeActivityName")}) rowX << l->mapTo(activitySection,QPoint(0,0)).x();
-                for (auto *l : row->findChildren<QLabel *>("homeActivityMeta")) rowX << l->mapTo(activitySection,QPoint(0,0)).x();
-                break;
-            }
-            check(headerX.size()==4 && rowX.size()==3 && headerX.mid(0,3)==rowX,
-                  [&] { QStringList h,r; for (int x : headerX) h << QString::number(x); for (int x : rowX) r << QString::number(x);
-                      return "activity column headings line up with the rows: "+h.join(",")+" vs "+r.join(","); }());
         }
         home.resize(1920,1000); pump(40);
         auto *column=home.findChild<QWidget *>("homeColumn");
@@ -1198,8 +1204,8 @@ int runSearchPaletteChecks(const QString &captures) {
     check(palette.isVisible() && opened==1 && input && input->hasFocus() && card && card->width()>=640 && palette.geometry().right()<window.width() &&
           QRect(input->mapTo(&window,QPoint(0,0)),input->size()).intersects(QRect(fieldAt,field->size())),
           "Ctrl K opens the search with the caret in the title-bar field and a results card at least 640 px wide");
-    // SP3: the field's outline is the accent while open; the card hangs just below the field, lined up with it.
-    check(field->isOpen() && field->property("outlined").toString()=="accent" && cardAt.x()==fieldAt.x() &&
+    // SP3: the field has the accent focus outline while open, as every field being typed in; the card hangs just below the field, lined up with it.
+    check(field->isOpen() && field->property("activeOutline").toBool() && cardAt.x()==fieldAt.x() &&
           cardAt.y()-(fieldAt.y()+field->height())>=0 && cardAt.y()-(fieldAt.y()+field->height())<=4,
           QString("SP3: the field is outlined in orange and the card drops below it at its left edge (card %1,%2; field %3,%4 + %5)")
               .arg(cardAt.x()).arg(cardAt.y()).arg(fieldAt.x()).arg(fieldAt.y()).arg(field->height()));
@@ -1262,8 +1268,8 @@ int runSearchPaletteChecks(const QString &captures) {
           "a long chat title elides with … and keeps its full name in the tooltip: "+longShown);
     if (!captures.isEmpty()) { input->setText("tone"); pump(30); window.grab().save(captures+"/search-palette.png"); }
     key(input,Qt::Key_Escape); pump(20);
-    check(!palette.isVisible() && before->hasFocus() && chosen.size()==1 && !field->isOpen() && field->property("outlined").toBool(),
-          "Esc closes the search, the field's outline goes back to normal and focus goes back");
+    check(!palette.isVisible() && before->hasFocus() && chosen.size()==1 && !field->isOpen() && !field->property("activeOutline").toBool(),
+          "Esc closes the search, the field's focus outline goes away and focus goes back");
     return failures;
 }
 
@@ -1347,7 +1353,7 @@ int runChatHeaderChecks(const QString &captures) {
     check(title && title->text()=="New chat" && !title->isEnabled(),"a new, unsaved chat is titled New chat with nothing to rename");
     {
         // K1, K2, K6: the Knowledge pane runs the full height at the right with a divider on its left, its header in
-        // line with the chat header; a bordered "Use in this chat" card; a footer link at the bottom.
+        // line with the chat header; a "Use in this chat" card; a footer link at the bottom.
         auto *toggle=chat.findChild<QPushButton *>("conversationKnowledgeToggle");
         if (toggle) toggle->setChecked(true);
         pump(60);
@@ -1364,7 +1370,7 @@ int runChatHeaderChecks(const QString &captures) {
         check(pane && box.top()==0 && box.bottom()==chat.height()-1 && box.right()==chat.width()-1 && pane->property("leftDivider").toBool() &&
               qAbs(titleTop-chatTitleMid)<=4 && headerTop>=0,
               QString("K1: the Knowledge pane runs full height at the right with its title in line with the chat's (%1,%2 %3x%4)").arg(box.x()).arg(box.y()).arg(box.width()).arg(box.height()));
-        check(useCard && useTitle && useHint,"K2: a bordered Use in this chat card says replies quote matching passages");
+        check(useCard && useTitle && useHint && withoutOutline(useCard),"K2: the Use in this chat card says replies quote matching passages");
         check(manage && manage->text().startsWith("Manage sources and retrieval in Models") && manage->mapTo(pane,QPoint(0,manage->height())).y()>=pane->height()-24,
               "K6: the footer link to Models › Knowledge sits at the bottom of the pane");
         if (!captures.isEmpty()) { QDir().mkpath(captures); chat.grab().save(QDir(captures).filePath("chat-knowledge-pane.png")); }
@@ -1386,9 +1392,10 @@ int runChatHeaderChecks(const QString &captures) {
             QList<QWidget *> row{attach,knowledgeChip,chatMode,toolMode,hint,send}; int x=-1;
             for (auto *w : row) { const int left=w->mapTo(composer,QPoint(0,0)).x(); rowOk&=w->isVisible() && left>x; x=left+w->width()-1; }
         }
-        check(rowOk && attach->property("themeIcon").toString()=="paperclip" && knowledgeChip->text()=="Knowledge off" &&
+        check(rowOk && attach->property("themeIcon").toString()=="paperclip" && knowledgeChip->text().isEmpty() && !knowledgeChip->icon().isNull() &&
+              knowledgeChip->size()==attach->size() && knowledgeChip->accessibleName()=="Knowledge off" &&
               hint->text()=="Shift+Enter for a new line" && send->text().isEmpty() && send->width()==send->height() && send->accessibleName()=="Send",
-              QString("C2: paperclip, Knowledge chip, Chat | Tool mode, the hint and a round send share the composer's row (%1 %2 %3 %4 %5 %6, row %7, send %8x%9)")
+              QString("C2: paperclip, Knowledge icon, Chat | Tool mode, the hint and a round send share the composer's row (%1 %2 %3 %4 %5 %6, row %7, send %8x%9; "+(knowledgeChip?knowledgeChip->accessibleName()+QString(" %1x%2").arg(knowledgeChip->width()).arg(knowledgeChip->height()):QString())+")")
                   .arg(attach!=nullptr).arg(knowledgeChip!=nullptr).arg(chatMode!=nullptr).arg(toolMode!=nullptr).arg(hint!=nullptr).arg(send!=nullptr)
                   .arg(rowOk).arg(send?send->width():0).arg(send?send->height():0));
         bool hintLines=false;
@@ -1398,8 +1405,9 @@ int runChatHeaderChecks(const QString &captures) {
         check(!hintLines,"C4: no hint or Ready lines under the composer");
         if (knowledgeChip) knowledgeChip->click();
         pump(20);
-        check(knowledgeChip && knowledgeChip->text()=="Knowledge on" && knowledgeChip->property("outlined").toString()=="accent",
-              "C2: the Knowledge chip reads Knowledge on with an accent outline");
+        check(knowledgeChip && knowledgeChip->text().isEmpty() && knowledgeChip->accessibleName().startsWith("Knowledge on") &&
+              knowledgeChip->toolTip().startsWith("Knowledge on") && knowledgeChip->property("accentOn").toBool(),
+              "C2: switched on, the Knowledge icon is tinted and its tooltip says Knowledge on");
         if (knowledgeChip) knowledgeChip->click();
         pump(20);
     }
@@ -1432,7 +1440,7 @@ int runChatHeaderChecks(const QString &captures) {
     return failures;
 }
 
-// The shared kit (G1 small-caps headings, G2 dividers, G6 outlined badges, keycaps), in both appearances.
+// The shared kit (G1 small-caps headings, G2 dividers, G6 tinted badges, keycaps), in both appearances.
 int runUiKitChecks(const QString &captures) {
     int failures=0;
     auto check = [&failures](bool pass,const QString &message) {
@@ -1470,9 +1478,9 @@ int runUiKitChecks(const QString &captures) {
         const QImage fitImage=fits->grab().toImage();
         const qreal dpr=fitImage.devicePixelRatio();
         const QColor edge=fitImage.pixelColor(fitImage.width()/2,int(dpr/2)), middle=fitImage.pixelColor(int(3*dpr),fitImage.height()/2);   // inside the padding, clear of the text
-        const QColor behind=host.grab().toImage().pixelColor(int((fits->x()-3)*dpr),int((fits->y()+fits->height()/2)*dpr));
-        check(closeTo(edge,QColor(Theme::badgeBorder("ok")),14) && (middle.alpha()==0 || closeTo(middle,behind,6)) && closeTo(fits->palette().color(QPalette::WindowText),QColor(Theme::statusSuccess()),2),
-              QString("[%1] an ok badge is outlined in a soft green, unfilled, with green text (edge %2, middle %3)").arg(mode,edge.name(),middle.name()));
+        const QColor tint(Theme::badgeFill("ok"));
+        check(closeTo(edge,tint,8) && closeTo(middle,tint,8) && closeTo(fits->palette().color(QPalette::WindowText),QColor(Theme::statusSuccess()),2),
+              QString("[%1] an ok badge is green text on a soft green tint with no outline (edge %2, middle %3)").arg(mode,edge.name(),middle.name()));
         const QImage tagImage=tag->grab().toImage();
         check(closeTo(tagImage.pixelColor(int(4*dpr),tagImage.height()/2),QColor(Theme::statusSurface(Theme::statusSuccess())),8),
               QString("[%1] a tag (In library) is a tinted pill").arg(mode));
@@ -1692,7 +1700,7 @@ int runUiCheck(const QString &captures) {
               chipName && chipName->text().contains(QChar(0x2026)),
               "model chip elides long names and keeps them in the tooltip");
         {
-            // T5: loaded reads "● Qwen3-0.6B  llama.cpp ⌄": the engine is a separate muted label, a chevron on the right, a border.
+            // T5: loaded reads "● Qwen3-0.6B  llama.cpp ⌄": the engine is a separate muted label, a chevron on the right.
             state.modelLoaded({"Qwen3-0.6B","llama.cpp","",-1}); pump(20);
             auto *engine=chip->findChild<QLabel *>("modelChipEngine");
             auto *chevron=chip->findChild<QLabel *>("modelChipChevron");
@@ -1708,19 +1716,6 @@ int runUiCheck(const QString &captures) {
                   "T5: a 70-character model name still fits the chip with its engine");
             state.modelLoaded({"Qwen3-0.6B","llama.cpp","",-1}); pump(20);
         }
-        // T4, T5: the search field and the chip have a visible one-pixel outline.
-        auto outlined=[&](QWidget *w) {
-            // The 1px line is antialiased across two device rows at 1x, so take the row nearest the border colour
-            // and ask that it sits much closer to it than the field's fill does.
-            // Grabbed from the parent, so the antialiased edge is blended over the bar rather than left half transparent.
-            const QImage img=w->parentWidget()->grab(w->geometry()).toImage(); const qreal dpr=img.devicePixelRatio();
-            const QColor border(Theme::controlBorder());
-            const auto distance=[&](const QColor &c) { return qAbs(c.red()-border.red())+qAbs(c.green()-border.green())+qAbs(c.blue()-border.blue()); };
-            const int x=qRound(w->width()/2*dpr);
-            int best=1000; for (int y=0; y<=int(std::ceil(2*dpr)); ++y) best=qMin(best,distance(img.pixelColor(x,y)));
-            const int fill=distance(img.pixelColor(x,qRound(5*dpr)));   // inside the frame, above the label
-            return best<=60 || best*10<=fill*6;
-        };
         QStringList actions; for (auto *action : chip->menuForState()->actions()) if (!action->isSeparator()) actions << action->text();
         check(actions==QStringList{"Switch model…","Adapter…","Engine","Unload"},"loaded model chip menu: "+actions.join(", "));
         int picks=0; QObject::connect(chip,&ModelChip::pickRequested,[&picks] { ++picks; });
@@ -1730,7 +1725,7 @@ int runUiCheck(const QString &captures) {
         auto *search=new SearchField(&bar); row->addWidget(search); pump(20);
         int activated=0; QObject::connect(search,&SearchField::activated,[&activated] { ++activated; });
         search->click(); key(search,Qt::Key_Return);
-        check(search->objectName()=="globalSearch" && search->placeholderText()=="Search chats, models, adapters, runs, blueprints…" &&
+        check(search->objectName()=="globalSearch" && search->placeholderText()=="Search chats, models, runs, blueprints…" &&
               search->accessibleName().contains("Ctrl+K") && activated==2,
               "search field names what it finds, its shortcut, and activates by click or keyboard");
         {
@@ -1740,7 +1735,7 @@ int runUiCheck(const QString &captures) {
             const bool wasDarkBar=Theme::isDark();
             for (bool dark : {true,false}) {
                 Theme::setDark(dark); bar.setStyleSheet(Theme::qss()); pump(20);
-                check(outlined(search) && outlined(chip), QString("T4/T5: the search field and the model chip are outlined (%1)").arg(dark?"dark":"light"));
+                check(withoutOutline(search) && withoutOutline(chip), QString("T4/T5: the search field and the model chip are filled, with no outline (%1)").arg(dark?"dark":"light"));
                 if (!captures.isEmpty()) { QDir().mkpath(captures); bar.grab().save(QDir(captures).filePath(dark?"titlebar-chip-dark.png":"titlebar-chip-light.png")); }
             }
             Theme::setDark(wasDarkBar); bar.setStyleSheet(QString()); pump(20);
@@ -1760,16 +1755,17 @@ int runUiCheck(const QString &captures) {
         check(steps==49,"panel history keeps the last 50 places");
     }
     {
-        // Status bar: the service, the model, background work only while it runs, hardware, version.
+        // Status bar: the service, background work only while it runs, version. The model is in the title bar and the
+        // hardware readings are in the sidebar.
         AppState state; AppStatusBar bar(&state); bar.resize(1280,28); bar.show(); pump(20);
         const QString starting=bar.itemText("backend");
         state.setBackend(AppState::Backend::Ready);
         check(starting=="Starting the local service…" && bar.itemText("backend")=="Backend ready" && bar.height()==28 && bar.objectName()=="appStatusBar",
               "status bar names the local service state");
-        check(bar.visibleItems()==QStringList{"backend","model","gpu","version"} && bar.itemText("model")=="No model loaded",
-              "an idle status bar lists the service, the model, hardware and the version: "+bar.visibleItems().join(","));
+        check(bar.visibleItems()==QStringList{"backend","version"},
+              "an idle status bar lists the service and the version: "+bar.visibleItems().join(","));
         state.modelLoaded({"Qwen3-0.6B","llama.cpp","",943718400}); pump(20);
-        check(bar.itemText("model")=="Qwen3-0.6B · llama.cpp · 944 MB","status bar names the model, engine and its memory: "+bar.itemText("model"));
+        check(bar.visibleItems()==QStringList{"backend","version"},"a loaded model is not repeated in the status bar: "+bar.visibleItems().join(","));
         state.upsertActivity({"dl:x","download","Llama-3.2-3B","Running",61}); pump(20);
         const bool shownWhileRunning=bar.visibleItems().contains("download") && bar.itemText("download")=="Downloading Llama-3.2-3B · 61%";
         QString kind,id; QObject::connect(&bar,&AppStatusBar::itemActivated,[&](const QString &k,const QString &i) { kind=k; id=i; });
@@ -1782,10 +1778,10 @@ int runUiCheck(const QString &captures) {
             check(popover && popover->isVisible() && kind.isEmpty() && texts.contains("Llama-3.2-3B") && texts.contains("61%") && bars && bars->value()==61,
                   "clicking a download in the status bar opens the downloads popover with its progress: "+texts.join(" | "));
             QPushButton *open=nullptr; if (popover) for (auto *button : popover->findChildren<QPushButton *>()) if (button->text()=="Open Downloads") open=button;
-            {   // DL8: a small-caps heading with a divider, an outlined Open Downloads.
+            {   // DL8: a small-caps heading with a divider, an Open Downloads button.
                 QLabel *heading=nullptr; if (popover) for (auto *label : popover->findChildren<QLabel *>()) if (label->property("popoverHeading").toBool()) heading=label;
-                check(heading && heading->property("eyebrow").toBool() && popover->findChild<QFrame *>("hairline") && open && open->property("outlined").toBool(),
-                      "the downloads popover has a small-caps heading with a divider and an outlined Open Downloads (DL8)");
+                check(heading && heading->property("eyebrow").toBool() && popover->findChild<QFrame *>("hairline") && open && withoutOutline(open),
+                      "the downloads popover has a small-caps heading with a divider and Open Downloads (DL8)");
                 if (!captures.isEmpty() && popover) { QDir().mkpath(captures); popover->grab().save(QDir(captures).filePath("downloads-popover.png")); }
             }
             if (open) open->click();
@@ -1797,12 +1793,8 @@ int runUiCheck(const QString &captures) {
         state.upsertActivity({"training:r1","training","support-tone-v2","step 42/100",42}); pump(20);
         check(bar.itemText("training")=="support-tone-v2 · step 42/100","a training run reads its step in the status bar");
         state.removeActivity("training:r1");
-        bar.applyTelemetry(QJsonObject{{"utilization_percent",94},{"used_bytes",7.3e9},{"total_bytes",12e9},{"kind","VRAM"}});
-        check(bar.itemText("gpu")=="GPU 94% · VRAM 7.3/12 GB" && bar.itemTooltip("gpu").contains("7.3 GB of 12.0 GB"),
-              "B4: status bar reads GPU use and VRAM compactly, the full reading in its tooltip: "+bar.itemText("gpu"));
         {
-            // B2, B4: dots before the backend and the activities (green ready and training, orange download);
-            // the hardware reading is mono and sits right before the version.
+            // B2, B4: dots before the backend and the activities (green ready and training, orange download).
             state.setBackend(AppState::Backend::Ready);
             state.upsertActivity({"training:r1","training","support-tone-v2","step 42/100",42});
             state.upsertActivity({"dl:y","download","Llama-3.2-3B","Running",61}); pump(20);
@@ -1816,36 +1808,26 @@ int runUiCheck(const QString &captures) {
             const auto closeTo=[](const QColor &a,const QString &b) { const QColor c(b); return a.isValid() && qAbs(a.red()-c.red())+qAbs(a.green()-c.green())+qAbs(a.blue()-c.blue())<=24; };
             check(closeTo(dotColour("backend"),Theme::statusSuccess()) && closeTo(dotColour("training"),Theme::statusSuccess()) &&
                   closeTo(dotColour("download"),Theme::accentPrimary()),"B2/B4: green dots on Backend ready and training, an orange one on a download");
-            QPushButton *gpu=nullptr, *version=nullptr;
-            for (auto *item : bar.findChildren<QPushButton *>("statusItem")) {
-                if (item->property("statusKind")=="gpu") gpu=item;
-                if (item->property("statusKind")=="version") version=item;
-            }
-            check(gpu && version && QFontInfo(gpu->font()).family()==Theme::monoFont() && gpu->geometry().right()<version->geometry().left() &&
-                  version->geometry().left()-gpu->geometry().right()<=16 && gpu->geometry().left()>bar.width()/2,
-                  "B4: the hardware reading is mono, right-aligned just before the version");
             if (!captures.isEmpty()) { QDir().mkpath(captures); bar.grab().save(QDir(captures).filePath("statusbar.png")); }
             state.removeActivity("training:r1"); state.removeActivity("dl:y"); pump(20);
         }
         {
-            // One memory reading: a small amount in use reads the same in the status bar, on Home and in Training
-            // (the status bar used to round 11.5 MB down to "0/6.4 GB").
+            // One memory reading: a small amount in use reads the same on Home, in Training and in the sidebar's tooltip.
             const QJsonObject smallUse{{"utilization_percent",3},{"used_bytes",11.5e6},{"total_bytes",6.4e9},{"kind","VRAM"}};
             HomePanel home(nullptr,&state); TrainingPanel training;
-            bar.applyTelemetry(smallUse); home.setTelemetry(smallUse); training.applyTelemetry(smallUse);
+            home.setTelemetry(smallUse); training.applyTelemetry(smallUse);
             QString homeText;
             for (auto *value : home.findChildren<QLabel *>("homeMeterValue")) if (value->text().contains(" of ")) homeText=value->text();
             check(memoryUse(11.5e6,6.4e9)=="11.5 MB of 6.4 GB","memoryUse names both sides with their own unit: "+memoryUse(11.5e6,6.4e9));
-            check(bar.itemTooltip("gpu").contains("11.5 MB of 6.4 GB") && bar.itemText("gpu").endsWith("VRAM 12 MB/6.4 GB") && homeText=="11.5 MB of 6.4 GB" &&
-                  training.computeText("memory")=="11.5 MB of 6.4 GB",
-                  "VRAM reads the same in the status bar, Home and Training: "+bar.itemText("gpu")+" | "+homeText+" | "+training.computeText("memory"));
+            const QString full=AppStatusBar::hardwareText(smallUse);
+            check(full=="GPU 3% · VRAM 11.5 MB of 6.4 GB" && homeText=="11.5 MB of 6.4 GB" && training.computeText("memory")=="11.5 MB of 6.4 GB",
+                  "VRAM reads the same in the sidebar, Home and Training: "+full+" | "+homeText+" | "+training.computeText("memory"));
         }
         int restarts=0; QObject::connect(&bar,&AppStatusBar::restartRequested,[&restarts] { ++restarts; });
         state.setBackend(AppState::Backend::Stopped); pump(20);
         auto *restart=bar.findChild<QPushButton *>("statusRestart");
         if (restart) restart->click();
-        check(restart && restart->isVisibleTo(&bar) && bar.itemText("backend")=="Local service stopped" && restarts==1 &&
-              bar.itemText("model")=="No model loaded",
+        check(restart && restart->isVisibleTo(&bar) && bar.itemText("backend")=="Local service stopped" && restarts==1,
               "a stopped service offers Restart in the status bar");
         check(TextFit::clippedText(&bar).isEmpty(),"status bar text fits: "+TextFit::clippedText(&bar).join("; "));
     }
@@ -1873,16 +1855,16 @@ int runUiCheck(const QString &captures) {
             return repos;
         };
         check(groups()==QStringList{"Queued","History"},"Downloads shows only the groups that hold something: Queued and History here (DL4): "+groups().join(", "));
-        {   // E12 (DL1–DL3, DL6): a centred column of bordered cards; rows with a box tile, short title, publisher, time, outlined actions.
+        {   // E12 (DL1–DL3, DL6): a centred column of cards; rows with a box tile, short title, publisher, time, actions.
             auto *column=downloads.findChild<QWidget *>("downloadsColumn");
             const int left=column?column->mapTo(&downloads,QPoint()).x():-1, right=column?downloads.width()-column->mapTo(&downloads,QPoint(column->width(),0)).x():-1;
             check(column && column->width()<=760 && qAbs(left-right)<=24,"Downloads is a centred column at most 760px wide (DL1)");
             bool cards=true;
             for (auto *frame : downloads.findChildren<QFrame *>("hubSurface")) if (frame->isVisibleTo(&downloads)) {
                 bool rule=false; for (auto *line : frame->findChildren<QFrame *>("hairline")) rule|=line->isVisibleTo(&downloads) && line->width()>=frame->width()-2;
-                cards&=frame->property("downloadCard").toBool() && rule && frame->findChild<QLabel *>("hubSectionTitle")->property("eyebrow").toBool();
+                cards&=frame->property("downloadCard").toBool() && withoutOutline(frame) && rule && frame->findChild<QLabel *>("hubSectionTitle")->property("eyebrow").toBool();
             }
-            check(cards,"each group is a bordered card with a small-caps heading and a divider under it (DL1)");
+            check(cards,"each group is a card with a small-caps heading and a divider under it (DL1)");
             bool subtitle=false; for (auto *label : downloads.findChildren<QLabel *>("panelSubtitle")) subtitle|=label->isVisibleTo(&downloads);
             check(!subtitle,"no subtitle or large heading over the groups (DL2)");
             QFrame *queuedRow=nullptr, *failedRow=nullptr, *doneRow=nullptr;
@@ -1894,8 +1876,8 @@ int runUiCheck(const QString &captures) {
             auto *sub=queuedRow?queuedRow->findChild<QLabel *>("hubSmallMeta"):nullptr;
             check(queuedRow && queuedRow->findChild<QLabel *>("downloadTile") && title && title->text()=="first" && sub && sub->text().startsWith("org · "),
                   "a row has a box tile, the short name and the publisher in its sub-line (DL3, DL6): "+(title?title->text():QString())+" / "+(sub?sub->text():QString()));
-            bool outlined=true; for (auto *button : downloads.findChildren<QPushButton *>()) if (button->isVisibleTo(&downloads) && button->parentWidget() && button->parentWidget()->objectName()=="downloadRow" && button->objectName()!="downloadRemove") outlined&=button->property("outlined").toBool();
-            check(outlined,"row actions are outlined (DL3)");
+            bool plain=true; for (auto *button : downloads.findChildren<QPushButton *>()) if (button->isVisibleTo(&downloads) && button->parentWidget() && button->parentWidget()->objectName()=="downloadRow" && button->objectName()!="downloadRemove") plain&=withoutOutline(button);
+            check(plain,"row actions have no outline (DL3)");
             auto *failed=failedRow?failedRow->findChild<QLabel *>("downloadErrorPill"):nullptr;
             auto *failedSub=failedRow?failedRow->findChild<QLabel *>("hubSmallMeta"):nullptr;
             check(failed && failed->text()=="Failed" && failed->isVisibleTo(&downloads) && failedSub && failedSub->text().contains("disk full"),
@@ -1969,7 +1951,7 @@ int runUiCheck(const QString &captures) {
         check(badge=="2" && tabs->tabText(2)=="Downloads" && segmented->tabBadge(2).isEmpty() && tabs->tabRect(2).width()<wideTab && orange,
               QString("the Downloads tab shows an orange count while downloads run, and none at 0 (M2): badge %1, width %2 -> %3, orange %4")
                   .arg(badge).arg(wideTab).arg(tabs->tabRect(2).width()).arg(orange));
-        // M1: one header row: "Models", the bordered switch, the open tab's action on the right, a divider under it.
+        // M1: one header row: "Models", the switch, the open tab's action on the right, a divider under it.
         auto *title=models.findChild<QLabel *>("modelsTitle");
         auto *header=models.findChild<QWidget *>("modelsHeader");
         auto *import=new QPushButton("Import…"); auto *clear=new QPushButton("Clear history");
@@ -1989,7 +1971,7 @@ int runUiCheck(const QString &captures) {
         check(oneRow && libraryAction && discoverNone && downloadsAction && rule,
               QString("[row %1 library %2 discover %3 downloads %4 rule %5] ").arg(oneRow).arg(libraryAction).arg(discoverNone).arg(downloadsAction).arg(rule) +
               "Models has one header row: title, switch, the tab's own action at the right (Library Import…, Downloads Clear history, none on Discover), and a divider under it (M1, DL5)");
-        check(tabs->property("outlined").toBool(),"the Library | Discover | Downloads switch is bordered");
+        check(withoutOutline(tabs),"the Library | Discover | Downloads switch has no outline");
         if (!captures.isEmpty()) { QDir().mkpath(captures); models.grab().save(QDir(captures).filePath("models-header.png")); }
     }
     check(TrainingTime::duration(0)=="0s" && TrainingTime::duration(59)=="59s" &&
@@ -2191,9 +2173,9 @@ int runUiCheck(const QString &captures) {
                   count->mapTo(&library, QPoint(0, 0)).x() - title->mapTo(&library, QPoint(title->width(), 0)).x() <= 14 &&
                   filter->placeholderText() == "Filter",
                   "the list header reads \"Models  4 on this computer\" on one line with a compact Filter at the right (L5): " + (count ? count->text() : QString()));
-            check(library.headerAction() == library.findChild<QPushButton *>("libraryAction") && library.headerAction()->property("outlined").toBool() &&
+            check(library.headerAction() == library.findChild<QPushButton *>("libraryAction") && withoutOutline(library.headerAction()) &&
                   !library.headerAction()->property("primary").toBool(),
-                  "the section's action is an outlined button the Models header can take, not an orange button in the list (L5, M1)");
+                  "the section's action is a quiet button the Models header can take, not an orange button in the list (L5, M1)");
             library.setStorage(QJsonObject{{"workspace", QJsonObject{{"bytes", 1.6e9}}}, {"models", QJsonObject{{"bytes", 20.0e9}}},
                                            {"free_bytes", 412.0e9}, {"data_directory", QDir::homePath() + "/.magnite"}});
             pump(40);
@@ -2763,7 +2745,7 @@ int runUiCheck(const QString &captures) {
                 check(level,"the four metric cards line up");
             }
             {
-                // F1 (TR2, TR3, TR16): the live run has Stop and ⋯ only; its status is an outlined green pill; the page title
+                // F1 (TR2, TR3, TR16): the live run has Stop and ⋯ only; its status is a tinted green pill; the page title
                 // is the Models title size with a rule under the header.
                 auto *tryChat=training.findChild<QPushButton *>("trainingTryAdapter");
                 auto *more=training.findChild<QPushButton *>("trainingRunActions");
@@ -2773,7 +2755,7 @@ int runUiCheck(const QString &captures) {
                 {
                     const QImage pill=badge->grab().toImage();
                     const QColor edge=pill.pixelColor(pill.width()/2,pill.height()-1), inside=pill.pixelColor(2*int(badge->devicePixelRatioF())+2,pill.height()/2);
-                    check(badge->styleSheet().isEmpty() && edge!=inside,"the status is an outlined pill");
+                    check(badge->styleSheet().isEmpty() && edge==inside && inside==QColor(Theme::badgeFill("ok")),"the status is a tinted pill with no outline");
                 }
                 auto *heading=training.findChild<QLabel *>("trainingPageHeading");
                 QLabel models("Models"); models.setObjectName("modelsTitle"); models.ensurePolished();
@@ -3984,7 +3966,7 @@ int runUiCheck(const QString &captures) {
     }
     {
         // K3–K5: the chat's compact pane: a SOURCES heading with the count, rows of icon, name and passages,
-        // an outlined full-width Add files, and one "Try a question" box with no Search button.
+        // a full-width Add files, and one "Try a question" box with no Search button.
         RagPanel compact; compact.setCompact(true); compact.setBackendClient(&client);
         compact.resize(316,640); compact.show(); compact.refresh();
         waitUntil([&]{ return compact.findChildren<RagDocCard *>().size()==2; },3000); pump(60);
@@ -4005,8 +3987,8 @@ int runUiCheck(const QString &captures) {
         const QColor secondary(Theme::textSecondary());
         check(plusInk.isValid() && qAbs(plusInk.red()-secondary.red())+qAbs(plusInk.green()-secondary.green())+qAbs(plusInk.blue()-secondary.blue())<=24,
               "K4: the Add files plus is drawn in the secondary text colour, not the old accent button's dark ink");
-        check(add && add->isVisibleTo(&compact) && add->text()=="Add files" && add->property("outlined").toBool() &&
-              add->width()>=compact.width()-48,"K4: Add files is an outlined, full-width button");
+        check(add && add->isVisibleTo(&compact) && add->text()=="Add files" && withoutOutline(add) &&
+              add->width()>=compact.width()-48,"K4: Add files is a full-width button");
         auto *queryBox=compact.findChild<QLineEdit *>("documentQuery");
         bool searchVisible=false; for (auto *b : compact.findChildren<QPushButton *>()) searchVisible|=b->isVisibleTo(&compact) && b->text()=="Search";
         bool removeVisible=false; for (auto *b : compact.findChildren<QPushButton *>()) removeVisible|=b->isVisibleTo(&compact) && (b->text()=="Remove" || b->text()=="Clear all" || b->text()=="Retrieval settings");
@@ -4450,7 +4432,7 @@ int runUiCheck(const QString &captures) {
         alone->hidePopup();
     }
     // Rewritten (Phase 4): GPU use moved to the sidebar and status bar; Chat no longer repeats it.
-    check(!chat.findChild<QLabel *>("conversationUtilization"), "Chat leaves device telemetry to the sidebar and status bar");
+    check(!chat.findChild<QLabel *>("conversationUtilization"), "Chat leaves device telemetry to the sidebar");
     QWidget host; host.resize(350,700);
     ChatBubble token(ChatBubble::Assistant,QString(600,'x'),&host); host.show(); pump();
     check(token.width()<=350 && token.height()>150,"long unbroken responses wrap without clipping height");
@@ -4475,7 +4457,7 @@ int runUiCheck(const QString &captures) {
         auto *drawerToggle = panel.findChild<QPushButton *>("conversationKnowledgeToggle");
         auto *composer = panel.findChild<QWidget *>("chatComposer");
         const auto tinted = [&](const QString &token) {   // the icon's strokes are drawn in this colour
-            const QImage image = icon->icon().pixmap(14, 14).toImage();
+            const QImage image = icon->icon().pixmap(18, 18).toImage();
             const QColor want(token); int hits = 0;
             for (int y = 0; y < image.height(); ++y) for (int x = 0; x < image.width(); ++x) {
                 const QColor c = image.pixelColor(x, y);
@@ -4484,12 +4466,12 @@ int runUiCheck(const QString &captures) {
             return hits > 3;
         };
         const auto drawerClosed = [&] { return drawer && !drawer->isVisibleTo(&panel) && drawerToggle && !drawerToggle->isChecked(); };
-        // Rewritten for C2: the icon became a "Knowledge on/off" chip; it is still the composer's only Knowledge control.
-        bool onlyChip = icon && composer && icon->text().startsWith("Knowledge") && composer->isAncestorOf(icon) && icon->isVisibleTo(&panel);
+        // An icon alone, with its state in the tooltip and accessible name; it is the composer's only Knowledge control.
+        bool onlyIcon = icon && composer && icon->text().isEmpty() && !icon->icon().isNull() && icon->width() == icon->height() && composer->isAncestorOf(icon) && icon->isVisibleTo(&panel);
         if (composer) for (auto *button : composer->findChildren<QAbstractButton *>())
-            onlyChip &= button == icon || !button->isVisibleTo(&panel) || !button->text().contains("nowledge");
-        check(onlyChip && drawerSwitch && !composer->isAncestorOf(drawerSwitch),
-              "the composer shows Knowledge as one chip; the switch lives in the drawer");
+            onlyIcon &= button == icon || !button->isVisibleTo(&panel) || !button->text().contains("nowledge");
+        check(onlyIcon && drawerSwitch && !composer->isAncestorOf(drawerSwitch),
+              "the composer shows Knowledge as one icon without a label; the switch lives in the drawer");
 
         panel.openChat(withoutKnowledge); pump();
         check(!drawerSwitch->isChecked() && tinted(Theme::textSecondary()) && !tinted(Theme::accentPrimary())
@@ -6196,6 +6178,11 @@ int runUiCheck(const QString &captures) {
         check(hidden,"sidebar: the strip hides the hardware meter");
         check(stripProfile&&avatar&&avatar->isVisibleTo(&strip)&&!strip.findChild<QLabel *>("profileButtonName")->isVisibleTo(&strip)&&
               strip.rect().contains(stripProfile->geometry()),"sidebar: the collapsed rail keeps the profile avatar");
+        {   // Its hover fill is a square with the avatar in the middle, so the highlight is even on every side.
+            const QRect box=stripProfile->rect(), face=avatar->geometry();
+            check(box.width()==box.height() && face.left()==box.right()-face.right() && face.top()==box.bottom()-face.bottom(),
+                  QString("sidebar: the collapsed profile highlight is centred on the avatar (%1x%2, avatar at %3,%4)").arg(box.width()).arg(box.height()).arg(face.x()).arg(face.y()));
+        }
         {
             // The collapsed strip keeps its icons at the top instead of spreading them down the column.
             auto firstNav=nav();
@@ -6457,11 +6444,11 @@ int runUiCheck(const QString &captures) {
         int asked=0; QObject::connect(&bar,&Sidebar::hardwareRequested,[&asked] { ++asked; });
         if (hardware) hardware->click();
         auto *gpuValue=bar.findChild<QLabel *>("sidebarGpuValue");
-        check(hardware && hardware->height()==76 && hardware->property("outlined").toBool() && text("sidebarHardwareDevice")=="RTX 3060" && text("sidebarHardwareTemp")=="68°C" &&
+        check(hardware && hardware->height()==76 && withoutOutline(hardware) && text("sidebarHardwareDevice")=="RTX 3060" && text("sidebarHardwareTemp")=="68°C" &&
               text("sidebarGpuValue")=="94%" && text("sidebarMemoryValue")=="7.3G" && gpuBar && gpuBar->value()==94 &&
               memoryBar && memoryBar->value()==61 && gpuValue && QFontInfo(gpuValue->font()).family()==Theme::monoFont() &&
               bar.findChild<QLabel *>("sidebarMemoryValue")->toolTip()=="7.3 GB of 12.0 GB" && hardware->toolTip().contains("RTX 3060") && asked==1,
-              "S9: a bordered card reads RTX 3060 68°C, GPU 94% and VRAM 7.3G (mono) and opens the details");
+              "S9: a card with no outline reads RTX 3060 68°C, GPU 94% and VRAM 7.3G (mono) and opens the details");
         bar.setHardware(QJsonObject{{"utilization_percent",5},{"used_bytes",1.0e9},{"total_bytes",8e9},{"device","Radeon RX 7600"}});
         check(text("sidebarHardwareTemp").isEmpty() && text("sidebarHardwareDevice")=="Radeon RX 7600","S9: no temperature reading hides the temperature");
         {

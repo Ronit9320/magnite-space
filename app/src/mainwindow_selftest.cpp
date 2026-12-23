@@ -343,7 +343,7 @@ void MainWindow::runSelfTest() {
                    qUtf8Printable(QString("SP3: in the window the search card drops below the field at its left edge (card %1,%2; field %3,%4)")
                                       .arg(cardAt.x()).arg(cardAt.y()).arg(fieldAt.x()).arg(fieldAt.y())));
             if (m_searchPalette) m_searchPalette->close();
-            checkC(field && !field->isOpen(), "SP3: closing the search returns the field's outline");
+            checkC(field && !field->isOpen(), "SP3: closing the search clears the field's focus outline");
         }
         {
             // T1, B1: the title bar and the status bar span the window; the sidebar sits between them.

@@ -292,13 +292,12 @@ void MainWindow::setupUi() {
             if (run.isEmpty()) switchPanel(PanelBlueprints); else openBlueprintRun(run);
         }
         else if (kind == "indexing") openKnowledge();
-        else if (kind == "model") { switchPanel(PanelChat); if (m_appState->model() == AppState::Model::None) m_chatPanel->openModelPicker(); }
-        else if (kind == "gpu" || kind == "backend" || kind == "version") {
+        else if (kind == "backend" || kind == "version") {
             m_settingsPanel->selectCategory(kind == "version" ? 7 : 6);   // Updates, or Diagnostics
             switchPanel(PanelSettings);
         }
     });
-    // Hardware readings for the status bar, every few seconds while the service runs.
+    // Hardware readings for the sidebar and Home, every few seconds while the service runs.
     auto *telemetry = new QTimer(this);
     telemetry->setInterval(3000);
     connect(telemetry, &QTimer::timeout, this, [this] {
@@ -307,7 +306,6 @@ void MainWindow::setupUi() {
         m_backendClient->get("/training/telemetry", [self = QPointer<MainWindow>(this)](int status, const QJsonDocument &doc) {
             if (!self) return;
             self->m_telemetryPending = false;
-            self->m_statusBar->applyTelemetry(status == 200 ? doc.object() : QJsonObject{});
             self->m_sidebar->setHardware(status == 200 ? doc.object() : QJsonObject{});
             self->m_homePanel->setTelemetry(status == 200 ? doc.object() : QJsonObject{});
         });

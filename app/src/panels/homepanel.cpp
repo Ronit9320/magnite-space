@@ -353,9 +353,7 @@ HomePanel::HomePanel(BackendClient *client, AppState *state, QWidget *parent)
     const auto action = [&](const QString &text, const QString &icon, void (HomePanel::*signal)()) {
         auto *button = new Button(text, actions);
         button->setObjectName("homeAction");
-        // H13: outlined, unfilled, with an accent icon (applyIcons).
-        button->setFlat(true);
-        button->setProperty("outlined", true);
+        // H13: the quiet button fill with an accent icon (applyIcons).
         button->setProperty("homeIcon", icon);
         connect(button, &QPushButton::clicked, this, signal);
         actionRow->addWidget(button);
@@ -480,28 +478,6 @@ HomePanel::HomePanel(BackendClient *client, AppState *state, QWidget *parent)
         });
     }
     activity->addWidget(headWidget);
-    // Column headings, on the same grid as the rows.
-    auto *columns = new QWidget(m_activitySection);
-    columns->setObjectName("homeActivityColumns");
-    columns->setFixedHeight(28);
-    auto *columnLayout = new QHBoxLayout(columns);
-    columnLayout->setContentsMargins(14, 0, 14, 0);
-    columnLayout->setSpacing(12);
-    auto *dotSpace = new QWidget(columns);   // the rows' status dot (a spacer item would get no spacing after it)
-    dotSpace->setFixedSize(8, 8);
-    columnLayout->addWidget(dotSpace);
-    const auto heading = [&](const QString &text, int width, Qt::Alignment align) {
-        auto *title = label(text, "homeActivityHeader", columns);
-        UiKit::makeEyebrow(title);
-        title->setAlignment(align | Qt::AlignVCenter);
-        if (width > 0) title->setFixedWidth(width);
-        columnLayout->addWidget(title, width > 0 ? 0 : 1);
-    };
-    heading("Name", 0, Qt::AlignLeft);
-    heading("Kind", 110, Qt::AlignLeft);
-    heading("Model", 130, Qt::AlignLeft);
-    heading("When", 80, Qt::AlignRight);
-    activity->addWidget(columns);
     m_activityRows = new QVBoxLayout;
     m_activityRows->setSpacing(0);
     activity->addLayout(m_activityRows);

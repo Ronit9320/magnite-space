@@ -80,12 +80,11 @@ Sidebar::Sidebar(const QList<NavItem> &workspaces, int chatPanel, QWidget *paren
     // A different chat opening re-tints the list.
     connect(m_history, &ChatHistoryList::openChanged, this, &Sidebar::refreshIcons);
 
-    // Footer (S9): a bordered card with this computer's GPU and its temperature, then GPU use and memory
+    // Footer (S9): a card with this computer's GPU and its temperature, then GPU use and memory
     // as two small meters with mono readings; then the profile menu.
     m_hardware = new Button(this);
     m_hardware->setObjectName("sidebarHardware");
-    m_hardware->setFlat(true);
-    m_hardware->setProperty("outlined", true);
+    m_hardware->setProperty("sidebarCard", true);
     m_hardware->setCursor(Qt::PointingHandCursor);
     m_hardware->setFixedHeight(76);
     m_hardware->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);   // no height-for-width (see New chat)

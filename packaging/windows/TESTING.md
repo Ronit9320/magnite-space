@@ -1,13 +1,13 @@
-# Magnite Space v0.2-preview — Windows x86-64
+# Magnite Space v0.3-preview — Windows x86-64
 
-This is magnite-spacev0.2, an unfinished development preview for Windows 10 1809
+This is magnite-spacev0.3, an unfinished development preview for Windows 10 1809
 or newer and Windows 11 x64. Blueprints and Tool mode are not included in this
 release. The installer is not Authenticode-signed, so Windows SmartScreen warns
 before it runs; see the [first-launch guide](../../docs/WINDOWS_FIRST_LAUNCH.md).
 Hosted checks use Windows Server 2022; desktop Windows coverage is recorded
 separately.
 
-Run `Magnite-v0.2-preview-windows-x86_64-setup.exe`. It installs per user under
+Run `Magnite-v0.3-preview-windows-x86_64-setup.exe`. It installs per user under
 `%LOCALAPPDATA%\Programs\Magnite`, without administrator rights. Qt, OpenSSL,
 the MSVC runtime and an isolated Python CPU runtime are bundled. Host Python is
 not needed. Models are downloaded separately.

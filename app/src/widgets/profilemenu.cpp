@@ -15,6 +15,7 @@
 #include <QVBoxLayout>
 
 namespace {
+constexpr int kCompactSide = 36;   // the collapsed strip's inner width
 // A shortcut as the menu shows it: "Ctrl ," rather than "Ctrl+,".
 QString hintKeys(const QKeySequence &keys) {
     return keys.toString(QKeySequence::NativeText).replace('+', ' ');
@@ -82,7 +83,7 @@ ProfileMenu::ProfileMenu(QWidget *parent)
     m_shortcuts = m_menu->addAction(tr("Keyboard shortcuts") + "\t" + hintKeys(Shortcuts::keyboardShortcuts()), this, &ProfileMenu::shortcutsRequested);
     m_menu->addSeparator();   // P4: settings above, help below
     m_help = m_menu->addAction(tr("Help and docs") + "\tF1", this, &ProfileMenu::helpRequested);
-    // "v0.2" from the build label ("v0.2-preview" or "0.2.1"): major and minor only.
+    // "v0.3" from the build label ("v0.3-preview" or "0.3.1"): major and minor only.
     QString version = QCoreApplication::applicationVersion().section('-', 0, 0).section('.', 0, 1);
     if (version.startsWith('v')) version.remove(0, 1);
     m_whatsNew = m_menu->addAction(tr("What's new") + (version.isEmpty() ? QString() : "\tv" + version), this, &ProfileMenu::whatsNewRequested);
@@ -108,8 +109,12 @@ void ProfileMenu::setCompact(bool compact) {
     m_name->setVisible(!compact);
     m_subtitle->setVisible(!compact);
     m_chevrons->setVisible(!compact);
-    layout()->setContentsMargins(compact ? 0 : 6, 0, compact ? 0 : 6, 0);
-    static_cast<QHBoxLayout *>(layout())->setAlignment(m_avatar, compact ? Qt::AlignHCenter : Qt::Alignment());
+    // Collapsed, the row is a square around the avatar (as New chat is around its +), so the hover fill is even on all
+    // sides. The margins centre it: the empty text column still takes the stretch, so an alignment would leave it at the left.
+    const int inset = compact ? (kCompactSide - m_avatar->width()) / 2 : 6;
+    layout()->setContentsMargins(inset, 0, inset, 0);
+    layout()->setSpacing(compact ? 0 : 10);
+    setFixedHeight(compact ? kCompactSide : 44);
 }
 
 void ProfileMenu::setDataDirectory(const QString &path) {
