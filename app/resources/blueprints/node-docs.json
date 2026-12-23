@@ -1,6 +1,6 @@
 {
   "input": {
-    "about": "Starts the workflow with the value you give it when you run it: a test case, a sample, or what someone types in Conversation.",
+    "about": "Starts the workflow with the value you give it when you run it: text, JSON, or a file or folder you attach on the Run tab.",
     "example": {"inputLabel": "Run input", "input": "Where is my order #4812?", "outputLabel": "Text", "output": "Where is my order #4812?"},
     "tips": ["Change the output type to Object to receive JSON instead of text.", "A workflow can have several inputs; each one becomes a field in the run form."],
     "ports": {"out.text": "The value supplied when the run starts."}

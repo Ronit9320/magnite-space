@@ -104,12 +104,6 @@ QString lastRunText(const QJsonValue &value) {
     return BlueprintPreview::statusLabel(run["status"].toString()) + " · " + age(run["created_at"].toString());
 }
 
-// The folder as people read it: the home folder shown as ~.
-QString shownFolder(const QString &folder) {
-    const auto home = QDir::homePath();
-    return folder.startsWith(home + "/") ? "~" + folder.mid(home.size()) : folder;
-}
-
 QWidget *stat(const QString &caption, QLabel **value) {
     auto *box = new QFrame;
     box->setObjectName("projectStat");

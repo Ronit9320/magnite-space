@@ -225,10 +225,7 @@ QPushButton#conversationMode:checked { background: @surfaceFillActive; border-co
 QPushButton#conversationMode:focus { border-color: @accentPrimary; }
 QPushButton#conversationMode:disabled { color: @textMuted; }
 QFrame#chatComposer, QFrame#toolTaskComposer { background: @surfaceFill; border: 1px solid transparent; border-radius: 16px; }
-QFrame#workflowComposer, QFrame#conversationWorkflowRun { background: @surfaceFill; border: 1px solid transparent; border-radius: 10px; }
 QFrame#runToolCall { background: @insetBackground; border: 1px solid transparent; border-radius: 8px; }
-QProgressBar#conversationWorkflowProgress { border: none; border-radius: 3px; background: @insetBackground; }
-QProgressBar#conversationWorkflowProgress::chunk { border-radius: 3px; background: @accentPrimary; }
 QPlainTextEdit#chatInput, QPlainTextEdit#toolTaskInput { background: transparent; border: none; padding: 4px; font-size: 14px; }
 QPlainTextEdit#chatInput:focus, QPlainTextEdit#toolTaskInput:focus { border: none; }
 QPlainTextEdit#workflowInput { background: @insetBackground; }
@@ -814,6 +811,7 @@ QGraphicsView#blueprintView { background: @canvasBackground; border: none; }
 /* Floating panels paint their own fill (@blueprintPanelFill) and shadow; no border. */
 QFrame#blueprintFloating { background: transparent; border: none; }
 /* Editor top bar: name, pills, the Build · Test cases · Run history segments, validation and Run ▾. */
+QLabel#blueprintRunFolder { color: @textPrimary; font-size: 12px; }
 QLabel#blueprintBarName { font-family: @headingFont; font-size: 16px; font-weight: 600; color: @textPrimary; }
 QLabel#blueprintBarMeta { font-size: 12px; color: @textMuted; }
 QLabel#blueprintPill { font-size: 11px; font-weight: 500; color: @textSecondary; background: @surfaceFillHover; border: none; border-radius: 9px; padding: 2px 8px; }

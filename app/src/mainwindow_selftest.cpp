@@ -27,6 +27,8 @@
 #include "panels/chatbubble.h"
 #include "widgets/attachmenttray.h"
 #include "panels/blueprintpanel.h"
+#include "panels/blueprintactivity.h"
+#include "panels/blueprintnewproject.h"
 #include "panels/blueprintpreview.h"
 #include "panels/chathistorycontroller.h"
 #include "panels/chatstore.h"
@@ -126,10 +128,11 @@ void MainWindow::runSelfTest() {
                 checkC(m_stack->currentIndex() == PanelTraining && runDialog && runDialog->isVisible(),
                        "Library's New run with this opens Training with the New run sheet");
                 if (runDialog) runDialog->reject();
-                emit home->newBlueprintRequested();
-                auto *createPage = m_blueprintPanel ? m_blueprintPanel->findChild<QWidget *>("blueprintCreatePage") : nullptr;
-                checkC(m_stack->currentIndex() == PanelBlueprints && createPage && createPage->isVisibleTo(m_blueprintPanel),
-                       "Home's New blueprint opens the Blueprints create page");
+                emit home->newBlueprintProjectRequested();
+                auto *projectDialog = m_blueprintPanel ? m_blueprintPanel->findChild<BlueprintNewProjectDialog *>() : nullptr;
+                checkC(m_stack->currentIndex() == PanelBlueprints && projectDialog && projectDialog->isVisible(),
+                       "Home's New blueprint project opens Blueprints with the New project dialog");
+                if (projectDialog) projectDialog->reject();
                 switchPanel(PanelHome);
                 emit home->promptSubmitted("Hello from Home", false);
                 auto *input = m_chatPanel->findChild<QPlainTextEdit *>("chatInput");
@@ -235,10 +238,39 @@ void MainWindow::runSelfTest() {
             m_historyController->askTitle = askTitle; m_historyController->confirmDelete = confirmDelete;
             if (m_blueprintPanel) {
                 openSearchItem({"command", "run-workflow", "Run workflow…", {}, {}});
-                checkC(m_stack->currentIndex() == PanelBlueprints && m_blueprintPanel->showingConversation(),
-                       "the Run workflow… command opens Run a workflow in Blueprints");
+                checkC(m_stack->currentIndex() == PanelBlueprints && m_blueprintPanel->showingRunTab(),
+                       "the Run workflow… command opens the Run tab in Blueprints");
                 QStringList modes; for (auto *b : m_chatPanel->findChildren<QPushButton *>("conversationMode")) modes << b->text();
                 checkC(modes == QStringList{"Chat", "Tool mode"}, "Chat offers Chat and Tool mode; workflows run from Blueprints");
+                // A project opens from Recents and from search; a waiting run offers Review until it is on screen.
+                QString home;
+                QElapsedTimer listing;
+                for (listing.start(); home.isEmpty() && listing.elapsed() < 10000; QCoreApplication::processEvents(QEventLoop::AllEvents, 20))
+                    for (const auto &value : m_blueprintPreview->projects())
+                        if (value.toObject()["builtin"] == "workflows") home = value.toObject()["id"].toString();
+                switchPanel(PanelHome);
+                emit m_history->itemOpenRequested("blueprint", home);
+                checkC(!home.isEmpty() && m_stack->currentIndex() == PanelBlueprints && m_blueprintPreview->currentProject() == home,
+                       "a project in Recents opens in Blueprints");
+                switchPanel(PanelHome);
+                m_blueprintPreview->setCurrentProject({});
+                openSearchItem({"blueprint", "project:" + home, "My workflows", {}, {}});
+                checkC(!home.isEmpty() && m_stack->currentIndex() == PanelBlueprints && m_blueprintPreview->currentProject() == home,
+                       "a project found by search opens in Blueprints");
+                switchPanel(PanelHome);
+                emit m_blueprintActivity->approvalNeeded("selftest-run", "Invoice sorter");
+                checkC(m_toast && m_toast->isVisible() && m_toastText->text() == "Invoice sorter needs approval to continue."
+                       && m_toastAction->isVisible() && m_toastAction->text() == "Review",
+                       "a run waiting for approval shows a notice with Review");
+                openBlueprintRun("selftest-run");
+                checkC(m_toast && !m_toast->isVisible(), "opening that run closes its notice");
+                m_blueprintPanel->showLibrary();   // drops the made-up run before the service answers "not found"
+                openModels(ModelsTab::Downloads);
+                activateWindow();
+                for (listing.restart(); !isActiveWindow() && listing.elapsed() < 3000;) QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+                emit m_blueprintActivity->approvalNeeded("selftest-run", "Invoice sorter");
+                checkC(isActiveWindow() && m_toast && m_toast->isVisible(), "the notice also shows over Models › Downloads");
+                if (m_toast) m_toast->hide();
                 m_blueprintPanel->showLibrary();
             }
         }
@@ -330,9 +362,9 @@ void MainWindow::runSelfTest() {
             bool ordered = !cluster.contains(nullptr);
             for (int i = 0; ordered && i + 1 < cluster.size(); ++i) ordered = at(cluster[i]).right() < at(cluster[i + 1]).left();
             auto *wordmark = titleBar ? titleBar->findChild<QLabel *>("titleWordmark") : nullptr;
-            checkC(ordered && wordmark && wordmark->text() == "magnite" && cluster[0]->width() <= 24 &&
+            checkC(ordered && wordmark && wordmark->text() == "Magnite Space" && wordmark->width() >= wordmark->sizeHint().width() && cluster[0]->width() <= 24 &&
                    at(cluster[2]).right() <= at(m_sidebar).right() + 8,
-                   "T2: logo, magnite, sidebar toggle, back and forward lead the title bar; the toggle ends over the sidebar");
+                   "T2: logo, the whole Magnite Space name, sidebar toggle, back and forward lead the title bar; the toggle ends over the sidebar");
 #ifndef Q_OS_MACOS
             // T6: a short vertical divider between the model chip and the window controls.
             QWidget *divider = nullptr;

@@ -6,7 +6,7 @@ The sidebar opens Model hub, Library, Training, Docs and your conversations;
 Chat and Knowledge (document retrieval) live in Conversation, and Settings opens
 in its own window. That is what the v0.2-preview packages
 contain. Builds with Blueprints and Tool mode switched on (the `dev` branch) also
-show a Blueprints workspace and Tool mode and Blueprint runs in Conversation; see
+show a Blueprints workspace, where workflows live in projects, and Tool mode in Chat; see
 the Blueprints guide.
 
 ## Download, load, and chat
@@ -45,8 +45,25 @@ shows the chips rather than the file's contents.
   sends the same content even if the original file has moved or changed.
 
 Tool mode attaches files the same way; the task includes each file's path, so
-the model can also propose changes to it. In Blueprint mode, **+** fills the
-chosen workflow's file or folder Input instead (see Blueprints).
+the model can also propose changes to it. In Blueprints, the
+paperclip on the Run tab fills a workflow's file or folder Input with a path instead.
+
+## Run a saved workflow
+
+In builds with Blueprints switched on:
+
+1. Open Blueprints and choose a project, or **New project**. Each project has a
+   folder for its input files and results, by default
+   `~/Magnite/projects/<name>`.
+2. Open a workflow and its **Run** tab. Enter the input, or attach a file or folder
+   with the paperclip, and check the working folder.
+3. Select **Start run**. Steps that read or write files, run commands or open
+   something ask for your approval first.
+4. Follow the steps on the same tab. **Run history** reopens earlier runs.
+
+**Export…** and **Import…** move a project, with its workflows and files, to
+another computer. Deleting a project keeps its files on your disk. The Blueprints
+guide explains both.
 
 ## Prepare data and train
 

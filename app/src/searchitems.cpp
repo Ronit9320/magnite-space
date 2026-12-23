@@ -2,6 +2,7 @@
 #include "textformat.h"
 #include "trainingformat.h"
 
+#include <QHash>
 #include <QJsonObject>
 
 namespace {
@@ -101,20 +102,34 @@ QList<SearchItem> runs(const QJsonArray &jobs) {
     return items;
 }
 
-QList<SearchItem> blueprints(const QJsonArray &revisions) {
+QList<SearchItem> blueprints(const QJsonArray &revisions, const QJsonArray &projects) {
     QList<SearchItem> items;
+    QHash<QString, QString> names;
+    QString home;   // My workflows, which holds every workflow without a project
+    for (const auto &value : projects) {
+        const auto project = value.toObject();
+        const QString id = project.value("id").toString();
+        if (id.isEmpty()) continue;
+        const QString name = project.value("name").toString(id);
+        names.insert(id, name);
+        if (project.value("builtin").toString() == "workflows") home = name;
+        items.append({"blueprint", "project:" + id, name,
+                      joined({"Project", countOf(project.value("workflow_count").toInt(), "workflow")}),
+                      project.value("description").toString()});
+    }
     for (const auto &value : revisions) {
         const auto revision = value.toObject();
         const auto blueprint = revision.value("blueprint").toObject();
         const QString id = revision.value("id").toString();
         if (id.isEmpty()) continue;
+        const QString project = names.value(revision.value("project_id").toString(), home);
         QStringList nodes;
         for (const auto &node : blueprint.value("nodes").toArray()) {
             const QString name = node.toObject().value("name").toString();
             if (!name.isEmpty()) nodes << name;
         }
         items.append({"blueprint", id, blueprint.value("name").toString(revision.value("name").toString(id)),
-                      nodes.isEmpty() ? QString() : countOf(nodes.size(), "step"), nodes.join('\n')});
+                      project.isEmpty() ? QString() : "Workflow in " + project, nodes.join('\n')});
     }
     return items;
 }

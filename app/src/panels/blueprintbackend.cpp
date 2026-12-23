@@ -847,7 +847,7 @@ QJsonObject BlueprintPreview::inputContracts(const QJsonObject &graph, const QSt
 }
 
 void BlueprintPreview::runLive(const QJsonObject &graph, const QJsonValue &input, const QString &target,
-    bool chat, Result done) {
+    const QString &folder, Result done) {
     const auto id = graph["id"].toString();
     QString path;
     QJsonObject body;
@@ -872,8 +872,9 @@ void BlueprintPreview::runLive(const QJsonObject &graph, const QJsonValue &input
             done({}, "Save a revision before running the full blueprint.");
             return;
         }
-        path = blueprintPath(id) + "/runs" + (chat ? QString("?surface=chat") : QString{});
+        path = blueprintPath(id) + "/runs";
         body = {{"revision", revision}, {"mode", "local"}, {"inputs", input}};
+        if (!folder.isEmpty()) body["working_directory"] = folder;
     }
     submitRun(path, body, std::move(done));
 }
@@ -914,6 +915,10 @@ QJsonArray BlueprintPreview::recentRuns() const {
 
 void BlueprintPreview::refreshHistory(const QString &id) {
     if (live() && connected()) refreshRuns(id.isEmpty() ? "?limit=50" : "?blueprint_id=" + segment(id));
+}
+
+void BlueprintPreview::refreshActiveRuns() {
+    if (live() && connected()) refreshRuns("?active=true");
 }
 
 void BlueprintPreview::refreshRuns(const QString &query, bool openChat) {

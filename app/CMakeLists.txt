@@ -113,6 +113,8 @@ set(MAGNITE_SOURCES
     src/panels/blueprintnodefields.h
     src/panels/blueprintpanel.cpp
     src/panels/blueprintpanel.h
+    src/panels/blueprintactivity.cpp
+    src/panels/blueprintactivity.h
     src/panels/blueprintpreview.cpp
     src/panels/blueprintpreview.h
     src/panels/blueprintquickadd.cpp
@@ -123,6 +125,8 @@ set(MAGNITE_SOURCES
     src/panels/blueprintui.cpp
     src/panels/blueprintui.h
     src/panels/conversationrunpanel.cpp
+    src/panels/workflowinputs.cpp
+    src/panels/workflowinputs.h
     src/widgets/blueprintitems.cpp
     src/widgets/blueprintitems.h
     src/widgets/blueprintminimap.cpp

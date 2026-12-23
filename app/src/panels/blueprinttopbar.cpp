@@ -71,7 +71,7 @@ QIcon statusDot(const QColor &colour) {
 }
 
 constexpr int titleRoom = 96;  // the name keeps at least this much before controls fold
-constexpr int foldSteps = 4;
+constexpr int foldSteps = 3;
 }  // namespace
 
 BlueprintTopBar::BlueprintTopBar(QWidget *parent) : FloatingPanel(parent), m_row(new QHBoxLayout(this)) {
@@ -117,7 +117,8 @@ BlueprintTopBar::BlueprintTopBar(QWidget *parent) : FloatingPanel(parent), m_row
         return button;
     };
     m_build = segment("Build", View::Build);
-    m_tests = segment("Test cases", View::TestCases);
+    m_runTab = segment("Run", View::Run);
+    m_runTab->setAccessibleName("Run tab");   // the primary button beside it is Run
     m_history = segment("Run history", View::RunHistory);
     m_build->setChecked(true);
     m_row->addWidget(segments);
@@ -128,17 +129,13 @@ BlueprintTopBar::BlueprintTopBar(QWidget *parent) : FloatingPanel(parent), m_row
     m_validation->setFlat(true);
     m_row->addWidget(m_validation);
     m_publish = new Button("Publish");
-    m_publish->setToolTip("Publish this draft as a new revision that Conversation and runs can use.");
+    m_publish->setToolTip("Publish this draft as a new revision that runs can use.");
     m_publish->hide();
     m_row->addWidget(m_publish);
     m_reload = iconButton("refresh-cw", "Discard draft edits");
     m_reload->setToolTip("Discard draft edits · reload the last saved revision");
     m_reload->hide();
     m_row->addWidget(m_reload);
-    m_open = iconButton("message-circle", "Open in Conversation");
-    m_open->setToolTip("Open in Conversation · run the latest saved revision there");
-    m_open->hide();
-    m_row->addWidget(m_open);
     m_fullscreen = iconButton("expand", "Fullscreen canvas");
     m_row->addWidget(m_fullscreen);
     m_more = iconButton("ellipsis", "More blueprint actions");
@@ -167,7 +164,6 @@ BlueprintTopBar::BlueprintTopBar(QWidget *parent) : FloatingPanel(parent), m_row
     connect(m_validation, &QAbstractButton::clicked, this, [this] { emit issueClicked(m_issues ? 0 : -1); });
     connect(m_publish, &QAbstractButton::clicked, this, &BlueprintTopBar::publishClicked);
     connect(m_reload, &QAbstractButton::clicked, this, &BlueprintTopBar::reloadClicked);
-    connect(m_open, &QAbstractButton::clicked, this, &BlueprintTopBar::openInConversationClicked);
     connect(m_fullscreen, &QAbstractButton::clicked, this, &BlueprintTopBar::fullscreenClicked);
     connect(m_more, &QAbstractButton::clicked, this, &BlueprintTopBar::showMoreMenu);
     connect(m_run, &QAbstractButton::clicked, this, &BlueprintTopBar::runClicked);
@@ -203,11 +199,9 @@ void BlueprintTopBar::setValidation(const QStringList &issues) {
     fit();
 }
 
-void BlueprintTopBar::setActions(bool canPublish, bool canReload, bool canOpenInConversation, bool canGoBackToConversation) {
+void BlueprintTopBar::setActions(bool canPublish, bool canReload) {
     m_publish->setVisible(canPublish);
     m_canReload = canReload;
-    m_canOpen = canOpenInConversation;
-    m_canGoBack = canGoBackToConversation;
     fit();
 }
 
@@ -261,13 +255,10 @@ void BlueprintTopBar::showMoreMenu() {
         menu.addAction("Delete blueprint…", this, &BlueprintTopBar::deleteClicked);
     }
     // Controls the bar folded away for room stay reachable here.
-    const bool openFolded = m_canOpen && m_open->isHidden();
-    const bool reloadFolded = m_canReload && m_reload->isHidden();
-    if (m_canGoBack || openFolded || reloadFolded) menu.addSeparator();
-    if (openFolded) menu.addAction("Open in Conversation", this, &BlueprintTopBar::openInConversationClicked);
-    if (reloadFolded)
+    if (m_canReload && m_reload->isHidden()) {
+        menu.addSeparator();
         menu.addAction("Discard draft edits…", this, &BlueprintTopBar::reloadClicked)->setEnabled(m_reload->isEnabled());
-    if (m_canGoBack) menu.addAction("Back to Conversation", this, &BlueprintTopBar::backToConversationClicked);
+    }
     if (menu.isEmpty()) return;
     menu.exec(m_more->mapToGlobal(QPoint(0, m_more->height())));
 }
@@ -287,8 +278,7 @@ void BlueprintTopBar::fit() {
     const auto fold = [this](int steps) {
         m_validation->setText(steps >= 1 ? QString() : m_validationText);
         m_reload->setVisible(m_canReload && steps < 2);
-        m_open->setVisible(m_canOpen && steps < 3);
-        m_run->setText(steps >= 4 ? QString() : QString("Run"));
+        m_run->setText(steps >= 3 ? QString() : QString("Run"));
         m_row->invalidate();
     };
     // The title's labels have Ignored widths, so the row's hint leaves them out.

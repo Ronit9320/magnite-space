@@ -35,6 +35,7 @@
 #include "widgets/uikit.h"
 #include "widgets/confirmation.h"
 #include "mainwindow.h"
+#include "panels/blueprintpreview.h"
 #include "widgets/button.h"
 #include "widgets/namedialog.h"
 #include "widgets/chathistorylist.h"
@@ -806,6 +807,12 @@ int runHomeChecks(const QString &captures) {
         QObject::connect(&home,&HomePanel::openChatRequested,[&openedChat](const QString &id) { openedChat=id; });
         QObject::connect(&home,&HomePanel::openBlueprintRunRequested,[&openedBlueprint](const QString &id) { openedBlueprint=id; });
         QObject::connect(&home,&HomePanel::openDownloadsRequested,[&downloadsOpened] { ++downloadsOpened; });
+        home.setBlueprintRuns(QJsonArray{QJsonObject{{"id","run-29"},{"name","Read invoices"},{"project","Invoice sorter"},{"status","waiting"},{"created",QDateTime::currentMSecsSinceEpoch()}}}); pump(20);
+        for (auto *card : home.findChildren<QPushButton *>("homeCard")) {
+            if (card->property("card")!="blueprint") continue;
+            const auto footer=card->findChild<QLabel *>("homeCardFooter")->accessibleName();
+            check(footer=="Invoice sorter · "+BlueprintPreview::statusLabel("waiting"),"the blueprint run card names its project and state: "+footer);
+        }
         for (auto *card : home.findChildren<QPushButton *>("homeCard")) card->click();
         check(openedRun=="r1" && openedChat==chatId && openedBlueprint=="run-29" && downloadsOpened==1,
               "each Continue card opens its own place");
@@ -874,12 +881,12 @@ int runHomeChecks(const QString &captures) {
         int runs=0,finds=0,blueprints=0;
         QObject::connect(&home,&HomePanel::newRunRequested,[&runs] { ++runs; });
         QObject::connect(&home,&HomePanel::findModelRequested,[&finds] { ++finds; });
-        QObject::connect(&home,&HomePanel::newBlueprintRequested,[&blueprints] { ++blueprints; });
+        QObject::connect(&home,&HomePanel::newBlueprintProjectRequested,[&blueprints] { ++blueprints; });
         QStringList actionLabels;
         if (auto *actions=home.findChild<QWidget *>("homeActions"))
             for (auto *button : actions->findChildren<QPushButton *>()) { actionLabels << button->text(); button->click(); }
-        check(actionLabels==QStringList{"New training run","Find a model","New blueprint"} && runs==1 && finds==1 && blueprints==1,
-              "Home offers New training run, Find a model and New blueprint: "+actionLabels.join(", "));
+        check(actionLabels==QStringList{"New training run","Find a model","New blueprint project"} && runs==1 && finds==1 && blueprints==1,
+              "Home offers New training run, Find a model and New blueprint project: "+actionLabels.join(", "));
 
         // This machine and recent activity.
         auto *machine=home.findChild<QWidget *>("homeMachine");
@@ -1168,6 +1175,20 @@ int runSearchPaletteChecks(const QString &captures) {
     index.setItems("dataset",SearchItems::datasets(QJsonArray{QJsonObject{{"id","d1"},{"name","tone-examples.jsonl"},{"rows",860}}}));
     index.setItems("setting",{{"setting","3","Tone of the status sounds","Notifications",{}}});
     index.setItems("help",{{"help","train-adapter","Train an adapter on your tone of voice","Training",{}}});
+    {
+        const auto items=SearchItems::blueprints(
+            QJsonArray{QJsonObject{{"id","wf-a"},{"name","Read invoices"},{"revision",1},{"project_id","p1"}},QJsonObject{{"id","wf-b"},{"name","Loose workflow"},{"revision",1}}},
+            QJsonArray{QJsonObject{{"id","home"},{"name","My workflows"},{"builtin","workflows"},{"workflow_count",1}},
+                       QJsonObject{{"id","p1"},{"name","Invoice sorter"},{"description","Sorts scanned invoices"},{"workflow_count",3}}});
+        QStringList lines; for (const auto &item : items) lines << item.kind+"|"+item.id+"|"+item.title+"|"+item.meta;
+        check(lines==QStringList{"blueprint|project:home|My workflows|Project · 1 workflow","blueprint|project:p1|Invoice sorter|Project · 3 workflows",
+                                 "blueprint|wf-a|Read invoices|Workflow in Invoice sorter","blueprint|wf-b|Loose workflow|Workflow in My workflows"},
+              "search finds projects and says which project each workflow is in: "+lines.join("; "));
+        SearchIndex projects; projects.setItems("blueprint",items);
+        const auto described=projects.query("scanned"), named=projects.query("invoice sorter");
+        check(described.size()==1 && described.first().item.id=="project:p1" && named.size()==2 && named.first().item.id=="project:p1",
+              "a project is found by its description, and comes before its workflows");
+    }
     SearchPalette palette(&index,field);
     QList<SearchItem> chosen;
     QObject::connect(&palette,&SearchPalette::chosen,&window,[&chosen](const SearchItem &item){ chosen<<item; });
@@ -6258,6 +6279,27 @@ int runUiCheck(const QString &captures) {
         check(plus->accessibleName()=="New chat"&&plus->text().isEmpty()&&!plus->icon().isNull()&&plus->property("primary").toBool()&&
               pr.bottom()<first.top()&&qAbs(pr.center().x()-bar.width()/2)<=2&&pr.width()<=40,
               "S1: collapsed, New chat is an orange + square, centred above the workspaces");
+        // Where the + itself is drawn: the bounds of its strokes, against the middle of the button.
+        const auto inkBounds=[](QPushButton *button) {
+            const QImage image=button->grab().toImage().convertToFormat(QImage::Format_RGB32);
+            const qreal scale=image.devicePixelRatio();
+            const QColor ink(Theme::accentText()), fill(Theme::accentPrimary());
+            const auto distance=[](const QColor &x,const QColor &y) { return qAbs(x.red()-y.red())+qAbs(x.green()-y.green())+qAbs(x.blue()-y.blue()); };
+            const int edge=qRound(4*scale);   // skip the border and the rounded corners
+            int left=image.width(), right=-1, top=image.height(), bottom=-1;
+            for (int y=edge;y<image.height()-edge;++y) for (int x=edge;x<image.width()-edge;++x) {
+                const QColor c=image.pixelColor(x,y);
+                if (distance(c,ink)<distance(c,fill)) { left=qMin(left,x); right=qMax(right,x); top=qMin(top,y); bottom=qMax(bottom,y); }
+            }
+            return right<0 ? QRectF() : QRectF(left/scale,top/scale,(right-left+1)/scale,(bottom-top+1)/scale);
+        };
+        const QRectF plusInk=inkBounds(plus);
+        check(!plusInk.isEmpty()&&qAbs(plusInk.center().x()-plus->width()/2.0)<=1&&qAbs(plusInk.center().y()-plus->height()/2.0)<=1,
+              QString("sidebar: collapsed, the + is drawn in the middle of its button (%1,%2 in %3x%4)").arg(plusInk.center().x()).arg(plusInk.center().y()).arg(plus->width()).arg(plus->height()));
+        bar.setCollapsed(false); pump();
+        const QRectF rowInk=inkBounds(plus);
+        check(!rowInk.isEmpty()&&rowInk.left()<=20,"sidebar: expanded again, New chat keeps its + at the left edge");
+        bar.setCollapsed(true); pump();
         int asked=0; QObject::connect(&bar,&Sidebar::newChatRequested,[&]{ ++asked; });
         plus->click();
         check(asked==1,"sidebar: the + asks for a new chat");
@@ -6439,9 +6481,10 @@ int runUiCheck(const QString &captures) {
             QStringList headings; for (int i=0;list && i<list->count();++i) if (!list->item(i)->data(ChatHistoryList::kSectionKeyRole).toString().isEmpty()) headings << list->item(i)->text();
             check(headings.isEmpty(),"S6: Recents is one flat list with no sub-heading: "+headings.join(","));
             QString openedKind,openedId; int chatOpens=0;
-            QObject::connect(bar.history(),&ChatHistoryList::itemOpenRequested,[&](const QString &kind,const QString &id) { openedKind=kind; openedId=id; });
-            QObject::connect(bar.history(),&ChatHistoryList::openRequested,[&chatOpens](const QString &) { ++chatOpens; });
+            const auto items=QObject::connect(bar.history(),&ChatHistoryList::itemOpenRequested,[&](const QString &kind,const QString &id) { openedKind=kind; openedId=id; });
+            const auto opens=QObject::connect(bar.history(),&ChatHistoryList::openRequested,[&chatOpens](const QString &) { ++chatOpens; });
             if (liveRow) emit list->itemClicked(liveRow);
+            QObject::disconnect(items); QObject::disconnect(opens);   // they write to this block's variables
             check(openedKind=="run" && openedId=="run-live" && chatOpens==0,"clicking a run in Recents asks to open that run, not a chat");
             bar.history()->setExtraItems({}); pump();
         }
@@ -6466,6 +6509,30 @@ int runUiCheck(const QString &captures) {
             check(ids==QStringList{"r1","c1","c2","b1","r2"} && ages==QStringList{"42%","2h","5h","1d","4d"},
                   "S7/S8: Recents mixes chats, runs and blueprints newest first with short metas: "+ids.join(",")+" / "+ages.join(","));
             if (!captures.isEmpty()) { QDir().mkpath(captures); bar.grab().save(QDir(captures).filePath("sidebar-recents.png")); }
+            {
+                // A project with an active run shows a green dot where its age would be; clicking it asks for that project.
+                bar.history()->setChats({},QString());
+                bar.history()->setExtraItems({{"p1","blueprint","Invoice sorter","",true,now},{"p2","blueprint","Reading list","",false,now.addDays(-1)}}); pump();
+                const auto green=[&](const QString &id) {
+                    int count=0; const QColor want(Theme::statusSuccess());
+                    for (int i=0;list && i<list->count();++i) {
+                        if (list->item(i)->data(Qt::UserRole)!=id) continue;
+                        const QRect rect=list->visualItemRect(list->item(i));
+                        const QImage image=list->viewport()->grab(rect).toImage();
+                        for (int y=0;y<image.height();++y) for (int x=image.width()*3/4;x<image.width();++x) {
+                            const QColor at=image.pixelColor(x,y);
+                            count+=qAbs(at.red()-want.red())+qAbs(at.green()-want.green())+qAbs(at.blue()-want.blue())<=12;
+                        }
+                    }
+                    return count;
+                };
+                check(green("p1")>=20 && green("p2")==0,QString("a project with an active run has a live dot in Recents: %1 / %2").arg(green("p1")).arg(green("p2")));
+                QString kind,id; auto c=QObject::connect(bar.history(),&ChatHistoryList::itemOpenRequested,[&](const QString &k,const QString &i) { kind=k; id=i; });
+                for (int i=0;list && i<list->count();++i) if (list->item(i)->data(Qt::UserRole)=="p1") emit list->itemClicked(list->item(i));
+                QObject::disconnect(c);
+                check(kind=="blueprint" && id=="p1","clicking a project in Recents asks to open that project: "+kind+" "+id);
+                if (!captures.isEmpty()) bar.grab().save(QDir(captures).filePath("sidebar-projects.png"));
+            }
             bar.history()->setExtraItems({}); bar.history()->setChats(chats,QString()); pump();
         }
         auto *recentsTitle=bar.findChild<QLabel *>("hubSectionTitle");
