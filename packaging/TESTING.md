@@ -1,7 +1,7 @@
 # Magnite Space v0.3-preview testing (Linux)
 
 This is an unfinished Linux x86-64 development preview (magnite-spacev0.3).
-Blueprints and Tool mode are not included in this release.
+Blueprints and Tool mode are included for the first time.
 
 The package contains Qt, isolated Python, CPU llama.cpp/PyTorch, LoRA/PEFT and
 RAG dependencies. It excludes model weights, CUDA, vLLM and Ollama. Initial model

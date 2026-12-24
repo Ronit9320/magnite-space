@@ -8,11 +8,14 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
 import re
 import runpy
 import sys
 import urllib.request
+
+import release_metadata
 
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = re.compile(r"^update-[a-z]+-[a-z0-9_]+\.json$")
@@ -47,6 +50,7 @@ def main():
     parser.add_argument("listing", type=Path)
     args = parser.parse_args()
     candidate = runpy.run_path(str(ROOT / "backend/src/backend/_version.py"))
+    release_metadata.check_repository(os.getenv("GITHUB_REPOSITORY"), candidate)
     sequences = published_sequences(json.loads(args.listing.read_text()), fetch)
     highest = max(sequences.values(), default=0)
     print(f"Published update sequences: {sequences or 'none'}")

@@ -1,8 +1,8 @@
 # Magnite Space v0.3-preview — Windows x86-64
 
 This is magnite-spacev0.3, an unfinished development preview for Windows 10 1809
-or newer and Windows 11 x64. Blueprints and Tool mode are not included in this
-release. The installer is not Authenticode-signed, so Windows SmartScreen warns
+or newer and Windows 11 x64. Blueprints and Tool mode are included for
+the first time. The installer is not Authenticode-signed, so Windows SmartScreen warns
 before it runs; see the [first-launch guide](../../docs/WINDOWS_FIRST_LAUNCH.md).
 Hosted checks use Windows Server 2022; desktop Windows coverage is recorded
 separately.
