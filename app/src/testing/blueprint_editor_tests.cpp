@@ -1537,6 +1537,15 @@ void checkLibrary(BlueprintPreview &preview) {
             if (value.toObject()["operation"] == op) return value.toObject();
         return QJsonObject{};
     };
+    // Descriptions use the room the dock gives them, with an ellipsis when it is not enough.
+    int shortened = 0;
+    QStringList cut;
+    for (auto *label : dock->findChildren<QLabel *>("cardMeta")) {
+        if (!label->isVisible() || !label->parentWidget() || label->parentWidget()->objectName() != "blueprintLibraryRow") continue;
+        if (label->text().endsWith(QStringLiteral("…"))) ++shortened;
+        if (label->fontMetrics().horizontalAdvance(label->text()) > label->contentsRect().width()) cut << label->text();
+    }
+    check(shortened > 0 && cut.isEmpty(), qUtf8Printable("library descriptions end in an ellipsis, never mid-letter: " + cut.join(" | ")));
     QWidget *parseRow = nullptr;
     for (auto *frame : dock->findChildren<QFrame *>("blueprintLibraryRow"))
         if (frame->isVisible() && frame->accessibleName() == "Add Parse JSON") parseRow = frame;
@@ -2938,9 +2947,20 @@ void checkProjectSync(BlueprintPreview &preview) {
     const int before = runs->count();
     QString error;
     const auto sample = preview.fixtures()["samples"].toArray().first().toObject();
-    const auto runId = preview.start(preview.blueprint(report), BlueprintUi::sampleText(sample), {}, "normal", "Blueprints", &error);
+    auto longName = preview.blueprint(report);
+    longName["name"] = "Quarter totals for every region, every sales team and each month";
+    const auto runId = preview.start(longName, BlueprintUi::sampleText(sample), {}, "normal", "Blueprints", &error);
     pump(500);
     check(!runId.isEmpty() && runs->count() == before + 1, qUtf8Printable("a run joins the open project's Runs " + error));
+    {
+        auto *row = runs->count() ? runs->itemWidget(runs->item(0)) : nullptr;
+        auto *name = row ? row->findChild<QLabel *>("projectRunName") : nullptr;
+        auto *when = row ? row->findChild<QLabel *>("projectRunAge") : nullptr;
+        check(name && when && name->text().endsWith(QStringLiteral("…")) && name->toolTip() == longName["name"].toString()
+                  && !when->text().isEmpty() && when->width() >= when->sizeHint().width(),
+              qUtf8Printable("a long run name is shortened with an ellipsis and its time stays whole: "
+                             + (name ? name->text() : QString("no row")) + " / " + (when ? when->text() : QString())));
+    }
 
     // Files: what the person keeps there is readable, and the tree returns when a missing folder does.
     QTemporaryDir disk;

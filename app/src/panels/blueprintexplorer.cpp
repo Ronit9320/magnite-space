@@ -2,6 +2,7 @@
 
 #include "panels/blueprintpreview.h"
 #include "panels/blueprintui.h"
+#include "panels/hubdetailpage.h"
 #include "theme.h"
 #include "widgets/button.h"
 #include "widgets/chathistorylist.h"
@@ -255,11 +256,13 @@ void BlueprintExplorer::showRuns(const QJsonArray &runs) {
         auto *layout = new QHBoxLayout(row);
         layout->setContentsMargins(8, 0, 8, 0);
         layout->setSpacing(8);
-        auto *name = new QLabel(run["name"].toString() + " · " + age(run["created_at"].toString()));
-        name->setObjectName("projectRunName");
-        name->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-        name->setToolTip(name->text());
+        // A long name gives way with an ellipsis; when it ran stays whole.
+        auto *name = new HubElideLabel("projectRunName");
+        name->setFullText(run["name"].toString());
         layout->addWidget(name, 1);
+        auto *when = new QLabel(age(run["created_at"].toString()));
+        when->setObjectName("projectRunAge");
+        layout->addWidget(when);
         auto *status = new QLabel(BlueprintPreview::statusLabel(run["status"].toString()));
         status->setObjectName("projectRunStatus");
         status->setProperty("tone", tone(run["status"].toString()));

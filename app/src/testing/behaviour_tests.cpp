@@ -12,6 +12,8 @@
 #include "panels/modelhubpanel.h"
 #include "panels/hubfilterdialog.h"
 #include "panels/trainingpanel.h"
+#include "panels/blueprintautomation.h"
+#include "panels/blueprintpreview.h"
 #include "panels/chatpanel.h"
 #include "panels/datasetimportdialog.h"
 #include "panels/datasethubview.h"
@@ -2051,8 +2053,61 @@ void trainingClosedChecks() {
 }
 }
 
+// Evaluate: an evaluation still running when the dialog opens is followed, and can be cancelled.
+void evaluationCancelChecks() {
+    RouteFixture fixture;
+    if (!fixture.listen(QHostAddress::LocalHost)) { check(false, "fixture listens"); return; }
+    const auto report = [](const QString &status) {
+        return QJsonObject{{"id", "e1"}, {"revision", 2}, {"status", status}, {"total", 5}, {"done", 1}, {"passed", 1},
+                           {"cases", QJsonArray{}}, {"fields", QJsonObject{}}};
+    };
+    fixture.routes["/blueprints/b1/evaluation-cases"] = json(QJsonObject{{"cases", QJsonArray{}}});
+    fixture.routes["/blueprints/b1/evaluations"] = json(QJsonArray{report("running")});
+    fixture.routes["/blueprints/evaluations/e1"] = json(report("running"));
+    fixture.routes["/blueprints/evaluations/e1/cancel"] = json(QJsonObject{{"detail", "not now"}});
+    fixture.codes["/blueprints/evaluations/e1/cancel"] = 409;
+    BackendClient client;
+    client.setBaseUrl(QString("http://127.0.0.1:%1").arg(fixture.serverPort()));
+    BlueprintPreview preview(client, nullptr);
+    QWidget parent;
+    bool ran = false;
+    QTimer::singleShot(0, &parent, [&] {
+        QPointer<QDialog> dialog(qobject_cast<QDialog *>(QApplication::activeModalWidget()));
+        if (!dialog) return;
+        const auto named = [&](const QString &start) -> QPushButton * {
+            for (auto *button : dialog->findChildren<QPushButton *>())
+                if (button->text().startsWith(start)) return button;
+            return nullptr;
+        };
+        const auto shows = [&](const QString &text) {
+            for (auto *label : dialog->findChildren<QLabel *>())
+                if (label->isVisible() && label->text().contains(text)) return true;
+            return false;
+        };
+        auto *run = named("Evaluate revision"), *cancel = named("Cancel evaluation");
+        check(run && cancel, "Evaluate has a run and a cancel button");
+        if (run && cancel) {
+            check(waitFor([&] { return cancel->isVisible() && !run->isEnabled(); }), "a running evaluation is followed and can be cancelled");
+            cancel->click();
+            check(!cancel->isEnabled(), "Cancel is sent once");
+            check(waitFor([&] { return cancel->isEnabled() && shows("not now"); }), "a refused cancel says why and can be tried again");
+            fixture.codes["/blueprints/evaluations/e1/cancel"] = 204;
+            fixture.routes["/blueprints/evaluations/e1/cancel"] = {};
+            cancel->click();
+            check(waitFor([&] { return fixture.requests.count("POST /blueprints/evaluations/e1/cancel") == 2; }), "Cancel asks the backend to stop");
+            fixture.routes["/blueprints/evaluations/e1"] = json(report("cancelled"));
+            check(waitFor([&] { return !cancel->isVisible() && run->isEnabled() && shows("cancelled"); }), "a cancelled evaluation says so and another can start");
+            ran = true;
+        }
+        dialog->accept();
+    });
+    openBlueprintEvaluation(preview, &parent, QJsonObject{{"id", "b1"}, {"revision", 2}, {"nodes", QJsonArray{}}});
+    check(ran, "the Evaluate dialog was checked");
+}
+
 int runBehaviourChecks() {
     failures = 0;
+    evaluationCancelChecks();
     modelLabelChecks();
     trainingModelListChecks();
     chatPickerChecks();

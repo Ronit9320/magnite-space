@@ -93,6 +93,7 @@ class SettingsPanel : public BasePanel {
     void openSearchResult(const SearchEntry& entry);
     void copyVersionDetails();
     QComboBox* m_engineOverride = nullptr;
+    QComboBox* m_contextSize = nullptr;
     QLineEdit* m_dataDir = nullptr;
     QCheckBox* m_grid = nullptr;
     QCheckBox* m_reducedMotion = nullptr;

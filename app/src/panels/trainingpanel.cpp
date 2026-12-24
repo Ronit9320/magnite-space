@@ -599,7 +599,9 @@ QWidget *TrainingPanel::buildRunView() {
     connect(m_logSearch,&QLineEdit::editingFinished,this,[this] { if (m_logSearch->text().isEmpty() && !m_logSearch->hasFocus()) m_logSearch->hide(); });
     eventsBody->addLayout(logHeader);
     m_log=new QPlainTextEdit(events); m_log->setObjectName("trainingEventLog"); m_log->setAccessibleName("Events for the selected run");
-    m_log->setReadOnly(true); m_log->setMaximumBlockCount(2000); m_log->setLineWrapMode(QPlainTextEdit::NoWrap);
+    m_log->setReadOnly(true); m_log->setMaximumBlockCount(2000);
+    // Long lines wrap, a path or a model name too, so nothing is cut off at the card's edge.
+    m_log->setLineWrapMode(QPlainTextEdit::WidgetWidth); m_log->setWordWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
     m_log->setPlaceholderText("Events will appear when this run starts.");
     // The log card takes the rest of the column; the log scrolls inside it (at least four lines).
     // Ignored height: the run view is height-for-width (wrapping notes), so the scroll area sizes it by preferred

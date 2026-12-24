@@ -13,6 +13,7 @@
 #include "panels/blueprintpanel.h"
 #include "panels/chatstore.h"
 #include "panels/ragpanel.h"
+#include "reasoning.h"
 #include "theme.h"
 #include "widgets/uikit.h"
 #include "widgets/edgescrollbar.h"
@@ -1180,6 +1181,7 @@ void ChatPanel::startSend(const PendingSend &send) {
     QJsonObject body;
     body["messages"] = effectiveMessages();
     body["max_tokens"] = m_maxTokensSpin->value();
+    const int responseTokens = m_maxTokensSpin->value();
     body["temperature"] = m_tempSpin->value();
     body["stream"] = true;
     QJsonObject knowledge{{"enabled", m_ragCheck->isChecked()}};
@@ -1192,7 +1194,7 @@ void ChatPanel::startSend(const PendingSend &send) {
         "/inference/chat",
         body,
         // onEvent
-        [this, requestId](const QJsonObject &event) {
+        [this, requestId, responseTokens](const QJsonObject &event) {
             if (requestId != m_requestId) return;
             if (event.contains("error")) {
                 m_streamFailed = true;
@@ -1210,6 +1212,7 @@ void ChatPanel::startSend(const PendingSend &send) {
             }
             if (event.value("done").toBool()) {
                 updateStreamingBubble(m_pendingResponse, false);
+                const auto reply = Reasoning::parse(m_pendingResponse);
                 const bool committed = commitReply();
                 if (committed) noteReplySpeed();
                 const bool retryFailed = !committed && m_streamKind == PendingSend::Retry;
@@ -1222,6 +1225,12 @@ void ChatPanel::startSend(const PendingSend &send) {
                 updateActions();
                 m_stopButton->setEnabled(false);
                 if (retryFailed) setStatus(m_streamHadReply ? "Retry failed; kept the previous reply." : "No reply received.", "warn");
+                else if (event["finish_reason"].toString() == "length")
+                    setStatus(QString(reply.answer.trimmed().isEmpty() && (reply.open || reply.hasThinking)
+                                  ? "The model ran out of room while thinking, before it answered. Raise Response tokens (now %1) "
+                                    "in Model settings, then retry."
+                                  : "The reply stopped at its length limit. Raise Response tokens (now %1) in Model settings "
+                                    "for longer replies.").arg(responseTokens), "warn");
                 else setStatus("Ready.");
                 refreshContextUsage();
             }
