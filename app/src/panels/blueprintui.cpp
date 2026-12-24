@@ -34,6 +34,7 @@
 #include <QDateTime>
 #include <QFileInfo>
 #include <QDialogButtonBox>
+#include <QDir>
 #include <QFrame>
 #include <QGridLayout>
 #include <QHBoxLayout>
@@ -525,6 +526,11 @@ void addWorkflowTrace(QVBoxLayout *details, const QJsonObject &step) {
         addChildSteps(details, children, 0);
         details->addSpacing(6);
     }
+}
+
+QString shownFolder(const QString &folder) {
+    const auto home = QDir::homePath();
+    return folder.startsWith(home + "/") ? "~" + folder.mid(home.size()) : folder;
 }
 
 QString inputHint(const QJsonObject &contracts, bool nodeOnly) {

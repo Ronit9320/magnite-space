@@ -32,6 +32,7 @@ constexpr int kPad = 8;          // a row's inner left and right padding
 constexpr int kChevron = 12;
 constexpr int kFolder = 14;
 constexpr int kKindIcon = 13;
+constexpr int kLiveDot = 7;   // a running project's dot, where a chat has its age
 constexpr int kGuideX = kPad + kChevron + 6 + kFolder / 2;   // the nesting line runs under the folder icon
 constexpr int kNestedLeft = 40;  // a nested chat's title lines up with its project's name
 constexpr int kMoreWidth = 24;
@@ -142,6 +143,13 @@ public:
             painter->setPen(QColor(Theme::statusSuccess()));
             painter->drawText(QRect(left, pill.top(), right - left + 1, pill.height()), Qt::AlignRight | Qt::AlignVCenter, meta);
             right -= smallMetrics.horizontalAdvance(meta) + 8;
+        } else if (index.data(ChatHistoryList::kLiveRole).toBool()) {   // running, with no percent to show
+            painter->setRenderHint(QPainter::Antialiasing);
+            painter->setPen(Qt::NoPen);
+            painter->setBrush(QColor(Theme::statusSuccess()));
+            painter->drawEllipse(QRectF(right - kLiveDot, pill.center().y() - kLiveDot / 2.0 + 0.5, kLiveDot, kLiveDot));
+            painter->setBrush(Qt::NoBrush);
+            right -= kLiveDot + 8;
         } else {
             const QString age = ChatHistoryList::relativeAge(index.data(ChatHistoryList::kUpdatedRole).toDateTime(),
                                                              QDateTime::currentDateTimeUtc());
@@ -152,7 +160,7 @@ public:
                 right -= smallMetrics.horizontalAdvance(age) + 8;
             }
         }
-        // The kind icon: Recents will also hold training runs and blueprint projects.
+        // The kind icon: Recents also holds training runs and blueprint projects.
         static const QHash<QString, QString> kindIcons{{"chat", "message-circle"}, {"run", "chart-line"}, {"blueprint", "workflow"}};
         icon(kindIcons.value(recentKind.isEmpty() ? QStringLiteral("chat") : recentKind, QStringLiteral("message-circle")),
              QColor(Theme::textMuted()), kKindIcon)

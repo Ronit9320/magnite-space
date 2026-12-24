@@ -29,6 +29,7 @@ class LibraryPanel;
 class BasePanel;
 class BlueprintPanel;
 class BlueprintPreview;
+class BlueprintActivity;
 class HomePanel;
 class ModelsPanel;
 class ModelHubPanel;
@@ -95,6 +96,8 @@ private slots:
     void openSearchItem(const SearchItem &item);
     void refreshSearchItems();
     void openTrainingRun(const QString &id);
+    void openBlueprintRun(const QString &id);
+    void openBlueprintProject(const QString &id);
     void savePanelSettings();
 
 private:
@@ -157,6 +160,7 @@ private:
     ChatPanel *m_chatPanel;
     BlueprintPanel *m_blueprintPanel = nullptr;
     BlueprintPreview *m_blueprintPreview = nullptr;
+    BlueprintActivity *m_blueprintActivity = nullptr;   // projects and their runs, for the rest of the app
     HomePanel *m_homePanel = nullptr;
     DocsPanel *m_docsPanel = nullptr;
     DownloadManager *m_downloads = nullptr;
@@ -188,6 +192,7 @@ private:
     void syncNavButtons();
     // What Home shows from other panels: the chat picker's model, the last Blueprint run, library activity.
     void refreshHome();
+    void refreshRecents();   // training runs and Blueprint projects, among the chats
     AppStatusBar *m_statusBar = nullptr;
     bool m_telemetryPending = false;
     QPointer<QWidget> m_panelFade;

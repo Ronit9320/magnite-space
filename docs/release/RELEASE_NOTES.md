@@ -1,17 +1,20 @@
-# magnite-spacev0.2 — Magnite Space v0.2-preview
+# magnite-spacev0.3 — Magnite Space v0.3-preview
+
+<!-- Draft for v0.3-preview: check every section against the release branch before release.yml runs. -->
 
 A development preview of Magnite Space for **Linux, macOS and Windows**. Download
-models, chat with them, ground answers in your own documents and train LoRA
-adapters, all on your own computer. It is unfinished software meant for testing:
-expect rough edges and keep backups of anything you care about.
+models, chat with them, ground answers in your own documents, train LoRA
+adapters and build local workflows, all on your own computer. It is unfinished
+software meant for testing: expect rough edges and keep backups of anything you
+care about.
 
 ## Downloads
 
 | Platform | File | Notes |
 | --- | --- | --- |
-| Linux x86-64 | `Magnite-v0.2-preview-linux-x86_64.AppImage` | glibc 2.35 or newer (Ubuntu 22.04 and later). Make it executable and run it. |
-| macOS, Apple silicon | `Magnite-v0.2-preview-arm64.dmg` | macOS 14 or newer. Not notarized: see [first launch on macOS](https://github.com/Ronit9320/magnite_llm/blob/release/magnite-spacev0.2/docs/MACOS_FIRST_LAUNCH.md). |
-| Windows 10/11 x64 | `Magnite-v0.2-preview-windows-x86_64-setup.exe` | Per-user install, no administrator needed. Not code-signed: see [first launch on Windows](https://github.com/Ronit9320/magnite_llm/blob/release/magnite-spacev0.2/docs/WINDOWS_FIRST_LAUNCH.md). |
+| Linux x86-64 | `Magnite-v0.3-preview-linux-x86_64.AppImage` | glibc 2.35 or newer (Ubuntu 22.04 and later). Make it executable and run it. |
+| macOS, Apple silicon | `Magnite-v0.3-preview-arm64.dmg` | macOS 14 or newer. Not notarized: see [first launch on macOS](https://github.com/Ronit9320/magnite_llm/blob/release/magnite-spacev0.3/docs/MACOS_FIRST_LAUNCH.md). |
+| Windows 10/11 x64 | `Magnite-v0.3-preview-windows-x86_64-setup.exe` | Per-user install, no administrator needed. Not code-signed: see [first launch on Windows](https://github.com/Ronit9320/magnite_llm/blob/release/magnite-spacev0.3/docs/WINDOWS_FIRST_LAUNCH.md). |
 
 `SHA256SUMS` lists every file's checksum. Compare it before you open a download.
 The `update-*.json` files and their `.sig` signatures are for the in-app updater;
@@ -53,38 +56,51 @@ not touched.
   installation. If the new version installs but does not start, reinstall the
   previous one from its release page.
 
-**Upgrading from v0.1-preview (Linux):** v0.2 stores data in a newer format, so
-v0.1-preview can't update to it from inside the app. Download the new AppImage
-and run it; it opens your existing `~/.magnite` data.
+**Upgrading from v0.2-preview:** v0.3 keeps the same data format, so v0.2-preview
+updates to it from inside the app and opens your existing data.
 
-## What's new since v0.1-preview
+## What's new since v0.2-preview
 
-- **Three platforms.** Native macOS (Apple silicon) and Windows packages join the
-  Linux AppImage, all built and tested from one source commit.
-- **Conversations.** Markdown replies, copy and retry, editing sent prompts with
-  version switching, collapsible model thinking, a context-window meter with
-  automatic compaction of long chats, and pinned chats, projects and recents.
-- **Knowledge (RAG).** Lives inside Conversation. Hybrid keyword + vector search,
-  sentence-aware chunking, a choice of embedding models with reindexing, and
-  cancellable ingest with progress for large documents.
-- **Training Studio and Observatory.** Live training charts, run review and
-  comparison, prompt/response datasets, and training in a separate process so the
-  app stays responsive.
-- **Model hub and Library.** Redesigned search with paging and download sizes,
-  cancellable downloads with progress, and an organized library of models,
-  adapters and projects.
-- **Docs.** An offline reference inside the app covering the workspace, model
-  concepts, data quality and training results.
-- **Settings window** with diagnostics, storage and privacy controls, runtime
-  package installs and update controls.
-- **Reliability.** The backend restarts after a crash, damaged chats are reported
-  instead of lost, and the local API requires a per-launch credential.
+- **A redesigned workspace.** One sidebar with Home, Chat, Models, Training and
+  Blueprints, a Recents list that mixes chats, training runs and projects, and a
+  search palette (Ctrl K) that finds chats, models, adapters, runs, blueprints and
+  commands. Home shows what you were last doing and what this machine is running.
+- **Models in one place.** Library, Discover and Downloads are tabs of Models.
+  The Library holds models, adapters, datasets and knowledge; Discover finds
+  models and datasets on Hugging Face, with download sizes and per-file GGUF
+  downloads, and you can import datasets and scan folders other tools downloaded to.
+- **Chat attachments.** Attach text files and PDFs to a message; the model reads
+  them as part of the prompt.
+- **Training.** A new run dialog with a memory estimate for your device, a loss
+  chart with validation and a projection to the end of the run, and an event log.
+- **Settings** grouped by topic, with search.
+- **Blueprints and Tool mode.** Both were left out of v0.2 and are in this
+  release. Blueprints are saved workflows you build on a canvas from model,
+  file, tool and flow nodes, run, review step by step and schedule. Tool mode lets
+  a model propose actions on your computer, each one waiting for your approval.
 
-## Not in this release
+### Blueprint projects
 
-Blueprints (saved workflows) and Tool mode (letting a model propose actions on
-your computer) are still in development and are left out of this build. They'll
-come in a later, more stable release.
+- **Projects group your workflows.** Blueprints opens on a list of projects. Each
+  project has its own workflows, run history and a folder on disk for the files
+  its runs read and write.
+- **Project folders.** New projects get a folder in `~/Magnite/projects` unless
+  you choose another. Runs use the project's folder unless you pick a different
+  one. A folder that was moved can be found again with **Locate…**, and **Open
+  folder…** turns any folder into a project.
+- **Run tab.** Fill in a workflow's inputs, attach files, choose the folder and
+  follow the run, all inside the project. It replaces Chat's Blueprint mode;
+  search's **Run workflow…** command takes you there.
+- **Templates, export and import.** Start a project from one of the bundled
+  examples, and export a project as a zip of its workflows and files to share or
+  move it.
+- **Your existing workflows** are in a project called "My workflows", and the
+  bundled examples are in "Examples". Nothing about how they run changes.
+- **Deleting a project keeps its folder.** Only Magnite's record of the project
+  goes; its workflows move to "My workflows".
+- **No change to stored data.** Projects are added alongside the existing
+  Blueprints data, so v0.2-preview data opens unchanged and an older version
+  still lists every workflow.
 
 ## Known limitations
 
@@ -95,8 +111,8 @@ come in a later, more stable release.
 - vLLM and Ollama are not bundled. An Ollama service you already run can be
   connected.
 - Windows has no automatic rollback if an updated version fails to start.
-- See [current limitations](https://github.com/Ronit9320/magnite_llm/blob/release/magnite-spacev0.2/docs/LIMITATIONS.md)
-  and [troubleshooting](https://github.com/Ronit9320/magnite_llm/blob/release/magnite-spacev0.2/docs/TROUBLESHOOTING.md).
+- See [current limitations](https://github.com/Ronit9320/magnite_llm/blob/release/magnite-spacev0.3/docs/LIMITATIONS.md)
+  and [troubleshooting](https://github.com/Ronit9320/magnite_llm/blob/release/magnite-spacev0.3/docs/TROUBLESHOOTING.md).
 
 Report problems on [GitHub issues](https://github.com/Ronit9320/magnite_llm/issues)
-and sensitive ones through the [security policy](https://github.com/Ronit9320/magnite_llm/blob/release/magnite-spacev0.2/SECURITY.md).
+and sensitive ones through the [security policy](https://github.com/Ronit9320/magnite_llm/blob/release/magnite-spacev0.3/SECURITY.md).

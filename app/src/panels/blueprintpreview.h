@@ -54,6 +54,8 @@ public:
     QJsonArray recentRuns() const;
     QJsonArray datasets() const { return m_datasets; }
     QString serviceError() const { return m_serviceError; }
+    // Why the service last refused to list the projects, or empty.
+    QString projectsError() const { return m_projectsError; }
     void refreshSaved();
     // Any Blueprint route; an array reply arrives as {"items": [...]}, an empty reply as {}.
     void api(const QString &method, const QString &path, const QJsonObject &body, Result done);
@@ -63,14 +65,35 @@ public:
     void publish(const QJsonObject &graph, Result done);
     void removeBlueprint(const QString &id, Result done);
     void validateLive(const QJsonObject &graph, Result done);
+    // folder: where the run works, when not in its project's folder.
     void runLive(const QJsonObject &graph, const QJsonValue &input, const QString &target,
-                 bool chat, Result done);
+                 const QString &folder, Result done);
     void runToolTask(const QJsonArray &messages, Result done);
     // POST /attachments/extract for a file attached in Tool mode. Fixture previews refuse with a 422.
     void extractAttachment(const QString &path, int reserve, std::function<void(int, const QJsonObject &)> done);
     void loadRun(const QString &id, Result done = {});
     void refreshHistory(const QString &id);
+    void refreshActiveRuns();   // finds runs a schedule or folder watch started
     void toolCapability(Result done);
+    // Projects group blueprints and give their runs a folder. Offline previews keep fixture projects in memory.
+    void refreshProjects();
+    // A project folder name from its name, as the service makes it: lowercase a-z0-9 runs joined by "-", 60 at most.
+    static QString projectSlug(const QString &name);
+    QJsonArray projects() const;
+    QJsonObject project(const QString &id) const;
+    // The project a saved entry belongs to: its project_id, else My workflows.
+    QString projectOf(const QJsonObject &entry) const;
+    QString currentProject() const { return m_currentProject; }
+    void setCurrentProject(const QString &id);
+    void createProject(const QJsonObject &body, Result done);
+    void updateProject(const QString &id, const QJsonObject &patch, Result done);
+    void deleteProject(const QString &id, Result done);
+    void openProjectFolder(const QString &folder, Result done);
+    void loadProject(const QString &id, Result done);
+    void moveToProject(const QString &blueprintId, const QString &projectId, Result done);
+    void exportProject(const QString &id, const QString &zipPath, Result done);
+    void importProject(const QString &zipPath, Result done);
+    void templates(Result done);
     static QString modelLabel(const QString &reference);
     static void disableItem(QComboBox *combo, int index);
     void train(const QJsonObject &graph, const QString &node, const QJsonArray &examples,
@@ -108,6 +131,7 @@ signals:
     void runChanged(const QString &id);
     void optionsChanged();
     void serviceChanged();
+    void projectsChanged();
 
 private:
     BlueprintPreview(BackendClient *backend, QObject *parent, bool persist);
@@ -123,6 +147,8 @@ private:
     void reviseLocal(const QJsonObject &revision, QJsonObject editor, Result done);
     void tick();
     bool storeBlueprints(const QJsonArray &saved);
+    void seedFixtureProjects();
+    void projectCall(const QString &method, const QString &path, const QJsonObject &body, Result done);
     bool storeNodeLibrary(const QJsonArray &nodes);
     void storeRuns();
     bool advance(QJsonObject &run, qint64 now) const;
@@ -138,6 +164,10 @@ private:
     QByteArray m_draftsKey;
     QByteArray m_templatesKey;
     QJsonArray m_published;
+    QJsonArray m_projects;
+    QString m_currentProject;
+    quint64 m_projectsRequest = 0;
+    QString m_projectsError;
     QJsonArray m_datasets;
     QString m_serviceError;
     quint64 m_session = 0;

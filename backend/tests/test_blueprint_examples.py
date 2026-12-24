@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import json
 import os
+from pathlib import Path
 import re
+import tempfile
 import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+from backend.blueprints.examples import DEFAULT_MODEL, pick_model
 from backend.blueprints.graph import graph_for
 from backend.blueprints.schemas import Blueprint, ModelSnapshot
 from test_blueprint_workflows import WorkflowTestCase
@@ -38,6 +43,26 @@ class ExampleSession:
 
     def close(self):
         pass
+
+
+class PickModelTests(unittest.TestCase):
+    def test_an_embedding_model_is_never_chosen_to_write(self):
+        with tempfile.TemporaryDirectory() as root:
+            def record(name, architecture, size):
+                folder = Path(root, name)
+                folder.mkdir()
+                (folder / "config.json").write_text(json.dumps({"architectures": [architecture]}), encoding="utf-8")
+                (folder / "model.safetensors").write_bytes(b"0" * size)
+                return SimpleNamespace(id=name, status="ready", path=str(folder))
+
+            embedding = record("minilm", "BertModel", 1)
+            chat, larger = record("chat", "Qwen3ForCausalLM", 20), record("larger", "LlamaForCausalLM", 30)
+
+            def pick(*records):
+                return pick_model(SimpleNamespace(list_models=lambda: list(records)))
+
+            self.assertEqual(pick(embedding, larger, chat), "chat")
+            self.assertEqual(pick(embedding), DEFAULT_MODEL)
 
 
 class ExampleTests(WorkflowTestCase):

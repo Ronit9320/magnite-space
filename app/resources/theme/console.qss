@@ -225,10 +225,7 @@ QPushButton#conversationMode:checked { background: @surfaceFillActive; border-co
 QPushButton#conversationMode:focus { border-color: @accentPrimary; }
 QPushButton#conversationMode:disabled { color: @textMuted; }
 QFrame#chatComposer, QFrame#toolTaskComposer { background: @surfaceFill; border: 1px solid transparent; border-radius: 16px; }
-QFrame#workflowComposer, QFrame#conversationWorkflowRun { background: @surfaceFill; border: 1px solid transparent; border-radius: 10px; }
 QFrame#runToolCall { background: @insetBackground; border: 1px solid transparent; border-radius: 8px; }
-QProgressBar#conversationWorkflowProgress { border: none; border-radius: 3px; background: @insetBackground; }
-QProgressBar#conversationWorkflowProgress::chunk { border-radius: 3px; background: @accentPrimary; }
 QPlainTextEdit#chatInput, QPlainTextEdit#toolTaskInput { background: transparent; border: none; padding: 4px; font-size: 14px; }
 QPlainTextEdit#chatInput:focus, QPlainTextEdit#toolTaskInput:focus { border: none; }
 QPlainTextEdit#workflowInput { background: @insetBackground; }
@@ -814,6 +811,7 @@ QGraphicsView#blueprintView { background: @canvasBackground; border: none; }
 /* Floating panels paint their own fill (@blueprintPanelFill) and shadow; no border. */
 QFrame#blueprintFloating { background: transparent; border: none; }
 /* Editor top bar: name, pills, the Build · Test cases · Run history segments, validation and Run ▾. */
+QLabel#blueprintRunFolder { color: @textPrimary; font-size: 12px; }
 QLabel#blueprintBarName { font-family: @headingFont; font-size: 16px; font-weight: 600; color: @textPrimary; }
 QLabel#blueprintBarMeta { font-size: 12px; color: @textMuted; }
 QLabel#blueprintPill { font-size: 11px; font-weight: 500; color: @textSecondary; background: @surfaceFillHover; border: none; border-radius: 9px; padding: 2px 8px; }
@@ -838,6 +836,49 @@ QPushButton#blueprintPortContract:hover { background: @fieldFillHover; }
 QPushButton#blueprintPortContract:focus { border: 1px solid @accentLabel; }
 QPushButton#blueprintPortContract:disabled { background: transparent; }
 QLabel#blueprintToastText { font-size: 13px; color: @textPrimary; }
+/* Blueprint projects: the launcher list (tint tile, name, mono folder), its detail pane and stat tiles. */
+QTreeWidget#projectList { background: transparent; border: none; outline: 0; font-size: 13px; color: @textSecondary; }
+QTreeWidget#projectList::item { border-bottom: 1px solid @divider; padding: 0 4px; }
+QTreeWidget#projectList::item:hover { background: @surfaceFillHover; }
+QTreeWidget#projectList::item:selected { background: @surfaceFill; color: @textPrimary; }
+QTreeWidget#projectList::item:selected:first { border-left: 2px solid @accentPrimary; }
+QTreeWidget#projectList QHeaderView::section { background: transparent; color: @textMuted; font-size: 11px; border: none; border-bottom: 1px solid @divider; padding: 6px 8px; }
+QLabel#projectName { font-size: 14px; font-weight: 500; color: @textPrimary; }
+QLabel#projectFolder { font-family: @monoFont; font-size: 11px; color: @textMuted; }
+QLabel#projectFolderMissing { font-family: @monoFont; font-size: 11px; color: @statusWarning; }
+QLabel#projectCell { font-size: 13px; color: @textSecondary; }
+QLabel#projectDetailName { font-family: @headingFont; font-size: 20px; font-weight: 600; color: @textPrimary; }
+QLabel#projectDescription { font-size: 13px; color: @textSecondary; }
+QLabel#projectMissing { font-size: 12px; font-weight: 500; color: @statusWarning; }
+QFrame#projectStat { background: @surfaceFill; border: none; border-radius: 8px; }
+QLabel#projectStatValue { font-family: @headingFont; font-size: 18px; font-weight: 600; color: @textPrimary; }
+QLabel#projectFactValue { font-size: 13px; color: @textPrimary; }
+QGraphicsView#projectGraph { background: @insetBackground; border: none; border-radius: 8px; }
+QLabel#projectNameError, QLabel#projectFolderError, QLabel#projectFormError { font-size: 12px; color: @statusError; }
+QToolButton#projectTint { background: transparent; border: 2px solid transparent; border-radius: 14px; padding: 0; }
+QToolButton#projectTint:hover { background: @surfaceFillHover; }
+QToolButton#projectTint:checked { border-color: @textPrimary; }
+QLabel#projectGraphEmpty { background: @insetBackground; border: none; border-radius: 8px; font-size: 12px; color: @textMuted; }
+/* The open project: breadcrumb, workflow tabs and the explorer beside the canvas. */
+QWidget#projectBar { background: transparent; }
+QLabel#projectCrumbSeparator { font-size: 14px; color: @textMuted; }
+QPushButton#projectCrumb { font-family: @headingFont; font-size: 14px; font-weight: 600; color: @textPrimary; }
+QTabBar#projectWorkflowTabs::tab { font-size: 13px; padding: 6px 10px 6px 14px; margin-right: 4px; border-radius: 6px; min-width: 0; }
+QTabBar#projectWorkflowTabs::tab:selected { background: @surfaceFill; color: @textPrimary; }
+QTabBar#projectWorkflowTabs::tab:hover:!selected { background: @surfaceFillHover; }
+QWidget#projectExplorer QListWidget { background: transparent; border: none; outline: 0; font-size: 13px; color: @textSecondary; }
+QWidget#projectExplorer QListWidget::item { padding: 6px 8px; border-radius: 6px; }
+QWidget#projectExplorer QListWidget::item:hover { background: @surfaceFillHover; }
+QWidget#projectExplorer QListWidget::item:selected { background: @surfaceFill; color: @textPrimary; }
+QTreeView#projectFiles { background: transparent; border: none; outline: 0; font-size: 13px; color: @textSecondary; }
+QTreeView#projectFiles::item { padding: 3px 0; }
+QTreeView#projectFiles::item:hover { background: @surfaceFillHover; }
+QTreeView#projectFiles::item:selected { background: @surfaceFill; color: @textPrimary; }
+QLabel#projectRunName { font-size: 13px; color: @textSecondary; }
+QLabel#projectRunStatus { font-size: 12px; color: @textMuted; }
+QLabel#projectRunStatus[tone="success"] { color: @statusSuccess; }
+QLabel#projectRunStatus[tone="error"] { color: @statusError; }
+QLabel#projectRunStatus[tone="warning"] { color: @statusWarning; }
 /* Node library dock: family chips, grouped rows, and the In this workflow list. */
 QPushButton#blueprintLibraryChip { font-size: 11px; padding: 2px 4px; min-height: 16px; min-width: 0; border-radius: 9px; }
 QPushButton#blueprintLibraryChip:checked { background: @surfaceFillActive; color: @textPrimary; }
@@ -1032,13 +1073,13 @@ QPushButton#libraryPrimary[destructive="true"] { color: @dangerText; background:
 QPushButton#libraryPrimary[destructive="true"]:hover { background: @dangerHover; }
 
 /* Discover (Models › Discover): rows under column heads, the Filters dialog and the detail pages. */
-QFrame#hubModelRow, QFrame#datasetHubRow { background: transparent; border: none; border-bottom: 1px solid @divider; border-radius: 0; }
-QFrame#hubModelRow:focus, QFrame#datasetHubRow:focus { border: 1px solid @accentLabel; }
+QFrame#hubModelRow, QFrame#datasetHubRow, QFrame#blueprintListRow { background: transparent; border: none; border-bottom: 1px solid @divider; border-radius: 0; }
+QFrame#hubModelRow:focus, QFrame#datasetHubRow:focus, QFrame#blueprintListRow:focus { border: 1px solid @accentLabel; }
 QWidget#hubKind { background: @insetBackground; border: 1px solid transparent; border-radius: 10px; }
-QFrame#hubModelRow:hover, QFrame#datasetHubRow:hover { background: @surfaceFillHover; }
+QFrame#hubModelRow:hover, QFrame#datasetHubRow:hover, QFrame#blueprintListRow:hover { background: @surfaceFillHover; }
 QFrame#hubModelRow[selected="true"], QFrame#datasetHubRow[selected="true"] { background: @surfaceFill; }
 QFrame#hubModelRow[compared="true"] { background: @accentSelectedFill; }
-QFrame#hubModelRow:focus, QFrame#datasetHubRow:focus { border-color: @accentLabel; }
+QFrame#hubModelRow:focus, QFrame#datasetHubRow:focus, QFrame#blueprintListRow:focus { border-color: @accentLabel; }
 QLabel#hubColumnHead { color: @textMuted; font-size: 11px; }
 QLabel#hubModelName { color: @textPrimary; font-size: 13px; font-weight: 500; }
 QLabel#hubRowMeta { color: @textMuted; font-size: 12px; }

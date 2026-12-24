@@ -318,6 +318,7 @@ void Sidebar::applyPresentation() {
     updateCounts();
     // Collapsed, New chat shrinks to a square + at the top of the strip.
     m_newChat->setText(collapsed ? QString() : QStringLiteral("New chat"));
+    m_newChat->setProperty("leftAligned", !collapsed);   // alone, the + sits in the middle
     m_newChatKeys->setVisible(!collapsed);
     if (collapsed) m_newChat->setFixedSize(kCollapsedNewChat, kCollapsedNewChat);
     else { m_newChat->setMinimumWidth(0); m_newChat->setMaximumWidth(QWIDGETSIZE_MAX); m_newChat->setFixedHeight(kNewChatHeight); }

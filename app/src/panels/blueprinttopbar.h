@@ -5,17 +5,18 @@
 #include <QStringList>
 
 class Button;
+class QMenu;
 class QButtonGroup;
 class QHBoxLayout;
 class QLabel;
 
-// The Blueprints editor's top bar: back, name and revision, Draft and fixture pills, the Build · Test cases ·
+// The Blueprints editor's top bar: back, name and revision, Draft and fixture pills, the Build · Run ·
 // Run history segmented control, live validation, the revision actions, a ⋯ menu and Run ▾. It only reports
 // clicks; BlueprintPanel owns every action. In Build it floats over the canvas.
 class BlueprintTopBar : public FloatingPanel {
     Q_OBJECT
 public:
-    enum class View { Build, TestCases, RunHistory };
+    enum class View { Build, Run, RunHistory };
 
     explicit BlueprintTopBar(QWidget *parent = nullptr);
 
@@ -24,11 +25,11 @@ public:
     void setBlueprint(const QString &name, const QString &revisionText, bool draft, bool fixture);
     // "Ready to run", or the issue count; the list is the button's tooltip.
     void setValidation(const QStringList &issues);
-    void setActions(bool canPublish, bool canReload, bool canOpenInConversation, bool canGoBackToConversation);
+    void setActions(bool canPublish, bool canReload);
     // Publish and Reload need the local service.
     void setConnected(bool connected);
     void setRunEnabled(bool enabled);
-    // False while showing a run whose blueprint is not open: only Test cases, no blueprint actions.
+    // False while showing a run whose blueprint is not open: only Run, no blueprint actions.
     void setEditable(bool editable);
     void setFullscreen(bool fullscreen);
     // False while the canvas has nothing to show (the empty-graph page), which cannot go fullscreen.
@@ -44,13 +45,13 @@ signals:
     void issueClicked(int index);
     void publishClicked();
     void reloadClicked();
-    void openInConversationClicked();
     void runClicked();
     void runMenuRequested(const QPoint &globalPosition);
     void editDetailsClicked();
     void duplicateClicked();
     void deleteClicked();
-    void backToConversationClicked();
+    // The ⋯ menu is being built: the panel adds its Move to project submenu.
+    void moreMenuOpening(QMenu *menu);
     void fullscreenClicked();
 
 protected:
@@ -60,7 +61,7 @@ protected:
 private:
     void showMoreMenu();
     void refreshIcons();
-    // Folds the least important controls (validation text, Reload, Open in Conversation, the Run label)
+    // Folds the least important controls (validation text, Reload, the Run label)
     // until the bar fits its width.
     void fit();
     void updateFullscreenButton();
@@ -75,12 +76,11 @@ private:
     QLabel *m_fixture;
     QButtonGroup *m_segments;
     Button *m_build;
-    Button *m_tests;
+    Button *m_runTab;
     Button *m_history;
     Button *m_validation;
     Button *m_publish;
     Button *m_reload;
-    Button *m_open;
     Button *m_fullscreen;
     Button *m_more;
     Button *m_run;
@@ -88,8 +88,6 @@ private:
     QString m_validationText;
     int m_issues = 0;
     bool m_canReload = false;
-    bool m_canOpen = false;
-    bool m_canGoBack = false;
     bool m_editable = true;
     bool m_fullscreenAvailable = true;
     bool m_runEnabled = true;

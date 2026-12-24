@@ -360,7 +360,7 @@ HomePanel::HomePanel(BackendClient *client, AppState *state, QWidget *parent)
     };
     action("New training run", "chart-line", &HomePanel::newRunRequested);
     action("Find a model", "search", &HomePanel::findModelRequested);
-    action("New blueprint", "workflow", &HomePanel::newBlueprintRequested);
+    action("New blueprint project", "workflow", &HomePanel::newBlueprintProjectRequested);
     header->addWidget(actions, 0, Qt::AlignBottom);
     page->addLayout(header);
 
@@ -950,7 +950,9 @@ void HomePanel::renderContinue() {
         wanted.append({"blueprint", Card{"Blueprint run", status == "running" ? "live" : QString(),
                                          created > 0 ? ageText(QDateTime::fromMSecsSinceEpoch(created)) : QString(),
                                          m_lastRun.value("name").toString("Blueprint run"), {}, -1,
-                                         BlueprintPreview::statusLabel(status), m_lastRun.value("id").toString(), {}}});
+                                         QStringList{m_lastRun.value("project").toString(), BlueprintPreview::statusLabel(status)}
+                                             .filter(QRegularExpression(".")).join(" · "),
+                                         m_lastRun.value("id").toString(), {}}});
     }
 
     QStringList keys;

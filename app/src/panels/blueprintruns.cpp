@@ -2,8 +2,7 @@
 // Same class as blueprintpanel.cpp, which keeps the library, editor and canvas.
 #include "panels/blueprintpanel.h"
 #include "panels/blueprintui.h"
-#include "attachments.h"
-#include "widgets/attachmenttray.h"
+#include "panels/workflowinputs.h"
 #include "panels/blueprintautomation.h"
 #include "panels/blueprintconnections.h"
 #include "textformat.h"
@@ -68,6 +67,26 @@
 
 using namespace BlueprintUi;
 
+namespace {
+// A folder on one line: cut in the middle, so its own name stays readable. The whole path is the tooltip.
+class FolderLabel : public QLabel {
+public:
+    FolderLabel() {
+        setObjectName("blueprintRunFolder");
+        setTextFormat(Qt::PlainText);
+        setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter painter(this);
+        painter.setPen(palette().color(foregroundRole()));
+        painter.drawText(contentsRect(), Qt::AlignLeft | Qt::AlignVCenter | Qt::TextSingleLine,
+                         fontMetrics().elidedText(text(), Qt::ElideMiddle, contentsRect().width()));
+    }
+};
+}  // namespace
+
 QWidget *BlueprintPanel::setupRun() {
     auto *page = new QWidget;
     auto *layout = new QHBoxLayout(page);
@@ -86,10 +105,11 @@ QWidget *BlueprintPanel::setupRun() {
     card->setSpacing(6);
     setup->addWidget(card->parentWidget());
     setup->addStretch();
+    m_workflow = new ComboBox;
     m_target = new ComboBox;
     m_sample = new ComboBox;
     m_scenario = new ComboBox;
-    for (auto *combo : {m_target, m_sample, m_scenario}) {
+    for (auto *combo : {m_workflow, m_target, m_sample, m_scenario}) {
         combo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
         combo->setMinimumContentsLength(16);
         connect(combo, &ComboBox::currentTextChanged, combo, &QWidget::setToolTip);
@@ -104,7 +124,6 @@ QWidget *BlueprintPanel::setupRun() {
         const auto scenario = value.toObject();
         m_scenario->addItem(scenario["label"].toString(), scenario["id"].toString());
     }
-    Surface::field(card, "Run target", m_target);
     auto makeField = [card](const QString &name, QWidget *editor) {
         auto *field = new QWidget;
         auto *layout = new QVBoxLayout(field);
@@ -114,23 +133,40 @@ QWidget *BlueprintPanel::setupRun() {
         card->addWidget(field);
         return field;
     };
+    makeField("Workflow", m_workflow);
+    connect(m_workflow, &ComboBox::currentIndexChanged, this, [this] {
+        const auto id = m_workflow->currentData().toString();
+        if (!id.isEmpty() && id != openId()) openBlueprint(id, BlueprintTopBar::View::Run);
+    });
+    m_targetField = makeField("Run target", m_target);
     m_sampleField = makeField("Sample input", m_sample);
-    m_input = new QPlainTextEdit;
-    m_input->setAccessibleName("Run input");
-    m_input->setFixedHeight(112);
-    m_input->setTabChangesFocus(true);
-    m_input->installEventFilter(this);
-    card->addWidget(m_input);
-    // File and folder Inputs: pick the path instead of typing it.
-    m_choosePath = action("Choose…");
-    m_choosePath->setObjectName("blueprintChoosePath");
-    m_choosePath->hide();
-    // Its label can carry a long Input name; never let that widen the fixed-width setup column past its
-    // viewport (the scroller has no horizontal bar, so the whole card would be cut off on the right).
-    m_choosePath->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
-    card->addWidget(m_choosePath);
-    connect(m_choosePath, &Button::clicked, this, &BlueprintPanel::choosePath);
+    m_inputs = new WorkflowInputsForm;
+    card->addWidget(m_inputs);
     m_scenarioField = makeField("Fixture scenario", m_scenario);
+    // Where the run's file and command steps work.
+    m_folderPath = new FolderLabel;
+    m_folderField = makeField("Working folder", m_folderPath);
+    auto *folderActions = new QHBoxLayout;
+    folderActions->setSpacing(8);
+    auto *changeFolder = action("Change…", false, true);
+    changeFolder->setObjectName("blueprintRunFolderChange");
+    changeFolder->setAccessibleName("Change working folder");
+    m_folderReset = action("Use project folder", false, true);
+    m_folderReset->setObjectName("blueprintRunFolderReset");
+    folderActions->addWidget(changeFolder);
+    folderActions->addWidget(m_folderReset);
+    folderActions->addStretch();
+    static_cast<QVBoxLayout *>(m_folderField->layout())->addLayout(folderActions);
+    connect(changeFolder, &Button::clicked, this, [this] {
+        const auto chosen = QFileDialog::getExistingDirectory(this, "Choose a working folder", runFolder());
+        if (chosen.isEmpty()) return;
+        m_runFolder = chosen;
+        refreshRunOptions();
+    });
+    connect(m_folderReset, &Button::clicked, this, [this] {
+        m_runFolder.clear();
+        refreshRunOptions();
+    });
     m_fixtureNote = wrapped({});
     m_runError = wrapped({}, "blueprintError");
     m_runError->hide();
@@ -151,65 +187,198 @@ QWidget *BlueprintPanel::setupRun() {
     connect(m_evaluate, &Button::clicked, this, [this] { openBlueprintEvaluation(*m_preview, this, m_graph); });
     connect(m_target, &ComboBox::currentIndexChanged, this, &BlueprintPanel::refreshRunOptions);
     connect(m_sample, &ComboBox::activated, this, [this] {
-        if (m_sample->currentIndex() > 0) m_input->setPlainText(m_sample->currentData().toString());
+        if (m_sample->currentIndex() > 0) m_inputs->setText(m_sample->currentData().toString());
         refreshRunOptions();
     });
-    connect(m_input, &QPlainTextEdit::textChanged, this, [this] {
+    connect(m_inputs, &WorkflowInputsForm::submitted, this, [this] { if (m_start->isEnabled()) startRun(); });
+    connect(m_inputs, &WorkflowInputsForm::changed, this, [this] {
         const QSignalBlocker blocker(m_sample);
-        m_sample->setCurrentIndex(qMax(0, m_sample->findData(m_input->toPlainText().trimmed())));
+        m_sample->setCurrentIndex(qMax(0, m_sample->findData(m_inputs->text().trimmed())));
         refreshRunOptions();
     });
     connect(m_start, &Button::clicked, this, &BlueprintPanel::startRun);
     return page;
 }
 
+BlueprintTopBar::View BlueprintPanel::switchView() const {
+    // A run whose workflow is gone has no setup to stay on.
+    return showingRunTab() && !m_runSetup->isHidden() ? BlueprintTopBar::View::Run : BlueprintTopBar::View::Build;
+}
+
+bool BlueprintPanel::showingRunTab() const {
+    return m_pages->currentWidget() == m_workspace && m_bar->view() == BlueprintTopBar::View::Run;
+}
+
+bool BlueprintPanel::showsRun(const QString &id) const {
+    if (id.isEmpty() || !isVisible() || m_pages->currentWidget() != m_workspace) return false;
+    return m_bar->view() == BlueprintTopBar::View::Run ? m_runId == id
+           : m_bar->view() == BlueprintTopBar::View::Build && m_canvasRunId == id;
+}
+
+void BlueprintPanel::showRunTab(const QString &blueprint) {
+    const auto open = openId();
+    // With none named, the open workflow counts only while its project is the open one.
+    const auto current = m_preview->currentProject();
+    const auto entry = findById(m_preview->saved(), open);
+    const bool here = !open.isEmpty() && (current.isEmpty() || m_preview->projectOf(entry.isEmpty() ? m_graph : entry) == current);
+    if (!open.isEmpty() && (blueprint == open || (blueprint.isEmpty() && here))) {
+        ++m_navigation;
+        m_pages->setCurrentWidget(m_workspace);
+        showView(BlueprintTopBar::View::Run);
+    } else if (!blueprint.isEmpty()) {
+        openBlueprint(blueprint, BlueprintTopBar::View::Run);
+    } else {
+        showRunPicker();
+        chooseOnlyWorkflow();
+    }
+}
+
+void BlueprintPanel::showRunPicker() {
+    ++m_navigation;
+    if (m_fullscreenDialog) m_fullscreenDialog->reject();
+    m_graph = {};
+    m_runId.clear();
+    m_runFolder.clear();
+    m_runError->hide();
+    m_bar->setBlueprint("Run a workflow", {}, false, !m_preview->live());
+    m_bar->setEditable(false);
+    refreshBar();
+    m_runSetup->show();
+    m_pages->setCurrentWidget(m_workspace);
+    syncProject();
+    showView(BlueprintTopBar::View::Run);
+    refreshRun();
+    m_preview->refreshSaved();
+    m_workflow->setFocus();
+}
+
+void BlueprintPanel::chooseOnlyWorkflow() {
+    if (!m_graph.isEmpty() || !showingRunTab() || m_runSetup->isHidden() || m_workflow->count() != 2) return;
+    openBlueprint(m_workflow->itemData(1).toString(), BlueprintTopBar::View::Run);
+}
+
+// The open project's workflows (every project's, when none is open), with the shown one selected.
+void BlueprintPanel::refreshWorkflowPicker() {
+    const QSignalBlocker blocker(m_workflow);
+    const auto project = m_preview->currentProject();
+    const auto id = openId();
+    m_workflow->clear();
+    for (const auto &value : m_preview->saved()) {
+        const auto entry = value.toObject();
+        if (!project.isEmpty() && m_preview->projectOf(entry) != project) continue;
+        const auto revision = entry["revision"].toInteger();
+        m_workflow->addItem(entry["name"].toString() + (revision ? QString(" · Rev %1").arg(revision) : QString(" · Draft")),
+                            entry["id"].toString());
+    }
+    m_workflow->setEnabled(m_workflow->count() > 0);
+    if (id.isEmpty()) m_workflow->insertItem(0, m_workflow->count() ? "Choose a workflow" : "No workflows yet", QString());
+    m_workflow->setCurrentIndex(id.isEmpty() ? 0 : m_workflow->findData(id));
+    m_workflow->setToolTip(m_workflow->currentText());
+    if (id.isEmpty()) refreshRunOptions();
+}
+
+QString BlueprintPanel::runFolder() const {
+    if (!m_runFolder.isEmpty()) return m_runFolder;
+    const auto entry = findById(m_preview->saved(), openId());
+    const auto project = m_preview->project(m_preview->projectOf(entry.isEmpty() ? m_graph : entry));
+    const auto folder = project["folder"].toString();
+    // The bundled examples run in the shared tools folder, not in the folder that holds them.
+    return project["builtin"] == "examples" ? QFileInfo(folder).path() : folder;
+}
+
+QJsonObject BlueprintPanel::runGraph() const {
+    const bool draft = m_graph["dirty"].toBool() && m_graph["revision"].toInteger() > 0;
+    if (!m_preview->live() || !draft || !m_target->currentData().toString().isEmpty()) return m_graph;
+    const bool current = m_savedRevision["id"] == m_graph["id"] && m_savedRevision["revision"] == m_graph["revision"];
+    return current ? m_savedRevision : QJsonObject{};
+}
+
+void BlueprintPanel::loadSavedRevision() {
+    if (m_readingRevision) return;
+    m_readingRevision = true;
+    const auto request = ++m_revisionRequest;
+    const auto id = openId();
+    m_preview->getBlueprint(id, true, [self = QPointer(this), request, id](const QJsonObject &graph, const QString &error) {
+        if (!self || self->m_revisionRequest != request) return;
+        self->m_readingRevision = false;
+        if (self->openId() != id) { self->refreshRunOptions(); return; }
+        self->m_revisionError = error;
+        if (error.isEmpty()) self->m_savedRevision = graph;
+        self->refreshRunOptions();
+    }, m_graph["revision"].toInteger());
+}
+
 void BlueprintPanel::refreshRunOptions() {
     const auto target = m_target->currentData().toString();
     const bool nodeOnly = !target.isEmpty();
-    if (m_preview->live()) {
-        const auto contracts = BlueprintPreview::inputContracts(m_graph, target);
+    const bool live = m_preview->live();
+    m_start->setText(nodeOnly ? "Test node" : "Start run");
+    if (m_graph.isEmpty()) {
+        for (auto *widget : std::initializer_list<QWidget *>{m_targetField, m_sampleField, m_scenarioField, m_inputs,
+                                                            m_folderField, m_automate, m_evaluate}) widget->hide();
+        m_start->setText("Start run");
+        m_start->setEnabled(false);
+        const bool some = m_workflow->isEnabled();
+        m_fixtureNote->setText(live && !m_preview->connected() ? QString("Waiting for the local service.")
+                               : some ? QString("Choose a workflow to see its inputs.")
+                                      : QString("Create a workflow in this project, then publish it to run it here."));
+        m_fixtureNote->show();
+        return;
+    }
+    m_targetField->show();
+    m_folderField->setVisible(live && !nodeOnly);
+    if (live) {
+        const auto folder = runFolder();
+        m_folderPath->setText(shownFolder(folder));
+        m_folderPath->setToolTip(folder);
+        m_folderReset->setVisible(!m_runFolder.isEmpty());
         m_sampleField->hide();
         m_scenarioField->hide();
-        m_input->setVisible(!contracts.isEmpty());
-        m_input->setPlaceholderText(inputHint(contracts, nodeOnly));
-        auto hint = inputHint(contracts, nodeOnly);
-        const bool draft = m_graph["dirty"].toBool() || !m_graph["revision"].toInteger();
-        if (draft && !nodeOnly) hint = "Save a revision before starting a full run.\n" + hint;
-        if (!m_preview->connected()) hint = "Waiting for the local service.\n" + hint;
-        m_fixtureNote->setText(hint);
-        m_fixtureNote->show();
-        m_start->setText(nodeOnly ? "Test node" : "Start run");
-        m_start->setEnabled(m_preview->connected() && !m_starting && (nodeOnly || !draft));
-        const auto path = pathInput();
-        m_choosePath->setVisible(!nodeOnly && !path.isEmpty());
-        if (!path.isEmpty()) {
-            const bool file = path["input_type"] == "file";
-            m_choosePath->setText(file ? "Choose a file…" : "Choose a folder…");
-            m_choosePath->setToolTip(QString(file ? "Choose a file for %1" : "Choose a folder for %1")
-                                         .arg(path["name"].toString()));
+        const auto revision = m_graph["revision"].toInteger();
+        const bool draft = m_graph["dirty"].toBool() || !revision;
+        const auto graph = runGraph();
+        QStringList notes;
+        if (!m_preview->connected()) notes << "Waiting for the local service.";
+        if (!nodeOnly && !revision) notes << "Save a revision before starting a full run.";
+        else if (!nodeOnly && draft)
+            notes << QString("Runs revision %1. Your unpublished edits are not included.").arg(revision);
+        if (graph.isEmpty()) {
+            // Only the Run tab needs it: running from the canvas offers to save the edits first.
+            if (showingRunTab() && m_preview->connected()) {
+                if (m_revisionError.isEmpty()) loadSavedRevision();
+                notes << (m_revisionError.isEmpty() ? QString("Reading the saved revision…") : m_revisionError);
+            }
+        } else {
+            m_inputs->setHint({}, {});
+            m_inputs->setTextShown(false);
+            m_inputs->setRevision(graph, target);
         }
-        const bool saved = m_graph["revision"].toInteger() > 0;
-        m_automate->setVisible(saved && !nodeOnly);
-        m_evaluate->setVisible(saved && !nodeOnly);
+        m_inputs->setVisible(!graph.isEmpty());
+        m_fixtureNote->setText(notes.join('\n'));
+        m_fixtureNote->setVisible(!notes.isEmpty());
+        m_start->setEnabled(m_preview->connected() && !m_starting && !graph.isEmpty() && (nodeOnly || revision)
+                            && m_inputs->isComplete());
+        m_automate->setVisible(revision && !nodeOnly);
+        m_evaluate->setVisible(revision && !nodeOnly);
         m_automate->setEnabled(m_preview->connected() && !draft);
         m_evaluate->setEnabled(m_preview->connected());
         return;
     }
-    m_choosePath->hide();
     m_automate->hide();
     m_evaluate->hide();
+    m_start->setEnabled(true);
     const bool orderSample = m_preview->usesOrderSample(m_graph, target);
-    m_start->setText(nodeOnly ? "Test node" : "Start run");
+    m_inputs->setRevision(m_graph, target);
     m_sampleField->setVisible(orderSample);
     m_scenarioField->setVisible(orderSample);
     if (orderSample) {
-        m_input->show();
-        m_input->setPlaceholderText("Enter an order message.");
         const QString note = nodeOnly ? "The selected step receives sample values for each input port."
             : "Approval fixtures add a tool request after pricing.";
-        m_fixtureNote->setText(m_sample->currentIndex() == 0
+        m_inputs->setTextShown(true);
+        m_inputs->setHint("Enter an order message.", m_sample->currentIndex() == 0
             ? note + " Edited input uses the starter sample’s adapter responses." : note);
-        m_fixtureNote->show();
+        m_inputs->show();
+        m_fixtureNote->hide();
         return;
     }
     bool acceptsInput = false;
@@ -220,45 +389,24 @@ void BlueprintPanel::refreshRunOptions() {
         else if (node["id"].toString() == target)
             acceptsInput = code == "input" || !node["in"].toArray().isEmpty();
     }
-    m_input->setVisible(acceptsInput);
-    m_input->setPlaceholderText("Enter text or JSON for the input type.");
-    m_fixtureNote->setText("Leave the input empty to use a sample value.");
-    m_fixtureNote->setVisible(nodeOnly && acceptsInput && BlueprintPreview::operationId(
-        findById(m_graph["nodes"].toArray(), target)) != "input");
-}
-
-QJsonObject BlueprintPanel::pathInput() const {
-    for (const auto &value : m_graph["nodes"].toArray()) {
-        const auto node = value.toObject();
-        if (BlueprintPreview::operationId(node) == "input" && node["input_type"].toString("json") != "json") return node;
-    }
-    return {};
-}
-
-void BlueprintPanel::choosePath() {
-    const auto node = pathInput();
-    if (node.isEmpty()) return;
-    const auto path = node["input_type"] == "file" ? QFileDialog::getOpenFileName(this, "Choose a file")
-                                                   : QFileDialog::getExistingDirectory(this, "Choose a folder");
-    if (path.isEmpty()) return;
-    const auto contracts = BlueprintPreview::inputContracts(m_graph, {});
-    if (contracts.size() == 1) {
-        m_input->setPlainText(path);
-        return;
-    }
-    // Several Inputs: keep the others' values and set this one's key in the JSON object.
-    auto values = QJsonDocument::fromJson(m_input->toPlainText().toUtf8()).object();
-    values[node["id"].toString()] = path;
-    m_input->setPlainText(QString::fromUtf8(QJsonDocument(values).toJson(QJsonDocument::Indented)).trimmed());
+    const bool sampled = nodeOnly && acceptsInput
+        && BlueprintPreview::operationId(findById(m_graph["nodes"].toArray(), target)) != "input";
+    m_inputs->setTextShown(nodeOnly && acceptsInput);
+    m_inputs->setHint(nodeOnly ? QString("Enter text or JSON for the input type.") : QString(),
+                      sampled ? QString("Leave the input empty to use a sample value.") : QString());
+    m_inputs->setVisible(acceptsInput);
+    m_fixtureNote->hide();
+    if (!nodeOnly) m_start->setEnabled(m_inputs->isComplete());
 }
 
 void BlueprintPanel::showTest(const QString &node) {
     if (m_graph.isEmpty()) return;
-    showView(BlueprintTopBar::View::TestCases);
+    showView(BlueprintTopBar::View::Run);
     m_runError->hide();
     m_target->setCurrentIndex(qMax(0, m_target->findData(node)));
     m_scenario->setCurrentIndex(0);
-    m_input->setPlainText(m_preview->usesOrderSample(m_graph, node) ? m_sample->itemData(1).toString() : QString{});
+    refreshRunOptions();   // the form shows this workflow before its text is set
+    m_inputs->setText(m_preview->usesOrderSample(m_graph, node) ? m_sample->itemData(1).toString() : QString{});
     refreshRunOptions();
     refreshRun();
 }
@@ -268,15 +416,14 @@ void BlueprintPanel::startRun() {
     const auto target = m_target->currentData().toString();
     if (m_preview->live()) {
         if (!m_start->isEnabled()) return;
-        const auto contracts = BlueprintPreview::inputContracts(m_graph, target);
-        const auto input = collectInput(contracts, m_input->toPlainText(), &error);
+        error = m_inputs->error();
         m_runError->setText(error);
         m_runError->setVisible(!error.isEmpty());
         if (!error.isEmpty()) return;
         m_starting = true;
         m_start->setEnabled(false);
         const auto nav = m_navigation;
-        m_preview->runLive(m_graph, input, target, false,
+        m_preview->runLive(runGraph(), m_inputs->values(), target, target.isEmpty() ? m_runFolder : QString(),
             [self = QPointer(this), nav](const auto &run, const auto &error) {
                 if (!self) return;
                 self->m_starting = false;
@@ -295,7 +442,6 @@ void BlueprintPanel::startRun() {
                     self->m_canvasRunId = self->m_runId;
                     self->showCanvasRun(run);
                 }
-                self->m_canGoBack = false;
                 self->refreshBar();
                 self->refreshRun();
                 self->m_traceScroll->verticalScrollBar()->setValue(0);
@@ -303,8 +449,10 @@ void BlueprintPanel::startRun() {
         return;
     }
     const auto scenario = m_preview->usesOrderSample(m_graph, target) ? m_scenario->currentData().toString() : QString("normal");
-    const auto id = m_preview->start(m_graph, m_input->isHidden() ? QString{} : m_input->toPlainText(),
-        target, scenario, "Blueprints", &error);
+    if (m_inputs->hasPaths() || m_inputs->text().size() > WorkflowInputsForm::kTextLimit) error = m_inputs->error();
+    const auto input = m_inputs->hasPaths() ? BlueprintPreview::jsonText(m_inputs->values())
+        : m_inputs->isHidden() ? QString() : m_inputs->text();
+    const auto id = error.isEmpty() ? m_preview->start(m_graph, input, target, scenario, "Blueprints", &error) : QString();
     m_runError->setText(error);
     m_runError->setVisible(!error.isEmpty());
     if (id.isEmpty()) {
@@ -336,7 +484,7 @@ void BlueprintPanel::runFromCanvas() {
     }
     if (m_preview->live() && !m_start->isEnabled()) {
         // The run setup explains what is missing.
-        showView(BlueprintTopBar::View::TestCases);
+        showView(BlueprintTopBar::View::Run);
         return;
     }
     if (m_toast) m_toast->hide();
@@ -481,29 +629,44 @@ void BlueprintPanel::openRun(const QString &id) {
 void BlueprintPanel::showRun(const QString &id, const QJsonObject &run) {
     if (run.isEmpty()) return;
     const auto graphId = run["blueprintId"].toString();
-    if (m_preview->live() && (m_pages->currentWidget() == m_workspace || showingConversation()) && !graphId.isEmpty() &&
-        m_graph["id"] == graphId) {
-        // The current editor stays available (also when the run was opened from Run a workflow, which sits in
-        // front of it); the trace always uses its frozen snapshot.
+    if (m_preview->live() && m_pages->currentWidget() == m_workspace && !graphId.isEmpty() &&
+        openId() == graphId) {
+        // The current editor stays available; the trace always uses its frozen snapshot.
         m_pages->setCurrentWidget(m_workspace);
     } else if (!m_preview->live() && !graphId.isEmpty() && !m_preview->blueprint(graphId).isEmpty()) {
         openBlueprint(graphId);
         m_target->setCurrentIndex(qMax(0, m_target->findData(run["target"].toString())));
         m_scenario->setCurrentIndex(qMax(0, m_scenario->findData(run["scenario"].toString())));
-        m_input->setPlainText(run["input"].toString());
-    } else {
+        m_inputs->setText(run["input"].toString());
+    } else if (m_preview->live() && !findById(m_preview->saved(), graphId).isEmpty()) {
+        // Open the run's workflow first, so the project, its tabs and the page all name the same one.
+        const auto nav = ++m_navigation;
+        m_preview->getBlueprint(graphId, false, [self = QPointer(this), nav, id, run](const QJsonObject &graph, const QString &error) {
+            if (!self || nav != self->m_navigation) return;
+            if (error.isEmpty()) self->showBlueprint(graph);
+            else self->m_graph = {};
+            self->showRunPage(id, run);
+        });
+        return;
+    }
+    if (openId() != graphId || graphId.isEmpty()) m_graph = {};
+    showRunPage(id, run);
+}
+
+void BlueprintPanel::showRunPage(const QString &id, const QJsonObject &run) {
+    if (m_graph.isEmpty()) {
+        const auto graphId = run["blueprintId"].toString();
         if (m_fullscreenDialog) m_fullscreenDialog->reject();
-        m_graph = {};
         m_bar->setBlueprint(run["name"].toString(), m_preview->live() || graphId.isEmpty()
             ? "Inspect the run and its recorded steps." : "This run was recorded before its blueprint was deleted.",
             false, !m_preview->live());
         m_bar->setEditable(false);
         m_runSetup->hide();
         m_pages->setCurrentWidget(m_workspace);
+        syncProject();
     }
-    showView(BlueprintTopBar::View::TestCases);
+    showView(BlueprintTopBar::View::Run);
     m_runId = id;
-    m_canGoBack = run["source"].toString() == "Local chat";
     refreshBar();
     m_comparison = false;
     refreshRun();
@@ -782,12 +945,12 @@ void BlueprintPanel::refreshRun() {
     if (!focusedApproval.isEmpty())
         for (auto *button : m_trace->parentWidget()->findChildren<Button *>())
             if (button->isVisible() && button->property("approvalFocus").toString() == focusedApproval) button->setFocus();
-    m_trace->addStretch();
+    m_trace->addStretch(1);  // takes all spare height; without a weight the cards share it
 }
 
 void BlueprintPanel::refreshHistory() {
     clear(m_history);
-    const auto runs = m_preview->runs(m_graph["id"].toString());
+    const auto runs = m_preview->runs(openId());
     auto *head = new QHBoxLayout;
     head->setContentsMargins(0, 3, 0, 0);
     head->addWidget(label(m_preview->live() ? "Recent run history" : "Run history", "blueprintInspectorTitle"));

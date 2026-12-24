@@ -1,5 +1,10 @@
 #include "panels/blueprintpanel.h"
+#include "panels/blueprintexplorer.h"
+#include "panels/blueprintlauncher.h"
+#include "panels/blueprintnewproject.h"
 #include "panels/blueprintui.h"
+#include "panels/hubdetailpage.h"
+#include "widgets/uikit.h"
 
 #include "attachments.h"
 #include "widgets/attachmenttray.h"
@@ -22,12 +27,14 @@
 #include "widgets/blueprintview.h"
 #include "widgets/brandmark.h"
 #include "widgets/button.h"
+#include "widgets/chathistorylist.h"
 #include "widgets/combobox.h"
 #include "widgets/confirmation.h"
 #include "widgets/edgescrollbar.h"
 #include "widgets/floatingpanel.h"
 #include "widgets/settingswindow.h"
 #include "widgets/holdpaint.h"
+#include "widgets/listrow.h"
 #include "widgets/shortcuts.h"
 #include "widgets/spinbox.h"
 #include "widgets/surface.h"
@@ -61,6 +68,7 @@
 #include <QScreen>
 #include <QSettings>
 #include <QSignalBlocker>
+#include <QTabBar>
 #include <QShortcut>
 #include <QStackedWidget>
 #include <QTimer>
@@ -80,33 +88,140 @@ BlueprintPanel::BlueprintPanel(BlueprintPreview *preview, QWidget *parent)
     root->addWidget(m_pages);
     m_pages->addWidget(m_library);
     m_pages->addWidget(m_workspace);
+    m_launcherPage = new QWidget;
+    auto *launcher = new QVBoxLayout(m_launcherPage);
+    launcher->setContentsMargins(12, 0, 12, 0);
+    m_launcher = new BlueprintLauncher(m_preview);
+    launcher->addWidget(m_launcher);
+    m_pages->addWidget(m_launcherPage);
+    connect(m_launcher, &BlueprintLauncher::openRequested, this, &BlueprintPanel::openProject);
+    connect(m_launcher, &BlueprintLauncher::newProjectRequested, this, &BlueprintPanel::newProject);
     setupCreatePage();
     auto *library = new QVBoxLayout(m_library);
-    // The library page lines up with the 32px gutter the other panels use;
-    // the editor keeps the tighter frame for the canvas.
-    library->setContentsMargins(12, 0, 12, 0);   // 20px root + 12 = the 32px BasePanel gutter
+    // Edge to edge, like Models › Discover: the header, toolbar and rows draw full-width divider lines.
+    library->setContentsMargins(0, 0, 0, 0);
+    library->setSpacing(0);
     m_service = wrapped({}, "blueprintWarning");
     m_service->hide();
-    library->addWidget(m_service);
+    auto *service = new QVBoxLayout;
+    service->setContentsMargins(24, 0, 24, 0);   // no height while there is nothing to warn about
+    service->addWidget(m_service);
+    library->addLayout(service);
     setupLibrary(library);
 
-    // The editor is full-bleed; the library and create pages keep the panel gutter.
-    connect(m_pages, &QStackedWidget::currentChanged, this, [this, root] {
-        if (m_pages->currentWidget() == m_workspace) root->setContentsMargins(0, 0, 0, 0);
+    // The editor and a project's list are full-bleed; the launcher and create pages keep the panel gutter.
+    // Only the shown page sets the panel's minimum size: the launcher's header must not keep a compact canvas wide.
+    const auto sizePages = [this] {
+        for (int i = 0; i < m_pages->count(); ++i)
+            m_pages->widget(i)->setSizePolicy(i == m_pages->currentIndex()
+                ? QSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred)
+                : QSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored));
+    };
+    connect(m_pages, &QStackedWidget::currentChanged, this, [this, root, sizePages] {
+        if (m_pages->currentWidget() == m_workspace || m_pages->currentWidget() == m_library) root->setContentsMargins(0, 0, 0, 0);
         else root->setContentsMargins(20, 17, 20, 14);
+        sizePages();
     });
+    QTimer::singleShot(0, this, sizePages);
     auto *workspace = new QVBoxLayout(m_workspace);
     workspace->setContentsMargins(0, 0, 0, 0);
     workspace->setSpacing(0);
     // Outside Build the bar sits above the page; the slot puts its body on the pages' 20px gutter.
     const int shadow = FloatingPanel::shadowMargin();
+    // The open project: Projects / name breadcrumb and one tab per open workflow.
+    m_projectBar = new QWidget;
+    m_projectBar->setObjectName("projectBar");
+    auto *strip = new QVBoxLayout(m_projectBar);
+    strip->setContentsMargins(0, 0, 0, 0);
+    strip->setSpacing(0);
+    auto *crumbs = new QHBoxLayout;
+    strip->addLayout(crumbs);
+    strip->addWidget(UiKit::hairline(Qt::Horizontal, m_projectBar));
+    crumbs->setContentsMargins(14, 6, 20, 6);
+    crumbs->setSpacing(6);
+    m_explorerToggle = iconAction("panel-left", "Hide project files");
+    m_explorerToggle->setObjectName("projectExplorerToggle");
+    m_explorerToggle->setFixedSize(28, 28);
+    crumbs->addWidget(m_explorerToggle);
+    connect(m_explorerToggle, &Button::clicked, this, [this] {
+        m_explorerChosen = m_explorerColumn->isHidden();
+        placeExplorer();
+    });
+    auto *projectsCrumb = action("‹ Projects", false, true);
+    projectsCrumb->setObjectName("projectBack");
+    projectsCrumb->setAccessibleName("Back to projects");
+    projectsCrumb->setFlat(true);
+    crumbs->addWidget(projectsCrumb);
+    auto *slash = label("/", "projectCrumbSeparator");
+    crumbs->addWidget(slash);
+    m_projectCrumb = action({}, false, true);
+    m_projectCrumb->setObjectName("projectCrumb");
+    m_projectCrumb->setFlat(true);
+    m_projectCrumb->setToolTip("This project's workflows");
+    crumbs->addWidget(m_projectCrumb);
+    m_workflowTabs = new QTabBar;
+    m_workflowTabs->setObjectName("projectWorkflowTabs");
+    m_workflowTabs->setTabsClosable(true);
+    m_workflowTabs->setExpanding(false);
+    m_workflowTabs->setDocumentMode(true);
+    m_workflowTabs->setElideMode(Qt::ElideRight);
+    m_workflowTabs->setUsesScrollButtons(true);
+    m_workflowTabs->setDrawBase(false);
+    crumbs->addWidget(m_workflowTabs, 1);
+    m_projectBar->hide();
+    workspace->addWidget(m_projectBar);
     m_barSlot = new QVBoxLayout;
     m_barSlot->setContentsMargins(20 - shadow, 0, 20 - shadow, 0);
     workspace->addLayout(m_barSlot);
     m_bar = new BlueprintTopBar;
     m_barSlot->addWidget(m_bar);
     m_views = new QStackedWidget;
-    workspace->addWidget(m_views, 1);
+    auto *body = new QHBoxLayout;
+    body->setContentsMargins(0, 0, 0, 0);
+    body->setSpacing(0);
+    m_explorerColumn = new QWidget;
+    auto *column = new QHBoxLayout(m_explorerColumn);
+    column->setContentsMargins(0, 0, 0, 0);
+    column->setSpacing(0);
+    m_explorer = new BlueprintExplorer(m_preview);
+    m_explorer->setFixedWidth(220);
+    column->addWidget(m_explorer);
+    column->addWidget(UiKit::hairline(Qt::Vertical, m_explorerColumn));
+    m_explorerColumn->hide();
+    body->addWidget(m_explorerColumn);
+    body->addWidget(m_views, 1);
+    workspace->addLayout(body, 1);
+    connect(projectsCrumb, &Button::clicked, this, [this] {
+        if (m_fullscreenDialog) m_fullscreenDialog->reject();
+        showProjects();
+    });
+    connect(m_projectCrumb, &Button::clicked, this, [this] {
+        if (m_fullscreenDialog) m_fullscreenDialog->reject();
+        showLibrary();
+    });
+    connect(m_workflowTabs, &QTabBar::currentChanged, this, [this](int index) {
+        const auto id = index < 0 ? QString() : m_workflowTabs->tabData(index).toString();
+        if (!id.isEmpty() && id != openId()) openBlueprint(id, switchView());
+    });
+    // A run whose workflow is gone shows no workflow; its tabs still lead back to theirs.
+    connect(m_workflowTabs, &QTabBar::tabBarClicked, this, [this](int index) {
+        if (index >= 0 && index == m_workflowTabs->currentIndex() && m_graph.isEmpty())
+            openBlueprint(m_workflowTabs->tabData(index).toString(), switchView());
+    });
+    connect(m_workflowTabs, &QTabBar::tabCloseRequested, this, &BlueprintPanel::closeWorkflowTab);
+    connect(m_explorer, &BlueprintExplorer::workflowActivated, this, [this](const QString &id) {
+        if (id != openId()) openBlueprint(id, switchView());
+    });
+    connect(m_explorer, &BlueprintExplorer::runActivated, this, &BlueprintPanel::openRun);
+    connect(m_explorer, &BlueprintExplorer::newWorkflowRequested, this, &BlueprintPanel::showCreatePage);
+    connect(m_explorer, &BlueprintExplorer::workflowMenuRequested, this, [this](const QString &id, const QPoint &at) {
+        QMenu menu(this);
+        menu.addAction("Open", this, [this, id] { openBlueprint(id); });
+        addMoveActions(menu.addMenu("Move to project"), id);
+        menu.addSeparator();
+        menu.addAction("Delete blueprint…", this, [this, id] { deleteBlueprint(id); });
+        menu.exec(at);
+    });
     const auto page = [](QWidget *content) {
         auto *inset = new QWidget;
         auto *layout = new QVBoxLayout(inset);
@@ -120,21 +235,16 @@ BlueprintPanel::BlueprintPanel(BlueprintPreview *preview, QWidget *parent)
 
     const auto outOfFullscreen = [this] { if (m_fullscreenDialog) m_fullscreenDialog->reject(); };
     connect(m_bar, &BlueprintTopBar::backClicked, this, [this, outOfFullscreen] { outOfFullscreen(); showLibrary(); });
+    connect(m_bar, &BlueprintTopBar::moreMenuOpening, this, [this](QMenu *menu) {
+        addMoveActions(menu->addMenu("Move to project"), openId());
+    });
     connect(m_bar, &BlueprintTopBar::viewChanged, this, &BlueprintPanel::showView);
     connect(m_bar, &BlueprintTopBar::issueClicked, this, &BlueprintPanel::checkValidation);
     connect(m_bar, &BlueprintTopBar::publishClicked, this, &BlueprintPanel::publish);
     connect(m_bar, &BlueprintTopBar::reloadClicked, this, [this, outOfFullscreen] { outOfFullscreen(); reloadRevision(); });
-    connect(m_bar, &BlueprintTopBar::openInConversationClicked, this, [this, outOfFullscreen] {
-        outOfFullscreen();
-        showConversation(m_graph["id"].toString());
-    });
-    connect(m_bar, &BlueprintTopBar::backToConversationClicked, this, [this, outOfFullscreen] {
-        outOfFullscreen();
-        showConversation();
-    });
     connect(m_bar, &BlueprintTopBar::runClicked, this, [this] {
-        // In Test cases, Run starts the case shown (as Start run does); elsewhere it runs on the canvas.
-        if (m_bar->view() == BlueprintTopBar::View::TestCases) {
+        // On the Run tab, Run starts what is set up there (as Start run does); elsewhere it runs on the canvas.
+        if (m_bar->view() == BlueprintTopBar::View::Run) {
             if (m_start->isEnabled()) startRun();
         } else runFromCanvas();
     });
@@ -146,10 +256,16 @@ BlueprintPanel::BlueprintPanel(BlueprintPreview *preview, QWidget *parent)
     });
     connect(m_bar, &BlueprintTopBar::deleteClicked, this, [this, outOfFullscreen] {
         outOfFullscreen();
-        deleteBlueprint(m_graph["id"].toString());
+        deleteBlueprint(openId());
     });
     connect(m_bar, &BlueprintTopBar::fullscreenClicked, this, &BlueprintPanel::toggleFullscreen);
     connect(m_preview, &BlueprintPreview::savedChanged, this, &BlueprintPanel::refreshLibrary);
+    connect(m_preview, &BlueprintPreview::savedChanged, this, &BlueprintPanel::syncProject);
+    connect(m_preview, &BlueprintPreview::savedChanged, this, &BlueprintPanel::chooseOnlyWorkflow);
+    connect(m_preview, &BlueprintPreview::projectsChanged, this, [this] {
+        syncProject();
+        if (m_pages->currentWidget() == m_library) refreshLibrary();
+    });
     connect(m_preview, &BlueprintPreview::runChanged, this, [this](const QString &id) {
         // The list shows each blueprint's last status; progress within a run does not change it.
         const auto status = m_preview->run(id)["status"].toString();
@@ -165,7 +281,7 @@ BlueprintPanel::BlueprintPanel(BlueprintPreview *preview, QWidget *parent)
         m_service->setVisible(!error.isEmpty());
         if (m_preview->live()) {
             m_bar->setConnected(m_preview->connected());
-            if (!m_graph.isEmpty()) refreshRunOptions();
+            refreshRunOptions();
             refreshRun();
         }
     });
@@ -179,7 +295,147 @@ BlueprintPanel::BlueprintPanel(BlueprintPreview *preview, QWidget *parent)
         m_service->setText(m_preview->serviceError());
         m_service->setVisible(!m_service->text().isEmpty());
     }
+    showProjects();
+}
+
+void BlueprintPanel::showProjects() {
+    ++m_navigation;
+    m_preview->refreshProjects();
+    m_launcher->refresh();
+    if (!m_preview->currentProject().isEmpty()) m_launcher->select(m_preview->currentProject());
+    m_pages->setCurrentWidget(m_launcherPage);
+}
+
+void BlueprintPanel::openProject(const QString &id) {
+    enterProject(id);
+    m_launcher->select(id);
     showLibrary();
+}
+
+void BlueprintPanel::enterProject(const QString &id) {
+    if (id == m_preview->currentProject()) return;
+    m_explorerYielded = false;
+    {
+        const QSignalBlocker blocker(m_workflowTabs);
+        while (m_workflowTabs->count()) m_workflowTabs->removeTab(0);
+    }
+    m_preview->setCurrentProject(id);
+}
+
+void BlueprintPanel::newProject(const QString &templateId) {
+    auto *dialog = new BlueprintNewProjectDialog(m_preview, templateId, this);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    connect(dialog, &BlueprintNewProjectDialog::created, this, [this](const QJsonObject &project) {
+        m_launcher->refresh();
+        openProject(project["id"].toString());
+    });
+    dialog->open();
+}
+
+namespace {
+constexpr int kExplorerRoomyPanelWidth = 1280;   // fits the explorer, node library, canvas and inspector
+constexpr int kExplorerMinPanelWidth = 1040;   // the window's default size (a 1060px panel) shows the explorer
+}
+
+void BlueprintPanel::placeExplorer() {
+    const bool open = !m_projectBar->isHidden();
+    const bool shown = open && m_explorerChosen.value_or(width() >= kExplorerMinPanelWidth
+                                                              && (!m_explorerYielded || width() >= kExplorerRoomyPanelWidth));
+    m_explorerColumn->setVisible(shown);
+    const QString name = shown ? "Hide project files" : "Show project files";
+    m_explorerToggle->setAccessibleName(name);
+    m_explorerToggle->setToolTip(name);
+}
+
+void BlueprintPanel::syncProject() {
+    const auto projectId = m_preview->currentProject();
+    const auto project = m_preview->project(projectId);
+    m_projectBar->setVisible(!project.isEmpty());
+    placeExplorer();
+    refreshWorkflowPicker();
+    if (project.isEmpty()) return;
+    m_projectCrumb->setText(project["name"].toString());
+    const auto id = openId();
+    m_explorer->setProject(projectId, id);
+    const QSignalBlocker blocker(m_workflowTabs);
+    // Tabs follow their workflows: renamed with them, gone once they are deleted or in another project.
+    const auto saved = m_preview->saved();
+    for (int i = m_workflowTabs->count() - 1; i >= 0; --i) {
+        const auto tab = m_workflowTabs->tabData(i).toString();
+        const auto entry = findById(saved, tab);
+        const bool gone = entry.isEmpty() ? m_preview->blueprint(tab).isEmpty() : m_preview->projectOf(entry) != projectId;
+        if (gone) { m_workflowTabs->removeTab(i); continue; }
+        const auto name = entry.isEmpty() ? m_workflowTabs->tabText(i) : entry["name"].toString();
+        m_workflowTabs->setTabText(i, name);
+        m_workflowTabs->setTabToolTip(i, name);
+        if (auto *close = m_workflowTabs->tabButton(i, QTabBar::RightSide)) close->setAccessibleName("Close " + name);
+    }
+    for (int i = 0; i < m_workflowTabs->count(); ++i)
+        if (m_workflowTabs->tabData(i).toString() == id) m_workflowTabs->setCurrentIndex(i);
+}
+
+void BlueprintPanel::addWorkflowTab() {
+    const auto id = openId();
+    for (int i = 0; i < m_workflowTabs->count(); ++i)
+        if (m_workflowTabs->tabData(i).toString() == id) return;
+    const QSignalBlocker blocker(m_workflowTabs);
+    const int at = m_workflowTabs->addTab(m_graph["name"].toString());
+    m_workflowTabs->setTabData(at, id);
+    auto *close = new Button(m_workflowTabs);
+    close->setObjectName("projectTabClose");
+    close->setFlat(true);
+    close->setFixedSize(18, 18);
+    close->setIconSize(QSize(12, 12));
+    close->setProperty("themeIcon", "window-close");
+    close->setIcon(Theme::coloredIcon("window-close", QColor(Theme::textSecondary()), 12));
+    close->setAccessibleName("Close " + m_graph["name"].toString());
+    close->setToolTip("Close");
+    connect(close, &Button::clicked, this, [this, close] {
+        for (int i = 0; i < m_workflowTabs->count(); ++i)
+            if (m_workflowTabs->tabButton(i, QTabBar::RightSide) == close) { closeWorkflowTab(i); return; }
+    });
+    m_workflowTabs->setTabButton(at, QTabBar::RightSide, close);
+}
+
+void BlueprintPanel::addMoveActions(QMenu *menu, const QString &blueprintId) {
+    auto entry = findById(m_preview->saved(), blueprintId);
+    if (entry.isEmpty()) entry = m_preview->blueprint(blueprintId);
+    const auto current = m_preview->projectOf(entry);
+    for (const auto &value : m_preview->projects()) {
+        const auto project = value.toObject();
+        const auto id = project["id"].toString();
+        if (id == current || project["builtin"] == "examples") continue;
+        menu->addAction(project["name"].toString().replace('&', "&&"), this, [this, blueprintId, id] { moveWorkflow(blueprintId, id); });
+    }
+    if (menu->isEmpty()) menu->addAction("No other projects")->setEnabled(false);
+}
+
+void BlueprintPanel::moveWorkflow(const QString &blueprintId, const QString &projectId) {
+    m_preview->moveToProject(blueprintId, projectId, [self = QPointer(this), blueprintId](const QJsonObject &, const QString &error) {
+        if (!self) return;
+        if (!error.isEmpty()) { Ui::showNotice(self, "Move to project", error); return; }
+        if (self->m_pages->currentWidget() == self->m_library) { self->refreshLibrary(); return; }
+        // The open workflow left this project: show the next one, or the project's library.
+        if (self->openId() != blueprintId || self->m_pages->currentWidget() != self->m_workspace) return;
+        if (self->m_workflowTabs->count() == 0) self->showLibrary();
+        else self->openBlueprint(self->m_workflowTabs->tabData(self->m_workflowTabs->currentIndex()).toString(), self->switchView());
+    });
+}
+
+void BlueprintPanel::closeWorkflowTab(int index) {
+    const bool current = m_workflowTabs->tabData(index).toString() == openId();
+    const bool opening = !current && index == m_workflowTabs->currentIndex();
+    {
+        const QSignalBlocker blocker(m_workflowTabs);
+        m_workflowTabs->removeTab(index);
+    }
+    if (!current) {
+        if (opening) ++m_navigation;   // its reply must not bring the closed tab back
+        syncProject();
+        return;
+    }
+    if (m_workflowTabs->count() == 0) { showLibrary(); return; }
+    openBlueprint(m_workflowTabs->tabData(qMin(index, m_workflowTabs->count() - 1)).toString(), switchView());
 }
 
 void BlueprintPanel::showLibrary() {
@@ -191,7 +447,7 @@ void BlueprintPanel::showLibrary() {
 
 void BlueprintPanel::showEvent(QShowEvent *event) {
     QWidget::showEvent(event);
-    // Runs can start elsewhere (Conversation, a schedule) while another panel is open.
+    // Runs can start elsewhere (Tool mode, a schedule) while another panel is open.
     if (m_pages->currentWidget() == m_library) m_preview->refreshHistory({});
 }
 
@@ -263,10 +519,14 @@ void BlueprintPanel::showRecentRuns() {
 void BlueprintPanel::setupLibrary(QVBoxLayout *page) {
     auto *header = new QHBoxLayout;
     header->setSpacing(8);
-    header->setContentsMargins(0, 0, 6, 0);  // the list below leaves 6px for its scroll bar
-    auto *titles = new QVBoxLayout;
-    titles->addWidget(label("Blueprints", "hubPageTitle"));
-    header->addLayout(titles, 1);
+    header->setContentsMargins(24, 10, 24, 10);
+    auto *back = action("‹ Projects", false, true);
+    back->setObjectName("projectBack");
+    back->setAccessibleName("Back to projects");
+    connect(back, &Button::clicked, this, &BlueprintPanel::showProjects);
+    header->addWidget(back, 0, Qt::AlignVCenter);
+    m_libraryTitle = new HubElideLabel("modelsTitle");
+    header->addWidget(m_libraryTitle, 1);
     const auto headerAction = [this, header](const QString &text, const QString &icon) {
         auto *button = action(text);
         if (!icon.isEmpty()) {
@@ -284,10 +544,6 @@ void BlueprintPanel::setupLibrary(QVBoxLayout *page) {
             if (!id.isEmpty()) openBlueprint(id);
         });
     }
-    auto *runWorkflow = headerAction("Run a workflow", "message-circle");
-    runWorkflow->setObjectName("blueprintRunWorkflow");
-    runWorkflow->setToolTip("Run a saved Blueprint as a conversation");
-    connect(runWorkflow, &Button::clicked, this, [this] { showConversation(); });
     auto *recent = headerAction("Recent runs", "play");
     connect(recent, &Button::clicked, this, &BlueprintPanel::showRecentRuns);
     auto *create = action("Create new", true);
@@ -296,11 +552,17 @@ void BlueprintPanel::setupLibrary(QVBoxLayout *page) {
     connect(create, &Button::clicked, this, &BlueprintPanel::showCreatePage);
     header->addWidget(create);
     page->addLayout(header);
-    page->addSpacing(12);
+    page->addWidget(UiKit::hairline(Qt::Horizontal, m_library));
 
     m_libraryTools = new QWidget;
-    auto *tools = new QHBoxLayout(m_libraryTools);
-    tools->setContentsMargins(0, 0, 6, 0);
+    auto *toolbar = new QVBoxLayout(m_libraryTools);
+    toolbar->setContentsMargins(0, 0, 0, 0);
+    toolbar->setSpacing(0);
+    auto *tools = new QHBoxLayout;
+    tools->setContentsMargins(24, 10, 24, 10);
+    tools->setSpacing(8);
+    toolbar->addLayout(tools);
+    toolbar->addWidget(UiKit::hairline(Qt::Horizontal, m_libraryTools));
     m_librarySearch = new QLineEdit;
     m_librarySearch->setPlaceholderText("Search blueprints…");
     m_librarySearch->setAccessibleName("Search blueprints");
@@ -313,9 +575,20 @@ void BlueprintPanel::setupLibrary(QVBoxLayout *page) {
     if (!m_preview->live()) m_libraryFilter->hide();  // fixture blueprints are always saved
     tools->addWidget(m_libraryFilter);
     page->addWidget(m_libraryTools);
+    m_librarySummary = new QWidget;
+    auto *summary = new QHBoxLayout(m_librarySummary);
+    summary->setContentsMargins(24, 10, 24, 6);
+    m_libraryShown = label({}, "hubMeta");
+    summary->addWidget(m_libraryShown);
+    summary->addStretch(1);
     m_libraryCount = label({}, "hubMeta");
-    page->addWidget(m_libraryCount);
+    summary->addWidget(m_libraryCount);
+    page->addWidget(m_librarySummary);
+    m_libraryHead = new QWidget;
+    m_libraryHead->setObjectName("blueprintListHead");
+    page->addWidget(m_libraryHead);
     page->addWidget(scroller(&m_libraryBody), 1);
+    m_libraryBody->setContentsMargins(0, 0, 0, 0);   // rows and their dividers run edge to edge
     connect(m_librarySearch, &QLineEdit::textChanged, this, &BlueprintPanel::refreshLibrary);
     connect(m_libraryFilter, &QComboBox::currentIndexChanged, this, &BlueprintPanel::refreshLibrary);
     // Several runs can change at once; rebuild the list once, and only while it is on screen.
@@ -327,11 +600,59 @@ void BlueprintPanel::setupLibrary(QVBoxLayout *page) {
     });
 }
 
+namespace {
+constexpr int kLibraryGutter = 28;   // a long name elides before the first column, never runs up against it
+constexpr int kLibraryMenu = 32;     // the ⋯ button after the last column
+
+QString libraryAge(const QDateTime &when) {
+    const auto text = ChatHistoryList::relativeAge(when, QDateTime::currentDateTimeUtc());
+    return text.isEmpty() ? QString("—") : text == "now" ? QString("just now") : text + " ago";
+}
+
+QString resultText(const QJsonArray &runs) {
+    return runs.isEmpty() ? QString("Not run") : BlueprintPreview::statusLabel(runs.first().toObject()["status"].toString());
+}
+
+QString resultTone(const QString &status) {
+    if (status == "passed" || status == "completed" || status == "approved") return "ok";
+    if (status == "failed" || status == "denied") return "error";
+    if (status == "waiting" || status == "expired" || status == "interrupted") return "warn";
+    if (status == "running" || status == "executing") return "info";
+    return "muted";
+}
+
+// What a workflow does when it has no description: its steps, each kind of name once.
+QString stepNames(const QJsonArray &nodes) {
+    QStringList names;
+    for (const auto &value : nodes) names << value.toObject()["name"].toString().simplified();
+    names.removeAll(QString());
+    names.removeDuplicates();
+    return names.join(" · ");
+}
+
+QLabel *libraryCell(const QString &text, int width, const char *style = "hubRowValue") {
+    auto *cell = label(text, style);
+    cell->setFixedWidth(width);
+    cell->setProperty("unknown", text == "—");
+    return cell;
+}
+}  // namespace
+
 void BlueprintPanel::refreshLibrary() {
+    // A run finishing rebuilds the rows; the one the keyboard was on keeps the focus.
+    QString focused;
+    if (auto *row = window()->focusWidget(); row && row->objectName() == "blueprintListRow" && m_library->isAncestorOf(row))
+        focused = row->property("blueprint").toString();
     clear(m_libraryBody);
-    const auto saved = m_preview->saved();
+    // An open project lists only its own blueprints.
+    const auto projectId = m_preview->currentProject();
+    const auto project = m_preview->project(projectId);
+    m_libraryTitle->setFullText(project.isEmpty() ? QString("Blueprints") : project["name"].toString());
+    QJsonArray saved;
+    for (const auto &value : m_preview->saved())
+        if (project.isEmpty() || m_preview->projectOf(value.toObject()) == projectId) saved.append(value);
     m_libraryTools->setVisible(!saved.isEmpty());
-    m_libraryCount->setVisible(!saved.isEmpty());
+    m_librarySummary->setVisible(!saved.isEmpty());
     const auto query = m_librarySearch->text().trimmed();
     const int filter = m_libraryFilter->currentIndex();
     QJsonArray matches;
@@ -343,8 +664,12 @@ void BlueprintPanel::refreshLibrary() {
             && !graph["description"].toString().contains(query, Qt::CaseInsensitive)) continue;
         matches.append(graph);
     }
-    m_libraryCount->setText(matches.size() == saved.size() ? countOf(saved.size(), "blueprint")
-                                                           : QString("%1 of %2").arg(matches.size()).arg(countOf(saved.size(), "blueprint")));
+    auto count = matches.size() == saved.size() ? countOf(saved.size(), "blueprint")
+                                                : QString("%1 of %2").arg(matches.size()).arg(countOf(saved.size(), "blueprint"));
+    if (!query.isEmpty()) count += QString(" for “%1”").arg(query);
+    m_libraryCount->setText(count);
+    m_libraryShown->setText(m_libraryFilter->currentText());
+    m_libraryHead->setVisible(!matches.isEmpty());
     if (matches.isEmpty()) {
         m_libraryBody->addStretch(2);
         auto *glyph = label({});
@@ -360,50 +685,139 @@ void BlueprintPanel::refreshLibrary() {
         m_libraryBody->addStretch(3);
         return;
     }
-    m_libraryBody->addSpacing(4);
-    auto *list = listSurface(m_libraryBody);
-    for (const auto &value : std::as_const(matches)) {
-        const auto graph = value.toObject();
-        const auto id = graph["id"].toString();
-        const auto title = graph["name"].toString();
-        QStringList detail;
-        const auto description = graph["description"].toString().simplified();
-        if (!description.isEmpty()) detail << description;
-        QStringList facts;
-        if (graph["nodes"].isArray()) facts << countOf(graph["nodes"].toArray().size(), "node");
-        const auto recent = m_preview->runs(id);
-        if (recent.isEmpty()) facts << "Not run yet";
-        else {
-            const auto run = recent.first().toObject();
-            facts << "Last run " + BlueprintPreview::statusLabel(run["status"].toString()).toLower() + ", " + runTime(run);
-        }
-        detail << facts.join(" · ");
-        auto *row = listRow(list, "layers", QColor(Theme::textSecondary()), title, detail.join('\n'));
-        const auto revision = graph["revision"].toInt();
-        if (revision && graph["dirty"].toBool()) {
-            auto *unsaved = label("Unsaved edits", "blueprintRevision");
-            unsaved->setProperty("state", "warn");
-            row->addWidget(unsaved, 0, Qt::AlignVCenter);
-        }
-        row->addWidget(label(revision ? QString("Revision %1").arg(revision) : QString("Draft"), "blueprintRevision"), 0, Qt::AlignVCenter);
-        auto *duplicateButton = iconAction("copy", "Duplicate blueprint");
-        auto *remove = iconAction("trash", "Delete blueprint");
-        auto *open = action("Open");
-        row->addWidget(duplicateButton);
-        row->addWidget(remove);
-        row->addWidget(open);
-        connect(remove, &Button::clicked, this, [this, id] { deleteBlueprint(id); });
-        connect(open, &Button::clicked, this, [this, id] { openBlueprint(id); });
-        connect(duplicateButton, &Button::clicked, this, [this, graph, id] {
-            if (!m_preview->live() || graph["nodes"].isArray()) { duplicate(graph); return; }
-            m_preview->getBlueprint(id, false, [self = QPointer(this)](const auto &saved, const auto &error) {
-                if (!self) return;
-                if (!error.isEmpty()) Ui::showNotice(self, "Blueprints", error);
-                else self->duplicate(saved);
-            });
-        });
+    // Column widths follow the font, so the larger interface sizes keep every value whole.
+    QLabel headProbe, valueProbe;
+    UiKit::makeEyebrow(&headProbe);
+    valueProbe.setObjectName("hubRowValue");
+    valueProbe.ensurePolished();
+    const auto room = [&](const QString &heading, const QString &widest) {
+        return qMax(valueProbe.fontMetrics().horizontalAdvance(widest) + 14,
+                    headProbe.fontMetrics().horizontalAdvance(heading.toUpper()) + 20);   // letter spacing after the last capital too
+    };
+    int result = room("Result", "Completed");
+    for (const auto &value : std::as_const(matches))
+        result = qMax(result, room("Result", resultText(m_preview->runs(value.toObject()["id"].toString()))));
+    const QStringList headings{"Nodes", "Revision", "Updated", "Last run", "Result"};
+    const QList<int> columns{room("Nodes", "1000"), room("Revision", "Draft"), room("Updated", "just now"),
+                             room("Last run", "just now"), result + 8};   // the badge pads its text
+
+    delete m_libraryHead->layout();
+    qDeleteAll(m_libraryHead->findChildren<QWidget *>(QString(), Qt::FindDirectChildrenOnly));
+    auto *headLayout = new QVBoxLayout(m_libraryHead);
+    headLayout->setContentsMargins(0, 0, 0, 0);
+    headLayout->setSpacing(0);
+    auto *head = new QHBoxLayout;
+    head->setContentsMargins(24, 4, 24, 8);
+    head->setSpacing(10);
+    headLayout->addLayout(head);
+    headLayout->addWidget(UiKit::hairline(Qt::Horizontal, m_libraryHead));
+    auto *nameHead = label("Blueprint", "hubColumnHead");
+    UiKit::makeEyebrow(nameHead);
+    head->addWidget(nameHead, 1);
+    head->addSpacing(kLibraryGutter);
+    for (int i = 0; i < headings.size(); ++i) {
+        auto *heading = libraryCell(headings[i], columns[i], "hubColumnHead");
+        UiKit::makeEyebrow(heading);
+        if (i == headings.size() - 1) heading->setAlignment(Qt::AlignRight | Qt::AlignVCenter);   // over the right-aligned badges
+        head->addWidget(heading);
     }
+    auto *menuHead = new QWidget;
+    menuHead->setFixedWidth(kLibraryMenu);
+    head->addWidget(menuHead);
+
+    for (const auto &value : std::as_const(matches)) addLibraryRow(value.toObject(), columns);
+    m_libraryBody->addSpacing(24);
     m_libraryBody->addStretch();
+    if (focused.isEmpty()) return;
+    for (int i = 0; i < m_libraryBody->count(); ++i)
+        if (auto *row = m_libraryBody->itemAt(i)->widget(); row && row->property("blueprint").toString() == focused)
+            row->setFocus(Qt::OtherFocusReason);
+}
+
+void BlueprintPanel::addLibraryRow(const QJsonObject &graph, const QList<int> &columns) {
+    const auto id = graph["id"].toString();
+    const auto title = graph["name"].toString();
+    const auto revision = graph["revision"].toInt();
+    auto *row = new ListRow("blueprintListRow", [this, id] { openBlueprint(id); }, m_libraryBody->parentWidget());
+    row->setProperty("blueprint", id);
+    row->setAccessibleName(title);
+    UiKit::setRowDivider(row);
+    auto *line = new QHBoxLayout(row);
+    line->setContentsMargins(24, 10, 24, 10);
+    line->setSpacing(10);
+
+    auto *identity = new QVBoxLayout;
+    identity->setSpacing(3);
+    auto *top = new QHBoxLayout;
+    top->setSpacing(8);
+    auto *name = new HubElideLabel("hubModelName", row);
+    name->setFullText(title);
+    name->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);   // its whole width when there is room, eliding below that
+    top->addWidget(name, 0);
+    if (revision && graph["dirty"].toBool()) top->addWidget(UiKit::tag("Unsaved edits", "warn", row), 0, Qt::AlignVCenter);
+    top->addStretch(1);
+    identity->addLayout(top);
+    const auto description = graph["description"].toString().simplified();
+    const auto steps = stepNames(graph["nodes"].toArray());
+    auto *meta = new HubElideLabel("hubRowMeta", row);
+    meta->setFullText(!description.isEmpty() ? description : !steps.isEmpty() ? steps : QString("No description"));
+    identity->addWidget(meta);
+    line->addLayout(identity, 1);
+    line->addSpacing(kLibraryGutter);
+
+    line->addWidget(libraryCell(graph["nodes"].isArray() ? QString::number(graph["nodes"].toArray().size()) : QString("—"), columns[0]));
+    line->addWidget(libraryCell(revision ? QString::number(revision) : QString("Draft"), columns[1]));
+    const auto changed = QDateTime::fromString(graph["updated_at"].toString(), Qt::ISODateWithMs);
+    auto *updated = libraryCell(libraryAge(changed), columns[2]);
+    if (changed.isValid()) updated->setToolTip("Last saved " + changed.toLocalTime().toString("d MMM, h:mm AP"));
+    line->addWidget(updated);
+    const auto runs = m_preview->runs(id);
+    const auto run = runs.first().toObject();
+    auto *last = libraryCell(runs.isEmpty() ? QString("—") : libraryAge(QDateTime::fromMSecsSinceEpoch(run["created"].toInteger())), columns[3]);
+    if (!runs.isEmpty()) last->setToolTip("Last run " + runTime(run));
+    line->addWidget(last);
+    auto *resultCell = new QWidget(row);
+    resultCell->setFixedWidth(columns[4]);
+    auto *resultLayout = new QHBoxLayout(resultCell);
+    resultLayout->setContentsMargins(0, 0, 0, 0);
+    resultLayout->addStretch(1);
+    auto *result = UiKit::badge(resultText(runs), runs.isEmpty() ? QString("muted") : resultTone(run["status"].toString()), resultCell);
+    result->setAccessibleName("Last run: " + result->text());
+    resultLayout->addWidget(result);
+    line->addWidget(resultCell);
+
+    auto *more = iconAction("ellipsis", "Blueprint actions");
+    more->setFixedSize(kLibraryMenu, kLibraryMenu);
+    more->setAutoDefault(true);   // Enter on it opens the menu
+    line->addWidget(more);
+    connect(more, &Button::clicked, this, [this, more, graph] {
+        showLibraryMenu(graph, more->mapToGlobal(QPoint(0, more->height())));
+    });
+    row->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(row, &QWidget::customContextMenuRequested, this, [this, row, graph](const QPoint &at) {
+        showLibraryMenu(graph, row->mapToGlobal(at));
+    });
+    m_libraryBody->addWidget(row);
+    row->show();   // a hidden row cannot take the focus back
+}
+
+void BlueprintPanel::showLibraryMenu(const QJsonObject &graph, const QPoint &globalPosition) {
+    const auto id = graph["id"].toString();
+    QMenu menu(this);
+    menu.addAction("Open", this, [this, id] { openBlueprint(id); });
+    if (graph["revision"].toInt()) menu.addAction("Run", this, [this, id] { showRunTab(id); });
+    menu.addAction("Duplicate", this, [this, graph, id] {
+        if (!m_preview->live() || graph["nodes"].isArray()) { duplicate(graph); return; }
+        m_preview->getBlueprint(id, false, [self = QPointer(this)](const auto &saved, const auto &error) {
+            if (!self) return;
+            if (!error.isEmpty()) Ui::showNotice(self, "Blueprints", error);
+            else self->duplicate(saved);
+        });
+    });
+    addMoveActions(menu.addMenu("Move to project"), id);
+    menu.addSeparator();
+    menu.addAction("Delete blueprint…", this, [this, id] { deleteBlueprint(id); });
+    menu.exec(globalPosition);
 }
 
 void BlueprintPanel::setupCreatePage() {
@@ -423,6 +837,9 @@ void BlueprintPanel::setupCreatePage() {
     form->setContentsMargins(22, 22, 22, 20);
     form->setSpacing(9);
     form->addWidget(label("New blueprint", "blueprintTitle"));
+    m_createProject = label({}, "hubMeta");
+    m_createProject->setObjectName("blueprintCreateProject");
+    form->addWidget(m_createProject);
     form->addSpacing(5);
     m_newName = new QLineEdit;
     m_newName->setMaxLength(60);
@@ -462,6 +879,10 @@ void BlueprintPanel::showCreatePage() {
     m_newName->clear();
     m_newDescription->clear();
     m_createError->hide();
+    // Home opens this page directly, so it says where the blueprint goes.
+    const auto project = m_preview->project(m_preview->projectOf({{"project_id", m_preview->currentProject()}}));
+    m_createProject->setText("In the project “" + project["name"].toString() + "”");
+    m_createProject->setVisible(!project.isEmpty());
     m_pages->setCurrentWidget(m_createPage);
     m_newName->setFocus();
 }
@@ -473,6 +894,7 @@ void BlueprintPanel::createBlueprint() {
     QJsonObject graph{{"id", id}, {"revision", m_preview->live() ? 0 : 1}, {"name", name},
         {"description", m_newDescription->toPlainText().trimmed().left(160)}, {"nodes", QJsonArray{}}, {"edges", QJsonArray{}}};
     if (m_preview->live()) graph["dirty"] = true;
+    if (!m_preview->currentProject().isEmpty()) graph["project_id"] = m_preview->currentProject();
     if (!m_preview->saveBlueprint(graph)) {
         m_createError->setText("The blueprint could not be saved.");
         m_createError->show();
@@ -514,7 +936,7 @@ void BlueprintPanel::deleteBlueprint(const QString &id) {
         m_preview->removeBlueprint(id, [self = QPointer(this), id](const auto &, const auto &error) {
             if (!self) return;
             if (!error.isEmpty()) Ui::showNotice(self, "Blueprints", error);
-            else if (self->m_graph["id"] == id) {
+            else if (self->openId() == id) {
                 self->m_graph = {};
                 self->m_runId.clear();
                 self->showLibrary();
@@ -526,7 +948,7 @@ void BlueprintPanel::deleteBlueprint(const QString &id) {
         Ui::showNotice(this, "Blueprints", "The blueprint could not be deleted.");
         return;
     }
-    if (m_graph["id"].toString() == id) {
+    if (openId() == id) {
         m_graph = {};
         m_runId.clear();
         showLibrary();
@@ -555,22 +977,26 @@ bool BlueprintPanel::saveGraph(QJsonObject graph, bool revision) {
     return true;
 }
 
-void BlueprintPanel::openBlueprint(const QString &id) {
+void BlueprintPanel::openBlueprint(const QString &id, BlueprintTopBar::View view) {
     if (m_preview->live()) {
         const auto nav = ++m_navigation;
-        m_preview->getBlueprint(id, false, [self = QPointer(this), nav](const QJsonObject &graph, const QString &error) {
+        m_preview->getBlueprint(id, false, [self = QPointer(this), nav, view](const QJsonObject &graph, const QString &error) {
             if (!self || nav != self->m_navigation) return;
-            if (!error.isEmpty()) { Ui::showNotice(self, "Blueprints", error); return; }
-            self->showBlueprint(graph);
+            if (!error.isEmpty()) {
+                self->syncProject();   // the tab goes back to the workflow still shown
+                Ui::showNotice(self, "Blueprints", error);
+                return;
+            }
+            self->showBlueprint(graph, view);
         });
         return;
     }
-    showBlueprint(m_preview->blueprint(id));
+    showBlueprint(m_preview->blueprint(id), view);
 }
 
-void BlueprintPanel::showBlueprint(const QJsonObject &graph) {
+void BlueprintPanel::showBlueprint(const QJsonObject &graph, BlueprintTopBar::View view) {
     const auto id = graph["id"].toString();
-    m_canGoBack = false;
+    if (id != openId()) m_runFolder.clear();   // another workflow, back to its project's folder
     m_graph = graph;
     if (m_graph.isEmpty()) return;
     m_selected.clear();  // nothing is selected on open, so the inspector stays out of the way
@@ -585,9 +1011,16 @@ void BlueprintPanel::showBlueprint(const QJsonObject &graph) {
     m_comparison = false;
     m_runSetup->show();
     m_pages->setCurrentWidget(m_workspace);
+    // A workflow always opens inside its own project, wherever it was opened from.
+    const auto entry = findById(m_preview->saved(), id);
+    const auto project = m_preview->projectOf(entry.isEmpty() ? graph : entry);
+    if (!project.isEmpty()) enterProject(project);
+    addWorkflowTab();
+    syncProject();
+    m_explorer->refreshRuns();
     refreshEditor(true);
     showTest();
-    showView(BlueprintTopBar::View::Build);
+    showView(view);
     if (m_preview->live()) {
         m_preview->refreshHistory(id);
         if (!m_runId.isEmpty()) m_preview->loadRun(m_runId);
@@ -613,7 +1046,7 @@ void BlueprintPanel::publish() {
 }
 
 void BlueprintPanel::reloadRevision() {
-    const auto id = m_graph["id"].toString();
+    const auto id = openId();
     if (!Ui::confirmAction(this, "Reload saved revision", "Replace the edits in this draft with the latest saved revision?", "Reload")) return;
     const auto nav = m_navigation;
     m_preview->getBlueprint(id, true, [self = QPointer(this), nav](const auto &saved, const auto &error) {
@@ -844,7 +1277,7 @@ void BlueprintPanel::checkValidation(int issue) {
 
 void BlueprintPanel::showRunMenu(const QPoint &globalPosition) {
     QMenu menu(m_bar);
-    // The test case or sample a canvas run uses, as chosen in Test cases.
+    // The scenario or sample a canvas run uses, as chosen on the Run tab.
     for (auto *combo : {m_scenarioField->isHidden() ? nullptr : m_scenario, m_sampleField->isHidden() ? nullptr : m_sample}) {
         if (!combo) continue;
         for (int i = 0; i < combo->count(); ++i) {
@@ -855,9 +1288,9 @@ void BlueprintPanel::showRunMenu(const QPoint &globalPosition) {
         }
         menu.addSeparator();
     }
-    menu.addAction("Open Test cases…", this, [this] {
+    menu.addAction("Open the Run tab", this, [this] {
         if (m_fullscreenDialog) m_fullscreenDialog->reject();
-        showView(BlueprintTopBar::View::TestCases);
+        showView(BlueprintTopBar::View::Run);
     });
     menu.exec(globalPosition - QPoint(menu.sizeHint().width(), 0));
 }
@@ -896,7 +1329,7 @@ void BlueprintPanel::refreshEditor(bool fit) {
 
 void BlueprintPanel::refreshBar() {
     if (m_graph.isEmpty()) {  // a run whose blueprint is not open
-        m_bar->setActions(false, false, false, m_canGoBack);
+        m_bar->setActions(false, false);
         return;
     }
     const auto revision = m_graph["revision"].toInt();
@@ -906,8 +1339,7 @@ void BlueprintPanel::refreshBar() {
                         revision ? QString("Revision %1%2").arg(revision).arg(dirty ? " · unpublished edits" : "")
                                  : QString("No published revision"),
                         dirty || !revision, !live);
-    // One way back to Conversation is enough.
-    m_bar->setActions(live && dirty, live && dirty && revision, live && revision > 0 && !m_canGoBack, m_canGoBack);
+    m_bar->setActions(live && dirty, live && dirty && revision);
     m_bar->setConnected(!live || m_preview->connected());
     m_bar->setValidation(m_preview->issues(m_graph));
     m_bar->setEditable(true);
@@ -919,9 +1351,13 @@ void BlueprintPanel::showView(BlueprintTopBar::View view) {
     m_bar->setView(view);
     m_views->setCurrentIndex(int(view));
     placeBar();
+    if (view == BlueprintTopBar::View::Run) {
+        m_revisionError.clear();
+        refreshRunOptions();
+    }
     if (view == BlueprintTopBar::View::RunHistory) {
         refreshHistory();
-        m_preview->refreshHistory(m_graph["id"].toString());
+        m_preview->refreshHistory(openId());
     }
 }
 
@@ -940,8 +1376,19 @@ void BlueprintPanel::placeBar() {
 }
 
 void BlueprintPanel::applyCompactRule() {
-    if (m_selected.isEmpty() || m_inspectorPanel->isHidden() || !m_canvas->libraryShown()) return;
-    if (m_canvas->freeArea().width() < 240) m_canvas->setLibraryShown(false);
+    if (m_makingRoom || m_selected.isEmpty() || m_inspectorPanel->isHidden() || !m_canvas->libraryShown()) return;
+    if (m_canvas->freeArea().width() >= 240) return;
+    // The explorer makes room before the node library closes, unless the person asked for it.
+    if (!m_explorerColumn->isHidden() && !m_explorerChosen && width() < kExplorerRoomyPanelWidth) {
+        m_explorerYielded = true;
+        placeExplorer();
+        // Resize the canvas now. Its resize event asks for this rule again before the canvas has its new size.
+        m_makingRoom = true;
+        m_workspace->layout()->activate();
+        m_makingRoom = false;
+        if (m_canvas->freeArea().width() >= 240) return;
+    }
+    m_canvas->setLibraryShown(false);
 }
 
 void BlueprintPanel::refreshInspector() {
@@ -1103,7 +1550,7 @@ void BlueprintPanel::showNodeDetails(const QString &id) {
 }
 
 QJsonObject BlueprintPanel::lastStep(const QString &node) const {
-    const auto runs = m_preview->runs(m_graph["id"].toString());
+    const auto runs = m_preview->runs(openId());
     return runs.isEmpty() ? QJsonObject{} : findById(runs.first().toObject()["steps"].toArray(), node);
 }
 
@@ -1640,14 +2087,12 @@ void BlueprintPanel::leaveFullscreen() {
 
 bool BlueprintPanel::eventFilter(QObject *watched, QEvent *event) {
     if (watched == m_canvas && event->type() == QEvent::Resize) applyCompactRule();
-    if (watched == m_input && event->type() == QEvent::KeyPress) {
-        auto *key = static_cast<QKeyEvent *>(event);
-        if (Shortcuts::sends(key)) {
-            if (!key->isAutoRepeat() && m_start->isEnabled()) startRun();
-            return true;
-        }
-    }
     return QWidget::eventFilter(watched, event);
+}
+
+void BlueprintPanel::resizeEvent(QResizeEvent *event) {
+    QWidget::resizeEvent(event);
+    if (m_explorerColumn) placeExplorer();
 }
 
 void BlueprintPanel::changeEvent(QEvent *event) {
@@ -1660,40 +2105,4 @@ void BlueprintPanel::changeEvent(QEvent *event) {
         refreshRun();
         if (m_bar->view() == BlueprintTopBar::View::RunHistory) refreshHistory();
     });
-}
-
-void BlueprintPanel::setConversationPanel(ConversationRunPanel *panel) {
-    if (m_conversation || !panel) return;
-    m_conversation = panel;
-    m_conversationPage = new QWidget;
-    m_conversationPage->setObjectName("blueprintConversationPage");
-    auto *column = new QVBoxLayout(m_conversationPage);
-    column->setContentsMargins(12, 0, 12, 0);
-    column->setSpacing(10);
-    auto *header = new QHBoxLayout;
-    header->setSpacing(10);
-    auto *back = new Button("Blueprints", m_conversationPage);
-    back->setObjectName("blueprintConversationBack");
-    back->setProperty("themeIcon", "chevron-left");
-    back->setIcon(Theme::coloredIcon("chevron-left", QColor(Theme::textSecondary()), 16));
-    back->setToolTip("Back to the Blueprints library");
-    connect(back, &Button::clicked, this, &BlueprintPanel::showLibrary);
-    header->addWidget(back);
-    header->addWidget(label("Run a workflow", "hubPageTitle"));
-    header->addStretch(1);
-    column->addLayout(header);
-    column->addWidget(panel, 1);
-    m_pages->addWidget(m_conversationPage);
-    connect(panel, &ConversationRunPanel::runRequested, this, &BlueprintPanel::openRun);
-    connect(panel, &ConversationRunPanel::libraryRequested, this, &BlueprintPanel::showLibrary);
-}
-
-void BlueprintPanel::showConversation(const QString &blueprint) {
-    if (!m_conversation) return;
-    m_pages->setCurrentWidget(m_conversationPage);
-    m_conversation->activate(blueprint);
-}
-
-bool BlueprintPanel::showingConversation() const {
-    return m_conversationPage && m_pages->currentWidget() == m_conversationPage;
 }

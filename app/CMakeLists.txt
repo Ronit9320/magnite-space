@@ -99,6 +99,12 @@ set(MAGNITE_SOURCES
     src/panels/blueprintdetails.h
     src/panels/blueprintinspector.cpp
     src/panels/blueprintinspector.h
+    src/panels/blueprintexplorer.cpp
+    src/panels/blueprintexplorer.h
+    src/panels/blueprintlauncher.cpp
+    src/panels/blueprintlauncher.h
+    src/panels/blueprintnewproject.cpp
+    src/panels/blueprintnewproject.h
     src/panels/blueprintlibrarydock.cpp
     src/panels/blueprintlibrarydock.h
     src/panels/blueprintnodedialog.cpp
@@ -107,6 +113,8 @@ set(MAGNITE_SOURCES
     src/panels/blueprintnodefields.h
     src/panels/blueprintpanel.cpp
     src/panels/blueprintpanel.h
+    src/panels/blueprintactivity.cpp
+    src/panels/blueprintactivity.h
     src/panels/blueprintpreview.cpp
     src/panels/blueprintpreview.h
     src/panels/blueprintquickadd.cpp
@@ -117,6 +125,8 @@ set(MAGNITE_SOURCES
     src/panels/blueprintui.cpp
     src/panels/blueprintui.h
     src/panels/conversationrunpanel.cpp
+    src/panels/workflowinputs.cpp
+    src/panels/workflowinputs.h
     src/widgets/blueprintitems.cpp
     src/widgets/blueprintitems.h
     src/widgets/blueprintminimap.cpp
@@ -200,6 +210,7 @@ set(MAGNITE_SOURCES
     src/widgets/clickfeedback.cpp
     src/widgets/clickfeedback.h
     src/widgets/clicksurface.h
+    src/widgets/listrow.h
     src/widgets/modelpicker.cpp
     src/widgets/modelpicker.h
     src/widgets/combobox.cpp

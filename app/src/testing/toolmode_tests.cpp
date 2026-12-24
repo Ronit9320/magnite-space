@@ -7,6 +7,7 @@
 #include "panels/blueprintpreview.h"
 #include "panels/chatbubble.h"
 #include "panels/chatpanel.h"
+#include "panels/workflowinputs.h"
 #include "widgets/attachmenttray.h"
 
 #include <QClipboard>
@@ -221,7 +222,7 @@ void withWriteCard(ToolService &service, const std::function<void(QWidget &)> &i
     BackendClient client;
     client.setBaseUrl(QString("http://127.0.0.1:%1").arg(service.serverPort()));
     BlueprintPreview preview(client, nullptr);
-    ConversationRunPanel panel(&preview, ConversationRunPanel::Mode::Tool);
+    ConversationRunPanel panel(&preview);
     panel.resize(900, 700);
     panel.show();
     pump(200);
@@ -347,7 +348,7 @@ void anUnrecordedActionIsNotCalledCancelled(const Check &check) {
     BackendClient client;
     client.setBaseUrl(QString("http://127.0.0.1:%1").arg(service.serverPort()));
     BlueprintPreview preview(client, nullptr);
-    ConversationRunPanel panel(&preview, ConversationRunPanel::Mode::Tool);
+    ConversationRunPanel panel(&preview);
     panel.resize(900, 700);
     panel.show();
     pump(200);
@@ -367,7 +368,7 @@ void anUnsettledCardIsCheckedAgain(const Check &check) {
     BackendClient client;
     client.setBaseUrl(QString("http://127.0.0.1:%1").arg(service.serverPort()));
     BlueprintPreview preview(client, nullptr);
-    ConversationRunPanel panel(&preview, ConversationRunPanel::Mode::Tool);
+    ConversationRunPanel panel(&preview);
     panel.resize(900, 700);
     panel.show();
     pump(200);
@@ -393,7 +394,7 @@ void aReplyWithoutActionsIsFlagged(const Check &check) {
         BackendClient client;
         client.setBaseUrl(QString("http://127.0.0.1:%1").arg(service.serverPort()));
         BlueprintPreview preview(client, nullptr);
-        ConversationRunPanel panel(&preview, ConversationRunPanel::Mode::Tool);
+        ConversationRunPanel panel(&preview);
         panel.resize(900, 700);
         panel.show();
         pump(200);
@@ -433,7 +434,7 @@ void filesCanBeAttachedToATask(const Check &check) {
     BackendClient client;
     client.setBaseUrl(QString("http://127.0.0.1:%1").arg(service.serverPort()));
     BlueprintPreview preview(client, nullptr);
-    ConversationRunPanel panel(&preview, ConversationRunPanel::Mode::Tool);
+    ConversationRunPanel panel(&preview);
     panel.resize(900, 700);
     panel.show();
     pump(300);
@@ -506,7 +507,8 @@ void filesCanBeAttachedToATask(const Check &check) {
           !transcriptShowsFileText(), "after a follow-up the first message still shows its chip");
 }
 
-// Blueprint mode: "+" fills the chosen workflow's file or folder Input with a path.
+// The Run tab in Blueprints: "+" fills the chosen workflow's file or folder Input with a path. Rewritten
+// (projects, Phase 3): the inputs form moved there from Chat's Blueprint mode.
 void filesFillAWorkflowInput(const Check &check) {
     BlueprintPreview preview(nullptr, false);
     auto input = [&preview](const QString &id, const QString &name, const QString &type) {
@@ -533,19 +535,23 @@ void filesFillAWorkflowInput(const Check &check) {
     const QString reportPath = QFileInfo(dir.filePath("report.txt")).absoluteFilePath();
     const QString inboxPath = QFileInfo(dir.filePath("inbox")).absoluteFilePath();
 
-    ConversationRunPanel panel(&preview, ConversationRunPanel::Mode::Blueprint);
-    panel.resize(900, 650);
+    BlueprintPanel panel(&preview);
+    panel.resize(1060, 720);
     panel.show();
-    panel.activate();
+    openHome(panel, preview);
+    panel.showRunTab();
     pump(200);
-    auto *picker = panel.findChild<QComboBox *>();
+    check(panel.showingRunTab(), "the Run tab opens without a workflow");
+    auto *picker = visibleNamed<QComboBox>(panel, "Workflow");
+    auto *form = panel.findChild<WorkflowInputsForm *>();
     auto *attach = panel.findChild<QPushButton *>("composerAttach");
     auto *tray = panel.findChild<AttachmentTray *>();
     auto *text = panel.findChild<QPlainTextEdit *>("workflowInput");
-    auto *run = visibleButton(panel, "Run workflow");
-    auto *error = panel.findChild<QLabel *>("blueprintError");
-    check(picker && attach && tray && text && run && error, "the Blueprint composer has an attach button");
-    if (!(picker && attach && tray && text && run && error)) return;
+    auto *run = visibleButton(panel, "Start run");
+    auto *error = form ? form->findChild<QLabel *>("blueprintError") : nullptr;
+    check(picker && form && attach && tray && text && run && error, "the Run tab has a workflow picker and an attach button");
+    if (!(picker && form && attach && tray && text && run && error)) return;
+    check(!run->isEnabled() && !form->isVisible(), "it runs nothing until a workflow is chosen");
     auto choose = [&](const QString &id) {
         picker->setCurrentIndex(picker->findData(id));
         pump(100);
@@ -559,14 +565,24 @@ void filesFillAWorkflowInput(const Check &check) {
     };
 
     choose("text-flow");
-    check(!attach->isEnabled() && attach->toolTip() == "This workflow doesn't take files.",
+    check(panel.showingRunTab() && !attach->isEnabled() && attach->toolTip() == "This workflow doesn't take files.",
           "a workflow without a file Input turns + off and says why");
     choose("file-flow");
     check(attach->isEnabled() && text->isVisible(), "a workflow with a file Input turns + on and still lets you type a path");
     tray->addPaths({reportPath});
     pump(100);
     check(chips() == QStringList{"Report: report.txt"}, "attaching fills the file Input and names it on the chip");
-    check(!text->isVisible() && run->isEnabled(), "with its only Input filled, the text box hides and Run is on");
+    check(!text->isVisible() && run->isEnabled(), "with its only Input filled, the text box hides and Start run is on");
+    // From the chip's bottom edge to the attach button: nothing is left where the text box was.
+    const auto gap = [&] {
+        const auto *chips = form->findChild<QWidget *>("attachmentChips");
+        const auto *chip = chips ? chips->findChild<QWidget *>(QString(), Qt::FindDirectChildrenOnly) : nullptr;
+        return chip ? attach->mapTo(form, QPoint()).y() - chip->mapTo(form, QPoint(0, chip->height())).y() : 999;
+    };
+    check(pumpUntil([&] { return gap() <= 24; }, 1500),
+          qPrintable(QString("the form closes up around the attached path (%1 px between them)").arg(gap())));
+    if (const auto folder = qEnvironmentVariable("MAGNITE_TOOLMODE_CAPTURE"); !folder.isEmpty())
+        panel.grab().save(folder + "/run-tab-file.png");
     tray->addPaths({inboxPath});
     pump(100);
     check(error->isVisible() && error->text() == "This workflow doesn't take folders." && chips().size() == 1,
@@ -590,22 +606,34 @@ void filesFillAWorkflowInput(const Check &check) {
     tray->addPaths({inboxPath, reportPath});
     pump(100);
     check(chips() == QStringList{"Inbox: inbox", "Report: report.txt"}, "a dropped folder and file each fill the matching Input");
-    check(!text->isVisible() && run->isEnabled(), "with every Input filled by a chip, Run needs no typing");
+    check(!text->isVisible() && run->isEnabled(), "with every Input filled by a chip, Start run needs no typing");
+    check(form->values() == QJsonObject{{"report", reportPath}, {"inbox", inboxPath}}, "the form's values are the two paths");
 
     // How chips and typed text become the run's inputs.
     Attachment file;
     file.name = "Report: report.txt"; file.path = reportPath; file.kind = "file"; file.input = "report";
     QString problem;
     const QJsonObject contracts{{"report", QJsonObject{{"type", "string"}}}, {"note", QJsonObject{{"type", "string"}}}};
-    const auto merged = ConversationRunPanel::workflowInput(contracts, {file}, "hello", &problem);
+    const auto merged = WorkflowInputsForm::merge(contracts, {file}, "hello", &problem);
     check(problem.isEmpty() && merged == QJsonObject{{"report", reportPath}, {"note", "hello"}},
           "a chip fills its Input and the typed text fills the remaining one");
-    const auto typedOnly = ConversationRunPanel::workflowInput(QJsonObject{{"report", QJsonObject{{"type", "string"}}}}, {},
-                                                               reportPath, &problem);
+    const auto typedOnly = WorkflowInputsForm::merge(QJsonObject{{"report", QJsonObject{{"type", "string"}}}}, {},
+                                                     reportPath, &problem);
     check(problem.isEmpty() && typedOnly == QJsonObject{{"report", reportPath}}, "without a chip, a typed path still works");
 
     choose("text-flow");
     check(chips().isEmpty(), "choosing another workflow drops chips that belonged to the previous one");
+
+    choose("file-flow");
+    text->setPlainText(QString(WorkflowInputsForm::kTextLimit + 1, 'x'));
+    pump(100);
+    check(!run->isEnabled() && !form->isComplete() && form->values().isEmpty() && error->isVisible()
+              && error->text().contains("128,000 characters"),
+          "text past 128,000 characters is refused with a message");
+    text->setPlainText("notes.txt");
+    pump(100);
+    check(run->isEnabled() && form->isComplete() && !error->isVisible() && form->values() == QJsonObject{{"report", "notes.txt"}},
+          "shorter text clears the message and can run");
 }
 
 // Chat and Tool mode switch from a row under the composer of whichever mode is shown. Rewritten (Phase 4):
@@ -614,7 +642,7 @@ void modeButtonsSitUnderTheComposer(const Check &check) {
     BackendClient client;
     BlueprintPreview preview(client, nullptr);
     ChatPanel chat;
-    auto *tool = new ConversationRunPanel(&preview, ConversationRunPanel::Mode::Tool);
+    auto *tool = new ConversationRunPanel(&preview);
     chat.setRunPanels(tool);
     chat.resize(1100, 760);
     chat.show();

@@ -13,6 +13,7 @@
 #include "theme.h"
 #include "widgets/button.h"
 #include "widgets/clicksurface.h"
+#include "widgets/listrow.h"
 #include "widgets/combobox.h"
 #include "widgets/progressbar.h"
 #include "widgets/surface.h"
@@ -685,38 +686,6 @@ QString agoText(const QDateTime &when) {
     return QString("%1y ago").arg(days / 365);
 }
 
-// One model in Discover: the whole row opens the model; Enter opens it too, arrows move between rows.
-class HubRow : public QFrame {
-public:
-    HubRow(std::function<void()> open, QWidget *parent) : QFrame(parent), m_open(std::move(open)) {
-        setObjectName("hubModelRow");
-        setFocusPolicy(Qt::StrongFocus);
-        ClickSurface::install(this, m_open);
-    }
-protected:
-    void keyPressEvent(QKeyEvent *event) override {
-        if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) { m_open(); return; }
-        if (event->key() == Qt::Key_Down || event->key() == Qt::Key_Up) {
-            const auto rows = parentWidget()->findChildren<QFrame *>("hubModelRow", Qt::FindDirectChildrenOnly);
-            QList<QFrame *> shown;
-            for (auto *row : rows) if (!row->isHidden()) shown << row;
-            std::sort(shown.begin(), shown.end(), [](QWidget *a, QWidget *b) { return a->y() < b->y(); });
-            const int at = shown.indexOf(this) + (event->key() == Qt::Key_Down ? 1 : -1);
-            if (at >= 0 && at < shown.size()) shown[at]->setFocus(Qt::TabFocusReason);
-            return;
-        }
-        QFrame::keyPressEvent(event);
-    }
-    void focusInEvent(QFocusEvent *event) override {
-        QFrame::focusInEvent(event);
-        // Keep the focused row in view as the arrows walk the list.
-        for (auto *widget = parentWidget(); widget; widget = widget->parentWidget())
-            if (auto *area = qobject_cast<QScrollArea *>(widget)) { area->ensureWidgetVisible(this, 0, 24); break; }
-    }
-private:
-    std::function<void()> m_open;
-};
-
 QLabel *cell(const QString &text, int width, QWidget *parent, const QString &style = "hubRowValue") {
     auto *value = label(text, style, parent);
     value->setWordWrap(false);
@@ -774,7 +743,7 @@ void ModelHubPanel::renderCards() {
         if (!m_filters.keeps(model, available)) continue;
         ++shown;
         const auto repo = repoId(model);
-        auto *row = new HubRow([this, repo] { openDetails(repo); }, m_rowHost);
+        auto *row = new ListRow("hubModelRow", [this, repo] { openDetails(repo); }, m_rowHost);
         row->setProperty("repo", repo);
         row->setProperty("hubRepo", repo);
         row->setProperty("hubModel", model);
