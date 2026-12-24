@@ -26,7 +26,8 @@ GitHub address changed. Install it by hand once; the data format is the same.
   version.
 - vLLM and Ollama use the model's real context instead of 2,048 tokens, and
   llama.cpp puts as many layers on the GPU as fit instead of always 20.
-- Images in model replies are shown as links; the app never opens them.
+- Images in model replies are shown as links, and HTML in names, tooltips and
+  sample rows as plain text; the app never opens an image from any of them.
 
 ### Fixed
 

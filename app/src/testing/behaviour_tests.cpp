@@ -18,6 +18,11 @@
 #include "panels/datasetimportdialog.h"
 #include "panels/datasethubview.h"
 #include "dataset_downloads.h"
+#include "widgets/docscontentview.h"
+#include <QImage>
+#include <QTemporaryDir>
+#include <QToolTip>
+#include <QVBoxLayout>
 #include <QCheckBox>
 #include <QPointer>
 #include <QSpinBox>
@@ -2105,8 +2110,62 @@ void evaluationCancelChecks() {
     check(ran, "the Evaluate dialog was checked");
 }
 
+// Names, licences, sample rows and dataset cards come from other people: an image written in them is never
+// opened, in a label, a tooltip or the card reader. On Windows `//host/share` would contact that computer.
+void outsideTextChecks() {
+    QTemporaryDir folder;
+    const QString file = folder.filePath("red.png");
+    QImage picture(40, 40, QImage::Format_RGB32);
+    picture.fill(Qt::red);
+    check(folder.isValid() && picture.save(file), "a picture to look for is saved");
+    const auto drawn = [](QWidget *widget) {
+        const QImage image = widget->grab().toImage();
+        for (int y = 0; y < image.height(); ++y)
+            for (int x = 0; x < image.width(); ++x)
+                if (const QColor c = image.pixelColor(x, y); c.red() > 240 && c.green() < 20 && c.blue() < 20) return true;
+        return false;
+    };
+    const auto tip = []() -> QLabel * {
+        for (auto *widget : QApplication::topLevelWidgets())
+            if (widget->inherits("QTipLabel") && widget->isVisible()) return qobject_cast<QLabel *>(widget);
+        return nullptr;
+    };
+    QWidget window;
+    auto *layout = new QVBoxLayout(&window);
+    auto *asked = new QLabel(&window);
+    asked->setTextFormat(Qt::RichText);
+    auto *wrapped = new QLabel(&window);
+    wrapped->setWordWrap(true);
+    auto *selectable = new QLabel(&window);
+    selectable->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    auto *later = new QLabel("plain", &window);
+    auto *reader = new DocsTextView(&window);
+    for (QWidget *widget : std::initializer_list<QWidget *>{asked, wrapped, selectable, later, reader}) layout->addWidget(widget);
+    const QString image = "A name <img src=\"" + file + "\"> here";
+    asked->setText(image);
+    wrapped->setText(image);
+    selectable->setText(image);
+    reader->setReferenceMarkdown("Card ![a](" + file + ")\n\n" + image);
+    window.resize(500, 600);
+    window.show();
+    pump();
+    later->setText(image);
+    pump();
+    check(drawn(asked), "a label that asks for HTML draws its picture (so the checks below can fail)");
+    check(!drawn(wrapped) && !drawn(selectable) && !drawn(later), "a label shows an image tag as text, whenever it is set");
+    check(wrapped->text() == image, "the label keeps the text it was given");
+    check(!drawn(reader), "a dataset card draws no picture");
+    for (const QString &text : {image, QString("<b>x</b>" + image)}) {   // a new tooltip, then the same one with new text
+        QToolTip::showText(window.mapToGlobal(QPoint(10, 10)), text, &window, QRect(), 10000);
+        auto *label = tip();
+        check(label && label->text() == text && !drawn(label), "a tooltip shows an image tag as text");
+    }
+    QToolTip::hideText();
+}
+
 int runBehaviourChecks() {
     failures = 0;
+    outsideTextChecks();
     evaluationCancelChecks();
     modelLabelChecks();
     trainingModelListChecks();

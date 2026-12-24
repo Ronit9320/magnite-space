@@ -272,6 +272,8 @@ set(MAGNITE_SOURCES
     src/widgets/utilizationmeter.h
     src/widgets/versionswitcher.cpp
     src/widgets/versionswitcher.h
+    src/widgets/plaintextlabels.cpp
+    src/widgets/plaintextlabels.h
     src/widgets/wheelguard.cpp
     src/widgets/wheelguard.h
     src/widgets/windowchrome.cpp
