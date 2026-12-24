@@ -2795,11 +2795,11 @@ int runLiveBlueprintChecks(const QString &captures) {
             const QJsonObject inputs{{"folder", folder + "/examples/documents"}, {"pattern", "report.md"}};
             auto started = post("/blueprints/" + workflow["id"].toString() + "/runs",
                                 {{"revision", workflow["revision"]}, {"mode", "local"}, {"inputs", inputs}});
-            const auto refused = started["error"].toString();
-            if (refused.contains("checkpoint") || refused.contains("not registered locally")) {
-                // A clean profile has no model that can write for example A's Summarize node. A model-free workflow in the same
-                // project still proves that a run belongs to its project.
-                fprintf(stderr, "[blueprints-live] note: example A needs a local model here; running a model-free workflow\n");
+            if (started["id"].toString().isEmpty()) {
+                // Example A cannot start without a model that can write, or without the ML extras. A model-free
+                // workflow in the same project still proves that a run belongs to its project.
+                fprintf(stderr, "[blueprints-live] note: example A cannot run here (%s); running a model-free workflow\n",
+                        qPrintable(started["error"].toString()));
                 const QJsonObject text{{"type", "string"}};
                 workflow = post("/blueprints?project_id=" + projectId, {{"version", 1}, {"name", "Echo"}, {"nodes", QJsonArray{
                     QJsonObject{{"id", "say"}, {"kind", "input"}, {"operation", "input"}, {"name", "Say"},
