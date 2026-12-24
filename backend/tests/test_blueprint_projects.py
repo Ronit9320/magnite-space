@@ -666,6 +666,54 @@ class ProjectArchiveTests(ProjectApiTestCase):
         self.assertEqual(response.status_code, status, response.text)
         return response.json()
 
+    def test_unreadable_archives_say_why(self):
+        project = self.create()
+        (Path(project["folder"]) / "a.txt").write_text("hello " * 100)
+        self.save_in(project["id"], child_graph())
+        good = self.export(project["id"]).read_bytes()
+
+        def patched(change):
+            """Every entry's flag bits or compression method, in the local headers and the central directory."""
+            data = bytearray(good)
+            for signature, offset in ((b"PK\x03\x04", 6), (b"PK\x01\x02", 8)):
+                at = data.find(signature)
+                while at >= 0:
+                    change(data, at + offset)
+                    at = data.find(signature, at + 4)
+            return bytes(data)
+
+        def encrypt(data, at):
+            data[at] |= 1
+
+        def unsupported(data, at):
+            data[at + 2:at + 4] = (97).to_bytes(2, "little")
+
+        with zipfile.ZipFile(self.user / f"export-{project['id']}.zip") as archive:
+            entry = archive.getinfo("files/a.txt")
+        start = entry.header_offset + 30 + len(entry.filename)   # Its compressed bytes.
+        damaged = good[:start] + b"\xff" * entry.compress_size + good[start + entry.compress_size:]
+        deep = self.user / "deep.zip"
+        with zipfile.ZipFile(deep, "w") as archive:
+            archive.writestr("magnite-project.json", "[" * 200000)
+        nested = self.user / "nested.zip"
+        with zipfile.ZipFile(nested, "w") as archive:
+            archive.writestr("magnite-project.json", '{"magnite_project": 1, "name": "x"}')
+            archive.writestr("workflows/a.json", "[" * 200000)
+        listed = self.client.get("/blueprints/projects").json()
+        before = sorted(p.name for p in (self.user / "Magnite" / "projects").iterdir())
+        cases = {"encrypted": (patched(encrypt), "password"), "unsupported": (patched(unsupported), "compression"),
+                 "damaged": (damaged, "damaged"), "cut short": (good[:len(good) // 2], "zip"),
+                 "deep manifest": (deep.read_bytes(), ""), "deep workflow": (nested.read_bytes(), "")}
+        for name, (data, reason) in cases.items():
+            with self.subTest(name):
+                path = self.user / "bad.zip"
+                path.write_bytes(data)
+                detail = self.import_zip(path, status=422)["detail"]
+                self.assertIn("cannot be imported", detail)
+                self.assertIn(reason, detail)
+        self.assertEqual(sorted(p.name for p in (self.user / "Magnite" / "projects").iterdir()), before)
+        self.assertEqual(self.client.get("/blueprints/projects").json(), listed)
+
     def test_round_trip_keeps_workflows_and_files(self):
         project = self.create(description="Sort mail", tint="purple")
         folder = Path(project["folder"])

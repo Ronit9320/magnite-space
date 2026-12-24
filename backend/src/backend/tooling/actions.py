@@ -625,11 +625,23 @@ def _decode(chunks: list[bytes]) -> str:
 LIST_LIMIT = 500
 
 
+def _entry(item: Path) -> tuple[bool, str]:
+    """Whether a folder entry is itself a folder, and its line in a listing. One entry that cannot be read,
+    such as a link to nowhere, never hides the others."""
+    try:
+        info = item.stat()
+    except (OSError, RuntimeError):
+        return False, f"{item.name}  ({'broken link' if os.path.islink(item) else 'cannot be read'})"
+    if stat.S_ISDIR(info.st_mode):
+        return True, item.name + "/"
+    return False, f"{item.name}  ({info.st_size} bytes)"
+
+
 def _read(path: Path) -> str:
     if path.is_dir():
-        entries = sorted(path.iterdir(), key=lambda item: (not item.is_dir(), item.name.lower()))
-        lines = [item.name + ("/" if item.is_dir() else f"  ({item.stat().st_size} bytes)")
-                 for item in entries[:LIST_LIMIT]]
+        entries = sorted((not folder, name.lower(), line) for name, (folder, line) in
+                         ((item.name, _entry(item)) for item in path.iterdir()))
+        lines = [line for _, _, line in entries[:LIST_LIMIT]]
         if len(entries) > LIST_LIMIT:
             lines.append(f"[... {len(entries) - LIST_LIMIT} more entries ...]")
         return "\n".join(lines) or "(empty folder)"
@@ -670,6 +682,8 @@ def _append(action: PreparedAction, addition: bytes) -> None:
 # Half the 32 MiB run trace, so the rows can still pass on to the next step, which records them again.
 READ_FILES_LIMIT = 8 * 1024**2
 _EXTRACTED = ("pdf", "html", "htm")
+# The extractors load the whole document, so a larger one is reported instead of opened.
+EXTRACT_LIMIT = 64 * 1024**2
 
 
 def _read_files(action: PreparedAction, stop: Event) -> ActionResult:
@@ -681,19 +695,24 @@ def _read_files(action: PreparedAction, stop: Event) -> ActionResult:
             return ActionResult("cancelled")
         # Read the pinned, resolved file, never a link that may have been retargeted since approval.
         row = {"path": str(Path(action.target) / name), "name": name}
-        with path.open("rb") as handle:
-            head = handle.read(4096)
         suffix = path.suffix.lower().lstrip(".")
         if suffix in _EXTRACTED:
             # PDF and HTML go through the Knowledge extractors; other files keep their own text.
             try:
+                if (size := path.stat().st_size) > EXTRACT_LIMIT:
+                    raise ValueError(f"The document is larger than {EXTRACT_LIMIT // 1024**2} MB ({size} bytes)")
                 row["text"] = extract_text(str(path), "html" if suffix == "htm" else suffix)
             except Exception as exc:  # A scanned, damaged or unsupported document is one row, not a failed step.
                 row.update(text="", skipped="unreadable", error=str(exc) or type(exc).__name__)
-        elif b"\0" in head:
-            row.update(text="", skipped="binary")
         else:
-            row["text"] = path.read_bytes().decode("utf-8", "replace")
+            with path.open("rb") as handle:
+                data = handle.read(4096)
+                if b"\0" in data:
+                    row.update(text="", skipped="binary")
+                else:
+                    # One byte past what is left is enough to know the files are too large together.
+                    data += handle.read(max(0, READ_FILES_LIMIT - total + 1 - len(data)))
+                    row["text"] = data.decode("utf-8", "replace")
         total += len(row["text"].encode("utf-8"))
         if total > READ_FILES_LIMIT:
             raise ValueError(f"The matching files hold more than {READ_FILES_LIMIT // 1024**2} MiB of text together")

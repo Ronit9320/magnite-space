@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 import logging
 from pathlib import Path
 import sqlite3
-from threading import Event, RLock, Timer
+from threading import Event, Lock, RLock, Timer
 from time import monotonic
 from uuid import uuid4
 
@@ -33,6 +34,8 @@ from backend.tooling.approvals import ToolBroker
 
 logger = logging.getLogger(__name__)
 _MAX_ACTIVE = 8
+# Triggered runs, most of them possibly waiting for a person, are counted apart from a person's own runs.
+_MAX_TRIGGERED = 32
 SAVE_RETRY_SECONDS = 2.0
 # A trigger's run has no one watching, so an approval it needs waits up to 12 hours for a person.
 UNATTENDED_APPROVAL_S = 12 * 3600
@@ -64,6 +67,7 @@ class _Job:
     tool_engine: BaseEngine | None = None
     stop: Event = field(default_factory=Event)
     step_started: float | None = None
+    has_turn: bool = False  # A triggered run's hold on the runner's turn.
 
 
 def _finished_step(step: Step, status: StepStatus, at, duration: float | None,
@@ -95,9 +99,11 @@ class BlueprintRunner:
         self._working = 0
         self._recover()
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="blueprint")
-        # Triggered runs get their own worker: one that waits hours for a person must not hold up
-        # the runs, tests and evaluations a person starts. They still run one at a time.
-        self._triggered = ThreadPoolExecutor(max_workers=1, thread_name_prefix="blueprint-trigger")
+        # Triggered runs get their own workers: one that waits hours for a person must not hold up the runs
+        # a person starts, nor the other triggered runs. Whoever has the turn works; a run that waits for an
+        # approval gives it up, so triggered runs still work one at a time.
+        self._triggered = ThreadPoolExecutor(max_workers=_MAX_TRIGGERED, thread_name_prefix="blueprint-trigger")
+        self._turn = Lock()
         self.scheduler = Scheduler(self)
         self._evaluations: dict[str, Event] = {}
         self.store.interrupt_evaluations()
@@ -308,7 +314,8 @@ class BlueprintRunner:
         with self._lock:
             if self._closing:
                 raise RunnerUnavailable("The Blueprint runner is shutting down")
-            if len(self._jobs) >= _MAX_ACTIVE:
+            alike = sum((job.snapshot.trigger_id is None) == (trigger is None) for job in self._jobs.values())
+            if alike >= (_MAX_ACTIVE if trigger is None else _MAX_TRIGGERED):
                 raise RunnerUnavailable("The Blueprint run queue is full")
             self.store.create_run(run, snapshot, list(job.steps.values()))
             self._jobs[run.id] = job
@@ -407,11 +414,37 @@ class BlueprintRunner:
             if run.id in self._jobs and not self._closing:
                 self._save(run, steps, results_json, retrying=True)
 
+    def _take_turn(self, job: _Job) -> None:
+        """Wait until no other triggered run is working. A stopped run leaves without the turn."""
+        while not job.stop.is_set():
+            if self._turn.acquire(timeout=0.15):
+                job.has_turn = True
+                return
+
+    def _give_turn(self, job: _Job) -> None:
+        if job.has_turn:
+            job.has_turn = False
+            self._turn.release()
+
+    @contextmanager
+    def _waiting(self, job: _Job, session: BlueprintSession | None):
+        """While a triggered run waits for a person: free its model, which loads again when needed, and let
+        the other triggered runs work."""
+        if session is not None:
+            session.close()
+        self._give_turn(job)
+        try:
+            yield
+        finally:
+            self._take_turn(job)
+
     def _work(self, job: _Job) -> None:
         session = BlueprintSession() if job.run.mode == "local" else None
         with self._lock:
             self._working += 1
         try:
+            if job.snapshot.trigger_id is not None:
+                self._take_turn(job)
             self._run_graph(job, session)
         except sqlite3.Error as exc:
             logger.warning("Run %s stopped because storage failed: %s", job.run.id, exc)
@@ -428,6 +461,7 @@ class BlueprintRunner:
                 if session is not None:
                     session.close()
             finally:
+                self._give_turn(job)
                 with self._lock:
                     self._working -= 1
 
@@ -463,7 +497,8 @@ class BlueprintRunner:
             datasets=self.resolver.datasets,
             approve=lambda node_id, proposal, **options: self.broker.perform(
                 job.run.id, node_id, proposal, Path(directory), job.stop, standing=job.snapshot.standing,
-                ttl=UNATTENDED_APPROVAL_S if job.snapshot.trigger_id else None, **options),
+                ttl=UNATTENDED_APPROVAL_S if job.snapshot.trigger_id else None,
+                waiting=(lambda: self._waiting(job, session)) if job.snapshot.trigger_id else nullcontext, **options),
             reject=lambda node_id, kind, action, reason: self.broker.reject(job.run.id, node_id, kind, action, reason))
         for index, node_id in enumerate(job.graph.order):
             node = job.graph.nodes[node_id]

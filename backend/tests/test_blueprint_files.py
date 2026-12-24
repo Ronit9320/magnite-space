@@ -5,8 +5,10 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+import tracemalloc
 import unittest
 from pathlib import Path
+from threading import Event
 from unittest.mock import patch
 
 from backend.tooling import actions
@@ -342,6 +344,64 @@ def _never():
     from threading import Event
 
     return Event()
+
+
+class ReadLimitTests(unittest.TestCase):
+    def setUp(self):
+        self.folder = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+
+    def read_files(self):
+        action = actions.prepare({"action": "read-files", "target": str(self.folder), "pattern": "*"}, self.folder)
+        return actions.execute(action, Event())
+
+    @unittest.skipIf(os.name == "nt", "needs symbolic links")
+    def test_listing_a_folder_survives_broken_and_looping_links(self):
+        (self.folder / "kept.txt").write_text("hello")
+        (self.folder / "sub").mkdir()
+        (self.folder / "gone").symlink_to(self.folder / "missing")
+        (self.folder / "loop").symlink_to(self.folder / "loop")
+        action = actions.prepare({"action": "read", "target": str(self.folder)}, self.folder)
+        self.assertEqual(actions.execute(action, Event()).output.splitlines(),
+                         ["sub/", "gone  (broken link)", "kept.txt  (5 bytes)", "loop  (broken link)"])
+
+    @unittest.skipIf(os.name == "nt" or getattr(os, "geteuid", lambda: 1)() == 0, "needs folder permissions")
+    def test_listing_a_folder_whose_entries_cannot_be_opened(self):
+        locked = self.folder / "locked"
+        locked.mkdir()
+        (locked / "a.txt").write_text("x")
+        locked.chmod(0o444)  # Names can be read, the entries cannot.
+        self.addCleanup(locked.chmod, 0o755)
+        self.assertEqual(actions._read(locked), "a.txt  (cannot be read)")
+
+    def test_a_huge_file_is_refused_without_loading_it(self):
+        with (self.folder / "huge.log").open("wb") as handle:
+            handle.write(b"text")
+            handle.truncate(400 * 1024**2)   # Sparse: takes no disk space.
+            handle.seek(4)
+            handle.write(b"x" * 5000)        # No NUL near the start, so it counts as text.
+        tracemalloc.start()
+        self.addCleanup(tracemalloc.stop)
+        with self.assertRaisesRegex(ValueError, "more than 8 MiB"):
+            self.read_files()
+        self.assertLess(tracemalloc.get_traced_memory()[1], 32 * 1024**2)
+
+    def test_the_limit_counts_all_files_together(self):
+        (self.folder / "a.txt").write_text("x" * 6)
+        (self.folder / "b.txt").write_text("y" * 4)
+        with patch.object(actions, "READ_FILES_LIMIT", 10):
+            self.assertEqual([row["text"] for row in self.read_files().data], ["x" * 6, "y" * 4])
+            (self.folder / "c.txt").write_text("z")
+            with self.assertRaisesRegex(ValueError, "more than"):
+                self.read_files()
+
+    def test_a_document_too_large_to_extract_is_one_unreadable_row(self):
+        (self.folder / "a.html").write_text("<p>" + "x" * 50 + "</p>")
+        (self.folder / "b.txt").write_text("fine")
+        with patch.object(actions, "EXTRACT_LIMIT", 20):
+            rows = self.read_files().data
+        self.assertEqual((rows[0]["skipped"], rows[0]["text"]), ("unreadable", ""))
+        self.assertIn("larger than", rows[0]["error"])
+        self.assertEqual(rows[1]["text"], "fine")
 
 
 if __name__ == "__main__":

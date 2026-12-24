@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import OrderedDict
+from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 import hashlib
@@ -10,7 +11,7 @@ import json
 from pathlib import Path
 from threading import Condition, Event
 from time import monotonic
-from typing import Annotated, Callable, Literal
+from typing import Annotated, Callable, ContextManager, Literal
 from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, StringConstraints
@@ -204,12 +205,14 @@ class ToolBroker:
 
     def perform(self, run_id: str, node_id: str, proposal, directory: Path, stop: Event, *,
                 standing=(), ttl: float | None = None, alive: Callable[[], bool] | None = None,
-                record_refusal: bool = False) -> dict:
+                record_refusal: bool = False, waiting: Callable[[], ContextManager] = nullcontext) -> dict:
         """Only a worker that owns a resolved proposal may claim and execute it.
 
         A standing approval that matches the exact action executes it without a person; ttl lets an
         unattended run wait longer. ``alive`` reports whether whoever asked can still use the result.
         ``record_refusal`` lists a proposal refused before approval, as Tool mode shows them.
+        ``waiting`` is entered while a person decides and left before the action is claimed, so a run can
+        let others work meanwhile and take its turn back first.
         """
         try:
             action = actions.prepare(proposal, directory)
@@ -236,6 +239,8 @@ class ToolBroker:
             self._pending[item.id] = pending
         try:
             if item.status != "executing":
+                with waiting():
+                    self._await_claim(item, pending, stop, alive, decide_only=True)
                 item = self._await_claim(item, pending, stop, alive)
             result = None
             reason = None
@@ -285,7 +290,9 @@ class ToolBroker:
                 self._pending.pop(item.id, None)
 
     def _await_claim(self, item: Approval, pending: _Pending, stop: Event,
-                     alive: Callable[[], bool] | None) -> Approval:
+                     alive: Callable[[], bool] | None, *, decide_only: bool = False) -> Approval:
+        """Wait until the approval is settled or claimed for execution, which happens once. ``decide_only``
+        returns as soon as it is approved, without claiming it."""
         with self._condition:
             while True:
                 with connection(self.db) as conn:
@@ -298,10 +305,13 @@ class ToolBroker:
                     elif alive is not None and not alive():
                         # Nothing can use the result, so not even an approved action runs.
                         item.status, item.outcome = "cancelled", "bridge_stopped"
+                    elif item.status == "approved":
+                        # Decided in time, even if the run's turn came after the deadline.
+                        if decide_only:
+                            return item
+                        item.status = "executing"
                     elif pending.deadline <= monotonic():
                         item.status = "expired"
-                    elif item.status == "approved":
-                        item.status = "executing"
                     if item.status != "pending":
                         _write(conn, item)
                         return item

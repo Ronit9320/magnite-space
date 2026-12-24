@@ -5,6 +5,7 @@ plus ``magnite-project.json`` so Open folder… can find the project again after
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -12,9 +13,15 @@ import re
 import stat
 import tempfile
 import zipfile
+import zlib
 
 from backend.paths import app_home
 from backend.tooling.actions import _protected, _same
+
+try:
+    from lzma import LZMAError
+except ImportError:  # A Python built without lzma cannot open such an archive at all.
+    LZMAError = zlib.error
 
 MANIFEST = "magnite-project.json"
 _SLUG_LIMIT = 60
@@ -161,6 +168,33 @@ def write_archive(target: Path, manifest: dict, workflows: dict[str, str], folde
             archive.write(path, name)
 
 
+@contextmanager
+def _reading(name: str):
+    """Turn what zipfile raises for a member it cannot read into a reason a person can act on."""
+    try:
+        yield
+    except NotImplementedError as exc:
+        raise ValueError(f"{name} uses a compression method Magnite cannot read. Zip the project again without "
+                         "special compression") from exc
+    except RuntimeError as exc:  # Also a Python without that decompressor.
+        raise ValueError(f"{name} cannot be opened: {exc}") from exc
+    except (zipfile.BadZipFile, zlib.error, LZMAError, EOFError) as exc:
+        raise ValueError(f"the archive is damaged at {name}") from exc
+
+
+def _read_json(archive: zipfile.ZipFile, name: str) -> dict:
+    """A member that must hold a JSON object."""
+    with _reading(name):
+        data = archive.read(name)
+    try:
+        value = json.loads(data)
+    except (ValueError, RecursionError) as exc:
+        raise ValueError(f"{name} in the archive cannot be read") from exc
+    if not isinstance(value, dict):
+        raise ValueError(f"{name} in the archive cannot be read")
+    return value
+
+
 def _safe_member(entry: zipfile.ZipInfo) -> PurePosixPath:
     # ZipInfo turns backslashes into slashes on Windows: check the raw name first.
     name = entry.orig_filename
@@ -170,8 +204,8 @@ def _safe_member(entry: zipfile.ZipInfo) -> PurePosixPath:
     return path
 
 
-def read_archive(archive: zipfile.ZipFile) -> tuple[dict, dict[str, str], list[tuple[zipfile.ZipInfo, str]]]:
-    """Check every member before anything is written. Returns the manifest, workflow JSON by old id, and the
+def read_archive(archive: zipfile.ZipFile) -> tuple[dict, dict[str, dict], list[tuple[zipfile.ZipInfo, str]]]:
+    """Check every member before anything is written. Returns the manifest, workflow graphs by old id, and the
     file members with their paths inside the project folder."""
     workflows, files, seen, total = {}, [], set(), 0
     entries = archive.infolist()
@@ -185,6 +219,8 @@ def read_archive(archive: zipfile.ZipFile) -> tuple[dict, dict[str, str], list[t
         total += entry.file_size
         if total > ARCHIVE_LIMIT:
             raise _too_large()
+        if entry.flag_bits & 0x1:
+            raise ValueError("it is protected with a password. Export the project again, or zip it without one")
         if entry.is_dir():
             continue
         if path.parts[0] == "files" and len(path.parts) > 1:
@@ -192,14 +228,11 @@ def read_archive(archive: zipfile.ZipFile) -> tuple[dict, dict[str, str], list[t
         elif path.parts[0] == "workflows" and len(path.parts) == 2 and path.suffix == ".json":
             if entry.file_size > _WORKFLOW_LIMIT:
                 raise ValueError(f"{entry.filename} is larger than 16 MB")
-            workflows[path.stem] = archive.read(entry).decode("utf-8")
+            workflows[path.stem] = _read_json(archive, entry.filename)
     if MANIFEST not in seen:
         raise ValueError("This is not a Magnite project archive (it has no magnite-project.json)")
-    try:
-        manifest = json.loads(archive.read(MANIFEST))
-    except ValueError as exc:
-        raise ValueError("The archive's magnite-project.json cannot be read") from exc
-    if not isinstance(manifest, dict) or manifest.get("magnite_project") != 1:
+    manifest = _read_json(archive, MANIFEST)
+    if manifest.get("magnite_project") != 1:
         raise ValueError("This is not a Magnite project archive")
     return manifest, workflows, files
 
@@ -211,6 +244,6 @@ def extract_files(archive: zipfile.ZipFile, files: list[tuple[zipfile.ZipInfo, s
         if not target.is_relative_to(root):
             raise ValueError(f"The archive has an unsafe file name: {entry.orig_filename!r}")
         target.parent.mkdir(parents=True, exist_ok=True)
-        with archive.open(entry) as source, target.open("xb") as destination:
+        with _reading(relative), archive.open(entry) as source, target.open("xb") as destination:
             while chunk := source.read(1024 * 1024):
                 destination.write(chunk)

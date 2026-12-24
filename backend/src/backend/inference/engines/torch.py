@@ -4,7 +4,7 @@ import threading
 from contextlib import aclosing, nullcontext
 from typing import AsyncIterator
 
-from backend.inference.engines.base import BaseEngine, EngineUnloaded
+from backend.inference.engines.base import FALLBACK_CONTEXT, BaseEngine, EngineUnloaded, trained_context
 from backend.inference.engines.streaming import threaded_stream
 
 
@@ -179,7 +179,10 @@ class TorchPeftEngine(BaseEngine):
         def generate():
             try:
                 with torch.inference_mode():
-                    self._model.generate(**inputs, **gen_kwargs)
+                    result = self._model.generate(**inputs, **gen_kwargs)
+                produced = result.shape[1] - inputs["input_ids"].shape[1]
+                self.finish_reason = ("length" if produced >= gen_kwargs["max_new_tokens"]
+                                      and int(result[0, -1]) not in self._end_ids() else "stop")
             except Exception as exc:
                 errors.append(exc)
             finally:
@@ -198,6 +201,11 @@ class TorchPeftEngine(BaseEngine):
             worker.join()
         if errors:
             raise errors[0]
+
+    def _end_ids(self) -> set[int]:
+        ids = getattr(getattr(self._model, "generation_config", None), "eos_token_id", None)
+        ids = ids if isinstance(ids, (list, tuple)) else [ids]
+        return {int(i) for i in (*ids, self._tokenizer.eos_token_id) if i is not None}
 
     async def _stream(self, prompt: str, kwargs: dict) -> AsyncIterator[str]:
         async with aclosing(threaded_stream(lambda stop: self._produce(prompt, kwargs, stop))) as stream:
@@ -247,7 +255,7 @@ class TorchPeftEngine(BaseEngine):
         model = self._model
         if model is None:
             raise EngineUnloaded("The model was unloaded")
-        return int(getattr(model.config, "max_position_embeddings", 2048))
+        return trained_context(model.config) or FALLBACK_CONTEXT
 
     def unload(self) -> None:
         super().unload()
