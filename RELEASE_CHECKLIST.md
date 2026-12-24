@@ -2,10 +2,8 @@
 
 Prepared 2026-09-29 from AGENTS.md, the local BUILD_PLAN.md, README, the dated audit and its follow-up, and targeted source review. This is a release plan, not a new full code audit or a fresh test certification.
 
-Roadmap updated 2026-10-22: v0.1 targets open-source previews for Windows,
-macOS, and Linux. Subsequent milestones build toward a stable v1.0 local AI
-workbench. The roadmap below records planned work, not completed features or
-new platform verification.
+Planned releases and their target dates are in [the roadmap](ROADMAP.md). This file
+tracks release checks only.
 
 ## v0.2-preview (magnite-spacev0.2) — release gate
 
@@ -166,38 +164,7 @@ publishing each applicable artifact.
   core workflow, repeat use, and requested improvements. Collect feedback
   voluntarily; these goals do not introduce automatic telemetry.
 
-## Staged roadmap — v0.1 to v1.0
-
-Milestone numbers are proposed planning labels, not deadlines. Release useful
-increments after their acceptance checks pass; feedback can refine the scope.
-The following roadmap is available in this public checklist so a fresh clone
-does not depend on local-only planning files.
-
-| Milestone | Planned outcome | Acceptance focus |
-| --- | --- | --- |
-| v0.1 previews | Open-source base features on Windows, macOS, and Linux | Each platform completes the core workflow and its publication gates |
-| v0.2 — guided setup | Hardware-aware onboarding, dependency checks, supported recipes, dataset preview, progress/retry, diagnostics, and durable chat | A new user can reach a useful result on a declared configuration without maintainer help |
-| v0.3 — seamless training and adapters | One-click training after preflight, automatic matching-base/engine selection, reusable configurations, and base-versus-adapter evaluation | Train → compare → try adapter works without manually finding files or reconstructing settings |
-| v0.4 — RAG engine update | Measured retrieval/embedding improvements, inspectable sources, safe reindexing, ingestion jobs, and documented corpus limits | A representative corpus passes relevance, context, cancellation, and lifecycle checks |
-| v0.5 — local agents preview | Local-model agent execution, explicit tool permissions, RAG tools, run traces, stop controls, and saved agent configurations | A bounded task works with a base model or compatible adapter; denied and cancelled actions remain controlled |
-| v0.6–v0.x — integration and beta | Reproducible experiments, evaluation/reporting, advanced controls, cross-platform hardening, and additional validated features | Learner, builder, and researcher workflows are tested together; beta scope is frozen before v1.0 |
-| v1.0 — stable workbench | Integrated hardware-aware setup, training, evaluation, adapters, inference, RAG, and agents | All committed roadmap capabilities meet the stable release gates below |
-
-- [ ] Validate onboarding and training recipes with learners and independent builders.
-- [ ] Define held-out evaluation tasks and record meaningful base/adapter results.
-- [ ] Benchmark the current RAG engine before choosing an upgrade or replacement;
-  select storage/indexing changes from measured relevance and scale requirements.
-- [ ] Add agent tooling incrementally, with model capability checks, explicit
-  permissions for file/command actions, visible traces, and recovery tests.
-- [ ] Add research workflows: dataset/model/configuration provenance, seeds,
-  experiment comparison, evaluation exports, and inspectable artifacts.
-- [ ] Maintain an additional-feature backlog with user need, dependencies,
-  acceptance criteria, and a target milestone. More features are expected;
-  undefined ideas are not silently included in the v1.0 completion promise.
-- [ ] Review feedback after each milestone and freeze the final v1.0 scope
-  before beta. Move unfinished or unvalidated ideas to a later release explicitly.
-
-### v1.0 stable release gates
+## v1.0 stable release gates
 
 - [ ] Integrate all agreed milestone capabilities into complete workflows.
 - [ ] Verify supported Windows, macOS, and Linux configurations with native
@@ -210,7 +177,7 @@ does not depend on local-only planning files.
   security reporting, release evidence, and contributor onboarding.
 - [ ] Review sustainability and any commercial offering using actual feedback;
   preserve the open-source v0.1 foundation. Pricing or a paid edition is not
-  assumed by this roadmap.
+  assumed by the [roadmap](ROADMAP.md).
 
 ## Existing baseline — preserve, do not rebuild
 
@@ -352,7 +319,7 @@ the complete v0.1 rollout.
 - Public/LAN inference serving and a full OpenAI-compatible API.
 - Native vLLM multi-LoRA and llama.cpp adapter conversion/hot-switching.
 - Seamless guided training, advanced evaluation, RAG engine upgrades, and agents
-  are scheduled through the post-v0.1 milestones above.
+  belong to later releases; see the [roadmap](ROADMAP.md).
 - A vector-database replacement without measured need; RAG upgrades start with benchmarks.
 - Additional features without defined acceptance criteria.
 
@@ -366,7 +333,7 @@ roadmap unless separately scoped. They are not prerequisites for v1.0.
 3. Establish CI and close supported-workflow hardening gaps.
 4. Run candidate verification; finish screenshots, examples, release notes, and known limitations.
 5. Publish the source preview only after all P0 items are complete or explicitly narrowed by documented release scope. Release the v0.1 Windows, macOS, and Linux packages as their separate gates pass.
-6. Gather feedback and deliver the staged roadmap; freeze and verify the integrated v1.0 scope before its stable release.
+6. Gather feedback and deliver the [roadmap](ROADMAP.md); freeze and verify the integrated v1.0 scope before its stable release.
 
 Product decisions still needed during execution: private reporting contact, final
 supported OS/hardware matrix per preview, platform rollout order, and initial

@@ -23,6 +23,7 @@ LoRA fine-tuning, streaming inference and chat over your own documents.
 [Workflows](docs/WORKFLOWS.md) ·
 [Local API](docs/LOCAL_API.md) ·
 [Limitations](docs/LIMITATIONS.md) ·
+[Roadmap](ROADMAP.md) ·
 [Contributing](CONTRIBUTING.md)
 
 <br>
@@ -241,7 +242,7 @@ Details, backups and deletion: [storage and privacy](docs/STORAGE_AND_PRIVACY.md
 | [Local API](docs/LOCAL_API.md) | [Release pipeline](docs/development/RELEASE_PIPELINE.md) |
 | [Storage and privacy](docs/STORAGE_AND_PRIVACY.md) | [Native package evidence](docs/development/NATIVE_PACKAGES.md) |
 | [Troubleshooting](docs/TROUBLESHOOTING.md) | [Release checklist](RELEASE_CHECKLIST.md) |
-| [Known limitations](docs/LIMITATIONS.md) | [Release notes](docs/release/RELEASE_NOTES.md) · [Changelog](CHANGELOG.md) |
+| [Known limitations](docs/LIMITATIONS.md) · [Roadmap](ROADMAP.md) | [Release notes](docs/release/RELEASE_NOTES.md) · [Changelog](CHANGELOG.md) |
 
 ## Contributing
 
