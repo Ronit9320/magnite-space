@@ -2,7 +2,7 @@
 
 This guide covers **magnite-spacev0.3 (v0.3-preview)**, a development preview
 for Linux, macOS and Windows. It is not published yet: until it is, the
-[releases page](https://github.com/Ronit9320/magnite_llm/releases) has
+[releases page](https://github.com/Ronit9320/magnite-space/releases) has
 v0.2-preview, so use that version in the file names below. Each package
 bundles Qt and its own Python runtime and updates itself
 from Settings → Updates. Source builds are described below.
@@ -19,7 +19,8 @@ Compare each download with the release's `SHA256SUMS` before opening it. The
 macOS and Windows packages are not signed with Apple or Microsoft certificates
 yet, so both systems warn on first launch; the linked guides explain the steps.
 Linux and Windows packages run models on the CPU; the macOS package uses the
-Apple GPU (Metal/MPS). Blueprints and Tool mode are not included in v0.2-preview.
+Apple GPU (Metal/MPS). Blueprints and Tool mode are included from v0.3-preview on;
+their packages carry the Node.js and Pi that Tool mode needs.
 
 ## Requirements
 
@@ -42,8 +43,8 @@ that the existing developer environment proves reproducible installation.
 ## Source build
 
 ```bash
-git clone https://github.com/Ronit9320/magnite_llm.git
-cd magnite_llm
+git clone https://github.com/Ronit9320/magnite-space.git
+cd magnite-space
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -e 'backend[ml]'
@@ -62,9 +63,9 @@ platform-specific `requirements-*.txt` and full `constraints-*.txt` locks under
 jobs installed and tested those locked runtimes. This does not lock an
 unconstrained editable install or establish every GPU configuration.
 
-Blueprints and Tool mode are switched off on release branches such as
-`release/magnite-spacev0.2` (see `backend/src/backend/_features.py`). On `dev`,
-Tool mode in a source checkout needs Node 22.19 or later and
+Blueprints and Tool mode are switched on or off for a build in
+`backend/src/backend/_features.py`. Tool mode in a source checkout needs
+Node 22.19 or later and
 `npm ci --ignore-scripts --prefix backend/src/backend/tooling/pi`; packages
 built with the features on include their own Node and Pi.
 Blueprints and Tool mode
@@ -124,6 +125,10 @@ and your data stays where it is.
   rolled back.
 - v0.1-preview cannot update to v0.2-preview or later in place (the data format changed).
   Download the new AppImage; it opens your existing data.
+- v0.2-preview cannot update to v0.3-preview from inside the app: the project's GitHub
+  address changed, and v0.2 accepts updates only from the old one, so its check ends
+  with an error. Download v0.3-preview from the releases page and install it once by
+  hand; it opens your existing data, and later updates work from inside the app again.
 
 For source builds: stop running jobs and close the app. Back up the application
 store and note cache locations first. Reinstall the editable backend and rebuild

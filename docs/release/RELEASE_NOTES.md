@@ -13,8 +13,8 @@ care about.
 | Platform | File | Notes |
 | --- | --- | --- |
 | Linux x86-64 | `Magnite-v0.3-preview-linux-x86_64.AppImage` | glibc 2.35 or newer (Ubuntu 22.04 and later). Make it executable and run it. |
-| macOS, Apple silicon | `Magnite-v0.3-preview-arm64.dmg` | macOS 14 or newer. Not notarized: see [first launch on macOS](https://github.com/Ronit9320/magnite_llm/blob/release/magnite-spacev0.3/docs/MACOS_FIRST_LAUNCH.md). |
-| Windows 10/11 x64 | `Magnite-v0.3-preview-windows-x86_64-setup.exe` | Per-user install, no administrator needed. Not code-signed: see [first launch on Windows](https://github.com/Ronit9320/magnite_llm/blob/release/magnite-spacev0.3/docs/WINDOWS_FIRST_LAUNCH.md). |
+| macOS, Apple silicon | `Magnite-v0.3-preview-arm64.dmg` | macOS 14 or newer. Not notarized: see [first launch on macOS](https://github.com/Ronit9320/magnite-space/blob/release/magnite-spacev0.3/docs/MACOS_FIRST_LAUNCH.md). |
+| Windows 10/11 x64 | `Magnite-v0.3-preview-windows-x86_64-setup.exe` | Per-user install, no administrator needed. Not code-signed: see [first launch on Windows](https://github.com/Ronit9320/magnite-space/blob/release/magnite-spacev0.3/docs/WINDOWS_FIRST_LAUNCH.md). |
 
 `SHA256SUMS` lists every file's checksum. Compare it before you open a download.
 The `update-*.json` files and their `.sig` signatures are for the in-app updater;
@@ -56,8 +56,11 @@ not touched.
   installation. If the new version installs but does not start, reinstall the
   previous one from its release page.
 
-**Upgrading from v0.2-preview:** v0.3 keeps the same data format, so v0.2-preview
-updates to it from inside the app and opens your existing data.
+**Upgrading from v0.2-preview: install v0.3 by hand, once.** The project's GitHub
+address changed, and v0.2 accepts updates only from the old one, so its update
+check ends with an error. Download the file for your system above and install it
+over v0.2 (on Linux, replace the AppImage). v0.3 keeps the same data format and
+opens your existing data, and later updates work from inside the app again.
 
 ## What's new since v0.2-preview
 
@@ -74,6 +77,10 @@ updates to it from inside the app and opens your existing data.
 - **Training.** A new run dialog with a memory estimate for your device, a loss
   chart with validation and a projection to the end of the run, and an event log.
 - **Settings** grouped by topic, with search.
+- **Longer contexts.** vLLM and Ollama models are no longer held to 2,048 tokens, and
+  **Settings → Runtime → Context size** chooses how much a model can read at once.
+- **Clearer replies.** A reply cut off at its length limit now says so, thinking from
+  Ollama models is shown, and engine errors explain what went wrong.
 - **Blueprints and Tool mode.** Both were left out of v0.2 and are in this
   release. Blueprints are saved workflows you build on a canvas from model,
   file, tool and flow nodes, run, review step by step and schedule. Tool mode lets
@@ -109,10 +116,12 @@ updates to it from inside the app and opens your existing data.
   on macOS. macOS GPU use was checked on an M1 with small models; CI checks the
   macOS package on the CPU.
 - vLLM and Ollama are not bundled. An Ollama service you already run can be
-  connected.
+  connected. This release was tested against stand-ins for both, not the real servers.
+- An action you approve in Tool mode or Blueprints runs with your own user's
+  permissions; it is not sandboxed.
 - Windows has no automatic rollback if an updated version fails to start.
-- See [current limitations](https://github.com/Ronit9320/magnite_llm/blob/release/magnite-spacev0.3/docs/LIMITATIONS.md)
-  and [troubleshooting](https://github.com/Ronit9320/magnite_llm/blob/release/magnite-spacev0.3/docs/TROUBLESHOOTING.md).
+- See [current limitations](https://github.com/Ronit9320/magnite-space/blob/release/magnite-spacev0.3/docs/LIMITATIONS.md)
+  and [troubleshooting](https://github.com/Ronit9320/magnite-space/blob/release/magnite-spacev0.3/docs/TROUBLESHOOTING.md).
 
-Report problems on [GitHub issues](https://github.com/Ronit9320/magnite_llm/issues)
-and sensitive ones through the [security policy](https://github.com/Ronit9320/magnite_llm/blob/release/magnite-spacev0.3/SECURITY.md).
+Report problems on [GitHub issues](https://github.com/Ronit9320/magnite-space/issues)
+and sensitive ones through the [security policy](https://github.com/Ronit9320/magnite-space/blob/release/magnite-spacev0.3/SECURITY.md).

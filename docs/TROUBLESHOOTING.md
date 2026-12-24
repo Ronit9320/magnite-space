@@ -17,7 +17,8 @@
 | RAG unavailable | Install ML extras; allow the first embedding-model download or prepopulate the cache. PDF parsing also needs pypdf. |
 | No usable PDF text | Scanned/image-only PDF OCR is not implemented; supply extracted text. |
 | No retrieved matches | Confirm documents are indexed; test the query in Knowledge; review similarity threshold and embedding model. |
-| Context exceeds limit | Start a shorter conversation, reduce requested output tokens, or reduce retrieved context. |
+| Context exceeds limit | Start a shorter conversation, reduce requested output tokens, or reduce retrieved context. Or choose a larger Settings → Runtime → Context size and load the model again. |
+| Reply stops early | It reached Response tokens. Raise that limit in Model settings and retry. |
 | Adapter import rejected | Use a complete Magnite export ZIP; duplicate IDs and invalid archives are rejected. |
 | Adapter chat fails | Ensure the matching transformer base model and PEFT/torch dependencies are accessible. GGUF-only base weights do not satisfy this path. |
 | Cancel appears delayed | Native loading, embedding, or generation may need to return before cooperative cancellation completes. |

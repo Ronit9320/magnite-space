@@ -2,11 +2,10 @@
 
 These instructions describe the current app. Use the example inputs (repository: `examples/README.md`)
 for a small walkthrough; they are format demonstrations, not a useful training corpus.
-The sidebar opens Model hub, Library, Training, Docs and your conversations;
-Chat and Knowledge (document retrieval) live in Conversation, and Settings opens
-in its own window. That is what the v0.2-preview packages
-contain. Builds with Blueprints and Tool mode switched on (the `dev` branch) also
-show a Blueprints workspace, where workflows live in projects, and Tool mode in Chat; see
+The sidebar opens Home, Chat, Models (Library, Discover and Downloads), Training and
+Blueprints, with your recent work below. Knowledge (document retrieval) and Tool mode
+live in Chat, workflows live in Blueprints projects, and Settings opens
+in its own window. For Blueprints and Tool mode see
 the Blueprints guide.
 
 ## Download, load, and chat
@@ -22,6 +21,15 @@ the Blueprints guide.
    llama.cpp; transformer weights use torch/vLLM.
 4. Send a short prompt. Enter sends; Shift+Enter inserts a newline.
 5. Stop generation before switching models. Unload to release the inference model.
+
+A reply can be at most **Response tokens** long (Model settings, 256 at first). When one
+stops at that limit, a notice above the message box says so; raise the limit and retry.
+A thinking model can use the whole limit before it answers.
+
+**Settings → Runtime → Context size** sets how much text the next model you load can read
+at once: the conversation, attached files and the reply together. Automatic uses 8,192
+tokens for GGUF files, and what the server chooses for vLLM and Ollama. A model never gets
+more than it was trained for. Larger sizes use more memory.
 
 Auto respects the global engine override. If an incompatible override was saved,
 choose an explicit compatible engine or reset Settings to Auto.
@@ -50,7 +58,7 @@ paperclip on the Run tab fills a workflow's file or folder Input with a path ins
 
 ## Run a saved workflow
 
-In builds with Blueprints switched on:
+In Blueprints:
 
 1. Open Blueprints and choose a project, or **New project**. Each project has a
    folder for its input files and results, by default

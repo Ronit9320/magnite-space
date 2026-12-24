@@ -2,6 +2,19 @@
 
 ## v0.3-preview — magnite-spacev0.3 (not released yet)
 
+v0.2-preview cannot update to this version from inside the app, because the project's
+GitHub address changed. Install it by hand once; the data format is the same.
+
+### Added
+
+- Blueprints: saved workflows built on a canvas, in projects with their own folder,
+  with approvals, run history, triggers, evaluations, templates, export and import.
+- Tool mode in Chat: a local model proposes actions, and each waits for approval.
+- File attachments in Chat, Tool mode and workflow inputs.
+- Settings → Runtime → Context size, for llama.cpp, vLLM and Ollama.
+- A notice when a reply stops at its length limit; `finish_reason` in the local API.
+- Cancel for a running evaluation, and a What's new article in Docs.
+
 ### Changed
 
 - Redesigned interface: title-bar search and model chip, Home, Models (Library,
@@ -11,6 +24,19 @@
 - The model and the hardware readings are shown once each, in the title bar and
   the sidebar. The status bar keeps the local service, background work and the
   version.
+- vLLM and Ollama use the model's real context instead of 2,048 tokens, and
+  llama.cpp puts as many layers on the GPU as fit instead of always 20.
+- Images in model replies are shown as links; the app never opens them.
+
+### Fixed
+
+- A workflow that runs another workflow with an Open, command or approval step.
+- One triggered run waiting for approval no longer holds up the others.
+- Listing a folder with a broken link, and importing a damaged, encrypted or
+  unsupported project archive, which now says what is wrong with it.
+- Read files checks its 8 MiB limit before loading large files.
+- vLLM stops with the backend, and a crashed vLLM is no longer shown as loaded.
+- Thinking from Ollama models, and loading after Ollama was stopped.
 
 ## v0.2-preview — magnite-spacev0.2
 

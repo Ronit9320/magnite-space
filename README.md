@@ -12,13 +12,13 @@
 A native C++20 / Qt 6 desktop app with a local Python engine for model downloads,<br>
 LoRA fine-tuning, streaming inference and chat over your own documents.
 
-[![Latest release](https://img.shields.io/github/v/release/Ronit9320/magnite_llm?include_prereleases&label=release&color=FF4A0E)](https://github.com/Ronit9320/magnite_llm/releases)
+[![Latest release](https://img.shields.io/github/v/release/Ronit9320/magnite-space?include_prereleases&label=release&color=FF4A0E)](https://github.com/Ronit9320/magnite-space/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-201411)](LICENSE)
 ![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20macOS%20%7C%20Windows-555)
 ![C++20 / Qt 6](https://img.shields.io/badge/C%2B%2B20-Qt%206-41CD52?logo=qt&logoColor=white)
 ![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white)
 
-[**Download**](https://github.com/Ronit9320/magnite_llm/releases) ·
+[**Download**](https://github.com/Ronit9320/magnite-space/releases) ·
 [Install guide](docs/INSTALL.md) ·
 [Workflows](docs/WORKFLOWS.md) ·
 [Local API](docs/LOCAL_API.md) ·
@@ -29,14 +29,14 @@ LoRA fine-tuning, streaming inference and chat over your own documents.
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/assets/screenshots/training-studio-light.png">
-  <img src="docs/assets/screenshots/training-studio-dark.png" alt="Magnite Space Training studio: experiment results, loss curves and local GPU usage" width="880">
+  <img src="docs/assets/screenshots/training-studio-dark.png" alt="Magnite Space Training: a live run with its loss curve, event log and GPU usage" width="880">
 </picture>
 
 </div>
 
 > [!NOTE]
 > **Magnite Space is a development preview.** The current release is
-> [**magnite-spacev0.2 (v0.2-preview)**](https://github.com/Ronit9320/magnite_llm/releases/tag/v0.2-preview)
+> [**magnite-spacev0.2 (v0.2-preview)**](https://github.com/Ronit9320/magnite-space/releases/tag/v0.2-preview)
 > for Linux x86-64, macOS on Apple silicon and Windows x86-64. Expect rough edges,
 > and read the [known limitations](docs/LIMITATIONS.md) before relying on it.
 
@@ -69,7 +69,7 @@ LoRA fine-tuning, streaming inference and chat over your own documents.
 
 | Feature | What it does |
 | --- | --- |
-| 🧭 **Model hub** | Search Hugging Face, see parameter counts, context size, license and a memory estimate for *your* device, compare models side by side and download them in the background. Connect an existing Ollama service. |
+| 🧭 **Models** | Search Hugging Face, see parameter counts, context size, license and a memory estimate for *your* device, compare models side by side and download them in the background. Connect an existing Ollama service. |
 | 📚 **Library** | Local models and adapters organized by project and folder, plus a Downloads view with resume, cancel and history. |
 | 🎯 **Training studio** | LoRA and QLoRA fine-tuning from JSONL, CSV or plain text, with live loss, learning rate, gradient norm, throughput and GPU memory. |
 | 🔭 **Run observatory** | Review finished runs, compare against a baseline and reuse a run's settings for the next experiment. |
@@ -79,7 +79,7 @@ LoRA fine-tuning, streaming inference and chat over your own documents.
 | 📖 **Docs** | An offline reference built into the app: a guided first hour, ML concepts, dataset quality, reading training results and primary sources. |
 | 🎨 **Studio interface** | Light and dark themes, reduced motion, keyboard navigation and a Settings window with diagnostics, storage controls and signed in-app updates. |
 
-**In development on `dev`, not in v0.2-preview:**
+**New in v0.3-preview** (the v0.2-preview packages do not have them):
 
 | Feature | What it does |
 | --- | --- |
@@ -90,12 +90,12 @@ LoRA fine-tuning, streaming inference and chat over your own documents.
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/assets/screenshots/model-hub.png" alt="Model hub search results with device memory bar"><br><sub><b>Model hub</b>: search, filter and size models for your device</sub></td>
+    <td width="50%"><img src="docs/assets/screenshots/home.png" alt="Home with work to continue, recent activity and this machine"><br><sub><b>Home</b>: what you were doing and what this machine is running</sub></td>
     <td width="50%"><img src="docs/assets/screenshots/model-details.png" alt="Model details with weight variant and memory estimate"><br><sub><b>Model details</b>: pick a weight variant and see the memory it needs</sub></td>
   </tr>
   <tr>
     <td><img src="docs/assets/screenshots/conversation-knowledge.png" alt="Conversation with the Knowledge drawer open"><br><sub><b>Conversation + Knowledge</b>: chat with your documents</sub></td>
-    <td><img src="docs/assets/screenshots/training-observatory.png" alt="Run observatory comparing training runs"><br><sub><b>Run observatory</b>: compare experiments against a baseline</sub></td>
+    <td><img src="docs/assets/screenshots/training-observatory.png" alt="Two training runs compared"><br><sub><b>Compare runs</b>: put an experiment beside its baseline</sub></td>
   </tr>
   <tr>
     <td><img src="docs/assets/screenshots/docs-reference.png" alt="Built-in offline Docs reference"><br><sub><b>Docs</b>: the offline reference, inside the full app window</sub></td>
@@ -104,7 +104,7 @@ LoRA fine-tuning, streaming inference and chat over your own documents.
 </table>
 
 <details>
-<summary><b>Blueprints and Tool mode</b> (in development)</summary>
+<summary><b>Blueprints and Tool mode</b> (new in v0.3-preview)</summary>
 <br>
 
 <table>
@@ -114,7 +114,7 @@ LoRA fine-tuning, streaming inference and chat over your own documents.
   </tr>
   <tr>
     <td><img src="docs/assets/screenshots/tool-approval.png" alt="Tool mode command waiting for approval"><br><sub><b>Tool mode</b>: every command waits for your approval</sub></td>
-    <td><img src="docs/assets/screenshots/downloads.png" alt="Downloads view with an active and an unfinished download"><br><sub><b>Downloads</b>: progress, resume and history</sub></td>
+    <td><img src="docs/assets/screenshots/blueprints-projects.png" alt="Blueprint projects with their workflows and folders"><br><sub><b>Projects</b>: workflows, runs and files kept together</sub></td>
   </tr>
 </table>
 
@@ -124,9 +124,10 @@ LoRA fine-tuning, streaming inference and chat over your own documents.
 
 ## Download
 
-Get the packages from the [releases page](https://github.com/Ronit9320/magnite_llm/releases).
+Get the packages from the [releases page](https://github.com/Ronit9320/magnite-space/releases).
 Each one bundles Qt and its own Python runtime and updates itself from
-**Settings → Updates**, with signed update metadata.
+**Settings → Updates**, with signed update metadata. v0.2-preview is the exception:
+[install v0.3-preview by hand](docs/INSTALL.md#updating) to move on from it.
 
 | Platform | Package | Acceleration | First launch |
 | --- | --- | --- | --- |
@@ -144,8 +145,8 @@ You need Python 3.10+, CMake 3.20+, a C++20 compiler, Qt 6 (Widgets, Network, Sv
 development packages and OpenSSL Crypto development files.
 
 ```bash
-git clone https://github.com/Ronit9320/magnite_llm.git
-cd magnite_llm
+git clone https://github.com/Ronit9320/magnite-space.git
+cd magnite-space
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -e 'backend[ml]'   # use -e backend for GGUF chat only

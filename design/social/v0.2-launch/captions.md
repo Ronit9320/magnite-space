@@ -25,7 +25,7 @@ Train adapters, run models and chat with your documents, all on your own machine
 
 Intelligence on your terms. 🟠
 
-github.com/Ronit9320/magnite_llm/releases
+github.com/Ronit9320/magnite-space/releases
 
 ### Optional reply (thread)
 

@@ -1,8 +1,7 @@
 # Blueprints and Tool mode
 
-> **Not in v0.2-preview.** Blueprints and Tool mode are still in development and are
-> switched off in the magnite-spacev0.2 packages. This guide describes builds with
-> them switched on, such as the `dev` branch.
+> Blueprints and Tool mode are included from **v0.3-preview** on. The v0.2-preview
+> packages do not have them.
 
 The **Chat** workspace has two modes. **Chat** lets you test a local model and
 its active adapter with ordinary messages. Activate trained weights in
@@ -339,7 +338,7 @@ format.
 | --- | --- | --- | --- |
 | Torch/PEFT with SmolLM2-135M-Instruct | Local text | Model with a trained LoRA verified on Linux CPU. Its template lacks explicit thinking. | Eligible when loaded and Pi is available |
 | Torch/PEFT with Qwen3-0.6B | Local text | Reasoning with a typed JSON result verified on Linux CPU | Real ad hoc Pi reply verified on Linux CPU |
-| llama.cpp with GGUF | Local chat | Model and Reasoning nodes run GGUF files through llama.cpp with greedy decoding, up to an 8,192-token context. No LoRA adapters; Reasoning needs a chat template with a thinking mode | Eligible when loaded and Pi is available |
+| llama.cpp with GGUF | Local chat | Model and Reasoning nodes run GGUF files through llama.cpp with greedy decoding, with the Context size from Settings → Runtime (8,192 tokens on Automatic). No LoRA adapters; Reasoning needs a chat template with a thinking mode | Eligible when loaded and Pi is available |
 | Local vLLM | Local text | Use Torch/PEFT for Model and Reasoning nodes | Eligible when loaded and Pi is available |
 | Ollama | Local text | Use a Transformers or GGUF checkpoint for Model and Reasoning nodes | Use a supported loaded engine for Pi |
 | Package without optional ML dependencies | GGUF with llama.cpp | Model and Reasoning nodes run GGUF checkpoints. Use a package with ML support for Transformers checkpoints, adapters or training. | Pi can use a supported loaded GGUF model |
@@ -354,7 +353,9 @@ from the checkpoint weights, device, and output budget. If the estimate exceeds
 available memory, choose a smaller checkpoint or lower the output budget. Leave
 enough context for the input and output together. Blueprint generation releases
 its checkpoint when the run ends. The runner can hold up to eight active or
-queued runs and executes one at a time. Linked dataset snapshots are limited to
+queued runs and executes one at a time. Runs started by a trigger are counted
+apart and also work one at a time; one that waits for your approval lets the
+others go on, and takes its turn again once you decide. Linked dataset snapshots are limited to
 16 MiB per run. Step trace values are limited to 32 MiB per run.
 
 ## Tool requests and approvals

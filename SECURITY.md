@@ -2,22 +2,23 @@
 
 ## Reporting a vulnerability
 
-**Maintainer action required before public release:** replace
-`[PRIVATE_SECURITY_CONTACT_PENDING]` with a monitored private email address or a
-confirmed GitHub private vulnerability reporting URL.
+Report it privately on GitHub: open the repository's
+[**Security** tab and choose **Report a vulnerability**](https://github.com/Ronit9320/magnite-space/security/advisories/new).
+Only the maintainers can read the report.
 
-The reporting channel has not yet been configured. Do not post exploit details,
-credentials, private datasets, or personal filesystem contents in public issues.
-No private reporting endpoint or response-time commitment is implied by this draft.
+If that button is missing, open a public issue that only asks for a private way to
+report a security problem. Do not post exploit details, credentials, private datasets,
+or personal filesystem contents in public issues.
 
-When the channel is available, include the affected commit/version, operating
-system, reproduction steps using synthetic inputs, impact, and any proposed fix.
+Include the affected version or commit, operating system, reproduction steps using
+synthetic inputs, impact, and any proposed fix. This is a small preview project, so
+there is no promised response time.
 
 ## Supported versions and scope
 
 Magnite is in pre-release development; no stable release support window is
-established yet. Reports should identify the exact revision. Before publishing,
-maintainers must designate supported versions and a monitored reporting route.
+established yet. Security fixes go into the newest preview, so reports should
+identify the exact version and, where possible, check it against the newest one.
 
 The backend is intended for the local desktop and binds to 127.0.0.1. It exposes
 local-path and mutation operations. When the desktop app launches it, a per-launch

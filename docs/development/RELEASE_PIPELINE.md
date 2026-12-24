@@ -223,8 +223,10 @@ Package-build artifacts remain available if building succeeded before that error
 
 The app contains no GitHub token. Public installed-app updates require public
 release access. If the source repository remains private, use a public
-release-distribution repository and configure `MAGNITE_RELEASE_REPOSITORY` at
-build time. Publishing into a separate repository additionally requires a
+release-distribution repository and set `RELEASE_REPOSITORY` in
+`backend/src/backend/_version.py`. Every platform build compiles that name in, and
+installed apps refuse release files under any other name: renaming the GitHub
+repository stops updates for every version built before the rename. Publishing into a separate repository additionally requires a
 credential with access to that repository; the current workflow publishes to
 its own repository using its built-in token. Private testers can download from
 GitHub after logging in, but this unauthenticated updater cannot read private
@@ -372,10 +374,10 @@ Verification follow-up:
 
 ## Published preview verification — 2026-10-23
 
-- Release: [v0.1-preview](https://github.com/Ronit9320/magnite_llm/releases/tag/v0.1-preview), published as a prerelease,
+- Release: [v0.1-preview](https://github.com/Ronit9320/magnite-space/releases/tag/v0.1-preview), published as a prerelease,
   never marked latest stable. Source commit: `e629bfbf73b5ddc9d279f29dedccaf4544e64037`.
-- [Hosted source verification](https://github.com/Ronit9320/magnite_llm/actions/runs/39993267083): passed on Ubuntu 24.04.
-- [Hosted packaging and publication](https://github.com/Ronit9320/magnite_llm/actions/runs/39993267559): package and publish jobs passed
+- [Hosted source verification](https://github.com/Ronit9320/magnite-space/actions/runs/39993267083): passed on Ubuntu 24.04.
+- [Hosted packaging and publication](https://github.com/Ronit9320/magnite-space/actions/runs/39993267559): package and publish jobs passed
   on Ubuntu 22.04, including updater tests, backend regressions and relocated
   real tiny-model inference/LoRA/adapter/RAG workflows.
 - Published AppImage: 422,869,496 bytes; SHA-256
