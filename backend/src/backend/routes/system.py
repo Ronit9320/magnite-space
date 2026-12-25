@@ -68,6 +68,19 @@ def gpu_info():
     return {"card": card, "llama": llama, "use_gpu": use_gpu, "restart_needed": selected == "off", "training": None}
 
 
+@router.get("/capabilities")
+def capabilities():
+    from huggingface_hub.constants import HF_HUB_CACHE
+    from backend.capabilities import report
+
+    home, cache = Path(app_home()), Path(HF_HUB_CACHE)
+    data_disk, cache_disk = _disk_usage(home), _disk_usage(cache)
+    volume = _volume_id(home)
+    return report({"appHomeFreeBytes": data_disk["free"], "appHomeTotalBytes": data_disk["total"],
+                   "cacheFreeBytes": cache_disk["free"], "cacheTotalBytes": cache_disk["total"],
+                   "cacheOnDataVolume": volume is not None and volume == _volume_id(cache)})
+
+
 @router.get("/packages")
 def runtime_packages():
     from backend import runtime_packages as catalogue

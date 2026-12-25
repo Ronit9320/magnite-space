@@ -177,6 +177,7 @@ Source: `backend/src/backend/routes/system.py`
 
 | Method | Path | Handler | Desktop callers |
 | --- | --- | --- | --- |
+| GET | `/system/capabilities` | `capabilities` | — |
 | GET | `/system/gpu` | `gpu_info` | `panels/settingspanel.cpp`, `testing/uicheck.cpp` |
 | GET | `/system/huggingface` | `huggingface_account` | `panels/settingspanel.cpp`, `testing/uicheck.cpp` |
 | DELETE | `/system/huggingface/token` | `huggingface_sign_out` | `panels/settingspanel.cpp`, `testing/uicheck.cpp` |
@@ -304,6 +305,7 @@ and ui-check suites in `app/src/testing/`.
 | `backend.blueprints.training` | `test_blueprints.py` |
 | `backend.blueprints.triggers` | `test_blueprint_triggers.py` |
 | `backend.blueprints.wired` | — |
+| `backend.capabilities` | `test_capabilities.py` |
 | `backend.database` | `test_blueprint_projects.py`, `test_blueprints.py`, `test_database.py`, `test_startup_and_shutdown.py`, `test_tool_approvals.py`, `test_training_persistence.py`, `test_training_worker.py`, `test_usage_stats.py` |
 | `backend.gpu` | `test_gpu_devices.py`, `test_gpu_llama_libs.py`, `test_gpu_routes.py` |
 | `backend.gpu.devices` | `test_gpu_devices.py`, `test_gpu_llama_libs.py`, `test_gpu_routes.py` |
@@ -323,8 +325,8 @@ and ui-check suites in `app/src/testing/`.
 | `backend.inference.engines.vllm_guard` | — |
 | `backend.inference.gguf` | `test_blueprint_gguf.py`, `test_gpu_devices.py`, `test_inference_engines.py` |
 | `backend.inference.schemas` | `test_context_window.py`, `test_inference_engines.py`, `test_rag_context_packing.py`, `test_regressions.py` |
-| `backend.inference.supervisor` | `test_adapter_files.py`, `test_device_scan_routes.py`, `test_gpu_devices.py`, `test_gpu_llama_libs.py`, `test_gpu_routes.py`, `test_model_delete.py`, `test_regressions.py` |
-| `backend.local_access` | `live_blueprint_support.py`, `test_blueprint_files.py`, `test_blueprint_workflows.py`, `test_blueprints.py`, `test_local_access.py`, `test_runtime_packages.py`, `test_system_settings.py`, `test_tool_approvals.py` |
+| `backend.inference.supervisor` | `test_adapter_files.py`, `test_capabilities.py`, `test_device_scan_routes.py`, `test_gpu_devices.py`, `test_gpu_llama_libs.py`, `test_gpu_routes.py`, `test_model_delete.py`, `test_regressions.py` |
+| `backend.local_access` | `live_blueprint_support.py`, `test_blueprint_files.py`, `test_blueprint_workflows.py`, `test_blueprints.py`, `test_capabilities.py`, `test_local_access.py`, `test_runtime_packages.py`, `test_system_settings.py`, `test_tool_approvals.py` |
 | `backend.main` | `test_parent_watch.py` |
 | `backend.maintenance` | `test_local_access.py`, `test_system_settings.py`, `test_updates.py` |
 | `backend.models` | `test_model_pull.py`, `test_model_sizes.py` |
@@ -350,7 +352,7 @@ and ui-check suites in `app/src/testing/`.
 | `backend.rag.store` | `test_rag_cancel_save.py`, `test_rag_context_packing.py`, `test_rag_embedder.py`, `test_rag_embedder_lifecycle.py`, `test_rag_hybrid_scale.py`, `test_rag_hybrid_search.py`, `test_rag_index_incremental.py`, `test_rag_ingest_input.py`, `test_rag_keyword_sync.py`, `test_rag_low_fixes.py`, `test_rag_reindex.py`, `test_rag_retrieval_quality.py`, `test_rag_search_index.py`, `test_rag_store_resilience.py`, `test_startup_and_shutdown.py` |
 | `backend.request_limits` | `test_request_limits.py` |
 | `backend.request_work` | `test_regressions.py` |
-| `backend.routes` | `test_adapter_archives.py`, `test_attachments.py`, `test_blueprint_gguf.py`, `test_blueprint_projects.py`, `test_cache_discovery.py`, `test_dataset_mapping.py`, `test_dataset_preview.py`, `test_device_scan_routes.py`, `test_gpu_llama_libs.py`, `test_gpu_routes.py`, `test_hub_adapters.py`, `test_hub_datasets.py`, `test_hub_metadata.py`, `test_inference_requests.py`, `test_linked_models.py`, `test_model_delete.py`, `test_model_pull.py`, `test_model_search.py`, `test_model_sizes.py`, `test_partial_downloads.py`, `test_quantization_support.py`, `test_rag_cancel_save.py`, `test_rag_context_packing.py`, `test_rag_embedder.py`, `test_rag_embedder_lifecycle.py`, `test_rag_hybrid_search.py`, `test_rag_ingest_input.py`, `test_rag_large_ingest.py`, `test_rag_low_fixes.py`, `test_rag_reindex.py`, `test_rag_speed_hint.py`, `test_rag_store_resilience.py`, `test_rag_ui_contract.py`, `test_regressions.py`, `test_request_limits.py`, `test_runtime_packages.py`, `test_system_settings.py`, `test_trainability.py`, `test_training_estimates.py`, `test_training_persistence.py`, `test_training_worker.py`, `test_usage_stats.py` |
+| `backend.routes` | `test_adapter_archives.py`, `test_attachments.py`, `test_blueprint_gguf.py`, `test_blueprint_projects.py`, `test_cache_discovery.py`, `test_capabilities.py`, `test_dataset_mapping.py`, `test_dataset_preview.py`, `test_device_scan_routes.py`, `test_gpu_llama_libs.py`, `test_gpu_routes.py`, `test_hub_adapters.py`, `test_hub_datasets.py`, `test_hub_metadata.py`, `test_inference_requests.py`, `test_linked_models.py`, `test_model_delete.py`, `test_model_pull.py`, `test_model_search.py`, `test_model_sizes.py`, `test_partial_downloads.py`, `test_quantization_support.py`, `test_rag_cancel_save.py`, `test_rag_context_packing.py`, `test_rag_embedder.py`, `test_rag_embedder_lifecycle.py`, `test_rag_hybrid_search.py`, `test_rag_ingest_input.py`, `test_rag_large_ingest.py`, `test_rag_low_fixes.py`, `test_rag_reindex.py`, `test_rag_speed_hint.py`, `test_rag_store_resilience.py`, `test_rag_ui_contract.py`, `test_regressions.py`, `test_request_limits.py`, `test_runtime_packages.py`, `test_system_settings.py`, `test_trainability.py`, `test_training_estimates.py`, `test_training_persistence.py`, `test_training_worker.py`, `test_usage_stats.py` |
 | `backend.routes.adapters` | `test_blueprints.py`, `test_regressions.py` |
 | `backend.routes.attachments` | — |
 | `backend.routes.blueprints` | `test_blueprint_projects.py`, `test_blueprint_triggers.py`, `test_blueprints.py`, `test_tool_approvals.py` |
@@ -359,7 +361,7 @@ and ui-check suites in `app/src/testing/`.
 | `backend.routes.models` | `live_blueprint_support.py`, `live_workflow.py`, `test_blueprint_learning.py`, `test_blueprints.py`, `test_cache_discovery.py`, `test_hub_metadata.py`, `test_model_delete.py`, `test_model_pull.py`, `test_model_search.py`, `test_model_sizes.py`, `test_partial_downloads.py`, `test_regressions.py`, `test_trainability.py` |
 | `backend.routes.rag` | `test_rag_cancel_save.py`, `test_rag_embedder.py`, `test_rag_embedder_lifecycle.py`, `test_rag_hybrid_search.py`, `test_rag_ingest_input.py`, `test_rag_large_ingest.py`, `test_rag_low_fixes.py`, `test_rag_reindex.py`, `test_rag_speed_hint.py`, `test_rag_store_resilience.py`, `test_rag_ui_contract.py`, `test_regressions.py` |
 | `backend.routes.storage` | — |
-| `backend.routes.system` | `test_gpu_routes.py`, `test_runtime_packages.py`, `test_system_settings.py`, `test_usage_stats.py` |
+| `backend.routes.system` | `test_capabilities.py`, `test_gpu_routes.py`, `test_runtime_packages.py`, `test_system_settings.py`, `test_usage_stats.py` |
 | `backend.routes.tooling` | — |
 | `backend.routes.training` | `test_blueprint_learning.py`, `test_blueprints.py`, `test_model_delete.py`, `test_trainability.py`, `test_training_estimates.py`, `test_training_persistence.py` |
 | `backend.runtime_packages` | — |

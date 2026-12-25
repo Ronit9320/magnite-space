@@ -60,7 +60,7 @@ def main():
                     result = client.request(method, route, **kwargs)
                     assert result.status_code == status, (route, result.status_code, result.text)
                     return result.json() if result.content else None
-                for route in ('/health', '/openapi.json', '/inference/status', '/training/jobs',
+                for route in ('/health', '/system/capabilities', '/openapi.json', '/inference/status', '/training/jobs',
                               '/datasets', '/adapters', '/rag/config', '/rag/documents', '/rag/status'):
                     checked('GET', route)
                 print('PASS random-port process startup, health, OpenAPI and all read route groups', flush=True)

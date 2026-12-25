@@ -403,3 +403,11 @@ def get_supervisor() -> InferenceSupervisor:
     if _supervisor is None:
         _supervisor = InferenceSupervisor()
     return _supervisor
+
+
+def availability_snapshot() -> dict[str, bool]:
+    """Read the startup probes without constructing a supervisor or importing engines anew."""
+    current = _supervisor
+    if current is None:
+        return {}
+    return {"llamacpp": current.llamacpp_ok, "torch": current.torch_peft_ok, "vllm": current.vllm_ok}
