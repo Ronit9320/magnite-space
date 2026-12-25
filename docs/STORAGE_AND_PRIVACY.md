@@ -14,7 +14,7 @@
 | Hugging Face weights | huggingface_hub cache, separate from MAGNITE_HOME |
 | Qt preferences | QSettings under organization Magnite, application Magnite LLM; on Linux normally under XDG_CONFIG_HOME or `~/.config` |
 | Chat | Desktop conversation history in the application data `chats/` directory |
-| Blueprints | Builds with Blueprints switched on only (not v0.2-preview). Saved revisions, run snapshots, traces, and approval audits in `blueprints.db`. Drafts, canvas layout, and reusable node templates live in profile-scoped Qt settings. |
+| Blueprints | From v0.3-preview on. Saved revisions, run snapshots, traces, and approval audits in `blueprints.db`. Drafts, canvas layout, and reusable node templates live in profile-scoped Qt settings. |
 | Blueprint project folders | Builds with Blueprints switched on only. Projects and which workflow belongs to which are kept in `blueprints.db`. Each project also has a folder for the files its runs read and write, with a small `magnite-project.json` that names the project. New projects default to `Magnite/projects/<name>` in your home folder (for example `~/Magnite/projects`), outside the application data, so `MAGNITE_HOME` does not move them. The built-in "My workflows" project uses `tool-workspace/` and "Examples" uses `tool-workspace/examples/`. |
 | Tool workspace | Builds with Tool mode switched on only. The default working directory for approved commands is `tool-workspace/` under application data. |
 

@@ -161,4 +161,4 @@ def measure(item: Extracted, engine, reserve: int) -> dict:
         raise AttachmentError("too_long_for_model",
                               f"{item.name} is about {tokens:,} tokens; the loaded model holds {limit:,} "
                               f"(with {reserve:,} kept for the reply).")
-    return {"tokens": tokens, "exact": True, "context_limit": limit}
+    return {"tokens": tokens, "exact": not engine.estimates_tokens, "context_limit": limit}

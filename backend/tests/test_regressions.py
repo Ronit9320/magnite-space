@@ -203,7 +203,7 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(frames[0]['sources'], [{
                 'document_name': 'facts.txt', 'index': 0, 'text': 'Paris has the Eiffel Tower.',
             }])
-            self.assertEqual(frames[-1], {'done': True})
+            self.assertEqual(frames[-1], {'done': True, 'finish_reason': 'stop'})
             self.assertEqual((await self.client.delete('/rag/documents/'+second.json()['id'])).status_code,204)
             self.assertEqual((await self.client.post('/rag/config', json={'model':'different'})).status_code,409)
             self.assertEqual((await self.client.delete('/rag/documents/'+doc)).status_code,204)
@@ -393,7 +393,7 @@ class StreamingTests(unittest.IsolatedAsyncioTestCase):
         transport=httpx.MockTransport(lambda req: httpx.Response(503,json={'error':'unavailable'}))
         with patch('backend.inference.engines.vllm.httpx.AsyncClient',side_effect=lambda **kwargs: real_client(transport=transport)):
             engine=VllmEngine('test',port=12345)
-            with self.assertRaises(httpx.HTTPStatusError):
+            with self.assertRaisesRegex(RuntimeError, 'unavailable'):
                 _=[text async for text in engine.complete_stream('hi')]
 
 

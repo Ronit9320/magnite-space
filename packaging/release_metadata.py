@@ -30,6 +30,15 @@ def identity():
     return runpy.run_path(str(ROOT / "backend/src/backend/_version.py"))
 
 
+def check_repository(publishing_to: str | None, release: dict) -> str:
+    """The repository compiled into the app. Installed apps refuse files published under any other name."""
+    built_for = release["RELEASE_REPOSITORY"]
+    if publishing_to and publishing_to != built_for:
+        raise SystemExit(f"The apps look for updates in {built_for}, but this release would be published in "
+                         f"{publishing_to}. Correct RELEASE_REPOSITORY in backend/src/backend/_version.py.")
+    return built_for
+
+
 def minimum_windows() -> str:
     """The installer's MinVersion, so the updater and installer agree."""
     text = (ROOT / "packaging/windows/magnite.iss").read_text(encoding="utf-8")
@@ -89,7 +98,8 @@ def main():
     parser.add_argument("--platform", choices=sorted(PLATFORMS), default="linux")
     parser.add_argument("--package", type=Path, help="The exact tested package to describe")
     parser.add_argument("--appimage", type=Path, help="Legacy spelling of --platform linux --package")
-    parser.add_argument("--repository", default=os.getenv("GITHUB_REPOSITORY", "Ronit9320/magnite_llm"))
+    parser.add_argument("--repository", default=os.getenv("GITHUB_REPOSITORY"),
+                        help="Where the release is published; must be RELEASE_REPOSITORY in _version.py")
     parser.add_argument("--commit", help="Source commit (default: HEAD of this checkout)")
     parser.add_argument("--key", type=Path)
     args = parser.parse_args()
@@ -102,13 +112,12 @@ def main():
         parser.error("--appimage cannot be combined with --package or another platform")
     if not package or not args.key:
         parser.error("--package (or --appimage) and --key are required")
-    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", args.repository):
-        parser.error("Invalid GitHub repository")
+    repository = check_repository(args.repository, release)
     commit = args.commit or subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     if not re.fullmatch(r"[0-9a-f]{40}", commit):
         parser.error("Invalid source commit")
     package = package.resolve()
-    manifest = make_manifest(args.platform, package, args.repository, release, commit)
+    manifest = make_manifest(args.platform, package, repository, release, commit)
     sign(manifest, args.key)
     if args.appimage:
         # The legacy Linux-only publisher also expects this checksum file.

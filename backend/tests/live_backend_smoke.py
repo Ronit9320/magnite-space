@@ -76,7 +76,7 @@ def main():
                     'messages': [{'role': 'user', 'content': 'Hello'}], 'max_tokens': 8}) as response:
                     assert response.status_code == 200, response.read()
                     events = [json.loads(line[5:].strip()) for line in response.iter_lines() if line.startswith('data:')]
-                assert events[-1] == {'done': True}, events
+                assert events[-1].get('done') is True, events
                 assert any(event.get('delta') for event in events), events
                 checked('POST', '/inference/unload')
                 assert checked('GET', '/inference/status')['loaded_model'] is None

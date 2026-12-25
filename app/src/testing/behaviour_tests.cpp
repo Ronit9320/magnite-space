@@ -12,10 +12,17 @@
 #include "panels/modelhubpanel.h"
 #include "panels/hubfilterdialog.h"
 #include "panels/trainingpanel.h"
+#include "panels/blueprintautomation.h"
+#include "panels/blueprintpreview.h"
 #include "panels/chatpanel.h"
 #include "panels/datasetimportdialog.h"
 #include "panels/datasethubview.h"
 #include "dataset_downloads.h"
+#include "widgets/docscontentview.h"
+#include <QImage>
+#include <QTemporaryDir>
+#include <QToolTip>
+#include <QVBoxLayout>
 #include <QCheckBox>
 #include <QPointer>
 #include <QSpinBox>
@@ -2051,8 +2058,115 @@ void trainingClosedChecks() {
 }
 }
 
+// Evaluate: an evaluation still running when the dialog opens is followed, and can be cancelled.
+void evaluationCancelChecks() {
+    RouteFixture fixture;
+    if (!fixture.listen(QHostAddress::LocalHost)) { check(false, "fixture listens"); return; }
+    const auto report = [](const QString &status) {
+        return QJsonObject{{"id", "e1"}, {"revision", 2}, {"status", status}, {"total", 5}, {"done", 1}, {"passed", 1},
+                           {"cases", QJsonArray{}}, {"fields", QJsonObject{}}};
+    };
+    fixture.routes["/blueprints/b1/evaluation-cases"] = json(QJsonObject{{"cases", QJsonArray{}}});
+    fixture.routes["/blueprints/b1/evaluations"] = json(QJsonArray{report("running")});
+    fixture.routes["/blueprints/evaluations/e1"] = json(report("running"));
+    fixture.routes["/blueprints/evaluations/e1/cancel"] = json(QJsonObject{{"detail", "not now"}});
+    fixture.codes["/blueprints/evaluations/e1/cancel"] = 409;
+    BackendClient client;
+    client.setBaseUrl(QString("http://127.0.0.1:%1").arg(fixture.serverPort()));
+    BlueprintPreview preview(client, nullptr);
+    QWidget parent;
+    bool ran = false;
+    QTimer::singleShot(0, &parent, [&] {
+        QPointer<QDialog> dialog(qobject_cast<QDialog *>(QApplication::activeModalWidget()));
+        if (!dialog) return;
+        const auto named = [&](const QString &start) -> QPushButton * {
+            for (auto *button : dialog->findChildren<QPushButton *>())
+                if (button->text().startsWith(start)) return button;
+            return nullptr;
+        };
+        const auto shows = [&](const QString &text) {
+            for (auto *label : dialog->findChildren<QLabel *>())
+                if (label->isVisible() && label->text().contains(text)) return true;
+            return false;
+        };
+        auto *run = named("Evaluate revision"), *cancel = named("Cancel evaluation");
+        check(run && cancel, "Evaluate has a run and a cancel button");
+        if (run && cancel) {
+            check(waitFor([&] { return cancel->isVisible() && !run->isEnabled(); }), "a running evaluation is followed and can be cancelled");
+            cancel->click();
+            check(!cancel->isEnabled(), "Cancel is sent once");
+            check(waitFor([&] { return cancel->isEnabled() && shows("not now"); }), "a refused cancel says why and can be tried again");
+            fixture.codes["/blueprints/evaluations/e1/cancel"] = 204;
+            fixture.routes["/blueprints/evaluations/e1/cancel"] = {};
+            cancel->click();
+            check(waitFor([&] { return fixture.requests.count("POST /blueprints/evaluations/e1/cancel") == 2; }), "Cancel asks the backend to stop");
+            fixture.routes["/blueprints/evaluations/e1"] = json(report("cancelled"));
+            check(waitFor([&] { return !cancel->isVisible() && run->isEnabled() && shows("cancelled"); }), "a cancelled evaluation says so and another can start");
+            ran = true;
+        }
+        dialog->accept();
+    });
+    openBlueprintEvaluation(preview, &parent, QJsonObject{{"id", "b1"}, {"revision", 2}, {"nodes", QJsonArray{}}});
+    check(ran, "the Evaluate dialog was checked");
+}
+
+// Names, licences, sample rows and dataset cards come from other people: an image written in them is never
+// opened, in a label, a tooltip or the card reader. On Windows `//host/share` would contact that computer.
+void outsideTextChecks() {
+    QTemporaryDir folder;
+    const QString file = folder.filePath("red.png");
+    QImage picture(40, 40, QImage::Format_RGB32);
+    picture.fill(Qt::red);
+    check(folder.isValid() && picture.save(file), "a picture to look for is saved");
+    const auto drawn = [](QWidget *widget) {
+        const QImage image = widget->grab().toImage();
+        for (int y = 0; y < image.height(); ++y)
+            for (int x = 0; x < image.width(); ++x)
+                if (const QColor c = image.pixelColor(x, y); c.red() > 240 && c.green() < 20 && c.blue() < 20) return true;
+        return false;
+    };
+    const auto tip = []() -> QLabel * {
+        for (auto *widget : QApplication::topLevelWidgets())
+            if (widget->inherits("QTipLabel") && widget->isVisible()) return qobject_cast<QLabel *>(widget);
+        return nullptr;
+    };
+    QWidget window;
+    auto *layout = new QVBoxLayout(&window);
+    auto *asked = new QLabel(&window);
+    asked->setTextFormat(Qt::RichText);
+    auto *wrapped = new QLabel(&window);
+    wrapped->setWordWrap(true);
+    auto *selectable = new QLabel(&window);
+    selectable->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    auto *later = new QLabel("plain", &window);
+    auto *reader = new DocsTextView(&window);
+    for (QWidget *widget : std::initializer_list<QWidget *>{asked, wrapped, selectable, later, reader}) layout->addWidget(widget);
+    const QString image = "A name <img src=\"" + file + "\"> here";
+    asked->setText(image);
+    wrapped->setText(image);
+    selectable->setText(image);
+    reader->setReferenceMarkdown("Card ![a](" + file + ")\n\n" + image);
+    window.resize(500, 600);
+    window.show();
+    pump();
+    later->setText(image);
+    pump();
+    check(drawn(asked), "a label that asks for HTML draws its picture (so the checks below can fail)");
+    check(!drawn(wrapped) && !drawn(selectable) && !drawn(later), "a label shows an image tag as text, whenever it is set");
+    check(wrapped->text() == image, "the label keeps the text it was given");
+    check(!drawn(reader), "a dataset card draws no picture");
+    for (const QString &text : {image, QString("<b>x</b>" + image)}) {   // a new tooltip, then the same one with new text
+        QToolTip::showText(window.mapToGlobal(QPoint(10, 10)), text, &window, QRect(), 10000);
+        auto *label = tip();
+        check(label && label->text() == text && !drawn(label), "a tooltip shows an image tag as text");
+    }
+    QToolTip::hideText();
+}
+
 int runBehaviourChecks() {
     failures = 0;
+    outsideTextChecks();
+    evaluationCancelChecks();
     modelLabelChecks();
     trainingModelListChecks();
     chatPickerChecks();

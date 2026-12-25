@@ -875,7 +875,7 @@ QTreeView#projectFiles::item { padding: 3px 0; }
 QTreeView#projectFiles::item:hover { background: @surfaceFillHover; }
 QTreeView#projectFiles::item:selected { background: @surfaceFill; color: @textPrimary; }
 QLabel#projectRunName { font-size: 13px; color: @textSecondary; }
-QLabel#projectRunStatus { font-size: 12px; color: @textMuted; }
+QLabel#projectRunStatus, QLabel#projectRunAge { font-size: 12px; color: @textMuted; }
 QLabel#projectRunStatus[tone="success"] { color: @statusSuccess; }
 QLabel#projectRunStatus[tone="error"] { color: @statusError; }
 QLabel#projectRunStatus[tone="warning"] { color: @statusWarning; }

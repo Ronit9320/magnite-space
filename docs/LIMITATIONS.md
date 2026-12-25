@@ -1,6 +1,7 @@
 # Preview limitations
 
-For magnite-spacev0.3 (v0.3-preview), not published yet. Last full review: 2026-11-20, for v0.2-preview.
+For magnite-spacev0.3 (v0.3-preview), not published yet. Last full review: 2026-11-20, for v0.2-preview;
+reviewed on 2026-12-25 for what v0.3-preview adds.
 See [native package evidence](development/NATIVE_PACKAGES.md) for exact builds
 and [the release checklist](../RELEASE_CHECKLIST.md) for remaining acceptance work.
 
@@ -9,8 +10,9 @@ and [the release checklist](../RELEASE_CHECKLIST.md) for remaining acceptance wo
 - v0.3-preview packages are a Linux x86-64 CPU AppImage, a macOS Apple-silicon DMG
   and a Windows x86-64 per-user CPU installer from one source commit, each with
   signed in-app preview updates.
-- Blueprints, Tool mode and the bundled Node.js/Pi worker are switched off in this
-  release. They remain in development on `dev`.
+- Blueprints, Tool mode and the bundled Node.js/Pi worker are new in this release
+  and less tested than chat and training. An action you approve runs with your own
+  user's permissions; it is not sandboxed. Triggers run only while the app is open.
 - The macOS build is ad-hoc signed and not notarized; the Windows installer is
   not Authenticode-signed. Both systems warn on first launch
   ([macOS](MACOS_FIRST_LAUNCH.md), [Windows](WINDOWS_FIRST_LAUNCH.md)). Windows
@@ -23,6 +25,9 @@ and [the release checklist](../RELEASE_CHECKLIST.md) for remaining acceptance wo
   on physical machines.
 - v0.1-preview cannot update to v0.2-preview or later in place because `DATA_SCHEMA`
   changed; install the new package manually. There is no migration framework.
+- v0.2-preview cannot update to v0.3-preview from inside the app either: the project's
+  GitHub address changed, and v0.2 accepts updates only from the old one. Install
+  v0.3-preview from the releases page; your data stays.
 - Linux CI builds on Ubuntu 22.04 and gates ELF glibc requirements at 2.35.
   Broader native desktop/distro checks remain open.
 - Hosted checks do not establish clean consumer-machine installation, every OS
@@ -47,7 +52,12 @@ and [the release checklist](../RELEASE_CHECKLIST.md) for remaining acceptance wo
 
 ## Models, training, and retrieval
 
-- vLLM and Ollama integrations have regression coverage but need live release checks.
+- vLLM and Ollama integrations are tested against stand-in servers that speak their
+  HTTP APIs; they still need checks against the real servers. Ollama cannot count
+  tokens for the app, so the context meter shows an estimate that is usually a little high.
+- The context size is one setting for all engines (Settings → Runtime), used by the next
+  model you load. Automatic is 8,192 tokens for GGUF files. A larger size needs more memory,
+  and loading fails when there is not enough.
 - Training is LoRA/QLoRA adapter training, not cloud/full-model training. QLoRA
   needs supported hardware and bitsandbytes; it is explicitly unsupported on macOS.
 - Ordinary chat adapter activation restarts the Torch engine. Blueprint Model

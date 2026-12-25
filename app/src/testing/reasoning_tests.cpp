@@ -3,6 +3,10 @@
 #include "../markdown_text.h"
 #include "../reasoning.h"
 
+#include <QRandomGenerator>
+#include <QTextBlock>
+#include <QTextDocument>
+
 #include <cstdio>
 
 int runReasoningCheck() {
@@ -75,6 +79,58 @@ int runReasoningCheck() {
     check(MarkdownText::prepare("a <b>x</b>") == "a \\<b>x\\</b>", "markdown: raw HTML tags are escaped so they show literally");
     check(MarkdownText::prepare("use `a<b` here") == "use `a<b` here", "markdown: inline code is left alone");
     check(MarkdownText::prepare("end\n\n") == "end\n\n", "markdown: trailing blank lines add no gap");
+
+    // A reply may name any file or address. Nothing it contains may make the app open one.
+    const auto opens = [](const QString &reply) {
+        MarkdownText::detail::ClosedDocument document;
+        document.setMarkdown(MarkdownText::prepare(reply));
+        document.setTextWidth(400);
+        document.size();
+        if (document.asked) return true;
+        for (QTextBlock block = document.begin(); block.isValid(); block = block.next())
+            for (auto it = block.begin(); !it.atEnd(); ++it)
+                if (it.fragment().charFormat().isImageFormat()) return true;
+        return false;
+    };
+    const auto shows = [](const QString &reply) {
+        QTextDocument document;
+        document.setMarkdown(MarkdownText::prepare(reply));
+        return document.toPlainText();
+    };
+    check(MarkdownText::prepare("See ![a cat](//host/share/x.png).") == "See [a cat](//host/share/x.png).",
+          "markdown: an image becomes a link with its description");
+    check(MarkdownText::prepare("![](x.png)") == "[image](x.png)", "markdown: an image without a description is still named");
+    check(shows("vec![1, 2] and a < b") == "vec![1, 2] and a < b", "markdown: ordinary text with ![ or < reads as written");
+    check(shows("```rust\nlet v = vec![<T>];\n```").trimmed() == "let v = vec![<T>];", "markdown: code with ![ and < reads as written");
+    check(shows("`![x](y)` and `` a`<b> ``") == "![x](y) and a`<b>", "markdown: inline code keeps image and HTML syntax");
+    check(shows("<b>x</b> \\<i>") == "<b>x</b> <i>", "markdown: HTML shows as typed, escaped or not");
+    {
+        MarkdownText::detail::ClosedDocument raw;
+        raw.setMarkdown("![a](//host/share/x.png)");
+        raw.setTextWidth(400);
+        raw.size();
+        check(raw.asked > 0, "markdown: Qt does open an image it is given unprepared (so the checks below can fail)");
+    }
+    const char *hostile[] = {
+        "![a](//host/share/x.png)", "[![a](//host/x.png)](https://example.com)", "![a][r]\n\n[r]: //host/share/x.png",
+        "![r]\n\n[r]: //host/share/x.png", "![a\nb](//host/x.png)", "![a [b] c](//host/x.png)", "\\\\![a](//host/x.png)",
+        "\\\\<img src=\"//host/x.png\">", "one ` then <img src='//host/x.png'>", "`a\nb` <img src=//host/x.png> `c`",
+        "```` \n```\n````\n![a](//host/x.png)", "~~~\n```\n~~~\n![a](//host/x.png)", "```inline``` \n![a](//host/x.png)\n```",
+        "```\ncode\n``` not a close\n```\n<img src=//host/x.png>", "    ```\n![a](//host/x.png)\n    ```",
+        "<link rel=stylesheet href=//host/x.css>", "<p style=\"background:url(//host/x.png)\">hi</p>", "<\nimg src=//host/x.png>",
+        "| a |\n|---|\n| ![a](//host/x.png) |", "> - ![a](//host/x.png)", "&#33;[a](//host/x.png)", "!\\[a](//host/x.png)",
+    };
+    for (const char *reply : hostile) check(!opens(reply), qPrintable("markdown: opens nothing for " + QString(reply).simplified()));
+    const QStringList parts{"![", "]", "(", ")", "[", "`", "```", "~~~", "\n", "\n\n", "<img src=//host/x.png>", "<", ">", "\\", "a", " ",
+                            "//host/x.png", "![a](//host/x.png)", "[r]: //host/y.png\n", "![r]", "    ", "- ", "> ", "|", "<!--", "-->"};
+    QRandomGenerator random(20261225);
+    int opened = 0;
+    for (int round = 0; round < 20000; ++round) {
+        QString reply;
+        for (int n = random.bounded(2, 14); n > 0; --n) reply += parts.at(random.bounded(int(parts.size())));
+        if (opens(reply) && opened++ < 3) fprintf(stderr, "opened by: %s\n", reply.toUtf8().toPercentEncoding().constData());
+    }
+    check(opened == 0, "markdown: 20,000 jumbled replies open nothing");
 
     fprintf(stderr, "[reasoning-check] %d failure(s)\n", failures);
     return failures == 0 ? 0 : 1;

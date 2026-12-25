@@ -1,7 +1,7 @@
 # Magnite Space v0.3-preview — macOS
 
 This is magnite-spacev0.3, an unfinished preview packaged for testing, not a stable release. It is **not notarized**.
-Blueprints and Tool mode are not included in this release.
+Blueprints and Tool mode are included for the first time.
 
 The app contains Qt, Python 3.12 and the backend, with llama.cpp (Metal), PyTorch (MPS), LoRA/PEFT and document-retrieval dependencies.
 It does not contain model weights; the first model or embedding download needs internet access. vLLM and Ollama are not bundled.

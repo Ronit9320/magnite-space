@@ -1,6 +1,6 @@
 {
   "format_version": 1,
-  "reviewed": "2026-12-04",
+  "reviewed": "2026-12-25",
   "groups": [
     {
       "name": "Getting started",
@@ -290,7 +290,7 @@
         [
           "settings",
           "Model settings and adapters",
-          "<p>The header above a chat holds its title, the adapter in use, the context meter, model settings and Knowledge. The adapter chip (<strong>No adapter</strong> when none is active) opens <a href=\"magnite-docs://article/adapters\">Library → Adapters</a>.</p><p>The gear icon opens <strong>Model settings</strong>: the engine (Auto follows Settings → Runtime), <strong><a href=\"magnite-docs://article/model-learning?section=generation\">Temperature</a></strong> for how varied replies are, and <strong>Response tokens</strong> for the longest reply. The active adapter is shown here; <strong>Manage adapters</strong> opens <a href=\"magnite-docs://article/adapters\">Library → Adapters</a>.</p><p>Activating an adapter reloads inference with its base model. Compare its replies with the base model on the same prompts to see what training changed.</p><table><thead><tr><th>Setting</th><th>Default</th><th>What it changes</th></tr></thead><tbody><tr><td>Engine</td><td>Auto (global setting)</td><td>vLLM, llama.cpp, torch or Ollama for this model; Auto follows Settings → Runtime.</td></tr><tr><td>Response tokens</td><td>256</td><td>The longest reply, from 1 to 8,192 tokens. It is also reserved in the <a href=\"magnite-docs://article/tokens-context?section=budget\">context window</a> while you write.</td></tr><tr><td>Temperature</td><td>0.7</td><td>From 0 to 2. Lower is steadier, higher is more varied.</td></tr></tbody></table>"
+          "<p>The header above a chat holds its title, the adapter in use, the context meter, model settings and Knowledge. The adapter chip (<strong>No adapter</strong> when none is active) opens <a href=\"magnite-docs://article/adapters\">Library → Adapters</a>.</p><p>The gear icon opens <strong>Model settings</strong>: the engine (Auto follows Settings → Runtime), <strong><a href=\"magnite-docs://article/model-learning?section=generation\">Temperature</a></strong> for how varied replies are, and <strong>Response tokens</strong> for the longest reply. The active adapter is shown here; <strong>Manage adapters</strong> opens <a href=\"magnite-docs://article/adapters\">Library → Adapters</a>.</p><p>Activating an adapter reloads inference with its base model. Compare its replies with the base model on the same prompts to see what training changed.</p><table><thead><tr><th>Setting</th><th>Default</th><th>What it changes</th></tr></thead><tbody><tr><td>Engine</td><td>Auto (global setting)</td><td>vLLM, llama.cpp, torch or Ollama for this model; Auto follows Settings → Runtime.</td></tr><tr><td>Response tokens</td><td>256</td><td>The longest reply, from 1 to 8,192 tokens. It is also reserved in the <a href=\"magnite-docs://article/tokens-context?section=budget\">context window</a> while you write. A reply that stops at this limit says so.</td></tr><tr><td>Temperature</td><td>0.7</td><td>From 0 to 2. Lower is steadier, higher is more varied.</td></tr></tbody></table>"
         ],
         [
           "attach",
@@ -331,7 +331,7 @@
         [
           "settings",
           "Model settings and adapters",
-          "<p>The header above a chat holds its title, the adapter in use, the context meter, model settings and Knowledge. The adapter chip (<strong>No adapter</strong> when none is active) opens <a href=\"magnite-docs://article/adapters\">Library → Adapters</a>.</p><p>The gear icon opens <strong>Model settings</strong>: the engine (Auto follows Settings → Runtime), <strong><a href=\"magnite-docs://article/model-learning?section=generation\">Temperature</a></strong> for how varied replies are, and <strong>Response tokens</strong> for the longest reply. The active adapter is shown here; <strong>Manage adapters</strong> opens <a href=\"magnite-docs://article/adapters\">Library → Adapters</a>.</p><p>Activating an adapter reloads inference with its base model. Compare its replies with the base model on the same prompts to see what training changed.</p><table><thead><tr><th>Setting</th><th>Default</th><th>What it changes</th></tr></thead><tbody><tr><td>Engine</td><td>Auto (global setting)</td><td>vLLM, llama.cpp, torch or Ollama for this model; Auto follows Settings → Runtime.</td></tr><tr><td>Response tokens</td><td>256</td><td>The longest reply, from 1 to 8,192 tokens. It is also reserved in the <a href=\"magnite-docs://article/tokens-context?section=budget\">context window</a> while you write.</td></tr><tr><td>Temperature</td><td>0.7</td><td>From 0 to 2. Lower is steadier, higher is more varied.</td></tr></tbody></table>"
+          "<p>The header above a chat holds its title, the adapter in use, the context meter, model settings and Knowledge. The adapter chip (<strong>No adapter</strong> when none is active) opens <a href=\"magnite-docs://article/adapters\">Library → Adapters</a>.</p><p>The gear icon opens <strong>Model settings</strong>: the engine (Auto follows Settings → Runtime), <strong><a href=\"magnite-docs://article/model-learning?section=generation\">Temperature</a></strong> for how varied replies are, and <strong>Response tokens</strong> for the longest reply. The active adapter is shown here; <strong>Manage adapters</strong> opens <a href=\"magnite-docs://article/adapters\">Library → Adapters</a>.</p><p>Activating an adapter reloads inference with its base model. Compare its replies with the base model on the same prompts to see what training changed.</p><table><thead><tr><th>Setting</th><th>Default</th><th>What it changes</th></tr></thead><tbody><tr><td>Engine</td><td>Auto (global setting)</td><td>vLLM, llama.cpp, torch or Ollama for this model; Auto follows Settings → Runtime.</td></tr><tr><td>Response tokens</td><td>256</td><td>The longest reply, from 1 to 8,192 tokens. It is also reserved in the <a href=\"magnite-docs://article/tokens-context?section=budget\">context window</a> while you write. A reply that stops at this limit says so.</td></tr><tr><td>Temperature</td><td>0.7</td><td>From 0 to 2. Lower is steadier, higher is more varied.</td></tr></tbody></table>"
         ],
         [
           "attach",
@@ -636,7 +636,7 @@
         [
           "automatic",
           "Run automatically",
-          "<p><strong>Run automatically…</strong> on the Run tab starts the latest published revision:</p><ul><li><strong>On a schedule</strong>: every day at a set time, or every few minutes.</li><li><strong>When files arrive</strong> in a folder and stay unchanged for a few seconds. The folder goes to one Input and the new file names to another.</li></ul><p>Triggers run only while Magnite is open. A daily time missed while the app was closed runs once at start-up. Standing approvals let these runs read the watched folder and write files in one chosen folder without asking; commands, opening files and training still wait for a person, for up to 12 hours. The Connections view marks blueprints that run automatically.</p>"
+          "<p><strong>Run automatically…</strong> on the Run tab starts the latest published revision:</p><ul><li><strong>On a schedule</strong>: every day at a set time, or every few minutes.</li><li><strong>When files arrive</strong> in a folder and stay unchanged for a few seconds. The folder goes to one Input and the new file names to another.</li></ul><p>Triggers run only while Magnite is open. A daily time missed while the app was closed runs once at start-up. Standing approvals let these runs read the watched folder and write files in one chosen folder without asking; commands, opening files and training still wait for a person, for up to 12 hours. While one waits, other automatic runs go on. The Connections view marks blueprints that run automatically.</p>"
         ],
         [
           "evaluate",
@@ -651,7 +651,7 @@
         [
           "limits",
           "Limits",
-          "<table><thead><tr><th>What</th><th>Limit</th></tr></thead><tbody><tr><td>Runs waiting or running</td><td>8, executed one at a time</td></tr><tr><td>Nesting of blueprints</td><td>3 levels; a blueprint cannot call itself</td></tr><tr><td>For each</td><td>1,000 items (default 200); no Files or Tool steps in the child</td></tr><tr><td>Read files</td><td>1,000 files (default 200) and 8 MiB of text</td></tr><tr><td>Write a file</td><td>16 MiB</td></tr><tr><td>Split text</td><td>10,000 pieces</td></tr><tr><td>Dataset snapshots / step trace</td><td>16 MiB / 32 MiB per run</td></tr><tr><td>Command time limit</td><td>1–600 seconds, default 60</td></tr></tbody></table><p>Runs with Tool, Files or Workflow steps start only from the desktop app.</p>"
+          "<table><thead><tr><th>What</th><th>Limit</th></tr></thead><tbody><tr><td>Runs waiting or running</td><td>8, executed one at a time; automatic runs are counted apart</td></tr><tr><td>Nesting of blueprints</td><td>3 levels; a blueprint cannot call itself</td></tr><tr><td>For each</td><td>1,000 items (default 200); no Files or Tool steps in the child</td></tr><tr><td>Read files</td><td>1,000 files (default 200) and 8 MiB of text</td></tr><tr><td>Write a file</td><td>16 MiB</td></tr><tr><td>Split text</td><td>10,000 pieces</td></tr><tr><td>Dataset snapshots / step trace</td><td>16 MiB / 32 MiB per run</td></tr><tr><td>Command time limit</td><td>1–600 seconds, default 60</td></tr></tbody></table><p>Runs with Tool, Files or Workflow steps start only from the desktop app.</p>"
         ]
       ]
     },
@@ -713,7 +713,7 @@
         [
           "checkpoints",
           "Which checkpoints work",
-          "<p>Model and Reasoning steps load the checkpoint chosen in their binding and release it when the run ends.</p><ul><li><strong>Transformers</strong>: a complete, unquantized Safetensors checkpoint of a decoder-only model, with its tokenizer files. These can use a <a href=\"magnite-docs://article/lora\">LoRA</a> adapter.</li><li><strong><a href=\"magnite-docs://article/model-types?section=three-artifacts\">GGUF</a></strong>: a single file run through llama.cpp with greedy decoding and up to an 8,192-token context. No LoRA adapters. A GGUF without a <a href=\"magnite-docs://article/tokens-context?section=format\">chat template</a> runs with a plain prompt.</li></ul><p>When a registered model has both, the Transformers weights are used. A package without the optional ML components runs GGUF checkpoints only.</p><figure class=\"screenshot\" data-image=\"blueprints-model-binding\"><figcaption>A Model step's binding: the base checkpoint and engine, its LoRA adapter, and Train adapter.</figcaption></figure>"
+          "<p>Model and Reasoning steps load the checkpoint chosen in their binding and release it when the run ends.</p><ul><li><strong>Transformers</strong>: a complete, unquantized Safetensors checkpoint of a decoder-only model, with its tokenizer files. These can use a <a href=\"magnite-docs://article/lora\">LoRA</a> adapter.</li><li><strong><a href=\"magnite-docs://article/model-types?section=three-artifacts\">GGUF</a></strong>: a single file run through llama.cpp with greedy decoding and the Context size from Settings → Runtime (8,192 tokens on Automatic). No LoRA adapters. A GGUF without a <a href=\"magnite-docs://article/tokens-context?section=format\">chat template</a> runs with a plain prompt.</li></ul><p>When a registered model has both, the Transformers weights are used. A package without the optional ML components runs GGUF checkpoints only.</p><figure class=\"screenshot\" data-image=\"blueprints-model-binding\"><figcaption>A Model step's binding: the base checkpoint and engine, its LoRA adapter, and Train adapter.</figcaption></figure>"
         ],
         [
           "reasoning",
@@ -840,7 +840,7 @@
         [
           "pages",
           "What each page controls",
-          "<table><thead><tr><th>Page</th><th>Controls</th></tr></thead><tbody><tr><td>General</td><td>Your name for greetings, keyboard shortcuts, resetting preferences.</td></tr><tr><td>Appearance</td><td>Light, dark or System theme, interface size, Reduce motion, the background grid and whether the window opens maximized.</td></tr><tr><td>Chat</td><td>Send key, context meter style and automatic compaction.</td></tr><tr><td>Runtime</td><td>The default inference engine.</td></tr><tr><td>Storage &amp; privacy</td><td>Data directory, model cache, partial downloads, exporting and deleting chats.</td></tr><tr><td>Notifications</td><td>Alerts when training or downloads finish.</td></tr><tr><td><a href=\"magnite-docs://article/troubleshooting?section=report\">Diagnostics</a></td><td>Backend status, installed engines, hardware and logs.</td></tr><tr><td>Updates</td><td>Checking for and installing preview updates.</td></tr><tr><td>Profile</td><td>A summary of your workspace on this computer, and a shortcut to edit your name.</td></tr></tbody></table><p>Changes to the default engine apply to the next model you load; the current model keeps its engine. torch and Ollama are chosen per conversation in Model settings rather than globally.</p>"
+          "<table><thead><tr><th>Page</th><th>Controls</th></tr></thead><tbody><tr><td>General</td><td>Your name for greetings, keyboard shortcuts, resetting preferences.</td></tr><tr><td>Appearance</td><td>Light, dark or System theme, interface size, Reduce motion, the background grid and whether the window opens maximized.</td></tr><tr><td>Chat</td><td>Send key, context meter style and automatic compaction.</td></tr><tr><td>Runtime</td><td>The default inference engine and the context size.</td></tr><tr><td>Storage &amp; privacy</td><td>Data directory, model cache, partial downloads, exporting and deleting chats.</td></tr><tr><td>Notifications</td><td>Alerts when training or downloads finish.</td></tr><tr><td><a href=\"magnite-docs://article/troubleshooting?section=report\">Diagnostics</a></td><td>Backend status, installed engines, hardware and logs.</td></tr><tr><td>Updates</td><td>Checking for and installing preview updates.</td></tr><tr><td>Profile</td><td>A summary of your workspace on this computer, and a shortcut to edit your name.</td></tr></tbody></table><p>Changes to the default engine and the context size apply to the next model you load; the current model keeps both. <strong>Context size</strong> is how much text a model can read at once. Automatic uses 8,192 tokens for GGUF files, and what the server chooses for vLLM and Ollama; a larger size uses more memory, and a model never gets more than it was trained for. torch and Ollama are chosen per conversation in Model settings rather than globally.</p>"
         ],
         [
           "storage",
@@ -949,7 +949,7 @@
         [
           "budget",
           "What fills a chat context window",
-          "<table><thead><tr><th>Part</th><th>Notes</th></tr></thead><tbody><tr><td>System prompt and chat template</td><td>Role markers and instructions added around every message.</td></tr><tr><td>Conversation history</td><td>Earlier messages and replies, or their summary after compaction.</td></tr><tr><td>Attached files</td><td>The full text of each attachment.</td></tr><tr><td><a href=\"magnite-docs://article/knowledge\">Knowledge</a> passages</td><td>The retrieved chunks, when Knowledge is on.</td></tr><tr><td>Response reserve</td><td>Room kept free for the reply (Response tokens).</td></tr></tbody></table><p>The context meter adds these up. When they no longer fit, shorten the history, attach less, retrieve fewer passages or lower Response tokens.</p>"
+          "<table><thead><tr><th>Part</th><th>Notes</th></tr></thead><tbody><tr><td>System prompt and chat template</td><td>Role markers and instructions added around every message.</td></tr><tr><td>Conversation history</td><td>Earlier messages and replies, or their summary after compaction.</td></tr><tr><td>Attached files</td><td>The full text of each attachment.</td></tr><tr><td><a href=\"magnite-docs://article/knowledge\">Knowledge</a> passages</td><td>The retrieved chunks, when Knowledge is on.</td></tr><tr><td>Response reserve</td><td>Room kept free for the reply (Response tokens).</td></tr></tbody></table><p>The context meter adds these up. When they no longer fit, shorten the history, attach less, retrieve fewer passages or lower Response tokens. To make the window itself larger, choose a bigger <a href=\"magnite-docs://article/settings-data?section=pages\">Context size</a> in Settings → Runtime and load the model again.</p>"
         ],
         [
           "interpretation",
@@ -1370,7 +1370,7 @@
         [
           "other",
           "Other common problems",
-          "<table><thead><tr><th>Symptom</th><th>What to check</th></tr></thead><tbody><tr><td>Stop or Cancel seems slow</td><td>Cancelling is cooperative: loading, embedding or a training step has to return first.</td></tr><tr><td>Context exceeds the limit</td><td>Start a new conversation, lower Response tokens or retrieve fewer passages.</td></tr><tr><td>Adapter import rejected</td><td>Use a complete Magnite export; an adapter whose ID is already registered is refused.</td></tr><tr><td>Adapter chat fails</td><td>The matching Transformers base model must be available; a <a href=\"magnite-docs://article/model-types?section=three-artifacts\">GGUF</a> copy does not satisfy it.</td></tr><tr><td>Data-directory change has no effect</td><td>Restart the app; <code>MAGNITE_HOME</code> takes precedence and existing data is not moved.</td></tr><tr><td>“Data folder already in use”</td><td>Another copy of the app or backend uses the same data directory. Close it; do not delete the lock file.</td></tr></tbody></table>"
+          "<table><thead><tr><th>Symptom</th><th>What to check</th></tr></thead><tbody><tr><td>Stop or Cancel seems slow</td><td>Cancelling is cooperative: loading, embedding or a training step has to return first.</td></tr><tr><td>Context exceeds the limit</td><td>Start a new conversation, lower Response tokens or retrieve fewer passages. Or raise Settings → Runtime → Context size and load the model again.</td></tr><tr><td>A reply stops in the middle</td><td>It reached Response tokens. Raise that limit in Model settings and retry. A thinking model can use the whole limit before it answers.</td></tr><tr><td>Adapter import rejected</td><td>Use a complete Magnite export; an adapter whose ID is already registered is refused.</td></tr><tr><td>Adapter chat fails</td><td>The matching Transformers base model must be available; a <a href=\"magnite-docs://article/model-types?section=three-artifacts\">GGUF</a> copy does not satisfy it.</td></tr><tr><td>Data-directory change has no effect</td><td>Restart the app; <code>MAGNITE_HOME</code> takes precedence and existing data is not moved.</td></tr><tr><td>“Data folder already in use”</td><td>Another copy of the app or backend uses the same data directory. Close it; do not delete the lock file.</td></tr></tbody></table>"
         ],
         [
           "report",
@@ -1414,6 +1414,63 @@
       ]
     },
     {
+      "id": "whats-new",
+      "title": "What’s new in v0.3-preview",
+      "short": "What’s new",
+      "group": "Help & reference",
+      "type": "REFERENCE",
+      "icon": "sparkles",
+      "description": "What changed since v0.2-preview, and how to move to this version.",
+      "sources": [
+        "install",
+        "limits"
+      ],
+      "sections": [
+        [
+          "workflows",
+          "Blueprints and Tool mode",
+          "<p>Both are in a release for the first time.</p><ul><li><a href=\"magnite-docs://article/blueprints\">Blueprints</a> are workflows you build on a canvas from model, file, tool and flow steps, then run, review step by step and <a href=\"magnite-docs://article/blueprint-runs?section=automatic\">start automatically</a>. They live in projects, each with its own folder on disk.</li><li><a href=\"magnite-docs://article/tool-mode\">Tool mode</a> lets a local model propose actions on your computer. Nothing happens until you approve it. An approved action runs with your own permissions, so read it first: <a href=\"magnite-docs://article/blueprint-safety\">Approvals and run records</a>.</li></ul>"
+        ],
+        [
+          "changes",
+          "Around the app",
+          "<ul><li><strong>A redesigned workspace.</strong> One sidebar with Home, Chat, Models, Training and Blueprints, your recent work below it, and a search (Ctrl K, or ⌘K on a Mac) that finds chats, models, runs and commands. See <a href=\"magnite-docs://article/welcome\">Welcome</a>.</li><li><strong>Models in one place.</strong> Library, Discover and Downloads are tabs of Models. Discover finds models and datasets on Hugging Face, with sizes and single-file GGUF downloads. See <a href=\"magnite-docs://article/hub-library\">Models</a>.</li><li><strong>Attachments.</strong> Add text files and PDFs to a message. See <a href=\"magnite-docs://article/conversations?section=attach\">Conversations</a>.</li><li><strong>Training.</strong> A new run dialog with a memory estimate for this device, a loss chart with validation, and an event log. See <a href=\"magnite-docs://article/training-studio\">Training</a>.</li><li><strong>Longer contexts.</strong> vLLM and Ollama models are no longer held to 2,048 tokens, and Settings → Runtime → Context size chooses how much a model can read at once. See <a href=\"magnite-docs://article/settings-data?section=pages\">Settings</a>.</li><li><strong>Clearer replies.</strong> A reply that stops at its length limit says so, and thinking from Ollama models is shown.</li></ul>"
+        ],
+        [
+          "moving",
+          "Coming from v0.2-preview",
+          "<p>v0.2-preview cannot update to this version by itself, because the project’s GitHub address changed. Installing v0.3 once by hand is enough; it opens your existing chats, models, datasets and adapters, and later updates work from Settings → Updates. See <a href=\"magnite-docs://article/install-updates?section=updates\">Install, first launch and updates</a>.</p>"
+        ]
+      ],
+      "requires": "blueprints_and_tools"
+    },
+    {
+      "id": "whats-new",
+      "title": "What’s new in v0.3-preview",
+      "short": "What’s new",
+      "group": "Help & reference",
+      "type": "REFERENCE",
+      "icon": "sparkles",
+      "description": "What changed since v0.2-preview, and how to move to this version.",
+      "sources": [
+        "install",
+        "limits"
+      ],
+      "sections": [
+        [
+          "changes",
+          "Around the app",
+          "<ul><li><strong>A redesigned workspace.</strong> One sidebar with Home, Chat, Models, Training, your recent work below it, and a search (Ctrl K, or ⌘K on a Mac) that finds chats, models, runs and commands. See <a href=\"magnite-docs://article/welcome\">Welcome</a>.</li><li><strong>Models in one place.</strong> Library, Discover and Downloads are tabs of Models. Discover finds models and datasets on Hugging Face, with sizes and single-file GGUF downloads. See <a href=\"magnite-docs://article/hub-library\">Models</a>.</li><li><strong>Attachments.</strong> Add text files and PDFs to a message. See <a href=\"magnite-docs://article/conversations?section=attach\">Conversations</a>.</li><li><strong>Training.</strong> A new run dialog with a memory estimate for this device, a loss chart with validation, and an event log. See <a href=\"magnite-docs://article/training-studio\">Training</a>.</li><li><strong>Longer contexts.</strong> vLLM and Ollama models are no longer held to 2,048 tokens, and Settings → Runtime → Context size chooses how much a model can read at once. See <a href=\"magnite-docs://article/settings-data?section=pages\">Settings</a>.</li><li><strong>Clearer replies.</strong> A reply that stops at its length limit says so, and thinking from Ollama models is shown.</li></ul>"
+        ],
+        [
+          "moving",
+          "Coming from v0.2-preview",
+          "<p>v0.2-preview cannot update to this version by itself, because the project’s GitHub address changed. Installing v0.3 once by hand is enough; it opens your existing chats, models, datasets and adapters, and later updates work from Settings → Updates. See <a href=\"magnite-docs://article/install-updates?section=updates\">Install, first launch and updates</a>.</p>"
+        ]
+      ],
+      "requires": "!blueprints_and_tools"
+    },
+    {
       "id": "install-updates",
       "title": "Install, first launch and updates",
       "short": "Install & updates",
@@ -1440,7 +1497,7 @@
         [
           "updates",
           "Updates",
-          "<p>Settings → Updates checks for new previews, downloads them and installs when you choose <strong>Restart to install</strong>. Every update is checked against a signature built into the app and its SHA-256 before anything changes, and your data stays where it is.</p><ul><li><strong>Linux</strong>: the AppImage must be writable, in a writable folder and not a symlink. A version that does not start is rolled back.</li><li><strong>macOS</strong>: open the app from Applications or another writable folder, not from the disk image. A version that does not start is rolled back. macOS may ask to allow App Management.</li><li><strong>Windows</strong>: the setup program installs the update; a version that does not start is reported but not rolled back.</li></ul><p>A preview that changes the data format cannot be installed in place; install it from the release page instead.</p>"
+          "<p>Settings → Updates checks for new previews, downloads them and installs when you choose <strong>Restart to install</strong>. Every update is checked against a signature built into the app and its SHA-256 before anything changes, and your data stays where it is.</p><ul><li><strong>Linux</strong>: the AppImage must be writable, in a writable folder and not a symlink. A version that does not start is rolled back.</li><li><strong>macOS</strong>: open the app from Applications or another writable folder, not from the disk image. A version that does not start is rolled back. macOS may ask to allow App Management.</li><li><strong>Windows</strong>: the setup program installs the update; a version that does not start is reported but not rolled back.</li></ul><p>A preview that changes the data format cannot be installed in place; install it from the release page instead. The same goes for moving from v0.2-preview to v0.3-preview: the project’s GitHub address changed, and v0.2 accepts updates only from the old one. Install v0.3 once by hand; your data stays.</p>"
         ],
         [
           "source",
@@ -1655,6 +1712,11 @@
       "settings-data",
       "troubleshooting",
       "first-model"
+    ],
+    "whats-new": [
+      "welcome",
+      "install-updates",
+      "settings-data"
     ]
   }
 }

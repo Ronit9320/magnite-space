@@ -412,11 +412,15 @@ public:
             m_error->setText("Save a revision before evaluating it.");
             m_error->show();
         }
+        m_cancel = button("Cancel evaluation");
+        m_cancel->hide();
         buttons->addWidget(close);
+        buttons->addWidget(m_cancel);
         buttons->addWidget(m_run);
         body->addLayout(buttons);
         connect(close, &Button::clicked, this, &QDialog::accept);
         connect(m_run, &Button::clicked, this, [this] { start(); });
+        connect(m_cancel, &Button::clicked, this, [this] { cancel(); });
         m_poll.setInterval(500);
         connect(&m_poll, &QTimer::timeout, this, [this] { poll(); });
         load();
@@ -436,7 +440,14 @@ private:
         m_preview.api("GET", "/blueprints/" + m_id + "/evaluations", {}, [self](const QJsonObject &doc, const QString &) {
             if (!self) return;
             self->m_history = doc["items"].toArray();
-            if (!self->m_history.isEmpty()) self->showReport(self->m_history.first().toObject());
+            if (self->m_history.isEmpty() || !self->m_current.isEmpty()) return;
+            const auto latest = self->m_history.first().toObject();
+            self->showReport(latest);
+            // Closing the dialog leaves an evaluation running: follow it again.
+            if (latest["status"] == "running") {
+                self->m_history.removeFirst();
+                self->follow(latest["id"].toString());
+            }
         });
     }
 
@@ -471,10 +482,33 @@ private:
                     self->m_run->setEnabled(true);
                     return self->fail(error);
                 }
-                self->m_current = report["id"].toString();
                 self->showReport(report);
-                self->m_poll.start();
+                self->follow(report["id"].toString());
             });
+        });
+    }
+
+    void follow(const QString &id) {
+        m_current = id;
+        m_run->setEnabled(false);
+        m_cancel->setText("Cancel evaluation");
+        m_cancel->setEnabled(true);
+        m_cancel->show();
+        m_poll.start();
+    }
+
+    void cancel() {
+        // The report turns to cancelled once the case in progress ends; polling shows it.
+        m_error->hide();
+        m_cancel->setText("Cancelling…");
+        m_cancel->setEnabled(false);
+        QPointer self(this);
+        m_preview.api("POST", "/blueprints/evaluations/" + m_current + "/cancel", {},
+            [self](const QJsonObject &, const QString &error) {
+            if (!self || error.isEmpty() || !self->m_poll.isActive()) return;
+            self->m_cancel->setText("Cancel evaluation");
+            self->m_cancel->setEnabled(true);
+            self->fail(error);
         });
     }
 
@@ -489,6 +523,7 @@ private:
             self->showReport(report);
             if (report["status"] != "running") {
                 self->m_poll.stop();
+                self->m_cancel->hide();
                 self->m_run->setEnabled(true);
                 self->m_history.prepend(report);
             }
@@ -505,7 +540,7 @@ private:
     qint64 m_revision;
     QPlainTextEdit *m_cases;
     QLabel *m_report, *m_error;
-    Button *m_run;
+    Button *m_run, *m_cancel;
     QTimer m_poll;
     bool m_polling = false;
     QJsonArray m_history;

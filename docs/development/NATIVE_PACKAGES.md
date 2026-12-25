@@ -1,6 +1,6 @@
 # Native package builds and integration verification
 
-**Verified 2026-11-06:** [run 42117841134](https://github.com/Ronit9320/magnite_llm/actions/runs/42117841134)
+**Verified 2026-11-06:** [run 42117841134](https://github.com/Ronit9320/magnite-space/actions/runs/42117841134)
 passed all three native jobs and the combined artifact gate from clean source
 `57d6be0125905f8cbd1d3ddbee3abd7713a37f0b`, including the latest Mac app fixes
 through `2164dc7` and integration review fixes. Shared verification passed too.

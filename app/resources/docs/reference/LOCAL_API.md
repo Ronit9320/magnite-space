@@ -43,7 +43,7 @@ Stream frames use SSE `data:` lines with JSON objects, separated by blank lines:
 ```text
 data: {"delta": "Hello"}
 
-data: {"done": true}
+data: {"done": true, "finish_reason": "stop"}
 
 ```
 
@@ -103,7 +103,7 @@ stream requests cleanup; native work may stop only after yielding or returning.
 | Attach a file | `POST /attachments/extract` with `path` (a local file) and optional `max_tokens` (the reply reserve, default 256). Returns `name`, resolved `path`, `kind` (`text`, `md`, `html` or `pdf`), `bytes`, `chars`, `tokens` (the file as the model sees it, wrapped in `<attached_file name=… path=…>`), `exact` (false when no model is loaded and `tokens` is an estimate), `context_limit` and `text`. Refusals are 422 with `detail.code` (`not_found`, `not_a_file`, `unreadable`, `image`, `office`, `binary`, `unsupported`, `too_large_bytes`, `empty`, `too_long_for_model`, `pdf_unavailable`, `pdf_unreadable`) and a readable `detail.message`. Limits: 2 MB text, 25 MB PDF. |
 | Context usage | `POST /inference/context-usage` with `messages`, `max_tokens`; returns `used`, `reserved`, `limit`, `fill`, `exact` (409 when no model is loaded; works during generation) |
 | Compact a long chat | `POST /inference/compact` with `messages`, optional `previous_summary`, `max_tokens`, `target_fill`, `keep_recent`; returns `summary`, `covered`, `method` (409 while busy) |
-| Runtime engine preference | `POST /inference/settings` with `engine_override`: 0 Auto, 1 vLLM, 2 llama.cpp |
+| Runtime engine preference | `POST /inference/settings` with `engine_override`: 0 Auto, 1 vLLM, 2 llama.cpp; and optional `context_size`: the context for the next model loaded, in tokens (512–1,048,576), or 0 for automatic. Leave it out to keep the current value. Returns both. |
 | Prepare application update | `POST /updates/quiesce` with `{}`; 200 when idle, 409 while work is active |
 | Desktop graceful shutdown | `POST /_desktop/shutdown`; requires a configured launch token; absent in tokenless developer mode |
 | Cancel update maintenance | `POST /updates/resume` with `{}`; 200 restores request admission |

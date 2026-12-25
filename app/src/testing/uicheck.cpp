@@ -266,6 +266,7 @@ struct Fixture : QTcpServer {
     // chatEmpty: the reply streams no text (just "done", or nothing at all while held); chatStatus: an HTTP error instead of a stream.
     bool chatEmpty = false;
     int chatStatus = 200;
+    QString chatFinish;   // finish_reason sent with "done", when not empty
     QString chatReply = QStringLiteral("A local model can use your documents to give more useful answers.\n\nTry a specific question about your project.");
     QPointer<QTcpSocket> heldCompactSocket;
     // An unrelated request that stays in flight (/held-other), to prove cancelling a compaction leaves it alone.
@@ -487,7 +488,7 @@ struct Fixture : QTcpServer {
                                 socket->write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"+body);
                                 return;
                             }
-                            body+="data: {\"done\":true}\n\n";
+                            body+=chatFinish.isEmpty()?QByteArray("data: {\"done\":true}\n\n"):"data: {\"done\":true,\"finish_reason\":\""+chatFinish.toUtf8()+"\"}\n\n";
                         }
                     }
                     else if (path == "/system/info") body=R"({"version":"v0.1-preview","system":"Fixture OS","architecture":"test","python":"3.12","engines":{"llama.cpp":"test","vLLM":null,"torch":null,"PEFT":null},"device":{"device":"Fixture CPU","kind":"RAM","total_bytes":17179869184,"accelerator":"SYSTEM"}})";
@@ -2869,6 +2870,7 @@ int runUiCheck(const QString &captures) {
             auto *logSearch=training.findChild<QLineEdit *>("trainingLogSearch");
             auto *follow=training.findChild<QPushButton *>("trainingLogFollow");
             check(log && logSearch && follow && log->isVisible() && !training.findChild<QPushButton *>("trainingLogToggle"),"the event log is shown without a toggle");
+            check(log && log->lineWrapMode()==QPlainTextEdit::WidgetWidth && log->horizontalScrollBar()->maximum()==0,"long event lines wrap instead of being cut off");
             if (log && logSearch && follow) {
                 // TR11: each line is a time, then a keyword (step, eval, started…) and the measurements.
                 QStringList odd;
@@ -5222,6 +5224,17 @@ int runUiCheck(const QString &captures) {
                 check(sendAndWait("last"),"a fourth reply with thinking is received");
                 check(!rows().last()->bubble()->thinkingExpanded(),"hiding it again hides it for the replies after");
             }
+            // A reply cut off at its length limit says so; a finished one does not.
+            {
+                auto *status=chat.findChild<QLabel *>("statusLabel");
+                fixture.chatReply="The answer is"; fixture.chatFinish="length";
+                check(sendAndWait("cut off") && status && status->isVisibleTo(&chat) && status->text().contains("stopped at its length limit") && status->text().contains("Response tokens (now "),"a cut-off reply says it reached its length limit");
+                fixture.chatReply="<think>\nstill thinking";
+                check(sendAndWait("cut off thinking") && status && status->isVisibleTo(&chat) && status->text().contains("while thinking"),"a reply that ended while thinking says why there is no answer");
+                fixture.chatReply="Complete."; fixture.chatFinish="stop";
+                check(sendAndWait("complete") && status && !status->isVisibleTo(&chat),"a complete reply shows no notice");
+                fixture.chatFinish.clear();
+            }
             // Replies are rendered as Markdown (bold, lists, code), sized so nothing is clipped; the user's text is not.
             fixture.chatReply="Key features:\n- **Multilingual Support**: many languages\n- **Strong Reasoning**: problem solving\n\n1. first step\n2. second step\n\n```\ncode line one\ncode line two\n```\nDone with `inline code`.\nPlain next line <b>not bold</b>";
             check(sendAndWait("markdown please"),"a reply with Markdown is received");
@@ -5527,6 +5540,18 @@ int runUiCheck(const QString &captures) {
     bool hosted=false; for(auto *edit:settings.findChildren<QLineEdit *>()) hosted|=edit->echoMode()==QLineEdit::Password && edit->objectName()!="hubAccountToken";
     QComboBox *engineCombo=nullptr; for(auto *combo:settings.findChildren<QComboBox *>()) if(combo->accessibleName()=="Default inference engine") engineCombo=combo;
     check(!hosted && engineCombo && engineCombo->count()==3,"Settings exposes only supported local engines");
+    QComboBox *contextCombo=nullptr; for(auto *combo:settings.findChildren<QComboBox *>()) if(combo->accessibleName()=="Context size") contextCombo=combo;
+    check(contextCombo && contextCombo->currentData().toInt()==0,"Context size starts on Automatic");
+    if(contextCombo) {
+        int saved=0; const auto link=QObject::connect(&settings,&SettingsPanel::settingsChanged,&settings,[&saved]{++saved;});
+        contextCombo->setCurrentIndex(contextCombo->findData(32768));
+        check(QSettings().value("engine/contextSize").toInt()==32768 && saved==1,"Context size saves immediately"); QObject::disconnect(link);
+        settings.selectCategory(3); pump(); capture(&settings,"settings-runtime");
+        QSettings().setValue("engine/contextSize",12345); settings.loadFromSettings();
+        check(contextCombo->currentData().toInt()==0,"an unknown saved Context size reads as Automatic");
+        contextCombo->setCurrentIndex(contextCombo->findData(4096)); contextCombo->setCurrentIndex(0);
+        check(QSettings().value("engine/contextSize").toInt()==0,"Context size returns to Automatic");
+    }
     auto *motion=settings.findChild<QCheckBox *>("reducedMotionToggle"); motion->setChecked(true);
     check(QSettings().value("appearance/studio3ReducedMotion").toBool(),"reduced motion saves immediately");
     settings.selectCategory(1); pump(); capture(&settings,"settings-appearance"); settings.hide();

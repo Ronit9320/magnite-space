@@ -523,7 +523,17 @@ void SettingsPanel::setupUi() {
         m_engineOverride->setMinimumWidth(200);
         addRow(card, 3, "Default inference engine",
                "Auto chooses a compatible engine for your model and hardware.", m_engineOverride);
-        addCardHint(3, "Applies to the next model you load. Your current model keeps its engine. "
+        m_contextSize = new ComboBox;
+        m_contextSize->setAccessibleName("Context size");
+        m_contextSize->addItem("Automatic", 0);
+        for (const int tokens : {4096, 8192, 16384, 32768, 65536, 131072})
+            m_contextSize->addItem(QString("%1K tokens").arg(tokens / 1024), tokens);
+        m_contextSize->setMinimumWidth(200);
+        addRow(card, 3, "Context size",
+               "How much text a model can read at once. A larger size uses more memory.", m_contextSize);
+        addCardHint(3, "Both apply to the next model you load. Automatic uses 8K tokens for GGUF models, and what the "
+                       "server chooses for vLLM and Ollama. A model never gets more than it was trained for.");
+        addCardHint(3, "Your current model keeps its engine and size. "
                        "Per-model overrides, including torch and Ollama, live in Conversation → Model "
                        "settings.");
         card = addSection(3, "Local runtime");
@@ -919,7 +929,7 @@ void SettingsPanel::setupUi() {
     m_pageMotion = new MotionValue(this, [this](qreal value) { m_pageEffect->setOpacity(value); });
     m_pageMotion->snap(1);
     loadFromSettings();
-    for (auto* combo : {m_theme, m_scale, m_sendKey, m_meterStyle, m_autoCompact, m_engineOverride})
+    for (auto* combo : {m_theme, m_scale, m_sendKey, m_meterStyle, m_autoCompact, m_engineOverride, m_contextSize})
         connect(combo, qOverload<int>(&QComboBox::currentIndexChanged), this,
                 [this] { saveImmediate(); });
     for (auto* control : {m_grid, m_reducedMotion, m_startMaximized, m_trainingNotice, m_downloadNotice,
@@ -1043,6 +1053,7 @@ void SettingsPanel::loadFromSettings() {
     s.remove("hosted/apiKey");
     s.remove("hosted/endpoint");
     m_engineOverride->setCurrentIndex(qBound(0, s.value("engine/override", 0).toInt(), 2));
+    m_contextSize->setCurrentIndex(qMax(0, m_contextSize->findData(s.value("engine/contextSize", 0).toInt())));
     m_dataDir->setText(s.value("storage/dataDir").toString());
     m_profileName->setText(Greeting::userName());
     m_grid->setChecked(s.value("appearance/studio3Ambient", true).toBool());
@@ -1086,6 +1097,7 @@ void SettingsPanel::saveImmediate() {
     s.setValue("notifications/inApp", m_inAppNotice->isChecked());
     s.setValue("chat/confirmDelete", m_confirmChatDelete->isChecked());
     s.setValue("engine/override", m_engineOverride->currentIndex());
+    s.setValue("engine/contextSize", m_contextSize->currentData());
     s.sync();
     if (MotionValue::reduced())
         m_pageMotion->snap(1);
@@ -1513,6 +1525,7 @@ void SettingsPanel::resetPreferences() {
           "appearance/studio3ReducedMotion", "appearance/startMaximized", "chat/sendKey", "chat/meterStyle",
           "chat/autoCompactPercent", "notifications/training", "notifications/downloads",
           "notifications/sound", "notifications/inApp", "chat/confirmDelete", "engine/override",
+          "engine/contextSize",
           "updates/checkOnStartup"})
         s.remove(key);
     s.setValue("appearance/themeMode", "dark");

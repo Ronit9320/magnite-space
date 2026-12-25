@@ -259,7 +259,7 @@ void MainWindow::setupUi() {
     auto *shortcutsKey = new QShortcut(Shortcuts::keyboardShortcuts(), this);   // P3: Ctrl / lists the shortcuts
     connect(shortcutsKey, &QShortcut::activated, this, [this] { if (!m_startupPage) m_settingsPanel->showShortcuts(); });
     connect(profile, &ProfileMenu::helpRequested, this, [this] { switchPanel(PanelDocs); });
-    connect(profile, &ProfileMenu::whatsNewRequested, this, [this] { switchPanel(PanelDocs); m_docsPanel->openArticle("install-updates"); });
+    connect(profile, &ProfileMenu::whatsNewRequested, this, [this] { switchPanel(PanelDocs); m_docsPanel->openArticle("whats-new"); });
     connect(profile, &ProfileMenu::updatesRequested, this, [this] {
         m_settingsPanel->selectCategory(7);   // Updates
         switchPanel(PanelSettings);
@@ -564,7 +564,8 @@ void MainWindow::setupUi() {
     connect(m_settingsPanel, &SettingsPanel::settingsChanged, this, [this]() {
         if (m_backendClient->isReady()) {
             m_backendClient->post("/inference/settings",
-                QJsonObject{{"engine_override", QSettings().value("engine/override", 0).toInt()}},
+                QJsonObject{{"engine_override", QSettings().value("engine/override", 0).toInt()},
+                            {"context_size", QSettings().value("engine/contextSize", 0).toInt()}},
                 [this](int status, const QJsonDocument &) {
                     if (status != 200) onBackendError(QProcess::UnknownError);
                 });

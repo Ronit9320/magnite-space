@@ -14,6 +14,13 @@ _SUMMARIZE_INSTRUCTION = (
 )
 
 
+def strip_thinking(text: str) -> str:
+    """A reply without its <think> block; empty when the model never got past thinking."""
+    if "</think>" in text:
+        return text.rsplit("</think>", 1)[1].strip()
+    return "" if text.lstrip().startswith("<think>") else text.strip()
+
+
 def fill_of(used: int, reserved: int, limit: int) -> float:
     """Fraction of the context window taken by the messages plus the reserved reply."""
     if limit <= 0:

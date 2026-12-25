@@ -84,7 +84,7 @@ int runDocsChecks(const QString &captures) {
                 fprintf(stderr, "[docs-check]   subjects=%d (want 7) article links=%d (want 0)\n", subjects, articleLinks);
         }
         // Builds without Blueprints and Tool mode omit their seven articles.
-        const int expectedArticles = Features::blueprintsAndTools ? 32 : 25;
+        const int expectedArticles = Features::blueprintsAndTools ? 33 : 26;
         check(docs.library().error().isEmpty() && docs.library().articles().size() == expectedArticles &&
                   docs.library().groups().size() == 7,
               "every complete offline article for this build in seven subjects");

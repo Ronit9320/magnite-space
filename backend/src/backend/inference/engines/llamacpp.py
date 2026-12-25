@@ -10,6 +10,8 @@ from backend.inference.engines.base import BaseEngine, EngineUnloaded
 from backend.inference.engines.streaming import threaded_stream
 
 _GUARD = threading.Lock()
+# llama.cpp reserves its cache for the whole context at load, so this is modest until Settings says otherwise.
+DEFAULT_CONTEXT = 8192
 _TURN_ENDS = ("<|im_end|>", "<|eot_id|>", "<|end|>", "<end_of_turn>", "<|endoftext|>")
 
 # HF repos known to host a GGUF we can pull by convention.
@@ -25,12 +27,14 @@ class LlamaCppEngine(BaseEngine):
 
     name = "llamacpp"
 
-    def __init__(self, model_ref: str, n_ctx: int = 8192, n_threads: int = 0,
-                 n_gpu_layers: int = 0):
+    def __init__(self, model_ref: str, n_ctx: int = DEFAULT_CONTEXT, n_threads: int = 0,
+                 n_gpu_layers: int = 0, fit_gpu: bool = False):
         super().__init__(model_ref)
         self.n_ctx = n_ctx
         self.n_threads = n_threads
         self.n_gpu_layers = n_gpu_layers
+        # Choose n_gpu_layers at load time from the model's size and the free GPU memory.
+        self.fit_gpu = fit_gpu
         self._llm = None
 
     @staticmethod
@@ -73,27 +77,42 @@ class LlamaCppEngine(BaseEngine):
         return hf_hub_download(self.model_ref, chosen)
 
     def load(self) -> None:
-        from llama_cpp import Llama
+        import llama_cpp
+
+        from backend.inference.gguf import free_gpu_bytes, layers_that_fit, parse_metadata, weights_bytes
 
         path = self._resolve_gguf_path()
         # Building/binding the model is CPU-bound and can block the event loop.
         with _GUARD:
             # Never reserve more context than the model was trained for. Reading only the
             # vocabulary gets the metadata without loading any weights.
-            probe = Llama(model_path=path, vocab_only=True, verbose=False)
-            metadata = probe.metadata
+            probe = llama_cpp.Llama(model_path=path, vocab_only=True, verbose=False)
+            metadata = dict(probe.metadata or {})
             probe.close()
             trained = str(metadata.get(f"{metadata.get('general.architecture')}.context_length", ""))
             if trained.isdigit() and int(trained) > 0:
                 self.n_ctx = min(self.n_ctx, int(trained))
-            self._llm = Llama(
-                model_path=path,
-                n_ctx=self.n_ctx,
-                n_threads=self.n_threads or None,
-                n_gpu_layers=self.n_gpu_layers,
-                verbose=False,
-            )
+            if self.fit_gpu:
+                self.n_gpu_layers = (layers_that_fit(parse_metadata(metadata), weights_bytes(path), self.n_ctx,
+                                                     free_gpu_bytes())
+                                     if llama_cpp.llama_supports_gpu_offload() else 0)
+            self._llm = self._create(llama_cpp.Llama, path)
         self._loaded = True
+
+    def _create(self, factory, path: str):
+        options = dict(model_path=path, n_ctx=self.n_ctx, n_threads=self.n_threads or None, verbose=False)
+        try:
+            return factory(n_gpu_layers=self.n_gpu_layers, **options)
+        except ValueError:
+            if self.fit_gpu and self.n_gpu_layers:
+                # Free GPU memory is only an estimate: the processor can still run the model.
+                self.n_gpu_layers = 0
+                try:
+                    return factory(n_gpu_layers=0, **options)
+                except ValueError:
+                    pass
+            raise RuntimeError(f"llama.cpp could not load this model with a {self.n_ctx:,}-token context. If memory is "
+                               "short, choose a smaller Context size in Settings → Runtime.") from None
 
     def _ensure(self):
         if self._llm is None:
@@ -185,6 +204,7 @@ class LlamaCppEngine(BaseEngine):
             text = delta.get("content")
             if text:
                 yield text
+            self._note_finish(choices[0])
 
     def _complete(self, prompt, stop, **kwargs) -> AsyncIterator[str]:
         llm = self._ensure()
@@ -208,6 +228,11 @@ class LlamaCppEngine(BaseEngine):
             text = choices[0].get("text")
             if text:
                 yield text
+            self._note_finish(choices[0])
+
+    def _note_finish(self, choice: dict) -> None:
+        if reason := choice.get("finish_reason"):
+            self.finish_reason = "length" if reason == "length" else "stop"
 
     async def chat_stream(self, messages, **kwargs):
         async with aclosing(threaded_stream(lambda stop: self._chat(messages, stop, **kwargs))) as stream:

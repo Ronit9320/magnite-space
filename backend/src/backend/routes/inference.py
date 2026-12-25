@@ -10,14 +10,15 @@ from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
-from backend.inference.context import (drop_to_fit, fill_of, split_for_compaction,
+from backend.inference.context import (drop_to_fit, fill_of, split_for_compaction, strip_thinking,
                                        summarize_prompt, summary_message)
 from backend.inference.schemas import (ChatMessage, ChatRequest, ChatRole, CompactRequest, CompactResult,
                                        CompletionRequest, ContextUsage, ContextUsageRequest,
                                        InferenceStatus)
 from backend.inference.engines.base import EngineUnloaded
+from backend.inference.engines.streaming import run_blocking
 from backend.inference.supervisor import get_supervisor
 from backend.rag.context import pack_context, retrieve_chunks
 from backend.request_work import request_work, watch_disconnect, ClientDisconnected
@@ -84,7 +85,7 @@ def context_usage(req: ContextUsageRequest):
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     return ContextUsage(used=used, reserved=req.max_tokens, limit=limit,
                         fill=fill_of(used, req.max_tokens, limit),
-                        exact=engine.name == "torch")
+                        exact=engine.name == "torch" or engine.name == "vllm" and not engine.estimates_tokens)
 
 
 async def _summarize(engine, prompt: list[ChatMessage]) -> str:
@@ -92,7 +93,7 @@ async def _summarize(engine, prompt: list[ChatMessage]) -> str:
     async with aclosing(engine.chat_stream(prompt, max_tokens=256, temperature=0.2, top_p=0.95)) as stream:
         async for delta in stream:
             parts.append(delta)
-    return "".join(parts).strip()
+    return strip_thinking("".join(parts))
 
 
 @router.post("/compact", response_model=CompactResult)
@@ -108,7 +109,7 @@ async def compact(req: CompactRequest, request: Request):
             limit = engine.context_size()
             # Compaction cannot help when the reply reserve alone fills the window, or the
             # recent messages we must keep already exceed the target: skip the slow summary.
-            if req.max_tokens >= limit or fill_of(engine.count_messages(req.messages[split:]),
+            if req.max_tokens >= limit or fill_of(await run_blocking(engine.count_messages, req.messages[split:]),
                                                  req.max_tokens, limit) >= req.target_fill:
                 return CompactResult(summary=req.previous_summary, covered=0, method="summary")
             work = asyncio.create_task(_summarize(engine, summarize_prompt(req.messages[:split], req.previous_summary)))
@@ -131,10 +132,11 @@ async def compact(req: CompactRequest, request: Request):
                     await watcher
             if summary:
                 remaining = [summary_message(summary)] + req.messages[split:]
-                if fill_of(engine.count_messages(remaining), req.max_tokens, limit) < req.target_fill:
+                if fill_of(await run_blocking(engine.count_messages, remaining),
+                           req.max_tokens, limit) < req.target_fill:
                     return CompactResult(summary=summary, covered=split, method="summary")
-            covered = drop_to_fit(engine.count_messages, req.messages, req.previous_summary,
-                                  req.max_tokens, limit, req.target_fill)
+            covered = await run_blocking(drop_to_fit, engine.count_messages, req.messages, req.previous_summary,
+                                         req.max_tokens, limit, req.target_fill)
             return CompactResult(summary=req.previous_summary, covered=covered, method="dropped")
     except RuntimeError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -170,12 +172,24 @@ class LoadRequest(BaseModel):
 
 class RuntimeSettings(BaseModel):
     engine_override: int = Field(0, ge=0, le=2)
+    # Tokens for the next load, 0 for automatic. Left out: unchanged.
+    context_size: int | None = Field(None, ge=0, le=1_048_576)
+
+    @field_validator("context_size")
+    @classmethod
+    def _usable(cls, value):
+        if value and value < 512:
+            raise ValueError("Context size must be 0 (automatic) or at least 512 tokens")
+        return value
 
 
 @router.post("/settings")
 def runtime_settings(body: RuntimeSettings):
-    get_supervisor().engine_override = body.engine_override
-    return {"engine_override": body.engine_override}
+    sup = get_supervisor()
+    sup.engine_override = body.engine_override
+    if body.context_size is not None:
+        sup.context_size = body.context_size
+    return {"engine_override": sup.engine_override, "context_size": sup.context_size}
 
 
 @router.post("/load")
@@ -241,7 +255,11 @@ async def _first_token(gen, request):
                 await token
 
 
-async def _response(gen, stream, model, chat_response=True, request=None, citations=None):
+async def _response(gen, stream, model, chat_response=True, request=None, citations=None, outcome=None):
+    # "length" means the reply used up max_tokens, so it stops mid-way.
+    def finish_reason():
+        return (outcome or {}).get("finish_reason") or "stop"
+
     # Advance once before sending HTTP headers so startup errors get a proper status.
     try:
         first = await _first_token(gen, request) if request is not None else await anext(gen, None)
@@ -273,7 +291,7 @@ async def _response(gen, stream, model, chat_response=True, request=None, citati
             return Response(status_code=499)
         except Exception as exc:
             raise HTTPException(status_code=500, detail=str(exc)) from exc
-        choice = {"index": 0, "finish_reason": "stop"}
+        choice = {"index": 0, "finish_reason": finish_reason()}
         choice.update({"message": {"role": "assistant", "content": text}} if chat_response else {"text": text})
         return {"id": "magnite-" + uuid.uuid4().hex, "created": int(time.time()),
                 "model": model, "object": "chat.completion" if chat_response else "text_completion",
@@ -288,7 +306,7 @@ async def _response(gen, stream, model, chat_response=True, request=None, citati
                     yield _sse({"delta": first})
                 async for delta in gen:
                     yield _sse({"delta": delta})
-                yield _sse({"done": True})
+                yield _sse({"done": True, "finish_reason": finish_reason()})
             except Exception as exc:
                 yield _sse({"error": str(exc)})
     return InferenceStreamResponse(events(), gen)
@@ -313,10 +331,12 @@ def _prepare_chat(req, sup, engine, citations):
 async def chat(req: ChatRequest, request: Request):
     sup = get_supervisor()
     citations = []
+    outcome = {}
     gen = sup.chat_stream(req.messages, max_tokens=req.max_tokens,
-                          temperature=req.temperature, top_p=req.top_p,
+                          temperature=req.temperature, top_p=req.top_p, outcome=outcome,
                           prepare=lambda engine: _prepare_chat(req, sup, engine, citations))
-    return await _response(gen, req.stream, sup.model_ref, request=request, citations=citations)
+    return await _response(gen, req.stream, sup.model_ref, request=request, citations=citations,
+                           outcome=outcome)
 
 
 @router.post("/completion")
@@ -329,6 +349,7 @@ async def completion(req: CompletionRequest, request: Request):
         if engine.count_tokens(req.prompt) + req.max_tokens > engine.context_size():
             raise ValueError("Prompt and requested output exceed the model context window")
         return req.prompt
+    outcome = {}
     gen = sup.complete_stream(req.prompt, max_tokens=req.max_tokens,
-                              temperature=req.temperature, prepare=prepare)
-    return await _response(gen, req.stream, sup.model_ref, chat_response=False, request=request)
+                              temperature=req.temperature, prepare=prepare, outcome=outcome)
+    return await _response(gen, req.stream, sup.model_ref, chat_response=False, request=request, outcome=outcome)

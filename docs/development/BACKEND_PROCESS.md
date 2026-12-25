@@ -34,7 +34,8 @@ sequenceDiagram
    Windows probes `.venv312` then `.venv`, then `python`/`py`.
 3. The child receives a fresh `MAGNITE_API_TOKEN`. Saved `storage/dataDir`
    supplies `MAGNITE_HOME` only if absent; relative overrides are resolved before
-   changing the child cwd. The engine preference supplies `MAGNITE_ENGINE_OVERRIDE`.
+   changing the child cwd. The engine and Context size preferences supply `MAGNITE_ENGINE_OVERRIDE` and
+   `MAGNITE_CONTEXT_SIZE`.
 4. `backend/main.py` applies `--home`, configures parent supervision, consumes
    the token from the environment, and acquires a data-directory lock (POSIX flock
    or Windows CRT byte lock). A second backend exits 75. Linux uses a best-effort
@@ -209,9 +210,9 @@ references. Engine override 0/1/2 means Auto/vLLM/llama.cpp.
 | --- | --- |
 | `engines/llamacpp.py` | Finds local GGUF or fetches one from Hub; local directories choose the smallest GGUF; constructs `llama_cpp.Llama`; native streamed chat/completion; clears model reference on unload |
 | `engines/torch.py` | `AutoTokenizer` + `AutoModelForCausalLM`; optional `PeftModel`; CUDA/MPS/CPU device choice; chat-template fallback; generation stopping criteria; clears model/tokenizer and CUDA cache |
-| `engines/vllm.py` | Launches `sys.executable -m vllm.entrypoints.openai.api_server`; logs stderr to `vllm.log`; waits up to 240 seconds; forwards streaming calls; terminate/wait/kill on unload |
-| `engines/ollama.py` | `/api/show` validates the model; `/api/chat` or `/api/generate` streams tokens; unload requests `keep_alive:0` |
-| `engines/base.py` | Shared contract and fallback byte-count context estimate; default context size 2048 |
+| `engines/vllm.py` | Launches vLLM's `serve` command (`api_server` before 0.14) through `vllm_guard.py`, which stops vLLM and its workers when the backend's pipe closes, however the backend ends; logs to `vllm.log`; reads the served context and counts tokens over HTTP; reports a crashed server as not loaded |
+| `engines/ollama.py` | `/api/show` validates the model and gives its context; `/api/chat` or `/api/generate` streams tokens and thinking with an explicit `num_ctx`; unload requests `keep_alive:0` |
+| `engines/base.py` | Shared contract: context size, token estimate for engines that cannot count, `finish_reason`; 2048 is only the fallback for a model that states no context |
 | `engines/streaming.py` | Worker-to-async queue bridge; propagates exceptions and joins worker on close/cancellation |
 
 Custom SSE payloads are `{"delta":"..."}`, `{"done":true}`, or
@@ -369,7 +370,7 @@ The broker holds the exact pending action in memory while the client reviews it.
 Graph step values and chat snapshots follow the ordinary run retention rules.
 Restart settles any pending or claimed approval as interrupted without replay.
 
-Other environment inputs: `MAGNITE_ENGINE_OVERRIDE`, `MAGNITE_OLLAMA_URL`
+Other environment inputs: `MAGNITE_ENGINE_OVERRIDE`, `MAGNITE_CONTEXT_SIZE`, `MAGNITE_OLLAMA_URL`
 (default `http://127.0.0.1:11434`), Hub authentication/offline/cache variables,
 and ML library device/runtime variables. `MAGNITE_OLLAMA_URL` and Hub constants
 are read at import; restart after changing them. The service has local-path

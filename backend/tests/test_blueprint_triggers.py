@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 import time
 import unittest
+from unittest.mock import patch
 
 from backend.blueprints.triggers import Trigger
 from backend.routes.blueprints import blueprint_runner
@@ -220,6 +221,101 @@ class FolderTriggerTests(TriggerTestCase):
         self.assertEqual(self.put(saved, self.settings(watch={"folder": "missing"})).status_code, 422)
         self.assertEqual(self.put(saved, self.settings(folder_input="only", names_input=None,
                                                        inputs={"folder": "x"})).status_code, 422)
+
+
+class WaitingRunTests(TriggerTestCase):
+    """A scheduled run that waits for a person gives up its turn; the others go on."""
+
+    def setUp(self):
+        super().setUp()
+        self.work = self.home / "tool-workspace"
+        (self.work / "out").mkdir(parents=True)
+        (self.work / "inbox").mkdir()
+
+    def scheduled(self, graph, inputs):
+        saved = self.save(graph)
+        response = self.put(saved, {"kind": "schedule", "schedule": {"every_minutes": 5}, "inputs": inputs})
+        self.assertEqual(response.status_code, 200, response.text)
+        return saved
+
+    def pending(self, run_id):
+        path = f"/blueprints/runs/{run_id}/approvals"
+        deadline = time.monotonic() + 8
+        while time.monotonic() < deadline:
+            if found := [a for a in self.client.get(path).json() if a["status"] == "pending"]:
+                return found[0]
+            time.sleep(0.02)
+        self.fail("No approval was asked for")
+
+    def decide(self, run_id, kind="approve_once"):
+        item = self.pending(run_id)
+        response = self.client.post(f"/blueprints/runs/{run_id}/approvals/{item['id']}/decision",
+                                    json={"decision": kind, "fingerprint": item["fingerprint"]})
+        self.assertEqual(response.status_code, 200, response.text)
+
+    def test_a_waiting_run_does_not_hold_the_others(self):
+        waiting = self.scheduled(inbox_graph(), {"folder": "inbox", "only": []})
+        later = datetime.now(timezone.utc) + timedelta(minutes=6)
+        first = self.tick(later)[0]
+        self.pending(first)
+        quick = self.scheduled(echo_graph(), {"note": "hi"})
+        started = self.tick(later + timedelta(minutes=6))
+        self.assertEqual(len(started), 1)            # The waiting trigger does not start again.
+        self.assertEqual(self.run_of(started[0])["status"], "passed")
+        self.assertEqual(self.client.get(f"/blueprints/runs/{first}").json()["status"], "running")
+        self.decide(first)                            # Read, then write.
+        self.decide(first)
+        self.assertEqual(self.run_of(first)["status"], "passed")
+        self.assertTrue((self.work / "out" / "report.json").is_file())
+        self.assertNotEqual(waiting["id"], quick["id"])
+
+    def test_an_approved_run_waits_for_its_turn_and_acts_once(self):
+        self.scheduled(inbox_graph(), {"folder": "inbox", "only": []})
+        run_id = self.tick(datetime.now(timezone.utc) + timedelta(minutes=6))[0]
+        self.pending(run_id)
+        runner = blueprint_runner()
+        with runner._turn:                            # Another scheduled run is working.
+            self.decide(run_id)
+            time.sleep(0.4)
+            steps = self.client.get(f"/blueprints/runs/{run_id}").json()["steps"]
+            self.assertEqual(next(s for s in steps if s["node_id"] == "read")["status"], "running")
+        self.decide(run_id)
+        self.assertEqual(self.run_of(run_id)["status"], "passed")
+        self.assertFalse(runner._turn.locked())
+
+    def test_cancelling_a_waiting_run_leaves_the_turn_free(self):
+        self.scheduled(inbox_graph(), {"folder": "inbox", "only": []})
+        run_id = self.tick(datetime.now(timezone.utc) + timedelta(minutes=6))[0]
+        self.pending(run_id)
+        self.client.post(f"/blueprints/runs/{run_id}/cancel")
+        self.assertEqual(self.run_of(run_id)["status"], "cancelled")
+        runner = blueprint_runner()
+        deadline = time.monotonic() + 5
+        while runner.has_active() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        self.assertFalse(runner.has_active() or runner._turn.locked())
+
+    def test_waiting_scheduled_runs_do_not_use_up_a_persons_queue(self):
+        with patch("backend.blueprints.runner._MAX_ACTIVE", 1):
+            self.scheduled(inbox_graph(), {"folder": "inbox", "only": []})
+            run_id = self.tick(datetime.now(timezone.utc) + timedelta(minutes=6))[0]
+            self.pending(run_id)
+            echo = self.save(echo_graph())
+            self.assertEqual(self.finish(self.start(echo, {"note": "mine"}))["status"], "passed")
+        self.client.post(f"/blueprints/runs/{run_id}/cancel")
+        self.run_of(run_id)
+
+    def test_a_waiting_run_frees_its_model(self):
+        self.scheduled(inbox_graph(), {"folder": "inbox", "only": []})
+        with patch("backend.blueprints.runner.BlueprintSession") as session:
+            run_id = self.tick(datetime.now(timezone.utc) + timedelta(minutes=6))[0]
+            self.pending(run_id)
+            deadline = time.monotonic() + 5
+            while not session.return_value.close.called and time.monotonic() < deadline:
+                time.sleep(0.02)
+            session.return_value.close.assert_called()
+            self.client.post(f"/blueprints/runs/{run_id}/cancel")
+            self.run_of(run_id)
 
 
 if __name__ == "__main__":

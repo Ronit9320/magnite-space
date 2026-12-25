@@ -13,10 +13,10 @@ from typing import Optional
 from backend.adapters.schemas import AdapterRecord
 from backend.adapters.store import AdapterStore
 from backend.inference.engines.base import BaseEngine
-from backend.inference.engines.llamacpp import LlamaCppEngine
+from backend.inference.engines.llamacpp import DEFAULT_CONTEXT, LlamaCppEngine
 from backend.inference.engines.torch import TorchPeftEngine
 from backend.inference.engines.vllm import VllmEngine
-from backend.inference.engines.ollama import OllamaEngine
+from backend.inference.engines.ollama import OllamaEngine, is_running as ollama_running
 from backend.inference.engines.streaming import run_blocking
 from backend.inference.schemas import EngineInfo, InferenceStatus
 from backend.models.resolution import resolve_base_offline
@@ -44,6 +44,12 @@ def detect_gpu() -> tuple[bool, str]:
         return False, str(exc)
 
 
+def _context_size(value: str | None) -> int:
+    """The app's saved Context size, or automatic for anything the setting could not hold."""
+    size = int(value) if value and value.isascii() and value.isdigit() else 0
+    return size if 512 <= size <= 1_048_576 else 0
+
+
 class InferenceSupervisor:
     """Detects hardware and owns the currently-active inference engine."""
 
@@ -52,6 +58,8 @@ class InferenceSupervisor:
         self._engine: Optional[BaseEngine] = None
         self.model_ref = model_ref
         self.engine_override = int(os.environ.get("MAGNITE_ENGINE_OVERRIDE", engine_override))
+        # Settings' Context size for the next load, in tokens; 0 leaves it to each engine.
+        self.context_size = _context_size(os.environ.get("MAGNITE_CONTEXT_SIZE"))
         self._adapter_store: Optional[AdapterStore] = None
         self.active_adapter: Optional[AdapterRecord] = None
 
@@ -86,11 +94,15 @@ class InferenceSupervisor:
             return "llamacpp"
         return "llamacpp" if self._engine is not None else "none"
 
+    def llamacpp_context(self) -> int:
+        return self.context_size or DEFAULT_CONTEXT
+
     def available_engines(self, model_ref: str | None = None) -> list[EngineInfo]:
         preferred = self._preferred_engine_name()
+        ollama = ollama_running()
         engines = [
-            EngineInfo(name="ollama", available=True, selected=False,
-                       description="Local Ollama server", detail="Requires a running Ollama server"),
+            EngineInfo(name="ollama", available=ollama, selected=False,
+                       description="Local Ollama server", detail="Running" if ollama else "Not running"),
             EngineInfo(
                 name="vllm",
                 available=self.vllm_ok,
@@ -119,15 +131,16 @@ class InferenceSupervisor:
         if engine_name == "torch":
             return TorchPeftEngine(model_ref)
         if engine_name == "ollama":
-            return OllamaEngine(model_ref)
+            return OllamaEngine(model_ref, context_size=self.context_size)
         if engine_name == "vllm":
             gpu_util = 0.85 if self.has_gpu else 0.0
-            return VllmEngine(model_ref, gpu_memory_utilization=gpu_util)
+            return VllmEngine(model_ref, gpu_memory_utilization=gpu_util, context_size=self.context_size)
         if engine_name != "llamacpp":
             raise ValueError(f"Unsupported inference engine: {engine_name}")
         return LlamaCppEngine(
             model_ref,
-            n_gpu_layers=20 if self.has_gpu and self.llamacpp_ok else 0,
+            n_ctx=self.llamacpp_context(),
+            fit_gpu=self.has_gpu and self.llamacpp_ok,
         )
 
     def _resolve_engine(self, requested: str | None, model_ref: str | None = None) -> tuple[str, str]:
@@ -163,11 +176,13 @@ class InferenceSupervisor:
 
     def status(self) -> InferenceStatus:
         available = self.available_engines()
-        active_name = self._engine.name if self._engine else None
+        # An engine whose server died holds no model, whatever was loaded before.
+        engine = self._engine if self._engine is not None and self._engine.failure() is None else None
+        active_name = engine.name if engine else None
         active = next((e for e in available if e.name == active_name), None)
         return InferenceStatus(
             engine=active,
-            loaded_model=self.model_ref if self._engine else None,
+            loaded_model=self.model_ref if engine else None,
             model_source="",
             backend_available=True,
             active_adapter=self.active_adapter.name if self.active_adapter else None,
@@ -228,7 +243,7 @@ class InferenceSupervisor:
 
     def _snapshot(self):
         """What is loaded right now: (engine name, model ref, active adapter), or None."""
-        if self._engine is None:
+        if self._engine is None or self._engine.failure() is not None:
             return None
         return (self._engine.name, self.model_ref, self.active_adapter)
 
@@ -304,6 +319,8 @@ class InferenceSupervisor:
         engine = self._engine
         if engine is None:
             raise RuntimeError("No inference engine loaded. Load a model first.")
+        if reason := engine.failure():
+            raise RuntimeError(reason)
         return engine
 
     def chat_stream(self, messages, **kwargs):
@@ -330,15 +347,19 @@ class InferenceSupervisor:
 
     async def _stream(self, method, data, **kwargs):
         with self.operation():
-            if self._engine is None:
-                raise RuntimeError("No inference engine loaded. Load a model first.")
+            engine = self.current_engine()
             prepare = kwargs.pop("prepare", None)
+            # Filled in once the reply has ended, while this call still owns the engine.
+            outcome = kwargs.pop("outcome", None)
             if prepare:
                 with anyio.CancelScope(shield=True):
-                    data = await run_blocking(prepare, self._engine)
-            async with aclosing(getattr(self._engine, method)(data, **kwargs)) as stream:
+                    data = await run_blocking(prepare, engine)
+            engine.finish_reason = None
+            async with aclosing(getattr(engine, method)(data, **kwargs)) as stream:
                 async for text in stream:
                     yield text
+            if outcome is not None:
+                outcome["finish_reason"] = engine.finish_reason
 
     def unload(self) -> None:
         with self.operation():

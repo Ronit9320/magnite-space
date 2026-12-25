@@ -1,3 +1,4 @@
+#include "widgets/plaintextlabels.h"
 #include "widgets/wheelguard.h"
 #include "theme.h"
 #include "systemappearance.h"
@@ -239,6 +240,7 @@ void Theme::loadFonts() {
 void Theme::setupApplicationTheme() {
     loadFonts();
     WheelGuard::install();
+    PlainTextLabels::install();
     static bool filterInstalled = false;
     if (!filterInstalled) {
         qApp->installEventFilter(new WindowSheetFilter(qApp));
