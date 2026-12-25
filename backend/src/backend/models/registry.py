@@ -22,6 +22,7 @@ from huggingface_hub.constants import HF_HUB_CACHE
 from huggingface_hub.errors import CacheNotFound
 
 from backend.models.hubsize import repo_size_bytes
+from backend.models.adapterfiles import ADAPTER_NOT_MODEL, is_adapter_gguf, is_adapter_only
 from backend.models.resolution import has_transformer_weights
 from backend.models.schemas import HubSearchResult, ModelRecord, PullJob, model_id
 from backend.models.store import ModelStore
@@ -533,7 +534,7 @@ class ModelRegistry:
         A Hub snapshot can contain only a tokenizer, an adapter, or one shard.
         This is a file-presence check, not validation of model compatibility.
         """
-        if any(p.is_file() and p.stat().st_size > 0 for p in path.rglob("*.gguf")):
+        if any(p.is_file() and p.stat().st_size > 0 and not is_adapter_gguf(p) for p in path.rglob("*.gguf")):
             return True
         return has_transformer_weights(path)
 
@@ -825,6 +826,8 @@ class ModelRegistry:
         with path.open("rb") as weights:
             if weights.read(4) != b"GGUF":
                 raise ValueError("This file does not have a GGUF header.")
+        if is_adapter_gguf(path):
+            raise ValueError(ADAPTER_NOT_MODEL)
         identifier = "local:" + hashlib.sha256(os.fsencode(os.path.normcase(path))).hexdigest()
         with self._sync_lock:
             record = self._store.get(identifier)
@@ -841,6 +844,8 @@ class ModelRegistry:
         """Add a GGUF file or a Transformers folder found on the device, used where it is.
         A model already added by hand keeps its record. Removing a link never deletes files."""
         path = Path(path).resolve(strict=True)
+        if path.is_file() and is_adapter_gguf(path):
+            raise ValueError(ADAPTER_NOT_MODEL)
         identifier = "local:" + hashlib.sha256(os.fsencode(os.path.normcase(path))).hexdigest()
         with self._sync_lock:
             existing = self._store.get(identifier)
@@ -879,8 +884,9 @@ class ModelRegistry:
         for record in self._store.list(source=source, q=q):
             trainable, reason = record_trainability(record)
             missing = bool(record.meta.get("linked")) and not os.path.exists(record.path)
+            adapter_only = record.source != "ollama" and is_adapter_only(Path(record.path))
             records.append(record.model_copy(update={"trainable": trainable, "trainable_reason": reason,
-                                                     "missing": missing}))
+                                                     "missing": missing, "adapter_only": adapter_only}))
         return records
 
     # ---- Partial downloads ---------------------------------------------

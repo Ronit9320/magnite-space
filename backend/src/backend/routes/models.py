@@ -10,6 +10,7 @@ from pydantic import StringConstraints
 
 from fastapi import APIRouter, HTTPException, Query, Response
 
+from backend.models.adapterfiles import is_adapter_name
 from backend.models.registry import ModelRegistry
 from backend.models.schemas import HubSearchResult, ImportModelRequest, ModelRecord, PullJob, PullRequest
 from backend.paths import app_home
@@ -153,6 +154,8 @@ def _variant_file_error(file: str) -> str:
     name = parts[-1].lower()
     if "mmproj" in name or _SHARD.search(name):
         return "That file is not a complete model variant."
+    if is_adapter_name(file):
+        return "That file is an adapter for a model, not a model."
     return ""
 
 

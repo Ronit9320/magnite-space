@@ -19,6 +19,7 @@ from backend.inference.engines.vllm import VllmEngine
 from backend.inference.engines.ollama import OllamaEngine, is_running as ollama_running
 from backend.inference.engines.streaming import run_blocking
 from backend.inference.schemas import EngineInfo, InferenceStatus
+from backend.models.adapterfiles import ADAPTER_NOT_MODEL, is_adapter_only
 from backend.models.resolution import resolve_base_offline
 
 logger = logging.getLogger(__name__)
@@ -232,6 +233,8 @@ class InferenceSupervisor:
             return
         if not os.path.exists(ref):
             raise ValueError(f"Model not found: {ref}")
+        if is_adapter_only(Path(ref)):
+            raise ValueError(ADAPTER_NOT_MODEL)
         if engine_name == "llamacpp" and os.path.isfile(ref):
             try:
                 with open(ref, "rb") as f:

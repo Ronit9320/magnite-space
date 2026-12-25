@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Iterable, Optional
 
+from backend.models.adapterfiles import is_adapter_gguf
 from backend.models.resolution import has_transformer_weights
 from backend.storage.places import Place
 from backend.training.datasets import arrow_split_files
@@ -130,7 +131,7 @@ def walk(place: Place, skip: Iterable[Path], max_depth: int = 12, max_entries: i
                     stack.append((path, depth + 1))
                 elif item.is_file(follow_symlinks=False):
                     suffix = path.suffix.lower()
-                    if suffix == ".gguf" and _is_gguf(path):
+                    if suffix == ".gguf" and _is_gguf(path) and not is_adapter_gguf(path):
                         ggufs.append(path)
                     elif suffix in DATASET_FORMATS and item.stat().st_size >= DATASET_MIN_BYTES:
                         finds.append(Find("dataset_file", path, place.key, item.stat().st_size,

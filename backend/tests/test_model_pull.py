@@ -714,7 +714,7 @@ class VariantRouteTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_unsafe_or_non_variant_files_are_refused(self):
         for bad in ("/etc/m.gguf", "../m.gguf", "a/../../m.gguf", "m.safetensors", "m-mmproj-F16.gguf",
-                    "C:\\m.gguf", "sub\\m.gguf", "", "m-00001-of-00002.gguf"):
+                    "C:\\m.gguf", "sub\\m.gguf", "", "m-00001-of-00002.gguf", "lora/x-lora.gguf"):
             r = await self.client.post("/models/pull", json={"ref": "org/m", "file": bad})
             self.assertEqual(r.status_code, 400, bad)
         self.assertEqual(self.calls, [])
