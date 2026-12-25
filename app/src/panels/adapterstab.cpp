@@ -12,6 +12,7 @@
 #include <QHBoxLayout>
 #include <QJsonDocument>
 #include <QPointer>
+#include <QShowEvent>
 #include <QUrlQuery>
 #include <QVBoxLayout>
 
@@ -30,6 +31,35 @@ QString AdaptersTab::unavailable(const QString &kind) {
                             : QStringLiteral("GGUF adapters are not supported yet");
 }
 
+QHash<QString, QString> AdaptersTab::installed(const QJsonArray &adapters) {
+    QHash<QString, QString> found;
+    for (const auto &value : adapters) {
+        const auto adapter = value.toObject();
+        const QString repo = adapter.value("meta").toObject().value("hub").toObject().value("repo").toString();
+        if (!repo.isEmpty()) found.insert(repo.toLower(), adapter.value("id").toString());
+    }
+    return found;
+}
+
+void AdaptersTab::showEvent(QShowEvent *event) {
+    QWidget::showEvent(event);
+    if (loaded() && !m_loading) refreshInstalled();
+}
+
+void AdaptersTab::refreshInstalled() {
+    if (!m_client || !m_client->isReady()) return;
+    m_client->get("/adapters", [guard = QPointer<AdaptersTab>(this)](int code, const QJsonDocument &document) {
+        if (!guard || code != 200) return;
+        const auto found = installed(document.array());
+        for (auto &entry : guard->m_adapters) {
+            const QString id = found.value(entry.value("repo_id").toString().toLower());
+            entry["downloaded"] = !id.isEmpty();
+            entry["adapter_id"] = id;
+        }
+        guard->updateActions();
+    });
+}
+
 void AdaptersTab::setDownloadManager(DownloadManager *downloads) {
     m_downloads = downloads;
     if (!downloads) return;
@@ -38,10 +68,12 @@ void AdaptersTab::setDownloadManager(DownloadManager *downloads) {
         if (!success) return;
         const auto *item = m_downloads->find(repo);
         const bool adapter = item && !item->adapterBase.isEmpty();
-        if (!adapter && repo.compare(m_state.value("base").toString(), Qt::CaseInsensitive) == 0) m_state["base_downloaded"] = true;
+        // One GGUF file of the model is not enough: adapters need its original weights.
+        if (item && !adapter && item->file.isEmpty() && repo.compare(m_state.value("base").toString(), Qt::CaseInsensitive) == 0) m_state["base_downloaded"] = true;
         for (auto &entry : m_adapters)
             if (adapter && entry.value("repo_id").toString().compare(repo, Qt::CaseInsensitive) == 0) entry["downloaded"] = true;
         updateActions();
+        if (adapter) refreshInstalled();   // for its id
     });
 }
 

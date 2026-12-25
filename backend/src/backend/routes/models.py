@@ -97,7 +97,9 @@ def hub_detail(repo: str = Query(min_length=1, max_length=200)):
         if details["adapter_for"]:
             from backend.adapters.hub import hub_adapter_id
             from backend.routes.adapters import _get_store
-            details["downloaded"] = _get_store().get(hub_adapter_id(repo)) is not None
+            record = _get_store().get(hub_adapter_id(repo))
+            details["downloaded"] = record is not None
+            details["adapter_id"] = record.id if record else ""
         return details
     except (httpx.HTTPError, OSError) as exc:
         raise HTTPException(status_code=502, detail=f"Could not read model metadata: {exc}") from exc

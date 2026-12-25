@@ -610,6 +610,9 @@ class ModelRegistry:
             if file:
                 if not (Path(path) / file).is_file():
                     raise RuntimeError(f"The repository has no file named {file}")
+                if is_adapter_gguf(Path(path) / file):   # before the variant it would replace is removed
+                    transaction.rollback()
+                    raise RuntimeError(f"{file} is an adapter for a model, not a model. It was not kept.")
             if is_adapter_only(Path(path)):
                 transaction.rollback()
                 raise RuntimeError(self._adapter_repository_message(repo_id))

@@ -22,6 +22,7 @@ logger = logging.getLogger(__name__)
 WEIGHTS = "adapter_model.safetensors"
 _SCAN_PAGES = 3          # merged full models carry the adapter tag too: look past this many pages of them
 _SIZE_TIMEOUT = 8.0
+MAX_OFFSET = 1000
 
 
 def hub_adapter_id(repo: str) -> str:
@@ -60,26 +61,27 @@ def install_adapter(store, root: Path, snapshot: Path, repo: str, base_model: st
         for entry in snapshot.iterdir():
             if entry.is_file():   # usually a link into the private cache's blobs, which are ours to move
                 shutil.move(entry.resolve(), fresh / entry.name)
+        existing = store.get(adapter_id)
+        record = AdapterRecord(
+            id=adapter_id, name=existing.name if existing else repo.rsplit("/", 1)[-1], base_model=base_model,
+            **config_fields(config), path=str(target),
+            size_mb=round((fresh / WEIGHTS).stat().st_size / 1e6, 1),
+            trained_at=datetime.now(timezone.utc).isoformat(),
+            meta={"hub": {"repo": repo, "revision": snapshot.name,
+                          "config_base": str(config.get("base_model_name_or_path") or "")}})
         if target.exists():
             target.rename(old)
         try:
             fresh.rename(target)
-        except OSError:
+            store.upsert(record)
+        except Exception:
+            shutil.rmtree(target, ignore_errors=True)
             if old.exists():
                 old.rename(target)
             raise
     finally:
         shutil.rmtree(fresh, ignore_errors=True)
     shutil.rmtree(old, ignore_errors=True)
-    existing = store.get(adapter_id)
-    record = AdapterRecord(
-        id=adapter_id, name=existing.name if existing else repo.rsplit("/", 1)[-1], base_model=base_model,
-        **config_fields(config), path=str(target),
-        size_mb=round((target / WEIGHTS).stat().st_size / 1e6, 1),
-        trained_at=datetime.now(timezone.utc).isoformat(),
-        meta={"hub": {"repo": repo, "revision": snapshot.name,
-                      "config_base": str(config.get("base_model_name_or_path") or "")}})
-    store.upsert(record)
     return record
 
 
@@ -141,6 +143,7 @@ def list_hub_adapters(registry, store, repo: str, limit: int, offset: int) -> di
         })
     _add_sizes(api, rows)
     downloaded = base_is_downloaded(registry, base)
+    following = offset + seen
     return {"base": base, "base_downloaded": downloaded,
             "base_bytes": None if downloaded else registry.repo_sizes([base], timeout=_SIZE_TIMEOUT)[base],
-            "in_repo": in_repo, "adapters": rows, "next_offset": offset + seen if more else None}
+            "in_repo": in_repo, "adapters": rows, "next_offset": following if more and following <= MAX_OFFSET else None}

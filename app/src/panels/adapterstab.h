@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QWidget>
@@ -22,6 +23,11 @@ public:
 
     // Why an adapter of this kind cannot be downloaded; empty when it can.
     static QString unavailable(const QString &kind);
+    // Library's adapters by lower-case Hub repository, from a GET /adapters reply: repository -> adapter id.
+    static QHash<QString, QString> installed(const QJsonArray &adapters);
+
+protected:
+    void showEvent(QShowEvent *event) override;
 
 signals:
     void openRepository(const QString &repo);
@@ -34,6 +40,7 @@ private:
     void render();
     QWidget *row(const QJsonObject &adapter, bool inRepository, QWidget *parent);
     void updateActions();
+    void refreshInstalled();   // an adapter may have been added or deleted elsewhere
 
     BackendClient *m_client = nullptr;
     DownloadManager *m_downloads = nullptr;

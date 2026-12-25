@@ -1326,6 +1326,11 @@ void adapterNameChecks() {
         check(!ModelFacts::isAdapterFile(name) && ModelFacts::isVariantFile(name), "a model stays a weight variant: " + name);
 }
 
+void adapterVariantChecks() {
+    check(ModelFacts::preferredVariant({{"x-lora-Q8_0.gguf", 2e8}, {"m-Q8_0.gguf", 4e9}, {"m-Q5_K_M.gguf", 3e9}}) == 2, "a small file that mentions a LoRA is never the default");
+    check(ModelFacts::preferredVariant({{"x-lora-Q8_0.gguf", 2e8}, {"x-lora-Q5_K_M.gguf", 1e8}}) == 1, "when every file mentions one, the smallest is");
+}
+
 void adapterDownloadChecks() {
     RouteFixture fixture;
     if (!fixture.listen(QHostAddress::LocalHost)) { check(false, "fixture listens"); return; }
@@ -1482,6 +1487,30 @@ void adapterTabChecks() {
     check(waitFor([&] { return action("a/Safe") && action("a/Safe")->text() == "Downloaded"; }), "a finished adapter turns into Downloaded");
     check(waitFor([&] { return hub.downloads()->pendingCount() == 0; }) && models.size() == 1, "only the finished model changes the model list");
 
+    // Library changed meanwhile: the tab catches up when it is shown again, and knows each adapter's id.
+    const auto installed = [&fixture](const QStringList &repos) {
+        QJsonArray list;
+        for (const auto &repo : repos) list << QJsonObject{{"id", "hub-" + repo.section('/', -1)}, {"meta", QJsonObject{{"hub", QJsonObject{{"repo", repo}}}}}};
+        fixture.routes["/adapters"] = json(list);
+    };
+    installed({"a/Safe"});
+    hub.hide();
+    hub.show();
+    check(waitFor([&] { return action("a/Mine") && action("a/Mine")->text() == "Download"; }), "an adapter deleted in Library can be downloaded again");
+    opened.clear();
+    if (action("a/Safe")) action("a/Safe")->click();
+    check(opened == QStringList{"hub-Safe"}, "a new adapter opens by its id: " + opened.join(", "));
+    // One GGUF file of the model does not make it ready for adapters.
+    fixture.routes["/adapters/hub"] = page({row("a/Late", "peft", 1e6)}, QJsonValue(), false);
+    tab->load("org/Base");
+    check(waitFor([&] { return action("a/Late") != nullptr; }), "the list reloads");
+    hub.downloads()->enqueue("org/Base", "m-Q4_K_M.gguf");
+    check(waitFor([&] { return hub.downloads()->pendingCount() == 0; }), "one file of the model finishes");
+    said.clear();
+    answer("Cancel", &said);
+    if (action("a/Late")) action("a/Late")->click();
+    check(said.contains("original weights of org/Base"), "the original weights are still asked for: " + said);
+
     // An adapter's own page: what it is for, and its download goes to the adapter store.
     fixture.routes["/models/hub-detail"] = json(QJsonObject{{"repo_id", "a/Tuned"}, {"pipeline_tag", "text-generation"}, {"adapter_for", "org/Base"}, {"adapter_kind", "peft"},
         {"files", QJsonArray{hubFile("adapter_model.safetensors", 1.8e7), hubFile("merged-Q4_K_M.gguf", 4e8)}}, {"file_count", 2}});
@@ -1504,8 +1533,18 @@ void adapterTabChecks() {
     waiter.setInterval(30);
     QObject::connect(&waiter, &QTimer::timeout, &waiter, [&] { if (QApplication::activeModalWidget()) { waiter.stop(); accept(); } });
     waiter.start();
+    installed({"a/Tuned"});   // what the store holds once the download is done
     if (download) download->click();
     check(waitFor([&] { return fixture.requests.contains("POST /adapters/pull"); }) && !fixture.requests.contains("POST /models/pull"), "the page downloads it as an adapter");
+    check(waitFor([&] { return download->text() == "Open in Library"; }), "once downloaded the page opens it in Library: " + download->text());
+    pump(200);
+    opened.clear();
+    download->click();
+    check(opened == QStringList{"hub-Tuned"}, "by its id: " + opened.join(", "));
+    installed({});
+    hub.hide();
+    hub.show();
+    check(waitFor([&] { return download->text() == "Download adapter"; }), "deleted in Library, its page offers it again: " + download->text());
     if (link) link->click();
     pump(60);
     check(fixture.targets.last().contains("org") || fixture.targets.filter("hub-detail").last().contains("org"), "the badge opens the model");
@@ -2442,6 +2481,7 @@ void outsideTextChecks() {
 int runBehaviourChecks(const QString &only) {
     failures = 0;
     adapterNameChecks();
+    adapterVariantChecks();
     adapterDownloadChecks();
     adapterTabChecks();
     adapterLibraryChecks();

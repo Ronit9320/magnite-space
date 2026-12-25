@@ -36,6 +36,10 @@ FAKE_WORKER = textwrap.dedent(r"""
     weights = struct.pack("<Q", len(header)) + header + b"\0" * 4
     config = {"peft_type": "LORA", "r": 8, "lora_alpha": 16, "target_modules": ["q_proj"],
               "base_model_name_or_path": "/home/someone/qwen"}
+    if mode == "infinite":
+        config["lora_alpha"] = float("inf")
+    if mode == "hugerank":
+        config["r"] = 2**70
     if mode == "megatron":
         config.update(megatron_config={}, megatron_core="os")
     files = {"adapter_config.json": json.dumps(config).encode(), "adapter_model.safetensors": weights}
@@ -161,6 +165,11 @@ class Listing(HubFixture):
         self.assertEqual(data["adapters"], [])
         self.assertEqual(data["next_offset"], 12)
 
+    def test_paging_ends_at_the_largest_offset_the_route_accepts(self):
+        self.api.repos = [repo(f"a/{i}", MERGED) for i in range(1100)]
+        self.assertEqual(self.get(limit=1, offset=990)["next_offset"], 993)
+        self.assertIsNone(self.get(limit=1, offset=999)["next_offset"])
+
     def test_size_is_the_adapter_weights_only_and_may_be_unknown(self):
         self.api.repos = [repo("a/peft", PEFT), repo("a/broken", PEFT)]
         self.api.infos["a/broken"] = httpx.ConnectError("offline")
@@ -240,7 +249,7 @@ class Downloading(PullFixture):
         self.assertEqual(self.models.list(), [])
 
     def test_unusable_adapters_fail_and_leave_nothing(self):
-        for name in ("a/pickle", "a/noconfig", "a/megatron"):
+        for name in ("a/pickle", "a/noconfig", "a/megatron", "a/infinite", "a/hugerank"):
             status = self.finished(self.pull(name))
             self.assertEqual(status["status"], "error", name)
             self.assertIn("Invalid adapter files", status["error"])
@@ -255,6 +264,15 @@ class Downloading(PullFixture):
         self.assertEqual(self.finished(self.pull("a/twice"))["status"], "error")
         self.assertEqual((self.folder("a/twice") / "adapter_model.safetensors").read_bytes(), before)
         self.assertIsNotNone(self.store.get(hub.hub_adapter_id("a/twice")))
+        self.assertEqual(self.leftovers(), ([], []))
+
+    def test_a_copy_that_cannot_be_registered_does_not_replace_the_working_one(self):
+        self.finished(self.pull("a/good"))
+        marker = self.folder("a/good") / "marker"
+        marker.write_text("first copy")
+        with patch.object(self.store, "upsert", side_effect=OSError("disk full")):
+            self.assertEqual(self.finished(self.pull("a/good"))["status"], "error")
+        self.assertTrue(marker.exists())
         self.assertEqual(self.leftovers(), ([], []))
 
     def test_cancelling_leaves_nothing(self):

@@ -17,7 +17,7 @@ from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, ValidationError
 
-from backend.adapters.hub import base_is_downloaded, install_adapter, list_hub_adapters
+from backend.adapters.hub import MAX_OFFSET, base_is_downloaded, install_adapter, list_hub_adapters
 from backend.adapters.schemas import AdapterRecord
 from backend.adapters.validation import validate_weights
 from backend.adapters.store import AdapterStore
@@ -143,7 +143,7 @@ def _valid_repo(repo: str) -> str:
 def hub_adapters(
     repo: str = Query(min_length=1, max_length=200, description="The model whose adapters to list"),
     limit: int = Query(default=12, ge=1, le=50),
-    offset: int = Query(default=0, ge=0, le=1000, description="next_offset of the previous page"),
+    offset: int = Query(default=0, ge=0, le=MAX_OFFSET, description="next_offset of the previous page"),
 ):
     """Adapters published on the Hub for a model, and the adapter files inside its own repository."""
     from backend.routes.models import _get_registry

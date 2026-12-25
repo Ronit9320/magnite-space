@@ -522,6 +522,16 @@ void ModelHubPanel::showEvent(QShowEvent *event) {
 
 void ModelHubPanel::refreshLocalState() {
     if (m_models.isEmpty() && m_detailRepo.isEmpty()) return;
+    if (!adapterFor(m_detailData).isEmpty())
+        request("/adapters", [this, repo = m_detailRepo](int code, const QJsonDocument &document) {
+            if (code != 200 || repo != m_detailRepo) return;
+            const QString id = AdaptersTab::installed(document.array()).value(repo.toLower());
+            for (auto *data : {&m_detailData, &m_metadata[repo]}) {
+                (*data)["downloaded"] = !id.isEmpty();
+                (*data)["adapter_id"] = id;
+            }
+            updateDownloadUi();
+        });
     request("/models?source=huggingface", [this](int code, const QJsonDocument &document) {
         if (code != 200 || !document.isArray()) return;
         QSet<QString> local;
@@ -1329,7 +1339,7 @@ void ModelHubPanel::renderDetails() {
     }
     connect(m_detailAction, &QPushButton::clicked, this, [this] {
         if (!adapterFor(m_detailData).isEmpty()) {
-            if (m_detailData.value("downloaded").toBool()) emit adapterInLibraryRequested({});
+            if (m_detailData.value("downloaded").toBool()) emit adapterInLibraryRequested(m_detailData.value("adapter_id").toString());
             else startAdapterDownload();
         } else if (m_detailData.value("downloaded").toBool()) emit loadRequested(localId(m_detailRepo));
         else startDownload();
@@ -1902,7 +1912,7 @@ void ModelHubPanel::confirmAdapterDownload(const QString &repo, const QJsonValue
     if (base.isEmpty() || !m_downloads || downloading(repo)) return;
     QString message = QString("Download the adapter %1 for %2?\n\nSize: %3\nReview the publisher’s license and access terms first.")
         .arg(repo, base, bytes(size));
-    if (state.value("base_downloaded").toBool() || downloading(base)) {
+    if (state.value("base_downloaded").toBool() || (downloading(base) && m_downloads->find(base)->file.isEmpty())) {
         if (Ui::confirmAction(this, "Download adapter", message, "Download adapter")) m_downloads->enqueueAdapter(repo, base);
         return;
     }
@@ -1957,6 +1967,7 @@ void ModelHubPanel::onDownloadFinished(const QString &repo, bool success, const 
     if (success && adapter) {
         if (m_metadata.contains(repo)) m_metadata[repo]["downloaded"] = true;
         if (m_detailRepo.compare(repo, Qt::CaseInsensitive) == 0) m_detailData["downloaded"] = true;
+        refreshLocalState();   // for the adapter's id
         emit downloadFinished(true);
     } else if (success) {
         for (auto &entry : m_models) if (repoId(entry).compare(repo, Qt::CaseInsensitive) == 0) entry["downloaded"] = true;

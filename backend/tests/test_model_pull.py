@@ -112,6 +112,10 @@ FAKE_WORKER = textwrap.dedent(r'''
         blobs.mkdir(parents=True, exist_ok=True); snap.mkdir(parents=True, exist_ok=True)
         refs.mkdir(exist_ok=True); (refs / "main").write_text("rev1")
         blob = blobs / ("v-" + file.replace("/", "_")); blob.write_text("g" * 2048)
+        if "lora" in file:   # a GGUF header saying general.type = adapter
+            import struct
+            s = lambda t: struct.pack("<Q", len(t)) + t
+            blob.write_bytes(b"GGUF" + struct.pack("<IQQ", 3, 0, 1) + s(b"general.type") + struct.pack("<I", 8) + s(b"adapter"))
         (snap / file).parent.mkdir(parents=True, exist_ok=True)
         if (snap / file).is_symlink(): (snap / file).unlink()
         (snap / file).symlink_to(os.path.relpath(blob, (snap / file).parent))
@@ -669,6 +673,14 @@ class VariantPullTests(PullFixture):
         self.assertIn("m-mmproj-F16.gguf", names, "a projector file is not a variant and stays")
         self.assertFalse(old_blob.exists(), "the replaced variant's blob is removed")
         self.assertEqual(gguf_file(self.snapshot()).name, "m-Q4_K_M.gguf")
+        self.assertEqual(self.store.get(model_id("huggingface", "org/variants")).meta["gguf_file"], "m-Q4_K_M.gguf")
+
+    def test_a_file_that_turns_out_to_be_an_adapter_keeps_the_working_variant(self):
+        self.pull("m-Q4_K_M.gguf")
+        job = self.finished(self.registry.pull_hf("org/variants", file="m-lora-Q8_0.gguf"))
+        self.assertEqual(job.status, "error")
+        self.assertEqual(job.error, "m-lora-Q8_0.gguf is an adapter for a model, not a model. It was not kept.")
+        self.assertEqual([p.name for p in self.snapshot().glob("*.gguf")], ["m-Q4_K_M.gguf"])
         self.assertEqual(self.store.get(model_id("huggingface", "org/variants")).meta["gguf_file"], "m-Q4_K_M.gguf")
 
     def test_a_blob_another_file_still_uses_is_kept(self):

@@ -180,6 +180,14 @@ class Library(Folder):
 
 
 class Loading(Folder):
+    def test_a_safetensors_model_with_a_lora_gguf_uses_its_own_weights(self):
+        (self.root / "config.json").write_text("{}")
+        (self.root / "model.safetensors").write_bytes(b"w")
+        adapter_gguf(self.root / "x-lora.gguf")
+        self.assertEqual(supervisor()._resolve_engine(None, str(self.root))[0], "torch")
+        model_gguf(self.root / "m.gguf")
+        self.assertEqual(supervisor()._resolve_engine(None, str(self.root))[0], "llamacpp")
+
     def test_an_adapter_is_refused_before_the_working_model_is_unloaded(self):
         path = adapter_gguf(self.root / "repo" / "lora" / "a.gguf")
         for ref in (path, self.root / "repo"):

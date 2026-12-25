@@ -20,7 +20,7 @@ from backend.inference.engines.ollama import OllamaEngine, is_running as ollama_
 from backend.inference.engines.streaming import run_blocking
 from backend.inference.schemas import EngineInfo, InferenceStatus
 from backend.models.adapterfiles import ADAPTER_NOT_MODEL, is_adapter_only
-from backend.models.resolution import resolve_base_offline
+from backend.models.resolution import gguf_file, resolve_base_offline
 
 logger = logging.getLogger(__name__)
 
@@ -165,7 +165,7 @@ class InferenceSupervisor:
                     raise ValueError("Local GGUF models require Auto or llama.cpp")
                 return "llamacpp", ref
         if ref and os.path.isdir(ref) and not requested and not self.engine_override:
-            if any(Path(ref).rglob("*.gguf")):
+            if gguf_file(Path(ref)) is not None:
                 return "llamacpp", ref
             return ("vllm" if self.has_gpu and self.vllm_ok else "torch"), ref
         if requested:

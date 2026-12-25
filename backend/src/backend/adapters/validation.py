@@ -1,5 +1,6 @@
 """Validate portable PEFT artifacts without loading torch or pickle weights."""
 import json
+import math
 from pathlib import Path
 
 
@@ -12,11 +13,11 @@ def validate_weights(directory):
         config = json.loads(config_path.read_text(encoding='utf-8'))
         if not isinstance(config, dict) or config.get('peft_type') != 'LORA':
             raise ValueError('Expected a LoRA PEFT configuration')
-        if type(config.get('r')) is not int or config['r'] < 1:
-            raise ValueError('LoRA configuration requires a positive rank (r)')
+        if type(config.get('r')) is not int or not 1 <= config['r'] <= 65536:
+            raise ValueError('LoRA configuration requires a positive rank (r) of at most 65536')
         alpha = config.get('lora_alpha')
-        if type(alpha) not in (int, float) or alpha <= 0:
-            raise ValueError('LoRA configuration requires a positive lora_alpha')
+        if type(alpha) not in (int, float) or not math.isfinite(alpha) or not 0 < alpha <= 1e9:
+            raise ValueError('LoRA configuration requires a positive, finite lora_alpha')
         targets = config.get('target_modules')
         if not ((isinstance(targets, str) and targets.strip()) or
                 (isinstance(targets, list) and targets and
