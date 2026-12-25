@@ -1,12 +1,16 @@
 """Hugging Face adapters: listed for a model, downloaded into the adapter store, used and deleted."""
 import os
 from pathlib import Path
+import sys
 import tempfile
+import textwrap
+import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 import httpx
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from backend.adapters import hub
@@ -18,6 +22,42 @@ from backend.models.store import ModelStore
 from backend.routes import adapters as adapter_routes
 from backend.routes import models as model_routes
 from backend.server import app
+from test_regressions import FakeEngine, supervisor
+
+# Lays out a real Hub cache for one adapter repository; the repository's name picks what is in it.
+FAKE_WORKER = textwrap.dedent(r"""
+    import json, os, struct, sys, time
+    from pathlib import Path
+    repo, cache = sys.argv[1], Path(sys.argv[2])
+    mode = repo.rsplit("/", 1)[-1]
+    def emit(**kw):
+        print(json.dumps(kw), flush=True)
+    header = json.dumps({"lora_A": {"dtype": "F32", "shape": [1], "data_offsets": [0, 4]}}).encode()
+    weights = struct.pack("<Q", len(header)) + header + b"\0" * 4
+    config = {"peft_type": "LORA", "r": 8, "lora_alpha": 16, "target_modules": ["q_proj"],
+              "base_model_name_or_path": "/home/someone/qwen"}
+    if mode == "megatron":
+        config.update(megatron_config={}, megatron_core="os")
+    files = {"adapter_config.json": json.dumps(config).encode(), "adapter_model.safetensors": weights}
+    if mode == "pickle":
+        files["adapter_model.bin"] = files.pop("adapter_model.safetensors")
+    if mode == "noconfig":
+        del files["adapter_config.json"]
+    if mode == "twice" and (cache.parent.parent.parent / "broken").exists():
+        files["adapter_model.safetensors"] = b"junk"
+    folder = cache / ("models--" + repo.replace("/", "--"))
+    snap = folder / "snapshots" / "rev9"
+    (folder / "blobs").mkdir(parents=True, exist_ok=True); snap.mkdir(parents=True, exist_ok=True)
+    for i, (name, data) in enumerate(files.items()):
+        blob = folder / "blobs" / f"b{i}"
+        blob.write_bytes(data)
+        if (snap / name).is_symlink(): (snap / name).unlink()
+        (snap / name).symlink_to(os.path.relpath(blob, snap))
+    emit(total=100); emit(done=50, total=100)
+    if mode == "slow":
+        (folder / "started").write_text("1"); time.sleep(60)
+    emit(done=100, total=100); emit(result="ok", path=str(snap))
+""")
 
 BASE = "org/base"
 PEFT = ["adapter_config.json", "adapter_model.safetensors", "optimizer.pt", "README.md"]
@@ -66,7 +106,12 @@ class HubFixture(unittest.TestCase):
         self.cache = self.root / "hub"
         self.cache.mkdir()
         self.models = ModelStore(str(self.home / "models.db"))
-        self.registry = ModelRegistry(self.models, str(self.cache))
+        script = self.root / "worker.py"
+        script.write_text(FAKE_WORKER)
+        self.registry = ModelRegistry(
+            self.models, str(self.cache), retry_delays=(),
+            pull_command=lambda repo, cache, *file: [sys.executable, str(script), repo, cache, *file])
+        self.addCleanup(self.registry.shutdown)
         self.api = self.registry._api = FakeHubApi()
         self.store = AdapterStore(str(self.home / "adapters.db"))
         for p in (patch.object(model_routes, "_registry", self.registry),
@@ -145,6 +190,141 @@ class Listing(HubFixture):
         self.api.infos[BASE] = httpx.ConnectError("offline")
         self.assertEqual(self.client.get("/adapters/hub", params={"repo": BASE}).status_code, 502)
         self.assertEqual(self.client.get("/adapters/hub", params={"repo": "a/b/c"}).status_code, 400)
+
+
+class PullFixture(HubFixture):
+    def pull(self, name, base=BASE):
+        reply = self.client.post("/adapters/pull", json={"repo": name, "base_model": base})
+        self.assertEqual(reply.status_code, 202, reply.text)
+        return reply.json()["id"]
+
+    def finished(self, job):
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            status = self.client.get(f"/models/pull/{job}").json()
+            if status["status"] not in ("queued", "running"):
+                return status
+            time.sleep(0.02)
+        self.fail("the download did not finish")
+
+    def folder(self, name):
+        return self.home / "adapters" / "hub" / hub.hub_adapter_id(name)
+
+    def leftovers(self):
+        """Everything under the managed hub folder and the private cache that belongs to no adapter."""
+        root = self.home / "adapters"
+        kept = [p.name for p in (root / "hub").glob("*")] if (root / "hub").exists() else []
+        return [n for n in kept if self.store.get(n) is None], list((root / ".hub-cache").glob("models--*"))
+
+
+class Downloading(PullFixture):
+    def test_an_adapter_lands_in_the_adapter_store(self):
+        status = self.finished(self.pull("a/good"))
+        self.assertEqual((status["status"], status["progress"]), ("done", 100.0), status)
+        record = self.store.get(hub.hub_adapter_id("a/good"))
+        self.assertEqual((record.name, record.base_model, record.rank, record.alpha), ("good", BASE, 8, 16))
+        self.assertEqual(record.meta["hub"], {"repo": "a/good", "revision": "rev9", "config_base": "/home/someone/qwen"})
+        self.assertEqual(Path(record.path), self.folder("a/good"))
+        self.assertEqual(sorted(p.name for p in self.folder("a/good").iterdir()),
+                         ["adapter_config.json", "adapter_model.safetensors"])
+        self.assertFalse(any(p.is_symlink() for p in self.folder("a/good").iterdir()))
+        self.assertEqual(self.leftovers(), ([], []))
+        self.assertEqual(list(self.cache.iterdir()), [], "the shared Hub cache is not touched")
+        self.assertEqual(self.models.list(), [])
+
+    def test_unusable_adapters_fail_and_leave_nothing(self):
+        for name in ("a/pickle", "a/noconfig", "a/megatron"):
+            status = self.finished(self.pull(name))
+            self.assertEqual(status["status"], "error", name)
+            self.assertIn("Invalid adapter files", status["error"])
+            self.assertIsNone(self.store.get(hub.hub_adapter_id(name)))
+            self.assertEqual(self.leftovers(), ([], []), name)
+
+    def test_a_failed_second_download_keeps_the_working_copy(self):
+        self.finished(self.pull("a/twice"))
+        before = (self.folder("a/twice") / "adapter_model.safetensors").read_bytes()
+        self.assertEqual(self.finished(self.pull("a/twice"))["status"], "done")
+        (self.root / "broken").write_text("1")
+        self.assertEqual(self.finished(self.pull("a/twice"))["status"], "error")
+        self.assertEqual((self.folder("a/twice") / "adapter_model.safetensors").read_bytes(), before)
+        self.assertIsNotNone(self.store.get(hub.hub_adapter_id("a/twice")))
+        self.assertEqual(self.leftovers(), ([], []))
+
+    def test_cancelling_leaves_nothing(self):
+        job = self.pull("a/slow")
+        started = self.home / "adapters" / ".hub-cache" / "models--a--slow" / "started"
+        deadline = time.monotonic() + 10
+        while not started.exists() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        other = self.client.post("/adapters/pull", json={"repo": "a/good", "base_model": BASE})
+        self.assertEqual(other.status_code, 409)
+        self.client.post(f"/models/pull/{job}/cancel")
+        self.assertEqual(self.finished(job)["status"], "cancelled")
+        self.assertEqual(self.store.list(), [])
+        self.assertEqual(self.leftovers(), ([], []))
+
+    def test_invalid_ids_are_refused(self):
+        for body in ({"repo": "a/b/c", "base_model": BASE}, {"repo": "a/b", "base_model": "../x/y"}):
+            self.assertEqual(self.client.post("/adapters/pull", json=body).status_code, 400)
+
+    def test_an_adapter_repository_is_never_registered_as_a_model(self):
+        self.api.infos["a/good"] = SimpleNamespace(tags=[f"base_model:adapter:{BASE}"], siblings=[], cardData={})
+        status = self.finished(self.registry.pull_hf("a/good"))
+        self.assertEqual(status["status"], "error")
+        self.assertEqual(status["error"], f"This repository is an adapter for {BASE}. "
+                                          "Download it from that model's Adapters tab.")
+        self.assertEqual(self.models.list(), [])
+        self.assertFalse((self.cache / "models--a--good").exists())
+
+    def test_the_private_cache_is_emptied_at_startup(self):
+        stale = self.home / "adapters" / ".hub-cache" / "models--a--old"
+        stale.mkdir(parents=True)
+        adapter_routes._adapter_setup()
+        self.assertFalse(stale.exists())
+
+
+class Using(PullFixture):
+    def setUp(self):
+        super().setUp()
+        self.finished(self.pull("a/good"))
+        self.id = hub.hub_adapter_id("a/good")
+        self.sup = supervisor()
+        self.sup.set_adapter_store(self.store)
+        self.engine = self.sup._engine = FakeEngine("working")
+        self.sup.model_ref = "working"
+
+    def test_a_missing_or_gguf_only_base_is_reported_and_never_fetched(self):
+        for weights in (None, "m-Q4_K_M.gguf"):
+            if weights:
+                self.base_model(weights)
+            self.assertFalse(hub.base_is_downloaded(self.registry, BASE))
+            self.assertFalse(self.client.get(f"/adapters/{self.id}").json()["meta"]["base_available"])
+            with patch("backend.models.resolution.snapshot_download") as fetch, \
+                    self.assertRaisesRegex(ValueError, f"Adapter base model is not downloaded: {BASE}"):
+                self.sup.activate_adapter(self.id)
+            fetch.assert_not_called()
+            self.assertIs(self.sup._engine, self.engine)
+
+    def test_it_runs_on_the_registered_base(self):
+        snap = self.base_model()
+        self.assertTrue(self.client.get(f"/adapters/{self.id}").json()["meta"]["base_available"])
+        with patch("backend.inference.supervisor.TorchPeftEngine") as engine:
+            self.sup.activate_adapter(self.id)
+        engine.assert_called_once_with(str(snap), str(self.folder("a/good")))
+
+    def test_deleting_removes_its_files_and_keeps_the_base(self):
+        snap = self.base_model()
+        with patch.object(adapter_routes, "get_supervisor", return_value=self.sup):
+            self.assertEqual(self.client.delete(f"/adapters/{self.id}").status_code, 204)
+        self.assertFalse(self.folder("a/good").exists())
+        self.assertIsNone(self.store.get(self.id))
+        self.assertTrue(snap.exists())
+
+    def test_the_shared_folder_itself_is_never_removed(self):
+        with self.assertRaises(HTTPException):
+            adapter_routes._remove_local(AdapterRecord(id="x", name="x", base_model="b",
+                                                       path=str(self.home / "adapters" / "hub")))
+        self.assertTrue(self.folder("a/good").exists())
 
 
 if __name__ == "__main__":

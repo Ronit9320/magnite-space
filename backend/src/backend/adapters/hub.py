@@ -1,12 +1,18 @@
-"""LoRA adapters published on the Hugging Face Hub: which ones exist for a model."""
+"""LoRA adapters published on the Hugging Face Hub: which ones exist for a model, and installing one."""
 from __future__ import annotations
 
 import concurrent.futures
+from datetime import datetime, timezone
 import hashlib
 import itertools
+import json
 import logging
 from pathlib import Path
+import shutil
 
+from backend.adapters.linking import config_fields
+from backend.adapters.schemas import AdapterRecord
+from backend.adapters.validation import validate_weights
 from backend.models.adapterfiles import is_adapter_name, repo_adapter_kind
 from backend.models.hubmetadata import tagged_base
 from backend.models.resolution import has_transformer_weights
@@ -33,11 +39,48 @@ def base_is_downloaded(registry, base: str) -> bool:
 
 
 def base_record(registry, base: str):
-    for record in registry.list_models(source="huggingface"):
-        if (record.ref.lower() == base.lower() and record.status == "ready"
+    for record in registry.list_models():
+        if (record.source != "ollama" and record.ref.lower() == base.lower() and record.status == "ready"
                 and has_transformer_weights(Path(record.path))):
             return record
     return None
+
+
+def install_adapter(store, root: Path, snapshot: Path, repo: str, base_model: str) -> AdapterRecord:
+    """Check a downloaded adapter, move it to its own folder under `root` and register it.
+    A copy that is already installed is only replaced once the new one is in place."""
+    validate_weights(snapshot)
+    config = json.loads((snapshot / "adapter_config.json").read_text(encoding="utf-8"))
+    adapter_id = hub_adapter_id(repo)
+    target, fresh, old = root / adapter_id, root / f".new-{adapter_id}", root / f".old-{adapter_id}"
+    for leftover in (fresh, old):
+        shutil.rmtree(leftover, ignore_errors=True)
+    fresh.mkdir(parents=True)
+    try:
+        for entry in snapshot.iterdir():
+            if entry.is_file():   # usually a link into the private cache's blobs, which are ours to move
+                shutil.move(entry.resolve(), fresh / entry.name)
+        if target.exists():
+            target.rename(old)
+        try:
+            fresh.rename(target)
+        except OSError:
+            if old.exists():
+                old.rename(target)
+            raise
+    finally:
+        shutil.rmtree(fresh, ignore_errors=True)
+    shutil.rmtree(old, ignore_errors=True)
+    existing = store.get(adapter_id)
+    record = AdapterRecord(
+        id=adapter_id, name=existing.name if existing else repo.rsplit("/", 1)[-1], base_model=base_model,
+        **config_fields(config), path=str(target),
+        size_mb=round((target / WEIGHTS).stat().st_size / 1e6, 1),
+        trained_at=datetime.now(timezone.utc).isoformat(),
+        meta={"hub": {"repo": repo, "revision": snapshot.name,
+                      "config_base": str(config.get("base_model_name_or_path") or "")}})
+    store.upsert(record)
+    return record
 
 
 def _names(info) -> list[str]:

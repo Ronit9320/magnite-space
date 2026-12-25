@@ -15,13 +15,14 @@ from pathlib import Path, PurePosixPath
 import httpx
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, Field, ValidationError
 
-from backend.adapters.hub import list_hub_adapters
+from backend.adapters.hub import base_is_downloaded, install_adapter, list_hub_adapters
 from backend.adapters.schemas import AdapterRecord
 from backend.adapters.validation import validate_weights
 from backend.adapters.store import AdapterStore
 from backend.inference.supervisor import get_supervisor
+from backend.models.schemas import PullJob
 from backend.paths import app_home
 
 router = APIRouter(prefix="/adapters", tags=["adapters"])
@@ -50,7 +51,16 @@ def _get_store() -> AdapterStore:
 def _adapter_setup() -> AdapterStore:
     global _store
     _store = AdapterStore(os.path.join(app_home(), "adapters.db"))
+    shutil.rmtree(_hub_cache(), ignore_errors=True)   # partial adapter downloads of an earlier run
     return _store
+
+
+def _hub_dir() -> Path:
+    return Path(app_home()) / "adapters" / "hub"
+
+
+def _hub_cache() -> Path:
+    return Path(app_home()) / "adapters" / ".hub-cache"
 
 
 def _exports_dir() -> str:
@@ -95,15 +105,18 @@ def _prune_exports(exports: str, max_age_s: float = 86400.0, now: float | None =
 
 
 def _with_status(rec: AdapterRecord) -> AdapterRecord:
-    """Linked adapters: whether their files are still there and their base model is in the library."""
-    if not rec.meta.get("linked"):
+    """Linked and Hub adapters: whether their files are still there and their base model is in the library."""
+    if not (rec.meta.get("linked") or rec.meta.get("hub")):
         return rec
     missing = not os.path.isdir(rec.path) or not any(
         os.path.isfile(os.path.join(rec.path, n)) for n in ("adapter_model.safetensors", "adapter_model.bin"))
     from backend.routes.models import _registry
     base = rec.base_model.lower()
-    available = _registry is not None and any(
-        base in (m.id.lower(), m.ref.lower()) for m in _registry.list_models())
+    if rec.meta.get("hub"):
+        available = _registry is not None and base_is_downloaded(_registry, base)
+    else:
+        available = _registry is not None and any(
+            base in (m.id.lower(), m.ref.lower()) for m in _registry.list_models())
     return rec.model_copy(update={"missing": missing, "meta": {**rec.meta, "base_available": available}})
 
 
@@ -139,6 +152,25 @@ def hub_adapters(
         return list_hub_adapters(_get_registry(), _get_store(), repo, limit, offset)
     except (httpx.HTTPError, OSError) as exc:
         raise HTTPException(status_code=502, detail=f"Could not reach the Hugging Face Hub: {exc}") from exc
+
+
+class AdapterPullRequest(BaseModel):
+    repo: str = Field(min_length=1, max_length=200, description="The adapter's Hub repository")
+    base_model: str = Field(min_length=1, max_length=200, description="The model it was opened from")
+
+
+@router.post("/pull", response_model=PullJob, status_code=202)
+def pull_adapter(body: AdapterPullRequest):
+    """Download a PEFT adapter. Follow or cancel the job through /models/pull/{job_id}."""
+    from backend.routes.models import _get_registry
+    repo, base = _valid_repo(body.repo), _valid_repo(body.base_model)
+    registry, store, folder = _get_registry(), _get_store(), _hub_dir()
+    try:
+        job_id = registry.pull_adapter(
+            repo, str(_hub_cache()), lambda snapshot: install_adapter(store, folder, snapshot, repo, base).name)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return registry.job_status(job_id)
 
 
 @router.post("/export/{adapter_id}", response_model=AdapterExportResult)
@@ -285,7 +317,7 @@ def _remove_local(rec: AdapterRecord) -> None:
         root = (Path(app_home()) / "adapters").resolve()
         if path == root or not path.is_relative_to(root):
             raise HTTPException(status_code=400, detail="Adapter path is outside the managed store")
-        if path in (root / "imports", root / "exports"):
+        if path in (root / "imports", root / "exports", root / "hub"):
             raise HTTPException(status_code=400, detail="Refusing to remove a shared adapter directory")
         shutil.rmtree(path)
 

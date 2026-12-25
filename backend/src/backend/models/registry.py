@@ -9,6 +9,7 @@ import json
 import logging
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import threading
@@ -21,8 +22,9 @@ from huggingface_hub import HfApi, scan_cache_dir
 from huggingface_hub.constants import HF_HUB_CACHE
 from huggingface_hub.errors import CacheNotFound
 
-from backend.models.hubsize import repo_size_bytes
 from backend.models.adapterfiles import ADAPTER_NOT_MODEL, is_adapter_gguf, is_adapter_only
+from backend.models.hubmetadata import tagged_base
+from backend.models.hubsize import repo_size_bytes
 from backend.models.resolution import has_transformer_weights
 from backend.models.schemas import HubSearchResult, ModelRecord, PullJob, model_id
 from backend.models.store import ModelStore
@@ -400,7 +402,8 @@ class ModelRegistry:
             logger.warning("Cannot determine downloaded models for search results: %s", exc)
             return set()
 
-    def _hf_snapshot_path(self, repo_id: str, job_id: str, file: Optional[str] = None) -> str:
+    def _hf_snapshot_path(self, repo_id: str, job_id: str, file: Optional[str] = None,
+                          cache_dir: Optional[str] = None) -> str:
         """Download in a child process and return the snapshot folder.
 
         Transient failures are retried after a pause, resuming from the partial
@@ -417,7 +420,7 @@ class ModelRegistry:
             env.update(_DOWNLOAD_ENV)
             before = job.bytes_done
             try:
-                return self._run_pull_worker(repo_id, job, control, env, file)
+                return self._run_pull_worker(repo_id, job, control, env, file, cache_dir or self._hf_cache)
             except _WorkerFailed as exc:
                 stuck = 0 if job.bytes_done > before else stuck + 1
                 if not exc.retryable or not self._retry_delays or stuck >= limit or control.cancel.is_set():
@@ -436,8 +439,8 @@ class ModelRegistry:
                 job.message = "Resuming download"
 
     def _run_pull_worker(self, repo_id: str, job: PullJob, control: "_PullControl",
-                         env: dict[str, str], file: Optional[str] = None) -> str:
-        command = self._pull_command(repo_id, self._hf_cache, *([file] if file else []))
+                         env: dict[str, str], file: Optional[str], cache_dir: str) -> str:
+        command = self._pull_command(repo_id, cache_dir, *([file] if file else []))
         with control.lock:
             if control.cancel.is_set():
                 return ""
@@ -607,6 +610,9 @@ class ModelRegistry:
             if file:
                 if not (Path(path) / file).is_file():
                     raise RuntimeError(f"The repository has no file named {file}")
+            if is_adapter_only(Path(path)):
+                transaction.rollback()
+                raise RuntimeError(self._adapter_repository_message(repo_id))
 
             job.message = "Inspecting model"
             architecture, size_mb = self._inspect_hf(path)
@@ -650,15 +656,67 @@ class ModelRegistry:
             if control.cancel.is_set():
                 self._finish_cancelled(job, transaction, identifier, had_record)
             else:
-                # Partial files stay: a retry resumes from them.
-                job.status = "error"
-                job.error = str(exc)
-                job.error_kind = getattr(exc, "kind", None)
-                job.error_url = getattr(exc, "url", None)
-                job.error_detail = getattr(exc, "detail", None) or str(exc)
-                job.message = f"Failed: {exc}"
-                if job.error_detail != job.error:
-                    logger.warning("Download of %s failed (%s): %s", repo_id, job.error_kind, job.error_detail)
+                self._finish_failed(job, exc)
+
+    def _adapter_repository_message(self, repo_id: str) -> str:
+        try:
+            base = tagged_base(self._api.model_info(repo_id, files_metadata=False).tags or [], "adapter")
+        except Exception:  # noqa: BLE001 -- only the wording depends on it
+            base = ""
+        return (f"This repository is an adapter for {base or 'another model'}. "
+                "Download it from that model's Adapters tab.")
+
+    @staticmethod
+    def _finish_failed(job: PullJob, exc: Exception) -> None:
+        """Partial files stay: a retry resumes from them."""
+        job.status = "error"
+        job.error = str(exc)
+        job.error_kind = getattr(exc, "kind", None)
+        job.error_url = getattr(exc, "url", None)
+        job.error_detail = getattr(exc, "detail", None) or str(exc)
+        job.message = f"Failed: {exc}"
+        if job.error_detail != job.error:
+            logger.warning("Download of %s failed (%s): %s", job.ref, job.error_kind, job.error_detail)
+
+    def pull_adapter(self, repo_id: str, cache_dir: str, install: Callable[[Path], str]) -> str:
+        """Download a PEFT adapter into a private cache, then hand the snapshot to `install`, which
+        takes the files over and returns the adapter's name. Never adds a model."""
+        return self._start_pull("huggingface", repo_id,
+                                lambda ref, job_id: self._run_adapter_pull(ref, job_id, cache_dir, install))
+
+    def _run_adapter_pull(self, repo_id: str, job_id: str, cache_dir: str,
+                          install: Callable[[Path], str]) -> None:
+        job, control = self._jobs[job_id], self._controls[job_id]
+        transaction = CacheTransaction(cache_dir, repo_id)
+
+        def clean() -> None:
+            for folder in (transaction.repo, transaction.locks):
+                shutil.rmtree(folder, ignore_errors=True)
+
+        try:
+            job.status = "running"
+            job.message = "Downloading from HuggingFace Hub"
+            path = self._hf_snapshot_path(repo_id, job_id, "adapter_model.safetensors", cache_dir)
+            job.message = "Checking adapter"
+            with control.lock:
+                if control.cancel.is_set() or not path:
+                    raise _Cancelled()
+                try:
+                    name = install(Path(path))
+                finally:
+                    clean()
+                job.status = "done"
+                job.progress = 100.0
+                job.bytes_done = job.bytes_total = max(job.bytes_total, job.bytes_done)
+                job.message = f"Ready — {name}"
+        except Exception as exc:  # noqa: BLE001
+            if control.cancel.is_set():
+                clean()
+                job.status = "cancelled"
+                job.error = None
+                job.message = "Cancelled. Partial files removed."
+            else:
+                self._finish_failed(job, exc)
 
     def _finish_cancelled(self, job: PullJob, transaction: CacheTransaction,
                           identifier: str, had_record: bool) -> None:
@@ -678,7 +736,6 @@ class ModelRegistry:
         one entry per repo). Hugging Face has no CLI delete, so this uses the cache API.
         """
         import dataclasses
-        import shutil
         from pathlib import Path
         from huggingface_hub import scan_cache_dir
 
@@ -948,7 +1005,6 @@ class ModelRegistry:
     def delete_partial_download(self, repo_id: str) -> dict:
         """Remove a repository's unfinished blobs. When nothing usable remains and the
         model is not in the library, the leftover repository and lock folders go too."""
-        import shutil
         folder = self._repo_folder(repo_id)
         with self._sync_lock:
             if repo_id.lower() in self._active_hf_repos():

@@ -289,7 +289,10 @@ class InferenceSupervisor:
             )
         # Even a pinned value goes through the offline resolver: records imported before imports stripped it can
         # still carry an archive-chosen name. A pinned local directory is returned unchanged.
-        base = resolve_base_offline(rec.meta.get("resolved_base_model") or rec.base_model)
+        if rec.meta.get("hub"):
+            base = self._hub_adapter_base(rec)
+        else:
+            base = resolve_base_offline(rec.meta.get("resolved_base_model") or rec.base_model)
         if os.path.isabs(base) and not os.path.isdir(base):
             raise ValueError(f"Adapter base snapshot is unavailable: {base}")
 
@@ -312,6 +315,17 @@ class InferenceSupervisor:
         self.model_ref = base
         self.active_adapter = rec
         return rec
+
+    @staticmethod
+    def _hub_adapter_base(rec: AdapterRecord) -> str:
+        """The Library's own copy of a Hub adapter's base model; it is never fetched here."""
+        from backend.adapters.hub import base_record
+        from backend.routes.models import _get_registry
+
+        base = base_record(_get_registry(), rec.base_model)
+        if base is None:
+            raise ValueError(f"Adapter base model is not downloaded: {rec.base_model}")
+        return base.path
 
     def deactivate_adapter(self) -> None:
         """Clear the active adapter and unload the adapter engine."""

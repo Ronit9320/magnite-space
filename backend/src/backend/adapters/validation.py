@@ -22,6 +22,9 @@ def validate_weights(directory):
                 (isinstance(targets, list) and targets and
                  all(isinstance(t, str) and t.strip() for t in targets))):
             raise ValueError('LoRA configuration requires target_modules')
+        if config.get('megatron_config') is not None:
+            # PEFT imports whatever module such a configuration names.
+            raise ValueError('Megatron adapters are not supported')
         weights = root / 'adapter_model.safetensors'
         if not weights.is_file():
             raise ValueError('Safe adapter_model.safetensors weights are required; pickle weights are unsupported')

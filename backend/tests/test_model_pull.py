@@ -738,6 +738,13 @@ class PullWorkerTests(unittest.TestCase):
         lines = [json.loads(line) for line in out.getvalue().splitlines() if line.strip()]
         return code, lines
 
+    def test_an_adapter_download_fetches_only_the_adapter(self):
+        with patch.object(pull_worker, "HfApi"), patch.object(pull_worker, "_start_parent_watch"), \
+                patch.object(pull_worker, "snapshot_download", return_value="/x") as fetch:
+            pull_worker.main(["org/m", "/cache", "adapter_model.safetensors"], out=io.StringIO())
+        self.assertEqual(fetch.call_args.kwargs["allow_patterns"],
+                         ["adapter_model.safetensors", "adapter_config.json", "README.md", "LICENSE*"])
+
     def test_a_variant_download_fetches_only_that_file_and_expects_its_size(self):
         calls = []
         def download(repo_id, cache_dir, tqdm_class, **kw):
