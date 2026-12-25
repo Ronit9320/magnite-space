@@ -43,6 +43,7 @@ class HubSearchResult(BaseModel):
     languages: list[str] = Field(default_factory=list)
     formats: list[str] = Field(default_factory=list)
     last_modified: str = Field("", description="Last commit to the repository, ISO 8601 UTC; empty when unknown")
+    adapter_for: str = Field("", description="The model this repository is an adapter for; empty for a model")
 
 
 class ImportModelRequest(BaseModel):

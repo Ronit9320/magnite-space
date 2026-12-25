@@ -8,6 +8,8 @@ from pathlib import Path
 import httpx
 from huggingface_hub import hf_hub_download
 
+from backend.models.adapterfiles import repo_adapter_kind
+
 
 def _positive_number(value):
     if isinstance(value, bool) or not isinstance(value, (int, float)):
@@ -19,6 +21,22 @@ def _strings(value) -> list[str]:
     if isinstance(value, str):
         return [value] if value else []
     return [item for item in value if isinstance(item, str)] if isinstance(value, list) else []
+
+
+def tagged_base(tags, relation: str) -> str:
+    """The model named by a "base_model:<relation>:<repo>" tag, or ""."""
+    prefix = f"base_model:{relation}:"
+    return next((tag[len(prefix):] for tag in tags if tag.startswith(prefix)), "")
+
+
+def _adapter_for(info, tags) -> str:
+    """The model an adapter repository belongs to. Merged full models carry the same tag, so the
+    repository's files must be an adapter's too."""
+    base = tagged_base(tags, "adapter")
+    if not base:
+        return ""
+    names = [getattr(s, "rfilename", "") or "" for s in (getattr(info, "siblings", None) or [])]
+    return base if repo_adapter_kind(names) else ""
 
 
 def search_metadata(info) -> dict:
@@ -59,6 +77,7 @@ def search_metadata(info) -> dict:
         "languages": _strings(card.get("language")),
         "formats": formats,
         "license": license_value,
+        "adapter_for": _adapter_for(info, tags),
     }
 
 

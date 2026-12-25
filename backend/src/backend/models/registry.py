@@ -217,6 +217,10 @@ class ModelRegistry:
         self._size_cache_limit = 2000
         self._size_lock = threading.Lock()
 
+    @property
+    def hub_api(self) -> HfApi:
+        return self._api
+
     # ---- Job management ------------------------------------------------
 
     def has_active_pulls(self) -> bool:
@@ -309,7 +313,7 @@ class ModelRegistry:
         if discover:
             options.update(sort="downloads", expand=[
                 "downloads", "likes", "gated", "cardData", "tags", "config",
-                "safetensors", "gguf", "pipeline_tag", "library_name", "lastModified",
+                "safetensors", "gguf", "pipeline_tag", "library_name", "lastModified", "siblings",
             ])
         infos = itertools.islice(self._api.list_models(**options), offset, offset + limit)
         downloaded = self._downloaded_hub_repos()
