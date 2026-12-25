@@ -19,7 +19,8 @@ from backend.inference.engines.vllm import VllmEngine
 from backend.inference.engines.ollama import OllamaEngine, is_running as ollama_running
 from backend.inference.engines.streaming import run_blocking
 from backend.inference.schemas import EngineInfo, InferenceStatus
-from backend.models.resolution import resolve_base_offline
+from backend.models.adapterfiles import ADAPTER_NOT_MODEL, is_adapter_only
+from backend.models.resolution import gguf_file, resolve_base_offline
 
 logger = logging.getLogger(__name__)
 
@@ -164,7 +165,7 @@ class InferenceSupervisor:
                     raise ValueError("Local GGUF models require Auto or llama.cpp")
                 return "llamacpp", ref
         if ref and os.path.isdir(ref) and not requested and not self.engine_override:
-            if any(Path(ref).rglob("*.gguf")):
+            if gguf_file(Path(ref)) is not None:
                 return "llamacpp", ref
             return ("vllm" if self.has_gpu and self.vllm_ok else "torch"), ref
         if requested:
@@ -232,6 +233,8 @@ class InferenceSupervisor:
             return
         if not os.path.exists(ref):
             raise ValueError(f"Model not found: {ref}")
+        if is_adapter_only(Path(ref)):
+            raise ValueError(ADAPTER_NOT_MODEL)
         if engine_name == "llamacpp" and os.path.isfile(ref):
             try:
                 with open(ref, "rb") as f:
@@ -286,7 +289,10 @@ class InferenceSupervisor:
             )
         # Even a pinned value goes through the offline resolver: records imported before imports stripped it can
         # still carry an archive-chosen name. A pinned local directory is returned unchanged.
-        base = resolve_base_offline(rec.meta.get("resolved_base_model") or rec.base_model)
+        if rec.meta.get("hub"):
+            base = self._hub_adapter_base(rec)
+        else:
+            base = resolve_base_offline(rec.meta.get("resolved_base_model") or rec.base_model)
         if os.path.isabs(base) and not os.path.isdir(base):
             raise ValueError(f"Adapter base snapshot is unavailable: {base}")
 
@@ -309,6 +315,17 @@ class InferenceSupervisor:
         self.model_ref = base
         self.active_adapter = rec
         return rec
+
+    @staticmethod
+    def _hub_adapter_base(rec: AdapterRecord) -> str:
+        """The Library's own copy of a Hub adapter's base model; it is never fetched here."""
+        from backend.adapters.hub import base_record
+        from backend.routes.models import _get_registry
+
+        base = base_record(_get_registry(), rec.base_model)
+        if base is None:
+            raise ValueError(f"Adapter base model is not downloaded: {rec.base_model}")
+        return base.path
 
     def deactivate_adapter(self) -> None:
         """Clear the active adapter and unload the adapter engine."""

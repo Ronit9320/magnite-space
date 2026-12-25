@@ -86,7 +86,16 @@ class LlamaCppEngine(BaseEngine):
         with _GUARD:
             # Never reserve more context than the model was trained for. Reading only the
             # vocabulary gets the metadata without loading any weights.
-            probe = llama_cpp.Llama(model_path=path, vocab_only=True, verbose=False)
+            try:
+                probe = llama_cpp.Llama(model_path=path, vocab_only=True, verbose=False)
+            except ValueError:
+                from backend.models.adapterfiles import read_gguf_header
+
+                header = read_gguf_header(Path(path))
+                if header is None or not header.architecture:
+                    raise
+                raise RuntimeError("llama.cpp could not open this model. This version may not support its "
+                                   f'architecture ("{header.architecture}") yet.') from None
             metadata = dict(probe.metadata or {})
             probe.close()
             trained = str(metadata.get(f"{metadata.get('general.architecture')}.context_length", ""))

@@ -112,6 +112,10 @@ FAKE_WORKER = textwrap.dedent(r'''
         blobs.mkdir(parents=True, exist_ok=True); snap.mkdir(parents=True, exist_ok=True)
         refs.mkdir(exist_ok=True); (refs / "main").write_text("rev1")
         blob = blobs / ("v-" + file.replace("/", "_")); blob.write_text("g" * 2048)
+        if "lora" in file:   # a GGUF header saying general.type = adapter
+            import struct
+            s = lambda t: struct.pack("<Q", len(t)) + t
+            blob.write_bytes(b"GGUF" + struct.pack("<IQQ", 3, 0, 1) + s(b"general.type") + struct.pack("<I", 8) + s(b"adapter"))
         (snap / file).parent.mkdir(parents=True, exist_ok=True)
         if (snap / file).is_symlink(): (snap / file).unlink()
         (snap / file).symlink_to(os.path.relpath(blob, (snap / file).parent))
@@ -671,6 +675,14 @@ class VariantPullTests(PullFixture):
         self.assertEqual(gguf_file(self.snapshot()).name, "m-Q4_K_M.gguf")
         self.assertEqual(self.store.get(model_id("huggingface", "org/variants")).meta["gguf_file"], "m-Q4_K_M.gguf")
 
+    def test_a_file_that_turns_out_to_be_an_adapter_keeps_the_working_variant(self):
+        self.pull("m-Q4_K_M.gguf")
+        job = self.finished(self.registry.pull_hf("org/variants", file="m-lora-Q8_0.gguf"))
+        self.assertEqual(job.status, "error")
+        self.assertEqual(job.error, "m-lora-Q8_0.gguf is an adapter for a model, not a model. It was not kept.")
+        self.assertEqual([p.name for p in self.snapshot().glob("*.gguf")], ["m-Q4_K_M.gguf"])
+        self.assertEqual(self.store.get(model_id("huggingface", "org/variants")).meta["gguf_file"], "m-Q4_K_M.gguf")
+
     def test_a_blob_another_file_still_uses_is_kept(self):
         self.pull("m-Q8_0.gguf")
         shared = (self.snapshot() / "m-Q8_0.gguf").resolve()
@@ -714,7 +726,7 @@ class VariantRouteTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_unsafe_or_non_variant_files_are_refused(self):
         for bad in ("/etc/m.gguf", "../m.gguf", "a/../../m.gguf", "m.safetensors", "m-mmproj-F16.gguf",
-                    "C:\\m.gguf", "sub\\m.gguf", "", "m-00001-of-00002.gguf"):
+                    "C:\\m.gguf", "sub\\m.gguf", "", "m-00001-of-00002.gguf", "lora/x-lora.gguf"):
             r = await self.client.post("/models/pull", json={"ref": "org/m", "file": bad})
             self.assertEqual(r.status_code, 400, bad)
         self.assertEqual(self.calls, [])
@@ -737,6 +749,13 @@ class PullWorkerTests(unittest.TestCase):
             code = pull_worker.main(list(argv), out=out)
         lines = [json.loads(line) for line in out.getvalue().splitlines() if line.strip()]
         return code, lines
+
+    def test_an_adapter_download_fetches_only_the_adapter(self):
+        with patch.object(pull_worker, "HfApi"), patch.object(pull_worker, "_start_parent_watch"), \
+                patch.object(pull_worker, "snapshot_download", return_value="/x") as fetch:
+            pull_worker.main(["org/m", "/cache", "adapter_model.safetensors"], out=io.StringIO())
+        self.assertEqual(fetch.call_args.kwargs["allow_patterns"],
+                         ["adapter_model.safetensors", "adapter_config.json", "README.md", "LICENSE*"])
 
     def test_a_variant_download_fetches_only_that_file_and_expects_its_size(self):
         calls = []

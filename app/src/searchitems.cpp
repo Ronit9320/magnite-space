@@ -28,7 +28,7 @@ QList<SearchItem> models(const QJsonArray &records) {
     for (const auto &value : records) {
         const auto model = value.toObject();
         const QString id = model.value("id").toString();
-        if (id.isEmpty()) continue;
+        if (id.isEmpty() || model.value("adapter_only").toBool()) continue;   // an adapter cannot be loaded as a model
         const QString source = model.value("source").toString();
         const QString from = source == "huggingface" ? QStringLiteral("Hugging Face")
                            : source == "ollama"      ? QStringLiteral("Ollama")

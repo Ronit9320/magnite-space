@@ -10,6 +10,7 @@ from pydantic import StringConstraints
 
 from fastapi import APIRouter, HTTPException, Query, Response
 
+from backend.models.adapterfiles import is_adapter_name
 from backend.models.registry import ModelRegistry
 from backend.models.schemas import HubSearchResult, ImportModelRequest, ModelRecord, PullJob, PullRequest
 from backend.paths import app_home
@@ -92,7 +93,14 @@ def hub_detail(repo: str = Query(min_length=1, max_length=200)):
         raise HTTPException(status_code=400, detail="Invalid Hub repository ID") from exc
     registry = _get_registry()
     try:
-        return registry.hub_details(repo)
+        details = registry.hub_details(repo)
+        if details["adapter_for"]:
+            from backend.adapters.hub import hub_adapter_id
+            from backend.routes.adapters import _get_store
+            record = _get_store().get(hub_adapter_id(repo))
+            details["downloaded"] = record is not None
+            details["adapter_id"] = record.id if record else ""
+        return details
     except (httpx.HTTPError, OSError) as exc:
         raise HTTPException(status_code=502, detail=f"Could not read model metadata: {exc}") from exc
 
@@ -153,6 +161,8 @@ def _variant_file_error(file: str) -> str:
     name = parts[-1].lower()
     if "mmproj" in name or _SHARD.search(name):
         return "That file is not a complete model variant."
+    if is_adapter_name(file):
+        return "That file is an adapter for a model, not a model."
     return ""
 
 

@@ -17,7 +17,8 @@ Protocol, one JSON object per stdout line (anything else is ignored):
 
 Usage: python -m backend.models.pull_worker <repo_id> <cache_dir> [file]
 
-With a file (one GGUF variant), only that file and small metadata files are fetched.
+With a file (one GGUF variant, or an adapter's weights), only that file and the small files that
+describe it are fetched.
 """
 from __future__ import annotations
 
@@ -134,6 +135,9 @@ def _progress_bar_class(reporter: Reporter):
 
 # Besides the chosen variant: the small files a GGUF repo describes itself with.
 _VARIANT_EXTRAS = ["*.json", "README.md", "LICENSE*"]
+# An adapter repo's other JSON files are its base model's tokenizer.
+_ADAPTER_WEIGHTS = "adapter_model.safetensors"
+_ADAPTER_EXTRAS = ["adapter_config.json", "README.md", "LICENSE*"]
 
 
 def _blob_name(sibling) -> str:
@@ -301,7 +305,8 @@ def main(argv: list[str] | None = None, out=None) -> int:
             reporter.expect(total)
         if cached:
             reporter.resume_from(cached)
-        options = ({"allow_patterns": [file, *_VARIANT_EXTRAS]} if file else
+        extras = _ADAPTER_EXTRAS if file == _ADAPTER_WEIGHTS else _VARIANT_EXTRAS
+        options = ({"allow_patterns": [file, *extras]} if file else
                    {"ignore_patterns": ignore} if (ignore := _ignore_for(repo_id)) else {})
         path = snapshot_download(
             repo_id=repo_id, cache_dir=cache_dir,

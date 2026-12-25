@@ -11,6 +11,7 @@
 #include <QSet>
 #include <functional>
 
+class AdaptersTab;
 class BackendClient;
 class DatasetDownloads;
 class DatasetHubView;
@@ -56,6 +57,7 @@ signals:
     void downloadActivity(const QString &repo, const QString &status, const QString &detail);
     void modelRemoved(const QString &id);
     void downloadsRequested();
+    void adapterInLibraryRequested(const QString &adapterId);
     // Back on a model page opened by revealRepositoryFrom: return to that workspace.
     void returnRequested();
     // A dataset was downloaded, imported or deleted from the Datasets view.
@@ -98,6 +100,8 @@ private:
     void updateFitBadges();
     void updateVariantTable();
     void startDownload();
+    void startAdapterDownload();   // the open page is an adapter's
+    void confirmAdapterDownload(const QString &repo, const QJsonValue &size, const QJsonObject &state);
     void startVariantDownload();
     void updateCompareAvailability();
     void updateVariantAction();
@@ -172,6 +176,7 @@ private:
     QProgressBar *m_detailProgressBar = nullptr;
     QPushButton *m_detailCancel = nullptr;
     QPushButton *m_viewDownloads = nullptr;
+    AdaptersTab *m_adapters = nullptr;
     QWidget *m_similarHost = nullptr;   // "Similar models" at the foot of a model's page
 
     QList<QJsonObject> m_models;

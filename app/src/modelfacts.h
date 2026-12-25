@@ -1,5 +1,7 @@
 #pragma once
 
+#include <algorithm>
+
 #include "textformat.h"
 
 #include <QJsonArray>
@@ -45,18 +47,34 @@ inline QString quantQuality(const QString &quant) {
     }
 }
 
-// Single-file GGUF variants: no projector files, and no shards (one shard is not the variant's size).
+// A LoRA adapter's GGUF file, by its name; the same rule as the backend's is_adapter_name(). A quantized
+// or "merged" file is a full model with the adapter already applied.
+inline bool mentionsAdapter(const QString &path) {
+    static const QRegularExpression word(QStringLiteral("(?:^|[/._-])(?:lora|adapter)s?(?=[/._-]|$)"), QRegularExpression::CaseInsensitiveOption);
+    return word.match(path).hasMatch();
+}
+inline bool isAdapterFile(const QString &path) {
+    static const QRegularExpression merged(QStringLiteral("(?:^|[._-])(?:merged|I?Q\\d(?:_[A-Z0-9]+)*)(?=[._-]|$)"), QRegularExpression::CaseInsensitiveOption);
+    if (!path.endsWith(QStringLiteral(".gguf"), Qt::CaseInsensitive)) return false;
+    const QString stem = path.chopped(5);
+    return mentionsAdapter(stem) && !merged.match(stem.section('/', -1)).hasMatch();
+}
+
+// Single-file GGUF variants: no projector files, no adapters, and no shards (one shard is not the variant's size).
 inline bool isVariantFile(const QString &path) {
     static const QRegularExpression shard(QStringLiteral("-\\d{5}-of-\\d{5}"));
     return path.endsWith(QStringLiteral(".gguf"), Qt::CaseInsensitive) && !path.contains(QStringLiteral("mmproj"), Qt::CaseInsensitive)
-           && !shard.match(path).hasMatch();
+           && !shard.match(path).hasMatch() && !isAdapterFile(path);
 }
 
 // The variant a memory estimate starts from: Q4_K_M (a common quality/size balance) when offered,
-// otherwise the smallest. Variants are (path, size in bytes; negative when unknown). -1 when empty.
+// otherwise the smallest whose name does not mention a LoRA (a quantized adapter looks like a small model).
+// Variants are (path, size in bytes; negative when unknown). -1 when empty.
 inline int preferredVariant(const QList<QPair<QString, double>> &variants) {
     int smallest = -1;
+    const bool plain = std::any_of(variants.cbegin(), variants.cend(), [](const auto &variant) { return !mentionsAdapter(variant.first); });
     for (int i = 0; i < variants.size(); ++i) {
+        if (plain && mentionsAdapter(variants[i].first)) continue;
         const auto quant = quantLabel(variants[i].first);
         if (quant == QStringLiteral("Q4_K_M") || quant == QStringLiteral("UD-Q4_K_M")) return i;
         const double size = variants[i].second;

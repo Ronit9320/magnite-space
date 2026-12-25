@@ -50,6 +50,16 @@ class HubMetadataTests(unittest.TestCase):
         self.assertIsNone(data["parameters"])
         self.assertIsNone(data["context_length"])
 
+    def test_adapter_repositories_name_their_model(self):
+        tags = ["base_model:org/base", "base_model:adapter:org/base"]
+        peft = [SimpleNamespace(rfilename=n) for n in ("adapter_config.json", "adapter_model.safetensors")]
+        merged = [SimpleNamespace(rfilename=n) for n in ("config.json", "model.safetensors")]
+        self.assertEqual(search_metadata(info(tags=tags, siblings=peft))["adapter_for"], "org/base")
+        self.assertEqual(search_metadata(info(tags=tags, siblings=peft))["adapter_kind"], "peft")
+        self.assertEqual(search_metadata(info(tags=tags, siblings=merged))["adapter_kind"], "")
+        self.assertEqual(search_metadata(info(tags=tags, siblings=merged))["adapter_for"], "")
+        self.assertEqual(search_metadata(info(tags=[], siblings=peft))["adapter_for"], "")
+
     def test_configuration_is_bounded_and_pinned_to_revision(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "config.json"
@@ -130,6 +140,7 @@ class HubRouteTests(unittest.TestCase):
             self.assertEqual(query.call_args.kwargs["sort"], "downloads")
             self.assertIn("safetensors", query.call_args.kwargs["expand"])
             self.assertIn("gguf", query.call_args.kwargs["expand"])
+            self.assertIn("siblings", query.call_args.kwargs["expand"])
 
     def test_detail_validates_repository_before_network_request(self):
         with patch.object(models, "_registry") as registry:

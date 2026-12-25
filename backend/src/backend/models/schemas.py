@@ -22,6 +22,7 @@ class ModelRecord(BaseModel):
     trainable: bool = Field(default=True, description="Can be LoRA fine-tuned (computed, not stored)")
     trainable_reason: str = Field(default="", description="Why not, when trainable is false")
     missing: bool = Field(default=False, description="A linked model's files are gone (computed, not stored)")
+    adapter_only: bool = Field(default=False, description="An adapter, not a model (computed, not stored)")
 
 
 class HubSearchResult(BaseModel):
@@ -42,6 +43,8 @@ class HubSearchResult(BaseModel):
     languages: list[str] = Field(default_factory=list)
     formats: list[str] = Field(default_factory=list)
     last_modified: str = Field("", description="Last commit to the repository, ISO 8601 UTC; empty when unknown")
+    adapter_for: str = Field("", description="The model this repository is an adapter for; empty for a model")
+    adapter_kind: str = Field("", description="peft | pickle | gguf for an adapter repository")
 
 
 class ImportModelRequest(BaseModel):

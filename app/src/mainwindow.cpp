@@ -437,11 +437,18 @@ void MainWindow::setupUi() {
     connect(m_downloadsPanel, &DownloadsPanel::openRepository, this, [this](const QString &repo) {
         openModels(ModelsTab::Discover, repo);
     });
+    connect(m_modelHubPanel, &ModelHubPanel::adapterInLibraryRequested, this, [this](const QString &id) {
+        openModels(ModelsTab::Library, "adapters");
+        m_libraryPanel->showSection("adapters", id);
+    });
     connect(m_modelHubPanel, &ModelHubPanel::downloadsRequested, this, [this] { openModels(ModelsTab::Downloads); });
     connect(m_downloads, &DownloadManager::finished, this, [this](const QString &repo, bool success, const QString &message) {
         const auto *item = m_downloads->find(repo);
         const bool cancelled = item && item->state == DownloadManager::State::Cancelled;
-        if (success) {
+        if (success) m_libraryPanel->refreshSection("adapters");   // a new adapter, or the model one was waiting for
+        if (success && item && !item->adapterBase.isEmpty()) {
+            showToast(QString("%1 downloaded.").arg(repo), "ok", "Open", [this] { openModels(ModelsTab::Library, "adapters"); });
+        } else if (success) {
             showToast(QString("%1 downloaded.").arg(repo), "ok", "Open", [this, repo] {
                 openModels(ModelsTab::Discover, repo);
             });
