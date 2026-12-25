@@ -29,14 +29,13 @@ def tagged_base(tags, relation: str) -> str:
     return next((tag[len(prefix):] for tag in tags if tag.startswith(prefix)), "")
 
 
-def _adapter_for(info, tags) -> str:
-    """The model an adapter repository belongs to. Merged full models carry the same tag, so the
-    repository's files must be an adapter's too."""
+def _adapter_fields(info, tags) -> dict:
+    """The model an adapter repository belongs to, and its format. Merged full models carry the
+    same tag, so the repository's files must be an adapter's too."""
     base = tagged_base(tags, "adapter")
-    if not base:
-        return ""
     names = [getattr(s, "rfilename", "") or "" for s in (getattr(info, "siblings", None) or [])]
-    return base if repo_adapter_kind(names) else ""
+    kind = repo_adapter_kind(names) if base else ""
+    return {"adapter_for": base if kind else "", "adapter_kind": kind}
 
 
 def search_metadata(info) -> dict:
@@ -77,7 +76,7 @@ def search_metadata(info) -> dict:
         "languages": _strings(card.get("language")),
         "formats": formats,
         "license": license_value,
-        "adapter_for": _adapter_for(info, tags),
+        **_adapter_fields(info, tags),
     }
 
 

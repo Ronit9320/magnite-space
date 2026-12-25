@@ -58,7 +58,7 @@ struct SectionInfo { QString name, hint, action; QStringList columns; };
 const QHash<QString, SectionInfo> &sectionInfo() {
     static const QHash<QString, SectionInfo> info{
         {"models", {"Models", "on this computer", "Import…", {"Model", "Format", "Size", "Last used", "Status"}}},
-        {"adapters", {"Adapters", "trained or imported", "Import…", {"Adapter", "Base model", "Rank", "Size", "Status"}}},
+        {"adapters", {"Adapters", "trained or added", "Import…", {"Adapter", "Base model", "Rank", "Size", "Status"}}},
         {"datasets", {"Datasets", "for training runs", "Import…", {"Dataset", "Format", "Rows", "Size", "Status"}}},
         {"knowledge", {"Knowledge", "chats can quote", "Add files…", {"Source", "Type", "Passages", "Added", "Status"}}},
         {"other", {"From other tools", "kept by other apps", "Scan again", {"Item", "Found in", "Size", "Kind", "Status"}}}};
@@ -666,17 +666,19 @@ LibraryPanel::Row LibraryPanel::modelRow(const QJsonObject &model) const {
                                                      .value("lastUsed").toString(), Qt::ISODate);
     const QString age = used.isValid() ? ChatHistoryList::relativeAge(used, QDateTime::currentDateTimeUtc()) : QString();
     row.c4 = loaded ? QString("Now") : age.isEmpty() ? QString("—") : age == "now" ? QString("Just now") : age + " ago";
-    row.status = missing ? "Missing" : loaded ? "Loaded" : linked ? "Linked" : "Ready";
-    row.tone = missing ? "error" : loaded ? "ok" : "";
+    const bool adapterOnly = model.value("adapter_only").toBool();
+    row.status = missing ? "Missing" : adapterOnly ? "Can't load" : loaded ? "Loaded" : linked ? "Linked" : "Ready";
+    row.tone = missing || adapterOnly ? "error" : loaded ? "ok" : "";
     // Chips: size, context (or the architecture when the context is unknown), license.
     if (model.value("size_mb").toDouble() > 0) row.chips << row.c3;
     const int context = model.value("meta").toObject().value("context_length").toInt();
     if (context > 0) row.chips << QString("%1K context").arg(context / 1024);
     else if (!model.value("architecture").toString().isEmpty()) row.chips << model.value("architecture").toString();
     if (!model.value("license").toString().isEmpty()) row.chips << model.value("license").toString();
-    row.primary = loaded ? "Unload" : "Load";
-    row.secondary = missing ? QString() : QString("New chat");
-    row.facts << qMakePair(QString("Engine"), gguf ? QString("llama.cpp") : QString("Transformers"));
+    if (adapterOnly) row.c2 = "Adapter";
+    row.primary = adapterOnly ? QString() : loaded ? "Unload" : "Load";
+    row.secondary = missing || adapterOnly ? QString() : QString("New chat");
+    if (!adapterOnly) row.facts << qMakePair(QString("Engine"), gguf ? QString("llama.cpp") : QString("Transformers"));
     row.facts << qMakePair(QString("File"), path.isEmpty() ? QString("—") : QFileInfo(path).fileName());
     QStringList fits;
     for (const auto &value : m_data.value("adapters")) {
@@ -684,11 +686,12 @@ LibraryPanel::Row LibraryPanel::modelRow(const QJsonObject &model) const {
         const QString base = adapter.value("base_model").toString();
         if (!base.isEmpty() && (base == row.id || base == ref)) fits << adapter.value("name").toString(adapter.value("id").toString());
     }
-    row.facts << qMakePair(QString("Adapters that fit"), fits.isEmpty() ? QString("None yet") : fits.join(", "));
+    if (!adapterOnly) row.facts << qMakePair(QString("Adapters that fit"), fits.isEmpty() ? QString("None yet") : fits.join(", "));
     row.facts << qMakePair(QString("Source"), linked ? QString("Linked folder") : source == "huggingface" ? QString("Hugging Face")
                                                  : source == "ollama" ? QString("Ollama") : QString("Imported"));
     const bool trainable = model.value("trainable").toBool(true);
     row.note = missing ? "Its files are gone. Put them back, or delete it here."
+             : adapterOnly ? "Adapter, not a model. It changes another model and can't be loaded by itself."
              : loaded ? "Loaded for chat."
              : !trainable ? model.value("trainable_reason").toString("Can't be trained into an adapter.")
              : linked ? "Linked in place; deleting it here only removes the link." : QString();
@@ -704,7 +707,12 @@ LibraryPanel::Row LibraryPanel::adapterRow(const QJsonObject &adapter) const {
     row.name = adapter.value("name").toString(row.id);
     const QString base = adapter.value("base_model").toString();
     const QString trained = adapter.value("trained_at").toString();
-    row.line = adapter.value("training_job_id").toString().isEmpty()
+    const auto meta = adapter.value("meta").toObject();
+    const auto hub = meta.value("hub").toObject();
+    const QString hubRepo = hub.value("repo").toString();
+    const bool baseMissing = !hubRepo.isEmpty() && !meta.value("base_available").toBool(true);
+    row.line = !hubRepo.isEmpty() ? "From Hugging Face · " + hubRepo
+        : adapter.value("training_job_id").toString().isEmpty()
         ? (Linked::isLinked(adapter) ? "Linked from " + Linked::shortPath(Linked::folderOf(adapter)) : QString("Imported"))
         : "From a training run" + (trained.isEmpty() ? QString() : " · " + displayDate(trained));
     row.path = adapter.value("path").toString();
@@ -714,8 +722,8 @@ LibraryPanel::Row LibraryPanel::adapterRow(const QJsonObject &adapter) const {
     row.c4 = ModelCard::formatSizeMb(adapter.value("size_mb").toDouble());
     const bool missing = adapter.value("missing").toBool();
     const bool active = !m_activeAdapter.isEmpty() && row.id == m_activeAdapter;
-    row.status = missing ? "Missing" : active ? "Active" : "Ready";
-    row.tone = missing ? "error" : active ? "ok" : "";
+    row.status = missing ? "Missing" : active ? "Active" : baseMissing ? "Needs base" : "Ready";
+    row.tone = missing ? "error" : active ? "ok" : baseMissing ? "warn" : "";
     const QString method = adapter.value("method").toString().toLower();
     row.chips << (method == "qlora" ? "QLoRA" : "LoRA");
     if (rank > 0) row.chips << QString("r%1").arg(rank);
@@ -723,10 +731,13 @@ LibraryPanel::Row LibraryPanel::adapterRow(const QJsonObject &adapter) const {
     row.primary = active ? "Deactivate" : "Activate";
     row.secondary = adapter.value("training_job_id").toString().isEmpty() ? QString() : "View run";
     row.facts << qMakePair(QString("Base model"), base.isEmpty() ? QString("—") : base);
-    row.facts << qMakePair(QString("Created"), dateOrDash(trained));
+    if (const QString made = hub.value("config_base").toString(); !made.isEmpty() && made.compare(base, Qt::CaseInsensitive) != 0)
+        row.facts << qMakePair(QString("Made with"), made);
+    row.facts << qMakePair(hubRepo.isEmpty() ? QString("Created") : QString("Downloaded"), dateOrDash(trained));
     row.facts << qMakePair(QString("Location"), row.path.isEmpty() ? QString("—") : Linked::shortPath(row.path));
     row.note = active ? "Active for chats that use its base model."
-             : missing ? "Its files are gone. Put them back, or remove it here." : QString();
+             : missing ? "Its files are gone. Put them back, or remove it here."
+             : baseMissing ? "Its base model, " + base + ", is not downloaded." : QString();
     row.removable = true;
     return row;
 }
@@ -934,7 +945,9 @@ void LibraryPanel::renderDetail() {
     m_primary->setText(row->primary);
     m_primary->setVisible(!row->primary.isEmpty());
     const bool missing = row->data.value("missing").toBool();
-    m_primary->setEnabled(!(missing && QStringList{"Load", "Activate", "New run with this"}.contains(row->primary)) &&
+    const auto meta = row->data.value("meta").toObject();
+    const bool withoutBase = m_section == "adapters" && row->primary == "Activate" && meta.contains("hub") && !meta.value("base_available").toBool(true);
+    m_primary->setEnabled(!withoutBase && !(missing && QStringList{"Load", "Activate", "New run with this"}.contains(row->primary)) &&
                           !(row->primary == "Re-index" && (row->path.isEmpty() || m_indexing)));
     m_primary->setProperty("primary", row->primary != "Delete…");
     m_primary->setProperty("destructive", row->primary == "Delete…");
@@ -945,11 +958,10 @@ void LibraryPanel::renderDetail() {
     m_secondary->setText(folderAction ? QString() : row->secondary);
     m_secondary->setVisible(!row->secondary.isEmpty() && !folderAction);
     // The ⋯ menu: only the entries that apply to this item.
-    const auto meta = row->data.value("meta").toObject();
     const QString ref = row->data.value("ref").toString();
     m_discoverLink->setVisible(m_section == "models" && row->data.value("source").toString() == "huggingface" && ref.count('/') == 1);
     m_showFolder->setVisible(fileExists(row->path) && m_section != "knowledge");
-    m_findBase->setVisible(m_section == "adapters" && meta.value("linked").toBool() && meta.contains("base_available") &&
+    m_findBase->setVisible(m_section == "adapters" && (meta.value("linked").toBool() || meta.contains("hub")) && meta.contains("base_available") &&
                            !meta.value("base_available").toBool() && !row->data.value("base_model").toString().isEmpty());
     m_export->setVisible(m_section == "adapters" && !missing);
     const bool canPin = !row->key.isEmpty();

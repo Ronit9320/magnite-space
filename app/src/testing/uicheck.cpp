@@ -1530,7 +1530,7 @@ int runUiCheck(const QString &captures) {
         return runToolModeChecks(group == "1" ? QString() : group) ? 1 : 0;
     }
     if (qEnvironmentVariableIsSet("MAGNITE_BLUEPRINTS_DESIGN_CHECK")) return (runBlueprintChecks(captures) + runBlueprintEditorChecks(captures)) ? 1 : 0;
-    if (qEnvironmentVariableIsSet("MAGNITE_BEHAVIOUR_CHECK")) return runBehaviourChecks() ? 1 : 0;
+    if (qEnvironmentVariableIsSet("MAGNITE_BEHAVIOUR_CHECK")) return runBehaviourChecks(qEnvironmentVariable("MAGNITE_BEHAVIOUR_CHECK")) ? 1 : 0;
     if (qEnvironmentVariableIsSet("MAGNITE_MODELHUB_DESIGN_CHECK")) {
         int hubFailures = 0;
         const bool original = Theme::isDark();

@@ -167,6 +167,7 @@ class Library(Folder):
         self.store.upsert(ModelRecord(id=identifier, name="qwen", source="huggingface", ref="org/qwen", path=str(snap)))
         [record] = self.registry.list_synced(source="huggingface")
         self.assertTrue(record.adapter_only)
+        self.assertEqual(self.registry._downloaded_hub_repos(), set(), "the Hub does not call it a downloaded model")
         self.assertTrue(self.registry.delete_model(identifier))
         self.assertFalse(snap.exists())
 

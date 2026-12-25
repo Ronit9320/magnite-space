@@ -603,9 +603,9 @@ QPushButton#docsHistoryBack, QPushButton#docsHistoryForward, QPushButton#docsMen
 /* Native desktop model discovery. */
 QLabel#hubPageTitle { font-family: @headingFont; font-size: 28px; font-weight: 600; color: @textPrimary; }
 QLabel#hubCardTitle { font-family: @headingFont; font-size: 18px; font-weight: 600; color: @textPrimary; }
-QLabel#hubSectionTitle { font-family: @headingFont; font-size: 16px; font-weight: 600; color: @textPrimary; }
+QLabel#hubSectionTitle, QLabel#hubAdaptersTitle { font-family: @headingFont; font-size: 16px; font-weight: 600; color: @textPrimary; }
 QLabel#hubStatValue { font-family: @headingFont; font-size: 20px; color: @textPrimary; }
-QLabel#hubMeta { font-size: 12px; color: @textSecondary; }
+QLabel#hubMeta, QLabel#hubAdaptersIntro, QLabel#hubAdaptersNote { font-size: 12px; color: @textSecondary; }
 QLabel#hubSmallMeta { font-size: 11px; color: @textMuted; }
 QLabel#hubValue { font-size: 13px; color: @textPrimary; }
 QLabel#hubLocalState { font-size: 11px; color: @statusSuccess; }
@@ -1073,10 +1073,10 @@ QPushButton#libraryPrimary[destructive="true"] { color: @dangerText; background:
 QPushButton#libraryPrimary[destructive="true"]:hover { background: @dangerHover; }
 
 /* Discover (Models › Discover): rows under column heads, the Filters dialog and the detail pages. */
-QFrame#hubModelRow, QFrame#datasetHubRow, QFrame#blueprintListRow { background: transparent; border: none; border-bottom: 1px solid @divider; border-radius: 0; }
-QFrame#hubModelRow:focus, QFrame#datasetHubRow:focus, QFrame#blueprintListRow:focus { border: 1px solid @accentLabel; }
+QFrame#hubModelRow, QFrame#hubAdapterRow, QFrame#datasetHubRow, QFrame#blueprintListRow { background: transparent; border: none; border-bottom: 1px solid @divider; border-radius: 0; }
+QFrame#hubModelRow:focus, QFrame#hubAdapterRow:focus, QFrame#datasetHubRow:focus, QFrame#blueprintListRow:focus { border: 1px solid @accentLabel; }
 QWidget#hubKind { background: @insetBackground; border: 1px solid transparent; border-radius: 10px; }
-QFrame#hubModelRow:hover, QFrame#datasetHubRow:hover, QFrame#blueprintListRow:hover { background: @surfaceFillHover; }
+QFrame#hubModelRow:hover, QFrame#hubAdapterRow:hover, QFrame#datasetHubRow:hover, QFrame#blueprintListRow:hover { background: @surfaceFillHover; }
 QFrame#hubModelRow[selected="true"], QFrame#datasetHubRow[selected="true"] { background: @surfaceFill; }
 QFrame#hubModelRow[compared="true"] { background: @accentSelectedFill; }
 QFrame#hubModelRow:focus, QFrame#datasetHubRow:focus, QFrame#blueprintListRow:focus { border-color: @accentLabel; }

@@ -55,6 +55,8 @@ class HubMetadataTests(unittest.TestCase):
         peft = [SimpleNamespace(rfilename=n) for n in ("adapter_config.json", "adapter_model.safetensors")]
         merged = [SimpleNamespace(rfilename=n) for n in ("config.json", "model.safetensors")]
         self.assertEqual(search_metadata(info(tags=tags, siblings=peft))["adapter_for"], "org/base")
+        self.assertEqual(search_metadata(info(tags=tags, siblings=peft))["adapter_kind"], "peft")
+        self.assertEqual(search_metadata(info(tags=tags, siblings=merged))["adapter_kind"], "")
         self.assertEqual(search_metadata(info(tags=tags, siblings=merged))["adapter_for"], "")
         self.assertEqual(search_metadata(info(tags=[], siblings=peft))["adapter_for"], "")
 

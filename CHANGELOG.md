@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- An Adapters tab on every model page in Discover: LoRA adapters published on
+  Hugging Face for that model, downloaded into Library → Adapters. Only standard
+  (safetensors) adapters for now; GGUF adapters are listed but cannot be used yet.
+
+### Fixed
+
+- GGUF adapters are no longer offered, stored or loaded as models. One that is
+  already in the Library is marked as an adapter and can be deleted.
+- A repository that holds a model and a smaller LoRA file loads the model.
+- A GGUF model that llama.cpp cannot open names its architecture in the message.
+
 ## v0.3-preview — magnite-spacev0.3 (not released yet)
 
 v0.2-preview cannot update to this version from inside the app, because the project's

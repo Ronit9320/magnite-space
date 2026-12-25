@@ -186,6 +186,13 @@ class Listing(HubFixture):
         self.assertTrue(data["adapters"][0]["downloaded"])
         self.assertEqual(data["adapters"][0]["adapter_id"], hub.hub_adapter_id("a/Peft"))
 
+    def test_an_adapters_own_page_says_whether_it_is_downloaded(self):
+        self.api.repos = [repo("a/peft", PEFT)]
+        detail = lambda: self.client.get("/models/hub-detail", params={"repo": "a/peft"}).json()  # noqa: E731
+        self.assertEqual((detail()["adapter_for"], detail()["downloaded"]), (BASE, False))
+        self.store.upsert(AdapterRecord(id=hub.hub_adapter_id("a/peft"), name="p", base_model=BASE, path="/x"))
+        self.assertTrue(detail()["downloaded"])
+
     def test_errors(self):
         self.api.infos[BASE] = httpx.ConnectError("offline")
         self.assertEqual(self.client.get("/adapters/hub", params={"repo": BASE}).status_code, 502)

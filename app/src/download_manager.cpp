@@ -119,11 +119,23 @@ QList<DownloadManager::Item> DownloadManager::pending() const { return m_pending
 int DownloadManager::pendingCount() const { return m_pending.size(); }
 
 void DownloadManager::enqueue(const QString &repo, const QString &file) {
-    const QString name = repo.trimmed();
-    if (name.isEmpty() || isPending(name)) return;
     Item item;
-    item.repo = name;
+    item.repo = repo;
     item.file = file;
+    append(item);
+}
+
+void DownloadManager::enqueueAdapter(const QString &repo, const QString &base) {
+    Item item;
+    item.repo = repo;
+    item.adapterBase = base;
+    append(item);
+}
+
+void DownloadManager::append(const Item &wanted) {
+    Item item = wanted;
+    item.repo = item.repo.trimmed();
+    if (item.repo.isEmpty() || isPending(item.repo)) return;
     item.state = State::Queued;
     m_pending.append(item);
     emit changed();
@@ -132,7 +144,8 @@ void DownloadManager::enqueue(const QString &repo, const QString &file) {
 
 void DownloadManager::retry(const QString &repo) {
     const Item *previous = find(repo);
-    enqueue(repo, previous ? previous->file : QString());
+    if (previous && !previous->adapterBase.isEmpty()) enqueueAdapter(repo, QString(previous->adapterBase));
+    else enqueue(repo, previous ? previous->file : QString());
 }
 
 DownloadManager::FailureAction DownloadManager::failureAction(const Item &item) {
@@ -181,8 +194,7 @@ void DownloadManager::startNext() {
     emit started(repo);
     emit changed();
     QPointer<DownloadManager> guard(this);
-    m_client->post("/models/pull", body,
-                   [guard, repo](int code, const QJsonDocument &document) {
+    const auto accepted = [guard, repo](int code, const QJsonDocument &document) {
         if (!guard) return;
         Item *active = guard->activeMutable();
         if (!active || active->repo != repo) return;
@@ -199,7 +211,9 @@ void DownloadManager::startNext() {
         guard->m_poll->start();
         guard->poll();
         emit guard->changed();
-    });
+    };
+    if (item.adapterBase.isEmpty()) m_client->post("/models/pull", body, accepted);
+    else m_client->post("/adapters/pull", QJsonObject{{"repo", repo}, {"base_model", item.adapterBase}}, accepted);
 }
 
 void DownloadManager::cancel(const QString &repo) {
@@ -277,7 +291,8 @@ void DownloadManager::poll() {
         item->progress = status.value("progress").toDouble();
         item->message = status.value("message").toString();
         const QString value = status.value("status").toString();
-        if (value == "done") guard->finishActive(State::Done, "Downloaded and ready in Library.");
+        if (value == "done") guard->finishActive(State::Done, item->adapterBase.isEmpty() ? "Downloaded and ready in Library."
+                                                                                    : "Downloaded. Find it in Library → Adapters.");
         else if (value == "cancelled") guard->finishActive(State::Cancelled, "Download cancelled. Partial files were removed.");
         else if (value == "error") {
             const QString error = status.value("error").toString();
@@ -367,6 +382,7 @@ void DownloadManager::loadHistory() {
         item.repo = entry.value("repo").toString();
         if (item.repo.isEmpty()) continue;
         item.file = entry.value("file").toString();
+        item.adapterBase = entry.value("adapter_base").toString();
         item.errorKind = entry.value("error_kind").toString();
         item.errorUrl = entry.value("error_url").toString();
         item.state = stateFromKey(entry.value("state").toString());
@@ -385,7 +401,7 @@ void DownloadManager::saveHistory() const {
     QJsonArray entries;
     for (const auto &item : m_history) {
         entries.append(QJsonObject{
-            {"repo", item.repo}, {"state", stateKey(item.state)}, {"file", item.file},
+            {"repo", item.repo}, {"state", stateKey(item.state)}, {"file", item.file}, {"adapter_base", item.adapterBase},
             {"error_kind", item.errorKind}, {"error_url", item.errorUrl},
             {"bytes_done", double(item.bytesDone)}, {"bytes_total", double(item.bytesTotal)},
             {"progress", item.progress}, {"message", item.message},

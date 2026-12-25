@@ -76,7 +76,7 @@ inline QVector<Entry> entries(const QJsonArray &models) {
         const bool samePath = std::any_of(seenPaths.cbegin(), seenPaths.cend(), [&path](const QString &seen) {
             return !path.isEmpty() && (seen == path || path.startsWith(seen + '/') || seen.startsWith(path + '/'));
         });
-        if (id.isEmpty() || seenIds.contains(id) || samePath) continue;
+        if (id.isEmpty() || seenIds.contains(id) || samePath || model.value("adapter_only").toBool()) continue;
         seenIds << id;
         if (!path.isEmpty()) seenPaths << path;
         unique << model;

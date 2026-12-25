@@ -171,6 +171,8 @@ set(MAGNITE_SOURCES
     src/panels/devicefilesview.cpp
     src/panels/devicefilesview.h
     src/panels/hubui.h
+    src/panels/adapterstab.cpp
+    src/panels/adapterstab.h
     src/panels/downloadspanel.cpp
     src/panels/downloadspanel.h
     src/panels/greeting.cpp

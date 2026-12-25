@@ -397,7 +397,7 @@ class ModelRegistry:
         """
         try:
             return {m.ref.lower() for m in self.list_synced(source="huggingface")
-                    if m.status == "ready"} - self._active_hf_repos()
+                    if m.status == "ready" and not m.adapter_only} - self._active_hf_repos()
         except Exception as exc:  # noqa: BLE001
             logger.warning("Cannot determine downloaded models for search results: %s", exc)
             return set()

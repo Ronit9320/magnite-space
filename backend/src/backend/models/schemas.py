@@ -44,6 +44,7 @@ class HubSearchResult(BaseModel):
     formats: list[str] = Field(default_factory=list)
     last_modified: str = Field("", description="Last commit to the repository, ISO 8601 UTC; empty when unknown")
     adapter_for: str = Field("", description="The model this repository is an adapter for; empty for a model")
+    adapter_kind: str = Field("", description="peft | pickle | gguf for an adapter repository")
 
 
 class ImportModelRequest(BaseModel):

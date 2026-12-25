@@ -20,6 +20,7 @@ public:
     struct Item {
         QString repo;
         QString file;             // one GGUF variant, or empty for the whole repository
+        QString adapterBase;      // the model an adapter is for; empty for models
         QString job;
         State state = State::Queued;
         double progress = 0;      // 0..100
@@ -44,7 +45,9 @@ public:
 
     // Starts at once when nothing else is downloading; otherwise waits in the queue.
     void enqueue(const QString &repo, const QString &file = {});
-    // Downloads the same thing again: the repository, or the one GGUF variant it was.
+    // A LoRA adapter for the model `base`: it goes to the adapter store, not the model library.
+    void enqueueAdapter(const QString &repo, const QString &base);
+    // Downloads the same thing again: the repository, the one GGUF variant or the adapter it was.
     void retry(const QString &repo);
     // Cancels the running download or takes a queued one out of the queue.
     void cancel(const QString &repo);
@@ -90,6 +93,7 @@ signals:
     void notice(const QString &message, bool error);   // cancel/start problems worth telling the user
 
 private:
+    void append(const Item &item);
     void startNext();
     void poll();
     void sendCancel();

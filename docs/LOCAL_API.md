@@ -382,6 +382,8 @@ and are gone after a restart.
 | Training capability probe | `GET /training/capabilities`; reports quantization availability and platform reason |
 | Training history/status/cancel | `GET /training/jobs`, `GET /training/status/{id}`, `POST /training/cancel/{id}` |
 | List adapters | `GET /adapters` |
+| Hugging Face adapters for a model | `GET /adapters/hub?repo=org/model&limit=12&offset=0`; pass `next_offset` as `offset` for the next page |
+| Download an adapter | `POST /adapters/pull` with `repo` and `base_model`; follow or cancel the job through `/models/pull/{job_id}` |
 | Activate / clear adapter | `POST /inference/adapter` with `adapter_id`; empty string clears |
 | Export / download | `POST /adapters/export/{id}`, then GET the returned `download_path` |
 | Import / delete | `POST /adapters/import` with local ZIP `path`; `DELETE /adapters/{id}` |

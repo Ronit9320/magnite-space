@@ -9,6 +9,11 @@
 #include "trainingformat.h"
 #include "textformat.h"
 #include "modelfacts.h"
+#include "panels/adapterstab.h"
+#include "panels/downloadspanel.h"
+#include "panels/librarypanel.h"
+#include "panels/modelspanel.h"
+#include "searchitems.h"
 #include "panels/modelhubpanel.h"
 #include "panels/hubfilterdialog.h"
 #include "panels/trainingpanel.h"
@@ -27,6 +32,7 @@
 #include <QPointer>
 #include <QSpinBox>
 #include <QTabWidget>
+#include <QTreeWidget>
 #include <QTextBrowser>
 #include <QScrollBar>
 #include <QScrollArea>
@@ -1309,6 +1315,276 @@ void variantDownloadChecks() {
     if (auto *cancel = hub.findChild<QPushButton *>("hubDetailCancelDownload")) cancel->click();
     pump(100);
 }
+void capture(QWidget *widget, const QString &name);
+// Adapters are never offered as models: the tab that lists them, their downloads, Library and the pickers.
+QJsonObject hubFile(const QString &path, double size) { return {{"path", path}, {"size_bytes", size}}; }
+
+void adapterNameChecks() {
+    for (const QString name : {"v2/lora/Qwen4-Heretic-v2-LoRA.gguf", "adapter.gguf", "x-lora-f16.gguf", "x-LoRA-unmerged-f16.gguf", "adapters/x.gguf"})
+        check(ModelFacts::isAdapterFile(name) && !ModelFacts::isVariantFile(name), "an adapter is not a weight variant: " + name);
+    for (const QString name : {"m-Q4_K_M.gguf", "foo-lora-Q4_K_M.gguf", "foo-lora-IQ3_S.gguf", "foo-lora-merged-f16.gguf", "Explorah-f16.gguf", "Qwen4-35B-BF16.gguf"})
+        check(!ModelFacts::isAdapterFile(name) && ModelFacts::isVariantFile(name), "a model stays a weight variant: " + name);
+}
+
+void adapterDownloadChecks() {
+    RouteFixture fixture;
+    if (!fixture.listen(QHostAddress::LocalHost)) { check(false, "fixture listens"); return; }
+    fixture.routes["/adapters/pull"] = json(QJsonObject{{"id", "job1"}});
+    fixture.codes["/adapters/pull"] = 202;
+    fixture.routes["/models/pull/job1"] = json(QJsonObject{{"status", "error"}, {"error", "Connection lost"}});
+    fixture.routes["/models/partials"] = "[]";
+    BackendClient client;
+    client.setBaseUrl(QString("http://127.0.0.1:%1").arg(fixture.serverPort()));
+    const auto failed = [](DownloadManager &manager) {
+        return waitFor([&manager] { const auto *item = manager.find("a/b"); return item && item->state == DownloadManager::State::Failed; });
+    };
+    {
+        DownloadManager manager;
+        manager.clearHistory();
+        manager.setBackendClient(&client);
+        manager.enqueueAdapter("a/b", "org/base");
+        check(failed(manager), "an adapter download reports its failure");
+        const auto body = QJsonDocument::fromJson(fixture.bodies.value("/adapters/pull")).object();
+        check(body == QJsonObject{{"repo", "a/b"}, {"base_model", "org/base"}}, "the adapter and its model are requested");
+        DownloadsPanel panel(&manager);
+        panel.show();
+        pump();
+        bool named = false;
+        for (auto *label : panel.findChildren<QLabel *>()) named |= label->text().startsWith("Adapter for base") || label->accessibleName().startsWith("Adapter for base");
+        check(named, "Downloads says it is an adapter, and for which model");
+    }
+    DownloadManager restarted;   // reads the saved history
+    restarted.setBackendClient(&client);
+    fixture.requests.clear();
+    restarted.retry("a/b");
+    check(failed(restarted) && fixture.requests.contains("POST /adapters/pull") && !fixture.requests.contains("POST /models/pull"),
+          "after a restart, Retry still downloads it as an adapter: " + fixture.requests.join(", "));
+    restarted.clearHistory();
+    QSettings().setValue("downloads/history", R"([{"repo":"org/old","state":"done"}])");
+    DownloadManager old;
+    check(old.find("org/old") && old.find("org/old")->adapterBase.isEmpty(), "history from before adapters loads as models");
+    old.clearHistory();
+}
+
+void adapterTabChecks() {
+    RouteFixture fixture;
+    if (!fixture.listen(QHostAddress::LocalHost)) { check(false, "fixture listens"); return; }
+    fixture.routes["/models/discover"] = json(QJsonArray{
+        QJsonObject{{"repo_id", "org/Base"}, {"pipeline_tag", "text-generation"}},
+        QJsonObject{{"repo_id", "a/Tuned"}, {"pipeline_tag", "text-generation"}, {"adapter_for", "org/Base"}, {"adapter_kind", "peft"}}});
+    fixture.routes["/models/sizes"] = "{}";
+    fixture.routes["/training/telemetry"] = "{}";
+    fixture.routes["/models/partials"] = "[]";
+    fixture.routes["/models/hub-detail"] = json(QJsonObject{{"repo_id", "org/Base"}, {"pipeline_tag", "text-generation"}, {"total_bytes", 1e9}, {"file_count", 2},
+        {"files", QJsonArray{hubFile("lora/x-lora.gguf", 2e8), hubFile("m-00001-of-00002.gguf", 9e9)}}});
+    const auto row = [](const QString &repo, const QString &kind, const QJsonValue &size, bool downloaded = false) {
+        return QJsonObject{{"repo_id", repo}, {"kind", kind}, {"size_bytes", size}, {"downloads", 3578}, {"likes", 1}, {"gated", false},
+                           {"downloaded", downloaded}, {"adapter_id", downloaded ? "hub-1" : ""}};
+    };
+    const auto page = [&](const QJsonArray &rows, const QJsonValue &next, bool baseLocal) {
+        return json(QJsonObject{{"base", "org/Base"}, {"base_downloaded", baseLocal}, {"base_bytes", baseLocal ? QJsonValue() : QJsonValue(1.5e9)},
+                                {"in_repo", QJsonArray{QJsonObject{{"path", "lora/x-lora.gguf"}, {"size_bytes", 2e8}, {"kind", "gguf"}}}},
+                                {"adapters", rows}, {"next_offset", next}});
+    };
+    fixture.routes["/adapters/hub"] = page({row("a/Safe", "peft", 1.8e7), row("a/Mine", "peft", 5e6, true), row("a/Gguf", "gguf", {}), row("a/Pickle", "pickle", {})}, 12, false);
+    fixture.routes["/adapters/pull"] = json(QJsonObject{{"id", "job1"}});
+    fixture.codes["/adapters/pull"] = 202;
+    fixture.routes["/models/pull"] = json(QJsonObject{{"id", "job1"}});
+    fixture.codes["/models/pull"] = 202;
+    fixture.routes["/models/pull/job1"] = json(QJsonObject{{"status", "running"}, {"progress", 30}, {"bytes_done", 3e6}, {"bytes_total", 1e7}});
+    BackendClient client;
+    client.setBaseUrl(QString("http://127.0.0.1:%1").arg(fixture.serverPort()));
+    ModelHubPanel hub;
+    hub.downloads()->clearHistory();
+    hub.resize(1180, 850);
+    hub.setBackendClient(&client);
+    hub.show();
+    const auto badge = [&hub](const QString &repo) { return cardTexts(hub, repo).join(" | "); };
+    check(waitFor([&] { return badge("a/Tuned").contains("Adapter for Base"); }), "a search result that is an adapter says for which model: " + badge("a/Tuned"));
+    check(!badge("org/Base").contains("Adapter"), "a model's row has no adapter badge");
+
+    hub.revealRepository("org/Base");
+    const auto tabs = [&hub] { return hub.findChild<QTabWidget *>("hubDetailTabs"); };
+    pump(300);   // the fresh reply rebuilds the page
+    auto *weight = hub.findChild<QComboBox *>("hubEstimateWeight");
+    check(weight && weight->count() == 1, "a repository whose only single file is a LoRA offers no weight variant");
+    QStringList names;
+    for (int i = 0; tabs() && i < tabs()->count(); ++i) names << tabs()->tabText(i);
+    check(names == QStringList{"Overview", "Files and variants", "Specifications", "Evaluations", "Adapters", "Similar models"}, "the page has an Adapters tab: " + names.join(", "));
+    check(!fixture.requests.contains("GET /adapters/hub"), "adapters are looked up only when the tab is opened");
+    if (!tabs()) return;
+    tabs()->setCurrentIndex(names.indexOf("Adapters"));
+    auto *tab = hub.findChild<AdaptersTab *>();
+    const auto rows = [&hub] {
+        QHash<QString, QFrame *> found;
+        for (auto *frame : hub.findChildren<QFrame *>("hubAdapterRow")) if (frame->isVisibleTo(&hub)) found.insert(frame->property("repo").toString(), frame);
+        return found;
+    };
+    const auto texts = [&rows](const QString &repo) {
+        QStringList out;
+        if (auto *frame = rows().value(repo)) for (auto *label : frame->findChildren<QLabel *>()) if (!label->isHidden()) out << (label->accessibleName().isEmpty() ? label->text() : label->accessibleName());
+        return out.join(" | ");
+    };
+    const auto action = [&rows](const QString &repo) { auto *frame = rows().value(repo); return frame ? frame->findChild<QPushButton *>("hubAdapterAction") : nullptr; };
+    check(tab && waitFor([&] { return rows().size() == 5; }), "the tab lists the repository's own adapter and the Hub's");
+    if (!tab || rows().size() != 5) return;
+    const auto heading = tab->findChild<QLabel *>("hubAdaptersTitle");
+    const auto intro = tab->findChild<QLabel *>("hubAdaptersIntro");
+    check(heading && heading->text() == "Adapters for Base" && intro && intro->text() == "Small add-ons that change this model. They need it to run.", "the tab says what adapters are");
+    check(texts("a/Safe").contains("Adapter") && texts("a/Safe").contains("3.6k downloads") && texts("a/Safe").contains("18"), "a row has its badge, size and downloads: " + texts("a/Safe"));
+    check(action("a/Safe") && action("a/Safe")->text() == "Download" && action("a/Safe")->isEnabled(), "a standard adapter can be downloaded");
+    check(action("a/Mine") && action("a/Mine")->text() == "Downloaded", "a downloaded adapter says so");
+    check(!action("a/Gguf") && texts("a/Gguf").contains("GGUF adapters are not supported yet"), "a GGUF adapter says it is not supported: " + texts("a/Gguf"));
+    check(!action("a/Pickle") && texts("a/Pickle").contains("Only safetensors adapters are supported"), "a pickle adapter is refused: " + texts("a/Pickle"));
+    check(!action("lora/x-lora.gguf") && texts("lora/x-lora.gguf").contains("GGUF adapters are not supported yet") && rows().value("lora/x-lora.gguf")->y() < rows().value("a/Safe")->y(),
+          "the repository's own adapter comes first");
+    QStringList opened;
+    QObject::connect(&hub, &ModelHubPanel::adapterInLibraryRequested, &hub, [&opened](const QString &id) { opened << id; });
+    action("a/Mine")->click();
+    check(opened == QStringList{"hub-1"}, "Downloaded opens the adapter in Library");
+    capture(&hub, "adapters-tab");
+
+    const auto more = [&hub, tab]() -> QPushButton * {   // the list is rebuilt: only the live button counts
+        for (auto *button : tab->findChildren<QPushButton *>("hubAdaptersMore")) if (button->isVisibleTo(&hub)) return button;
+        return nullptr;
+    };
+    check(more(), "Show more is offered while the Hub has more");
+    fixture.routes["/adapters/hub"] = page({row("a/Safe", "peft", 1.8e7), row("a/Next", "peft", 1e6)}, QJsonValue(), false);
+    if (more()) more()->click();
+    check(waitFor([&] { return rows().size() == 6 && !more(); }) && fixture.targets.last().contains("offset=12"), "Show more adds the next page once, without duplicates");
+
+    const auto answer = [](const QString &button, QString *text) {
+        QTimer::singleShot(80, [button, text] {
+            auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            if (!dialog) return;
+            for (auto *label : dialog->findChildren<QLabel *>()) *text += label->text() + "\n";
+            for (auto *candidate : dialog->findChildren<QPushButton *>()) if (candidate->text() == button) { candidate->click(); return; }
+            dialog->reject();
+        });
+    };
+    QString said;
+    answer("Cancel", &said);
+    action("a/Safe")->click();
+    check(hub.downloads()->pendingCount() == 0 && said.contains("org/Base") && said.contains("1.5"), "a missing model is named with its size, and Cancel downloads nothing: " + said);
+    answer("Adapter only", &said);
+    action("a/Safe")->click();
+    check(hub.downloads()->pendingCount() == 1 && hub.downloads()->isPending("a/Safe"), "Adapter only leaves the model out");
+    check(waitFor([&] { return action("a/Safe") && !action("a/Safe")->isEnabled() && action("a/Safe")->text().contains("30%"); }), "a downloading adapter shows its progress and cannot start twice");
+    said.clear();
+    answer("Download both", &said);
+    action("a/Next")->click();
+    QStringList order;
+    for (const auto &item : hub.downloads()->pending()) order << item.repo + ":" + item.adapterBase;
+    check(order == QStringList{"a/Safe:org/Base", "org/Base:", "a/Next:org/Base"}, "Download both queues the model before the adapter: " + order.join(", "));
+    fixture.routes["/models/pull/job1"] = json(QJsonObject{{"status", "done"}, {"progress", 100}});
+    QStringList models;
+    QObject::connect(&hub, &ModelHubPanel::modelsChanged, &hub, [&models] { models << "changed"; });
+    check(waitFor([&] { return action("a/Safe") && action("a/Safe")->text() == "Downloaded"; }), "a finished adapter turns into Downloaded");
+    check(waitFor([&] { return hub.downloads()->pendingCount() == 0; }) && models.size() == 1, "only the finished model changes the model list");
+
+    // An adapter's own page: what it is for, and its download goes to the adapter store.
+    fixture.routes["/models/hub-detail"] = json(QJsonObject{{"repo_id", "a/Tuned"}, {"pipeline_tag", "text-generation"}, {"adapter_for", "org/Base"}, {"adapter_kind", "peft"},
+        {"files", QJsonArray{hubFile("adapter_model.safetensors", 1.8e7), hubFile("merged-Q4_K_M.gguf", 4e8)}}, {"file_count", 2}});
+    fixture.routes["/adapters/hub"] = page({}, QJsonValue(), true);
+    hub.revealRepository("a/Tuned");
+    pump(300);
+    auto *link = hub.findChild<QPushButton *>("hubAdapterFor");
+    auto *download = hub.findChild<QPushButton *>("hubDownloadModel");
+    weight = hub.findChild<QComboBox *>("hubEstimateWeight");
+    check(link && link->isVisibleTo(&hub) && link->text() == "Adapter for Base", "an adapter's page names its model");
+    check(weight && weight->count() == 2 && weight->currentIndex() == 0 && weight->currentText() == "Adapter", "its download starts from the adapter, not from a merged model in the repository");
+    check(download && download->isVisibleTo(&hub) && download->text() == "Download adapter", "its action downloads the adapter: " + (download ? download->text() : QString()));
+    names.clear();
+    for (int i = 0; tabs() && i < tabs()->count(); ++i) names << tabs()->tabText(i);
+    check(!names.contains("Adapters"), "an adapter's page has no Adapters tab of its own");
+    fixture.requests.clear();
+    said.clear();
+    const auto accept = [&] { answer("Download adapter", &said); };
+    QTimer waiter;   // the page asks whether the model is here before it opens the dialog
+    waiter.setInterval(30);
+    QObject::connect(&waiter, &QTimer::timeout, &waiter, [&] { if (QApplication::activeModalWidget()) { waiter.stop(); accept(); } });
+    waiter.start();
+    if (download) download->click();
+    check(waitFor([&] { return fixture.requests.contains("POST /adapters/pull"); }) && !fixture.requests.contains("POST /models/pull"), "the page downloads it as an adapter");
+    if (link) link->click();
+    pump(60);
+    check(fixture.targets.last().contains("org") || fixture.targets.filter("hub-detail").last().contains("org"), "the badge opens the model");
+
+    // Nothing found, and a failure that can be retried.
+    fixture.routes["/models/hub-detail"] = json(QJsonObject{{"repo_id", "org/Lonely"}, {"files", QJsonArray{}}});
+    fixture.routes["/adapters/hub"] = json(QJsonObject{{"base", "org/Lonely"}, {"base_downloaded", true}, {"in_repo", QJsonArray{}}, {"adapters", QJsonArray{}}, {"next_offset", QJsonValue()}});
+    hub.revealRepository("org/Lonely");
+    pump(300);
+    if (!tabs()) return;
+    tabs()->setCurrentIndex(4);
+    const auto note = [&hub] { for (auto *label : hub.findChildren<QLabel *>("hubAdaptersNote")) if (label->isVisibleTo(&hub)) return label->text(); return QString(); };
+    check(waitFor([&] { return note() == "No adapters for this model were found on the Hub."; }), "a model without adapters says so: " + note());
+    fixture.routes["/adapters/hub"] = json(QJsonObject{{"detail", "Could not reach the Hugging Face Hub"}});
+    fixture.codes["/adapters/hub"] = 502;
+    hub.revealRepository("org/Offline");
+    pump(300);
+    tabs()->setCurrentIndex(4);
+    auto retry = [&hub] { return hub.findChild<QPushButton *>("hubAdaptersRetry"); };
+    check(waitFor([&] { return retry() && retry()->isVisibleTo(&hub) && note().contains("Could not reach"); }), "a failure explains itself and offers Retry: " + note());
+    fixture.codes.remove("/adapters/hub");
+    fixture.routes["/adapters/hub"] = page({row("a/Safe", "peft", 1.8e7)}, QJsonValue(), true);
+    if (retry()) retry()->click();
+    check(waitFor([&] { return rows().contains("a/Safe"); }), "Retry loads the list");
+    hub.downloads()->clearHistory();
+}
+
+void adapterLibraryChecks() {
+    const auto broken = [] {
+        auto entry = model("huggingface:q--lora", "Qwen4-LoRA", "huggingface", "q/lora", "/cache/models--q--lora/snapshots/1", false, "GGUF");
+        entry["adapter_only"] = true;
+        return entry;
+    }();
+    const QJsonArray models{broken, model("huggingface:a--Smol", "Smol", "huggingface", "a/Smol", "/cache/models--a--Smol/snapshots/1")};
+    const auto entries = ModelLabels::entries(models);
+    check(entries.size() == 1 && entries.first().label == "Smol", "the pickers leave out an adapter registered as a model");
+    const auto found = SearchItems::models(models);
+    check(found.size() == 1 && found.first().title == "Smol", "so does the title-bar search");
+    LibraryPanel library(new ModelsPanel);
+    library.resize(1100, 720);
+    library.show();
+    library.setSectionData("models", models);
+    library.showSection("models", "huggingface:q--lora");
+    pump();
+    auto *detail = library.findChild<QWidget *>("libraryDetail");
+    const auto texts = [&library] {
+        QStringList out;
+        for (auto *label : library.findChildren<QLabel *>()) if (label->isVisibleTo(&library)) out << QString(label->text()).remove(QChar(0x200b)) << label->accessibleName();
+        return out.join(" | ");
+    };
+    const auto button = [&detail](const QString &text) -> QPushButton * {
+        for (auto *candidate : detail->findChildren<QPushButton *>()) if (candidate->text() == text && !candidate->isHidden()) return candidate;
+        return nullptr;
+    };
+    if (!detail) { check(false, "Library has a detail pane"); return; }
+    QString status;
+    if (auto *list = library.findChild<QTreeWidget *>())
+        for (auto *item : list->findItems("Qwen4-LoRA", Qt::MatchExactly)) status = item->text(1) + " / " + item->text(4);
+    check(status == "Adapter / Can't load" && texts().contains("Adapter, not a model"), "Library says it is an adapter: " + status + " | " + texts());
+    check(!texts().contains("Transformers |"), "an adapter names no engine");
+    capture(&library, "library-adapter-only");
+    check(!button("Load") && !button("New chat"), "it cannot be loaded or chatted with");
+    auto *remove = detail->findChild<QAction *>("libraryDelete");
+    check(remove && remove->isVisible(), "it can still be deleted");
+    library.setSectionData("adapters", QJsonArray{QJsonObject{{"id", "hub-1"}, {"name", "Tuned"}, {"base_model", "org/Base"}, {"path", "/x"}, {"rank", 8},
+        {"meta", QJsonObject{{"hub", QJsonObject{{"repo", "a/Tuned"}, {"config_base", "unsloth/base-4bit"}}}, {"base_available", false}}}}});
+    library.showSection("adapters", "hub-1");
+    pump();
+    check(texts().contains("From Hugging Face · a/Tuned"), "a Hub adapter says where it came from: " + texts());
+    check(texts().contains("Its base model, org/Base, is not downloaded.") && button("Activate") && !button("Activate")->isEnabled(), "without its model it cannot be activated");
+    if (auto *list = library.findChild<QTreeWidget *>())
+        for (auto *item : list->findItems("Tuned", Qt::MatchExactly)) status = item->text(4);
+    check(status == "Needs base", "without its model an adapter is not Ready: " + status);
+    check(texts().contains("Made with") && texts().contains("unsloth/base-4bit"), "a different base in its own file is shown");
+    auto *findBase = detail->findChild<QAction *>("libraryFindBase");
+    check(findBase && findBase->isVisible(), "it offers Find base model");
+    capture(&library, "library-hub-adapter");
+}
+
 // Item 27: cards show real facts or nothing, not filler.
 void cardFillerChecks() {
     RouteFixture fixture;
@@ -2163,8 +2439,16 @@ void outsideTextChecks() {
     QToolTip::hideText();
 }
 
-int runBehaviourChecks() {
+int runBehaviourChecks(const QString &only) {
     failures = 0;
+    adapterNameChecks();
+    adapterDownloadChecks();
+    adapterTabChecks();
+    adapterLibraryChecks();
+    if (only == "adapters") {
+        fprintf(stderr, "[behaviour] %s (%d failures)\n", failures ? "FAIL" : "PASS", failures);
+        return failures;
+    }
     outsideTextChecks();
     evaluationCancelChecks();
     modelLabelChecks();

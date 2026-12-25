@@ -10,6 +10,7 @@
 | Training jobs and adapters | Durable job history and adapter files under application data |
 | RAG | SQLite/NumPy index under the application data `rag/` directory; `rag.db` also holds a keyword (full-text) index of the chunk text |
 | Adapter imports/exports | Application data `adapters/imports/` and `adapters/exports/` |
+| Hugging Face adapters | Application data `adapters/hub/`; unfinished downloads in `adapters/.hub-cache/`, emptied at the next start |
 | vLLM logs | Application data `vllm.log` when that engine is used |
 | Hugging Face weights | huggingface_hub cache, separate from MAGNITE_HOME |
 | Qt preferences | QSettings under organization Magnite, application Magnite LLM; on Linux normally under XDG_CONFIG_HOME or `~/.config` |

@@ -574,8 +574,8 @@ int runModelHubChecks(const QString &directory) {
         auto *tabs = hub.findChild<QTabWidget *>("hubDetailTabs");
         QStringList names;
         for (int i = 0; tabs && i < tabs->count(); ++i) names << tabs->tabText(i);
-        check(names == QStringList{"Overview", "Files and variants", "Specifications", "Evaluations", "Similar models"},
-              "a model page has Overview, Files and variants, Specifications, Evaluations and Similar models: " + names.join(", "));
+        check(names == QStringList{"Overview", "Files and variants", "Specifications", "Evaluations", "Adapters", "Similar models"},
+              "a model page has Overview, Files and variants, Specifications, Evaluations, Adapters and Similar models: " + names.join(", "));
         auto *openHub = hub.findChild<QPushButton *>("hubOpenHub");
         auto *compareAction = hub.findChild<QPushButton *>("hubDetailCompare");
         // The header's orange action is the chosen file's Download (or the repository's own action).

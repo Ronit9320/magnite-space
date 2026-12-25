@@ -45,11 +45,21 @@ inline QString quantQuality(const QString &quant) {
     }
 }
 
-// Single-file GGUF variants: no projector files, and no shards (one shard is not the variant's size).
+// A LoRA adapter's GGUF file, by its name; the same rule as the backend's is_adapter_name(). A quantized
+// or "merged" file is a full model with the adapter already applied.
+inline bool isAdapterFile(const QString &path) {
+    static const QRegularExpression word(QStringLiteral("(?:^|[/._-])(?:lora|adapter)s?(?=[/._-]|$)"), QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression merged(QStringLiteral("(?:^|[._-])(?:merged|I?Q\\d(?:_[A-Z0-9]+)*)(?=[._-]|$)"), QRegularExpression::CaseInsensitiveOption);
+    if (!path.endsWith(QStringLiteral(".gguf"), Qt::CaseInsensitive)) return false;
+    const QString stem = path.chopped(5);
+    return word.match(stem).hasMatch() && !merged.match(stem.section('/', -1)).hasMatch();
+}
+
+// Single-file GGUF variants: no projector files, no adapters, and no shards (one shard is not the variant's size).
 inline bool isVariantFile(const QString &path) {
     static const QRegularExpression shard(QStringLiteral("-\\d{5}-of-\\d{5}"));
     return path.endsWith(QStringLiteral(".gguf"), Qt::CaseInsensitive) && !path.contains(QStringLiteral("mmproj"), Qt::CaseInsensitive)
-           && !shard.match(path).hasMatch();
+           && !shard.match(path).hasMatch() && !isAdapterFile(path);
 }
 
 // The variant a memory estimate starts from: Q4_K_M (a common quality/size balance) when offered,
