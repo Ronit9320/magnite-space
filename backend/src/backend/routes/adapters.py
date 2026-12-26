@@ -146,12 +146,12 @@ def hub_adapters(
     offset: int = Query(default=0, ge=0, le=MAX_OFFSET, description="next_offset of the previous page"),
 ):
     """Adapters published on the Hub for a model, and the adapter files inside its own repository."""
-    from backend.routes.models import _get_registry
+    from backend.routes.models import _get_registry, hub_failure
     _valid_repo(repo)
     try:
         return list_hub_adapters(_get_registry(), _get_store(), repo, limit, offset)
     except (httpx.HTTPError, OSError) as exc:
-        raise HTTPException(status_code=502, detail=f"Could not reach the Hugging Face Hub: {exc}") from exc
+        raise hub_failure(exc, "Could not reach the Hugging Face Hub") from exc
 
 
 class AdapterPullRequest(BaseModel):

@@ -12,6 +12,7 @@ from unittest.mock import patch
 import httpx
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
+from huggingface_hub.errors import RepositoryNotFoundError
 
 from backend.adapters import hub
 from backend.adapters.schemas import AdapterRecord
@@ -206,6 +207,15 @@ class Listing(HubFixture):
         self.api.infos[BASE] = httpx.ConnectError("offline")
         self.assertEqual(self.client.get("/adapters/hub", params={"repo": BASE}).status_code, 502)
         self.assertEqual(self.client.get("/adapters/hub", params={"repo": "a/b/c"}).status_code, 400)
+
+    def test_a_repository_that_is_gone_says_so(self):
+        response = httpx.Response(401, request=httpx.Request("GET", "https://huggingface.co/api/models/x"))
+        self.api.infos[BASE] = RepositoryNotFoundError("401 Client Error. (Request ID: 1)", response=response)
+        for path in ("/adapters/hub", "/models/hub-detail"):
+            reply = self.client.get(path, params={"repo": BASE})
+            self.assertEqual(reply.status_code, 404, path)
+            self.assertIn("wasn't found on Hugging Face", reply.json()["detail"])
+            self.assertNotIn("Client Error", reply.json()["detail"])
 
 
 class PullFixture(HubFixture):

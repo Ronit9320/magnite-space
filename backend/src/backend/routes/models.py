@@ -84,6 +84,15 @@ def discover_hub(
         raise HTTPException(status_code=502, detail=f"Could not reach the Hugging Face Hub: {exc}") from exc
 
 
+def hub_failure(exc: Exception, action: str) -> HTTPException:
+    """What to tell the user when the Hub refused or could not be reached."""
+    from huggingface_hub.errors import GatedRepoError, RepositoryNotFoundError
+    if isinstance(exc, RepositoryNotFoundError) and not isinstance(exc, GatedRepoError):
+        return HTTPException(status_code=404, detail="This repository wasn't found on Hugging Face. It may have been "
+                                                     "renamed or removed, or be private.")
+    return HTTPException(status_code=502, detail=f"{action}: {exc}")
+
+
 @router.get("/hub-detail")
 def hub_detail(repo: str = Query(min_length=1, max_length=200)):
     from huggingface_hub.utils import HFValidationError, validate_repo_id
@@ -102,7 +111,7 @@ def hub_detail(repo: str = Query(min_length=1, max_length=200)):
             details["adapter_id"] = record.id if record else ""
         return details
     except (httpx.HTTPError, OSError) as exc:
-        raise HTTPException(status_code=502, detail=f"Could not read model metadata: {exc}") from exc
+        raise hub_failure(exc, "Could not read model metadata") from exc
 
 
 @router.get("/sizes", response_model=dict[str, Optional[int]])
