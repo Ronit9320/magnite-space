@@ -1,0 +1,13 @@
+{
+  "version": "1.4.370.0",
+  "linux": {
+    "name": "vulkansdk-linux-x86_64-1.4.370.0.tar.xz",
+    "url": "https://sdk.lunarg.com/sdk/download/1.4.370.0/linux/vulkansdk-linux-x86_64-1.4.370.0.tar.xz",
+    "sha256": "bb620dd5874ca198e07aebaff9a5824af6dc15074927dc93c43dc525bf42fdc4"
+  },
+  "windows": {
+    "name": "vulkansdk-windows-X64-1.4.370.0.exe",
+    "url": "https://sdk.lunarg.com/sdk/download/1.4.370.0/windows/vulkansdk-windows-X64-1.4.370.0.exe",
+    "sha256": "05b984f7279c82b5e4cee9db326ade1f759230fa07a37f5f1f486f158f3a4102"
+  }
+}

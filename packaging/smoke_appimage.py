@@ -68,6 +68,7 @@ def main():
             check("blueprints", [launcher, "--ui-check"], environment={**env, "MAGNITE_BLUEPRINTS_LIVE_CHECK": "1"})
         packaged_env = {**env, "LD_LIBRARY_PATH": str(appdir / "usr/lib")}
         check("bundled-pi", [python, "-I", "-B", repo / "packaging/smoke_pi.py"], environment=packaged_env)
+        check("vulkan-libraries", [python, "-I", "-B", repo / "packaging/smoke_vulkan.py"], environment=packaged_env)
         if args.features:
             feature_env = {**env, "MAGNITE_SELFTEST_INFERENCE": "1"}
             check("gguf-inference", [launcher, "--selftest"], 600, feature_env)
