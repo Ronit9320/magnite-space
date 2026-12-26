@@ -99,8 +99,9 @@ def _device_readings() -> dict:
                 "temperature_c": temperature, "power_w": power,
                 "detail": "Device-wide readings. Other processes may also use this GPU."}
     except (OSError, ValueError, StopIteration, subprocess.SubprocessError):
-        from backend.gpu import devices
-        card = devices.llama_gpu()
+        from backend.gpu import devices, llama_libs
+        # Otherwise there is only the reading from the start, and models use system memory.
+        card = devices.llama_gpu() if llama_libs.selected() == "vulkan" else None
         if card is not None:
             return {"device": card.name, "kind": "VRAM", "accelerator": "VULKAN", "total_bytes": card.total_bytes,
                     "used_bytes": max(0, card.total_bytes - card.free_bytes),

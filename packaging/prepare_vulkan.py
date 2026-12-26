@@ -70,8 +70,11 @@ def ensure_sdk() -> Path:
     if sys.platform != "win32":
         return unpack_linux(download, target)
     # copy_only: no registry entries, no system-wide install.
-    subprocess.run([str(download), "--root", str(target), "--accept-licenses", "--default-answer",
+    partial = target.with_name(target.name + ".partial")
+    shutil.rmtree(partial, ignore_errors=True)
+    subprocess.run([str(download), "--root", str(partial), "--accept-licenses", "--default-answer",
                     "--confirm-command", "install", "copy_only=1"], check=True)
+    partial.rename(target)
     return target
 
 

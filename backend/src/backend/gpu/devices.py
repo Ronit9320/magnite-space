@@ -71,7 +71,18 @@ def llama_gpu() -> GpuDevice | None:
 
 
 def free_llama_bytes() -> int:
-    return sum(device.free_bytes for device in usable(llama_devices() or []))
+    """Free memory of every card llama.cpp will spread a model over."""
+    listed = llama_devices()
+    if listed is None:
+        return sum(card.free_bytes for card in nvidia_cards())
+    cards = usable(listed)
+    nvidia = [card for card in cards if card.vendor == "nvidia"]
+    if nvidia:
+        # nvidia-smi is the more exact of the two, if it answers and means the same cards.
+        exact = nvidia_cards()
+        if len(exact) == len(nvidia):
+            return sum(c.free_bytes for c in exact) + sum(c.free_bytes for c in cards if c.vendor != "nvidia")
+    return sum(card.free_bytes for card in cards)
 
 
 # ---- NVIDIA -----------------------------------------------------------------------------------

@@ -20,6 +20,8 @@ from backend.gpu.probe_worker import open_ggml, read_rows, to_devices
 logger = logging.getLogger(__name__)
 PROBE_SECONDS = 10.0
 _selected = "installed"
+_SLOW_PATH_OFF = "GGML_VK_DISABLE_HOST_VISIBLE_VIDMEM"
+_set_here: set[str] = set()   # variables this module put in the environment
 
 
 def vulkan_dir() -> Path | None:
@@ -38,11 +40,20 @@ def _probe_command(folder: Path) -> list[str]:
 def probe(folder: Path) -> list[GpuDevice]:
     """The devices this folder's libraries can use; empty when they cannot be loaded or asked."""
     try:
-        result = subprocess.run(_probe_command(folder), capture_output=True, stdin=subprocess.DEVNULL,
-                                timeout=PROBE_SECONDS)
-        if result.returncode:
-            raise ValueError(f"exit code {result.returncode}")
-        line = next(line for line in reversed(result.stdout.decode("utf-8", "replace").splitlines())
+        worker = subprocess.Popen(_probe_command(folder), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                  stderr=subprocess.DEVNULL)
+        try:
+            output, _ = worker.communicate(timeout=PROBE_SECONDS)
+        except subprocess.TimeoutExpired:
+            worker.kill()
+            try:   # one stuck inside its driver cannot even be killed: leave it, and start without the card
+                worker.communicate(timeout=1)
+            except subprocess.TimeoutExpired:
+                pass
+            raise
+        if worker.returncode:
+            raise ValueError(f"exit code {worker.returncode}")
+        line = next(line for line in reversed(output.decode("utf-8", "replace").splitlines())
                     if line.startswith('{"devices"'))
         return to_devices(json.loads(line)["devices"])
     except (OSError, subprocess.SubprocessError, StopIteration, ValueError, TypeError) as exc:
@@ -71,7 +82,9 @@ def select() -> str:
         _selected = "off"
         return _selected
     # Writing the weights straight into the card's memory took 34 s for a 2.5 GB model; through a buffer, 1.2 s.
-    os.environ.setdefault("GGML_VK_DISABLE_HOST_VISIBLE_VIDMEM", "1")
+    if _SLOW_PATH_OFF not in os.environ:
+        os.environ[_SLOW_PATH_OFF] = "1"
+        _set_here.add(_SLOW_PATH_OFF)
     try:
         devices.set_llama_devices(_live_reader(folder))
     except (OSError, AttributeError) as exc:
@@ -79,6 +92,7 @@ def select() -> str:
         devices.set_llama_devices([])
         return _selected
     os.environ["LLAMA_CPP_LIB_PATH"] = str(folder)
+    _set_here.add("LLAMA_CPP_LIB_PATH")
     _selected = "vulkan"
     return _selected
 
@@ -87,8 +101,14 @@ def selected() -> str:
     return _selected
 
 
+def without_choice(environment: dict[str, str]) -> dict[str, str]:
+    """The environment for programs that are not ours: their llama_cpp must find its own libraries."""
+    return {name: value for name, value in environment.items() if name not in _set_here}
+
+
 def reset() -> None:
     """Forget the choice (tests)."""
     global _selected
+    _set_here.clear()
     _selected = "installed"
     devices.set_llama_devices(None)

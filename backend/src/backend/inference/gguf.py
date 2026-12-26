@@ -81,12 +81,7 @@ def free_gpu_bytes() -> int:
 
         # Unified memory. Metal's own limit is about two thirds of it.
         return int(psutil.virtual_memory().total * 0.66)
-    card = devices.llama_gpu()
-    if card is not None and card.vendor != "nvidia":
-        return devices.free_llama_bytes()
-    if card is None and devices.llama_devices() is not None:
-        return 0
-    return sum(nvidia.free_bytes for nvidia in devices.nvidia_cards())
+    return devices.free_llama_bytes()
 
 
 def layers_that_fit(info: GgufInfo, weights: int, n_ctx: int, free: int) -> int:

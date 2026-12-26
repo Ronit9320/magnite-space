@@ -449,6 +449,18 @@ int runSettingsChecks(BackendClient* client, const QString& captures) {
                 state(R"({"card":{"name":"RTX <b>3050</b>"},"llama":"cpu","use_gpu":true,"restart_needed":true})");
                 check(view->statusText() == "Restart Magnite Space to use this card." && view->cardName() == "RTX <b>3050</b>",
                       "a card switched on after the start asks for a restart, and its name is plain text");
+                {   // Switched off, saved, and the app started again: the sentence follows the switch, not the default.
+                    QSettings().setValue("engine/useGpu", false);
+                    SettingsPanel again;
+                    auto* fresh = again.findChild<GraphicsCardView*>();
+                    fresh->setState(QJsonDocument::fromJson(R"({"card":{"name":"RTX 3050"},"llama":"cpu","use_gpu":false,"restart_needed":true})").object());
+                    check(fresh->statusText() == "Switched off. GGUF chat runs on the processor.",
+                          "a card switched off before the start reads as switched off");
+                    again.findChild<QCheckBox*>("useGpuToggle")->setChecked(true);
+                    check(fresh->statusText() == "Restart Magnite Space to use this card.",
+                          "switching it on then asks for a restart at once");
+                    QSettings().setValue("engine/useGpu", true);
+                }
                 state(R"({"card":{"name":"RTX 3050"},"llama":"cpu","use_gpu":true,"restart_needed":false})");
                 check(view->statusText().contains("cannot use this card"), "an installation without card support says so");
                 state(R"({"card":null,"llama":"cpu","use_gpu":true,"restart_needed":false})");

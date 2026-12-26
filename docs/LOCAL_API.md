@@ -478,8 +478,8 @@ These read-only endpoints use the desktop launch credential like other routes
   measurements are `null`; package inspection does not import ML runtimes.
   Installed packages do not guarantee hardware/model compatibility.
 - `GET /system/gpu`: `card` (`name`, `vendor`, `total_bytes`) or `null`; `llama`, what GGUF
-  models run on: `vulkan`, `cuda`, `metal` or `cpu`; `use_gpu`; `restart_needed`, when the card
-  was switched on after a start without it; and `training`, reserved (`null`).
+  models run on when `use_gpu` is on: `vulkan`, `cuda`, `metal` or `cpu`; `use_gpu`, the switch;
+  `restart_needed`, when the service started with the card switched off; and `training`, reserved (`null`).
 - `GET /system/storage`: resolved `data_directory` and Hugging Face `model_cache`,
   `workspace` and `models` objects (`bytes`, `complete`), `free_bytes` for the data
   volume, and `combined_locations`. Scans are bounded by time and entry count,

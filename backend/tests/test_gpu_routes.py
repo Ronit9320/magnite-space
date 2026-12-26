@@ -4,6 +4,7 @@ from unittest.mock import patch
 
 from backend.gpu import devices, llama_libs, probe_worker
 from backend.gpu.devices import GpuDevice, NvidiaCard
+from backend.inference import supervisor  # noqa: F401 -- before any test changes sys.platform
 from backend.routes import system
 
 GB = 1024**3
@@ -29,14 +30,16 @@ class GpuRouteTests(unittest.TestCase):
             "card": {"name": "AMD Radeon RX 7800 XT", "vendor": "amd", "total_bytes": 16 * GB},
             "llama": "vulkan", "use_gpu": True, "restart_needed": False, "training": None})
 
-    def test_switched_off_names_the_card_and_uses_the_processor(self):
-        data = self.gpu(llama=[RX_7800], selected="vulkan", use_gpu=False)
-        self.assertEqual((data["card"]["vendor"], data["llama"], data["restart_needed"]), ("amd", "cpu", False))
+    def test_the_answer_does_not_depend_on_the_switch(self):
+        # The app combines it with its own switch, so an answer from before a change is never wrong.
+        for use_gpu in (True, False):
+            data = self.gpu(llama=[RX_7800], selected="vulkan", use_gpu=use_gpu)
+            self.assertEqual((data["llama"], data["restart_needed"], data["use_gpu"]), ("vulkan", False, use_gpu))
 
-    def test_switching_on_after_a_start_without_the_card_needs_a_restart(self):
-        data = self.gpu(llama=[RX_7800], selected="off")
-        self.assertEqual((data["llama"], data["restart_needed"]), ("cpu", True))
-        self.assertFalse(self.gpu(llama=[RX_7800], selected="off", use_gpu=False)["restart_needed"])
+    def test_a_start_without_the_card_needs_a_restart_to_use_it(self):
+        for use_gpu in (True, False):
+            data = self.gpu(llama=[RX_7800], selected="off", use_gpu=use_gpu)
+            self.assertEqual((data["card"]["vendor"], data["llama"], data["restart_needed"]), ("amd", "cpu", True))
 
     def test_a_source_checkout_says_what_its_own_llama_can_do(self):
         self.assertEqual(self.gpu(cards=[RTX], offload=True)["llama"], "cuda")

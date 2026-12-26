@@ -61,6 +61,11 @@ class ProbeTests(LibraryCase):
         self.assertEqual(probe_worker.to_devices([["llvmpipe", 0, 1, 1], ["Accelerator", 3, 1, 1]]), [])
 
 
+    def test_a_wrapped_free_reading_counts_as_no_memory(self):
+        # The driver's budget minus what is in use is unsigned, and wraps when other programs take the memory.
+        self.assertEqual(probe_worker.to_devices([["AMD Radeon", 1, 2**64 - 4096, 16 * GB]])[0].free_bytes, 0)
+
+
 class SelectionTests(LibraryCase):
     def test_a_card_selects_the_vulkan_set(self):
         with self.worker(GOOD), patch.object(llama_libs, "_live_reader", return_value=lambda: [RX_7800, INTEL_UHD]):
@@ -91,6 +96,24 @@ class SelectionTests(LibraryCase):
         with self.worker("import time; time.sleep(30)"), patch.object(llama_libs, "PROBE_SECONDS", 0.5):
             self.assertEqual(llama_libs.select(), "installed")
         self.assertLess(time.monotonic() - begun, 5)
+
+    def test_a_probe_that_cannot_be_killed_does_not_hold_up_the_start(self):
+        class Stuck:
+            def __init__(self, *args, **kwargs): pass
+            def communicate(self, timeout=None): raise subprocess.TimeoutExpired("probe", timeout)
+            def kill(self): pass
+        with patch.object(llama_libs.subprocess, "Popen", Stuck):
+            self.assertEqual(llama_libs.probe(self.vulkan), [])
+
+    def test_commands_the_user_runs_do_not_inherit_the_choice(self):
+        from backend.tooling import actions
+        with self.worker(GOOD), patch.object(llama_libs, "_live_reader", return_value=lambda: [RX_7800]):
+            llama_libs.select()
+        self.assertFalse({"LLAMA_CPP_LIB_PATH", SLOW_PATH} & set(actions._command_environment()))
+        llama_libs.reset()
+        os.environ["LLAMA_CPP_LIB_PATH"] = "/my/own"   # the user's own setting is theirs to pass on
+        llama_libs.select()
+        self.assertEqual(actions._command_environment().get("LLAMA_CPP_LIB_PATH"), "/my/own")
 
     def test_integrated_graphics_alone_keep_the_processor_set(self):
         with patch.object(llama_libs, "probe", return_value=[INTEL_UHD]):

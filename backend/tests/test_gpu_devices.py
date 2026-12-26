@@ -107,6 +107,16 @@ class GgufMemoryTests(DeviceCase):
     def test_other_cards_are_read_through_llama(self):
         self.assertEqual(self.free([INTEL_UHD, RX_7800], code=9), RX_7800.free_bytes)
 
+    def test_an_nvidia_card_without_nvidia_smi_is_read_through_llama(self):
+        self.assertEqual(self.free([RTX_3050], code=9), RTX_3050.free_bytes)
+
+    def test_two_vendors_add_up_in_either_order(self):
+        for order in ([RTX_3050, RX_7800], [RX_7800, RTX_3050]):
+            self.assertEqual(self.free(order, SMI), 5818 * MB + RX_7800.free_bytes)
+
+    def test_nvidia_cards_llama_cannot_use_are_not_counted(self):
+        self.assertEqual(self.free([RTX_3050], SMI + SMI), RTX_3050.free_bytes)
+
     def test_an_unknown_device_list_keeps_the_nvidia_reading(self):
         self.assertEqual(self.free(None, SMI), 5818 * MB)
 
@@ -166,9 +176,13 @@ class PytorchDeviceTests(DeviceCase):
 
     def test_telemetry_names_an_amd_card_without_inventing_readings(self):
         from backend.training.telemetry import device_telemetry
+        from backend.gpu import llama_libs
         devices.set_llama_devices([INTEL_UHD, RX_7800])
         with patch("backend.training.telemetry.subprocess.run", side_effect=FileNotFoundError):
-            data = device_telemetry()
+            with patch.object(llama_libs, "selected", return_value="off"):   # only a reading from the start exists
+                self.assertEqual(device_telemetry()["accelerator"], "SYSTEM")
+            with patch.object(llama_libs, "selected", return_value="vulkan"):
+                data = device_telemetry()
         self.assertEqual((data["device"], data["kind"], data["accelerator"]), (RX_7800.name, "VRAM", "VULKAN"))
         self.assertEqual(data["total_bytes"], RX_7800.total_bytes)
         self.assertEqual(data["used_bytes"], RX_7800.total_bytes - RX_7800.free_bytes)

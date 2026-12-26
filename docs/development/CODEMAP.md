@@ -307,10 +307,10 @@ and ui-check suites in `app/src/testing/`.
 | `backend.database` | `test_blueprint_projects.py`, `test_blueprints.py`, `test_database.py`, `test_startup_and_shutdown.py`, `test_tool_approvals.py`, `test_training_persistence.py`, `test_training_worker.py`, `test_usage_stats.py` |
 | `backend.gpu` | `test_gpu_devices.py`, `test_gpu_llama_libs.py`, `test_gpu_routes.py` |
 | `backend.gpu.devices` | `test_gpu_devices.py`, `test_gpu_llama_libs.py`, `test_gpu_routes.py` |
-| `backend.gpu.llama_libs` | `test_gpu_llama_libs.py`, `test_gpu_routes.py` |
+| `backend.gpu.llama_libs` | `test_gpu_devices.py`, `test_gpu_llama_libs.py`, `test_gpu_routes.py` |
 | `backend.gpu.probe_worker` | `test_gpu_llama_libs.py`, `test_gpu_routes.py` |
 | `backend.hub_account` | `test_hub_account.py` |
-| `backend.inference` | `test_gpu_devices.py`, `test_gpu_llama_libs.py`, `test_inference_engines.py`, `test_runtime_packages.py` |
+| `backend.inference` | `test_gpu_devices.py`, `test_gpu_llama_libs.py`, `test_gpu_routes.py`, `test_inference_engines.py`, `test_runtime_packages.py` |
 | `backend.inference.context` | `test_context_window.py`, `test_inference_engines.py` |
 | `backend.inference.engines` | `test_inference_engines.py`, `test_runtime_packages.py`, `test_startup_and_shutdown.py` |
 | `backend.inference.engines.base` | `test_inference_engines.py`, `test_inference_requests.py`, `test_regressions.py` |
@@ -323,7 +323,7 @@ and ui-check suites in `app/src/testing/`.
 | `backend.inference.engines.vllm_guard` | — |
 | `backend.inference.gguf` | `test_gpu_devices.py`, `test_inference_engines.py` |
 | `backend.inference.schemas` | `test_context_window.py`, `test_inference_engines.py`, `test_rag_context_packing.py`, `test_regressions.py` |
-| `backend.inference.supervisor` | `test_adapter_files.py`, `test_device_scan_routes.py`, `test_gpu_devices.py`, `test_gpu_llama_libs.py`, `test_model_delete.py`, `test_regressions.py` |
+| `backend.inference.supervisor` | `test_adapter_files.py`, `test_device_scan_routes.py`, `test_gpu_devices.py`, `test_gpu_llama_libs.py`, `test_gpu_routes.py`, `test_model_delete.py`, `test_regressions.py` |
 | `backend.local_access` | `live_blueprint_support.py`, `test_blueprint_files.py`, `test_blueprint_workflows.py`, `test_blueprints.py`, `test_local_access.py`, `test_runtime_packages.py`, `test_system_settings.py`, `test_tool_approvals.py` |
 | `backend.main` | `test_parent_watch.py` |
 | `backend.maintenance` | `test_local_access.py`, `test_system_settings.py`, `test_updates.py` |
@@ -371,8 +371,8 @@ and ui-check suites in `app/src/testing/`.
 | `backend.storage.scanstate` | `test_device_scan_routes.py`, `test_device_scan_walker.py` |
 | `backend.storage.walker` | `test_adapter_files.py`, `test_device_scan_walker.py` |
 | `backend.textcheck` | — |
-| `backend.tooling` | `test_blueprint_files.py`, `test_hub_account.py`, `test_tool_approvals.py`, `test_tool_context.py` |
-| `backend.tooling.actions` | `test_blueprint_actions.py`, `test_blueprint_files.py`, `test_blueprint_learning.py`, `test_hub_account.py`, `test_tool_approvals.py`, `test_tool_write.py` |
+| `backend.tooling` | `test_blueprint_files.py`, `test_gpu_llama_libs.py`, `test_hub_account.py`, `test_tool_approvals.py`, `test_tool_context.py` |
+| `backend.tooling.actions` | `test_blueprint_actions.py`, `test_blueprint_files.py`, `test_blueprint_learning.py`, `test_gpu_llama_libs.py`, `test_hub_account.py`, `test_tool_approvals.py`, `test_tool_write.py` |
 | `backend.tooling.approvals` | `test_blueprint_files.py`, `test_tool_approvals.py` |
 | `backend.tooling.pi_bridge` | `test_tool_approvals.py`, `test_tool_context.py`, `test_tool_write.py` |
 | `backend.training` | `test_cardtext.py`, `test_quantization_support.py`, `test_runtime_packages.py`, `test_training_device_telemetry.py`, `test_training_worker.py` |

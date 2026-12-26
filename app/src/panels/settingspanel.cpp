@@ -1069,6 +1069,7 @@ void SettingsPanel::loadFromSettings() {
     s.remove("hosted/endpoint");
     m_engineOverride->setCurrentIndex(qBound(0, s.value("engine/override", 0).toInt(), 2));
     m_useGpu->setChecked(s.value("engine/useGpu", true).toBool());
+    m_graphicsCard->setUseGpu(m_useGpu->isChecked());   // a switch that did not change sends no signal
     m_contextSize->setCurrentIndex(qMax(0, m_contextSize->findData(s.value("engine/contextSize", 0).toInt())));
     m_dataDir->setText(s.value("storage/dataDir").toString());
     m_profileName->setText(Greeting::userName());

@@ -41,7 +41,9 @@ def system_info():
 
 @router.get("/gpu")
 def gpu_info():
-    """The graphics card, and what runs on it. Reads no model and loads no ML runtime."""
+    """The graphics card, and what GGUF models use when the switch is on.
+
+    Only ``use_gpu`` follows the switch: the app combines the rest with its own, so no answer is ever out of date."""
     from backend.gpu import devices, llama_libs
     from backend.inference.supervisor import get_supervisor
 
@@ -63,8 +65,7 @@ def gpu_info():
             llama = "cuda" if llama_cpp.llama_supports_gpu_offload() else "cpu"
         except ImportError:
             pass
-    return {"card": card, "llama": llama if use_gpu else "cpu", "use_gpu": use_gpu,
-            "restart_needed": use_gpu and selected == "off", "training": None}
+    return {"card": card, "llama": llama, "use_gpu": use_gpu, "restart_needed": selected == "off", "training": None}
 
 
 @router.get("/packages")
