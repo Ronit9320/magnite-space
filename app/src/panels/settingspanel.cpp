@@ -1,4 +1,5 @@
 #include "panels/settingspanel.h"
+#include "panels/graphicscard.h"
 #include "backend_client.h"
 #include "hub_credentials.h"
 #include "panels/chatpanel.h"
@@ -536,6 +537,20 @@ void SettingsPanel::setupUi() {
         addCardHint(3, "Your current model keeps its engine and size. "
                        "Per-model overrides, including torch and Ollama, live in Conversation → Model "
                        "settings.");
+        card = addSection(3, "Graphics card");
+        auto* gpuBlock = addBlock(card, 3);
+        m_graphicsCard = new GraphicsCardView;
+        gpuBlock->addWidget(m_graphicsCard);
+        m_searchIndex.append({3, "Graphics card", "gpu vulkan cuda nvidia amd radeon intel arc vram", gpuBlock->parentWidget()});
+        m_useGpu = new ToggleSwitch("", this);
+        m_useGpu->setObjectName("useGpuToggle");
+        m_useGpu->setAccessibleName("Use the graphics card");
+        auto* gpuRow = addRow(card, 3, "Use the graphics card",
+                              "Turn this off if models fail to load or replies look wrong. It applies to the next GGUF "
+                              "model you load.", m_useGpu);
+        gpuRow->setEnabled(false);   // until a card is known
+        connect(m_graphicsCard, &GraphicsCardView::cardAvailable, gpuRow, &QWidget::setEnabled);
+        connect(m_useGpu, &QCheckBox::toggled, m_graphicsCard, &GraphicsCardView::setUseGpu);
         card = addSection(3, "Local runtime");
         auto* details = button("View diagnostics");
         addRow(card, 3, "Runtime details",
@@ -933,7 +948,7 @@ void SettingsPanel::setupUi() {
         connect(combo, qOverload<int>(&QComboBox::currentIndexChanged), this,
                 [this] { saveImmediate(); });
     for (auto* control : {m_grid, m_reducedMotion, m_startMaximized, m_trainingNotice, m_downloadNotice,
-                          m_sound, m_automatic, m_inAppNotice, m_confirmChatDelete})
+                          m_sound, m_automatic, m_inAppNotice, m_confirmChatDelete, m_useGpu})
         connect(control, &QCheckBox::toggled, this, [this] { saveImmediate(); });
     connect(m_profileName, &QLineEdit::editingFinished, this, [this] {
         Greeting::setUserName(m_profileName->text());
@@ -1053,6 +1068,7 @@ void SettingsPanel::loadFromSettings() {
     s.remove("hosted/apiKey");
     s.remove("hosted/endpoint");
     m_engineOverride->setCurrentIndex(qBound(0, s.value("engine/override", 0).toInt(), 2));
+    m_useGpu->setChecked(s.value("engine/useGpu", true).toBool());
     m_contextSize->setCurrentIndex(qMax(0, m_contextSize->findData(s.value("engine/contextSize", 0).toInt())));
     m_dataDir->setText(s.value("storage/dataDir").toString());
     m_profileName->setText(Greeting::userName());
@@ -1098,6 +1114,7 @@ void SettingsPanel::saveImmediate() {
     s.setValue("chat/confirmDelete", m_confirmChatDelete->isChecked());
     s.setValue("engine/override", m_engineOverride->currentIndex());
     s.setValue("engine/contextSize", m_contextSize->currentData());
+    s.setValue("engine/useGpu", m_useGpu->isChecked());
     s.sync();
     if (MotionValue::reduced())
         m_pageMotion->snap(1);
@@ -1235,6 +1252,7 @@ void SettingsPanel::refreshDetails() {
         m_diagnostics->setDetails(m_info);
     });
     refreshPackages();
+    refreshGpu();
     m_deviceFiles->refresh();
     refreshHubAccount();
     m_client->get("/system/storage", [this](int status, const QJsonDocument& doc) {
@@ -1446,6 +1464,14 @@ void SettingsPanel::hubSignOut() {
         guard->renderHubAccount();
     });
 }
+void SettingsPanel::refreshGpu() {
+    if (!m_client || !m_client->isReady())
+        return;
+    m_client->get("/system/gpu", [this](int status, const QJsonDocument& doc) {
+        if (status == 200 && doc.isObject())
+            m_graphicsCard->setState(doc.object());
+    });
+}
 void SettingsPanel::refreshPackages() {
     if (!m_client || !m_client->isReady())
         return;
@@ -1525,7 +1551,7 @@ void SettingsPanel::resetPreferences() {
           "appearance/studio3ReducedMotion", "appearance/startMaximized", "chat/sendKey", "chat/meterStyle",
           "chat/autoCompactPercent", "notifications/training", "notifications/downloads",
           "notifications/sound", "notifications/inApp", "chat/confirmDelete", "engine/override",
-          "engine/contextSize",
+          "engine/contextSize", "engine/useGpu",
           "updates/checkOnStartup"})
         s.remove(key);
     s.setValue("appearance/themeMode", "dark");

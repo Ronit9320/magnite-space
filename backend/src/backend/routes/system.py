@@ -7,6 +7,7 @@ from pathlib import Path
 import platform
 import re
 import stat
+import sys
 import time
 
 from fastapi import APIRouter, HTTPException
@@ -36,6 +37,34 @@ def system_info():
                         (("llama.cpp", "llama-cpp-python"), ("vLLM", "vllm"),
                          ("torch", "torch"), ("PEFT", "peft"))},
             "device": device_telemetry()}
+
+
+@router.get("/gpu")
+def gpu_info():
+    """The graphics card, and what runs on it. Reads no model and loads no ML runtime."""
+    from backend.gpu import devices, llama_libs
+    from backend.inference.supervisor import get_supervisor
+
+    use_gpu, selected = get_supervisor().use_gpu, llama_libs.selected()
+    card, llama = None, "cpu"
+    if sys.platform == "darwin":
+        if platform.machine().lower() in ("arm64", "aarch64"):
+            from backend.training.telemetry import chip_name
+            card, llama = {"name": chip_name(), "vendor": "apple", "total_bytes": None}, "metal"
+    elif devices.llama_devices() is not None:   # a package: llama.cpp was asked at start
+        found = devices.llama_gpu()
+        if found is not None:
+            card = {"name": found.name, "vendor": found.vendor, "total_bytes": found.total_bytes}
+            llama = "vulkan" if selected == "vulkan" else "cpu"
+    elif cards := devices.nvidia_cards():
+        card = {"name": cards[0].name, "vendor": "nvidia", "total_bytes": cards[0].total_bytes}
+        try:
+            import llama_cpp
+            llama = "cuda" if llama_cpp.llama_supports_gpu_offload() else "cpu"
+        except ImportError:
+            pass
+    return {"card": card, "llama": llama if use_gpu else "cpu", "use_gpu": use_gpu,
+            "restart_needed": use_gpu and selected == "off", "training": None}
 
 
 @router.get("/packages")

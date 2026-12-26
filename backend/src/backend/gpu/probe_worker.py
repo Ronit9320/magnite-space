@@ -8,6 +8,7 @@ from __future__ import annotations
 import ctypes
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -50,7 +51,8 @@ def read_rows(ggml: ctypes.CDLL) -> list[list]:
 
 
 def to_devices(rows: list[list]) -> list[GpuDevice]:
-    return [GpuDevice(str(name), vendor_of(str(name)), kind == _INTEGRATED, int(free), int(total))
+    # "AMD Radeon RX 7800 XT (RADV NAVI32)": the driver's own note is not part of the card's name.
+    return [GpuDevice(re.sub(r"\s+\([^()]*\)$", "", str(name)), vendor_of(str(name)), kind == _INTEGRATED, int(free), int(total))
             for name, kind, free, total in rows if kind in (_SEPARATE, _INTEGRATED)]
 
 
