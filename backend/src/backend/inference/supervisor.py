@@ -137,9 +137,13 @@ class InferenceSupervisor:
             return VllmEngine(model_ref, gpu_memory_utilization=gpu_util, context_size=self.context_size)
         if engine_name != "llamacpp":
             raise ValueError(f"Unsupported inference engine: {engine_name}")
+        return self.llamacpp_engine(model_ref, self.llamacpp_context())
+
+    def llamacpp_engine(self, model_ref: str, n_ctx: int) -> LlamaCppEngine:
+        """Chat and Blueprint steps both load GGUF models through here, so both follow the graphics card switch."""
         return LlamaCppEngine(
             model_ref,
-            n_ctx=self.llamacpp_context(),
+            n_ctx=n_ctx,
             fit_gpu=self.has_gpu and self.llamacpp_ok and self.use_gpu,
             use_gpu=self.use_gpu,
         )

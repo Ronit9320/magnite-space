@@ -131,9 +131,9 @@ Each one bundles Qt and its own Python runtime and updates itself from
 
 | Platform | Package | Acceleration | First launch |
 | --- | --- | --- | --- |
-| 🐧 Linux x86-64 (glibc 2.35+) | `.AppImage` | CPU | `chmod +x`, then run it from a writable folder |
+| 🐧 Linux x86-64 (glibc 2.35+) | `.AppImage` | GGUF: graphics card (Vulkan) or CPU; the rest: CPU | `chmod +x`, then run it from a writable folder |
 | 🍎 macOS 14+, Apple silicon | `.dmg` | Metal / MPS | [Not notarized: approve once](docs/MACOS_FIRST_LAUNCH.md) |
-| 🪟 Windows 10 (1809+) / 11, x64 | `-setup.exe` | CPU | [Not code-signed: approve once](docs/WINDOWS_FIRST_LAUNCH.md) |
+| 🪟 Windows 10 (1809+) / 11, x64 | `-setup.exe` | GGUF: graphics card (Vulkan) or CPU; the rest: CPU | [Not code-signed: approve once](docs/WINDOWS_FIRST_LAUNCH.md) |
 
 Check each download against the release's `SHA256SUMS`. The full
 [installation guide](docs/INSTALL.md) covers updates, FUSE-less Linux systems and

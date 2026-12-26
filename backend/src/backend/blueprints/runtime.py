@@ -6,6 +6,7 @@ from dataclasses import dataclass
 import hashlib
 import json
 from pathlib import Path
+import sys
 
 from backend.blueprints.constrain import answer_schema
 from backend.blueprints.graph import Graph
@@ -14,7 +15,9 @@ from backend.blueprints.schemas import (
 )
 from backend.inference.engines.base import FALLBACK_CONTEXT, text_config, trained_context
 from backend.inference.engines.torch import TorchPeftEngine, messages_to_prompt, torch_device
-from backend.inference.gguf import GgufInfo, gguf_info  # noqa: F401  (GgufInfo is part of this module's interface)
+from backend.inference.gguf import (  # noqa: F401  (GgufInfo is part of this module's interface)
+    GPU_RESERVE_BYTES, GgufInfo, free_gpu_bytes, gguf_info,
+)
 from backend.inference.supervisor import get_supervisor
 
 
@@ -163,6 +166,17 @@ def gguf_context(info: GgufInfo) -> int:
     return min(info.context, get_supervisor().llamacpp_context())
 
 
+def graphics_memory() -> int:
+    """What GGUF steps can put on a separate graphics card, on top of system memory; 0 when they would not use one."""
+    import llama_cpp
+
+    supervisor = get_supervisor()
+    if (sys.platform == "darwin" or not (supervisor.has_gpu and supervisor.use_gpu)
+            or not llama_cpp.llama_supports_gpu_offload()):
+        return 0   # a Mac's graphics memory is its system memory
+    return max(0, free_gpu_bytes() - GPU_RESERVE_BYTES)
+
+
 def check_gguf(node: GenerationNode, model: ModelSnapshot, adapter, available: int) -> dict:
     """Admission checks for a node that runs a GGUF file through llama.cpp."""
     if adapter is not None:
@@ -203,7 +217,7 @@ def check_runtime(graph: Graph, bindings: Bindings) -> dict:
 
             if not LlamaCppEngine.is_available():
                 raise ValueError("Install llama-cpp-python to run GGUF models")
-            memory = int(psutil.virtual_memory().available)
+            memory = int(psutil.virtual_memory().available) + graphics_memory()
     except (ImportError, RuntimeError, OSError, ValueError) as exc:
         raise Problems([Issue(code="runtime_unavailable", message=str(exc))]) from exc
 
@@ -288,15 +302,14 @@ class LlamaBlueprintSession:
         self._engine = None
 
     def generate(self, node: GenerationNode, inputs: dict, bindings: Bindings, stop, feedback=()) -> dict:
-        from backend.inference.engines.llamacpp import LlamaCppEngine
-
         model = bindings.models[node.id]
         try:
-            with get_supervisor().operation(wait_for=stop):
+            supervisor = get_supervisor()
+            with supervisor.operation(wait_for=stop):
                 if self._engine is None or self._engine.model_ref != model.path:
                     self.close()
                     context = gguf_context(gguf_info(model.path))
-                    self._engine = LlamaCppEngine(model.path, n_ctx=context)
+                    self._engine = supervisor.llamacpp_engine(model.path, context)
                     self._engine.load()
                 raw = self._engine.generate_blueprint(model_messages(node, inputs, feedback), max_tokens=node.max_tokens,
                                                       reasoning=isinstance(node, ReasoningNode), stop=stop,

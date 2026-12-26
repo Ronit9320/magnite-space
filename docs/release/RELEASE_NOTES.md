@@ -20,9 +20,11 @@ care about.
 The `update-*.json` files and their `.sig` signatures are for the in-app updater;
 you don't need to download them.
 
-The Linux and Windows packages run models on the CPU. The macOS package uses the
-Apple GPU through Metal (chat) and MPS (training). Each bundles its own Python
-runtime; model weights are downloaded separately from Hugging Face.
+The Linux and Windows packages run GGUF models on an NVIDIA, AMD or separate Intel
+graphics card through Vulkan, which comes with the card's normal driver, or on the
+CPU when there is none. Everything else, training included, runs on the CPU there. The
+macOS package uses the Apple GPU through Metal (GGUF) and MPS (training). Each bundles
+its own Python runtime; model weights are downloaded separately from Hugging Face.
 
 ## Warnings on first launch
 
@@ -72,6 +74,12 @@ opens your existing data, and later updates work from inside the app again.
   The Library holds models, adapters, datasets and knowledge; Discover finds
   models and datasets on Hugging Face, with download sizes and per-file GGUF
   downloads, and you can import datasets and scan folders other tools downloaded to.
+- **GGUF models on your graphics card.** On Linux and Windows, Chat and Blueprints run
+  GGUF models on an NVIDIA, AMD or separate Intel card. **Settings → Runtime → Graphics
+  card** shows which card is used and can turn it off.
+- **Adapters from Hugging Face.** Every model page has an **Adapters** tab with the LoRA
+  adapters published for that model. They download into Library → Adapters and need the
+  model's original weights, not a GGUF version.
 - **Chat attachments.** Attach text files and PDFs to a message; the model reads
   them as part of the prompt.
 - **Training.** A new run dialog with a memory estimate for your device, a loss
@@ -111,10 +119,13 @@ opens your existing data, and later updates work from inside the app again.
 
 ## Known limitations
 
-- The Linux and Windows packages are CPU builds without CUDA, so QLoRA (which
-  needs a supported NVIDIA GPU) is not usable with them; QLoRA is not available
-  on macOS. macOS GPU use was checked on an M1 with small models; CI checks the
-  macOS package on the CPU.
+- Graphics card support on Linux and Windows was checked on one NVIDIA laptop card on
+  Linux, not on AMD or Intel cards or on Windows. Integrated graphics are not used.
+- PyTorch in the Linux and Windows packages is a CPU build. Training, adapters and
+  Transformers models run on the CPU there, and QLoRA (which needs a supported NVIDIA
+  GPU) is not usable; QLoRA is not available on macOS either. macOS GPU use was checked
+  on an M1 with small models; CI checks the macOS package on the CPU.
+- GGUF adapters are listed but cannot be used yet.
 - vLLM and Ollama are not bundled. An Ollama service you already run can be
   connected. This release was tested against stand-ins for both, not the real servers.
 - An action you approve in Tool mode or Blueprints runs with your own user's

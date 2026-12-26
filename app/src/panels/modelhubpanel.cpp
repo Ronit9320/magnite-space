@@ -1919,6 +1919,11 @@ void ModelHubPanel::confirmAdapterDownload(const QString &repo, const QJsonValue
     const auto baseSize = state.value("base_bytes");
     message += QString("\n\nThe adapter needs the original weights of %1, which are not on this computer (%2). A GGUF version of the model does not work with it.")
         .arg(base, baseSize.isDouble() ? bytes(baseSize) : QString("size unknown"));
+    if (downloading(base)) {   // one GGUF file of it: a repository downloads once at a time
+        message += "\n\nA file from that repository is downloading now. Download the original weights once it has finished.";
+        if (Ui::confirmAction(this, "Download adapter", message, "Adapter only")) m_downloads->enqueueAdapter(repo, base);
+        return;
+    }
     Ui::MessageDialog dialog(this, "Download adapter", message, "Download both");
     bool alone = false;
     connect(dialog.addChoice("Adapter only"), &QPushButton::clicked, &dialog, [&] { alone = true; dialog.accept(); });

@@ -1510,6 +1510,18 @@ void adapterTabChecks() {
     answer("Cancel", &said);
     if (action("a/Late")) action("a/Late")->click();
     check(said.contains("original weights of org/Base"), "the original weights are still asked for: " + said);
+    // While that file is still downloading the whole repository cannot be queued, so it is not offered.
+    fixture.routes["/models/pull/job1"] = json(QJsonObject{{"status", "running"}, {"progress", 30}});
+    hub.downloads()->enqueue("org/Base", "m-Q4_K_M.gguf");
+    said.clear();
+    answer("Download both", &said);
+    if (action("a/Late")) action("a/Late")->click();
+    check(said.contains("once it has finished") && hub.downloads()->pendingCount() == 1, "Download both is not offered while a file of the model downloads: " + said);
+    answer("Adapter only", &said);
+    if (action("a/Late")) action("a/Late")->click();
+    check(hub.downloads()->isPending("a/Late"), "the adapter alone can still be queued");
+    fixture.routes["/models/pull/job1"] = json(QJsonObject{{"status", "done"}, {"progress", 100}});
+    check(waitFor([&] { return hub.downloads()->pendingCount() == 0; }), "both finish");
 
     // An adapter's own page: what it is for, and its download goes to the adapter store.
     fixture.routes["/models/hub-detail"] = json(QJsonObject{{"repo_id", "a/Tuned"}, {"pipeline_tag", "text-generation"}, {"adapter_for", "org/Base"}, {"adapter_kind", "peft"},
