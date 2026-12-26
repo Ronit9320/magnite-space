@@ -31,8 +31,11 @@ and the release checklist (repository: `RELEASE_CHECKLIST.md`) for remaining acc
 - Linux CI builds on Ubuntu 22.04 and gates ELF glibc requirements at 2.35.
   Broader native desktop/distro checks remain open.
 - Hosted checks do not establish clean consumer-machine installation, every OS
-  version, or physical GPU support. Linux and Windows packages are CPU builds;
-  the macOS package uses Metal/MPS, checked on an M1 with small models.
+  version, or physical GPU support. In Linux and Windows packages GGUF models can use a
+  graphics card through Vulkan: checked on one NVIDIA laptop card on Linux, not on AMD or
+  Intel cards or on Windows. Integrated graphics are never used; the one measured was slower
+  than the processor. Training, adapters and embeddings run on the processor there.
+  The macOS package uses Metal/MPS, checked on an M1 with small models.
 - Source installation depends on the checkout layout. Packaging uses isolated
   Python runtimes and platform dependency locks; editable source installs retain
   broad dependency bounds unless constraints are explicitly supplied.
@@ -63,6 +66,9 @@ and the release checklist (repository: `RELEASE_CHECKLIST.md`) for remaining acc
 - Ordinary chat adapter activation restarts the Torch engine. Blueprint Model
   nodes can select compatible PEFT adapters within a run. Clearing the chat
   adapter unloads inference. Blueprint capabilities
+- Adapters from Hugging Face must be PEFT LoRA adapters in safetensors format and need the
+  model's original weights. GGUF adapters cannot be used yet, and adapters trained in the
+  app do not run on GGUF models.
 - Cancellation is cooperative. Download progress and independent job
   management need further work. A download can be cancelled (partial files are removed)
   or resumed from Library → Downloads, but the backend does not keep model-pull job history

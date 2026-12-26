@@ -1,26 +1,5 @@
 # Changelog
 
-## Unreleased
-
-### Added
-
-- An Adapters tab on every model page in Discover: LoRA adapters published on
-  Hugging Face for that model, downloaded into Library → Adapters. Only standard
-  (safetensors) adapters for now; GGUF adapters are listed but cannot be used yet.
-- GGUF chat runs on NVIDIA, AMD and separate Intel graphics cards in the Linux and
-  Windows packages, through Vulkan. Without a usable card or driver it runs on the
-  processor as before. AMD and Intel cards are not tested on real hardware yet.
-- Settings → Runtime → Graphics card: which card is used, and a switch to turn it off.
-
-### Fixed
-
-- GGUF adapters are no longer offered, stored or loaded as models. One that is
-  already in the Library is marked as an adapter and can be deleted.
-- A repository that holds a model and a smaller LoRA file loads the model.
-- A GGUF model that llama.cpp cannot open names its architecture in the message.
-- Training estimates and the default embedding model no longer count on an NVIDIA
-  card that the installed PyTorch cannot use.
-
 ## v0.3-preview — magnite-spacev0.3 (not released yet)
 
 v0.2-preview cannot update to this version from inside the app, because the project's
@@ -35,6 +14,14 @@ GitHub address changed. Install it by hand once; the data format is the same.
 - Settings → Runtime → Context size, for llama.cpp, vLLM and Ollama.
 - A notice when a reply stops at its length limit; `finish_reason` in the local API.
 - Cancel for a running evaluation, and a What's new article in Docs.
+- An Adapters tab on every model page in Discover: LoRA adapters published on
+  Hugging Face for that model, downloaded into Library → Adapters. Only standard
+  (safetensors) adapters for now; GGUF adapters are listed but cannot be used yet.
+- GGUF models run on NVIDIA, AMD and separate Intel graphics cards in the Linux and
+  Windows packages, through Vulkan, in Chat and in Blueprints. Without a usable card
+  or driver they run on the processor as before. AMD and Intel cards are not tested on
+  real hardware yet.
+- Settings → Runtime → Graphics card: which card is used, and a switch to turn it off.
 
 ### Changed
 
@@ -59,6 +46,12 @@ GitHub address changed. Install it by hand once; the data format is the same.
 - Read files checks its 8 MiB limit before loading large files.
 - vLLM stops with the backend, and a crashed vLLM is no longer shown as loaded.
 - Thinking from Ollama models, and loading after Ollama was stopped.
+- GGUF adapters are no longer offered, stored or loaded as models. One that is
+  already in the Library is marked as an adapter and can be deleted.
+- A repository that holds a model and a smaller LoRA file loads the model.
+- A GGUF model that llama.cpp cannot open names its architecture in the message.
+- Training estimates and the default embedding model no longer count on an NVIDIA
+  card that the installed PyTorch cannot use.
 
 ## v0.2-preview — magnite-spacev0.2
 

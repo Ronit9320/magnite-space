@@ -102,6 +102,21 @@ architecture's module names work everywhere.
 QLoRA requires a working quantization backend and compatible hardware. The
 “8-bit (bitsandbytes)” option selects bitsandbytes 8-bit loading.
 
+## Download an adapter from Hugging Face
+
+An adapter is a small add-on that changes one particular model and needs that model to
+run. In Models → Discover, open the model and choose its **Adapters** tab. A quantized
+(GGUF) repository shows the adapters made for its original model.
+
+- **Download** saves the adapter to Library → Adapters, never to Models. If the model's
+  original weights are not on this computer, **Download both** fetches them too. A GGUF
+  version of the model is not enough: adapters run on the original weights.
+- Only safetensors adapters can be downloaded. GGUF adapters are listed but not supported yet.
+- Some repositories tagged as adapters are full models with the adapter merged in. The
+  tab leaves those out; find them with search.
+- In Library, "Made with" appears when the adapter names a different model than the page
+  you downloaded it from. Results can then differ from what its publisher describes.
+
 ## Use, export, and import adapters
 
 1. Activate a completed adapter from Library → Adapters. This restarts inference using its
