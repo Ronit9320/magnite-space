@@ -42,13 +42,13 @@ public:
     // Shows the panel's feedback in the sheet and keeps Start in step with the panel.
     void showFeedback(const QString &text, const QString &tone, bool feedback);
     void fit();
+    void updateStartState();
 
 private:
     void build();
     bool validate();
     void queueEstimate();
     void requestEstimate();
-    void updateStartState();
     void reportPreset(const QString &text, const QString &tone, QString *error);
 
     TrainingPanel *m_panel = nullptr;

@@ -21,7 +21,7 @@ from backend.inference.engines.base import EngineUnloaded
 from backend.inference.engines.llamacpp import GraphicsLoadError
 from backend.inference.engines.streaming import run_blocking
 from backend.inference.supervisor import TorchUnavailable, get_supervisor
-from backend.rag.context import pack_context, retrieve_chunks
+from backend.rag.context import EmbeddingsUnavailable, pack_context, retrieve_chunks
 from backend.request_work import request_work, watch_disconnect, ClientDisconnected
 
 router = APIRouter(prefix="/inference", tags=["inference"])
@@ -280,7 +280,8 @@ async def _response(gen, stream, model, chat_response=True, request=None, citati
         return Response(status_code=499)
     except (ValueError, RuntimeError) as exc:
         await gen.aclose()
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        headers = {"X-Magnite-Runtime": "rag"} if isinstance(exc, EmbeddingsUnavailable) else None
+        raise HTTPException(status_code=400, detail=str(exc), headers=headers) from exc
     except Exception as exc:
         await gen.aclose()
         raise HTTPException(status_code=500, detail=str(exc)) from exc

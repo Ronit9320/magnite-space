@@ -377,6 +377,9 @@ struct Fixture : QTcpServer {
                     QByteArray extraHeaders;
                     if (missingRuntime && path == "/training/capabilities") {
                         body = R"({"training_ready":false,"quantization":false})";
+                    } else if (missingRuntime && path == "/inference/chat") {
+                        status = 400;
+                        extraHeaders = "X-Magnite-Runtime: rag\r\n";
                     } else if (missingRuntime && path == "/inference/load") {
                         status = 409;
                         extraHeaders = "X-Magnite-Runtime: torch-ml\r\n";
@@ -2662,6 +2665,9 @@ int runUiCheck(const QString &captures) {
         client.post("/inference/load", {{"model", "fixture"}}, {});
         pump(500);
         check(offer == "torch-ml", "missing Transformers offers the core runtime");
+        client.streamPost("/inference/chat", {}, {}, {});
+        pump(250);
+        check(offer == "rag", "chat offers Knowledge setup on a missing embedding engine");
         auto available = [](QWidget& panel, const QString& title) {
             for (auto* button : panel.findChildren<QPushButton*>())
                 if (button->text() == title && !button->isHidden()) return true;
@@ -2669,10 +2675,22 @@ int runUiCheck(const QString &captures) {
         };
         check(available(training, "Set up training") && available(knowledge, "Set up Knowledge"),
               "missing dependencies expose setup in Training and Knowledge");
+        auto* sheet = training.newRunDialog();
+        sheet->openSheet();
+        pump();
+        int setupRequests = 0;
+        QObject::connect(&training, &TrainingPanel::runtimeSetupRequested, sheet, [&] { ++setupRequests; });
+        const auto draft = sheet->recipe();
+        for (auto* button : sheet->findChildren<QPushButton*>())
+            if (button->property("dialogStart").toBool() && button->text() == "Set up training") button->click();
+        check(setupRequests == 1 && sheet->isConfiguring() && draft == sheet->recipe(),
+              "New run offers setup without submitting or losing the draft");
         fixture.missingRuntime = false;
         training.setBackendClient(&client);
         knowledge.refresh();
         pump(500);
+        check(available(*sheet, "Start training"), "open draft updates after runtime becomes available");
+        sheet->closeSheet();
         check(!available(training, "Set up training") && !available(knowledge, "Set up Knowledge"),
               "available dependencies and older backends need no setup prompt");
     }

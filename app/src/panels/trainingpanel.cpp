@@ -1097,7 +1097,9 @@ void TrainingPanel::refreshCapabilities() {
     m_client->get("/training/capabilities", [this,panel=QPointer<TrainingPanel>(this)](int status, const QJsonDocument &doc) {
         if (!panel) return;
         if (status != 200 || !doc.isObject()) return;   // older backend: keep every option
-        m_setupButton->setVisible(!doc.object()["training_ready"].toBool(true));
+        m_trainingReady = doc.object()["training_ready"].toBool(true);
+        m_setupButton->setVisible(!m_trainingReady);
+        m_runDialog->updateStartState();
         m_quantizationAvailable = doc.object()["quantization"].toBool(true);
         m_quantizationDetail = doc.object()["quantization_detail"].toString();
         applyQuantizationAvailability();

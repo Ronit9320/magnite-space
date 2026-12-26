@@ -586,7 +586,10 @@ void MainWindow::setupUi() {
     };
     connect(m_chatPanel, &ChatPanel::graphicsSettingsRequested, this, openGraphics);
     connect(m_trainingPanel, &TrainingPanel::runtimeSetupRequested, this,
-            [this] { m_settingsPanel->showRuntimeSetup(this, "training"); });
+            [this] {
+                auto* sheet = QApplication::activeModalWidget();
+                m_settingsPanel->showRuntimeSetup(sheet ? sheet : this, "training");
+            });
     connect(m_ragPanel, &RagPanel::runtimeSetupRequested, this,
             [this] { m_settingsPanel->showRuntimeSetup(this, "rag"); });
     connect(m_backendClient, &BackendClient::runtimeHelpAvailable, this, [this, openGraphics](const QString& feature) {

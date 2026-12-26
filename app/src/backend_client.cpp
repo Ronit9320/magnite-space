@@ -57,6 +57,15 @@ QNetworkRequest BackendClient::request(const QString &path) const {
     return req;
 }
 
+// Chat can fail before the first streaming event. Both transports use the same error headers.
+static QString runtimeHint(QNetworkReply* reply, int status) {
+    if (status < 400) return {};
+    const auto feature = reply->rawHeader("X-Magnite-Runtime");
+    if (feature == "torch-ml" || feature == "rag" || feature == "graphics")
+        return QString::fromLatin1(feature);
+    return {};
+}
+
 QNetworkReply *BackendClient::send(const QString &method, const QString &path,
                                    const QJsonObject &body, Callback onDone) {
     QNetworkRequest req = request(path);
@@ -92,11 +101,8 @@ QNetworkReply *BackendClient::send(const QString &method, const QString &path,
         if (reply->error() != QNetworkReply::NoError && doc.isNull())
             doc = QJsonDocument(QJsonObject{{"detail", reply->errorString() +
                 ". Refresh status before retrying: server work may still be running."}});
-        if (status >= 400) {
-            const auto feature = reply->rawHeader("X-Magnite-Runtime");
-            if (feature == "torch-ml" || feature == "rag" || feature == "graphics")
-                emit runtimeHelpAvailable(QString::fromLatin1(feature));
-        }
+        if (const auto feature = runtimeHint(reply, status); !feature.isEmpty())
+            emit runtimeHelpAvailable(feature);
         if (onDone) {
             onDone(status, doc);
         }
@@ -180,6 +186,8 @@ void BackendClient::streamPost(const QString &path, const QJsonObject &body,
         flushEvents();
         if (m_streamReply == reply) m_streamReply = nullptr;
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        if (const auto feature = runtimeHint(reply, status); !feature.isEmpty())
+            emit runtimeHelpAvailable(feature);
         if (onEvent && (status != 200 || reply->error() != QNetworkReply::NoError)) {
             const QJsonObject error = QJsonDocument::fromJson(*buf).object();
             QString detail = error.value("detail").toString();

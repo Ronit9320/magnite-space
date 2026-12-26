@@ -14,7 +14,7 @@ from backend.request_work import request_work, ClientDisconnected
 
 from backend.rag import embeddings, keyword
 from backend.rag.context import shape_query
-from backend.rag.chunking import chunk_limit, chunk_text, chunk_weight, detect_kind, extract_text, extract_content, fit_chunking
+from backend.rag.chunking import PdfUnavailable, chunk_limit, chunk_text, chunk_weight, detect_kind, extract_text, extract_content, fit_chunking
 from backend.rag.activity import exclusive, get_activity
 from backend.rag.batching import IngestCancelled, embed_batches
 from backend.rag.memguard import MemoryGuard, MemoryGuardTripped, limits_from_env
@@ -294,6 +294,8 @@ def _ingest_locked(store, body: RagIngestRequest, cancelled, progress):
         kind = detect_kind(path, body.kind)
         try:
             text = extract_text(path, kind)
+        except PdfUnavailable as exc:
+            raise HTTPException(status_code=400, detail=str(exc), headers={"X-Magnite-Runtime": "rag"}) from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         size_kb = os.path.getsize(path) / 1024.0

@@ -166,6 +166,15 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(attempts, [5, 0] if enabled else [0])
             self.assertEqual(response.headers.get("X-Magnite-Runtime"), "graphics" if enabled else None)
 
+    async def test_pdf_setup_for_missing_parser_only(self):
+        path = self.root / "broken.pdf"
+        path.write_bytes(b"%PDF")
+        for parser, feature in ((None, "rag"), (types.SimpleNamespace(PdfReader=lambda _: None), None)):
+            with patch.object(rag.embeddings, "is_available", return_value=True), patch.dict("sys.modules", pypdf=parser):
+                response = await self.client.post("/rag/documents", json={"path": str(path)})
+            self.assertEqual(response.status_code, 400, response.text)
+            self.assertEqual(response.headers.get("X-Magnite-Runtime"), feature)
+
     async def test_missing_knowledge_packages(self):
         with patch.object(rag.embeddings, "is_available", return_value=False), patch("importlib.util.find_spec", return_value=None):
             status = (await self.client.get("/rag/status")).json()
@@ -262,6 +271,14 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
                 rag._ingest_document(rag.RagIngestRequest(name='facts.txt',content='Some facts'),cancelled)
             self.assertIn('cancelled',str(error.exception.detail))
             self.assertEqual(rag._get_store().count_chunks(),0)
+
+    async def test_chat_knowledge_setup_only_when_embeddings_missing(self):
+        req = ChatRequest(messages=[ChatMessage(role="user", content="question")], stream=True, rag={"enabled": True})
+        for available in (False, True):
+            with patch.object(rag_context, "is_available", return_value=available):
+                response = await self.client.post("/inference/chat", json=req.model_dump())
+            self.assertEqual(response.status_code, 400)
+            self.assertEqual(response.headers.get("X-Magnite-Runtime"), None if available else "rag")
 
     async def test_rag_context_budget_and_failure(self):
         req = ChatRequest(messages=[ChatMessage(role='user',content='question')],max_tokens=256,rag={'enabled':True})

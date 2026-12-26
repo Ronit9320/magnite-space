@@ -406,6 +406,10 @@ void NewRunDialog::build() {
         savePreset(path);
     });
     connect(m_start, &QPushButton::clicked, this, [this] {
+        if (!m_panel->m_trainingReady) {
+            emit m_panel->runtimeSetupRequested();
+            return;
+        }
         if (!validate()) return;
         for (auto *editor : std::as_const(m_editors)) if (auto *spin = qobject_cast<QAbstractSpinBox *>(editor)) spin->interpretText();
         m_panel->applySettingsJson(QString::fromUtf8(QJsonDocument(recipe()).toJson()));
@@ -430,6 +434,12 @@ void NewRunDialog::build() {
 
 void NewRunDialog::updateStartState() {
     if (!m_start) return;
+    m_start->setText(m_panel->m_trainingReady ? "Start training" : "Set up training");
+    if (!m_panel->m_trainingReady) {
+        m_start->setEnabled(true);
+        m_start->setToolTip("Review optional packages before starting a run.");
+        return;
+    }
     // Start waits for a base model and a dataset, and for no other run to be starting or training.
     auto *model = qobject_cast<QComboBox *>(m_editors.value("baseModel"));
     auto *dataset = qobject_cast<QComboBox *>(m_editors.value("dataset"));
