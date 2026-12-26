@@ -65,13 +65,14 @@ def verify(stage: Path, expected: dict[str, list[str]]) -> None:
     if "vllm" in expected:
         sys.path.insert(0, str(paths["vllm"]))
     else:
+        if any(pin.startswith("torch==") for pin in expected.get("torch-ml", ())):
+            # A replacement shared core must work on its own after acceleration is removed.
+            paths.pop("torch-cuda")
         sys.path.append(str(root.parent))
         activate({k: p for k, p in paths.items() if p.is_dir()})
     for key, specs in expected.items():
         for name in MODULES[key]:
             module = importlib.import_module(name)
-            if name == "torch" and key == "torch-ml" and paths["torch-cuda"].is_dir():
-                continue  # A separate accelerator layer takes precedence over a repaired CPU core.
             if any(spec.startswith(name.replace("_", "-") + "==") for spec in specs):
                 if not Path(module.__file__).resolve().is_relative_to(paths[key].resolve()):
                     raise RuntimeError(f"Wrong import location for {name}")

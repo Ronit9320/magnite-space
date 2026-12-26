@@ -188,12 +188,62 @@ class BundleTests(unittest.TestCase):
         self.assertEqual(vllm.vllm_version(), (0, 35))
         with patch.object(vllm, "app_home", return_value=str(self.home)), \
                 patch.object(vllm.VllmEngine, "_wait_ready"), patch("subprocess.Popen") as child:
-            engine = vllm.VllmEngine("model")
+            engine = vllm.VllmEngine("model", port=8080)
             try:
                 engine.load()
                 self.assertEqual(child.call_args.kwargs["env"]["PYTHONPATH"], str(folder))
             finally:
                 engine.unload()
+
+    def test_repair_preserves_and_checks_the_cpu_fallback(self):
+        self.data["engines"]["torch"].update(build="cuda", cudaTarget={"name": "RTX"})
+        (self.root / "torch-ml" / "torch").mkdir(parents=True)
+        overlay = self.root / "torch-cuda" / "torch"
+        overlay.mkdir(parents=True)
+        (overlay / "__init__.py").write_text("raise AssertionError('active CUDA stack used')")
+        recipe = bundles.plan("torch-ml", self.data)
+        self.assertIn("%2Bcpu", str(recipe))
+        stage = self.root / "stage-repair"
+        layer = stage / "torch-ml"
+        for module in ("torch", "transformers", "peft", "accelerate"):
+            package = layer / module
+            package.mkdir(parents=True)
+            (package / "__init__.py").touch()
+        metadata = layer / "torch-2.14.0+cpu.dist-info"
+        metadata.mkdir()
+        (metadata / "METADATA").write_text("Name: torch\nVersion: 2.14.0+cpu\n")
+        result = subprocess.run(bundles.verify_command(stage, {"torch-ml": ["torch==2.14.0+cpu"]}),
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_failed_cleanup_cannot_replay_partial_transaction(self):
+        backup = self.root / "rollback"
+        pending = self.root / "pending"
+        (backup / "torch-ml").mkdir(parents=True)
+        (backup / "torch-ml" / "original").touch()
+        (pending / "training").mkdir(parents=True)
+        with patch.object(bundles.shutil, "rmtree", side_effect=PermissionError("locked")):
+            with self.assertRaises(OSError):
+                bundles.prepare_startup()
+        self.assertTrue(backup.exists())
+        self.assertFalse((self.root / "training").exists())
+        bundles.prepare_startup()
+        self.assertTrue((self.root / "torch-ml" / "original").exists())
+        self.assertFalse(pending.exists())
+
+    @staticmethod
+    def deny_cleanup():
+        raise PermissionError("busy files")
+
+    def test_worker_inherits_recovery_decision(self):
+        (self.root / "torch-ml").mkdir(parents=True)
+        with patch.dict(os.environ, MAGNITE_HOME=str(self.home)), patch.object(bundles, "_disabled", False):
+            with self.assertLogs(level="ERROR"):
+                bundles.startup_checkpoint(self.deny_cleanup)
+            self.assertEqual(bundles.active(), {})
+            code = "from backend.runtime_bundles import active; assert not active(), active()"
+            proc = subprocess.run([sys.executable, "-c", code], text=True, capture_output=True, timeout=20)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
 
     def test_verified_core_is_seen_by_isolated_interpreter(self):
         stage = self.root / "stage-test"

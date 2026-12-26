@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import shutil
 import sys
 from pathlib import Path
@@ -32,7 +33,8 @@ def root() -> Path:
     return rp.packages_dir() / (".bundles-v1-" + sys.implementation.cache_tag)
 
 
-_disabled = False
+# Training workers start in fresh interpreters and inherit the backend's recovery decision.
+_disabled = os.environ.get("MAGNITE_DISABLE_BUNDLES") == "1"
 
 
 def startup_checkpoint(operation):
@@ -42,7 +44,9 @@ def startup_checkpoint(operation):
     try:
         operation()
     except OSError:
-        _disabled = True
+        if operation is not finish_startup:
+            _disabled = True
+            os.environ["MAGNITE_DISABLE_BUNDLES"] = "1"
         logging.exception("Optional runtime change deferred. Restart to recover.")
 
 
@@ -109,7 +113,9 @@ def plan(key: str, facts: dict) -> dict[str, list[tuple[bool, list[str]]]]:
         requirements = ["transformers==5.16.1", "fsspec==2026.6.0", "safetensors==0.8.0"]
         extensions = ["peft==0.20.0", "accelerate==1.14.0"]
         if torch["build"] == "missing" or (root() / core / "torch").is_dir():
-            requirements.extend([torch_spec(system, machine, cuda), *extensions])
+            # Repair the fallback independently of an active acceleration upgrade.
+            core_cuda = cuda and not (root() / "torch-cuda").is_dir()
+            requirements.extend([torch_spec(system, machine, core_cuda), *extensions])
             layers[core] = [(True, requirements)]
         else:
             layers[core] = [(True, [*requirements, "packaging==26.3", "psutil==7.2.2", "pyyaml==6.0.3"]),
@@ -176,7 +182,8 @@ def rows(facts):
             continue
         reason = ""
         requires_core = needs_core(torch) or key == "torch-ml"
-        download, disk = estimate(key, bool(torch["cudaTarget"]), requires_core)
+        core_cuda = bool(torch["cudaTarget"]) and "torch-cuda" not in managed
+        download, disk = estimate(key, core_cuda, requires_core)
         free = facts["disk"]["appHomeFreeBytes"]
         recovering = _disabled or (base / "rollback").exists()
         if recovering:
@@ -233,8 +240,11 @@ def prepare_startup():
                 prior.rename(current)
             else:
                 prior.unlink()
-        shutil.rmtree(pending, ignore_errors=True)
+        # A partial transaction must never be replayed, even if a locked file delays cleanup.
+        if pending.exists():
+            shutil.rmtree(pending)
         backup.rmdir()
+        return
     for stage in base.glob("stage-*"):
         shutil.rmtree(stage, ignore_errors=True)
     if not pending.is_dir():
