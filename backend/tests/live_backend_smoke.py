@@ -73,7 +73,8 @@ def main():
                     assert gguf['backend'] == graphics['llama']
                     assert gguf['card'] == graphics['card']
                     assert gguf['restart_needed'] == graphics['restart_needed']
-                    assert all(not row['installable'] for row in setup['recommendations'])
+                    assert all('llama' not in row['id'] for row in setup['bundles'])
+                    assert checked('GET', '/system/packages/install')['state'] == 'idle'
                 assert checked('GET', '/system/gpu') == graphics
                 print('PASS setup preserves graphics selection and follows the switch', flush=True)
                 records = checked('GET', '/models?source=huggingface')

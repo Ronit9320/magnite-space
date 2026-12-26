@@ -56,7 +56,7 @@ class TorchPeftEngine(BaseEngine):
             import transformers  # noqa: F401
             import peft  # noqa: F401
             return True
-        except ImportError:
+        except Exception:  # Broken optional native libraries must not prevent GGUF startup.
             return False
 
     def load(self) -> None:

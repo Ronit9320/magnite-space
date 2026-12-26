@@ -310,8 +310,14 @@ void DiagnosticsSummary::renderPackages() {
         return;
     }
     const bool installing = m_job["state"].toString() == "running";
+    bool inBundles = false;
     for (const auto& value : m_rows) {
         const auto row = value.toObject();
+        const bool bundle = row["bundle"].toBool();
+        if (bundle != inBundles) {
+            inBundles = bundle;
+            m_packages->addWidget(text(bundle ? "Optional bundles" : "Individual packages", "settingsRowTitle"));
+        }
         const QString id = row["id"].toString(), state = row["state"].toString();
         const bool thisJob = m_job["id"].toString() == id;
         const QString jobState = thisJob ? m_job["state"].toString() : QString();
@@ -319,13 +325,19 @@ void DiagnosticsSummary::renderPackages() {
         if (jobState == "running") {
             status = "Installing…";
             tone = "installing";
-        } else if (state == "installed") {
-            status = "Installed · " + row["installed_version"].toString("unknown version");
-            tone = "installed";
+            if (bundle)
+                note = m_job["log_tail"].toString().trimmed().section('\n', -2);
+        } else if (state == "pending") {
+            status = "Restart required";
+            note = row["reason"].toString();
         } else if (jobState == "failed") {
             status = "Install failed";
             tone = "failed";
             note = m_job["log_tail"].toString().trimmed();
+        } else if (state == "installed") {
+            status = bundle ? "Installed" : "Installed · " + row["installed_version"].toString("unknown version");
+            tone = "installed";
+            note = row["reason"].toString();
         } else if (state == "missing") {
             status = "Not installed";
             note = row["installable"].toBool() ? row["size_hint"].toString() : row["reason"].toString();
@@ -361,6 +373,27 @@ void DiagnosticsSummary::renderPackages() {
             cancel->setAccessibleName("Cancel installing " + row["label"].toString(id));
             QObject::connect(cancel, &QPushButton::clicked, card, [this] { if (m_cancel) m_cancel(); });
             body->addWidget(cancel, 0, Qt::AlignRight);
+        } else if (state == "installed" && bundle && (row["repairable"].toBool() || row["removable"].toBool())) {
+            auto* actions = new QHBoxLayout;
+            actions->addStretch();
+            for (const QString& action : {QString("repair"), QString("remove")}) {
+                if (!row[action == "repair" ? "repairable" : "removable"].toBool())
+                    continue;
+                const QString verb = action == "repair" ? "Repair" : "Remove";
+                auto* button = new Button(verb);
+                button->setObjectName("secondaryBtn");
+                button->setProperty("packageButton", action);
+                button->setAccessibleName(verb + " " + row["label"].toString(id));
+                button->setEnabled(!installing);
+                QObject::connect(button, &QPushButton::clicked, card, [this, row, action] {
+                    auto request = row;
+                    request["action"] = action;
+                    if (m_install)
+                        m_install(request);
+                });
+                actions->addWidget(button);
+            }
+            body->addLayout(actions);
         } else if (state == "missing" && row["installable"].toBool()) {
             auto* install = new Button(jobState == "failed" ? "Retry" : "Install");
             install->setObjectName("secondaryBtn");

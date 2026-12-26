@@ -1,8 +1,9 @@
 # First-run runtime discovery
 
 Phase 0 integrates [PR #48](https://github.com/Ronit9320/magnite-space/pull/48).
-Setup is read-only. No new startup hook, download, persistent preference or
-installation action runs. Desktop requests require the launch credential.
+Phase 1 adds optional bundles to Settings → Diagnostics. Hardware discovery
+remains read-only. Startup never installs packages or contacts a package index.
+Desktop requests require the launch credential.
 
 ## What each engine can use
 
@@ -45,19 +46,51 @@ Vulkan driver issue.
 
 ## Candidate policy
 
-The preliminary `torch-cuda` filter covers Linux and Windows x86-64, driver
+The `torch-cuda` filter covers Linux and Windows x86-64, driver
 branch 580 or newer and a conservative list of compute capabilities. It uses
 [NVIDIA's CUDA 13 driver guidance](https://docs.nvidia.com/deploy/cuda-compatibility/latest/minor-version-compatibility.html)
 and [PyTorch's architecture matrix](https://github.com/pytorch/pytorch/blob/main/RELEASE.md).
-The installer must validate the exact wheel, Python ABI, device and driver.
-Other combinations remain unverified. The 16 GiB vLLM threshold is advisory.
+Linux and Windows use the SHA-256 hashes from the official PyTorch
+[CPU](https://download.pytorch.org/whl/cpu/torch/) and
+[CUDA 13](https://download.pytorch.org/whl/cu130/torch/) indexes for CPython
+3.10–3.14. The verifier runs a CUDA tensor operation before accepting a CUDA
+download. vLLM requires Linux x86-64, Python 3.11+ and a qualifying 16 GiB card.
 
 Only CPU torch gets an upgrade candidate. A slim installation requests torch
 once within the selected feature bundle. The default packages already include
 most ML dependencies. Bundle sizes are preliminary planning estimates. Free
 space must cover the footprint plus the larger of 5 GB or twice the download.
-All new bundles are disabled until Phase 1. Existing individual package actions
-remain separate. No setup bundle includes llama.cpp.
+## Managing optional downloads
+
+`GET /system/capabilities` returns `bundles` alongside the four individual
+package rows. Check each row's install, repair and removal flags. Confirm an
+action before sending an empty JSON object to
+`POST /system/bundles/{bundle_id}/{action}` with `install`, `repair` or `remove`.
+Use `GET /system/packages/install` for progress and the bounded log tail, or
+`POST /system/packages/install/cancel` to stop. The individual vLLM endpoint
+uses the same hardware checks and isolated installer.
+
+| ID | Managed contents | Estimated download |
+|---|---|---|
+| `torch-cuda` | CUDA PyTorch 2.14.0 over CPU PyTorch | 6 GB |
+| `torch-ml` | PyTorch when needed, Transformers, PEFT and Accelerate | 1 GB plus CUDA if needed |
+| `training` | Datasets, plus bitsandbytes for eligible CUDA training | 2 GB plus missing core |
+| `rag` | sentence-transformers, scikit-learn and pypdf on Python 3.11+ | 2 GB plus missing core |
+| `vllm` | [vLLM 0.35.0](https://pypi.org/project/vllm/0.35.0/) with its own PyTorch stack | 9 GB |
+
+An install stages wheels under the app's packages directory for the running
+Python ABI. Only the backend selects specs. An isolated interpreter checks
+versions, imports and device support. A failed or cancelled job leaves the
+active layers unchanged. Only one verified change can wait for restart.
+Restart normally to apply it. The previous directories remain recoverable
+until startup reaches the engine checkpoint. An interrupted swap rolls back
+on the following launch. Removal needs no installer or network. Remove
+dependent features before removing their shared core.
+
+Backend and training workers use the same ML import allowlist. vLLM gets a
+private package path in its child process. No setup bundle includes llama.cpp
+or changes the Graphics card switch. Full and slim packages retain their
+original contents. The first-launch screen remains Phase 2.
 
 ## Verification
 

@@ -67,7 +67,8 @@ class DiscoveryTests(unittest.TestCase):
             self.gguf = result["engines"]["llamacpp"]
             self.torch = result["engines"]["torch"]
             self.rows = {row["id"]: row for row in result["recommendations"]}
-            self.assertFalse(any(row["installable"] for row in self.rows.values()))
+            for row in self.rows.values():
+                self.assertEqual(row["installable"], not row["blockedReason"])
             return result
 
     def test_vulkan_with_cpu_torch_and_live_switch(self):
@@ -83,6 +84,7 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual(set(self.rows), {"torch-cuda"})
         self.assertEqual(self.rows["torch-cuda"]["packages"], ["torch"])
         self.assertTrue(self.rows["torch-cuda"]["recommended"])
+        self.assertTrue(self.rows["torch-cuda"]["installable"])
         self.current.use_gpu = False
         self.read()
         self.assertFalse(self.gguf["use_gpu"])

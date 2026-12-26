@@ -132,6 +132,30 @@ int runSettingsChecks(BackendClient* client, const QString& captures) {
               "only a missing, installable package offers Install");
         summary.installButton("torch")->click();
         check(installed == "torch", "Install hands the chosen package to the panel");
+        auto bundle = row("training", "installed", "5.0.1", "", false);
+        bundle["bundle"] = true;
+        bundle["repairable"] = true;
+        bundle["removable"] = true;
+        summary.setPackages({bundle});
+        auto clickBundle = [&](const QString& action) {
+            for (auto* b : summary.findChildren<QPushButton*>()) {
+                if (b->property("packageButton").toString() == action) {
+                    b->click();
+                    return true;
+                }
+            }
+            return false;
+        };
+        summary.setInstallHandlers([&](const QJsonObject& item) { installed = item["action"].toString(); },
+                                   [&] { cancelled = "cancel"; });
+        check(clickBundle("repair") && installed == "repair", "a managed bundle offers repair");
+        check(clickBundle("remove") && installed == "remove", "a managed bundle offers removal");
+        bundle["state"] = "pending";
+        bundle["reason"] = "Restart required";
+        summary.setPackages({bundle});
+        check(summary.packageStatus("training") == "Restart required" && !clickBundle("repair"),
+              "staged changes wait for restart");
+        summary.setPackages(rows);
         summary.setInstallJob(QJsonObject{{"id", "torch"}, {"state", "running"}, {"log_tail", ""}});
         check(summary.packageStatus("torch") == "Installing…" && summary.cancelButton() && !summary.installButton("torch"),
               "a running install shows progress and Cancel instead of Install");
@@ -497,6 +521,18 @@ int runSettingsChecks(BackendClient* client, const QString& captures) {
             pump(800);
             check(packages->packageStatus("torch") == "Not installed" && !packages->cancelButton(),
                   "cancelling returns the package to not installed");
+        }
+        check(packages && packages->installButton("rag"), "Diagnostics offers eligible bundles");
+        if (packages && packages->installButton("rag")) {
+            answer("Install");
+            packages->installButton("rag")->click();
+            pump(500);
+            check(packages->packageStatus("rag") == "Installing…" && packages->cancelButton(),
+                  "confirmed bundle starts through its own endpoint");
+            if (packages->cancelButton())
+                packages->cancelButton()->click();
+            pump(800);
+            check(packages->packageStatus("rag") == "Not installed", "bundle cancellation is reflected");
         }
         panel.selectCategory(0);
     }

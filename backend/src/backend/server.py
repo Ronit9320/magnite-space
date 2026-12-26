@@ -62,6 +62,9 @@ async def shutdown():
     import asyncio
     from backend.inference.supervisor import get_supervisor
     from backend.routes.training import _get_manager
+    from backend.runtime_packages import get_manager
+    if get_manager().cancel():
+        await asyncio.to_thread(get_manager().wait, 5)
     await asyncio.to_thread(shutdown_blueprints)
     await asyncio.to_thread(_get_manager().shutdown)
     from backend.routes import storage as storage_routes
@@ -75,7 +78,8 @@ async def shutdown():
 
 @app.on_event("startup")
 async def startup():
-    from backend import runtime_packages
+    from backend import runtime_bundles, runtime_packages
+    runtime_bundles.startup_checkpoint(runtime_bundles.prepare_startup)
     runtime_packages.activate()   # user-installed packages must be importable before engines are probed
     _registry_setup()
     _training_setup()
@@ -86,7 +90,10 @@ async def startup():
         blueprint_setup()
     from backend.inference.supervisor import get_supervisor
 
-    get_supervisor().set_adapter_store(store)
+    supervisor = get_supervisor()
+    supervisor.set_adapter_store(store)
+    if supervisor.torch_peft_ok or not runtime_bundles.requires_torch_check():
+        runtime_bundles.startup_checkpoint(runtime_bundles.finish_startup)
 
 
 app.include_router(health_router)

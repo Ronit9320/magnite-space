@@ -1476,12 +1476,24 @@ void SettingsPanel::refreshGpu() {
 void SettingsPanel::refreshPackages() {
     if (!m_client || !m_client->isReady())
         return;
-    m_client->get("/system/packages", [this](int status, const QJsonDocument& doc) {
-        if (status == 200 && doc.isObject())
-            m_diagnostics->setPackages(doc.object()["packages"].toArray());
+    QPointer<SettingsPanel> guard(this);
+    m_client->get("/system/capabilities", [this, guard](int status, const QJsonDocument& doc) {
+        if (!guard)
+            return;
+        if (status != 200 || !doc.object()["packages"].isArray()) {
+            m_client->get("/system/packages", [this, guard](int code, const QJsonDocument& fallback) {
+                if (guard && code == 200)
+                    m_diagnostics->setPackages(fallback.object()["packages"].toArray());
+            });
+            return;
+        }
+        auto rows = doc.object()["bundles"].toArray();
+        for (const auto& item : doc.object()["packages"].toArray())
+            rows.append(item);
+        m_diagnostics->setPackages(rows);
     });
-    m_client->get("/system/packages/install", [this](int status, const QJsonDocument& doc) {
-        if (status != 200 || !doc.isObject())
+    m_client->get("/system/packages/install", [this, guard](int status, const QJsonDocument& doc) {
+        if (!guard || status != 200 || !doc.isObject())
             return;
         m_diagnostics->setInstallJob(doc.object());
         if (doc.object()["state"].toString() == "running")
@@ -1492,35 +1504,49 @@ void SettingsPanel::installPackage(const QJsonObject& package) {
     if (!m_client || !m_client->isReady())
         return;
     const QString label = package["label"].toString(), id = package["id"].toString();
-    if (!Ui::confirmAction(this, "Install " + label + "?",
-                           label + " will be downloaded from the network (" +
-                               package["size_hint"].toString().toLower() +
-                               ") and added to Magnite Space's own packages folder. Your models, chats and "
-                               "the app itself are not changed.",
-                           "Install"))
+    const bool bundle = package["bundle"].toBool();
+    const QString action = package["action"].toString("install");
+    const QString verb = action == "remove" ? "Remove" : action == "repair" ? "Repair" : "Install";
+    QString description = action == "remove"
+        ? "Remove this optional bundle from Magnite Space's packages folder? Your models and chats will stay in place."
+        : label + " will be downloaded from the network (" + package["size_hint"].toString().toLower() +
+              ") and added to Magnite Space's own packages folder. Your models and chats stay in place.";
+    if (bundle)
+        description += " Restart Magnite Space to apply the change.";
+    if (!Ui::confirmAction(this, verb + " " + label + "?", description, verb))
         return;
-    m_client->post("/system/packages/" + QString::fromUtf8(QUrl::toPercentEncoding(id)) + "/install",
-                   QJsonObject{}, [this, label](int status, const QJsonDocument& doc) {
-                       if (status != 202 || !doc.isObject()) {
-                           setStatus(doc.object()["detail"].toString("Could not start the install."));
-                           return;
-                       }
-                       m_diagnostics->setInstallJob(doc.object());
-                       m_installPoll->start();
-                       setStatus("Installing " + label + "…");
-                   });
+    const QString encoded = QString::fromUtf8(QUrl::toPercentEncoding(id));
+    QString path = "/system/packages/" + encoded + "/install";
+    if (bundle)
+        path = QString("/system/bundles/%1/%2").arg(encoded, action);
+    QPointer<SettingsPanel> guard(this);
+    m_client->post(path, QJsonObject{}, [this, guard, label, action](int status, const QJsonDocument& doc) {
+        if (!guard)
+            return;
+        if (status != 202 || !doc.isObject()) {
+            setStatus(doc.object()["detail"].toString("Could not start the install."));
+            return;
+        }
+        m_diagnostics->setInstallJob(doc.object());
+        m_installPoll->start();
+        setStatus((action == "remove" ? "Removing " : "Installing ") + label + "…");
+    });
 }
 void SettingsPanel::cancelInstall() {
     if (!m_client || !m_client->isReady())
         return;
+    QPointer<SettingsPanel> guard(this);
     m_client->post("/system/packages/install/cancel", QJsonObject{},
-                   [this](int, const QJsonDocument&) { pollInstall(); });
+                   [guard](int, const QJsonDocument&) { if (guard) guard->pollInstall(); });
 }
 void SettingsPanel::pollInstall() {
     if (!m_client || !m_client->isReady() || m_installPolling)
         return;
     m_installPolling = true;
-    m_client->get("/system/packages/install", [this](int status, const QJsonDocument& doc) {
+    QPointer<SettingsPanel> guard(this);
+    m_client->get("/system/packages/install", [this, guard](int status, const QJsonDocument& doc) {
+        if (!guard)
+            return;
         m_installPolling = false;
         if (status != 200 || !doc.isObject())
             return;
@@ -1531,7 +1557,9 @@ void SettingsPanel::pollInstall() {
             return;
         m_installPoll->stop();
         refreshPackages();
-        if (state == "done")
+        if (state == "done" && job["restart_required"].toBool())
+            setStatus("Restart Magnite Space to apply the package changes.");
+        else if (state == "done")
             setStatus("Installed " + job["id"].toString() + ". It is ready to use.");
         else if (state == "failed")
             setStatus("Install failed. The details are shown on the package.");

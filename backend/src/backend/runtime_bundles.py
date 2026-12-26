@@ -1,0 +1,263 @@
+"""Fixed feature recipes and restart-only publication of verified optional packages."""
+from __future__ import annotations
+
+import json
+import logging
+import shutil
+import sys
+from pathlib import Path
+
+from backend import bundle_runtime as runtime
+from backend import runtime_packages as rp
+from backend.torch_wheels import HASHES
+
+# Planning estimates in decimal GB, including resolver dependencies. Recheck before each job.
+BUDGETS = {
+    "torch-cuda": ("NVIDIA PyTorch acceleration", "Use CUDA for Transformers, training and embeddings.", 6, 12),
+    "torch-ml": ("PyTorch and Transformers", "Run Transformers models and adapters.", 1, 3),
+    "training": ("Training", "Fine-tune models with LoRA.", 2, 5),
+    "rag": ("Knowledge and PDF support", "Embed documents and extract PDF text.", 2, 5),
+    "vllm": ("vLLM server", "Separate GPU serving runtime on Linux.", 9, 18),
+}
+
+
+DISTRIBUTIONS = {
+    "torch-cuda": {"torch"}, "torch-ml": {"torch", "transformers", "peft", "accelerate"},
+    "training": {"datasets", "bitsandbytes"}, "rag": {"sentence-transformers", "pypdf"}, "vllm": {"vllm"},
+}
+
+
+def root() -> Path:
+    # Disposable package cache. Do not share compiled wheels across Python ABIs.
+    return rp.packages_dir() / (".bundles-v1-" + sys.implementation.cache_tag)
+
+
+_disabled = False
+
+
+def startup_checkpoint(operation):
+    global _disabled
+    if _disabled:
+        return
+    try:
+        operation()
+    except OSError:
+        _disabled = True
+        logging.exception("Optional runtime change deferred. Restart to recover.")
+
+
+def requires_torch_check():
+    backup = root() / "rollback"
+    if (backup / "torch-ml").exists() and (root() / "torch-ml").is_dir():
+        return True
+    # Partial source installs may have torch alone, without an adapter engine.
+    return (backup / "torch-cuda").exists() and all(
+        rp.installed_version(name) for name in ("transformers", "peft")
+    )
+
+
+def active() -> dict[str, Path]:
+    if _disabled:
+        return {}
+    base = root()
+    return {key: base / key for key in runtime.LAYERS if (base / key).is_dir()}
+
+
+def vllm_path() -> Path | None:
+    return active().get("vllm")
+
+
+def torch_spec(system: str, machine: str, cuda: bool) -> str:
+    if system == "Darwin" and machine in ("arm64", "aarch64") and not cuda:
+        return "torch==2.14.0"
+    flavor = "cu130" if cuda else "cpu"
+    tag = f"cp{sys.version_info.major}{sys.version_info.minor}"
+    host = {"Windows": "win_amd64", "Linux": "manylinux_2_28_x86_64"}.get(system)
+    filename = f"torch-2.14.0%2B{flavor}-{tag}-{tag}-{host}.whl"
+    if machine not in ("x86_64", "amd64") or filename not in HASHES or sys.implementation.name != "cpython":
+        raise rp.InstallRefused(409, "No verified PyTorch wheel for this platform and Python version.")
+    return f"https://download-r2.pytorch.org/whl/{flavor}/{filename}#sha256={HASHES[filename]}"
+
+
+def needs_core(torch):
+    return torch["build"] == "missing" or bool(torch.get("missing")) or torch.get("missingAccelerate", False)
+
+
+def plan(key: str, facts: dict) -> dict[str, list[tuple[bool, list[str]]]]:
+    """Each layer has resolver groups and optional pinned additions without dependency expansion.
+
+    PyTorch dependents use the already resolved shared core instead of pulling a second torch.
+    """
+    system, machine = facts["platform"]["system"], facts["platform"]["machine"]
+    torch = facts["engines"]["torch"]
+    cuda = torch["cudaTarget"] is not None
+    layers = {}
+    if key == "rag" and sys.version_info < (3, 11):
+        raise rp.InstallRefused(409, "The pinned Knowledge bundle requires Python 3.11 or newer.")
+    if key == "vllm":
+        if system != "Linux" or machine not in ("x86_64", "amd64") or not cuda or facts["profile"] != "nvidia_large" or sys.version_info < (3, 11):
+            raise rp.InstallRefused(409, "vLLM needs Linux x86-64, Python 3.11+ and an eligible 16 GiB NVIDIA card.")
+        return {key: [(True, ["vllm==0.35.0", "torch==2.14.0"])]}
+    if key == "torch-cuda":
+        if not cuda:
+            raise rp.InstallRefused(409, "No eligible NVIDIA device.")
+        return {key: [(True, [torch_spec(system, machine, True)])]}
+
+    # A slim install needs one shared core. Subsequent feature installs only stage the additions.
+    core = "torch-ml"
+    if key == core or needs_core(torch):
+        requirements = ["transformers==5.16.1", "fsspec==2026.6.0", "safetensors==0.8.0"]
+        extensions = ["peft==0.20.0", "accelerate==1.14.0"]
+        if torch["build"] == "missing" or (root() / core / "torch").is_dir():
+            requirements.extend([torch_spec(system, machine, cuda), *extensions])
+            layers[core] = [(True, requirements)]
+        else:
+            layers[core] = [(True, [*requirements, "packaging==26.3", "psutil==7.2.2", "pyyaml==6.0.3"]),
+                            (False, extensions)]
+    if key == "training":
+        layers[key] = [(True, ["datasets==5.0.1"])]
+        if cuda and (torch["build"] in ("cuda", "missing")):
+            layers[key].append((False, ["bitsandbytes==0.50.2"]))
+    if key == "rag":
+        layers[key] = [(True, ["pypdf==6.19.0", "scikit-learn==1.9.1"]),
+                       (False, ["sentence-transformers==6.0.1"])]
+    return layers
+
+
+def expected(layers):
+    result = {}
+    for key, groups in layers.items():
+        pins = []
+        for _, specs in groups:
+            for spec in specs:
+                if spec.startswith("https://"):
+                    spec = "torch==2.14.0+" + spec.split("/")[4]
+                pins.append(spec.lower())
+        result[key] = pins
+    return result
+
+
+def command(installer, folder, deps, specs):
+    if installer.kind == "uv":
+        argv = [installer.executable, "--no-config", "pip", "install", "--python", sys.executable]
+    else:
+        argv = [sys.executable, "-I", "-B", "-m", "pip", "--isolated", "install",
+                "--disable-pip-version-check", "--no-input", "--progress-bar", "off"]
+    return [*argv, "--only-binary=:all:", "--index-url", "https://pypi.org/simple",
+            "--target", str(folder), *([] if deps else ["--no-deps"]), *specs]
+
+
+def verify_command(stage, pins):
+    return [sys.executable, "-I", "-B", runtime.__file__, "--verify", str(stage), json.dumps(pins)]
+
+
+def estimate(key, cuda, needs_core):
+    download, disk = BUDGETS[key][2:]
+    if needs_core and key in ("training", "rag"):
+        download += BUDGETS["torch-ml"][2]
+        disk += BUDGETS["torch-ml"][3]
+    if cuda and needs_core and key in ("torch-ml", "training", "rag"):
+        download += BUDGETS["torch-cuda"][2]
+        disk += BUDGETS["torch-cuda"][3]
+    return download, disk
+
+
+def rows(facts):
+    result = []
+    managed = active()
+    base = root()
+    pending = base / "pending"
+    choices = {row["id"]: row for row in facts["recommendations"]}
+    torch = facts["engines"]["torch"]
+    for key, (label, role, _, _) in BUDGETS.items():
+        staged = (pending / key).exists()
+        owned = key in managed
+        if not (owned or staged or key in choices):
+            continue
+        reason = ""
+        requires_core = needs_core(torch) or key == "torch-ml"
+        download, disk = estimate(key, bool(torch["cudaTarget"]), requires_core)
+        free = facts["disk"]["appHomeFreeBytes"]
+        recovering = _disabled or (base / "rollback").exists()
+        if recovering:
+            reason = "Restart Magnite Space to recover the previous runtime."
+        elif pending.exists():
+            reason = "Restart Magnite Space to apply pending changes."
+        elif not facts["installerAvailable"]:
+            reason = "No installer is available."
+        elif free is None or free < (disk + max(5, 2 * download)) * 10**9:
+            reason = "Insufficient or unknown free disk space."
+        else:
+            try:
+                plan(key, facts)
+            except rp.InstallRefused as exc:
+                reason = exc.detail
+        blocked_remove = key == "torch-ml" and bool({"training", "rag"} & managed.keys())
+        if blocked_remove and not reason:
+            role += " Remove Training and Knowledge bundles before removing this shared core."
+        result.append({"id": key, "label": label, "role": role, "bundle": True,
+                       "state": "pending" if staged else "installed" if owned else "missing",
+                       "size_hint": f"Estimated download {download} GB · {disk} GB installed",
+                       "downloadBytes": download * 10**9, "diskBytes": disk * 10**9,
+                       "reason": reason, "installable": not owned and not reason,
+                       "repairable": owned and not reason, "removable": owned and not pending.exists() and not recovering and not blocked_remove})
+    return result
+
+
+def request(key, action, facts):
+    if key not in BUDGETS or action not in ("install", "repair", "remove"):
+        raise rp.InstallRefused(404, "Unknown runtime bundle or action")
+    row = next((item for item in rows(facts) if item["id"] == key), None)
+    flag = {"install": "installable", "repair": "repairable", "remove": "removable"}[action]
+    if not row or not row[flag]:
+        raise rp.InstallRefused(409, (row and row["reason"]) or "This bundle action is unavailable.")
+    return {} if action == "remove" else plan(key, facts)
+
+
+def prepare_startup():
+    """Apply a fully staged transaction only at process start, before any native imports."""
+    base = root()
+    if not base.is_dir():
+        return
+    pending, backup = base / "pending", base / "rollback"
+    if backup.exists():
+        # A previous startup did not reach the engine-ready checkpoint.
+        for key in runtime.LAYERS:
+            prior = backup / key
+            if not prior.exists():
+                continue
+            current = base / key
+            if current.is_dir():
+                shutil.rmtree(current)
+            if prior.is_dir():
+                prior.rename(current)
+            else:
+                prior.unlink()
+        shutil.rmtree(pending, ignore_errors=True)
+        backup.rmdir()
+    for stage in base.glob("stage-*"):
+        shutil.rmtree(stage, ignore_errors=True)
+    if not pending.is_dir():
+        return
+    backup.mkdir()
+    for key in runtime.LAYERS:
+        incoming, current = pending / key, base / key
+        if not incoming.exists():
+            continue
+        if current.is_dir():
+            current.rename(backup / key)
+        else:
+            (backup / key).touch()
+        if incoming.is_dir():
+            incoming.rename(current)
+        else:
+            incoming.unlink()  # removal request
+    pending.rmdir()
+
+
+def finish_startup():
+    backup = root() / "rollback"
+    if backup.is_dir():
+        retired = root() / "stage-retired"
+        backup.rename(retired)
+        shutil.rmtree(retired, ignore_errors=True)

@@ -286,7 +286,7 @@ struct Fixture : QTcpServer {
     bool serveActiveTraining = false;
     bool designPreview = false;
     QString pastRunName;   // set by a check to give the finished design-preview run a long name
-    bool packageInstallRunning = false;
+    QString runningPackage;
     bool hubSignedIn = false;
     bool emptyTrainingJobs = false;
     bool includeSubmittedTraining = false;
@@ -493,10 +493,11 @@ struct Fixture : QTcpServer {
                     }
                     else if (path == "/system/info") body=R"({"version":"v0.1-preview","system":"Fixture OS","architecture":"test","python":"3.12","engines":{"llama.cpp":"test","vLLM":null,"torch":null,"PEFT":null},"device":{"device":"Fixture CPU","kind":"RAM","total_bytes":17179869184,"accelerator":"SYSTEM"}})";
                     else if (path == "/system/gpu") body=R"({"card":{"name":"AMD Radeon RX 7800 XT","vendor":"amd","total_bytes":17179869184},"llama":"vulkan","use_gpu":true,"restart_needed":false,"training":null})";
-                    else if (path == "/system/packages/install" && method == "GET") body=QJsonDocument(QJsonObject{{"id",packageInstallRunning?QJsonValue("torch"):QJsonValue()},{"state",packageInstallRunning?"running":"idle"},{"log_tail",""}}).toJson();
-                    else if (path == "/system/packages/torch/install" && method == "POST") { packageInstallRunning=true; status=202; body=R"({"id":"torch","state":"running","log_tail":""})"; }
-                    else if (path == "/system/packages/install/cancel" && method == "POST") { packageInstallRunning=false; body=R"({"cancelled":true})"; }
-                    else if (path == "/system/packages") body=R"({"packages":[{"id":"llama.cpp","label":"llama.cpp","role":"Chat engine for GGUF models","installed_version":"0.3.35","state":"installed","reason":null,"size_hint":"May compile on install","installable":false},{"id":"vLLM","label":"vLLM","role":"High-throughput GPU model server","installed_version":null,"state":"unsupported","reason":"Not available on macOS","size_hint":"Several GB","installable":false},{"id":"torch","label":"PyTorch","role":"Training, adapters and Transformers inference","installed_version":null,"state":"missing","reason":null,"size_hint":"Large download, from 200 MB to several GB","installable":true},{"id":"PEFT","label":"PEFT","role":"LoRA adapters for Transformers models","installed_version":null,"state":"blocked","reason":"Needs PyTorch first","size_hint":"Small, but pulls in PyTorch dependencies","installable":false}]})";
+                    else if (path == "/system/packages/install" && method == "GET") body=QJsonDocument(QJsonObject{{"id",!runningPackage.isEmpty()?QJsonValue(runningPackage):QJsonValue()},{"state",!runningPackage.isEmpty()?"running":"idle"},{"log_tail",""}}).toJson();
+                    else if (path == "/system/packages/torch/install" && method == "POST") { runningPackage="torch"; status=202; body=R"({"id":"torch","state":"running","log_tail":""})"; }
+                    else if (path == "/system/packages/install/cancel" && method == "POST") { runningPackage.clear(); body=R"({"cancelled":true})"; }
+                    else if (path == "/system/bundles/rag/install" && method == "POST") { runningPackage="rag"; status=202; body=R"({"id":"rag","state":"running","log_tail":""})"; }
+                    else if (path == "/system/capabilities") body=R"({"bundles":[{"id":"rag","label":"Knowledge","bundle":true,"state":"missing","size_hint":"3 GB","installable":true}],"packages":[{"id":"llama.cpp","label":"llama.cpp","role":"Chat engine for GGUF models","installed_version":"0.3.35","state":"installed","reason":null,"size_hint":"May compile on install","installable":false},{"id":"vLLM","label":"vLLM","role":"High-throughput GPU model server","installed_version":null,"state":"unsupported","reason":"Not available on macOS","size_hint":"Several GB","installable":false},{"id":"torch","label":"PyTorch","role":"Training, adapters and Transformers inference","installed_version":null,"state":"missing","reason":null,"size_hint":"Large download, from 200 MB to several GB","installable":true},{"id":"PEFT","label":"PEFT","role":"LoRA adapters for Transformers models","installed_version":null,"state":"blocked","reason":"Needs PyTorch first","size_hint":"Small, but pulls in PyTorch dependencies","installable":false}]})";
                     else if (path == "/system/huggingface" || path == "/system/huggingface/token") {
                         if (method == "PUT") hubSignedIn = true;
                         else if (method == "DELETE") hubSignedIn = false;

@@ -8,7 +8,7 @@ import sys
 
 import psutil
 
-from backend import runtime_packages
+from backend import runtime_bundles, runtime_packages
 from backend.gpu import devices, llama_libs
 from backend.training.telemetry import chip_name
 
@@ -16,14 +16,6 @@ from backend.training.telemetry import chip_name
 _TORCH = ("torch", "transformers", "peft", "accelerate")
 _FEATURES = {"torch-ml": _TORCH, "training": (*_TORCH, "datasets"),
              "rag": (*_TORCH, "sentence-transformers", "pypdf")}
-# Rough decimal GB budgets. Replace with sizes from pinned recipes before offering downloads.
-_BUDGETS = {
-    "torch-cuda": ("NVIDIA PyTorch acceleration", "Use CUDA for Transformers, training and embeddings.", 3, 8),
-    "torch-ml": ("PyTorch and Transformers", "Run Transformers models and adapters.", 1, 3),
-    "training": ("Training", "Fine-tune models with LoRA.", 2, 5),
-    "rag": ("Knowledge and PDF support", "Embed documents and extract PDF text.", 2, 5),
-    "vllm": ("vLLM", "Advanced GPU serving on Linux.", 5, 12),
-}
 
 
 def _nvidia(card: devices.NvidiaCard) -> dict:
@@ -74,25 +66,15 @@ def _recommendations(missing: set[str], torch: dict, vllm: bool, apple: bool,
     target = torch["cudaTarget"]
 
     def add(key: str, packages: tuple[str, ...], recommended: bool = False):
-        label, reason, download, disk = _BUDGETS[key]
+        label, reason, *_ = runtime_bundles.BUDGETS[key]
+        download, disk = runtime_bundles.estimate(key, bool(target), bool(missing.intersection(_TORCH)))
         if packages == ("bitsandbytes",):
             reason = "Add bitsandbytes for optional 4-bit and 8-bit QLoRA training."
-        if key in _FEATURES and "torch" in missing and target:
-            # Include CUDA torch once, in the selected feature's budget.
-            download += _BUDGETS["torch-cuda"][2]
-            disk += _BUDGETS["torch-cuda"][3]
         minimum = (disk + max(5, 2 * download)) * 10**9
         enough = free is not None and free >= minimum
-        if not installer:
-            blocked = "No installer is available."
-        elif not enough:
-            blocked = "Insufficient or unknown free disk space."
-        else:
-            blocked = "Bundle installation is not available in this build."
         rows.append({"id": key, "label": label, "reason": reason, "packages": list(packages),
                      "downloadBytes": download * 10**9, "diskBytes": disk * 10**9, "estimated": True,
-                     "recommended": recommended and installer and enough, "diskSufficient": enough,
-                     "installable": False, "blockedReason": blocked})
+                     "recommended": recommended and installer and enough, "diskSufficient": enough})
 
     if target and torch["build"] == "cpu":
         add("torch-cuda", ("torch",), True)
@@ -169,7 +151,7 @@ def report(disk: dict) -> dict:
                  card=graphics["card"], use_gpu=use_gpu, restart_needed=graphics["restart_needed"])
     torch = engine("torch", "torch_peft_ok", ("torch", "transformers", "peft"))
     build, cuda = _torch_build(torch["version"], apple)
-    torch.update(build=build, cudaBuild=cuda, cudaTarget=target,
+    torch.update(build=build, cudaBuild=cuda, cudaTarget=target, missingAccelerate="accelerate" in missing,
                  gpuCapable=None if build in ("unknown", "missing") else build in ("cuda", "mps"))
     vllm = engine("vLLM", "vllm_ok", ("vllm",))
     vllm["supported"] = system == "Linux" and target is not None
@@ -194,10 +176,20 @@ def report(disk: dict) -> dict:
         warnings.append("Free disk space is insufficient or unknown for some bundles.")
     if profile == "cpu_only" and "torch" in missing:
         warnings.append("Training on the CPU can be slow.")
-    return {"platform": {"system": system, "machine": machine, "python": platform.python_version(),
+    facts = {"platform": {"system": system, "machine": machine, "python": platform.python_version(),
                          "appleSilicon": apple},
             "cpu": {"name": chip_name(), "logicalCores": psutil.cpu_count()},
             "gpus": _inventory(listed, cards, apple), "profile": profile,
             "memory": memory, "disk": disk, "packages": packages,
             "engines": {"llamacpp": llama, "torch": torch, "vllm": vllm},
             "installerAvailable": installer, "recommendations": choices, "warnings": warnings}
+    facts["bundles"] = runtime_bundles.rows(facts)
+    by_id = {row["id"]: row for row in facts["bundles"]}
+    for choice in choices:
+        row = by_id[choice["id"]]
+        choice.update(installable=row["installable"], blockedReason=row["reason"] or None,
+                      recommended=choice["recommended"] and row["installable"])
+    for package in packages:
+        if package["installable"] and package["id"] == "vLLM":
+            package.update(installable=False, reason="Use the separate vLLM bundle on eligible Linux systems.")
+    return facts
