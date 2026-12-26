@@ -58,6 +58,7 @@ class InferenceSupervisor:
         self.engine_override = int(os.environ.get("MAGNITE_ENGINE_OVERRIDE", engine_override))
         # Settings' Context size for the next load, in tokens; 0 leaves it to each engine.
         self.context_size = _context_size(os.environ.get("MAGNITE_CONTEXT_SIZE"))
+        self.use_gpu = os.environ.get("MAGNITE_USE_GPU") != "0"   # Settings' switch, for the next llama.cpp load
         self._adapter_store: Optional[AdapterStore] = None
         self.active_adapter: Optional[AdapterRecord] = None
 
@@ -114,7 +115,7 @@ class InferenceSupervisor:
                 available=self.llamacpp_ok,
                 selected=(preferred == "llamacpp"),
                 description="Local serving via llama.cpp (CPU/GPU)",
-                detail=("GPU: " + self.gpu_detail) if self.has_gpu else "CPU-only",
+                detail=("GPU: " + self.gpu_detail) if self.has_gpu and self.use_gpu else "CPU-only",
             ),
             EngineInfo(
                 name="torch",
@@ -139,7 +140,8 @@ class InferenceSupervisor:
         return LlamaCppEngine(
             model_ref,
             n_ctx=self.llamacpp_context(),
-            fit_gpu=self.has_gpu and self.llamacpp_ok,
+            fit_gpu=self.has_gpu and self.llamacpp_ok and self.use_gpu,
+            use_gpu=self.use_gpu,
         )
 
     def _resolve_engine(self, requested: str | None, model_ref: str | None = None) -> tuple[str, str]:

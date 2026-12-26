@@ -11,6 +11,7 @@ import time
 import uvicorn
 
 from backend import local_access
+from backend.gpu import llama_libs
 from backend.inference.engines.streaming import abort_all_streams
 from backend.paths import app_home
 from backend.routes.blueprints import stop_blueprint_runs
@@ -132,6 +133,7 @@ def main():
     except OSError:
         pass   # diagnostics only
 
+    llama_libs.select()   # before anything imports llama_cpp: its libraries are fixed from then on
     port = args.port if args.port else find_free_port()
     print(f"Magnite Space backend starting on http://127.0.0.1:{port}", file=sys.stderr)
     def request_shutdown():

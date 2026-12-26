@@ -412,7 +412,7 @@ class RouteTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_context_size_setting_reaches_every_engine_that_reserves_it(self):
         reply = await self.client.post("/inference/settings", json={"context_size": 16384})
-        self.assertEqual(reply.json(), {"engine_override": 0, "context_size": 16384})
+        self.assertEqual(reply.json(), {"engine_override": 0, "context_size": 16384, "use_gpu": True})
         self.assertEqual(self.sup.make_engine("llamacpp", "m.gguf").n_ctx, 16384)
         self.assertEqual(self.sup.make_engine("ollama", "m").requested_context, 16384)
         self.assertEqual(self.sup.make_engine("vllm", "m").requested_context, 16384)
