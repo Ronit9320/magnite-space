@@ -50,12 +50,12 @@ void GraphicsCardView::render() {
     const QString llama = m_state["llama"].toString();
     // The service says what is possible; the switch beside this text says what is wanted.
     if (!m_useGpu)
-        m_status->setText("Switched off. GGUF chat runs on the processor.");
+        m_status->setText("Switched off. GGUF models run on the processor.");
     else if (m_state["restart_needed"].toBool())
         m_status->setText("Restart Magnite Space to use this card.");
     else if (llama == "cpu")
-        m_status->setText("GGUF chat runs on the processor. This installation cannot use this card.");
+        m_status->setText("GGUF models run on the processor. This installation cannot use this card.");
     else
-        m_status->setText(QString("GGUF chat runs on this card%1.")
+        m_status->setText(QString("GGUF models run on this card%1.")
                               .arg(llama == "vulkan" ? " (Vulkan)" : llama == "cuda" ? " (CUDA)" : llama == "metal" ? " (Metal)" : ""));
 }

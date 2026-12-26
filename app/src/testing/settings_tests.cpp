@@ -435,13 +435,13 @@ int runSettingsChecks(BackendClient* client, const QString& captures) {
             check(view && toggle, "Runtime has a graphics card section");
             if (view && toggle) {
                 check(view->cardName() == "AMD Radeon RX 7800 XT" &&
-                          view->statusText() == "GGUF chat runs on this card (Vulkan)." && toggle->isEnabled() &&
+                          view->statusText() == "GGUF models run on this card (Vulkan)." && toggle->isEnabled() &&
                           toggle->isChecked(), "the section names the card and what runs on it");
                 int saved = 0;
                 const auto link = QObject::connect(&panel, &SettingsPanel::settingsChanged, &panel, [&saved] { ++saved; });
                 toggle->setChecked(false);
                 check(!QSettings().value("engine/useGpu", true).toBool() && saved == 1 &&
-                          view->statusText() == "Switched off. GGUF chat runs on the processor.",
+                          view->statusText() == "Switched off. GGUF models run on the processor.",
                       "switching the card off saves and says so at once");
                 toggle->setChecked(true);
                 QObject::disconnect(link);
@@ -454,7 +454,7 @@ int runSettingsChecks(BackendClient* client, const QString& captures) {
                     SettingsPanel again;
                     auto* fresh = again.findChild<GraphicsCardView*>();
                     fresh->setState(QJsonDocument::fromJson(R"({"card":{"name":"RTX 3050"},"llama":"cpu","use_gpu":false,"restart_needed":true})").object());
-                    check(fresh->statusText() == "Switched off. GGUF chat runs on the processor.",
+                    check(fresh->statusText() == "Switched off. GGUF models run on the processor.",
                           "a card switched off before the start reads as switched off");
                     again.findChild<QCheckBox*>("useGpuToggle")->setChecked(true);
                     check(fresh->statusText() == "Restart Magnite Space to use this card.",
