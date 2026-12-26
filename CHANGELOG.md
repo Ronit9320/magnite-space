@@ -7,6 +7,10 @@
 - An Adapters tab on every model page in Discover: LoRA adapters published on
   Hugging Face for that model, downloaded into Library → Adapters. Only standard
   (safetensors) adapters for now; GGUF adapters are listed but cannot be used yet.
+- GGUF chat runs on NVIDIA, AMD and separate Intel graphics cards in the Linux and
+  Windows packages, through Vulkan. Without a usable card or driver it runs on the
+  processor as before. AMD and Intel cards are not tested on real hardware yet.
+- Settings → Runtime → Graphics card: which card is used, and a switch to turn it off.
 
 ### Fixed
 
@@ -14,6 +18,8 @@
   already in the Library is marked as an adapter and can be deleted.
 - A repository that holds a model and a smaller LoRA file loads the model.
 - A GGUF model that llama.cpp cannot open names its architecture in the message.
+- Training estimates and the default embedding model no longer count on an NVIDIA
+  card that the installed PyTorch cannot use.
 
 ## v0.3-preview — magnite-spacev0.3 (not released yet)
 
