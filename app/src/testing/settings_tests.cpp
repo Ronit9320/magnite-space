@@ -7,7 +7,9 @@
 #include "panels/modelcard.h"
 #include "panels/chatpanel.h"
 #include "panels/chatstore.h"
+#include "panels/graphicscard.h"
 #include "panels/settingspanel.h"
+#include "textformat.h"
 #include "theme.h"
 #include "widgets/busydots.h"
 #include "widgets/settingssummary.h"
@@ -424,6 +426,55 @@ int runSettingsChecks(BackendClient* client, const QString& captures) {
         pump(100);
     check(client && client->isReady(), "fixture backend is connected for the runtime-package flow");
     if (client && client->isReady()) {
+        {   // Settings → Runtime → Graphics card, from the service and with every state it can report.
+            panel.selectCategory(3);
+            panel.refreshDetails();
+            pump(400);
+            auto* view = panel.findChild<GraphicsCardView*>();
+            auto* toggle = panel.findChild<QCheckBox*>("useGpuToggle");
+            check(view && toggle, "Runtime has a graphics card section");
+            if (view && toggle) {
+                check(view->cardName() == "AMD Radeon RX 7800 XT" &&
+                          view->statusText() == "GGUF chat runs on this card (Vulkan)." && toggle->isEnabled() &&
+                          toggle->isChecked(), "the section names the card and what runs on it");
+                int saved = 0;
+                const auto link = QObject::connect(&panel, &SettingsPanel::settingsChanged, &panel, [&saved] { ++saved; });
+                toggle->setChecked(false);
+                check(!QSettings().value("engine/useGpu", true).toBool() && saved == 1 &&
+                          view->statusText() == "Switched off. GGUF chat runs on the processor.",
+                      "switching the card off saves and says so at once");
+                toggle->setChecked(true);
+                QObject::disconnect(link);
+                const auto state = [&](const char* json) { view->setState(QJsonDocument::fromJson(json).object()); };
+                state(R"({"card":{"name":"RTX <b>3050</b>"},"llama":"cpu","use_gpu":true,"restart_needed":true})");
+                check(view->statusText() == "Restart Magnite Space to use this card." && view->cardName() == "RTX <b>3050</b>",
+                      "a card switched on after the start asks for a restart, and its name is plain text");
+                {   // Switched off, saved, and the app started again: the sentence follows the switch, not the default.
+                    QSettings().setValue("engine/useGpu", false);
+                    SettingsPanel again;
+                    auto* fresh = again.findChild<GraphicsCardView*>();
+                    fresh->setState(QJsonDocument::fromJson(R"({"card":{"name":"RTX 3050"},"llama":"cpu","use_gpu":false,"restart_needed":true})").object());
+                    check(fresh->statusText() == "Switched off. GGUF chat runs on the processor.",
+                          "a card switched off before the start reads as switched off");
+                    again.findChild<QCheckBox*>("useGpuToggle")->setChecked(true);
+                    check(fresh->statusText() == "Restart Magnite Space to use this card.",
+                          "switching it on then asks for a restart at once");
+                    QSettings().setValue("engine/useGpu", true);
+                }
+                state(R"({"card":{"name":"RTX 3050"},"llama":"cpu","use_gpu":true,"restart_needed":false})");
+                check(view->statusText().contains("cannot use this card"), "an installation without card support says so");
+                state(R"({"card":null,"llama":"cpu","use_gpu":true,"restart_needed":false})");
+                check(view->cardName() == "No supported graphics card found" &&
+                          view->statusText() == "Models run on the processor." && !toggle->isEnabled(),
+                      "without a card there is nothing to switch");
+                panel.refreshDetails();
+                pump(400);
+                check(toggle->isEnabled(), "a card found later enables the switch");
+                check(TextFit::clippedText(view).isEmpty(), "the graphics card text is not cut off");
+            }
+            check(isGraphicsCard("VULKAN") && isGraphicsCard("CUDA") && !isGraphicsCard("SYSTEM"),
+                  "the Model Hub counts any vendor's card as a graphics card");
+        }
         // The panel end to end: confirm, install, see progress, cancel.
         panel.selectCategory(6);
         panel.refreshDetails();

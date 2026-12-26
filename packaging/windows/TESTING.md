@@ -9,7 +9,7 @@ separately.
 
 Run `Magnite-v0.3-preview-windows-x86_64-setup.exe`. It installs per user under
 `%LOCALAPPDATA%\Programs\Magnite`, without administrator rights. Qt, OpenSSL,
-the MSVC runtime and an isolated Python CPU runtime are bundled. Host Python is
+the MSVC runtime and an isolated Python runtime are bundled (CPU PyTorch; llama.cpp for the CPU and, through Vulkan, graphics cards). Host Python is
 not needed. Models are downloaded separately.
 
 Settings → Updates checks for newer previews. The app verifies the signed update

@@ -31,9 +31,9 @@ It checks one source SHA and passes that exact SHA to reusable native jobs:
 
 | Job | Native runner | Output |
 | --- | --- | --- |
-| `build-linux.yml` | Ubuntu 22.04 x86-64 | CPU AppImage, glibc ≤ 2.35 |
+| `build-linux.yml` | Ubuntu 22.04 x86-64 | AppImage, glibc ≤ 2.35; CPU PyTorch, llama.cpp for CPU and Vulkan |
 | `build-macos.yml` | macOS 15 ARM (`uname -m` must be arm64) | Ad-hoc-signed app in a DMG plus the same bundle zipped for in-app updates, declared macOS 14 minimum |
-| `build-windows.yml` | Windows Server 2022 x64, MSVC 2022 | Unsigned per-user CPU installer |
+| `build-windows.yml` | Windows Server 2022 x64, MSVC 2022 | Unsigned per-user installer; CPU PyTorch, llama.cpp for CPU and Vulkan |
 
 Runner labels follow the
 [GitHub runner reference](https://docs.github.com/en/actions/reference/runners/github-hosted-runners).

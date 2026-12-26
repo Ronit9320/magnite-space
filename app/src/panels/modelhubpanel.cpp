@@ -1707,7 +1707,7 @@ void ModelHubPanel::updateEstimate() {
     explanation += cacheKnown ? "Includes an estimated FP16 KV cache for one sequence. Allow additional runtime memory." : "KV cache is unknown. Allow additional cache and runtime memory.";
     // Every device gets a verdict: NVIDIA VRAM, Apple unified memory and plain system RAM all
     // report total and used bytes. Without a known KV cache only "too large" can be said for sure.
-    const bool gpu = m_telemetry.value("accelerator").toString() == "CUDA";
+    const bool gpu = isGraphicsCard(m_telemetry.value("accelerator").toString());
     const double available = m_telemetry.value("used_bytes").isDouble() ? capacity - m_telemetry.value("used_bytes").toDouble() : 0;
     auto fit = ModelFacts::memoryFit(static_cast<double>(total), available);
     if (!cacheKnown && fit != ModelFacts::Fit::TooLarge) fit = ModelFacts::Fit::Unknown;
@@ -1835,7 +1835,7 @@ void ModelHubPanel::showDeviceDetails() {
             return value.isDouble() ? QString::number(value.toDouble(), 'f', 0) + suffix : QString("Not reported");
         };
         // Plain names; a reading the system does not report is left out rather than listed as missing.
-        const bool gpu = m_telemetry.value("accelerator").toString() == "CUDA";
+        const bool gpu = isGraphicsCard(m_telemetry.value("accelerator").toString());
         const QString kind = m_telemetry.value("kind").toString();
         for (const auto &entry : QList<QPair<QString, QString>>{
                  {gpu ? "Graphics card" : "Chip", known(m_telemetry.value("device").toString())},

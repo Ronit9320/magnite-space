@@ -3,7 +3,7 @@
 This is an unfinished Linux x86-64 development preview (magnite-spacev0.3).
 Blueprints and Tool mode are included for the first time.
 
-The package contains Qt, isolated Python, CPU llama.cpp/PyTorch, LoRA/PEFT and
+The package contains Qt, isolated Python, llama.cpp for the processor and (through Vulkan) graphics cards, CPU PyTorch, LoRA/PEFT and
 RAG dependencies. It excludes model weights, CUDA, vLLM and Ollama. Initial model
 and embedding downloads require internet access. CPU training suits small tests.
 

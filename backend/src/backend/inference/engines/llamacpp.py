@@ -28,13 +28,14 @@ class LlamaCppEngine(BaseEngine):
     name = "llamacpp"
 
     def __init__(self, model_ref: str, n_ctx: int = DEFAULT_CONTEXT, n_threads: int = 0,
-                 n_gpu_layers: int = 0, fit_gpu: bool = False):
+                 n_gpu_layers: int = 0, fit_gpu: bool = False, use_gpu: bool = True):
         super().__init__(model_ref)
         self.n_ctx = n_ctx
         self.n_threads = n_threads
         self.n_gpu_layers = n_gpu_layers
         # Choose n_gpu_layers at load time from the model's size and the free GPU memory.
         self.fit_gpu = fit_gpu
+        self.use_gpu = use_gpu
         self._llm = None
 
     @staticmethod
@@ -110,6 +111,8 @@ class LlamaCppEngine(BaseEngine):
 
     def _create(self, factory, path: str):
         options = dict(model_path=path, n_ctx=self.n_ctx, n_threads=self.n_threads or None, verbose=False)
+        if not self.use_gpu:   # with no layers on the card, llama.cpp would still use it for long prompts
+            options.update(offload_kqv=False, op_offload=False)
         try:
             return factory(n_gpu_layers=self.n_gpu_layers, **options)
         except ValueError:

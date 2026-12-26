@@ -68,6 +68,9 @@ transitive SBOM**. Package contents may include separately licensed components.
 | safetensors | 0.8.0 | Apache Software License |
 | pypdf | 6.19.0 | BSD-3-Clause |
 
+Linux and Windows packages contain llama.cpp's libraries twice, the second set built with Vulkan support. They are
+under the same MIT licence. The Vulkan SDK used to build them and the Vulkan loader are not distributed.
+
 Optional vLLM and Ollama are not installed by the declared backend extras; review
 their selected distributions separately if they become bundled. Before binary
 distribution, enumerate transitive/native libraries and include their applicable

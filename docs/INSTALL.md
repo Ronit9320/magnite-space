@@ -18,8 +18,10 @@ from Settings → Updates. Source builds are described below.
 Compare each download with the release's `SHA256SUMS` before opening it. The
 macOS and Windows packages are not signed with Apple or Microsoft certificates
 yet, so both systems warn on first launch; the linked guides explain the steps.
-Linux and Windows packages run models on the CPU; the macOS package uses the
-Apple GPU (Metal/MPS). Blueprints and Tool mode are included from v0.3-preview on;
+Linux and Windows packages up to v0.3-preview run models on the CPU. Later ones run
+GGUF chat on an NVIDIA, AMD or separate Intel graphics card when its normal driver is
+installed (it includes Vulkan), and everything else on the CPU. The macOS package uses
+the Apple GPU (Metal/MPS). Blueprints and Tool mode are included from v0.3-preview on;
 their packages carry the Node.js and Pi that Tool mode needs.
 
 ## Requirements
