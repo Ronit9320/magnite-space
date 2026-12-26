@@ -7,12 +7,15 @@ from pathlib import Path
 import subprocess
 import sys
 
+from backend.gpu import devices
 from backend.training.schemas import TrainingConfig
 
 
 def memory_budget() -> dict:
-    """Probe free NVIDIA memory, otherwise report system/unified memory."""
+    """Free memory of the NVIDIA card PyTorch can use, otherwise system/unified memory."""
     try:
+        if devices.torch_cuda_build() is None:   # a processor build trains in system memory, card or not
+            raise OSError("PyTorch cannot use an NVIDIA card")
         result = subprocess.run(
             ["nvidia-smi", "--query-gpu=memory.free,memory.total", "--format=csv,noheader,nounits"],
             capture_output=True, text=True, timeout=2, check=True)

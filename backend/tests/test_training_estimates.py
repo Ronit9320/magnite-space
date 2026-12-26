@@ -67,7 +67,8 @@ class ResourceEstimateTests(unittest.TestCase):
 
 class EstimateProbeTests(unittest.TestCase):
     def test_nvidia_probe_uses_one_device_not_sum_of_gpus(self):
-        with patch("backend.training.estimates.subprocess.run") as run:
+        with patch("backend.gpu.devices.torch_cuda_build", return_value="13.0"), \
+             patch("backend.training.estimates.subprocess.run") as run:
             run.return_value.stdout = "4096, 8192\n8192, 16384\n"
             result = memory_budget()
         self.assertEqual(result["available_bytes"], 4096*1024**2)

@@ -4,8 +4,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 import re
-import subprocess
 import sys
+
+from backend.gpu import devices
 
 # Kept free on the GPU for llama.cpp's compute buffers and whatever else is on screen.
 GPU_RESERVE_BYTES = 768 * 1024**2
@@ -80,14 +81,12 @@ def free_gpu_bytes() -> int:
 
         # Unified memory. Metal's own limit is about two thirds of it.
         return int(psutil.virtual_memory().total * 0.66)
-    try:
-        out = subprocess.run(["nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits"],
-                             capture_output=True, text=True, timeout=5)
-        if out.returncode:
-            return 0
-        return sum(int(line) for line in out.stdout.split() if line.isdigit()) * 1024**2
-    except (OSError, subprocess.SubprocessError):
+    card = devices.llama_gpu()
+    if card is not None and card.vendor != "nvidia":
+        return devices.free_llama_bytes()
+    if card is None and devices.llama_devices() is not None:
         return 0
+    return sum(nvidia.free_bytes for nvidia in devices.nvidia_cards())
 
 
 def layers_that_fit(info: GgufInfo, weights: int, n_ctx: int, free: int) -> int:

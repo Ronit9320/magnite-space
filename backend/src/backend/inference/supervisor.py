@@ -19,6 +19,7 @@ from backend.inference.engines.vllm import VllmEngine
 from backend.inference.engines.ollama import OllamaEngine, is_running as ollama_running
 from backend.inference.engines.streaming import run_blocking
 from backend.inference.schemas import EngineInfo, InferenceStatus
+from backend.gpu import devices
 from backend.models.adapterfiles import ADAPTER_NOT_MODEL, is_adapter_only
 from backend.models.resolution import gguf_file, resolve_base_offline
 
@@ -26,23 +27,19 @@ logger = logging.getLogger(__name__)
 
 
 def detect_gpu() -> tuple[bool, str]:
-    """Return (has_usable_gpu, detail). Prefers an NVIDIA GPU via nvidia-smi."""
+    """Whether llama.cpp has a graphics card to use, and which."""
     if sys.platform == "darwin" and platform.machine().lower() in ("arm64", "aarch64"):
         return True, "Apple Silicon (Metal/MPS)"
-    try:
-        import subprocess
-
-        out = subprocess.run(
-            ["nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader"],
-            capture_output=True, text=True, timeout=5,
-        )
-        if out.returncode == 0 and out.stdout.strip():
-            return True, out.stdout.strip().splitlines()[0].strip()
+    cards = devices.nvidia_cards()
+    listed = devices.llama_devices()
+    if listed is None:   # nobody asked llama.cpp: a source checkout, where an NVIDIA card is what counts
+        if cards:
+            return True, f"{cards[0].name}, {cards[0].total_bytes // devices.MIB} MiB"
         return False, "No NVIDIA GPU detected"
-    except FileNotFoundError:
-        return False, "nvidia-smi not found"
-    except Exception as exc:  # noqa: BLE001
-        return False, str(exc)
+    card = devices.llama_gpu()
+    if card is None:
+        return False, "No supported graphics card detected"
+    return True, f"{card.name}, {card.total_bytes // devices.MIB} MiB"
 
 
 def _context_size(value: str | None) -> int:
@@ -67,6 +64,7 @@ class InferenceSupervisor:
         has_gpu, gpu_detail = detect_gpu()
         self.has_gpu = has_gpu
         self.gpu_detail = gpu_detail
+        self.has_nvidia = sys.platform != "darwin" and bool(devices.nvidia_cards())   # vLLM runs on nothing else
         self.llamacpp_ok = LlamaCppEngine.is_available()
         self.vllm_ok = VllmEngine.is_available()
         self.torch_peft_ok = TorchPeftEngine.is_available()
@@ -89,7 +87,7 @@ class InferenceSupervisor:
             return "vllm"
         if self.engine_override == 2:
             return "llamacpp"
-        if self.has_gpu and self.vllm_ok and sys.platform != "darwin":
+        if self.has_nvidia and self.vllm_ok:
             return "vllm"
         if self.llamacpp_ok:
             return "llamacpp"
@@ -109,7 +107,7 @@ class InferenceSupervisor:
                 available=self.vllm_ok,
                 selected=(preferred == "vllm"),
                 description="Local GPU serving (requires vLLM)",
-                detail=("GPU: " + self.gpu_detail) if (self.vllm_ok and self.has_gpu) else "Not installed",
+                detail=("GPU: " + self.gpu_detail) if (self.vllm_ok and self.has_nvidia) else "Not installed",
             ),
             EngineInfo(
                 name="llamacpp",
@@ -134,7 +132,7 @@ class InferenceSupervisor:
         if engine_name == "ollama":
             return OllamaEngine(model_ref, context_size=self.context_size)
         if engine_name == "vllm":
-            gpu_util = 0.85 if self.has_gpu else 0.0
+            gpu_util = 0.85 if self.has_nvidia else 0.0
             return VllmEngine(model_ref, gpu_memory_utilization=gpu_util, context_size=self.context_size)
         if engine_name != "llamacpp":
             raise ValueError(f"Unsupported inference engine: {engine_name}")
@@ -167,7 +165,7 @@ class InferenceSupervisor:
         if ref and os.path.isdir(ref) and not requested and not self.engine_override:
             if gguf_file(Path(ref)) is not None:
                 return "llamacpp", ref
-            return ("vllm" if self.has_gpu and self.vllm_ok else "torch"), ref
+            return ("vllm" if self.has_nvidia and self.vllm_ok else "torch"), ref
         if requested:
             return requested, (ref or "")
         prefer = self._preferred_engine_name()

@@ -99,6 +99,13 @@ def _device_readings() -> dict:
                 "temperature_c": temperature, "power_w": power,
                 "detail": "Device-wide readings. Other processes may also use this GPU."}
     except (OSError, ValueError, StopIteration, subprocess.SubprocessError):
+        from backend.gpu import devices
+        card = devices.llama_gpu()
+        if card is not None:
+            return {"device": card.name, "kind": "VRAM", "accelerator": "VULKAN", "total_bytes": card.total_bytes,
+                    "used_bytes": max(0, card.total_bytes - card.free_bytes),
+                    "utilization_percent": None, "temperature_c": None, "power_w": None,
+                    "detail": "Device-wide memory. This card does not report its load or temperature here."}
         from backend.training.estimates import memory_budget
         memory = memory_budget()
         total, available = memory.get("total_bytes"), memory.get("available_bytes")
