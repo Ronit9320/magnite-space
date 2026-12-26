@@ -580,6 +580,24 @@ void MainWindow::setupUi() {
     m_settingsPanel->setBackendClient(m_backendClient);
     m_settingsPanel->setChatContext(m_chatStore,m_chatPanel);
     m_settingsPanel->setRuntimeLogs([this]{return m_backend->recentLogs();});
+    const auto openGraphics = [this] {
+        m_settingsWindow->openSettings();
+        m_settingsPanel->showGraphicsCard();
+    };
+    connect(m_chatPanel, &ChatPanel::graphicsSettingsRequested, this, openGraphics);
+    connect(m_trainingPanel, &TrainingPanel::runtimeSetupRequested, this,
+            [this] { m_settingsPanel->showRuntimeSetup(this, "training"); });
+    connect(m_ragPanel, &RagPanel::runtimeSetupRequested, this,
+            [this] { m_settingsPanel->showRuntimeSetup(this, "rag"); });
+    connect(m_backendClient, &BackendClient::runtimeHelpAvailable, this, [this, openGraphics](const QString& feature) {
+        if (feature == "graphics") {
+            showToast("GGUF load failed after retrying without GPU layers.", "error", "Graphics card", openGraphics);
+            return;
+        }
+        const auto message = feature == "rag" ? "Knowledge or PDF support is unavailable."
+                                              : "PyTorch and Transformers are unavailable.";
+        showToast(message, "error", "Set up", [this, feature] { m_settingsPanel->showRuntimeSetup(this, feature); });
+    });
     connect(m_settingsPanel,&SettingsPanel::modelsRequested,this,[this]{m_settingsWindow->accept();openModels(ModelsTab::Library);});
     auto *settingsKey=new QShortcut(Shortcuts::settings(),this);
     connect(settingsKey,&QShortcut::activated,this,[this]{switchPanel(PanelSettings);});

@@ -49,6 +49,12 @@ def _context_size(value: str | None) -> int:
     return size if 512 <= size <= 1_048_576 else 0
 
 
+class TorchUnavailable(RuntimeError):
+    def __init__(self):
+        super().__init__("Transformers and adapters require the ML runtime. "
+                         "Open Settings → Runtime → Set up runtime → PyTorch and Transformers.")
+
+
 class InferenceSupervisor:
     """Detects hardware and owns the currently-active inference engine."""
 
@@ -208,6 +214,8 @@ class InferenceSupervisor:
             raise ValueError("No model selected for inference")
         # Reject an unusable model before touching the one that works.
         self._validate_ref(ename, mref)
+        if ename == "torch" and not self.torch_peft_ok:
+            raise TorchUnavailable()
         previous = self._snapshot()
         # Unload any existing engine/model (also clears the active adapter).
         self._unload()
@@ -290,10 +298,7 @@ class InferenceSupervisor:
                 f"Adapter '{rec.name}' cannot be used (missing files on disk)"
             )
         if not self.torch_peft_ok:
-            raise RuntimeError(
-                "Adapter inference needs transformers + peft. Install with "
-                "'uv pip install --python .venv/bin/python -e 'backend[ml]''."
-            )
+            raise TorchUnavailable()
         # Even a pinned value goes through the offline resolver: records imported before imports stripped it can
         # still carry an archive-chosen name. A pinned local directory is returned unchanged.
         if rec.meta.get("hub"):

@@ -196,6 +196,7 @@ void RuntimeSetup::setReport(const QJsonObject& report) {
     QJsonArray rows;
     for (const auto& value : report["bundles"].toArray()) {
         auto row = value.toObject();
+        if (!m_feature.isEmpty() && row["id"].toString() != m_feature) continue;
         for (const auto& choice : report["recommendations"].toArray()) {
             const auto item = choice.toObject();
             if (item["id"] == row["id"]) {
@@ -207,7 +208,8 @@ void RuntimeSetup::setReport(const QJsonObject& report) {
     }
     m_packages->setPackages(rows);
     m_packages->setVisible(!rows.isEmpty());
-    if (rows.isEmpty()) setMessage("No optional downloads are suggested for this computer.");
+    if (rows.isEmpty()) setMessage(m_feature.isEmpty() ? "No optional downloads are suggested for this computer."
+                                                        : "This download is unavailable. Check Settings → Diagnostics.");
     else if (!report["installerAvailable"].toBool(true)) setMessage("No package installer is available.");
     else if (!m_engaged) setMessage("You can change this later in Settings → Runtime.");
 }

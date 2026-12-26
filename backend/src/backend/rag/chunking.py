@@ -194,8 +194,7 @@ def _extract_pdf(path: str) -> str:
         from pypdf import PdfReader
     except ImportError:
         raise ValueError(
-            "PDF extraction needs 'pypdf'. Install with "
-            "'uv pip install --python .venv/bin/python pypdf'."
+            "PDF extraction needs pypdf. Open Settings → Runtime → Set up runtime → Knowledge and PDF support."
         )
     try:
         reader = PdfReader(path)

@@ -318,6 +318,10 @@ void ChatPanel::setupUi() {
         controls->addWidget(pill);
     }
     m_adapterPill->hide();
+    auto *graphics = new Button("GGUF graphics settings", this);
+    graphics->setObjectName("secondaryBtn");
+    connect(graphics, &QPushButton::clicked, this, &ChatPanel::graphicsSettingsRequested);
+    controls->addWidget(graphics, 0, Qt::AlignLeft);
     auto *manageAdapters = new Button("Manage adapters", this);
     connect(manageAdapters, &QPushButton::clicked, this, &ChatPanel::adaptersRequested);
     controls->addWidget(manageAdapters, 0, Qt::AlignLeft);

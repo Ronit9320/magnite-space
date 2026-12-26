@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import importlib.util
 import logging
 import os
 import time
@@ -34,6 +35,13 @@ rag_router = APIRouter(prefix="/rag", tags=["rag"])
 logger = logging.getLogger("backend.rag")
 
 
+def _require_embeddings():
+    if not embeddings.is_available():
+        raise HTTPException(status_code=503, headers={"X-Magnite-Runtime": "rag"},
+                            detail="Embeddings unavailable. For sentence-transformers, open Settings → "
+                                   "Runtime → Set up runtime → Knowledge and PDF support.")
+
+
 def _get_store() -> RagStore:
     store = get_rag_store()
     if store is None:
@@ -50,6 +58,7 @@ def rag_status():
     size, overlap = fit_chunking(cfg.chunk_size, cfg.chunk_overlap, embedder["max_seq_tokens"])
     return {
         "engine_ready": embeddings.is_available(),
+        "pdf_ready": importlib.util.find_spec("pypdf") is not None,
         "model": cfg.model,
         "documents": len(docs),
         "chunks": store.count_chunks(),
@@ -244,12 +253,7 @@ def _ingest_document(body: RagIngestRequest, cancelled=None):
         raise HTTPException(status_code=413, detail=f"Content too long (limit {MAX_CONTENT_CHARS:,} characters)")
     if not body.path.strip() and not body.content.strip():
         raise HTTPException(status_code=400, detail="Provide either 'path' or 'content'")
-    if not embeddings.is_available():
-        raise HTTPException(
-            status_code=503,
-            detail="RAG embedding needs 'sentence-transformers'. Install with "
-            "'uv pip install --python .venv/bin/python -e 'backend[ml]''.",
-        )
+    _require_embeddings()
     label = body.name.strip() or os.path.basename(body.path.strip()) or "document"
     try:
         # One heavy operation at a time: extraction, chunking and embedding all hold large buffers.
@@ -419,8 +423,7 @@ def _reindex(body: RagReindexRequest, cancelled=None):
             return store.relabel_model(model)           # the same model under another name: no re-embedding
         except ValueError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
-    if not embeddings.is_available():
-        raise HTTPException(status_code=503, detail="Embeddings unavailable; install the ML extras")
+    _require_embeddings()
     try:
         meter = _SpeedMeter(model)
         with exclusive("reindex", model, cancelled) as progress:
@@ -456,8 +459,7 @@ def query_documents(body: RagQueryRequest):
         ensure_utf8(query, "Query")
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    if not embeddings.is_available():
-        raise HTTPException(status_code=503, detail="Embeddings unavailable")
+    _require_embeddings()
 
     cfg = store.get_config()
     top_k = body.top_k or cfg.top_k

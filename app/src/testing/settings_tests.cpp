@@ -140,6 +140,20 @@ int runSettingsChecks(BackendClient* client, const QString& captures) {
             QDir().mkpath(captures);
             first.grab().save(captures + "/runtime-setup.png");
         }
+        RuntimeSetup focused(false);
+        focused.setFeature("rag");
+        auto knowledge = bundle;
+        knowledge["id"] = "rag";
+        knowledge["label"] = "Knowledge and PDF support";
+        auto features = report;
+        features["bundles"] = QJsonArray{bundle, knowledge};
+        focused.setReport(features);
+        const auto cards = focused.findChildren<QFrame*>("settingsPackageCard");
+        check(cards.size() == 1 && cards.first()->property("packageId") == "rag",
+              "Knowledge setup only offers its own bundle");
+        focused.setReport(report);
+        check(focused.findChildren<QFrame*>("settingsPackageCard").isEmpty(),
+              "missing feature never offers a different download");
         bool left = false;
         QObject::connect(&first, &RuntimeSetup::finished, [&] { left = true; });
         auto action = [&](const QString& kind) -> QPushButton* {
@@ -643,10 +657,11 @@ int runSettingsChecks(BackendClient* client, const QString& captures) {
     check(client && client->isReady(), "fixture backend is connected for the runtime-package flow");
     if (client && client->isReady()) {
         {   // Settings → Runtime → Graphics card, from the service and with every state it can report.
-            panel.selectCategory(3);
+            panel.showGraphicsCard();
             panel.refreshDetails();
             pump(400);
             auto* view = panel.findChild<GraphicsCardView*>();
+            check(view && view->property("searchHit").toBool(), "graphics help targets the existing GGUF card");
             auto* toggle = panel.findChild<QCheckBox*>("useGpuToggle");
             check(view && toggle, "Runtime has a graphics card section");
             if (view && toggle) {

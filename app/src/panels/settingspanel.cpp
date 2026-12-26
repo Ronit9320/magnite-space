@@ -558,16 +558,7 @@ void SettingsPanel::setupUi() {
         addRow(card, 3, "Runtime setup",
                "Review your hardware and optional downloads for Transformers, training and Knowledge.", setup);
         connect(setup, &QPushButton::clicked, this, [this] {
-            SettingsDetailDialog dialog(this);
-            dialog.setWindowTitle("Runtime setup");
-            auto* layout = new QVBoxLayout(&dialog);
-            layout->setContentsMargins(0, 0, 0, 0);
-            auto* view = createRuntimeSetup(false, &dialog);
-            layout->addWidget(view);
-            dialog.resize(660, 600);
-            connect(view, &RuntimeSetup::finished, &dialog, &QDialog::accept);
-            view->focusContinue();
-            dialog.exec();
+            showRuntimeSetup(this);
         });
         auto* details = button("View diagnostics");
         addRow(card, 3, "Runtime details",
@@ -1499,6 +1490,24 @@ void SettingsPanel::refreshGpu() {
             m_graphicsCard->setState(doc.object());
     });
 }
+void SettingsPanel::showGraphicsCard() {
+    openSearchResult({3, {}, {}, m_graphicsCard});
+}
+
+void SettingsPanel::showRuntimeSetup(QWidget* owner, const QString& feature) {
+    SettingsDetailDialog dialog(owner);
+    dialog.setWindowTitle("Runtime setup");
+    auto* layout = new QVBoxLayout(&dialog);
+    layout->setContentsMargins(0, 0, 0, 0);
+    auto* view = createRuntimeSetup(false, &dialog);
+    view->setFeature(feature);
+    layout->addWidget(view);
+    dialog.resize(660, 600);
+    connect(view, &RuntimeSetup::finished, &dialog, &QDialog::accept);
+    view->focusContinue();
+    dialog.exec();
+}
+
 RuntimeSetup* SettingsPanel::createRuntimeSetup(bool firstLaunch, QWidget* parent) {
     auto* view = new RuntimeSetup(firstLaunch, parent);
     connect(this, &SettingsPanel::runtimeReport, view, &RuntimeSetup::setReport);

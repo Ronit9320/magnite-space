@@ -33,6 +33,7 @@ def extract_attachment(body: ExtractRequest):
         except EngineUnloaded:   # unloaded between looking the engine up and counting
             fit = measure(item, None, body.max_tokens)
     except AttachmentError as exc:
-        raise HTTPException(status_code=422, detail={"code": exc.code, "message": exc.message}) from None
+        headers = {"X-Magnite-Runtime": "rag"} if exc.code == "pdf_unavailable" else None
+        raise HTTPException(status_code=422, detail={"code": exc.code, "message": exc.message}, headers=headers) from None
     return {"name": item.name, "path": item.path, "kind": item.kind, "bytes": item.bytes,
             "chars": len(item.text), **fit, "text": item.text}

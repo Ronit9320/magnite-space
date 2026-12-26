@@ -19,6 +19,7 @@ public:
     static bool shouldOffer(const QSettings& preferences);
     static void remember(QSettings& preferences, const QString& choice);
     void probing();
+    void setFeature(const QString& id) { m_feature = id; }
     void setReport(const QJsonObject& report);
     void setJob(const QJsonObject& job);
     void setMessage(const QString& text);
@@ -33,7 +34,7 @@ signals:
 private:
     void finish(bool openSettings);
     bool m_firstLaunch, m_engaged = false, m_finished = false;
-    QString m_choice;
+    QString m_choice, m_feature;
     QLabel *m_machine, *m_torch, *m_notice, *m_explanation;
     GraphicsCardView* m_graphics;
     PackageList* m_packages;

@@ -38,6 +38,8 @@ class SettingsPanel : public BasePanel {
     void selectCategory(int index);
     void selectStorageTab(int index);   // Storage & privacy: 0 Storage, 1 Files on this device, 2 Account & privacy
     void refreshDetails();
+    void showRuntimeSetup(QWidget* owner, const QString& feature = {});
+    void showGraphicsCard();
     RuntimeSetup* createRuntimeSetup(bool firstLaunch, QWidget* parent);
     // Re-reads every control from the stored settings (the profile menu can change the theme).
     void loadFromSettings();

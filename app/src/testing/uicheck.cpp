@@ -328,6 +328,7 @@ struct Fixture : QTcpServer {
     }
     QPointer<QTcpSocket> chatSocket;
     int starts = 0, clears = 0;
+    bool missingRuntime = false;
     // Knowledge (RAG): GET /rag/status follows ragModel the way the backend does (effective
     // chunking clamped to the model); POSTs to /rag/config are recorded and can fail.
     QString ragModel = "all-MiniLM-L6-v2";
@@ -341,7 +342,7 @@ struct Fixture : QTcpServer {
     QJsonObject ragActivity{{"active",false},{"kind",QJsonValue()},{"name",""},{"phase",""},{"done",0},{"total",0},{"waiting",0}};
     QByteArray ragStatusJson() const {
         const bool bge = ragModel == "BAAI/bge-m3";
-        QJsonObject status{{"engine_ready",true},{"model",ragModel},{"documents",ragDocuments},{"chunks",ragChunks},
+        QJsonObject status{{"engine_ready",!missingRuntime},{"model",ragModel},{"documents",ragDocuments},{"chunks",ragChunks},
             {"config",QJsonObject{{"chunk_size",bge?320:512},{"chunk_overlap",bge?40:64},{"top_k",4},{"min_score",0.0},{"model",ragModel},{"truncate_dim",0}}},
             {"embedder",QJsonObject{{"model",ragModel},{"label",bge?"Quality":"Light"},{"max_seq_tokens",bge?1024:256},{"dim",bge?1024:384},
                 {"loaded",!bge},{"device",bge?QJsonValue():QJsonValue("cpu")},{"dtype",bge?QJsonValue():QJsonValue("float32")},{"measured_chunks_per_s",QJsonValue()}}},
@@ -373,7 +374,13 @@ struct Fixture : QTcpServer {
                     const QString path = target.section('?',0,0);
                     QByteArray body = "{}", type = "application/json";
                     int status = 200;
-                    if (path == "/models/sizes") {
+                    QByteArray extraHeaders;
+                    if (missingRuntime && path == "/training/capabilities") {
+                        body = R"({"training_ready":false,"quantization":false})";
+                    } else if (missingRuntime && path == "/inference/load") {
+                        status = 409;
+                        extraHeaders = "X-Magnite-Runtime: torch-ml\r\n";
+                    } else if (path == "/models/sizes") {
                         sizesRequests << target;
                         status = sizesStatus;
                         if (sizesStatus == 200) {
@@ -540,7 +547,7 @@ struct Fixture : QTcpServer {
                     else if (path == "/rag/clear") { ++clears; status=204; }
                     else if (path == "/export-ok") { body="test-archive-payload"; type="application/zip"; }
                     else if (path == "/export-fail") { status=500; body="fixture error"; }
-                    socket->write("HTTP/1.1 "+QByteArray::number(status)+" Fixture\r\nContent-Type: "+type+"\r\nContent-Length: "+QByteArray::number(body.size())+"\r\nConnection: close\r\n\r\n"+body);
+                    socket->write("HTTP/1.1 "+QByteArray::number(status)+" Fixture\r\n"+extraHeaders+"Content-Type: "+type+"\r\nContent-Length: "+QByteArray::number(body.size())+"\r\nConnection: close\r\n\r\n"+body);
                     socket->disconnectFromHost();
                 });
             }
@@ -2643,7 +2650,36 @@ int runUiCheck(const QString &captures) {
         QSettings().remove("library/organization");
         if (libraryOnly) return failures ? 1 : 0;
     }
-    if (qEnvironmentVariableIsSet("MAGNITE_SETTINGS_DESIGN_CHECK")) return runSettingsChecks(&client,captures)?1:0;
+    {
+        fixture.missingRuntime = true;
+        TrainingPanel training;
+        RagPanel knowledge;
+        training.setBackendClient(&client);
+        knowledge.setBackendClient(&client);
+        QString offer;
+        QObject::connect(&client, &BackendClient::runtimeHelpAvailable, &training,
+                         [&](const QString& feature) { offer = feature; });
+        client.post("/inference/load", {{"model", "fixture"}}, {});
+        pump(500);
+        check(offer == "torch-ml", "missing Transformers offers the core runtime");
+        auto available = [](QWidget& panel, const QString& title) {
+            for (auto* button : panel.findChildren<QPushButton*>())
+                if (button->text() == title && !button->isHidden()) return true;
+            return false;
+        };
+        check(available(training, "Set up training") && available(knowledge, "Set up Knowledge"),
+              "missing dependencies expose setup in Training and Knowledge");
+        fixture.missingRuntime = false;
+        training.setBackendClient(&client);
+        knowledge.refresh();
+        pump(500);
+        check(!available(training, "Set up training") && !available(knowledge, "Set up Knowledge"),
+              "available dependencies and older backends need no setup prompt");
+    }
+    if (qEnvironmentVariableIsSet("MAGNITE_SETTINGS_DESIGN_CHECK")) {
+        failures += runSettingsChecks(&client, captures);
+        return failures ? 1 : 0;
+    }
     failures+=runUiKitChecks(captures);
     failures+=runDocsChecks();
     failures+=runWindowChromeChecks();

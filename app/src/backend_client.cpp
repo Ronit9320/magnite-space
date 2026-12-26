@@ -77,7 +77,7 @@ QNetworkReply *BackendClient::send(const QString &method, const QString &path,
         return nullptr;
     }
 
-    connect(reply, &QNetworkReply::finished, this, [reply, onDone]() {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, onDone]() {
         reply->deleteLater();
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         QByteArray data = reply->readAll();
@@ -92,6 +92,11 @@ QNetworkReply *BackendClient::send(const QString &method, const QString &path,
         if (reply->error() != QNetworkReply::NoError && doc.isNull())
             doc = QJsonDocument(QJsonObject{{"detail", reply->errorString() +
                 ". Refresh status before retrying: server work may still be running."}});
+        if (status >= 400) {
+            const auto feature = reply->rawHeader("X-Magnite-Runtime");
+            if (feature == "torch-ml" || feature == "rag" || feature == "graphics")
+                emit runtimeHelpAvailable(QString::fromLatin1(feature));
+        }
         if (onDone) {
             onDone(status, doc);
         }
