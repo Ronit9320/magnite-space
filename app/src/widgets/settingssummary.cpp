@@ -316,7 +316,7 @@ void PackageList::renderPackages() {
         m_packages->addWidget(text("Package status appears once the local backend is connected.", "settingsHint"));
         return;
     }
-    const bool installing = m_job["state"].toString() == "running";
+    const bool installing = m_job["state"] == "running" || m_job["state"] == "starting";
     bool inBundles = false;
     for (const auto& value : m_rows) {
         const auto row = value.toObject();
@@ -329,7 +329,10 @@ void PackageList::renderPackages() {
         const bool thisJob = m_job["id"].toString() == id;
         const QString jobState = thisJob ? m_job["state"].toString() : QString();
         QString status, tone = "muted", note;
-        if (jobState == "running") {
+        if (jobState == "starting") {
+            status = "Starting…";
+            tone = "installing";
+        } else if (jobState == "running") {
             status = "Installing…";
             tone = "installing";
             if (bundle)

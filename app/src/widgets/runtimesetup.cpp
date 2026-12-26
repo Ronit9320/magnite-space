@@ -234,13 +234,16 @@ void RuntimeSetup::setJob(const QJsonObject& job) {
         m_log->hide();
         m_details->setText("Show log");
     }
-    if (state == "running" || state == "done") {
+    if (state == "starting" || state == "running" || state == "done") {
         m_engaged = true;
         m_choice = job["id"].toString();
         if (m_firstLaunch) m_continue->setText("Continue");
-        setMessage(state == "running" ? "You can continue while the install runs in the background."
+        setMessage(state == "starting" ? "Checking the request. You can continue to the workspace."
+                   : state == "running" ? "You can continue while the install runs in the background."
                    : job["restart_required"].toBool() ? "Restart Magnite Space to apply the changes."
                    : "Installation complete.");
+    } else if (state == "idle" || state.isEmpty()) {
+        m_choice.clear();
     } else if (state == "failed" || state == "cancelled") {
         m_choice.clear();
         setMessage(state == "failed" ? "Installation failed. Check the log or try again."

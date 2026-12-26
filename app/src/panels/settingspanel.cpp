@@ -1238,6 +1238,8 @@ void SettingsPanel::setBackendClient(BackendClient* client) {
     if (client) {
         connect(client, &BackendClient::baseUrlChanged, this, [this] {
             ++m_packageRevision;
+            ++m_jobRevision;
+            m_startingJob = {};
             m_installPoll->stop();
             m_installPolling = false;
         });
@@ -1537,17 +1539,26 @@ void SettingsPanel::refreshPackages() {
             rows.append(item);
         m_diagnostics->setPackages(rows);
     });
-    m_client->get("/system/packages/install", [this, guard, revision](int status, const QJsonDocument& doc) {
-        if (!guard || revision != m_packageRevision || status != 200 || !doc.isObject())
+    // A reopened setup needs the new hardware report even if the POST is still pending.
+    if (!m_startingJob.isEmpty()) {
+        showInstallJob(m_startingJob);
+        return;
+    }
+    const int jobRevision = ++m_jobRevision;
+    m_client->get("/system/packages/install", [this, guard, jobRevision](int status, const QJsonDocument& doc) {
+        if (!guard || jobRevision != m_jobRevision || status != 200 || !doc.isObject())
             return;
-        emit runtimeJob(doc.object());
-        m_diagnostics->setInstallJob(doc.object());
+        showInstallJob(doc.object());
         if (doc.object()["state"].toString() == "running")
             m_installPoll->start(); // an install started earlier is still going
     });
 }
+void SettingsPanel::showInstallJob(const QJsonObject& job) {
+    m_diagnostics->setInstallJob(job);
+    emit runtimeJob(job);
+}
 void SettingsPanel::installPackage(const QJsonObject& package, QWidget* owner) {
-    if (!m_client || !m_client->isReady())
+    if (!m_client || !m_client->isReady() || !m_startingJob.isEmpty())
         return;
     const QString label = package["label"].toString(), id = package["id"].toString();
     const bool bundle = package["bundle"].toBool();
@@ -1560,9 +1571,15 @@ void SettingsPanel::installPackage(const QJsonObject& package, QWidget* owner) {
     if (bundle)
         description += " Restart Magnite Space to apply the change.";
     const auto endpoint = m_client->baseUrl();
-    if (!Ui::confirmAction(owner ? owner : this, verb + " " + label + "?", description, verb)
-        || endpoint != m_client->baseUrl())
+    // The loading page can disappear while this nested event loop is running.
+    Ui::MessageDialog confirm(owner ? owner->window() : window(), verb + " " + label + "?", description, verb);
+    connect(m_client, &BackendClient::baseUrlChanged, &confirm, &QDialog::reject);
+    if (owner) connect(owner, &QObject::destroyed, &confirm, &QDialog::reject);
+    if (confirm.exec() != QDialog::Accepted || endpoint != m_client->baseUrl())
         return;
+    ++m_jobRevision;
+    m_startingJob = {{"state", "starting"}, {"id", id}, {"action", action}};
+    showInstallJob(m_startingJob);
     const QString encoded = QString::fromUtf8(QUrl::toPercentEncoding(id));
     QString path = "/system/packages/" + encoded + "/install";
     if (bundle)
@@ -1571,15 +1588,15 @@ void SettingsPanel::installPackage(const QJsonObject& package, QWidget* owner) {
     m_client->post(path, QJsonObject{}, [this, guard, label, action, endpoint](int status, const QJsonDocument& doc) {
         if (!guard || endpoint != m_client->baseUrl())
             return;
+        m_startingJob = {};
         if (status != 202 || !doc.isObject()) {
+            showInstallJob({});
             const auto error = doc.object()["detail"].toString("Could not start the install.");
             setStatus(error);
             emit runtimeMessage(error);
             return;
         }
-        ++m_packageRevision;
-        emit runtimeJob(doc.object());
-        m_diagnostics->setInstallJob(doc.object());
+        showInstallJob(doc.object());
         m_installPoll->start();
         setStatus((action == "remove" ? "Removing " : "Installing ") + label + "…");
     });
@@ -1605,8 +1622,8 @@ void SettingsPanel::pollInstall() {
             return;
         const auto job = doc.object();
         const QString state = job["state"].toString();
-        emit runtimeJob(job);
-        m_diagnostics->setInstallJob(job);
+        ++m_jobRevision;
+        showInstallJob(job);
         if (state == "running")
             return;
         m_installPoll->stop();

@@ -444,7 +444,51 @@ int runSettingsChecks(BackendClient* client, const QString& captures) {
     QWidget workspace;
     workspace.resize(1280, 820);
     workspace.show();
+    // Parent the panel before processing events so it inherits its window’s theme.
     SettingsWindow window(&panel, &workspace);
+    {
+        // A terminal backend failure removes the startup page during the nested confirmation loop.
+        BackendClient reconnect;
+        reconnect.setBaseUrl(client->baseUrl());
+        SettingsPanel controller;
+        controller.setBackendClient(&reconnect);
+        auto* page = new QWidget(&workspace);
+        auto* setup = controller.createRuntimeSetup(true, page);
+        bool checked = false;
+        QTimer::singleShot(0, setup, [&] {
+            auto* confirmation = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            if (!confirmation) return;
+            checked = true;
+            const bool stable = confirmation->parentWidget() == &workspace;
+            check(stable, "install confirmation is owned by the surviving workspace window");
+            reconnect.setBaseUrl({});
+            check(!confirmation->isVisible(), "disconnect dismisses setup confirmation before page teardown");
+            if (confirmation->isVisible()) confirmation->reject();
+            if (stable) delete page;
+        });
+        setup->installRequested({{"id", "rag"}, {"bundle", true}, {"label", "Knowledge"}});
+        check(checked, "a bundle always requires confirmation");
+    }
+    {
+        auto* first = panel.createRuntimeSetup(true, &workspace);
+        QString choice;
+        QObject::connect(first, &RuntimeSetup::finished, [&](const QString& id) { choice = id; });
+        answer("Install");
+        first->installRequested({{"id", "rag"}, {"bundle", true}, {"label", "Knowledge"}});
+        first->findChild<QPushButton*>("primaryBtn")->click();
+        check(choice == "rag", "Continue records consent even before the installer acknowledges the request");
+        delete first;
+        auto* reopened = panel.createRuntimeSetup(false, &workspace);
+        pump(500);
+        QPushButton* cancel = nullptr;
+        for (auto* button : reopened->findChildren<QPushButton*>())
+            if (button->property("packageButton").toString() == "cancel") cancel = button;
+        check(cancel, "immediate setup re-entry retains the running package and cancellation");
+        if (cancel) cancel->click();
+        else reopened->cancelRequested();
+        pump(400);
+        delete reopened;
+    }
     window.openSettings();
     pump();
     check(window.isModal() && window.isVisible() && panel.isVisible(),

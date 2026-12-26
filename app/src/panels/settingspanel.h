@@ -157,6 +157,9 @@ class SettingsPanel : public BasePanel {
     void refreshPackages();
     void refreshProfile();
     int m_packageRevision = 0;
+    int m_jobRevision = 0;
+    QJsonObject m_startingJob;
+    void showInstallJob(const QJsonObject& job);
     void installPackage(const QJsonObject& package, QWidget* owner = nullptr);
     void cancelInstall();
     void pollInstall();
