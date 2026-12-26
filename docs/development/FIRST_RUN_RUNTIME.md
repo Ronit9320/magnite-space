@@ -90,7 +90,36 @@ dependent features before removing their shared core.
 Backend and training workers use the same ML import allowlist. vLLM gets a
 private package path in its child process. No setup bundle includes llama.cpp
 or changes the Graphics card switch. Full and slim packages retain their
-original contents. The first-launch screen remains Phase 2.
+original contents. Phase 2 reuses these actions on the loading screen.
+
+## First launch and Settings
+
+On a new desktop profile the loading page offers runtime setup once, after
+the authenticated local backend is ready. The window controls stay in place.
+Continue or press Escape during detection to skip every download. Open Settings
+takes you to Runtime after the normal name prompt. Reopen the same view with
+**Settings → Runtime → Set up runtime**. Diagnostics retains individual packages.
+
+Hardware detection and the existing Model Hub search run concurrently.
+An unavailable or malformed report, an unsuccessful search, or either
+four-second deadline lets the workspace open automatically. No new internet
+probe runs. Once the user engages with an installation, a late Hub failure
+cannot dismiss the confirmation or job. Every install, repair or removal
+requires confirmation. Continue leaves a running job in the background.
+The same job and cancellation control are available in Settings. After a
+backend reconnect the view refreshes the hardware and job state.
+
+The desktop records `onboarding/completedVersion` and `onboarding/choice`
+in per-user QSettings. The choice records the selected bundle or `gguf-only`,
+including an automatic offline skip. Presence of the version suppresses future
+prompts across upgrades and changes to `MAGNITE_HOME`. Existing launch,
+greeting or saved Chat preferences also bypass the card. Verification runs
+do not show it. No app data schema or package profile changes are required.
+
+The Graphics card view uses the actual GGUF backend, switch and pending restart
+state. The separate PyTorch build and optional bundle suggestions come from
+the same capabilities report. Setup never changes the inference engine, GPU
+switch, llama.cpp libraries or Vulkan selection.
 
 ## Verification
 

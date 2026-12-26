@@ -8,6 +8,7 @@
 class QTimer;
 class StorageSummary;
 class DiagnosticsSummary;
+class RuntimeSetup;
 class DeviceFilesView;
 class QComboBox;
 class QCheckBox;
@@ -37,6 +38,7 @@ class SettingsPanel : public BasePanel {
     void selectCategory(int index);
     void selectStorageTab(int index);   // Storage & privacy: 0 Storage, 1 Files on this device, 2 Account & privacy
     void refreshDetails();
+    RuntimeSetup* createRuntimeSetup(bool firstLaunch, QWidget* parent);
     // Re-reads every control from the stored settings (the profile menu can change the theme).
     void loadFromSettings();
     void showShortcuts();
@@ -46,6 +48,9 @@ class SettingsPanel : public BasePanel {
 
   signals:
     void settingsChanged();
+    void runtimeReport(const QJsonObject& report);
+    void runtimeJob(const QJsonObject& job);
+    void runtimeMessage(const QString& message);
     void closeRequested();
     void modelsRequested();
     void notificationPreviewRequested();
@@ -151,7 +156,8 @@ class SettingsPanel : public BasePanel {
     bool m_loading = false;
     void refreshPackages();
     void refreshProfile();
-    void installPackage(const QJsonObject& package);
+    int m_packageRevision = 0;
+    void installPackage(const QJsonObject& package, QWidget* owner = nullptr);
     void cancelInstall();
     void pollInstall();
     bool m_detailsPending = false;

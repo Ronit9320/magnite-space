@@ -51,7 +51,7 @@ public:
 signals:
     void loadRequested(const QString &id);
     void modelsChanged();
-    void searchFinished();
+    void searchFinished(bool succeeded);
     void deviceUpdated();
     void downloadFinished(bool success);
     void downloadActivity(const QString &repo, const QString &status, const QString &detail);

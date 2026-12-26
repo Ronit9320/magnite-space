@@ -30,11 +30,9 @@ class StorageSummary : public QFrame {
     StorageDistribution* m_distribution;
 };
 
-class DiagnosticsSummary : public QFrame {
+class PackageList : public QFrame {
   public:
-    explicit DiagnosticsSummary(QWidget* parent = nullptr);
-    void setDetails(const QJsonObject& data);
-    void setUnavailable(const QString& message);
+    explicit PackageList(QWidget* parent = nullptr);
     // Rows from /system/packages and the install job from /system/packages/install.
     void setPackages(const QJsonArray& rows);
     void setInstallJob(const QJsonObject& job);
@@ -48,11 +46,19 @@ class DiagnosticsSummary : public QFrame {
 
   private:
     void renderPackages();
-    QLabel *m_status, *m_application, *m_backend, *m_system, *m_python, *m_device, *m_memory;
     QVBoxLayout* m_packages;
     QJsonArray m_rows;
     QJsonObject m_job;
     QMap<QString, QFrame*> m_cards;
     std::function<void(const QJsonObject&)> m_install;
     std::function<void()> m_cancel;
+};
+
+class DiagnosticsSummary : public PackageList {
+  public:
+    explicit DiagnosticsSummary(QWidget* parent = nullptr);
+    void setDetails(const QJsonObject& data);
+    void setUnavailable(const QString& message);
+  private:
+    QLabel *m_status, *m_application, *m_backend, *m_system, *m_python, *m_device, *m_memory;
 };

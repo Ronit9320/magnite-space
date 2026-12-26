@@ -19,6 +19,7 @@
 #include "widgets/contextmeter.h"
 #include "widgets/motion.h"
 #include "widgets/settingssummary.h"
+#include "widgets/runtimesetup.h"
 #include "widgets/settingswindow.h"
 #include "widgets/shortcuts.h"
 #include "widgets/themechoice.h"
@@ -552,6 +553,22 @@ void SettingsPanel::setupUi() {
         connect(m_graphicsCard, &GraphicsCardView::cardAvailable, gpuRow, &QWidget::setEnabled);
         connect(m_useGpu, &QCheckBox::toggled, m_graphicsCard, &GraphicsCardView::setUseGpu);
         card = addSection(3, "Local runtime");
+        auto* setup = button("Set up runtime");
+        setup->setObjectName("openRuntimeSetup");
+        addRow(card, 3, "Runtime setup",
+               "Review your hardware and optional downloads for Transformers, training and Knowledge.", setup);
+        connect(setup, &QPushButton::clicked, this, [this] {
+            SettingsDetailDialog dialog(this);
+            dialog.setWindowTitle("Runtime setup");
+            auto* layout = new QVBoxLayout(&dialog);
+            layout->setContentsMargins(0, 0, 0, 0);
+            auto* view = createRuntimeSetup(false, &dialog);
+            layout->addWidget(view);
+            dialog.resize(660, 600);
+            connect(view, &RuntimeSetup::finished, &dialog, &QDialog::accept);
+            view->focusContinue();
+            dialog.exec();
+        });
         auto* details = button("View diagnostics");
         addRow(card, 3, "Runtime details",
                "Check backend connectivity, installed engines and detected hardware.", details);
@@ -1218,6 +1235,13 @@ void SettingsPanel::showEvent(QShowEvent* event) {
 void SettingsPanel::setBackendClient(BackendClient* client) {
     m_client = client;
     m_deviceFiles->setClient(client);
+    if (client) {
+        connect(client, &BackendClient::baseUrlChanged, this, [this] {
+            ++m_packageRevision;
+            m_installPoll->stop();
+            m_installPolling = false;
+        });
+    }
 }
 void SettingsPanel::setChatContext(ChatStore* store, ChatPanel* chat) {
     m_store = store;
@@ -1473,34 +1497,56 @@ void SettingsPanel::refreshGpu() {
             m_graphicsCard->setState(doc.object());
     });
 }
+RuntimeSetup* SettingsPanel::createRuntimeSetup(bool firstLaunch, QWidget* parent) {
+    auto* view = new RuntimeSetup(firstLaunch, parent);
+    connect(this, &SettingsPanel::runtimeReport, view, &RuntimeSetup::setReport);
+    connect(this, &SettingsPanel::runtimeJob, view, &RuntimeSetup::setJob);
+    connect(this, &SettingsPanel::runtimeMessage, view, &RuntimeSetup::setMessage);
+    connect(view, &RuntimeSetup::installRequested, this,
+            [this, view](const QJsonObject& row) { installPackage(row, view); });
+    connect(view, &RuntimeSetup::cancelRequested, this, &SettingsPanel::cancelInstall);
+    if (m_client) {
+        connect(m_client, &BackendClient::baseUrlChanged, view, [this, view] {
+            view->probing();
+            refreshPackages();
+        });
+        if (m_client->isReady()) refreshPackages();
+    }
+    return view;
+}
+
 void SettingsPanel::refreshPackages() {
     if (!m_client || !m_client->isReady())
         return;
     QPointer<SettingsPanel> guard(this);
-    m_client->get("/system/capabilities", [this, guard](int status, const QJsonDocument& doc) {
-        if (!guard)
+    const int revision = ++m_packageRevision;
+    m_client->get("/system/capabilities", [this, guard, revision](int status, const QJsonDocument& doc) {
+        if (!guard || revision != m_packageRevision)
             return;
         if (status != 200 || !doc.object()["packages"].isArray()) {
-            m_client->get("/system/packages", [this, guard](int code, const QJsonDocument& fallback) {
-                if (guard && code == 200)
+            emit runtimeReport({});
+            m_client->get("/system/packages", [this, guard, revision](int code, const QJsonDocument& fallback) {
+                if (guard && revision == m_packageRevision && code == 200)
                     m_diagnostics->setPackages(fallback.object()["packages"].toArray());
             });
             return;
         }
+        emit runtimeReport(doc.object());
         auto rows = doc.object()["bundles"].toArray();
         for (const auto& item : doc.object()["packages"].toArray())
             rows.append(item);
         m_diagnostics->setPackages(rows);
     });
-    m_client->get("/system/packages/install", [this, guard](int status, const QJsonDocument& doc) {
-        if (!guard || status != 200 || !doc.isObject())
+    m_client->get("/system/packages/install", [this, guard, revision](int status, const QJsonDocument& doc) {
+        if (!guard || revision != m_packageRevision || status != 200 || !doc.isObject())
             return;
+        emit runtimeJob(doc.object());
         m_diagnostics->setInstallJob(doc.object());
         if (doc.object()["state"].toString() == "running")
             m_installPoll->start(); // an install started earlier is still going
     });
 }
-void SettingsPanel::installPackage(const QJsonObject& package) {
+void SettingsPanel::installPackage(const QJsonObject& package, QWidget* owner) {
     if (!m_client || !m_client->isReady())
         return;
     const QString label = package["label"].toString(), id = package["id"].toString();
@@ -1513,20 +1559,26 @@ void SettingsPanel::installPackage(const QJsonObject& package) {
               ") and added to Magnite Space's own packages folder. Your models and chats stay in place.";
     if (bundle)
         description += " Restart Magnite Space to apply the change.";
-    if (!Ui::confirmAction(this, verb + " " + label + "?", description, verb))
+    const auto endpoint = m_client->baseUrl();
+    if (!Ui::confirmAction(owner ? owner : this, verb + " " + label + "?", description, verb)
+        || endpoint != m_client->baseUrl())
         return;
     const QString encoded = QString::fromUtf8(QUrl::toPercentEncoding(id));
     QString path = "/system/packages/" + encoded + "/install";
     if (bundle)
         path = QString("/system/bundles/%1/%2").arg(encoded, action);
     QPointer<SettingsPanel> guard(this);
-    m_client->post(path, QJsonObject{}, [this, guard, label, action](int status, const QJsonDocument& doc) {
-        if (!guard)
+    m_client->post(path, QJsonObject{}, [this, guard, label, action, endpoint](int status, const QJsonDocument& doc) {
+        if (!guard || endpoint != m_client->baseUrl())
             return;
         if (status != 202 || !doc.isObject()) {
-            setStatus(doc.object()["detail"].toString("Could not start the install."));
+            const auto error = doc.object()["detail"].toString("Could not start the install.");
+            setStatus(error);
+            emit runtimeMessage(error);
             return;
         }
+        ++m_packageRevision;
+        emit runtimeJob(doc.object());
         m_diagnostics->setInstallJob(doc.object());
         m_installPoll->start();
         setStatus((action == "remove" ? "Removing " : "Installing ") + label + "…");
@@ -1544,14 +1596,16 @@ void SettingsPanel::pollInstall() {
         return;
     m_installPolling = true;
     QPointer<SettingsPanel> guard(this);
-    m_client->get("/system/packages/install", [this, guard](int status, const QJsonDocument& doc) {
-        if (!guard)
+    const auto endpoint = m_client->baseUrl();
+    m_client->get("/system/packages/install", [this, guard, endpoint](int status, const QJsonDocument& doc) {
+        if (!guard || endpoint != m_client->baseUrl())
             return;
         m_installPolling = false;
         if (status != 200 || !doc.isObject())
             return;
         const auto job = doc.object();
         const QString state = job["state"].toString();
+        emit runtimeJob(job);
         m_diagnostics->setInstallJob(job);
         if (state == "running")
             return;

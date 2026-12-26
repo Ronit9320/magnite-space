@@ -245,6 +245,8 @@ set(MAGNITE_SOURCES
     src/widgets/profilemenu.h
     src/widgets/progressbar.cpp
     src/widgets/progressbar.h
+    src/widgets/runtimesetup.cpp
+    src/widgets/runtimesetup.h
     src/widgets/settingssummary.cpp
     src/widgets/settingssummary.h
     src/widgets/settingswindow.cpp

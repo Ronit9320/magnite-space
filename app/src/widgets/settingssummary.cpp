@@ -2,6 +2,7 @@
 #include "widgets/settingssummary.h"
 #include "theme.h"
 #include "widgets/button.h"
+#include "widgets/uikit.h"
 #include <QCoreApplication>
 #include <QGridLayout>
 #include <QHBoxLayout>
@@ -183,9 +184,20 @@ void StorageSummary::setMeasurements(const QJsonObject& data) {
         m_total->text() + " measured files. " +
         (complete ? "Scan complete." : "Partial scan; values are lower bounds."));
 }
-DiagnosticsSummary::DiagnosticsSummary(QWidget* parent) : QFrame(parent) {
-    setObjectName("settingsDiagnosticsOverview");
+PackageList::PackageList(QWidget* parent) : QFrame(parent) {
     auto* body = new QVBoxLayout(this);
+    body->setContentsMargins(0, 0, 0, 0);
+    body->setSpacing(14);
+    m_packages = new QVBoxLayout;
+    m_packages->setSpacing(8);
+    body->addLayout(m_packages);
+}
+
+DiagnosticsSummary::DiagnosticsSummary(QWidget* parent) : PackageList(parent) {
+    setObjectName("settingsDiagnosticsOverview");
+    auto* outer = static_cast<QVBoxLayout*>(layout());
+    auto* body = new QVBoxLayout;
+    outer->insertLayout(0, body);
     body->setContentsMargins(0, 0, 0, 0);
     body->setSpacing(14);
     auto* header = new QHBoxLayout;
@@ -214,12 +226,7 @@ DiagnosticsSummary::DiagnosticsSummary(QWidget* parent) : QFrame(parent) {
     deviceBody->addWidget(m_memory);
     body->addWidget(device);
     body->addWidget(text("Runtime packages", "settingsRowTitle"));
-    auto* packages = new QWidget;
-    m_packages = new QVBoxLayout(packages);
-    m_packages->setContentsMargins(0, 0, 0, 0);
-    m_packages->setSpacing(8);
-    body->addWidget(packages);
-    body->addWidget(text("Installed packages do not guarantee hardware or model compatibility. "
+    outer->addWidget(text("Installed packages do not guarantee hardware or model compatibility. "
                          "Installs go to Magnite Space's own packages folder; the app itself is never modified.",
                          "settingsHint"));
     setPackages({});
@@ -236,9 +243,8 @@ void DiagnosticsSummary::setUnavailable(const QString& message) {
     m_python->setText("Unknown");
     m_device->setText("Not measured");
     m_memory->setText(message);
-    m_rows = {};
-    m_job = {};
-    renderPackages();
+    setPackages({});
+    setInstallJob({});
 }
 void DiagnosticsSummary::setDetails(const QJsonObject& data) {
     m_status->setText("● Connected");
@@ -255,25 +261,26 @@ void DiagnosticsSummary::setDetails(const QJsonObject& data) {
                       device["kind"].toString("Memory") + " · " +
                       device["accelerator"].toString("Unknown accelerator"));
 }
-void DiagnosticsSummary::setInstallHandlers(std::function<void(const QJsonObject&)> install,
+void PackageList::setInstallHandlers(std::function<void(const QJsonObject&)> install,
                                             std::function<void()> cancel) {
     m_install = std::move(install);
     m_cancel = std::move(cancel);
 }
-void DiagnosticsSummary::setPackages(const QJsonArray& rows) {
+void PackageList::setPackages(const QJsonArray& rows) {
     m_rows = rows;
     renderPackages();
 }
-void DiagnosticsSummary::setInstallJob(const QJsonObject& job) {
+void PackageList::setInstallJob(const QJsonObject& job) {
+    if (m_job == job) return;
     m_job = job;
     renderPackages();
 }
-QString DiagnosticsSummary::packageStatus(const QString& id) const {
+QString PackageList::packageStatus(const QString& id) const {
     auto* card = m_cards.value(id);
     auto* status = card ? card->findChild<QLabel*>("settingsPackageStatus") : nullptr;
     return status ? status->text() : QString();
 }
-QString DiagnosticsSummary::packageNote(const QString& id) const {
+QString PackageList::packageNote(const QString& id) const {
     auto* card = m_cards.value(id);
     auto* note = card ? card->findChild<QLabel*>("settingsPackageNote") : nullptr;
     return note ? note->text() : QString();
@@ -286,16 +293,16 @@ static QPushButton* packageButton(QFrame* card, const char* kind) {
             return button;
     return nullptr;
 }
-QPushButton* DiagnosticsSummary::installButton(const QString& id) const {
+QPushButton* PackageList::installButton(const QString& id) const {
     return packageButton(m_cards.value(id), "install");
 }
-QPushButton* DiagnosticsSummary::cancelButton() const {
+QPushButton* PackageList::cancelButton() const {
     for (auto* card : m_cards)
         if (auto* cancel = packageButton(card, "cancel"))
             return cancel;
     return nullptr;
 }
-void DiagnosticsSummary::renderPackages() {
+void PackageList::renderPackages() {
     m_cards.clear();
     while (auto* item = m_packages->takeAt(0)) {
         if (auto* old = item->widget()) {
@@ -341,6 +348,8 @@ void DiagnosticsSummary::renderPackages() {
         } else if (state == "missing") {
             status = "Not installed";
             note = row["installable"].toBool() ? row["size_hint"].toString() : row["reason"].toString();
+            if (bundle && !row["installable"].toBool() && !row["size_hint"].toString().isEmpty())
+                note += "\n" + row["size_hint"].toString();
             if (jobState == "cancelled")
                 note = "Install cancelled. " + note;
         } else {
@@ -354,6 +363,8 @@ void DiagnosticsSummary::renderPackages() {
         body->setSpacing(5);
         auto* head = new QHBoxLayout;
         head->addWidget(text(row["label"].toString(id), "settingsRowTitle"), 1);
+        if (row["recommended"].toBool() && !thisJob)
+            head->addWidget(UiKit::tag("Recommended", "accent", card));
         auto* pill = text(status, "settingsPackageStatus");
         pill->setWordWrap(false); // a status such as "Not available on macOS" stays on one line
         pill->setProperty("packageState", tone);

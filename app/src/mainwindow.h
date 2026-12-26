@@ -57,6 +57,7 @@ class SearchField;
 class SearchPalette;
 
 class Button;
+class RuntimeSetup;
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
@@ -143,6 +144,7 @@ private:
     QStackedWidget *m_stack;
     QStackedWidget *m_startupPages = nullptr;
     QWidget *m_startupPage = nullptr;
+    RuntimeSetup *m_runtimeSetup = nullptr;
     QWidget *m_workspaceHeader = nullptr;
     QList<QPushButton *> m_startupWindowControls;
     QStackedWidget *m_workspacePages = nullptr;
