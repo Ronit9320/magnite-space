@@ -94,6 +94,9 @@ class SettingsPanel : public BasePanel {
     void copyVersionDetails();
     QComboBox* m_engineOverride = nullptr;
     QComboBox* m_contextSize = nullptr;
+    QCheckBox* m_useGpu = nullptr;
+    class GraphicsCardView* m_graphicsCard = nullptr;
+    void refreshGpu();
     QLineEdit* m_dataDir = nullptr;
     QCheckBox* m_grid = nullptr;
     QCheckBox* m_reducedMotion = nullptr;

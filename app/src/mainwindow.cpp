@@ -572,7 +572,8 @@ void MainWindow::setupUi() {
         if (m_backendClient->isReady()) {
             m_backendClient->post("/inference/settings",
                 QJsonObject{{"engine_override", QSettings().value("engine/override", 0).toInt()},
-                            {"context_size", QSettings().value("engine/contextSize", 0).toInt()}},
+                            {"context_size", QSettings().value("engine/contextSize", 0).toInt()},
+                            {"use_gpu", QSettings().value("engine/useGpu", true).toBool()}},
                 [this](int status, const QJsonDocument &) {
                     if (status != 200) onBackendError(QProcess::UnknownError);
                 });

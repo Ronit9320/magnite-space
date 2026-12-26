@@ -15,8 +15,13 @@ import sys
 from record_build import record_build
 from identity import features
 from prepare_pi import prepare_pi
+from prepare_vulkan import prepare_vulkan
 
 REPO = Path(__file__).resolve().parents[1]
+# Never compile llama.cpp for the build host's particular CPU/GPU (Linux and Windows; both library sets).
+PROCESSOR_CMAKE_ARGS = ("-DGGML_NATIVE=OFF -DGGML_CUDA=OFF -DGGML_AVX2=OFF "
+                        "-DGGML_AVX512=OFF -DGGML_FMA=OFF -DGGML_F16C=OFF "
+                        "-DGGML_METAL=OFF -DLLAMA_CURL=OFF -DLLAMA_OPENSSL=OFF")
 
 
 def run(*args, **kwargs):
@@ -68,7 +73,6 @@ def main():
     env.pop("PYTHONPATH", None)
     env.pop("PYTHONHOME", None)
     env.setdefault("UV_CACHE_DIR", str(REPO / "build" / "packaging" / "uv-cache"))
-    # Never compile llama.cpp for the build host's particular CPU/GPU.
     macos = sys.platform == "darwin"
     if macos:
         # Apple silicon: Metal with the shader library embedded (no Metal compiler is
@@ -87,11 +91,7 @@ def main():
             env[flags] = f"-ffile-prefix-map={REPO}=. {env.get(flags, '')}".strip()
         env["CMAKE_BUILD_PARALLEL_LEVEL"] = "4"
     else:
-        env["CMAKE_ARGS"] = (
-            "-DGGML_NATIVE=OFF -DGGML_CUDA=OFF -DGGML_AVX2=OFF "
-            "-DGGML_AVX512=OFF -DGGML_FMA=OFF -DGGML_F16C=OFF "
-            "-DGGML_METAL=OFF -DLLAMA_CURL=OFF -DLLAMA_OPENSSL=OFF"
-        )
+        env["CMAKE_ARGS"] = PROCESSOR_CMAKE_ARGS
         env["CMAKE_BUILD_PARALLEL_LEVEL"] = "2"
     # macOS has no separate CPU torch build: the standard wheel provides CPU and MPS.
     torch_backend = [] if macos or args.without_ml else ["--torch-backend", "cpu"]
@@ -112,6 +112,7 @@ def main():
     else:
         smoke += "import torch, transformers, peft, sentence_transformers, datasets; assert not torch.version.cuda; "
     run(python, "-I", "-B", "-c", smoke + f"print('{profile} runtime imports OK')", env=env)
+    vulkan = prepare_vulkan(dest, python, args.requirements)
     tooling = {}
     if features()["blueprints_and_tools"]:
         tooling = prepare_pi(dest, python, REPO / "build/packaging/node-cache")
@@ -121,7 +122,7 @@ def main():
             shutil.rmtree(leftover, ignore_errors=True)
         print("Blueprints and Tool mode are switched off: Node.js and Pi are not bundled")
     run(python, "-I", "-B", REPO / "packaging/smoke_pi.py", env=env)
-    record_build(dest, profile=profile, tooling=tooling)
+    record_build(dest, profile=profile, tooling=tooling, vulkan=vulkan)
     notices = dest / "licenses"
     notices.mkdir(exist_ok=True)
     for name in ("LICENSE", "THIRD_PARTY_NOTICES.md"):

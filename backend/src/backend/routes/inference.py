@@ -175,6 +175,8 @@ class RuntimeSettings(BaseModel):
     # Tokens for the next load, 0 for automatic. Left out: unchanged.
     context_size: int | None = Field(None, ge=0, le=1_048_576)
 
+    use_gpu: bool | None = None   # for the next llama.cpp load; left out: unchanged
+
     @field_validator("context_size")
     @classmethod
     def _usable(cls, value):
@@ -189,7 +191,9 @@ def runtime_settings(body: RuntimeSettings):
     sup.engine_override = body.engine_override
     if body.context_size is not None:
         sup.context_size = body.context_size
-    return {"engine_override": sup.engine_override, "context_size": sup.context_size}
+    if body.use_gpu is not None:
+        sup.use_gpu = body.use_gpu
+    return {"engine_override": sup.engine_override, "context_size": sup.context_size, "use_gpu": sup.use_gpu}
 
 
 @router.post("/load")

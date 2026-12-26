@@ -198,6 +198,7 @@ set(MAGNITE_SOURCES
     src/panels/ragparams.cpp
     src/panels/ragparams.h
     src/panels/settingspanel.cpp
+    src/panels/graphicscard.cpp
     src/panels/trainingpanel.cpp
     src/panels/newrundialog.cpp
     src/panels/newrundialog.h

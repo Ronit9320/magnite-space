@@ -492,6 +492,7 @@ struct Fixture : QTcpServer {
                         }
                     }
                     else if (path == "/system/info") body=R"({"version":"v0.1-preview","system":"Fixture OS","architecture":"test","python":"3.12","engines":{"llama.cpp":"test","vLLM":null,"torch":null,"PEFT":null},"device":{"device":"Fixture CPU","kind":"RAM","total_bytes":17179869184,"accelerator":"SYSTEM"}})";
+                    else if (path == "/system/gpu") body=R"({"card":{"name":"AMD Radeon RX 7800 XT","vendor":"amd","total_bytes":17179869184},"llama":"vulkan","use_gpu":true,"restart_needed":false,"training":null})";
                     else if (path == "/system/packages/install" && method == "GET") body=QJsonDocument(QJsonObject{{"id",packageInstallRunning?QJsonValue("torch"):QJsonValue()},{"state",packageInstallRunning?"running":"idle"},{"log_tail",""}}).toJson();
                     else if (path == "/system/packages/torch/install" && method == "POST") { packageInstallRunning=true; status=202; body=R"({"id":"torch","state":"running","log_tail":""})"; }
                     else if (path == "/system/packages/install/cancel" && method == "POST") { packageInstallRunning=false; body=R"({"cancelled":true})"; }

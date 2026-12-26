@@ -31,8 +31,11 @@ and [the release checklist](../RELEASE_CHECKLIST.md) for remaining acceptance wo
 - Linux CI builds on Ubuntu 22.04 and gates ELF glibc requirements at 2.35.
   Broader native desktop/distro checks remain open.
 - Hosted checks do not establish clean consumer-machine installation, every OS
-  version, or physical GPU support. Linux and Windows packages are CPU builds;
-  the macOS package uses Metal/MPS, checked on an M1 with small models.
+  version, or physical GPU support. In Linux and Windows packages GGUF chat can use a
+  graphics card through Vulkan: checked on one NVIDIA laptop card on Linux, not on AMD or
+  Intel cards or on Windows. Integrated graphics are never used; the one measured was slower
+  than the processor. Training, adapters and embeddings run on the processor there.
+  The macOS package uses Metal/MPS, checked on an M1 with small models.
 - Source installation depends on the checkout layout. Packaging uses isolated
   Python runtimes and platform dependency locks; editable source installs retain
   broad dependency bounds unless constraints are explicitly supplied.

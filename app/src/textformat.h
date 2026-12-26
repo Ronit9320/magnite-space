@@ -46,6 +46,11 @@ inline QString compactSize(double bytes) {
     return QString::number(gb, 'f', gb < 10 ? 1 : 0) + QStringLiteral("G");
 }
 
+// Whether the readings describe a graphics card's own memory rather than the computer's.
+inline bool isGraphicsCard(const QString &accelerator) {
+    return accelerator == "CUDA" || accelerator == "VULKAN";
+}
+
 // A GPU's model without the vendor's marketing words: "NVIDIA GeForce RTX 3060 Laptop GPU" -> "RTX 3060".
 inline QString shortDeviceName(QString name) {
     for (const char *word : {"NVIDIA ", "GeForce ", "AMD ", "Intel(R) ", "(R)", "(TM)", " Laptop GPU", " GPU"})

@@ -21,6 +21,7 @@ jobs:
       MAGNITE_GLIBC_MAX: '2.35'
       CMAKE_BUILD_PARALLEL_LEVEL: '2'
       MAGNITE_REQUIRE_CLEAN: '1'
+      MAGNITE_REQUIRE_VULKAN_LOAD: '1'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -42,7 +43,7 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install --no-install-recommends -y build-essential cmake ninja-build binutils curl patchelf libssl-dev libgl1-mesa-dev libegl1 libfuse2 \
+          sudo apt-get install --no-install-recommends -y build-essential cmake ninja-build binutils curl patchelf libvulkan1 libssl-dev libgl1-mesa-dev libegl1 libfuse2 \
             libxkbcommon0 libxkbcommon-x11-0 libfontconfig1 libfreetype6 libdbus-1-3 libwayland-client0 libwayland-cursor0 libwayland-egl1 \
             libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 libxcb-xkb1
           python -m pip install uv==0.13.5

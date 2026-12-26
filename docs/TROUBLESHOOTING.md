@@ -9,6 +9,7 @@
 | Qt not found by CMake | Install Qt 6 base and SVG development packages, not only runtime libraries. |
 | llama-cpp-python installation fails | Read the native build error; confirm CMake/compiler availability and the chosen package's hardware build requirements. |
 | Model cannot load | Match GGUF to llama.cpp and transformer weights to torch/vLLM. Check the saved global engine override and available RAM/VRAM. |
+| Graphics card not used, or replies are garbled or crash | Settings → Runtime → Graphics card shows which card is used. Update the graphics driver; on Linux the Vulkan loader (`libvulkan1` or `vulkan-icd-loader`) must be installed. Switch "Use the graphics card" off to run on the processor, then load the model again; if the app fails at every load, restart it with the switch off. |
 | Training dependencies missing | Use the same `.venv` as the desktop and install `-e 'backend[ml]'`. |
 | Quantization/CUDA failure | Confirm torch and bitsandbytes support the installed GPU/runtime. Try unquantized LoRA only if the model fits; a smaller model may be needed. |
 | Out of memory | Unload inference before training; use smaller weights, batch size, sequence/context length, or supported quantization. GPU sharing is not yet release-verified. |

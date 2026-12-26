@@ -559,8 +559,9 @@ def _prepare(action, directory: Path) -> PreparedAction:
 
 def _command_environment() -> dict[str, str]:
     """The backend's environment minus the Hugging Face sign-in: a command a model asked
-    to run never acts as the user's Hub account."""
-    return hub_account.scrub(dict(os.environ))
+    to run never acts as the user's Hub account. Nor does it load this app's llama.cpp libraries."""
+    from backend.gpu import llama_libs
+    return llama_libs.without_choice(hub_account.scrub(dict(os.environ)))
 
 
 def _kill_command(process: subprocess.Popen) -> None:

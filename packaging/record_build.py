@@ -10,7 +10,8 @@ import sys
 import runpy
 
 
-def record_build(destination: Path, *, profile: str = "ml", tooling: dict | None = None):
+def record_build(destination: Path, *, profile: str = "ml", tooling: dict | None = None,
+                 vulkan: dict | None = None):
     repo = Path(__file__).resolve().parents[1]
     python = destination / "runtime/python" / ("python.exe" if sys.platform == "win32" else "bin/python3")
     info = destination / "build-info"
@@ -39,6 +40,7 @@ def record_build(destination: Path, *, profile: str = "ml", tooling: dict | None
         "runtime": description,
         "runtime_profile": profile,
         "tooling": tooling or {},
+        "llama_vulkan": vulkan or {},
     }, indent=2) + "\n", encoding="utf-8")
 
 

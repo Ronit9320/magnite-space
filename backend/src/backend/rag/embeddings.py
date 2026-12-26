@@ -113,6 +113,9 @@ def _cuda_hint() -> bool:
             return bool(torch.cuda.is_available())
         except (AttributeError, RuntimeError):
             return False
+    from backend.gpu import devices
+    if devices.torch_cuda_build() is None:   # the card is there, but this PyTorch cannot use it
+        return False
     return bool(shutil.which("nvidia-smi")) or os.path.exists("/proc/driver/nvidia")
 
 
