@@ -60,10 +60,22 @@ def main():
                     result = client.request(method, route, **kwargs)
                     assert result.status_code == status, (route, result.status_code, result.text)
                     return result.json() if result.content else None
-                for route in ('/health', '/system/capabilities', '/openapi.json', '/inference/status', '/training/jobs',
+                for route in ('/health', '/openapi.json', '/inference/status', '/training/jobs',
                               '/datasets', '/adapters', '/rag/config', '/rag/documents', '/rag/status'):
                     checked('GET', route)
                 print('PASS random-port process startup, health, OpenAPI and all read route groups', flush=True)
+                graphics = checked('GET', '/system/gpu')
+                for enabled in (not graphics['use_gpu'], graphics['use_gpu']):
+                    checked('POST', '/inference/settings', json={'use_gpu': enabled})
+                    setup = checked('GET', '/system/capabilities')
+                    gguf = setup['engines']['llamacpp']
+                    assert gguf['use_gpu'] == enabled
+                    assert gguf['backend'] == graphics['llama']
+                    assert gguf['card'] == graphics['card']
+                    assert gguf['restart_needed'] == graphics['restart_needed']
+                    assert all(not row['installable'] for row in setup['recommendations'])
+                assert checked('GET', '/system/gpu') == graphics
+                print('PASS setup preserves graphics selection and follows the switch', flush=True)
                 records = checked('GET', '/models?source=huggingface')
                 identifier = 'huggingface:aladar--tiny-random-LlamaForCausalLM-GGUF'
                 assert any(r['id'] == identifier for r in records), 'Required tiny GGUF is not cached'

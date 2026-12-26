@@ -19,9 +19,10 @@ class GpuRouteTests(unittest.TestCase):
     def gpu(self, *, llama=None, cards=(), selected="installed", use_gpu=True, offload=False, platform="linux"):
         devices.set_llama_devices(llama)
         fake = SimpleNamespace(llama_supports_gpu_offload=lambda: offload)
+        current = SimpleNamespace(use_gpu=use_gpu, nvidia_inventory=devices.NvidiaInventory())
         with patch.object(llama_libs, "selected", return_value=selected), patch("sys.platform", platform), \
              patch.object(devices, "nvidia_cards", return_value=list(cards)), patch.dict("sys.modules", llama_cpp=fake), \
-             patch("backend.inference.supervisor.get_supervisor", return_value=SimpleNamespace(use_gpu=use_gpu)), \
+             patch("backend.inference.supervisor.get_supervisor", return_value=current), \
              patch("backend.training.telemetry.chip_name", return_value="Apple M1"):
             return system.gpu_info()
 

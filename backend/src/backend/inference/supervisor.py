@@ -26,17 +26,18 @@ from backend.models.resolution import gguf_file, resolve_base_offline
 logger = logging.getLogger(__name__)
 
 
-def detect_gpu() -> tuple[bool, str]:
+def detect_gpu(cards: list[devices.NvidiaCard] | None = None) -> tuple[bool, str]:
     """Whether llama.cpp has a graphics card to use, and which."""
     if sys.platform == "darwin" and platform.machine().lower() in ("arm64", "aarch64"):
         return True, "Apple Silicon (Metal/MPS)"
-    cards = devices.nvidia_cards()
     listed = devices.llama_devices()
     if listed is None:   # nobody asked llama.cpp: a source checkout, where an NVIDIA card is what counts
+        if cards is None:
+            cards = devices.nvidia_cards()
         if cards:
             return True, f"{cards[0].name}, {cards[0].total_bytes // devices.MIB} MiB"
         return False, "No NVIDIA GPU detected"
-    card = devices.llama_gpu()
+    card = next(iter(devices.usable(listed)), None)
     if card is None:
         return False, "No supported graphics card detected"
     return True, f"{card.name}, {card.total_bytes // devices.MIB} MiB"
@@ -62,10 +63,12 @@ class InferenceSupervisor:
         self._adapter_store: Optional[AdapterStore] = None
         self.active_adapter: Optional[AdapterRecord] = None
 
-        has_gpu, gpu_detail = detect_gpu()
+        self.nvidia_inventory = devices.NvidiaInventory()
+        cards = self.nvidia_inventory.read() if sys.platform != "darwin" else []
+        has_gpu, gpu_detail = detect_gpu(cards)
         self.has_gpu = has_gpu
         self.gpu_detail = gpu_detail
-        self.has_nvidia = sys.platform != "darwin" and bool(devices.nvidia_cards())   # vLLM runs on nothing else
+        self.has_nvidia = bool(cards)   # vLLM runs on nothing else
         self.llamacpp_ok = LlamaCppEngine.is_available()
         self.vllm_ok = VllmEngine.is_available()
         self.torch_peft_ok = TorchPeftEngine.is_available()
@@ -405,9 +408,6 @@ def get_supervisor() -> InferenceSupervisor:
     return _supervisor
 
 
-def availability_snapshot() -> dict[str, bool]:
-    """Read the startup probes without constructing a supervisor or importing engines anew."""
-    current = _supervisor
-    if current is None:
-        return {}
-    return {"llamacpp": current.llamacpp_ok, "torch": current.torch_peft_ok, "vllm": current.vllm_ok}
+def current_supervisor() -> InferenceSupervisor | None:
+    """Read startup state without triggering engine imports during discovery."""
+    return _supervisor

@@ -307,12 +307,12 @@ and ui-check suites in `app/src/testing/`.
 | `backend.blueprints.wired` | — |
 | `backend.capabilities` | `test_capabilities.py` |
 | `backend.database` | `test_blueprint_projects.py`, `test_blueprints.py`, `test_database.py`, `test_startup_and_shutdown.py`, `test_tool_approvals.py`, `test_training_persistence.py`, `test_training_worker.py`, `test_usage_stats.py` |
-| `backend.gpu` | `test_gpu_devices.py`, `test_gpu_llama_libs.py`, `test_gpu_routes.py` |
-| `backend.gpu.devices` | `test_gpu_devices.py`, `test_gpu_llama_libs.py`, `test_gpu_routes.py` |
-| `backend.gpu.llama_libs` | `test_gpu_devices.py`, `test_gpu_llama_libs.py`, `test_gpu_routes.py` |
+| `backend.gpu` | `test_capabilities.py`, `test_gpu_devices.py`, `test_gpu_llama_libs.py`, `test_gpu_routes.py` |
+| `backend.gpu.devices` | `test_capabilities.py`, `test_gpu_devices.py`, `test_gpu_llama_libs.py`, `test_gpu_routes.py` |
+| `backend.gpu.llama_libs` | `test_capabilities.py`, `test_gpu_devices.py`, `test_gpu_llama_libs.py`, `test_gpu_routes.py` |
 | `backend.gpu.probe_worker` | `test_gpu_llama_libs.py`, `test_gpu_routes.py` |
 | `backend.hub_account` | `test_hub_account.py` |
-| `backend.inference` | `test_blueprint_gguf.py`, `test_gpu_devices.py`, `test_gpu_llama_libs.py`, `test_gpu_routes.py`, `test_inference_engines.py`, `test_runtime_packages.py` |
+| `backend.inference` | `test_blueprint_gguf.py`, `test_capabilities.py`, `test_gpu_devices.py`, `test_gpu_llama_libs.py`, `test_gpu_routes.py`, `test_inference_engines.py`, `test_runtime_packages.py` |
 | `backend.inference.context` | `test_context_window.py`, `test_inference_engines.py` |
 | `backend.inference.engines` | `test_inference_engines.py`, `test_runtime_packages.py`, `test_startup_and_shutdown.py` |
 | `backend.inference.engines.base` | `test_inference_engines.py`, `test_inference_requests.py`, `test_regressions.py` |

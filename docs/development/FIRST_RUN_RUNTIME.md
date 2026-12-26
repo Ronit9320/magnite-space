@@ -1,48 +1,125 @@
 # First-run runtime discovery
 
-Phase 0 adds a read-only `GET /system/capabilities` to the local backend. Desktop
-requests use the normal launch credential. No startup hook calls the endpoint.
-It performs no downloads and does not change engine selection or import order.
+Phase 0 integrates [PR #48](https://github.com/Ronit9320/magnite-space/pull/48).
+Setup is read-only. No new startup hook, download, persistent preference or
+installation action runs. Desktop requests require the launch credential.
 
-The backend caches platform, CPU and GPU probes for 45 seconds. It reads system
-RAM separately from video memory, checks free space on the data and model cache
-volumes and refreshes distribution metadata on each request. NVIDIA classification
-uses the largest reported device, with a 16 GiB threshold. It does not sum devices.
-Linux DRM vendor detection is informational for AMD and Intel. Apple Silicon
-reports unified memory. A failed NVIDIA probe leaves CPU inference available.
+## What each engine can use
 
-- `packages` retains the existing Diagnostics catalogue and its individual actions.
-- `engines.*.available` reports the existing supervisor's startup probe, or null
-  before it runs. Torch availability includes Transformers and PEFT. Missing
-  distribution names are independent of whether native imports succeeded.
-- `gpuCapable` reports a loaded build's offload support, or null when unknown.
-  This does not verify driver compatibility or that a model fits.
-- `recommendations` describes candidate bundles only. Sizes are preliminary
-  decimal byte estimates. The disk check reserves the footprint plus the larger
-  of 5 GB or twice the download. All bundle actions remain disabled until the
-  installer implements staging, verification and recovery. Do not send these
-  IDs to the individual package installer.
+| Situation | GGUF | Optional ML downloads |
+|---|---|---|
+| Discrete AMD or Intel with working Vulkan | Vulkan | Missing features only |
+| NVIDIA with Vulkan and bundled CPU torch | Vulkan | CUDA PyTorch candidate if eligible |
+| NVIDIA with CUDA torch and a failed Vulkan probe | CPU | No duplicate torch upgrade |
+| Apple Silicon | Metal | Missing features with MPS-capable torch |
+| Integrated graphics only on Windows or Linux | CPU | Missing features only |
 
-## Pack validation before enabling installation
+The Graphics card switch applies to GGUF alone. It can disable offload for the
+next load even when the Vulkan libraries are selected. Starting with the switch
+off may require a restart to enable the card. A torch download cannot fix a
+Vulkan driver issue.
 
-On a supported NVIDIA host, use the staged full package's Python and a trusted
-unpacked candidate directory containing both CUDA torch and CUDA llama-cpp-python.
-Run from the checkout (substitute the actual paths).
+## Local API
+
+- Settings keeps `GET /system/gpu` unchanged. Setup reads `GET /system/capabilities`.
+  Both use the startup choice from `backend.gpu.llama_libs` and the shared device
+  list. Discovery never calls library selection, imports an ML engine or
+  constructs a supervisor. A source checkout with no packaged probe can
+  report NVIDIA offload from its already loaded binding.
+- `engines.llamacpp.backend` corresponds to `/system/gpu.llama`. Combine it with
+  `card`, `use_gpu` and `restart_needed` to describe the next load. This is
+  independent of the ML profile. An empty packaged device list means CPU
+  fallback even if NVIDIA tools can see a card.
+- `engines.torch.build` distinguishes missing, unknown, CPU, CUDA and MPS.
+  `cudaBuild` records the build version when known. `cudaTarget` identifies a
+  candidate, including driver, compute capability and VRAM. A build or
+  candidate alone does not prove CUDA execution. `available` uses the
+  supervisor probe, including Transformers and PEFT for the torch engine.
+- The supervisor reuses the NVIDIA inventory for 45 seconds. GGUF fitting and
+  telemetry still read live memory. Discovery refreshes the graphics switch,
+  RAM, disk and installed packages on every request.
+- `profile` describes the ML recommendation only. Use the first NVIDIA card
+  reported by the shared probe for the same conservative budget as training.
+  Never combine VRAM or assume the Vulkan device is the CUDA device.
+  A CUDA visibility override leaves the target unverified.
+
+## Candidate policy
+
+The preliminary `torch-cuda` filter covers Linux and Windows x86-64, driver
+branch 580 or newer and a conservative list of compute capabilities. It uses
+[NVIDIA's CUDA 13 driver guidance](https://docs.nvidia.com/deploy/cuda-compatibility/latest/minor-version-compatibility.html)
+and [PyTorch's architecture matrix](https://github.com/pytorch/pytorch/blob/main/RELEASE.md).
+The installer must validate the exact wheel, Python ABI, device and driver.
+Other combinations remain unverified. The 16 GiB vLLM threshold is advisory.
+
+Only CPU torch gets an upgrade candidate. A slim installation requests torch
+once within the selected feature bundle. The default packages already include
+most ML dependencies. Bundle sizes are preliminary planning estimates. Free
+space must cover the footprint plus the larger of 5 GB or twice the download.
+All new bundles are disabled until Phase 1. Existing individual package actions
+remain separate. No setup bundle includes llama.cpp.
+
+## Verification
+
+Run the backend regression suite, regenerate CODEMAP, and run
+`backend/tests/live_backend_smoke.py` with the tiny GGUF cached locally.
+The smoke test checks route agreement, toggles and restores the switch, then
+loads, generates, streams and unloads. Run `packaging/smoke_vulkan.py` with
+the staged interpreter to check native library selection and fallback.
+
+On an NVIDIA test machine, supply a trusted unpacked PyTorch candidate to
+the staged interpreter. Run once with graphics enabled and once disabled.
 
 ```sh
-/path/to/runtime/python/bin/python3 -I -B packaging/smoke_gpu_pack.py /path/to/candidate
+/path/to/runtime/python/bin/python3 -I -B packaging/smoke_gpu_pack.py /path/to/torch-pack
 ```
 
-Use `runtime/python/python.exe` on Windows. This developer tool starts isolated
-interpreters, verifies both imports resolve inside the candidate and checks CUDA
-availability and llama.cpp offload twice. It then simulates a native import failure
-and verifies that a clean process can import the bundled llama.cpp. An invalid
-candidate fails the check even if fallback succeeds. This experiment never adds
-the candidate to a running backend or changes the signed bundle.
+Use `runtime/python/python.exe` on Windows. The developer experiment uses
+fresh interpreters and restricts candidate imports to torch and accelerator
+dependencies. It compares GGUF binding and native library paths with the
+baseline, checks a CUDA tensor result through the inference environment,
+repeats after restart, and tests recovery from a broken torch import. The
+training worker runs its normal startup with a small CUDA calculation in
+place of model training and must import the same torch path. Offline tests
+use stand-ins. Real CUDA validation and an end-to-end training job require
+an NVIDIA host and the relevant dependencies.
 
-The offline regression uses stand-in modules to exercise process isolation.
-It cannot establish real wheel compatibility, actual layer offload, or training
-worker behavior. Before shipping a pack, record the OS, driver, wheels and device,
-verify real GGUF generation before and after restart and after a broken pack,
-and verify the training worker selects the same runtime. Keep ordinary user
-packages appended to the import path.
+### Linux verification on this branch
+
+The staged GGUF-only Python 3.12 runtime loaded the packaged Vulkan libraries
+and identified Intel Iris Xe as integrated. It retained the bundled CPU
+binding. Offline GGUF completion, streaming chat and unload passed with the
+real driver and with Vulkan driver discovery disabled. The torch candidate,
+worker and rollback tests used stand-ins. Discrete Vulkan offload and CUDA
+execution still need hardware verification.
+
+## Remaining phases
+
+### Phase 1 — Optional packages
+
+Implement isolated CUDA PyTorch, Transformers, training, RAG and separate vLLM
+installs. Validate dependencies, download sizes, staging, cancellation, repair
+and rollback. Keep vLLM restricted to eligible Linux x86-64 NVIDIA systems.
+Never replace llama.cpp, shadow its bindings or override `LLAMA_CPP_LIB_PATH`.
+Keep the existing full and slim packaging choices.
+
+### Phase 2 — First launch and Settings
+
+Show the GGUF backend and optional ML acceleration separately. Reuse Runtime →
+Graphics card and respect `engine/useGpu` and `restart_needed`. Keep setup
+skippable while probing, require explicit consent, and let users reopen it
+from Settings without repeating it on launch. Offline users can continue.
+
+### Phase 3 — Contextual help
+
+Direct GGUF graphics questions to the existing switch. Offer ML packages only
+for relevant features. Preserve the training and embedding checks for the
+effective PyTorch build.
+
+### Phase 4 — Packaged verification
+
+Test real GGUF load, generation, streaming and unload before and after optional
+installs, failed upgrades and removal. Cover Vulkan on discrete NVIDIA, AMD
+and Intel, disabled graphics, integrated-only systems, missing loaders, CPU
+fallback and Apple Metal/MPS. Check mixed cards, restart and offline behavior
+on full and slim builds. Record real-device results separately from simulations.

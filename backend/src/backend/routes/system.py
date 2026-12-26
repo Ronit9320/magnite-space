@@ -47,25 +47,10 @@ def gpu_info():
     from backend.gpu import devices, llama_libs
     from backend.inference.supervisor import get_supervisor
 
-    use_gpu, selected = get_supervisor().use_gpu, llama_libs.selected()
-    card, llama = None, "cpu"
-    if sys.platform == "darwin":
-        if platform.machine().lower() in ("arm64", "aarch64"):
-            from backend.training.telemetry import chip_name
-            card, llama = {"name": chip_name(), "vendor": "apple", "total_bytes": None}, "metal"
-    elif devices.llama_devices() is not None:   # a package: llama.cpp was asked at start
-        found = devices.llama_gpu()
-        if found is not None:
-            card = {"name": found.name, "vendor": found.vendor, "total_bytes": found.total_bytes}
-            llama = "vulkan" if selected == "vulkan" else "cpu"
-    elif cards := devices.nvidia_cards():
-        card = {"name": cards[0].name, "vendor": "nvidia", "total_bytes": cards[0].total_bytes}
-        try:
-            import llama_cpp
-            llama = "cuda" if llama_cpp.llama_supports_gpu_offload() else "cpu"
-        except ImportError:
-            pass
-    return {"card": card, "llama": llama, "use_gpu": use_gpu, "restart_needed": selected == "off", "training": None}
+    current = get_supervisor()
+    listed = devices.llama_devices()
+    cards = current.nvidia_inventory.read() if listed is None and sys.platform != "darwin" else []
+    return llama_libs.graphics_state(listed, cards, current.use_gpu)
 
 
 @router.get("/capabilities")

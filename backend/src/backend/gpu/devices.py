@@ -9,6 +9,8 @@ import csv
 import importlib.util
 import re
 import subprocess
+import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Union
@@ -33,6 +35,7 @@ class NvidiaCard:
     compute: tuple[int, int]   # (0, 0) when the driver is too old to say
     free_bytes: int
     total_bytes: int
+    ordinal: int = 0  # original SMI row, even when a preceding row could not be parsed
 
 
 _VENDORS = (("nvidia", r"nvidia|geforce|quadro|tesla"), ("amd", r"\bamd\b|radeon|\bradv\b"),
@@ -92,7 +95,7 @@ def _query_nvidia(fields: str) -> list[list[str]] | None:
     try:
         result = subprocess.run(["nvidia-smi", f"--query-gpu={fields}", "--format=csv,noheader,nounits"],
                                 capture_output=True, text=True, timeout=5)
-    except (OSError, subprocess.SubprocessError):
+    except (OSError, subprocess.SubprocessError, UnicodeError):
         return []
     if result.returncode:
         return None
@@ -104,14 +107,35 @@ def nvidia_cards() -> list[NvidiaCard]:
     if rows is None:   # drivers before 2021 refuse the whole query over compute_cap
         rows = [[*row[:2], "0.0", *row[2:]] for row in _query_nvidia("name,driver_version,memory.free,memory.total") or []]
     cards = []
-    for row in rows:
+    for ordinal, row in enumerate(rows):
         try:
             name, driver, compute, free, total = row
-            major, _, minor = compute.partition(".")
-            cards.append(NvidiaCard(name, driver, (int(major), int(minor or 0)), int(free) * MIB, int(total) * MIB))
+            free_bytes, total_bytes = int(free) * MIB, int(total) * MIB
         except ValueError:
             continue
+        major, _, minor = compute.partition(".")
+        try:
+            capability = int(major), int(minor or 0)
+        except ValueError:
+            capability = (0, 0)
+        cards.append(NvidiaCard(name, driver, capability, free_bytes, total_bytes, ordinal))
     return cards
+
+
+class NvidiaInventory:
+    """Share startup detection with discovery. Live memory queries still use nvidia_cards."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._expires = 0.0
+        self._cards: list[NvidiaCard] = []
+
+    def read(self) -> list[NvidiaCard]:
+        with self._lock:
+            if time.monotonic() >= self._expires:
+                self._cards = nvidia_cards()
+                self._expires = time.monotonic() + 45
+            return self._cards
 
 
 # ---- PyTorch ----------------------------------------------------------------------------------
