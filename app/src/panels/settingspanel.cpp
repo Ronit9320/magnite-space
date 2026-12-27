@@ -1594,6 +1594,19 @@ void SettingsPanel::installPackage(const QJsonObject& package, QWidget* owner) {
     if (owner) connect(owner, &QObject::destroyed, &confirm, &QDialog::reject);
     if (confirm.exec() != QDialog::Accepted || endpoint != m_client->baseUrl())
         return;
+    beginInstall(package);
+}
+void SettingsPanel::installGpuTraining(QWidget* owner, const QJsonObject& row) {
+    beginInstall(row);
+    showRuntimeSetup(owner, "torch-cuda");
+}
+void SettingsPanel::beginInstall(const QJsonObject& package) {
+    if (!m_client || !m_client->isReady() || !m_startingJob.isEmpty())
+        return;
+    const QString label = package["label"].toString(), id = package["id"].toString();
+    const bool bundle = package["bundle"].toBool();
+    const QString action = package["action"].toString("install");
+    const auto endpoint = m_client->baseUrl();
     ++m_jobRevision;
     m_startingJob = {{"state", "starting"}, {"id", id}, {"action", action}};
     showInstallJob(m_startingJob);
@@ -1668,7 +1681,7 @@ void SettingsPanel::resetPreferences() {
           "appearance/studio3ReducedMotion", "appearance/startMaximized", "chat/sendKey", "chat/meterStyle",
           "chat/autoCompactPercent", "notifications/training", "notifications/downloads",
           "notifications/sound", "notifications/inApp", "chat/confirmDelete", "engine/override",
-          "engine/contextSize", "engine/useGpu",
+          "engine/contextSize", "engine/useGpu", "gpu/setupOffered",
           "updates/checkOnStartup"})
         s.remove(key);
     s.setValue("appearance/themeMode", "dark");

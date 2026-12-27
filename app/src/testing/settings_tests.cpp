@@ -8,6 +8,7 @@
 #include "panels/chatpanel.h"
 #include "panels/chatstore.h"
 #include "panels/graphicscard.h"
+#include "panels/gpusetupdialog.h"
 #include "panels/settingspanel.h"
 #include "textformat.h"
 #include "theme.h"
@@ -139,6 +140,54 @@ int runSettingsChecks(BackendClient* client, const QString& captures) {
         if (!captures.isEmpty()) {
             QDir().mkpath(captures);
             first.grab().save(captures + "/runtime-setup.png");
+        }
+        {
+            report["engines"] = QJsonObject{{"llamacpp", gguf},
+                                            {"torch", QJsonObject{{"build", "cpu"}, {"cudaReason", "Update your NVIDIA driver to version 580 or newer."}}}};
+            first.setReport(report);
+            bool explained = false;
+            for (auto* label : first.findChildren<QLabel*>()) explained |= label->text().endsWith("version 580 or newer.");
+            check(explained, "setup says why GPU training is not offered");
+            render();
+        }
+        {
+            // The one-time offer for people who used the app before runtime setup existed.
+            auto offered = bundle;
+            offered["downloadBytes"] = 3000000000.0;
+            offered["spaceBytes"] = 12700000000.0;
+            QJsonObject machine{{"engines", QJsonObject{{"torch", QJsonObject{{"cudaTarget", QJsonObject{{"name", "RTX <b>%2</b>"}}}}}}},
+                                {"recommendations", QJsonArray{QJsonObject{{"id", "torch-cuda"}, {"recommended", true}}}},
+                                {"bundles", QJsonArray{offered}}};
+            QTemporaryDir folder;
+            QSettings preferences(folder.filePath("offer.ini"), QSettings::IniFormat);
+            check(GpuSetupDialog::shouldAsk(preferences, machine), "an existing NVIDIA user is offered GPU training");
+            check(!GpuSetupDialog::shouldAsk(preferences, {}), "no report, no offer");
+            preferences.setValue("onboarding/completedVersion", "1");
+            check(!GpuSetupDialog::shouldAsk(preferences, machine), "people who saw first-launch setup are not asked again");
+            preferences.clear();
+            preferences.setValue("gpu/setupOffered", true);
+            check(!GpuSetupDialog::shouldAsk(preferences, machine), "the offer appears once");
+            preferences.clear();
+            auto blocked = machine;
+            offered["installable"] = false;
+            blocked["bundles"] = QJsonArray{offered};
+            check(!GpuSetupDialog::shouldAsk(preferences, blocked), "no offer when it cannot be installed");
+            GpuSetupDialog dialog(nullptr, machine);
+            auto* body = dialog.findChild<QLabel*>("appMessageBody");
+            check(body && body->textFormat() == Qt::PlainText &&
+                      body->text() == "Magnite Space found your RTX <b>%2</b>. With GPU support installed, training and adapters run "
+                                      "on it instead of the processor. The download is about 3 GB and needs 12.7 GB of free space. "
+                                      "You can keep using the app while it downloads.",
+                  "the offer names the card and the real sizes as plain text");
+            QPushButton* later = nullptr;
+            for (auto* button : dialog.findChildren<QPushButton*>())
+                if (button->text() == "Not now") later = button;
+            check(later && later->isDefault() && !dialog.acceptButton()->isDefault() && dialog.acceptButton()->text() == "Install",
+                  "Enter does not start a download by accident");
+            dialog.show();
+            pump();
+            check(TextFit::clippedText(&dialog).isEmpty(), "the offer fits its dialog");
+            if (!captures.isEmpty()) dialog.grab().save(captures + "/gpu-setup-offer.png");
         }
         RuntimeSetup focused(false);
         focused.setFeature("rag");
@@ -544,6 +593,23 @@ int runSettingsChecks(BackendClient* client, const QString& captures) {
         check(checked, "a bundle always requires confirmation");
     }
     {
+        bool asked = false, progress = false;
+        QTimer::singleShot(400, &panel, [&] {
+            auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            if (!dialog) return;
+            asked = dialog->objectName() == "appMessageDialog";
+            for (auto* button : dialog->findChildren<QPushButton*>())
+                if (button->property("packageButton").toString() == "cancel") {
+                    progress = true;
+                    button->click();
+                    break;
+                }
+            pump(300);
+            dialog->reject();
+        });
+        panel.installGpuTraining(&workspace, {{"id", "torch-cuda"}, {"bundle", true}, {"label", "NVIDIA PyTorch acceleration"}});
+        check(!asked && progress, "accepting the offer installs at once and shows its progress");
+        pump(300);
         auto* first = panel.createRuntimeSetup(true, &workspace);
         QString choice;
         QObject::connect(first, &RuntimeSetup::finished, [&](const QString& id) { choice = id; });
@@ -1029,6 +1095,7 @@ int runSettingsChecks(BackendClient* client, const QString& captures) {
           "confirmed bulk deletion updates the store and current chat");
     preferences.setValue("storage/dataDir", data.path());
     preferences.setValue("updates/highestSequence", 88);
+    preferences.setValue("gpu/setupOffered", true);
     panel.selectCategory(0);
     answer("Cancel");
     panel.findChild<QPushButton*>("resetPreferencesButton")->click();
@@ -1036,7 +1103,7 @@ int runSettingsChecks(BackendClient* client, const QString& captures) {
           "cancelling preference reset preserves values");
     answer("Reset preferences");
     panel.findChild<QPushButton*>("resetPreferencesButton")->click();
-    check(!preferences.contains("chat/sendKey") &&
+    check(!preferences.contains("chat/sendKey") && !preferences.contains("gpu/setupOffered") &&
               preferences.value("storage/dataDir") == data.path() &&
               preferences.value("updates/highestSequence").toInt() == 88,
           "reset preserves storage and updater trust state");

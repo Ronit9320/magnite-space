@@ -88,7 +88,10 @@ No package downloads start without confirmation.
 - **PyTorch and Transformers** runs compatible model snapshots and adapters.
 - **Training** adds fine-tuning. **Knowledge and PDF support** adds embeddings
   and PDF extraction. Each includes the shared PyTorch stack if it is missing.
-- **NVIDIA PyTorch acceleration** appears for compatible systems.
+- **NVIDIA PyTorch acceleration** appears for compatible systems: a card from the
+  GTX 16 series or newer with driver 580 or newer, on Linux or Windows. People who
+  used an earlier version are asked once whether to install it, and **New training
+  run** offers **Set up GPU training** while training would use the processor.
   **vLLM server** uses a separate runtime on eligible Linux NVIDIA machines.
 
 Full builds already include most of these dependencies. Check the estimated

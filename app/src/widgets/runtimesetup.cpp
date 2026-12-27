@@ -213,6 +213,8 @@ void RuntimeSetup::setReport(const QJsonObject& report) {
     m_torch->setText(build == "missing" ? "PyTorch is not installed. GGUF chat works without it."
                      : build == "unknown" ? "PyTorch build unknown."
                      : "PyTorch uses a separate " + build.toUpper() + " build for ML features.");
+    const auto reason = torch["cudaReason"].toString();
+    if (!reason.isEmpty()) m_torch->setText(m_torch->text() + " " + reason);
     QJsonArray rows;
     m_rowStaged = false;
     for (const auto& value : report["bundles"].toArray())

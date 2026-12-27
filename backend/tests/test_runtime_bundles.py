@@ -397,6 +397,7 @@ class BundleTests(unittest.TestCase):
             self.data["disk"]["appHomeFreeBytes"] = round((needed - 0.1) * 10**9)
             row = self.row("torch-cuda")
             self.assertEqual((row["downloadBytes"], row["diskBytes"]), (download * 10**9, disk * 10**9))
+            self.assertEqual(row["spaceBytes"], needed * 10**9)
             self.assertEqual(row["size_hint"], f"Estimated download {download} GB · {disk} GB installed")
             self.assertFalse(row["installable"])
             self.assertEqual(row["reason"], f"Needs {needed} GB free. This drive has {needed - 0.1:g} GB.")

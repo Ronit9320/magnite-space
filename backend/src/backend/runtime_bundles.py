@@ -250,6 +250,7 @@ def rows(facts):
                                  else "installed" if owned else "missing"),
                        "size_hint": f"Estimated download {download} GB · {disk} GB installed",
                        "downloadBytes": round(download * 10**9), "diskBytes": round(disk * 10**9),
+                       "spaceBytes": round(space_needed(download, disk) * 10**9),
                        "reason": reason or ("Update this to match the new version of Magnite Space."
                                              if key in stale and not staged else ""),
                        "installable": not owned and not reason,

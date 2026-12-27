@@ -110,6 +110,7 @@ private:
     void restartBackendForRuntime();
     void quiesceAndRestart(QPointer<QWidget> owner, int attempts);
     void dropBackendConnection();
+    void offerGpuSetup();   // once, to people who used the app before runtime setup existed
     void notifyCompletion(const QString &kind, bool success, bool preview=false);
     void openHubSignIn();   // Settings at the Hugging Face account
     // A short in-app notice in the window's corner; "error" tone reads in the error colour.
@@ -150,6 +151,7 @@ private:
     QStackedWidget *m_startupPages = nullptr;
     QWidget *m_startupPage = nullptr;
     RuntimeSetup *m_runtimeSetup = nullptr;
+    QJsonObject m_runtimeReport;        // the latest hardware and package report
     bool m_runtimeRestarting = false;   // waiting for the idle check
     QWidget *m_workspaceHeader = nullptr;
     QList<QPushButton *> m_startupWindowControls;

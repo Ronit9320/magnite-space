@@ -5,6 +5,7 @@
 #include <QUrl>
 #include <QShortcut>
 #include "mainwindow.h"
+#include "panels/gpusetupdialog.h"
 #include <QScrollArea>
 #include "backend_manager.h"
 #include "backend_client.h"
@@ -134,6 +135,8 @@ MainWindow::MainWindow(QWidget *parent)
             if (settings) {
                 m_settingsPanel->selectCategory(3);
                 m_settingsWindow->openSettings();
+            } else {
+                offerGpuSetup();
             }
         });
     };
@@ -587,6 +590,15 @@ void MainWindow::setupUi() {
                 auto* sheet = QApplication::activeModalWidget();
                 m_settingsPanel->showRuntimeSetup(sheet ? sheet : this, "training");
             });
+    connect(m_trainingPanel, &TrainingPanel::gpuSetupRequested, this, [this] {
+        auto* sheet = QApplication::activeModalWidget();
+        m_settingsPanel->showRuntimeSetup(sheet ? sheet : this, "torch-cuda");
+    });
+    connect(m_settingsPanel, &SettingsPanel::runtimeReport, this, [this](const QJsonObject& report) {
+        m_runtimeReport = report;
+        m_trainingPanel->setGpuSetupAvailable(!GpuSetupDialog::offer(report).isEmpty());
+        QTimer::singleShot(0, this, &MainWindow::offerGpuSetup);
+    });
     connect(m_ragPanel, &RagPanel::runtimeSetupRequested, this,
             [this] { m_settingsPanel->showRuntimeSetup(this, "rag"); });
     connect(m_backendClient, &BackendClient::runtimeHelpAvailable, this, [this, openGraphics](const QString& feature) {
@@ -1226,6 +1238,16 @@ void MainWindow::dropBackendConnection() {
     m_chatPanel->refreshEngineStatus();
 }
 
+void MainWindow::offerGpuSetup() {
+    // Never over the welcome screen or another dialog; the next report or launch asks instead.
+    if (verificationRun() || m_startupPage || !Greeting::nameAsked() || QApplication::activeModalWidget() ||
+        !m_backendClient->isReady() || !GpuSetupDialog::shouldAsk(QSettings(), m_runtimeReport)) return;
+    QSettings().setValue("gpu/setupOffered", true);
+    const auto report = m_runtimeReport;
+    GpuSetupDialog dialog(this, report);
+    if (dialog.exec() == QDialog::Accepted) m_settingsPanel->installGpuTraining(this, GpuSetupDialog::offer(report));
+}
+
 void MainWindow::restartBackendForRuntime() {
     if (!m_backendClient->isReady() || m_runtimeRestarting) return;
     auto *sheet = QApplication::activeModalWidget();
@@ -1287,6 +1309,7 @@ void MainWindow::onBackendStarted() {
     m_chatPanel->setBackendClient(m_backendClient);
     m_chatPanel->setAppState(m_appState);
     m_homePanel->refreshMachine();
+    m_settingsPanel->refreshPackages();
     if(m_settingsWindow->isVisible())m_settingsPanel->refreshDetails();
     // A corrupt data file is set aside by the backend rather than stopping it; say so once.
     m_backendClient->get("/health", [this](int status, const QJsonDocument &doc) {
