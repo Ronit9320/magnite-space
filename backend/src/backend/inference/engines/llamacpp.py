@@ -22,6 +22,10 @@ _FALLBACK_FILENAMES = (
 )
 
 
+class GraphicsLoadError(RuntimeError):
+    """Both the automatic offload and the zero-layer retry failed."""
+
+
 class LlamaCppEngine(BaseEngine):
     """In-process llama.cpp engine via llama-cpp-python. Requires a GGUF file."""
 
@@ -116,15 +120,16 @@ class LlamaCppEngine(BaseEngine):
         try:
             return factory(n_gpu_layers=self.n_gpu_layers, **options)
         except ValueError:
+            message = (f"llama.cpp could not load this model with a {self.n_ctx:,}-token context. If memory is "
+                       "short, choose a smaller Context size in Settings → Runtime.")
             if self.fit_gpu and self.n_gpu_layers:
                 # Free GPU memory is only an estimate: the processor can still run the model.
                 self.n_gpu_layers = 0
                 try:
                     return factory(n_gpu_layers=0, **options)
                 except ValueError:
-                    pass
-            raise RuntimeError(f"llama.cpp could not load this model with a {self.n_ctx:,}-token context. If memory is "
-                               "short, choose a smaller Context size in Settings → Runtime.") from None
+                    raise GraphicsLoadError(message + " You can also turn off the Graphics card there.") from None
+            raise RuntimeError(message) from None
 
     def _ensure(self):
         if self._llm is None:

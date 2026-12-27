@@ -311,11 +311,17 @@ bool isLive(const QJsonObject &job) { return job["status"]=="running" || job["st
 void TrainingPanel::setupUi() {
     setObjectName("trainingPage");
     auto *root=contentLayout(); root->setSpacing(0);
-    // Header: the workspace name and its two actions.
+    // Header: the workspace name and its actions.
     m_header=new QFrame(this); m_header->setObjectName("trainingHeader");
     auto *header=new QHBoxLayout(m_header); header->setContentsMargins(20,10,20,10); header->setSpacing(8);
     m_pageHeading=new QLabel("Training",m_header); m_pageHeading->setObjectName("trainingPageHeading");
     header->addWidget(m_pageHeading); header->addStretch(1);
+    m_setupButton = new Button("Set up training", m_header);
+    m_setupButton->setObjectName("secondaryBtn");
+    m_setupButton->setToolTip("Review the optional packages needed to train models.");
+    m_setupButton->hide();
+    connect(m_setupButton, &QPushButton::clicked, this, &TrainingPanel::runtimeSetupRequested);
+    header->addWidget(m_setupButton);
     m_compareAction=new Button("Compare runs",m_header); m_compareAction->setObjectName("trainingCompareAction");
     m_compareAction->setToolTip("Show two runs' curves and settings side by side");
     connect(m_compareAction,&QPushButton::clicked,this,&TrainingPanel::compareSelectedRuns);
@@ -1091,6 +1097,9 @@ void TrainingPanel::refreshCapabilities() {
     m_client->get("/training/capabilities", [this,panel=QPointer<TrainingPanel>(this)](int status, const QJsonDocument &doc) {
         if (!panel) return;
         if (status != 200 || !doc.isObject()) return;   // older backend: keep every option
+        m_trainingReady = doc.object()["training_ready"].toBool(true);
+        m_setupButton->setVisible(!m_trainingReady);
+        m_runDialog->updateStartState();
         m_quantizationAvailable = doc.object()["quantization"].toBool(true);
         m_quantizationDetail = doc.object()["quantization_detail"].toString();
         applyQuantizationAvailability();

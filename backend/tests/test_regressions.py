@@ -138,6 +138,51 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
             z.writestr('record.json', json.dumps(dict(id='empty',name='empty',base_model='test',path='')))
         self.assertEqual((await self.client.post('/adapters/import', json={'path': str(self.root/'empty.zip')})).status_code, 400)
 
+    async def test_missing_transformers_offers_core_without_unloading(self):
+        self.sup.torch_peft_ok = False
+        old = self.sup._engine
+        rec = await self.client.post("/adapters/import", json={"path": str(self.archive())})
+        for route, body in (("load", {"model": str(self.root)}),
+                            ("adapter", {"adapter_id": rec.json()["id"]})):
+            response = await self.client.post("/inference/" + route, json=body)
+            self.assertEqual(response.headers.get("X-Magnite-Runtime"), "torch-ml")
+            self.assertIn("Settings", response.json()["detail"])
+            self.assertIs(self.sup._engine, old)
+        bad = await self.client.post("/inference/load", json={"model": str(self.root/"no.gguf"), "engine": "llamacpp"})
+        self.assertEqual(bad.status_code, 400)
+        self.assertNotIn("X-Magnite-Runtime", bad.headers)
+
+    async def test_gguf_graphics_help_only_after_fallback_fails(self):
+        for enabled in (False, True):
+            engine = LlamaCppEngine("test", fit_gpu=enabled, use_gpu=enabled, n_gpu_layers=5 if enabled else 0)
+            attempts = []
+
+            def fail(n_gpu_layers, **kwargs):
+                attempts.append(n_gpu_layers)
+                raise ValueError("out of memory")
+
+            with patch.object(self.sup, "load_model", side_effect=lambda *_: engine._create(fail, "test")):
+                response = await self.client.post("/inference/load", json={"model": "test"})
+            self.assertEqual(attempts, [5, 0] if enabled else [0])
+            self.assertEqual(response.headers.get("X-Magnite-Runtime"), "graphics" if enabled else None)
+
+    async def test_pdf_setup_for_missing_parser_only(self):
+        path = self.root / "broken.pdf"
+        path.write_bytes(b"%PDF")
+        for parser, feature in ((None, "rag"), (types.SimpleNamespace(PdfReader=lambda _: None), None)):
+            with patch.object(rag.embeddings, "is_available", return_value=True), patch.dict("sys.modules", pypdf=parser):
+                response = await self.client.post("/rag/documents", json={"path": str(path)})
+            self.assertEqual(response.status_code, 400, response.text)
+            self.assertEqual(response.headers.get("X-Magnite-Runtime"), feature)
+
+    async def test_missing_knowledge_packages(self):
+        with patch.object(rag.embeddings, "is_available", return_value=False), patch("importlib.util.find_spec", return_value=None):
+            status = (await self.client.get("/rag/status")).json()
+            self.assertFalse(status["engine_ready"])
+            self.assertFalse(status["pdf_ready"])
+            response = await self.client.post("/rag/documents", json={"content": "test"})
+            self.assertIn("Knowledge and PDF support", response.json()["detail"])
+
     async def test_load_validation_and_engine_validation(self):
         for body in ({'model':123}, {'model':'x','engine':'bogus'}):
             response = await self.client.post('/inference/load', json=body)
@@ -226,6 +271,14 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
                 rag._ingest_document(rag.RagIngestRequest(name='facts.txt',content='Some facts'),cancelled)
             self.assertIn('cancelled',str(error.exception.detail))
             self.assertEqual(rag._get_store().count_chunks(),0)
+
+    async def test_chat_knowledge_setup_only_when_embeddings_missing(self):
+        req = ChatRequest(messages=[ChatMessage(role="user", content="question")], stream=True, rag={"enabled": True})
+        for available in (False, True):
+            with patch.object(rag_context, "is_available", return_value=available):
+                response = await self.client.post("/inference/chat", json=req.model_dump())
+            self.assertEqual(response.status_code, 400)
+            self.assertEqual(response.headers.get("X-Magnite-Runtime"), None if available else "rag")
 
     async def test_rag_context_budget_and_failure(self):
         req = ChatRequest(messages=[ChatMessage(role='user',content='question')],max_tokens=256,rag={'enabled':True})

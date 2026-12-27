@@ -14,6 +14,7 @@ QWidget { font-family: @bodyFont; font-size: 13px; color: @textPrimary; }
 QMainWindow { background: @canvasBackground; }
 QDialog { background: @canvasBackground; }
 QWidget#startupPage { background: @canvasBackground; }
+QFrame#runtimeSetup { background: @surfaceFill; border-radius: 14px; }
 QLabel#startupStatus { color: @textSecondary; }
 QLabel { background: transparent; border: none; }
 QWidget#sidebar { background: @sidebarFill; border: none; border-right: 1px solid @divider; }

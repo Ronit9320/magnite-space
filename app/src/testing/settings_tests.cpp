@@ -13,6 +13,7 @@
 #include "theme.h"
 #include "widgets/busydots.h"
 #include "widgets/settingssummary.h"
+#include "widgets/runtimesetup.h"
 #include "widgets/settingswindow.h"
 #include "widgets/shortcuts.h"
 #include <QApplication>
@@ -76,6 +77,118 @@ int runSettingsChecks(BackendClient* client, const QString& captures) {
         fprintf(stderr, "[settings-check] %s %s\n", ok ? "ok:" : "FAIL:", name);
     };
     {
+        QTemporaryDir dir;
+        QSettings prefs(dir.filePath("launch.ini"), QSettings::IniFormat);
+        prefs.setValue("appearance/darkRefinementApplied", true);
+        check(RuntimeSetup::shouldOffer(prefs), "theme initialization does not hide first launch");
+        prefs.setValue("updates/highestSequence", 1);
+        check(!RuntimeSetup::shouldOffer(prefs), "returning users go straight to the workspace");
+        prefs.remove("updates/highestSequence");
+        RuntimeSetup probing(true);
+        int completions = 0;
+        QObject::connect(&probing, &RuntimeSetup::finished, [&](const QString& choice, bool) {
+            ++completions;
+            RuntimeSetup::remember(prefs, choice);
+        });
+        probing.findChild<QPushButton*>("primaryBtn")->click();
+        probing.setReport({});
+        probing.continueIfIdle();
+        check(completions == 1 && prefs.value("onboarding/choice") == "gguf-only" &&
+              !RuntimeSetup::shouldOffer(prefs), "skip works before a reply, persists once and ignores late results");
+        RuntimeSetup offline(true), failed(true);
+        QObject::connect(&offline, &RuntimeSetup::finished, [&] { ++completions; });
+        QObject::connect(&failed, &RuntimeSetup::finished, [&] { ++completions; });
+        offline.continueIfIdle();
+        failed.setReport({});
+        check(completions == 3, "offline and failed probes proceed without user input");
+    }
+    {
+        RuntimeSetup first(true);
+        first.resize(660, 580);
+        first.show();
+        QJsonObject gguf{{"backend", "vulkan"}, {"available", true}, {"use_gpu", false},
+                         {"card", QJsonObject{{"name", "NVIDIA GeForce RTX 4080"}}}};
+        QJsonObject bundle{{"id", "torch-cuda"}, {"label", "NVIDIA PyTorch acceleration"},
+                           {"role", "Use CUDA for Transformers, training and embeddings."},
+                           {"size_hint", "Estimated download 6 GB · 12 GB installed"},
+                           {"bundle", true}, {"installable", true}, {"state", "missing"}};
+        QJsonObject report{{"cpu", QJsonObject{{"name", "AMD Ryzen 9 7900X"}}},
+                           {"memory", QJsonObject{{"totalBytes", 34359738368.0}}},
+                           {"disk", QJsonObject{{"appHomeFreeBytes", 268435456000.0}}},
+                           {"gpus", QJsonArray{QJsonObject{{"name", "NVIDIA GeForce RTX 4080"}, {"vramBytes", 17179869184.0}}}},
+                           {"recommendations", QJsonArray{QJsonObject{{"id", "torch-cuda"}, {"recommended", true}}}},
+                           {"bundles", QJsonArray{bundle}}};
+        auto render = [&] {
+            report["engines"] = QJsonObject{{"llamacpp", gguf}, {"torch", QJsonObject{{"build", "cpu"}}}};
+            first.setReport(report);
+            pump();
+        };
+        int actions = 0;
+        QObject::connect(&first, &RuntimeSetup::installRequested, [&](const QJsonObject&) { ++actions; });
+        render();
+        auto* gpu = first.findChild<GraphicsCardView*>();
+        check(gpu->statusText().contains("Switched off"), "first launch respects disabled GGUF graphics");
+        gguf["use_gpu"] = true;
+        gguf["restart_needed"] = true;
+        render();
+        check(gpu->statusText().contains("Restart"), "setup respects a pending graphics restart");
+        gguf["restart_needed"] = false;
+        render();
+        check(gpu->statusText().contains("Vulkan") && !actions, "probing never starts a download");
+        check(TextFit::clippedText(&first).isEmpty(), "runtime setup fits the minimum workspace");
+        if (!captures.isEmpty()) {
+            QDir().mkpath(captures);
+            first.grab().save(captures + "/runtime-setup.png");
+        }
+        RuntimeSetup focused(false);
+        focused.setFeature("rag");
+        auto knowledge = bundle;
+        knowledge["id"] = "rag";
+        knowledge["label"] = "Knowledge and PDF support";
+        auto features = report;
+        features["bundles"] = QJsonArray{bundle, knowledge};
+        focused.setReport(features);
+        const auto cards = focused.findChildren<QFrame*>("settingsPackageCard");
+        check(cards.size() == 1 && cards.first()->property("packageId") == "rag",
+              "Knowledge setup only offers its own bundle");
+        focused.setReport(report);
+        check(focused.findChildren<QFrame*>("settingsPackageCard").isEmpty(),
+              "missing feature never offers a different download");
+        bool left = false;
+        QObject::connect(&first, &RuntimeSetup::finished, [&] { left = true; });
+        auto action = [&](const QString& kind) -> QPushButton* {
+            for (auto* button : first.findChildren<QPushButton*>())
+                if (button->property("packageButton").toString() == kind) return button;
+            return nullptr;
+        };
+        if (auto* install = action("install")) install->click();
+        first.continueIfIdle();
+        check(actions == 1 && !left, "a late Hub failure cannot dismiss a chosen install");
+        first.setJob({{"state", "running"}, {"id", "torch-cuda"}, {"log_tail", "Downloading"}});
+        check(action("cancel") && !action("install"), "first launch exposes cancellation during install");
+        first.setJob({{"state", "failed"}, {"id", "torch-cuda"}, {"log_tail", "Offline"}});
+        check(action("install") && action("install")->text() == "Retry", "a failed bundle can be retried");
+        first.setJob({{"state", "done"}, {"id", "torch-cuda"}, {"restart_required", true}});
+        bundle["state"] = "pending";
+        bundle["installable"] = false;
+        report["bundles"] = QJsonArray{bundle};
+        render();
+        check(!action("install"), "staged downloads cannot be installed twice");
+        first.probing();
+        first.setJob({{"state", "idle"}});
+        bundle["state"] = "missing";
+        bundle["reason"] = "Insufficient or unknown free disk space.";
+        report["bundles"] = QJsonArray{bundle};
+        render();
+        QStringList visible;
+        for (auto* label : first.findChildren<QLabel*>())
+            if (label->isVisible()) visible << label->text();
+        check(!action("install") && visible.join(" ").contains("6 GB") &&
+              visible.join(" ").contains("free disk space"), "reconnection rechecks eligibility and explains disk limits");
+        first.findChild<QPushButton*>("primaryBtn")->click();
+        check(left, "a restart is never forced by setup");
+    }
+    {
         // Storage capacity bar: Models | Workspace | Other used | Free, all measured, never guessed.
         constexpr double GiB = 1073741824.0;
         auto size = [](double bytes) { return QLocale().formattedDataSize(qint64(bytes)); };
@@ -132,6 +245,30 @@ int runSettingsChecks(BackendClient* client, const QString& captures) {
               "only a missing, installable package offers Install");
         summary.installButton("torch")->click();
         check(installed == "torch", "Install hands the chosen package to the panel");
+        auto bundle = row("training", "installed", "5.0.1", "", false);
+        bundle["bundle"] = true;
+        bundle["repairable"] = true;
+        bundle["removable"] = true;
+        summary.setPackages({bundle});
+        auto clickBundle = [&](const QString& action) {
+            for (auto* b : summary.findChildren<QPushButton*>()) {
+                if (b->property("packageButton").toString() == action) {
+                    b->click();
+                    return true;
+                }
+            }
+            return false;
+        };
+        summary.setInstallHandlers([&](const QJsonObject& item) { installed = item["action"].toString(); },
+                                   [&] { cancelled = "cancel"; });
+        check(clickBundle("repair") && installed == "repair", "a managed bundle offers repair");
+        check(clickBundle("remove") && installed == "remove", "a managed bundle offers removal");
+        bundle["state"] = "pending";
+        bundle["reason"] = "Restart required";
+        summary.setPackages({bundle});
+        check(summary.packageStatus("training") == "Restart required" && !clickBundle("repair"),
+              "staged changes wait for restart");
+        summary.setPackages(rows);
         summary.setInstallJob(QJsonObject{{"id", "torch"}, {"state", "running"}, {"log_tail", ""}});
         check(summary.packageStatus("torch") == "Installing…" && summary.cancelButton() && !summary.installButton("torch"),
               "a running install shows progress and Cancel instead of Install");
@@ -321,11 +458,104 @@ int runSettingsChecks(BackendClient* client, const QString& captures) {
     QWidget workspace;
     workspace.resize(1280, 820);
     workspace.show();
+    // Parent the panel before processing events so it inherits its window’s theme.
     SettingsWindow window(&panel, &workspace);
+    {
+        // A terminal backend failure removes the startup page during the nested confirmation loop.
+        BackendClient reconnect;
+        reconnect.setBaseUrl(client->baseUrl());
+        SettingsPanel controller;
+        controller.setBackendClient(&reconnect);
+        auto* page = new QWidget(&workspace);
+        auto* setup = controller.createRuntimeSetup(true, page);
+        bool checked = false;
+        QTimer::singleShot(0, setup, [&] {
+            auto* confirmation = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            if (!confirmation) return;
+            checked = true;
+            const bool stable = confirmation->parentWidget() == &workspace;
+            check(stable, "install confirmation is owned by the surviving workspace window");
+            reconnect.setBaseUrl({});
+            check(!confirmation->isVisible(), "disconnect dismisses setup confirmation before page teardown");
+            if (confirmation->isVisible()) confirmation->reject();
+            if (stable) delete page;
+        });
+        setup->installRequested({{"id", "rag"}, {"bundle", true}, {"label", "Knowledge"}});
+        check(checked, "a bundle always requires confirmation");
+    }
+    {
+        auto* first = panel.createRuntimeSetup(true, &workspace);
+        QString choice;
+        QObject::connect(first, &RuntimeSetup::finished, [&](const QString& id) { choice = id; });
+        answer("Install");
+        first->installRequested({{"id", "rag"}, {"bundle", true}, {"label", "Knowledge"}});
+        first->findChild<QPushButton*>("primaryBtn")->click();
+        check(choice == "rag", "Continue records consent even before the installer acknowledges the request");
+        delete first;
+        auto* reopened = panel.createRuntimeSetup(false, &workspace);
+        pump(500);
+        QPushButton* cancel = nullptr;
+        for (auto* button : reopened->findChildren<QPushButton*>())
+            if (button->property("packageButton").toString() == "cancel") cancel = button;
+        check(cancel, "immediate setup re-entry retains the running package and cancellation");
+        if (cancel) cancel->click();
+        else reopened->cancelRequested();
+        pump(400);
+        delete reopened;
+    }
     window.openSettings();
     pump();
     check(window.isModal() && window.isVisible() && panel.isVisible(),
           "settings opens as a modal native utility window");
+    {
+        auto* setupButton = panel.findChild<QPushButton*>("openRuntimeSetup");
+        check(setupButton, "Runtime can reopen optional setup");
+        if (setupButton) {
+            panel.selectCategory(3);
+            QTimer::singleShot(300, &panel, [&] {
+                auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+                if (!dialog) return;
+                auto* setup = dialog->findChild<QFrame*>("runtimeSetup");
+                auto* graphics = setup ? setup->findChild<GraphicsCardView*>() : nullptr;
+                check(graphics && graphics->statusText().contains("Vulkan"), "setup reports existing Vulkan support");
+                QStringList lines;
+                if (setup)
+                    for (auto* line : setup->findChildren<QLabel*>()) lines << line->text();
+                check(lines.join(" ").contains("PyTorch") && lines.join(" ").contains("Test CPU"),
+                      "setup shows hardware and PyTorch separately");
+                check(lines.contains("Recommended"), "setup marks the recommended optional download");
+                auto findAction = [&](const QString& action) -> QPushButton* {
+                    for (auto* button : dialog->findChildren<QPushButton*>())
+                        if (button->property("packageButton").toString() == action) return button;
+                    return nullptr;
+                };
+                auto* install = findAction("install");
+                check(install, "setup offers an eligible bundle");
+                if (install) {
+                    answer("Cancel");
+                    install->click();
+                    pump(200);
+                    check(!findAction("cancel"), "declining setup confirmation starts no job");
+                    if (auto* optedIn = findAction("install")) {
+                        answer("Install");
+                        optedIn->click();
+                        pump(400);
+                        auto* cancel = findAction("cancel");
+                        check(cancel, "confirmed setup uses the shared installer");
+                        if (cancel) cancel->click();
+                        pump(400);
+                        check(findAction("install"), "setup allows a retry after cancellation");
+                    }
+                }
+                auto* done = dialog->findChild<QPushButton*>("primaryBtn");
+                check(done && done->isEnabled(), "setup can close without an install");
+                if (done) done->click();
+                else dialog->reject();
+            });
+            setupButton->click();
+            panel.selectCategory(0);
+        }
+    }
     {
         // 1180 × 820 for long lists (the old size was 960 × 720), or as much of it as the
         // workspace and the screen leave, never below its minimum size: the offscreen screen CI
@@ -427,10 +657,11 @@ int runSettingsChecks(BackendClient* client, const QString& captures) {
     check(client && client->isReady(), "fixture backend is connected for the runtime-package flow");
     if (client && client->isReady()) {
         {   // Settings → Runtime → Graphics card, from the service and with every state it can report.
-            panel.selectCategory(3);
+            panel.showGraphicsCard();
             panel.refreshDetails();
             pump(400);
             auto* view = panel.findChild<GraphicsCardView*>();
+            check(view && view->property("searchHit").toBool(), "graphics help targets the existing GGUF card");
             auto* toggle = panel.findChild<QCheckBox*>("useGpuToggle");
             check(view && toggle, "Runtime has a graphics card section");
             if (view && toggle) {
@@ -497,6 +728,18 @@ int runSettingsChecks(BackendClient* client, const QString& captures) {
             pump(800);
             check(packages->packageStatus("torch") == "Not installed" && !packages->cancelButton(),
                   "cancelling returns the package to not installed");
+        }
+        check(packages && packages->installButton("rag"), "Diagnostics offers eligible bundles");
+        if (packages && packages->installButton("rag")) {
+            answer("Install");
+            packages->installButton("rag")->click();
+            pump(500);
+            check(packages->packageStatus("rag") == "Installing…" && packages->cancelButton(),
+                  "confirmed bundle starts through its own endpoint");
+            if (packages->cancelButton())
+                packages->cancelButton()->click();
+            pump(800);
+            check(packages->packageStatus("rag") == "Not installed", "bundle cancellation is reflected");
         }
         panel.selectCategory(0);
     }

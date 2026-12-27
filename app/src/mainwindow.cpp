@@ -43,6 +43,7 @@
 #include "panels/docspanel.h"
 #include "panels/datasethubview.h"
 #include "widgets/settingswindow.h"
+#include "widgets/runtimesetup.h"
 #include "widgets/windowchrome.h"
 #include "widgets/shortcuts.h"
 #include "widgets/brandmark.h"
@@ -125,22 +126,51 @@ MainWindow::MainWindow(QWidget *parent)
     resize(1280, 820);
     setMinimumSize(Theme::minWindowWidth(), Theme::minWindowHeight());
 
-    auto finishStartup = [this] {
-        if (!m_startupPage || !m_backendClient->isReady()) return;
+    auto finishStartup = [this](bool settings = false) {
+        if (!m_startupPage) return;
         showWorkspace();
-        if (!verificationRun()) QTimer::singleShot(0, this, &MainWindow::askForNameIfNeeded);
+        if (!verificationRun()) QTimer::singleShot(0, this, [this, settings] {
+            askForNameIfNeeded();
+            if (settings) {
+                m_settingsPanel->selectCategory(3);
+                m_settingsWindow->openSettings();
+            }
+        });
     };
     auto *startupTimeout = new QTimer(this);
     startupTimeout->setSingleShot(true);
     startupTimeout->setInterval(4000);
-    connect(startupTimeout, &QTimer::timeout, this, finishStartup);
-    connect(m_modelHubPanel, &ModelHubPanel::searchFinished, this, [startupTimeout, finishStartup] {
-        if (!startupTimeout->isActive()) return;
+    // The existing Hub search doubles as the offline fallback. Never wait on a second network probe.
+    auto hubFinished = [this, startupTimeout, finishStartup](bool succeeded) {
         startupTimeout->stop();
-        finishStartup();
+        if (!m_backendClient->isReady()) return;
+        if (!m_runtimeSetup) finishStartup();
+        else if (!succeeded) m_runtimeSetup->continueIfIdle();
+    };
+    connect(startupTimeout, &QTimer::timeout, this, [hubFinished] { hubFinished(false); });
+    connect(m_modelHubPanel, &ModelHubPanel::searchFinished, this, [startupTimeout, hubFinished](bool ok) {
+        if (startupTimeout->isActive()) hubFinished(ok);
     });
-    connect(m_backend, &BackendManager::started, this, [this, startupTimeout] {
+    connect(m_backend, &BackendManager::started, this, [this, startupTimeout, finishStartup] {
         if (m_startupPage) {
+            if (!m_runtimeSetup && !verificationRun() && RuntimeSetup::shouldOffer(QSettings())) {
+                m_startupPage->findChild<QWidget*>("startupLoading")->hide();
+                m_runtimeSetup = m_settingsPanel->createRuntimeSetup(true, m_startupPage);
+                m_runtimeSetup->setFixedWidth(660);
+                m_runtimeSetup->setMaximumHeight(660);
+                auto* layout = static_cast<QVBoxLayout*>(m_startupPage->layout());
+                layout->addWidget(m_runtimeSetup, 1, Qt::AlignHCenter);
+                layout->addSpacing(24);
+                connect(m_runtimeSetup, &RuntimeSetup::finished, this,
+                        [this, startupTimeout, finishStartup](const QString& choice, bool settings) {
+                    if (!m_runtimeSetup) return;
+                    startupTimeout->stop();
+                    QSettings preferences;
+                    RuntimeSetup::remember(preferences, choice);
+                    finishStartup(settings);
+                });
+                m_runtimeSetup->focusContinue();
+            }
             m_startupPage->findChild<QLabel *>("startupStatus")->setText(tr("Loading Model Hub…"));
             startupTimeout->start();
         }
@@ -152,8 +182,8 @@ MainWindow::MainWindow(QWidget *parent)
         startupTimeout->stop();
         if (m_startupPage) m_startupPage->findChild<QLabel *>("startupStatus")->setText(tr("Reconnecting…"));
         // The old process and its per-launch token are gone: drop in-flight requests, show it, no dialog.
-        m_backendClient->abortAll();
         m_backendClient->setBaseUrl(QString());
+        m_backendClient->abortAll();
         m_backendClient->setAuthToken(QString());
         m_chatPanel->refreshEngineStatus();
         setBackendState("starting", "Reconnecting");
@@ -550,6 +580,27 @@ void MainWindow::setupUi() {
     m_settingsPanel->setBackendClient(m_backendClient);
     m_settingsPanel->setChatContext(m_chatStore,m_chatPanel);
     m_settingsPanel->setRuntimeLogs([this]{return m_backend->recentLogs();});
+    const auto openGraphics = [this] {
+        m_settingsWindow->openSettings();
+        m_settingsPanel->showGraphicsCard();
+    };
+    connect(m_chatPanel, &ChatPanel::graphicsSettingsRequested, this, openGraphics);
+    connect(m_trainingPanel, &TrainingPanel::runtimeSetupRequested, this,
+            [this] {
+                auto* sheet = QApplication::activeModalWidget();
+                m_settingsPanel->showRuntimeSetup(sheet ? sheet : this, "training");
+            });
+    connect(m_ragPanel, &RagPanel::runtimeSetupRequested, this,
+            [this] { m_settingsPanel->showRuntimeSetup(this, "rag"); });
+    connect(m_backendClient, &BackendClient::runtimeHelpAvailable, this, [this, openGraphics](const QString& feature) {
+        if (feature == "graphics") {
+            showToast("GGUF load failed after retrying without GPU layers.", "error", "Graphics card", openGraphics);
+            return;
+        }
+        const auto message = feature == "rag" ? "Knowledge or PDF support is unavailable."
+                                              : "PyTorch and Transformers are unavailable.";
+        showToast(message, "error", "Set up", [this, feature] { m_settingsPanel->showRuntimeSetup(this, feature); });
+    });
     connect(m_settingsPanel,&SettingsPanel::modelsRequested,this,[this]{m_settingsWindow->accept();openModels(ModelsTab::Library);});
     auto *settingsKey=new QShortcut(Shortcuts::settings(),this);
     connect(settingsKey,&QShortcut::activated,this,[this]{switchPanel(PanelSettings);});
@@ -736,10 +787,16 @@ void MainWindow::setupUi() {
         m_workspaceHeader = bar;
         layout->addWidget(header);
 
-        auto *brand = new BrandLockup(380, m_startupPage);
-        layout->addStretch(1);
-        layout->addWidget(brand, 0, Qt::AlignHCenter);
-        layout->addStretch(1);
+        auto *loading = new QWidget(m_startupPage);
+        loading->setObjectName("startupLoading");
+        layout->addWidget(loading, 1);
+        auto *loadingLayout = new QVBoxLayout(loading);
+        loadingLayout->setContentsMargins(0, 0, 0, 0);
+        loadingLayout->setSpacing(0);
+        auto *brand = new BrandLockup(380, loading);
+        loadingLayout->addStretch(1);
+        loadingLayout->addWidget(brand, 0, Qt::AlignHCenter);
+        loadingLayout->addStretch(1);
 
         auto *footer = new QWidget(m_startupPage);
         auto *footerLayout = new QHBoxLayout(footer);
@@ -751,7 +808,7 @@ void MainWindow::setupUi() {
         status->setAccessibleName(tr("Connecting to the local backend"));
         footerLayout->addWidget(progress);
         footerLayout->addWidget(status);
-        layout->addWidget(footer, 0, Qt::AlignHCenter);
+        loadingLayout->addWidget(footer, 0, Qt::AlignHCenter);
 
         m_startupPages->addWidget(m_startupPage);
         m_startupPages->setCurrentWidget(m_startupPage);
@@ -1171,6 +1228,7 @@ void MainWindow::showWorkspace() {
     m_startupPages->setCurrentIndex(0);
     m_startupPages->removeWidget(m_startupPage);
     m_startupPage->deleteLater();
+    m_runtimeSetup = nullptr;
     m_startupPage = nullptr;
 }
 

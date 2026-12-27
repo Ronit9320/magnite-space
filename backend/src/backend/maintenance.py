@@ -18,6 +18,9 @@ class UpdateGate:
         from backend.routes.training import _get_manager
         from backend.routes.models import _get_registry
 
+        from backend.runtime_packages import get_manager
+        if get_manager().status()["state"] == "running":
+            return "Finish the package install before updating."
         if any(j.status in ("queued", "running") for j in _get_manager().list()):
             return "Training is queued or running. Finish it before updating."
         if _get_registry().has_active_pulls():

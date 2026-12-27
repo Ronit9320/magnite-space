@@ -18,9 +18,10 @@ from backend.inference.schemas import (ChatMessage, ChatRequest, ChatRole, Compa
                                        CompletionRequest, ContextUsage, ContextUsageRequest,
                                        InferenceStatus)
 from backend.inference.engines.base import EngineUnloaded
+from backend.inference.engines.llamacpp import GraphicsLoadError
 from backend.inference.engines.streaming import run_blocking
-from backend.inference.supervisor import get_supervisor
-from backend.rag.context import pack_context, retrieve_chunks
+from backend.inference.supervisor import TorchUnavailable, get_supervisor
+from backend.rag.context import EmbeddingsUnavailable, pack_context, retrieve_chunks
 from backend.request_work import request_work, watch_disconnect, ClientDisconnected
 
 router = APIRouter(prefix="/inference", tags=["inference"])
@@ -158,6 +159,8 @@ async def set_adapter(body: AdapterActivateRequest, request: Request):
             await request_work(request, lambda cancelled: sup.activate_adapter(adapter_id, cancelled))
     except ClientDisconnected:
         return Response(status_code=499)
+    except TorchUnavailable as exc:
+        raise HTTPException(status_code=409, detail=str(exc), headers={"X-Magnite-Runtime": "torch-ml"}) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:  # noqa: BLE001
@@ -201,8 +204,12 @@ async def load_model(body: LoadRequest, request: Request):
     try:
         await request_work(request, lambda cancelled:
                            get_supervisor().load_model(body.model.strip(), body.engine, cancelled))
+    except GraphicsLoadError as exc:
+        raise HTTPException(status_code=409, detail=str(exc), headers={"X-Magnite-Runtime": "graphics"}) from exc
     except ClientDisconnected:
         return Response(status_code=499)
+    except TorchUnavailable as exc:
+        raise HTTPException(status_code=409, detail=str(exc), headers={"X-Magnite-Runtime": "torch-ml"}) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except RuntimeError as exc:
@@ -273,7 +280,8 @@ async def _response(gen, stream, model, chat_response=True, request=None, citati
         return Response(status_code=499)
     except (ValueError, RuntimeError) as exc:
         await gen.aclose()
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        headers = {"X-Magnite-Runtime": "rag"} if isinstance(exc, EmbeddingsUnavailable) else None
+        raise HTTPException(status_code=400, detail=str(exc), headers=headers) from exc
     except Exception as exc:
         await gen.aclose()
         raise HTTPException(status_code=500, detail=str(exc)) from exc

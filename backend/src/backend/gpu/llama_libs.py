@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import platform
 import subprocess
 import sys
 from pathlib import Path
@@ -112,3 +113,30 @@ def reset() -> None:
     _set_here.clear()
     _selected = "installed"
     devices.set_llama_devices(None)
+
+
+def graphics_state(listed: list[GpuDevice] | None, cards: list[devices.NvidiaCard], use_gpu: bool) -> dict:
+    """Shared Settings and setup view. The switch only affects the next model load."""
+    choice = selected()
+    card, backend = None, "cpu"
+    if sys.platform == "darwin":
+        if platform.machine().lower() in ("arm64", "aarch64"):
+            from backend.training.telemetry import chip_name
+            card = {"name": chip_name(), "vendor": "apple", "total_bytes": None}
+            backend = "metal"
+    elif listed is not None:
+        found = next(iter(devices.usable(listed)), None)
+        if found is not None:
+            card = {"name": found.name, "vendor": found.vendor, "total_bytes": found.total_bytes}
+            if choice == "vulkan":
+                backend = "vulkan"
+    elif cards:
+        # In a source checkout the supervisor has already probed the installed binding.
+        card = {"name": cards[0].name, "vendor": "nvidia", "total_bytes": cards[0].total_bytes}
+        binding = sys.modules.get("llama_cpp")
+        try:
+            if binding and binding.llama_supports_gpu_offload():
+                backend = "cuda"
+        except (AttributeError, OSError, RuntimeError):
+            pass  # Partially loaded binding or unavailable native library.
+    return {"card": card, "llama": backend, "use_gpu": use_gpu, "restart_needed": choice == "off", "training": None}

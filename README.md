@@ -139,6 +139,10 @@ Check each download against the release's `SHA256SUMS`. The full
 [installation guide](docs/INSTALL.md) covers updates, FUSE-less Linux systems and
 where data is stored.
 
+You can skip [optional runtime setup](docs/INSTALL.md#engines-and-first-downloads)
+and use local GGUF models offline. Open **Settings → Runtime → Set up runtime**
+later to add Transformers, training or Knowledge support.
+
 ## Build from source
 
 You need Python 3.10+, CMake 3.20+, a C++20 compiler, Qt 6 (Widgets, Network, Svg)

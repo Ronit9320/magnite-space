@@ -578,7 +578,7 @@ void ModelHubPanel::search(bool append) {
         if (code != 200 || !document.isArray()) {
             renderCards();
             status("Could not search the Hub. " + document.object().value("detail").toString(), "error");
-            emit searchFinished();
+            emit searchFinished(false);
             return;
         }
         if (!append) m_models.clear();
@@ -593,7 +593,7 @@ void ModelHubPanel::search(bool append) {
         m_hasMore = document.array().size() == pageSize && m_offset <= 1000;
         renderCards();
         status(QString());   // the result count above the cards says what was found
-        emit searchFinished();
+        emit searchFinished(true);
         QUrlQuery sizes;
         for (const auto &value : document.array()) sizes.addQueryItem("repo", repoId(value.toObject()));
         if (document.array().isEmpty()) return;

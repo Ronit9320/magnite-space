@@ -185,7 +185,7 @@ def is_available() -> bool:
     try:
         import sentence_transformers  # noqa: F401
         return True
-    except ImportError:
+    except (ImportError, OSError, RuntimeError):  # A broken native torch library can fail during import.
         return False
 
 

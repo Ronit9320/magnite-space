@@ -331,6 +331,11 @@ void RagPanel::setupUi() {
     m_statusLabel->setTextFormat(Qt::PlainText);
     m_statusLabel->setWordWrap(true);
     layout->addWidget(m_statusLabel);
+    m_setupButton = new Button("Set up Knowledge", this);
+    m_setupButton->setObjectName("secondaryBtn");
+    m_setupButton->hide();
+    connect(m_setupButton, &QPushButton::clicked, this, &RagPanel::runtimeSetupRequested);
+    layout->addWidget(m_setupButton, 0, Qt::AlignLeft);
     layout->addStretch();
     setStatus({});
     m_configTimer = new QTimer(this);
@@ -397,10 +402,11 @@ void RagPanel::refresh(bool preserveStatus) {
         applyStatus();
         populatePicker();
         // The count line above the list already says how much is indexed; the status line is for news.
-        if (!preserveStatus) setStatus(m_active->engineReady
-                      ? QString()
-                      : "Embeddings unavailable — RAG needs sentence-transformers (backend[ml]).",
-                      m_active->engineReady ? QString() : QString("error"));
+        const bool pdfReady = obj["pdf_ready"].toBool(true);
+        m_setupButton->setText(m_active->engineReady ? "Set up PDF support" : "Set up Knowledge");
+        m_setupButton->setVisible(!m_active->engineReady || !pdfReady);
+        if (!preserveStatus) setStatus(m_active->engineReady ? QString() : "Install Knowledge support to embed documents.",
+                                       m_active->engineReady ? QString() : QString("error"));
     });
 
     m_client->get("/rag/documents", [this](int status, const QJsonDocument &doc) {

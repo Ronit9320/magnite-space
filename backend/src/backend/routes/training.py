@@ -12,7 +12,7 @@ from backend.textcheck import MAX_CONTENT_CHARS
 from backend.training.datasets import DatasetStore
 from backend.training.hubdatasets import HubDatasetError, HubDatasets
 from backend.training.jobs import TrainingJobManager
-from backend.training.trainer import quantization_support
+from backend.training.trainer import quantization_support, require_ml_installed
 from backend.training.schemas import (
     DatasetHubPullRequest,
     DatasetIngestRequest,
@@ -109,7 +109,12 @@ def training_telemetry():
 @training_router.get("/capabilities")
 def training_capabilities():
     supported, reason = quantization_support()
-    return {"quantization": supported, "quantization_detail": reason}
+    try:
+        require_ml_installed()
+        ready = True
+    except RuntimeError:
+        ready = False
+    return {"training_ready": ready, "quantization": supported, "quantization_detail": reason}
 
 
 @training_router.get("/status/{job_id}", response_model=TrainingJob)

@@ -51,6 +51,7 @@ public:
 
 signals:
     void baseUrlChanged();
+    void runtimeHelpAvailable(const QString &feature);
 
 private:
     QNetworkRequest request(const QString &path) const;

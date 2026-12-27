@@ -212,9 +212,16 @@ class RouteTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(body["context_limit"])
         self.assertEqual(body["tokens"], len(envelope("notes.txt", str(path.resolve()), "n" * 300)) // 3)
 
+    async def test_missing_pdf_offers_knowledge(self):
+        with patch.object(importlib.util, "find_spec", return_value=None):
+            response = await self.post(self.write("notes.pdf", b"%PDF"))
+        self.assertEqual(response.json()["detail"]["code"], "pdf_unavailable")
+        self.assertEqual(response.headers["X-Magnite-Runtime"], "rag")
+
     async def test_route_unsupported_422_shape(self):
         response = await self.post(self.write("cat.png", b"\x89PNG"))
         self.assertEqual(response.status_code, 422)
+        self.assertNotIn("X-Magnite-Runtime", response.headers)
         self.assertEqual(response.json()["detail"],
                          {"code": "image", "message": "Images aren't supported yet: the models here can only read text."})
 

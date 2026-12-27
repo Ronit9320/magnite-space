@@ -123,6 +123,7 @@ public slots:
     void refreshContextUsage();
 
 signals:
+    void graphicsSettingsRequested();
     void currentChatChanged(const QString &id);   // "" when a blank chat is shown
     void busyChanged(bool busy);
     void adaptersRequested();

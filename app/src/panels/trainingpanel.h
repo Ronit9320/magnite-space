@@ -77,6 +77,7 @@ public:
     int litUtilizationSegments() const;
 
 signals:
+    void runtimeSetupRequested();
     void trainingCompleted();
     void runFinished(bool success);
     // "Try in Chat" on a finished run with a saved adapter.
@@ -187,6 +188,7 @@ private:
     bool m_cancelPending = false;
     bool m_runHealthWarning = false;
     QString m_runHealthMessage;
+    bool m_trainingReady = true;
     bool m_quantizationAvailable = true;
     QString m_quantizationDetail;
     bool m_rawMode = false;
@@ -197,6 +199,7 @@ private:
     QWidget *m_header = nullptr;
     QLabel *m_pageHeading = nullptr;
     QPushButton *m_compareAction = nullptr;
+    QPushButton *m_setupButton = nullptr;
     QPushButton *m_newRunButton = nullptr;
     QFrame *m_feedbackFrame = nullptr;
     QLabel *m_statusLabel = nullptr;

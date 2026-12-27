@@ -25,12 +25,9 @@ _GUARD = Path(__file__).with_name("vllm_guard.py")
 
 def vllm_version() -> tuple[int, int]:
     """(major, minor) of the installed vLLM; (0, 0) when it cannot be told."""
-    import importlib.metadata
+    from backend.runtime_packages import installed_version
 
-    try:
-        match = re.match(r"(\d+)\.(\d+)", importlib.metadata.version("vllm"))
-    except importlib.metadata.PackageNotFoundError:
-        match = None
+    match = re.match(r"(\d+)\.(\d+)", installed_version("vllm") or "")
     return (int(match[1]), int(match[2])) if match else (0, 0)
 
 
@@ -65,6 +62,9 @@ class VllmEngine(BaseEngine):
     @staticmethod
     def is_available() -> bool:
         import importlib.util
+        from backend.runtime_bundles import vllm_path
+        if folder := vllm_path():
+            return (folder / "vllm" / "__init__.py").is_file()
 
         # Started with this same interpreter, so a `python` command on PATH does not matter.
         return importlib.util.find_spec("vllm") is not None
@@ -106,8 +106,14 @@ class VllmEngine(BaseEngine):
         self._log = open(self.log_path, "ab")
         # The server is a separate process: let it import packages installed from Settings.
         from backend.runtime_packages import packages_dir
+        from backend.runtime_bundles import vllm_path
         env = dict(os.environ)
-        env["PYTHONPATH"] = os.pathsep.join(filter(None, [env.get("PYTHONPATH"), str(packages_dir())]))
+        if folder := vllm_path():
+            env["PYTHONPATH"] = str(folder)
+            env["PYTHONNOUSERSITE"] = "1"
+            env["PYTHONSAFEPATH"] = "1"
+        else:
+            env["PYTHONPATH"] = os.pathsep.join(filter(None, [env.get("PYTHONPATH"), str(packages_dir())]))
         # The guard stops vLLM when this pipe closes, which happens however the backend ends.
         self._proc = subprocess.Popen(
             [sys.executable, str(_GUARD), *self.command()],
