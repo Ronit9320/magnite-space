@@ -270,9 +270,29 @@ void PackageList::setPackages(const QJsonArray& rows) {
     m_rows = rows;
     renderPackages();
 }
+static QString runningStatus(const QJsonObject& job) {
+    const QString phase = job["phase"].toString();
+    if (phase == "checking")
+        return "Checking…";
+    if (phase != "downloading")
+        return "Installing…";
+    // The total is an estimate, so it grows with the download when it was too low.
+    const double done = job["done_bytes"].toDouble(), total = qMax(done, job["total_bytes"].toDouble());
+    return QString("Downloading · %1 of about %2 GB").arg(done / 1e9, 0, 'f', 1).arg(total / 1e9, 0, 'f', 1);
+}
 void PackageList::setInstallJob(const QJsonObject& job) {
     if (m_job == job) return;
+    auto before = m_job, after = job;
+    before.remove("done_bytes");
+    after.remove("done_bytes");
     m_job = job;
+    auto* card = m_cards.value(job["id"].toString());
+    auto* status = card ? card->findChild<QLabel*>("settingsPackageStatus") : nullptr;
+    // Rebuilding the cards would replace Cancel under the pointer at every poll.
+    if (before == after && status && job["state"] == "running") {
+        status->setText(runningStatus(job));
+        return;
+    }
     renderPackages();
 }
 QString PackageList::packageStatus(const QString& id) const {
@@ -333,7 +353,7 @@ void PackageList::renderPackages() {
             status = "Starting…";
             tone = "installing";
         } else if (jobState == "running") {
-            status = "Installing…";
+            status = runningStatus(m_job);
             tone = "installing";
             if (bundle)
                 note = m_job["log_tail"].toString().trimmed().section('\n', -2);
@@ -380,7 +400,7 @@ void PackageList::renderPackages() {
         if (!note.isEmpty())
             body->addWidget(text(note, "settingsPackageNote"));
         if (jobState == "running") {
-            // pip reports no total, so the install is shown as busy work, not as a bar.
+            // The total is only an estimate, so the install is shown as busy work, not as a bar.
             auto* busy = new BusyMessage(card);
             body->addWidget(busy);
             busy->start("Installing " + row["label"].toString(id) + "…");

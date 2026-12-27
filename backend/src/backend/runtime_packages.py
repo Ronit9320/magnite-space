@@ -9,6 +9,7 @@ import importlib.metadata
 import importlib.util
 import os
 import platform
+import re
 import shutil
 import signal
 import subprocess
@@ -167,6 +168,28 @@ def _refresh_engines() -> None:
         pass
 
 
+class DownloadProgress:
+    """Adds up pip's raw progress lines, which start again at 0 for every file."""
+    _LINE = re.compile(r"Progress (\d+) of (\d+)\s*$")
+
+    def __init__(self):
+        self.done = self._finished = self._current = self._size = 0
+        self.seen = False
+
+    def feed(self, line: str) -> bool:
+        match = self._LINE.match(line)
+        if not match:
+            return False
+        current, size = map(int, match.groups())
+        if size != self._size or current < self._current:
+            # A file that starts over after a dropped connection is not counted twice.
+            if self._current == self._size or not self._size:
+                self._finished += self._current
+        self._current, self._size, self.seen = current, size, True
+        self.done = max(self.done, self._finished + current)
+        return True
+
+
 class InstallManager:
     """One cancellable install at a time; the log is bounded and redacted before it leaves."""
     _RAW_LOG = 8192
@@ -182,12 +205,18 @@ class InstallManager:
         self._action = None
         self._log = ""
         self._cancelled = False
+        self._phase = None
+        self._progress = DownloadProgress()
+        self._expected_bytes = None
 
     def status(self) -> dict:
         from backend.routes.system import redact_log
         with self._lock:
             return {"id": self._id, "state": self._state,
                     "action": self._action, "restart_required": bool(self._action and self._state == "done"),
+                    "phase": self._phase if self._state == "running" else None,
+                    "done_bytes": self._progress.done if self._progress.seen else None,
+                    "total_bytes": self._expected_bytes if self._progress.seen else None,
                     "log_tail": redact_log(self._log)[-self._TAIL:]}
 
     def wait(self, timeout: float | None = None) -> None:
@@ -225,6 +254,7 @@ class InstallManager:
                       "env": env, "start_new_session": os.name == "posix"}
             self._process = self._popen(build_command(installer, package, target), **kwargs)
             self._id, self._state, self._log, self._cancelled = package_id, "running", "", False
+            self._phase, self._progress, self._expected_bytes = None, DownloadProgress(), None
             self._thread = threading.Thread(target=self._run, args=(self._process, package),
                                             name="package-install", daemon=True)
             self._thread.start()
@@ -241,12 +271,16 @@ class InstallManager:
             busy = busy_reason()
             if busy:
                 raise InstallRefused(409, busy)
-            layers = bundles.request(key, action, capabilities())
+            facts = capabilities()
+            layers = bundles.request(key, action, facts)
+            expected = next(row["downloadBytes"] for row in bundles.rows(facts) if row["id"] == key)
             installer = find_installer()
             if layers and installer is None:
                 raise InstallRefused(409, "No installer is available.")
             self._id, self._action = key, action
             self._state, self._log, self._cancelled = "running", "", False
+            self._phase, self._progress, self._expected_bytes = None, DownloadProgress(), None
+            self._expected_bytes = expected
             self._thread = threading.Thread(target=self._run_bundle, args=(installer, layers),
                                             name="bundle-install", daemon=True)
             self._thread.start()
@@ -265,6 +299,8 @@ class InstallManager:
             if self._cancelled:
                 raise InterruptedError
             self._log = (self._log + label + "\n")[-self._RAW_LOG:]
+            if "--verify" in argv:
+                self._phase = "checking"
             process = self._process = self._popen(
                 argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
                 env=env, start_new_session=os.name == "posix")
@@ -273,6 +309,11 @@ class InstallManager:
         try:
             for line in process.stdout or ():
                 with self._lock:
+                    if self._progress.feed(line):
+                        self._phase = "downloading"
+                        continue
+                    if line.startswith("Installing collected packages"):
+                        self._phase = "installing"
                     self._log = (self._log + redact_log(line))[-self._RAW_LOG:]
             if process.wait():
                 raise RuntimeError(label + " failed")

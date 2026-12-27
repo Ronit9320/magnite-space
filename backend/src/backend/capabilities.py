@@ -61,19 +61,19 @@ def _cuda_candidate(cards: list[devices.NvidiaCard], system: str, machine: str) 
 
 
 def _recommendations(missing: set[str], torch: dict, vllm: bool, apple: bool,
-                     free: int | None, installer: bool) -> list[dict]:
+                     free: int | None, installer: bool, system: str) -> list[dict]:
     rows = []
     target = torch["cudaTarget"]
 
     def add(key: str, packages: tuple[str, ...], recommended: bool = False):
         label, reason, *_ = runtime_bundles.BUDGETS[key]
-        download, disk = runtime_bundles.estimate(key, bool(target), bool(missing.intersection(_TORCH)))
+        download, disk = runtime_bundles.estimate(key, bool(target), bool(missing.intersection(_TORCH)), system)
         if packages == ("bitsandbytes",):
             reason = "Add bitsandbytes for optional 4-bit and 8-bit QLoRA training."
-        minimum = (disk + max(5, 2 * download)) * 10**9
+        minimum = runtime_bundles.space_needed(download, disk) * 10**9
         enough = free is not None and free >= minimum
         rows.append({"id": key, "label": label, "reason": reason, "packages": list(packages),
-                     "downloadBytes": download * 10**9, "diskBytes": disk * 10**9, "estimated": True,
+                     "downloadBytes": round(download * 10**9), "diskBytes": round(disk * 10**9), "estimated": True,
                      "recommended": recommended and installer and enough, "diskSufficient": enough})
 
     if target and torch["build"] == "cpu":
@@ -157,7 +157,7 @@ def report(disk: dict) -> dict:
     vllm["supported"] = system == "Linux" and target is not None
     installer = runtime_packages.find_installer() is not None
     choices = _recommendations(missing, torch, vllm["supported"] and profile == "nvidia_large",
-                               apple, disk["appHomeFreeBytes"], installer)
+                               apple, disk["appHomeFreeBytes"], installer, system)
     try:
         ram = psutil.virtual_memory()
         memory = {"totalBytes": ram.total, "availableBytes": ram.available}

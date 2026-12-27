@@ -68,7 +68,7 @@ class BundleTests(unittest.TestCase):
             with self.assertRaisesRegex(rp.InstallRefused, "busy"):
                 manager.start_bundle("rag", "install")
         self.data["disk"]["appHomeFreeBytes"] = 1
-        with self.assertRaisesRegex(rp.InstallRefused, "disk"):
+        with self.assertRaisesRegex(rp.InstallRefused, "drive"):
             manager.start_bundle("training", "install")
 
     def process(self, argv, **kwargs):
@@ -346,7 +346,7 @@ class BundleTests(unittest.TestCase):
         row = self.row("torch-cuda")
         self.assertEqual(row["state"], "outdated")
         self.assertFalse(row["repairable"])
-        self.assertIn("disk", row["reason"])
+        self.assertIn("drive", row["reason"])
 
     def test_installs_unpack_in_the_data_folder_and_clean_up(self):
         temporary, cache = self.root / "tmp", self.root / "cache"
@@ -387,6 +387,56 @@ class BundleTests(unittest.TestCase):
         manager.cancel()
         manager.wait(5)
         self.assertFalse((self.root / "tmp").exists())
+
+    def test_acceleration_sizes_and_space_per_platform(self):
+        self.data["engines"]["torch"].update(build="cpu", cudaTarget={"name": "RTX"})
+        self.data["recommendations"].append({"id": "torch-cuda"})
+        for system, machine, download, disk, needed in (("Linux", "x86_64", 3, 5.7, 12.7),
+                                                        ("Windows", "amd64", 2, 12, 17)):
+            self.data["platform"] = {"system": system, "machine": machine}
+            self.data["disk"]["appHomeFreeBytes"] = round((needed - 0.1) * 10**9)
+            row = self.row("torch-cuda")
+            self.assertEqual((row["downloadBytes"], row["diskBytes"]), (download * 10**9, disk * 10**9))
+            self.assertEqual(row["size_hint"], f"Estimated download {download} GB · {disk} GB installed")
+            self.assertFalse(row["installable"])
+            self.assertEqual(row["reason"], f"Needs {needed} GB free. This drive has {needed - 0.1:g} GB.")
+            self.data["disk"]["appHomeFreeBytes"] = round((needed + 0.1) * 10**9)
+            self.assertTrue(self.row("torch-cuda")["installable"])
+        self.data["disk"]["appHomeFreeBytes"] = None
+        self.assertEqual(self.row("torch-cuda")["reason"], "Free disk space could not be read.")
+
+    def test_download_bytes_add_up_and_stay_out_of_the_log(self):
+        seen = []
+        manager = None
+        def lines(argv):
+            if "--verify" in argv:
+                seen.append(manager.status())
+                return
+            for line in ("Progress 0 of 100", "Progress 60 of 100", "Progress 0 of 100", "Progress 100 of 100",
+                         "Progress 0 of 40", "Progress 40 of 40", "Installing collected packages: torch"):
+                yield line + "\n"
+                seen.append(manager.status())
+        self.data["engines"]["torch"].update(build="cpu", cudaTarget={"name": "RTX"})
+        self.data["recommendations"].append({"id": "torch-cuda"})
+        manager = rp.InstallManager(lambda argv, **kwargs: FakeProcess(lines(argv)))
+        manager.start_bundle("torch-cuda", "install")
+        manager.wait(5)
+        self.assertEqual([s["done_bytes"] for s in seen], [0, 60, 60, 100, 100, 140, 140, 140])
+        self.assertEqual({s["total_bytes"] for s in seen}, {3 * 10**9})
+        self.assertEqual([s["phase"] for s in seen], ["downloading"] * 6 + ["installing", "checking"])
+        final = manager.status()
+        self.assertIsNone(final["phase"])
+        self.assertNotIn("Progress", final["log_tail"])
+        self.assertIn("Installing collected packages", final["log_tail"])
+
+    def test_an_installer_without_byte_counts_reports_none(self):
+        manager = rp.InstallManager(self.process)
+        manager.start_bundle("rag", "install")
+        manager.wait(5)
+        status = manager.status()
+        self.assertIsNone(status["done_bytes"])
+        self.assertIsNone(status["total_bytes"])
+        self.assertIn("raw", self.calls[0][0])
 
     FAKE_TORCH = """
 class version: cuda = "13.0"

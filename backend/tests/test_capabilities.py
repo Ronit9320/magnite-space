@@ -87,6 +87,13 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual(self.rows["torch-cuda"]["packages"], ["torch"])
         self.assertTrue(self.rows["torch-cuda"]["recommended"])
         self.assertTrue(self.rows["torch-cuda"]["installable"])
+        self.free = 12_600_000_000
+        self.read()
+        self.assertFalse(self.rows["torch-cuda"]["diskSufficient"])
+        self.free = 12_800_000_000
+        self.read()
+        self.assertTrue(self.rows["torch-cuda"]["diskSufficient"])
+        self.assertTrue(self.rows["torch-cuda"]["installable"])
         self.current.use_gpu = False
         self.read()
         self.assertFalse(self.gguf["use_gpu"])
@@ -145,7 +152,7 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual(set(self.rows), {"torch-cuda"})
         for self.free in (0, None):
             self.read()
-            self.assertIn("disk", self.rows["torch-cuda"]["blockedReason"])
+            self.assertRegex(self.rows["torch-cuda"]["blockedReason"], "drive|disk")
             self.assertFalse(self.rows["torch-cuda"]["recommended"])
         self.installer = False
         self.read()

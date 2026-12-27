@@ -15,12 +15,17 @@ from backend.torch_wheels import HASHES
 
 # Planning estimates in decimal GB, including resolver dependencies. Recheck before each job.
 BUDGETS = {
-    "torch-cuda": ("NVIDIA PyTorch acceleration", "Use CUDA for Transformers, training and embeddings.", 6, 12),
+    "torch-cuda": ("NVIDIA PyTorch acceleration", "Use CUDA for Transformers, training and embeddings.", 3, 5.7),
     "torch-ml": ("PyTorch and Transformers", "Run Transformers models and adapters.", 1, 3),
     "training": ("Training", "Fine-tune models with LoRA.", 2, 5),
     "rag": ("Knowledge and PDF support", "Embed documents and extract PDF text.", 2, 5),
     "vllm": ("vLLM server", "Separate GPU serving runtime on Linux.", 9, 18),
 }
+
+
+# Linux was measured with 2.14.0+cu130: 3.02 GB downloaded, 5.64 GB installed. The Windows download
+# is known, its installed size is a cautious guess.
+WINDOWS_CUDA = (2, 12)
 
 
 DISTRIBUTIONS = {
@@ -173,7 +178,7 @@ def command(installer, folder, deps, specs):
         argv = [installer.executable, "--no-config", "pip", "install", "--python", sys.executable]
     else:
         argv = [sys.executable, "-I", "-B", "-m", "pip", "--isolated", "install",
-                "--disable-pip-version-check", "--no-input", "--progress-bar", "off",
+                "--disable-pip-version-check", "--no-input", "--progress-bar", "raw",
                 "--cache-dir", str(cache_dir())]
     return [*argv, "--only-binary=:all:", "--index-url", "https://pypi.org/simple",
             "--target", str(folder), *([] if deps else ["--no-deps"]), *specs]
@@ -183,15 +188,23 @@ def verify_command(stage, pins):
     return [sys.executable, "-I", "-B", runtime.__file__, "--verify", str(stage), json.dumps(pins)]
 
 
-def estimate(key, cuda, needs_core):
-    download, disk = BUDGETS[key][2:]
+def space_needed(download: float, disk: float) -> float:
+    """Peak GB while installing: the download cache, the installer's working copy and the result, plus 1 GB."""
+    return round(2 * download + disk + 1, 1)
+
+
+def estimate(key, cuda, needs_core, system):
+    def budget(name):
+        return WINDOWS_CUDA if name == "torch-cuda" and system == "Windows" else BUDGETS[name][2:]
+
+    download, disk = budget(key)
     if needs_core and key in ("training", "rag"):
-        download += BUDGETS["torch-ml"][2]
-        disk += BUDGETS["torch-ml"][3]
+        download += budget("torch-ml")[0]
+        disk += budget("torch-ml")[1]
     if cuda and needs_core and key in ("torch-ml", "training", "rag"):
-        download += BUDGETS["torch-cuda"][2]
-        disk += BUDGETS["torch-cuda"][3]
-    return download, disk
+        download += budget("torch-cuda")[0]
+        disk += budget("torch-cuda")[1]
+    return download, round(disk, 1)
 
 
 def rows(facts):
@@ -211,7 +224,7 @@ def rows(facts):
         reason = ""
         requires_core = needs_core(torch) or key == "torch-ml" or "torch-ml" in stale
         core_cuda = bool(torch["cudaTarget"]) and "torch-cuda" not in installed
-        download, disk = estimate(key, core_cuda, requires_core)
+        download, disk = estimate(key, core_cuda, requires_core, facts["platform"]["system"])
         free = facts["disk"]["appHomeFreeBytes"]
         recovering = _disabled or (base / "rollback").exists()
         if recovering:
@@ -220,8 +233,10 @@ def rows(facts):
             reason = "Restart Magnite Space to apply pending changes."
         elif not facts["installerAvailable"]:
             reason = "No installer is available."
-        elif free is None or free < (disk + max(5, 2 * download)) * 10**9:
-            reason = "Insufficient or unknown free disk space."
+        elif free is None:
+            reason = "Free disk space could not be read."
+        elif free < space_needed(download, disk) * 10**9:
+            reason = f"Needs {space_needed(download, disk):g} GB free. This drive has {free // 10**8 / 10:g} GB."
         else:
             try:
                 plan(key, facts)
@@ -234,7 +249,7 @@ def rows(facts):
                        "state": ("pending" if staged else "outdated" if key in stale
                                  else "installed" if owned else "missing"),
                        "size_hint": f"Estimated download {download} GB · {disk} GB installed",
-                       "downloadBytes": download * 10**9, "diskBytes": disk * 10**9,
+                       "downloadBytes": round(download * 10**9), "diskBytes": round(disk * 10**9),
                        "reason": reason or ("Update this to match the new version of Magnite Space."
                                              if key in stale and not staged else ""),
                        "installable": not owned and not reason,

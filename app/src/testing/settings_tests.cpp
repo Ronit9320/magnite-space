@@ -294,6 +294,27 @@ int runSettingsChecks(BackendClient* client, const QString& captures) {
             check(!indeterminate && busy && !busy->isHidden() && busyText && busyText->text() == "Installing torch…",
                   "a running install names the work beside busy dots, not an endless bar");
         }
+        {
+            QJsonObject job{{"id", "torch"}, {"state", "running"}, {"log_tail", ""}, {"phase", "downloading"},
+                            {"done_bytes", 1200000000.0}, {"total_bytes", 3000000000.0}};
+            summary.setInstallJob(job);
+            check(summary.packageStatus("torch") == "Downloading · 1.2 of about 3.0 GB", "a download shows how far it is");
+            const QPointer<QPushButton> cancel = summary.cancelButton();
+            job["done_bytes"] = 1400000000.0;
+            summary.setInstallJob(job);
+            check(summary.packageStatus("torch") == "Downloading · 1.4 of about 3.0 GB" && cancel &&
+                      cancel == summary.cancelButton(),
+                  "progress updates in place and keeps the same Cancel button");
+            job["done_bytes"] = 3100000000.0;
+            summary.setInstallJob(job);
+            check(summary.packageStatus("torch") == "Downloading · 3.1 of about 3.1 GB", "a low estimate never reads as over 100%");
+            job["phase"] = "installing";
+            summary.setInstallJob(job);
+            check(summary.packageStatus("torch") == "Installing…", "unpacking follows the download");
+            job["phase"] = "checking";
+            summary.setInstallJob(job);
+            check(summary.packageStatus("torch") == "Checking…", "the final check is named");
+        }
         summary.cancelButton()->click();
         check(cancelled == "cancel", "Cancel reaches the panel");
         summary.setPackages(QJsonArray{row("torch", "missing", "", "", true), row("llama.cpp", "missing", "", "", true)});
