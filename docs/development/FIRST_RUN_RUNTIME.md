@@ -259,6 +259,8 @@ the failed repairs and an import that raises an OS error for startup recovery.
 Both profiles kept GGUF usable and restored the original engine on restart.
 The full build exposed a Knowledge status error during this test. The fixed
 endpoint reports unavailable embeddings while the optional library is broken.
+A read-only package directory in a temporary profile with spaces and Unicode
+caused a clean install failure. GGUF worked immediately and after restart.
 Driver discovery was also disabled for a CPU fallback run. Unit tests covered
 denied publication, insufficient space, mixed devices, discrete Vulkan,
 CUDA selection and Metal/MPS using fixtures.

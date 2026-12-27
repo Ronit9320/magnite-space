@@ -169,6 +169,17 @@ def managed_root(home):
     return home / "packages" / (".bundles-v1-" + sys.implementation.cache_tag)
 
 
+def offline_settings(home):
+    from huggingface_hub.constants import HF_HUB_CACHE
+
+    # Isolate pip's cache without redirecting the default Hub cache on Linux.
+    proxy = "http://127.0.0.1:1"
+    offline = {k: proxy for k in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy")}
+    offline.update(NO_PROXY="", no_proxy="", XDG_CACHE_HOME=str(home / "empty-cache"),
+                   HF_HUB_CACHE=HF_HUB_CACHE)
+    return offline
+
+
 def lifecycle(home, key):
     base = managed_root(home)
     initial = None
@@ -206,20 +217,19 @@ def lifecycle(home, key):
     with backend(home) as (client, checked):
         check_graphics(checked)
         inspect(client, checked, "missing")
+        model_cache = checked("GET", "/system/storage")["model_cache"]
         change(checked, key, "install")
         size = sum(p.stat().st_size for p in (base / "pending").rglob("*") if p.is_file())
         print(f"Staged {size:,} bytes", flush=True)
         inspect(client, checked, "pending")
         checked("POST", f"/system/bundles/{key}/install", 409, json={})
 
-    # Use an unreachable proxy and a fresh cache to force an offline repair.
-    proxy = "http://127.0.0.1:1"
-    offline = {k: proxy for k in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy")}
-    offline.update(NO_PROXY="", no_proxy="", XDG_CACHE_HOME=str(home / "empty-cache"))
+    offline = offline_settings(home)
     # A marker in this disposable profile distinguishes a real replacement from a no-op.
     original = base / key / ".original"
     with backend(home, **offline) as (client, checked):
         inspect(client, checked, "installed")
+        assert checked("GET", "/system/storage")["model_cache"] == model_cache
         original.touch()
         change(checked, key, "repair", "cancelled")
         assert original.exists()
