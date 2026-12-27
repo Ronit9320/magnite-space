@@ -371,6 +371,18 @@ void NewRunDialog::build() {
     shell->addLayout(footerBand);
 
     m_status = text(m_panel->m_jobId.isEmpty() ? "" : "A run is active. You can save this recipe as a preset while it finishes.", "trainingDialogStatus");
+    // Outside the scrolled form, so it is seen before Start.
+    m_gpuRow = new QWidget(container);
+    m_gpuRow->setObjectName("trainingGpuSetup");
+    auto *gpuRow = new QHBoxLayout(m_gpuRow);
+    gpuRow->setContentsMargins(4, 0, 12, 0);   // in line with the form
+    gpuRow->setSpacing(10);
+    gpuRow->addWidget(text("Training will use the processor, which is much slower.", "trainingEstimateNote"), 1);
+    auto *gpuSetup = new Button("Set up GPU training", m_gpuRow);
+    gpuSetup->setObjectName("secondaryBtn");
+    gpuRow->addWidget(gpuSetup);
+    connect(gpuSetup, &QPushButton::clicked, m_panel, &TrainingPanel::gpuSetupRequested);
+    bodyBand->addWidget(m_gpuRow);
     bodyBand->addWidget(m_status);
     auto *buttons = new QHBoxLayout();
     auto *load = new Button("Load preset…", container);
@@ -433,6 +445,7 @@ void NewRunDialog::build() {
 }
 
 void NewRunDialog::updateStartState() {
+    if (m_gpuRow) m_gpuRow->setVisible(m_panel->m_trainingReady && m_panel->m_gpuSetupAvailable);
     if (!m_start) return;
     m_start->setText(m_panel->m_trainingReady ? "Start training" : "Set up training");
     if (!m_panel->m_trainingReady) {

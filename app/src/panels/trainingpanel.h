@@ -48,6 +48,8 @@ public:
     explicit TrainingPanel(QWidget *parent = nullptr);
 
     void setBackendClient(BackendClient *client);
+    // GPU PyTorch can be installed on this computer and is not: New training run says so.
+    void setGpuSetupAvailable(bool available);
     // Shares the app-wide Hugging Face dataset downloads; until then the panel uses its own.
     void setDatasetDownloads(DatasetDownloads *downloads);
     DatasetDownloads *datasetDownloads() const { return m_datasetDownloads; }
@@ -78,6 +80,7 @@ public:
 
 signals:
     void runtimeSetupRequested();
+    void gpuSetupRequested();
     void trainingCompleted();
     void runFinished(bool success);
     // "Try in Chat" on a finished run with a saved adapter.
@@ -189,6 +192,7 @@ private:
     bool m_runHealthWarning = false;
     QString m_runHealthMessage;
     bool m_trainingReady = true;
+    bool m_gpuSetupAvailable = false;
     bool m_quantizationAvailable = true;
     QString m_quantizationDetail;
     bool m_rawMode = false;

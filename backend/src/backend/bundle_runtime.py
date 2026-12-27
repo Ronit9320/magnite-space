@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import importlib
 import importlib.metadata
+import importlib.util
 import json
 import os
 import sys
@@ -15,6 +16,7 @@ from pathlib import Path
 LAYERS = ("torch-cuda", "torch-ml", "training", "rag", "vllm")
 MODULES = {"torch-cuda": ("torch",), "torch-ml": ("torch", "transformers", "peft", "accelerate"),
            "training": ("datasets", "peft", "accelerate"), "rag": ("sentence_transformers", "pypdf"), "vllm": ("vllm", "torch")}
+TORCH_VERSION = "2.14.0"
 TORCH_MODULES = {"torch", "torchgen", "functorch", "triton", "nvidia", "cuda"}
 
 
@@ -50,9 +52,37 @@ def versions(folder: Path) -> dict[str, str]:
             for d in importlib.metadata.distributions(path=[str(folder)]) if d.name}
 
 
+def outdated(root: Path) -> set[str]:
+    """Installed layers built around another PyTorch than this app pins, and the features that share it.
+
+    vLLM is left out: it runs in its own process with its own PyTorch.
+    """
+    def differs(key):
+        found = [d.name.removeprefix("torch-").removesuffix(".dist-info")
+                 for d in (root / key).glob("torch-*.dist-info")]
+        return bool(found) and any(version.partition("+")[0] != TORCH_VERSION for version in found)
+
+    stale = {key for key in LAYERS if key != "vllm" and differs(key)}
+    if "torch-ml" in stale:
+        stale |= {key for key in ("training", "rag") if (root / key).is_dir()}
+    return stale
+
+
+def check_four_bit(torch) -> None:
+    """QLoRA needs bitsandbytes kernels that match this CUDA build."""
+    if importlib.util.find_spec("bitsandbytes") is None:
+        return
+    nn = importlib.import_module("bitsandbytes").nn
+    layer = nn.Linear4bit(64, 64, bias=False, quant_type="nf4", compute_dtype=torch.float16).to("cuda")
+    if not torch.isfinite(layer(torch.ones(1, 64, device="cuda", dtype=torch.float16))).all():
+        raise RuntimeError("4-bit check failed")
+
+
 def verify(stage: Path, expected: dict[str, list[str]]) -> None:
     root = stage.parent
-    paths = {key: stage / key if key in expected else root / key for key in LAYERS}
+    skipped = outdated(root)
+    paths = {key: stage / key if key in expected else root / key for key in LAYERS
+             if key in expected or key not in skipped}
     for key, specs in expected.items():
         folder = paths[key]
         if PathFinder.find_spec("llama_cpp", [str(folder)]) is not None:
@@ -67,7 +97,7 @@ def verify(stage: Path, expected: dict[str, list[str]]) -> None:
     else:
         if any(pin.startswith("torch==") for pin in expected.get("torch-ml", ())):
             # A replacement shared core must work on its own after acceleration is removed.
-            paths.pop("torch-cuda")
+            paths.pop("torch-cuda", None)
         sys.path.append(str(root.parent))
         activate({k: p for k, p in paths.items() if p.is_dir()})
     for key, specs in expected.items():
@@ -82,6 +112,8 @@ def verify(stage: Path, expected: dict[str, list[str]]) -> None:
             import torch
             if not torch.version.cuda or not torch.cuda.is_available() or torch.tensor([1, 2], device="cuda").sum().item() != 3:
                 raise RuntimeError("CUDA device check failed")
+            if key == "torch-cuda":
+                check_four_bit(torch)
     print("Bundle distributions and imports verified.")
 
 

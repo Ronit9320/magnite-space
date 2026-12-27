@@ -88,13 +88,17 @@ No package downloads start without confirmation.
 - **PyTorch and Transformers** runs compatible model snapshots and adapters.
 - **Training** adds fine-tuning. **Knowledge and PDF support** adds embeddings
   and PDF extraction. Each includes the shared PyTorch stack if it is missing.
-- **NVIDIA PyTorch acceleration** appears for compatible systems.
+- **NVIDIA PyTorch acceleration** appears for compatible systems: a card from the
+  GTX 16 series or newer with driver 580 or newer, on Linux or Windows. People who
+  used an earlier version are asked once whether to install it, and **New training
+  run** offers **Set up GPU training** while training would use the processor.
   **vLLM server** uses a separate runtime on eligible Linux NVIDIA machines.
 
 Full builds already include most of these dependencies. Check the estimated
 download and disk space, unload your model and finish active jobs first.
-You can continue using the workspace during a download. Restart Magnite Space
-after a successful change. Only one change can wait for restart.
+You can continue using the workspace during a download. After a successful change,
+choose **Restart now**: only the local service restarts, and Magnite Space stays
+open. Only one change can wait for restart.
 
 If a download fails or you cancel it, the active packages stay in place.
 Check **Show log**, free space and proxy settings before retrying. Use **Repair**

@@ -39,7 +39,12 @@ class SettingsPanel : public BasePanel {
     void selectStorageTab(int index);   // Storage & privacy: 0 Storage, 1 Files on this device, 2 Account & privacy
     void refreshDetails();
     void showRuntimeSetup(QWidget* owner, const QString& feature = {});
+    // Installs GPU PyTorch without a second question: the dialog that offered it was the consent.
+    void installGpuTraining(QWidget* owner, const QJsonObject& row);
+    void refreshPackages();   // re-reads hardware and packages; emits runtimeReport
     void showGraphicsCard();
+    // The local service is being restarted on request, so open setup views wait for it.
+    void setRestarting(bool on) { m_restarting = on; }
     RuntimeSetup* createRuntimeSetup(bool firstLaunch, QWidget* parent);
     // Re-reads every control from the stored settings (the profile menu can change the theme).
     void loadFromSettings();
@@ -53,6 +58,7 @@ class SettingsPanel : public BasePanel {
     void runtimeReport(const QJsonObject& report);
     void runtimeJob(const QJsonObject& job);
     void runtimeMessage(const QString& message);
+    void restartRequested();
     void closeRequested();
     void modelsRequested();
     void notificationPreviewRequested();
@@ -156,12 +162,12 @@ class SettingsPanel : public BasePanel {
     QString m_cacheDirectory;
     std::function<QString()> m_runtimeLogs;
     bool m_loading = false;
-    void refreshPackages();
     void refreshProfile();
     int m_packageRevision = 0;
     int m_jobRevision = 0;
     QJsonObject m_startingJob;
     void showInstallJob(const QJsonObject& job);
+    void beginInstall(const QJsonObject& package);
     void installPackage(const QJsonObject& package, QWidget* owner = nullptr);
     void cancelInstall();
     void pollInstall();
@@ -181,5 +187,6 @@ class SettingsPanel : public BasePanel {
     QString m_hubNotice;
     bool m_hubBusy = false;
     bool m_installPolling = false;
+    bool m_restarting = false;
     QTimer* m_installPoll = nullptr;
 };

@@ -870,6 +870,8 @@ void SettingsPanel::setupUi() {
         m_diagnostics = new DiagnosticsSummary;
         m_diagnostics->setInstallHandlers([this](const QJsonObject& package) { installPackage(package); },
                                           [this] { cancelInstall(); });
+        m_diagnostics->setRestartHandler([this] { emit restartRequested(); });
+        connect(this, &SettingsPanel::runtimeMessage, this, &SettingsPanel::setStatus);
         m_installPoll = new QTimer(this);
         m_installPoll->setInterval(1500);
         connect(m_installPoll, &QTimer::timeout, this, &SettingsPanel::pollInstall);
@@ -1231,6 +1233,7 @@ void SettingsPanel::setBackendClient(BackendClient* client) {
             ++m_packageRevision;
             ++m_jobRevision;
             m_startingJob = {};
+            if (m_client->isReady()) m_restarting = false;
             m_installPoll->stop();
             m_installPolling = false;
         });
@@ -1516,8 +1519,13 @@ RuntimeSetup* SettingsPanel::createRuntimeSetup(bool firstLaunch, QWidget* paren
     connect(view, &RuntimeSetup::installRequested, this,
             [this, view](const QJsonObject& row) { installPackage(row, view); });
     connect(view, &RuntimeSetup::cancelRequested, this, &SettingsPanel::cancelInstall);
+    connect(view, &RuntimeSetup::restartRequested, this, &SettingsPanel::restartRequested);
     if (m_client) {
         connect(m_client, &BackendClient::baseUrlChanged, view, [this, view] {
+            if (m_restarting && !m_client->isReady()) {
+                view->restarting();
+                return;
+            }
             view->probing();
             refreshPackages();
         });
@@ -1572,13 +1580,16 @@ void SettingsPanel::installPackage(const QJsonObject& package, QWidget* owner) {
     const QString label = package["label"].toString(), id = package["id"].toString();
     const bool bundle = package["bundle"].toBool();
     const QString action = package["action"].toString("install");
-    const QString verb = action == "remove" ? "Remove" : action == "repair" ? "Repair" : "Install";
+    const QString verb = action == "remove" ? "Remove" : action != "repair" ? "Install"
+                         : package["state"].toString() == "outdated" ? "Update" : "Repair";
+    QString size = package["size_hint"].toString();
+    if (!size.isEmpty()) size[0] = size[0].toLower();   // mid-sentence, but "GB" stays "GB"
     QString description = action == "remove"
         ? "Remove this optional bundle from Magnite Space's packages folder? Your models and chats will stay in place."
-        : label + " will be downloaded from the network (" + package["size_hint"].toString().toLower() +
+        : label + " will be downloaded from the network (" + size +
               ") and added to Magnite Space's own packages folder. Your models and chats stay in place.";
     if (bundle)
-        description += " Restart Magnite Space to apply the change.";
+        description += " The local service restarts to apply the change; Magnite Space stays open.";
     const auto endpoint = m_client->baseUrl();
     // The loading page can disappear while this nested event loop is running.
     Ui::MessageDialog confirm(owner ? owner->window() : window(), verb + " " + label + "?", description, verb);
@@ -1586,6 +1597,19 @@ void SettingsPanel::installPackage(const QJsonObject& package, QWidget* owner) {
     if (owner) connect(owner, &QObject::destroyed, &confirm, &QDialog::reject);
     if (confirm.exec() != QDialog::Accepted || endpoint != m_client->baseUrl())
         return;
+    beginInstall(package);
+}
+void SettingsPanel::installGpuTraining(QWidget* owner, const QJsonObject& row) {
+    beginInstall(row);
+    showRuntimeSetup(owner, "torch-cuda");
+}
+void SettingsPanel::beginInstall(const QJsonObject& package) {
+    if (!m_client || !m_client->isReady() || !m_startingJob.isEmpty())
+        return;
+    const QString label = package["label"].toString(), id = package["id"].toString();
+    const bool bundle = package["bundle"].toBool();
+    const QString action = package["action"].toString("install");
+    const auto endpoint = m_client->baseUrl();
     ++m_jobRevision;
     m_startingJob = {{"state", "starting"}, {"id", id}, {"action", action}};
     showInstallJob(m_startingJob);
@@ -1638,7 +1662,7 @@ void SettingsPanel::pollInstall() {
         m_installPoll->stop();
         refreshPackages();
         if (state == "done" && job["restart_required"].toBool())
-            setStatus("Restart Magnite Space to apply the package changes.");
+            setStatus("Restart the local service to apply the package changes.");
         else if (state == "done")
             setStatus("Installed " + job["id"].toString() + ". It is ready to use.");
         else if (state == "failed")
@@ -1660,7 +1684,7 @@ void SettingsPanel::resetPreferences() {
           "appearance/studio3ReducedMotion", "appearance/startMaximized", "chat/sendKey", "chat/meterStyle",
           "chat/autoCompactPercent", "notifications/training", "notifications/downloads",
           "notifications/sound", "notifications/inApp", "chat/confirmDelete", "engine/override",
-          "engine/contextSize", "engine/useGpu",
+          "engine/contextSize", "engine/useGpu", "gpu/setupOffered",
           "updates/checkOnStartup"})
         s.remove(key);
     s.setValue("appearance/themeMode", "dark");

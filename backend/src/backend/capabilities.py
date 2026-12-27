@@ -60,20 +60,42 @@ def _cuda_candidate(cards: list[devices.NvidiaCard], system: str, machine: str) 
     return _nvidia(card)
 
 
+_UNVERIFIED = "CUDA compatibility could not be verified."
+
+
+def _cuda_reason(cards: list[devices.NvidiaCard], listed) -> str | None:
+    """Why this computer cannot train on its graphics card, for a person to act on."""
+    if cards:
+        card = cards[0]
+        driver = re.match(r"(\d{3,4})\.", card.driver)
+        if (0, 0) < card.compute < (7, 5):
+            return "This card is too old for GPU training. GGUF chat still uses it."
+        if driver and int(driver[1]) < 580:
+            return "Update your NVIDIA driver to version 580 or newer."
+        return _UNVERIFIED
+    vendors = {gpu.vendor for gpu in listed or [] if not gpu.integrated}
+    if "nvidia" in vendors:
+        return _UNVERIFIED
+    for vendor, name in (("amd", "AMD"), ("intel", "Intel")):
+        if vendor in vendors:
+            return f"GPU training is not available for {name} cards yet."
+    return None
+
+
 def _recommendations(missing: set[str], torch: dict, vllm: bool, apple: bool,
-                     free: int | None, installer: bool) -> list[dict]:
+                     free: int | None, installer: bool, system: str) -> list[dict]:
     rows = []
     target = torch["cudaTarget"]
 
     def add(key: str, packages: tuple[str, ...], recommended: bool = False):
         label, reason, *_ = runtime_bundles.BUDGETS[key]
-        download, disk = runtime_bundles.estimate(key, bool(target), bool(missing.intersection(_TORCH)))
+        download, disk = runtime_bundles.estimate(key, bool(target), bool(missing.intersection(_TORCH)), system)
         if packages == ("bitsandbytes",):
             reason = "Add bitsandbytes for optional 4-bit and 8-bit QLoRA training."
-        minimum = (disk + max(5, 2 * download)) * 10**9
+        minimum = runtime_bundles.space_for(key, download, disk) * 10**9
         enough = free is not None and free >= minimum
         rows.append({"id": key, "label": label, "reason": reason, "packages": list(packages),
-                     "downloadBytes": download * 10**9, "diskBytes": disk * 10**9, "estimated": True,
+                     "downloadBytes": round(download * 10**9), "diskBytes": round(disk * 10**9), "estimated": True,
                      "recommended": recommended and installer and enough, "diskSufficient": enough})
 
     if target and torch["build"] == "cpu":
@@ -152,12 +174,13 @@ def report(disk: dict) -> dict:
     torch = engine("torch", "torch_peft_ok", ("torch", "transformers", "peft"))
     build, cuda = _torch_build(torch["version"], apple)
     torch.update(build=build, cudaBuild=cuda, cudaTarget=target, missingAccelerate="accelerate" in missing,
+                 cudaReason=None if target or apple or build == "cuda" else _cuda_reason(cards, listed),
                  gpuCapable=None if build in ("unknown", "missing") else build in ("cuda", "mps"))
     vllm = engine("vLLM", "vllm_ok", ("vllm",))
     vllm["supported"] = system == "Linux" and target is not None
     installer = runtime_packages.find_installer() is not None
     choices = _recommendations(missing, torch, vllm["supported"] and profile == "nvidia_large",
-                               apple, disk["appHomeFreeBytes"], installer)
+                               apple, disk["appHomeFreeBytes"], installer, system)
     try:
         ram = psutil.virtual_memory()
         memory = {"totalBytes": ram.total, "availableBytes": ram.available}
@@ -171,7 +194,7 @@ def report(disk: dict) -> dict:
         warnings.append("vLLM requires Linux x86-64 and an eligible NVIDIA GPU.")
     nvidia_detected = bool(cards) or any(gpu.vendor == "nvidia" for gpu in listed or [])
     if nvidia_detected and (target is None or build == "unknown"):
-        warnings.append("CUDA compatibility could not be verified.")
+        warnings.append(torch["cudaReason"] or _UNVERIFIED)
     if any(not row["diskSufficient"] for row in choices):
         warnings.append("Free disk space is insufficient or unknown for some bundles.")
     if profile == "cpu_only" and "torch" in missing:

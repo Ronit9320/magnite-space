@@ -34,7 +34,10 @@ and [the release checklist](../RELEASE_CHECKLIST.md) for remaining acceptance wo
   version, or physical GPU support. In Linux and Windows packages GGUF models can use a
   graphics card through Vulkan: checked on one NVIDIA laptop card on Linux, not on AMD or
   Intel cards or on Windows. Integrated graphics are never used; the one measured was slower
-  than the processor. Training, adapters and embeddings run on the processor there.
+  than the processor. Training, adapters and embeddings run on the processor there until
+  GPU support is installed from Settings → Runtime. That needs an NVIDIA card of compute
+  capability 7.5 or newer with driver 580 or newer; it was checked on the same card, not on
+  Windows. There is no GPU training on AMD or Intel cards.
   The macOS package uses Metal/MPS, checked on an M1 with small models.
 - Source installation depends on the checkout layout. Packaging uses isolated
   Python runtimes and platform dependency locks; editable source installs retain

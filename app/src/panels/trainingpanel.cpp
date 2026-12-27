@@ -1084,6 +1084,11 @@ void TrainingPanel::setBackendClient(BackendClient *client) {
     }
 }
 
+void TrainingPanel::setGpuSetupAvailable(bool available) {
+    m_gpuSetupAvailable = available;
+    m_runDialog->updateStartState();
+}
+
 void TrainingPanel::refreshOptions() {
     refreshModels();
     refreshDatasets();

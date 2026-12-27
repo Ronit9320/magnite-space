@@ -506,8 +506,9 @@ struct Fixture : QTcpServer {
                     else if (path == "/system/packages/install" && method == "GET") body=QJsonDocument(QJsonObject{{"id",!runningPackage.isEmpty()?QJsonValue(runningPackage):QJsonValue()},{"state",!runningPackage.isEmpty()?"running":"idle"},{"log_tail",""}}).toJson();
                     else if (path == "/system/packages/torch/install" && method == "POST") { runningPackage="torch"; status=202; body=R"({"id":"torch","state":"running","log_tail":""})"; }
                     else if (path == "/system/packages/install/cancel" && method == "POST") { runningPackage.clear(); body=R"({"cancelled":true})"; }
+                    else if (path == "/system/bundles/torch-cuda/install" && method == "POST") { runningPackage="torch-cuda"; status=202; body=R"({"id":"torch-cuda","state":"running","log_tail":""})"; }
                     else if (path == "/system/bundles/rag/install" && method == "POST") { runningPackage="rag"; status=202; body=R"({"id":"rag","state":"running","log_tail":""})"; }
-                    else if (path == "/system/capabilities") body=R"({"cpu":{"name":"Test CPU"},"memory":{"totalBytes":17179869184},"disk":{"appHomeFreeBytes":64424509440},"gpus":[{"name":"Test GPU","vramBytes":8589934592}],"engines":{"llamacpp":{"backend":"vulkan","use_gpu":true,"available":true,"card":{"name":"Test GPU"}},"torch":{"build":"cpu"}},"recommendations":[{"id":"rag","recommended":true}],"bundles":[{"id":"rag","label":"Knowledge","bundle":true,"state":"missing","size_hint":"3 GB","installable":true}],"packages":[{"id":"llama.cpp","label":"llama.cpp","role":"Chat engine for GGUF models","installed_version":"0.3.35","state":"installed","reason":null,"size_hint":"May compile on install","installable":false},{"id":"vLLM","label":"vLLM","role":"High-throughput GPU model server","installed_version":null,"state":"unsupported","reason":"Not available on macOS","size_hint":"Several GB","installable":false},{"id":"torch","label":"PyTorch","role":"Training, adapters and Transformers inference","installed_version":null,"state":"missing","reason":null,"size_hint":"Large download, from 200 MB to several GB","installable":true},{"id":"PEFT","label":"PEFT","role":"LoRA adapters for Transformers models","installed_version":null,"state":"blocked","reason":"Needs PyTorch first","size_hint":"Small, but pulls in PyTorch dependencies","installable":false}]})";
+                    else if (path == "/system/capabilities") body=R"({"cpu":{"name":"Test CPU"},"memory":{"totalBytes":17179869184},"disk":{"appHomeFreeBytes":64424509440},"gpus":[{"name":"Test GPU","vramBytes":8589934592}],"engines":{"llamacpp":{"backend":"vulkan","use_gpu":true,"available":true,"card":{"name":"Test GPU"}},"torch":{"build":"cpu"}},"recommendations":[{"id":"rag","recommended":true}],"bundles":[{"id":"rag","label":"Knowledge","bundle":true,"state":"missing","size_hint":"3 GB","installable":true},{"id":"torch-cuda","label":"NVIDIA PyTorch acceleration","bundle":true,"state":"missing","size_hint":"3 GB","installable":true}],"packages":[{"id":"llama.cpp","label":"llama.cpp","role":"Chat engine for GGUF models","installed_version":"0.3.35","state":"installed","reason":null,"size_hint":"May compile on install","installable":false},{"id":"vLLM","label":"vLLM","role":"High-throughput GPU model server","installed_version":null,"state":"unsupported","reason":"Not available on macOS","size_hint":"Several GB","installable":false},{"id":"torch","label":"PyTorch","role":"Training, adapters and Transformers inference","installed_version":null,"state":"missing","reason":null,"size_hint":"Large download, from 200 MB to several GB","installable":true},{"id":"PEFT","label":"PEFT","role":"LoRA adapters for Transformers models","installed_version":null,"state":"blocked","reason":"Needs PyTorch first","size_hint":"Small, but pulls in PyTorch dependencies","installable":false}]})";
                     else if (path == "/system/huggingface" || path == "/system/huggingface/token") {
                         if (method == "PUT") hubSignedIn = true;
                         else if (method == "DELETE") hubSignedIn = false;
@@ -2690,6 +2691,21 @@ int runUiCheck(const QString &captures) {
         knowledge.refresh();
         pump(500);
         check(available(*sheet, "Start training"), "open draft updates after runtime becomes available");
+        {
+            auto* row = sheet->findChild<QWidget*>("trainingGpuSetup");
+            check(row && row->isHidden(), "New run says nothing about GPU setup when there is nothing to install");
+            training.setGpuSetupAvailable(true);
+            pump();
+            int gpuRequests = 0;
+            QObject::connect(&training, &TrainingPanel::gpuSetupRequested, sheet, [&] { ++gpuRequests; });
+            for (auto* button : sheet->findChildren<QPushButton*>())
+                if (button->text() == "Set up GPU training") button->click();
+            check(row && !row->isHidden() && gpuRequests == 1 && sheet->isConfiguring() && TextFit::clippedText(sheet).isEmpty(),
+                  "New run says training would use the processor and offers GPU setup, keeping the draft");
+            if (!captures.isEmpty()) sheet->grab().save(captures + "/new-run-gpu-setup.png");
+            training.setGpuSetupAvailable(false);
+            check(row && row->isHidden(), "the line goes away once GPU training is installed");
+        }
         sheet->closeSheet();
         check(!available(training, "Set up training") && !available(knowledge, "Set up Knowledge"),
               "available dependencies and older backends need no setup prompt");

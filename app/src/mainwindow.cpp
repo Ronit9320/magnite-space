@@ -5,6 +5,7 @@
 #include <QUrl>
 #include <QShortcut>
 #include "mainwindow.h"
+#include "panels/gpusetupdialog.h"
 #include <QScrollArea>
 #include "backend_manager.h"
 #include "backend_client.h"
@@ -134,6 +135,8 @@ MainWindow::MainWindow(QWidget *parent)
             if (settings) {
                 m_settingsPanel->selectCategory(3);
                 m_settingsWindow->openSettings();
+            } else {
+                offerGpuSetup();
             }
         });
     };
@@ -181,11 +184,7 @@ MainWindow::MainWindow(QWidget *parent)
     connect(m_backend, &BackendManager::restarting, this, [this, startupTimeout](int, int) {
         startupTimeout->stop();
         if (m_startupPage) m_startupPage->findChild<QLabel *>("startupStatus")->setText(tr("Reconnecting…"));
-        // The old process and its per-launch token are gone: drop in-flight requests, show it, no dialog.
-        m_backendClient->setBaseUrl(QString());
-        m_backendClient->abortAll();
-        m_backendClient->setAuthToken(QString());
-        m_chatPanel->refreshEngineStatus();
+        dropBackendConnection();   // no dialog: the state shows it
         setBackendState("starting", "Reconnecting");
     });
 
@@ -585,11 +584,21 @@ void MainWindow::setupUi() {
         m_settingsPanel->showGraphicsCard();
     };
     connect(m_chatPanel, &ChatPanel::graphicsSettingsRequested, this, openGraphics);
+    connect(m_settingsPanel, &SettingsPanel::restartRequested, this, &MainWindow::restartBackendForRuntime);
     connect(m_trainingPanel, &TrainingPanel::runtimeSetupRequested, this,
             [this] {
                 auto* sheet = QApplication::activeModalWidget();
                 m_settingsPanel->showRuntimeSetup(sheet ? sheet : this, "training");
             });
+    connect(m_trainingPanel, &TrainingPanel::gpuSetupRequested, this, [this] {
+        auto* sheet = QApplication::activeModalWidget();
+        m_settingsPanel->showRuntimeSetup(sheet ? sheet : this, "torch-cuda");
+    });
+    connect(m_settingsPanel, &SettingsPanel::runtimeReport, this, [this](const QJsonObject& report) {
+        m_runtimeReport = report;
+        m_trainingPanel->setGpuSetupAvailable(GpuSetupDialog::trainingOnProcessor(report));
+        QTimer::singleShot(0, this, &MainWindow::offerGpuSetup);
+    });
     connect(m_ragPanel, &RagPanel::runtimeSetupRequested, this,
             [this] { m_settingsPanel->showRuntimeSetup(this, "rag"); });
     connect(m_backendClient, &BackendClient::runtimeHelpAvailable, this, [this, openGraphics](const QString& feature) {
@@ -1117,13 +1126,14 @@ void MainWindow::startPanelFade(const QPixmap &outgoing) {
 void MainWindow::setBackendState(const char *state, const QString &text) {
     const QString tone = QString::fromLatin1(state);
     m_appState->setBackend(tone == "ok" ? AppState::Backend::Ready
-                           : tone == "starting" ? (text == "Reconnecting" ? AppState::Backend::Reconnecting
+                           : tone == "starting" ? (text == "Reconnecting" || text == "Restarting" ? AppState::Backend::Reconnecting
                                                                           : AppState::Backend::Starting)
                                                 : AppState::Backend::Stopped);
     // The status bar names the state; the reason (and where the service runs) is its tooltip.
     m_statusBar->setBackendDetail(tone == "ok" ? "Magnite Space’s local service is connected.\n" + m_backend->baseUrl()
                                   : tone == "starting" ? (text == "Reconnecting"
                                                               ? "Magnite Space’s local service stopped unexpectedly. Reconnecting…"
+                                                          : text == "Restarting" ? "Restarting Magnite Space’s local service…"
                                                               : "Starting Magnite Space’s local service…")
                                                        : text);
 }
@@ -1220,6 +1230,65 @@ void MainWindow::startBackend() {
     m_backend->start();
 }
 
+// The old process and its per-launch token are gone: drop in-flight requests.
+void MainWindow::dropBackendConnection() {
+    m_backendClient->setBaseUrl(QString());
+    m_backendClient->abortAll();
+    m_backendClient->setAuthToken(QString());
+    m_chatPanel->refreshEngineStatus();
+}
+
+void MainWindow::offerGpuSetup() {
+    // Never over the welcome screen or another dialog; the next report or launch asks instead.
+    if (verificationRun() || m_startupPage || !Greeting::nameAsked() || QApplication::activeModalWidget() ||
+        !m_backendClient->isReady() || !GpuSetupDialog::shouldAsk(QSettings(), m_runtimeReport)) return;
+    QSettings().setValue("gpu/setupOffered", true);
+    const auto report = m_runtimeReport;
+    GpuSetupDialog dialog(this, report);
+    if (dialog.exec() == QDialog::Accepted) m_settingsPanel->installGpuTraining(this, GpuSetupDialog::offer(report));
+}
+
+void MainWindow::restartBackendForRuntime() {
+    if (!m_backendClient->isReady() || m_runtimeRestarting) return;
+    auto *sheet = QApplication::activeModalWidget();
+    QPointer<QWidget> owner = sheet ? sheet : this;
+    if (m_appState->model() != AppState::Model::None && !Ui::confirmAction(owner, "Restart the local service?",
+            "The loaded model will be unloaded. You can load it again after the restart. Your chats and files stay in place.",
+            "Restart now")) return;
+    m_runtimeRestarting = true;
+    emit m_settingsPanel->runtimeMessage("Waiting for current requests to finish…");
+    quiesceAndRestart(owner, 20);
+}
+
+// The same check as an update: refuses while training, downloads, workflows or replies are running.
+void MainWindow::quiesceAndRestart(QPointer<QWidget> owner, int attempts) {
+    m_backendClient->post("/updates/quiesce", {}, [this, owner, attempts](int status, const QJsonDocument &doc) {
+        // The app's own short requests (hardware readings, lists) are waited out for up to ten seconds.
+        if (status == 409 && attempts > 1 && doc.object().value("transient").toBool()) {
+            QTimer::singleShot(500, this, [this, owner, attempts] { quiesceAndRestart(owner, attempts - 1); });
+            return;
+        }
+        m_runtimeRestarting = false;
+        if (status != 200) {
+            // Without an answer the service may already have closed itself to new work.
+            if (status <= 0) m_backendClient->post("/updates/resume", {}, [](int, const QJsonDocument &) {});
+            emit m_settingsPanel->runtimeMessage("Restart the local service to finish.");
+            const QString reason = doc.object().value("detail").toString("Could not confirm that the local service is idle. Try again when all work is finished.");
+            if (verificationRun()) fprintf(stderr, "[restart] %s\n", qUtf8Printable(reason));
+            else Ui::showNotice(owner ? owner.data() : this, "Restart postponed", reason);
+            return;
+        }
+        m_settingsPanel->setRestarting(true);
+        dropBackendConnection();
+        setBackendState("starting", "Restarting");
+        // When it is slow to stop, the normal recovery relaunches it as soon as it exits.
+        if (m_backend->restart()) return;
+        setBackendState("starting", "Reconnecting");
+        if (!verificationRun()) Ui::showNotice(owner ? owner.data() : this, "Still shutting down",
+            "The local service is finishing its work and restarts when it is done. If it does not come back, close and reopen Magnite Space.");
+    });
+}
+
 void MainWindow::showWorkspace() {
     if (!m_startupPage) return;
     for (auto *button : m_startupWindowControls)
@@ -1245,6 +1314,7 @@ void MainWindow::onBackendStarted() {
     m_chatPanel->setBackendClient(m_backendClient);
     m_chatPanel->setAppState(m_appState);
     m_homePanel->refreshMachine();
+    m_settingsPanel->refreshPackages();
     if(m_settingsWindow->isVisible())m_settingsPanel->refreshDetails();
     // A corrupt data file is set aside by the backend rather than stopping it; say so once.
     m_backendClient->get("/health", [this](int status, const QJsonDocument &doc) {

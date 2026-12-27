@@ -8,6 +8,7 @@
 #include "panels/chatpanel.h"
 #include "panels/chatstore.h"
 #include "panels/graphicscard.h"
+#include "panels/gpusetupdialog.h"
 #include "panels/settingspanel.h"
 #include "textformat.h"
 #include "theme.h"
@@ -140,6 +141,61 @@ int runSettingsChecks(BackendClient* client, const QString& captures) {
             QDir().mkpath(captures);
             first.grab().save(captures + "/runtime-setup.png");
         }
+        {
+            report["engines"] = QJsonObject{{"llamacpp", gguf},
+                                            {"torch", QJsonObject{{"build", "cpu"}, {"cudaReason", "Update your NVIDIA driver to version 580 or newer."}}}};
+            first.setReport(report);
+            bool explained = false;
+            for (auto* label : first.findChildren<QLabel*>()) explained |= label->text().endsWith("version 580 or newer.");
+            check(explained, "setup says why GPU training is not offered");
+            render();
+        }
+        {
+            // The one-time offer for people who used the app before runtime setup existed.
+            auto offered = bundle;
+            offered["downloadBytes"] = 3000000000.0;
+            offered["spaceBytes"] = 12700000000.0;
+            QJsonObject machine{{"engines", QJsonObject{{"torch", QJsonObject{{"cudaTarget", QJsonObject{{"name", "RTX <b>%2</b>"}}}}}}},
+                                {"recommendations", QJsonArray{QJsonObject{{"id", "torch-cuda"}, {"recommended", true}}}},
+                                {"bundles", QJsonArray{offered}}};
+            QTemporaryDir folder;
+            QSettings preferences(folder.filePath("offer.ini"), QSettings::IniFormat);
+            check(GpuSetupDialog::shouldAsk(preferences, machine), "an existing NVIDIA user is offered GPU training");
+            check(!GpuSetupDialog::shouldAsk(preferences, {}), "no report, no offer");
+            preferences.setValue("onboarding/completedVersion", "1");
+            check(!GpuSetupDialog::shouldAsk(preferences, machine), "people who saw first-launch setup are not asked again");
+            preferences.clear();
+            preferences.setValue("gpu/setupOffered", true);
+            check(!GpuSetupDialog::shouldAsk(preferences, machine), "the offer appears once");
+            preferences.clear();
+            auto blocked = machine;
+            offered["installable"] = false;
+            blocked["bundles"] = QJsonArray{offered};
+            check(!GpuSetupDialog::shouldAsk(preferences, blocked), "no offer when it cannot be installed");
+            check(GpuSetupDialog::trainingOnProcessor(machine) && !GpuSetupDialog::trainingOnProcessor(blocked),
+                  "New training run speaks up while GPU support can be installed");
+            offered["state"] = "outdated";
+            offered["repairable"] = true;
+            blocked["bundles"] = QJsonArray{offered};
+            check(GpuSetupDialog::trainingOnProcessor(blocked) && !GpuSetupDialog::shouldAsk(preferences, blocked),
+                  "after an update, New training run says GPU support is not in use, without the one-time offer");
+            GpuSetupDialog dialog(nullptr, machine);
+            auto* body = dialog.findChild<QLabel*>("appMessageBody");
+            check(body && body->textFormat() == Qt::PlainText &&
+                      body->text() == "Magnite Space found your RTX <b>%2</b>. With GPU support installed, training and adapters run "
+                                      "on it instead of the processor. The download is about 3 GB and needs 12.7 GB of free space. "
+                                      "You can keep using the app while it downloads.",
+                  "the offer names the card and the real sizes as plain text");
+            QPushButton* later = nullptr;
+            for (auto* button : dialog.findChildren<QPushButton*>())
+                if (button->text() == "Not now") later = button;
+            check(later && later->isDefault() && !dialog.acceptButton()->isDefault() && dialog.acceptButton()->text() == "Install",
+                  "Enter does not start a download by accident");
+            dialog.show();
+            pump();
+            check(TextFit::clippedText(&dialog).isEmpty(), "the offer fits its dialog");
+            if (!captures.isEmpty()) dialog.grab().save(captures + "/gpu-setup-offer.png");
+        }
         RuntimeSetup focused(false);
         focused.setFeature("rag");
         auto knowledge = bundle;
@@ -174,6 +230,33 @@ int runSettingsChecks(BackendClient* client, const QString& captures) {
         report["bundles"] = QJsonArray{bundle};
         render();
         check(!action("install"), "staged downloads cannot be installed twice");
+        {
+            auto* restart = first.findChild<QPushButton*>("runtimeRestart");
+            int asked = 0;
+            QObject::connect(&first, &RuntimeSetup::restartRequested, [&] { ++asked; });
+            auto said = [&](const QString& text) {
+                for (auto* label : first.findChildren<QLabel*>())
+                    if (label->isVisible() && label->text() == text) return true;
+                return false;
+            };
+            check(restart && restart->isVisible() && restart->text() == "Restart now" &&
+                      said("Restart the local service to finish."),
+                  "a staged change offers Restart now, without closing the app");
+            if (restart) restart->click();
+            check(asked == 1 && !left, "Restart now asks for the restart and keeps setup open");
+            first.restarting();
+            check(restart && !restart->isVisible() && said("Restarting the local service…"), "setup says the service is restarting");
+            report["bundles"] = QJsonArray{};
+            render();
+            check(restart && !restart->isVisible(), "nothing to apply, no Restart now");
+            auto recovering = bundle;
+            recovering["state"] = "installed";
+            recovering["restart"] = true;
+            report["bundles"] = QJsonArray{recovering};
+            render();
+            check(restart && restart->isVisible(), "a runtime that waits for recovery offers Restart now too");
+            report["bundles"] = QJsonArray{bundle};
+        }
         first.probing();
         first.setJob({{"state", "idle"}});
         bundle["state"] = "missing";
@@ -263,11 +346,36 @@ int runSettingsChecks(BackendClient* client, const QString& captures) {
                                    [&] { cancelled = "cancel"; });
         check(clickBundle("repair") && installed == "repair", "a managed bundle offers repair");
         check(clickBundle("remove") && installed == "remove", "a managed bundle offers removal");
+        bundle["state"] = "outdated";
+        bundle["reason"] = "Update this to match the new version of Magnite Space.";
+        summary.setPackages({bundle});
+        {
+            QStringList verbs, notes;
+            for (auto* b : summary.findChildren<QPushButton*>())
+                if (!b->property("packageButton").toString().isEmpty()) verbs << b->text();
+            for (auto* note : summary.findChildren<QLabel*>("settingsPackageNote")) notes << note->text();
+            check(summary.packageStatus("training") == "Update needed" && verbs == QStringList{"Update", "Remove"} &&
+                      notes.contains(bundle["reason"].toString()),
+                  "a bundle from an earlier version offers Update and says why");
+            check(clickBundle("repair") && installed == "repair", "Update replaces the outdated bundle");
+        }
         bundle["state"] = "pending";
         bundle["reason"] = "Restart required";
         summary.setPackages({bundle});
         check(summary.packageStatus("training") == "Restart required" && !clickBundle("repair"),
               "staged changes wait for restart");
+        check(!clickBundle("restart"), "no Restart now where nobody handles it");
+        bool restarted = false;
+        summary.setRestartHandler([&] { restarted = true; });
+        summary.setPackages({bundle});
+        check(clickBundle("restart") && restarted, "a staged change in Diagnostics can restart the local service");
+        restarted = false;
+        bundle["state"] = "installed";
+        bundle["restart"] = true;
+        bundle["repairable"] = false;
+        bundle["removable"] = false;
+        summary.setPackages({bundle});
+        check(clickBundle("restart") && restarted, "Diagnostics offers the restart that recovers a runtime");
         summary.setPackages(rows);
         summary.setInstallJob(QJsonObject{{"id", "torch"}, {"state", "running"}, {"log_tail", ""}});
         check(summary.packageStatus("torch") == "Installing…" && summary.cancelButton() && !summary.installButton("torch"),
@@ -280,6 +388,27 @@ int runSettingsChecks(BackendClient* client, const QString& captures) {
             auto* busyText = busy ? busy->findChild<QLabel*>("busyMessageText") : nullptr;
             check(!indeterminate && busy && !busy->isHidden() && busyText && busyText->text() == "Installing torch…",
                   "a running install names the work beside busy dots, not an endless bar");
+        }
+        {
+            QJsonObject job{{"id", "torch"}, {"state", "running"}, {"log_tail", ""}, {"phase", "downloading"},
+                            {"done_bytes", 1200000000.0}, {"total_bytes", 3000000000.0}};
+            summary.setInstallJob(job);
+            check(summary.packageStatus("torch") == "Downloading · 1.2 of about 3.0 GB", "a download shows how far it is");
+            const QPointer<QPushButton> cancel = summary.cancelButton();
+            job["done_bytes"] = 1400000000.0;
+            summary.setInstallJob(job);
+            check(summary.packageStatus("torch") == "Downloading · 1.4 of about 3.0 GB" && cancel &&
+                      cancel == summary.cancelButton(),
+                  "progress updates in place and keeps the same Cancel button");
+            job["done_bytes"] = 3100000000.0;
+            summary.setInstallJob(job);
+            check(summary.packageStatus("torch") == "Downloading · 3.1 of about 3.1 GB", "a low estimate never reads as over 100%");
+            job["phase"] = "installing";
+            summary.setInstallJob(job);
+            check(summary.packageStatus("torch") == "Installing…", "unpacking follows the download");
+            job["phase"] = "checking";
+            summary.setInstallJob(job);
+            check(summary.packageStatus("torch") == "Checking…", "the final check is named");
         }
         summary.cancelButton()->click();
         check(cancelled == "cancel", "Cancel reaches the panel");
@@ -484,6 +613,35 @@ int runSettingsChecks(BackendClient* client, const QString& captures) {
         check(checked, "a bundle always requires confirmation");
     }
     {
+        bool asked = false, progress = false;
+        QTimer::singleShot(400, &panel, [&] {
+            auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            if (!dialog) return;
+            asked = dialog->objectName() == "appMessageDialog";
+            for (auto* button : dialog->findChildren<QPushButton*>())
+                if (button->property("packageButton").toString() == "cancel") {
+                    progress = true;
+                    button->click();
+                    break;
+                }
+            pump(300);
+            dialog->reject();
+        });
+        panel.installGpuTraining(&workspace, {{"id", "torch-cuda"}, {"bundle", true}, {"label", "NVIDIA PyTorch acceleration"}});
+        check(!asked && progress, "accepting the offer installs at once and shows its progress");
+        pump(300);
+        QString sentence;
+        QTimer::singleShot(0, &panel, [&] {
+            auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            if (!dialog) return;
+            if (auto* body = dialog->findChild<QLabel*>("appMessageBody")) sentence = body->text();
+            dialog->reject();
+        });
+        auto* sized = panel.createRuntimeSetup(true, &workspace);
+        sized->installRequested({{"id", "rag"}, {"bundle", true}, {"label", "Knowledge"},
+                                 {"size_hint", "Estimated download 3 GB · 5.7 GB installed"}});
+        delete sized;
+        check(sentence.contains("(estimated download 3 GB · 5.7 GB installed)"), "the confirmation keeps the units as written");
         auto* first = panel.createRuntimeSetup(true, &workspace);
         QString choice;
         QObject::connect(first, &RuntimeSetup::finished, [&](const QString& id) { choice = id; });
@@ -969,6 +1127,7 @@ int runSettingsChecks(BackendClient* client, const QString& captures) {
           "confirmed bulk deletion updates the store and current chat");
     preferences.setValue("storage/dataDir", data.path());
     preferences.setValue("updates/highestSequence", 88);
+    preferences.setValue("gpu/setupOffered", true);
     panel.selectCategory(0);
     answer("Cancel");
     panel.findChild<QPushButton*>("resetPreferencesButton")->click();
@@ -976,7 +1135,7 @@ int runSettingsChecks(BackendClient* client, const QString& captures) {
           "cancelling preference reset preserves values");
     answer("Reset preferences");
     panel.findChild<QPushButton*>("resetPreferencesButton")->click();
-    check(!preferences.contains("chat/sendKey") &&
+    check(!preferences.contains("chat/sendKey") && !preferences.contains("gpu/setupOffered") &&
               preferences.value("storage/dataDir") == data.path() &&
               preferences.value("updates/highestSequence").toInt() == 88,
           "reset preserves storage and updater trust state");

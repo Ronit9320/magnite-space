@@ -59,20 +59,40 @@ download. vLLM requires Linux x86-64, Python 3.11+ and a qualifying 16 GiB card.
 Only CPU torch gets an upgrade candidate. A slim installation requests torch
 once within the selected feature bundle. The default packages already include
 most ML dependencies. Bundle sizes are preliminary planning estimates. Free
-space must cover the footprint plus the larger of 5 GB or twice the download.
+space must cover the footprint, twice the download and 1 GB: the cache, pip's
+working copy and the result exist at the same time. CUDA PyTorch was measured on
+Linux at 3.02 GB downloaded, 5.64 GB installed and an 11.67 GB peak. Its installed
+size on Windows has not been measured.
 ## Managing optional downloads
 
 `GET /system/capabilities` returns `bundles` alongside the four individual
 package rows. Check each row's install, repair and removal flags. Confirm an
 action before sending an empty JSON object to
 `POST /system/bundles/{bundle_id}/{action}` with `install`, `repair` or `remove`.
-Use `GET /system/packages/install` for progress and the bounded log tail, or
+Use `GET /system/packages/install` for progress and the bounded log tail. While a
+job runs, `phase` is `downloading`, `installing`, `checking` or null. `done_bytes`
+counts downloaded bytes and `total_bytes` is the estimate; both are null when the
+installer prints no byte counts (uv, or files reused from the cache). Use
 `POST /system/packages/install/cancel` to stop. The individual vLLM endpoint
 uses the same hardware checks and isolated installer.
 
+Installs unpack and cache downloads inside the bundle folder (`tmp` and `cache`),
+because the system temp folder is often a small memory disk. `tmp` is removed after
+every install and at startup. `cache` stays after a failure or cancel so a retry can
+reuse finished downloads, and counts towards the free space that retry needs. It is
+removed after a success, by another bundle's install, and at startup after a week.
+
+A bundle whose PyTorch differs from the version the app pins has the state
+`outdated`. It stays on disk but never loads, so the bundled runtime is used until it
+is repaired or removed. An outdated shared core also turns off the Training and
+Knowledge bundles. vLLM is exempt: it runs in its own process with its own PyTorch.
+When PyTorch changes, update `TORCH_VERSION` in `bundle_runtime.py` with the recipes
+and `torch_wheels.py`. Installing GPU PyTorch also runs one 4-bit layer on the card
+when bitsandbytes is present.
+
 | ID | Managed contents | Estimated download |
 |---|---|---|
-| `torch-cuda` | CUDA PyTorch 2.14.0 over CPU PyTorch | 6 GB |
+| `torch-cuda` | CUDA PyTorch 2.14.0 over CPU PyTorch | 3 GB (Windows 2 GB) |
 | `torch-ml` | PyTorch when needed, Transformers, PEFT and Accelerate | 1 GB plus CUDA if needed |
 | `training` | Datasets, plus bitsandbytes for eligible CUDA training | 2 GB plus missing core |
 | `rag` | sentence-transformers, scikit-learn and pypdf on Python 3.11+ | 2 GB plus missing core |
@@ -81,7 +101,10 @@ uses the same hardware checks and isolated installer.
 An install stages wheels under the app's packages directory for the running
 Python ABI. Only the backend selects specs. An isolated interpreter checks
 versions, imports and device support. A failed or cancelled job leaves the
-active layers unchanged. Only one verified change can wait for restart.
+active layers unchanged. Only one verified change can wait for restart. Staged
+changes are applied when a backend process starts, so **Restart now** restarts only
+the local service. It uses `POST /updates/quiesce`: work in progress refuses the
+restart, and a refusal marked `transient` (an open request) is retried for ten seconds.
 Restart normally to apply it. The previous directories remain recoverable
 until startup reaches the engine checkpoint. An interrupted swap rolls back
 on the following launch. Removal needs no installer or network. Remove
@@ -212,8 +235,9 @@ simulate an unavailable driver.
 real packages and can download several GB. Use a disposable test machine
 with space for downloads, caches, staging and the previous runtime. The test
 uses a fresh app home with spaces, a per-launch credential, a random loopback
-port and the normal shutdown endpoint. It leaves the package manager cache
-available for subsequent runs. Run only for missing, eligible bundles.
+port and the normal shutdown endpoint. A successful install clears its download
+cache, so the repair downloads everything again. Run only for missing, eligible
+bundles.
 
 ```sh
 # Slim build

@@ -477,6 +477,12 @@ These read-only endpoints use the desktop launch credential like other routes
   inference/training package versions and device telemetry. Missing packages and
   measurements are `null`; package inspection does not import ML runtimes.
   Installed packages do not guarantee hardware/model compatibility.
+- `GET /system/capabilities`: hardware, engines and optional runtime bundles. Each bundle has
+  `state` (`missing`, `installed`, `outdated`, `pending`), `downloadBytes`, `diskBytes` and
+  `spaceBytes` (free space needed). `engines.torch.cudaReason` says why GPU training is not
+  available, or is `null`.
+- `GET /system/packages/install`: the running install; `phase` is `downloading`, `installing`,
+  `checking` or `null`, and `done_bytes` / `total_bytes` are `null` when unknown.
 - `GET /system/gpu`: `card` (`name`, `vendor`, `total_bytes`) or `null`; `llama`, what GGUF
   models run on when `use_gpu` is on: `vulkan`, `cuda`, `metal` or `cpu`; `use_gpu`, the switch;
   `restart_needed`, when the service started with the card switched off; and `training`, reserved (`null`).

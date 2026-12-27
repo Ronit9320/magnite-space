@@ -87,6 +87,13 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual(self.rows["torch-cuda"]["packages"], ["torch"])
         self.assertTrue(self.rows["torch-cuda"]["recommended"])
         self.assertTrue(self.rows["torch-cuda"]["installable"])
+        self.free = 12_600_000_000
+        self.read()
+        self.assertFalse(self.rows["torch-cuda"]["diskSufficient"])
+        self.free = 12_800_000_000
+        self.read()
+        self.assertTrue(self.rows["torch-cuda"]["diskSufficient"])
+        self.assertTrue(self.rows["torch-cuda"]["installable"])
         self.current.use_gpu = False
         self.read()
         self.assertFalse(self.gguf["use_gpu"])
@@ -145,7 +152,7 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual(set(self.rows), {"torch-cuda"})
         for self.free in (0, None):
             self.read()
-            self.assertIn("disk", self.rows["torch-cuda"]["blockedReason"])
+            self.assertRegex(self.rows["torch-cuda"]["blockedReason"], "drive|disk")
             self.assertFalse(self.rows["torch-cuda"]["recommended"])
         self.installer = False
         self.read()
@@ -160,6 +167,26 @@ class DiscoveryTests(unittest.TestCase):
             self.assertFalse(self.rows)
             self.assertTrue(result["warnings"])
             self.assertIsNone(self.torch["cudaTarget"])
+
+    def test_the_reason_against_gpu_training_is_plain(self):
+        old = "This card is too old for GPU training. GGUF chat still uses it."
+        driver = "Update your NVIDIA driver to version 580 or newer."
+        unsure = "CUDA compatibility could not be verified."
+        for version, compute, reason in (("620.85", (8, 6), None), ("570.10", (8, 6), driver),
+                                         ("390.10", (5, 2), old), ("620.85", (7, 0), old), ("N/A", (8, 6), unsure)):
+            self.cards = [NvidiaCard("Card", version, compute, GB, 24 * GB)]
+            supervisor._supervisor = None
+            result = self.read()
+            self.assertEqual(self.torch["cudaReason"], reason, (version, compute))
+            if reason:
+                self.assertIn(reason, result["warnings"])
+        self.cards = []
+        for card, reason in ((AMD, "GPU training is not available for AMD cards yet."),
+                             (ARC, "GPU training is not available for Intel cards yet."), (UHD, None), (VK, unsure)):
+            self.listed, self.selected = [card], "vulkan"
+            supervisor._supervisor = None
+            self.read()
+            self.assertEqual(self.torch["cudaReason"], reason, card.name)
 
     def test_apple_silicon_is_independent_of_nvidia(self):
         self.platform, self.machine = "darwin", "arm64"

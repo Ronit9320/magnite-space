@@ -35,6 +35,7 @@ MAGNITE_SELFTEST_TRAINING=1   ./build/magnite-app --selftest        # LoRA job e
 MAGNITE_SELFTEST_ADAPTER=1   ./build/magnite-app --selftest        # train + hot-switch e2e
 MAGNITE_SELFTEST_RAG=1       ./build/magnite-app --selftest        # ingest -> query -> delete e2e
 MAGNITE_SELFTEST_TOOLMODE=1  ./build/magnite-app --selftest        # Tool mode tab: load -> send -> approve/deny e2e
+MAGNITE_SELFTEST_RESTART=1   ./build/magnite-app --selftest        # Restart now: new backend process, app reconnects
 MAGNITE_SELFTEST_ATTACH=1    ./build/magnite-app --selftest        # Chat attachments: .md + .pdf -> real model quotes a codeword
 ./build/magnite-app --screenshot <dir>                             # capture panels, then exit
 ```
