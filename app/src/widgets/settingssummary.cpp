@@ -348,6 +348,9 @@ void PackageList::renderPackages() {
             status = bundle ? "Installed" : "Installed · " + row["installed_version"].toString("unknown version");
             tone = "installed";
             note = row["reason"].toString();
+        } else if (state == "outdated") {
+            status = "Update needed";
+            note = row["reason"].toString();
         } else if (state == "missing") {
             status = "Not installed";
             note = row["installable"].toBool() ? row["size_hint"].toString() : row["reason"].toString();
@@ -387,13 +390,13 @@ void PackageList::renderPackages() {
             cancel->setAccessibleName("Cancel installing " + row["label"].toString(id));
             QObject::connect(cancel, &QPushButton::clicked, card, [this] { if (m_cancel) m_cancel(); });
             body->addWidget(cancel, 0, Qt::AlignRight);
-        } else if (state == "installed" && bundle && (row["repairable"].toBool() || row["removable"].toBool())) {
+        } else if ((state == "installed" || state == "outdated") && bundle && (row["repairable"].toBool() || row["removable"].toBool())) {
             auto* actions = new QHBoxLayout;
             actions->addStretch();
             for (const QString& action : {QString("repair"), QString("remove")}) {
                 if (!row[action == "repair" ? "repairable" : "removable"].toBool())
                     continue;
-                const QString verb = action == "repair" ? "Repair" : "Remove";
+                const QString verb = action != "repair" ? "Remove" : state == "outdated" ? "Update" : "Repair";
                 auto* button = new Button(verb);
                 button->setObjectName("secondaryBtn");
                 button->setProperty("packageButton", action);

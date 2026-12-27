@@ -263,6 +263,19 @@ int runSettingsChecks(BackendClient* client, const QString& captures) {
                                    [&] { cancelled = "cancel"; });
         check(clickBundle("repair") && installed == "repair", "a managed bundle offers repair");
         check(clickBundle("remove") && installed == "remove", "a managed bundle offers removal");
+        bundle["state"] = "outdated";
+        bundle["reason"] = "Update this to match the new version of Magnite Space.";
+        summary.setPackages({bundle});
+        {
+            QStringList verbs, notes;
+            for (auto* b : summary.findChildren<QPushButton*>())
+                if (!b->property("packageButton").toString().isEmpty()) verbs << b->text();
+            for (auto* note : summary.findChildren<QLabel*>("settingsPackageNote")) notes << note->text();
+            check(summary.packageStatus("training") == "Update needed" && verbs == QStringList{"Update", "Remove"} &&
+                      notes.contains(bundle["reason"].toString()),
+                  "a bundle from an earlier version offers Update and says why");
+            check(clickBundle("repair") && installed == "repair", "Update replaces the outdated bundle");
+        }
         bundle["state"] = "pending";
         bundle["reason"] = "Restart required";
         summary.setPackages({bundle});

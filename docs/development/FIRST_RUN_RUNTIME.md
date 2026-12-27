@@ -70,6 +70,19 @@ Use `GET /system/packages/install` for progress and the bounded log tail, or
 `POST /system/packages/install/cancel` to stop. The individual vLLM endpoint
 uses the same hardware checks and isolated installer.
 
+Installs unpack and cache downloads inside the bundle folder (`tmp` and `cache`),
+because the system temp folder is often a small memory disk. `tmp` is removed after
+every install and at startup. `cache` stays after a failure or cancel so a retry can
+reuse finished downloads, and is removed after a success.
+
+A bundle whose PyTorch differs from the version the app pins has the state
+`outdated`. It stays on disk but never loads, so the bundled runtime is used until it
+is repaired or removed. An outdated shared core also turns off the Training and
+Knowledge bundles. vLLM is exempt: it runs in its own process with its own PyTorch.
+When PyTorch changes, update `TORCH_VERSION` in `bundle_runtime.py` with the recipes
+and `torch_wheels.py`. Installing GPU PyTorch also runs one 4-bit layer on the card
+when bitsandbytes is present.
+
 | ID | Managed contents | Estimated download |
 |---|---|---|
 | `torch-cuda` | CUDA PyTorch 2.14.0 over CPU PyTorch | 6 GB |
@@ -212,8 +225,9 @@ simulate an unavailable driver.
 real packages and can download several GB. Use a disposable test machine
 with space for downloads, caches, staging and the previous runtime. The test
 uses a fresh app home with spaces, a per-launch credential, a random loopback
-port and the normal shutdown endpoint. It leaves the package manager cache
-available for subsequent runs. Run only for missing, eligible bundles.
+port and the normal shutdown endpoint. A successful install clears its download
+cache, so the repair downloads everything again. Run only for missing, eligible
+bundles.
 
 ```sh
 # Slim build

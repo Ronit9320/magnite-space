@@ -1572,7 +1572,8 @@ void SettingsPanel::installPackage(const QJsonObject& package, QWidget* owner) {
     const QString label = package["label"].toString(), id = package["id"].toString();
     const bool bundle = package["bundle"].toBool();
     const QString action = package["action"].toString("install");
-    const QString verb = action == "remove" ? "Remove" : action == "repair" ? "Repair" : "Install";
+    const QString verb = action == "remove" ? "Remove" : action != "repair" ? "Install"
+                         : package["state"].toString() == "outdated" ? "Update" : "Repair";
     QString description = action == "remove"
         ? "Remove this optional bundle from Magnite Space's packages folder? Your models and chats will stay in place."
         : label + " will be downloaded from the network (" + package["size_hint"].toString().toLower() +

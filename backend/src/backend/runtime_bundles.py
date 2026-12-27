@@ -6,6 +6,7 @@ import logging
 import os
 import shutil
 import sys
+from contextlib import contextmanager
 from pathlib import Path
 
 from backend import bundle_runtime as runtime
@@ -64,7 +65,31 @@ def active() -> dict[str, Path]:
     if _disabled:
         return {}
     base = root()
-    return {key: base / key for key in runtime.LAYERS if (base / key).is_dir()}
+    skipped = outdated()
+    return {key: base / key for key in runtime.LAYERS if (base / key).is_dir() and key not in skipped}
+
+
+def outdated() -> set[str]:
+    """Layers left from an earlier app version. They stay on disk but never load."""
+    return runtime.outdated(root())
+
+
+def temporary_dir() -> Path:
+    # The system folder is often a small memory disk. An unpacked CUDA build needs several GB.
+    return root() / "tmp"
+
+
+@contextmanager
+def scratch():
+    temporary_dir().mkdir(parents=True, exist_ok=True)
+    try:
+        yield
+    finally:
+        shutil.rmtree(temporary_dir(), ignore_errors=True)
+
+
+def cache_dir() -> Path:
+    return root() / "cache"
 
 
 def vllm_path() -> Path | None:
@@ -109,7 +134,7 @@ def plan(key: str, facts: dict) -> dict[str, list[tuple[bool, list[str]]]]:
 
     # A slim install needs one shared core. Subsequent feature installs only stage the additions.
     core = "torch-ml"
-    if key == core or needs_core(torch):
+    if key == core or needs_core(torch) or core in outdated():
         requirements = ["transformers==5.16.1", "fsspec==2026.6.0", "safetensors==0.8.0"]
         extensions = ["peft==0.20.0", "accelerate==1.14.0"]
         if torch["build"] == "missing" or (root() / core / "torch").is_dir():
@@ -148,7 +173,8 @@ def command(installer, folder, deps, specs):
         argv = [installer.executable, "--no-config", "pip", "install", "--python", sys.executable]
     else:
         argv = [sys.executable, "-I", "-B", "-m", "pip", "--isolated", "install",
-                "--disable-pip-version-check", "--no-input", "--progress-bar", "off"]
+                "--disable-pip-version-check", "--no-input", "--progress-bar", "off",
+                "--cache-dir", str(cache_dir())]
     return [*argv, "--only-binary=:all:", "--index-url", "https://pypi.org/simple",
             "--target", str(folder), *([] if deps else ["--no-deps"]), *specs]
 
@@ -171,18 +197,20 @@ def estimate(key, cuda, needs_core):
 def rows(facts):
     result = []
     managed = active()
+    stale = set() if _disabled else outdated()
+    installed = managed.keys() | stale
     base = root()
     pending = base / "pending"
     choices = {row["id"]: row for row in facts["recommendations"]}
     torch = facts["engines"]["torch"]
     for key, (label, role, _, _) in BUDGETS.items():
         staged = (pending / key).exists()
-        owned = key in managed
+        owned = key in installed
         if not (owned or staged or key in choices):
             continue
         reason = ""
-        requires_core = needs_core(torch) or key == "torch-ml"
-        core_cuda = bool(torch["cudaTarget"]) and "torch-cuda" not in managed
+        requires_core = needs_core(torch) or key == "torch-ml" or "torch-ml" in stale
+        core_cuda = bool(torch["cudaTarget"]) and "torch-cuda" not in installed
         download, disk = estimate(key, core_cuda, requires_core)
         free = facts["disk"]["appHomeFreeBytes"]
         recovering = _disabled or (base / "rollback").exists()
@@ -199,14 +227,17 @@ def rows(facts):
                 plan(key, facts)
             except rp.InstallRefused as exc:
                 reason = exc.detail
-        blocked_remove = key == "torch-ml" and bool({"training", "rag"} & managed.keys())
+        blocked_remove = key == "torch-ml" and bool({"training", "rag"} & installed)
         if blocked_remove and not reason:
             role += " Remove Training and Knowledge bundles before removing this shared core."
         result.append({"id": key, "label": label, "role": role, "bundle": True,
-                       "state": "pending" if staged else "installed" if owned else "missing",
+                       "state": ("pending" if staged else "outdated" if key in stale
+                                 else "installed" if owned else "missing"),
                        "size_hint": f"Estimated download {download} GB · {disk} GB installed",
                        "downloadBytes": download * 10**9, "diskBytes": disk * 10**9,
-                       "reason": reason, "installable": not owned and not reason,
+                       "reason": reason or ("Update this to match the new version of Magnite Space."
+                                             if key in stale and not staged else ""),
+                       "installable": not owned and not reason,
                        "repairable": owned and not reason, "removable": owned and not pending.exists() and not recovering and not blocked_remove})
     return result
 
@@ -247,6 +278,7 @@ def prepare_startup():
         return
     for stage in base.glob("stage-*"):
         shutil.rmtree(stage, ignore_errors=True)
+    shutil.rmtree(temporary_dir(), ignore_errors=True)
     if not pending.is_dir():
         return
     backup.mkdir()

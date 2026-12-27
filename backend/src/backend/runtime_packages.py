@@ -252,12 +252,15 @@ class InstallManager:
             self._thread.start()
 
     def _step(self, argv, label):
+        from backend import runtime_bundles as bundles
         from backend.routes.system import redact_log
 
         env = {k: v for k, v in os.environ.items()
                if not k.upper().startswith(("MAGNITE_", "PIP_", "UV_", "PYTHON", "HF_"))
                and k != "LLAMA_CPP_LIB_PATH"}
-        env.update(PIP_CONFIG_FILE=os.devnull, HF_HUB_OFFLINE="1")
+        temporary = str(bundles.temporary_dir())
+        env.update(PIP_CONFIG_FILE=os.devnull, HF_HUB_OFFLINE="1",
+                   TMPDIR=temporary, TEMP=temporary, TMP=temporary)
         with self._lock:
             if self._cancelled:
                 raise InterruptedError
@@ -285,8 +288,7 @@ class InstallManager:
 
         try:
             base = bundles.root()
-            base.mkdir(parents=True, exist_ok=True)
-            with tempfile.TemporaryDirectory(prefix="stage-", dir=base) as name:
+            with bundles.scratch(), tempfile.TemporaryDirectory(prefix="stage-", dir=base) as name:
                 stage = Path(name)
                 for key, groups in layers.items():
                     folder = stage / key
@@ -301,6 +303,8 @@ class InstallManager:
                     if self._cancelled:
                         raise InterruptedError
                     stage.rename(base / "pending")
+                    # Kept after a failure or cancel, so a retry does not download finished files again.
+                    shutil.rmtree(bundles.cache_dir(), ignore_errors=True)
                     self._state = "done"
         except Exception as exc:  # Any failure must leave the previous runtime intact.
             with self._lock:

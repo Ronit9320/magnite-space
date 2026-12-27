@@ -281,6 +281,159 @@ class BundleTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("llama_cpp", result.stderr)
 
+    def layer(self, key, torch=None, base=None):
+        folder = (base or self.root) / key
+        folder.mkdir(parents=True)
+        if torch:
+            (folder / "torch").mkdir()
+            (folder / "torch" / "__init__.py").touch()
+            metadata = folder / f"torch-{torch}.dist-info"
+            metadata.mkdir()
+            (metadata / "METADATA").write_text(f"Name: torch\nVersion: {torch}\n")
+        return folder
+
+    def row(self, key):
+        return next(row for row in bundles.rows(self.data) if row["id"] == key)
+
+    def test_outdated_acceleration_is_skipped_and_can_be_updated_or_removed(self):
+        self.data["engines"]["torch"].update(build="cpu", cudaTarget={"name": "RTX"})
+        layer = self.layer("torch-cuda", "2.0.0+cu118")
+        self.assertEqual(bundles.outdated(), {"torch-cuda"})
+        self.assertEqual(bundles.active(), {})
+        self.assertNotEqual(rp.installed_version("torch"), "2.0.0+cu118")
+        with patch.object(sys, "path", list(sys.path)), patch.object(sys, "meta_path", list(sys.meta_path)):
+            rp.activate()
+            self.assertNotIn(str(layer), sys.path)
+        row = self.row("torch-cuda")
+        self.assertEqual(row["state"], "outdated")
+        self.assertEqual(row["reason"], "Update this to match the new version of Magnite Space.")
+        self.assertEqual((row["installable"], row["repairable"], row["removable"]), (False, True, True))
+        manager = rp.InstallManager(self.process)
+        for action in ("repair", "remove"):
+            manager.start_bundle("torch-cuda", action)
+            manager.wait(5)
+            self.assertEqual(manager.status()["state"], "done")
+            bundles.prepare_startup()
+            bundles.finish_startup()
+            self.assertEqual(bundles.outdated(), set())
+            self.assertEqual((self.root / "torch-cuda").is_dir(), action == "repair")
+
+    def test_recipes_install_the_version_that_counts_as_current(self):
+        version = bundles.runtime.TORCH_VERSION
+        self.assertIn(f"torch-{version}%2Bcu130", bundles.torch_spec("Linux", "x86_64", True))
+        self.assertEqual(bundles.torch_spec("Darwin", "arm64", False), f"torch=={version}")
+
+    def test_current_and_separate_layers_are_not_outdated(self):
+        self.layer("torch-cuda", "2.14.0+cu130")
+        self.layer("vllm", "2.0.0")  # runs in its own process with its own PyTorch
+        self.assertEqual(bundles.outdated(), set())
+        self.assertEqual(set(bundles.active()), {"torch-cuda", "vllm"})
+
+    def test_outdated_core_turns_off_its_features_and_is_replaced_with_them(self):
+        self.layer("torch-ml", "2.0.0+cpu")
+        self.layer("training")
+        self.layer("rag")
+        self.assertEqual(bundles.outdated(), {"torch-ml", "training", "rag"})
+        self.assertEqual(bundles.active(), {})
+        self.assertFalse(self.row("torch-ml")["removable"])
+        self.data["engines"]["torch"]["build"] = "cpu"  # even when the app now bundles a core
+        self.assertEqual(set(bundles.plan("training", self.data)), {"torch-ml", "training"})
+
+    def test_a_blocked_outdated_layer_says_what_blocks_it(self):
+        self.data["engines"]["torch"].update(build="cpu", cudaTarget={"name": "RTX"})
+        self.layer("torch-cuda", "2.0.0+cu118")
+        self.data["disk"]["appHomeFreeBytes"] = 1
+        row = self.row("torch-cuda")
+        self.assertEqual(row["state"], "outdated")
+        self.assertFalse(row["repairable"])
+        self.assertIn("disk", row["reason"])
+
+    def test_installs_unpack_in_the_data_folder_and_clean_up(self):
+        temporary, cache = self.root / "tmp", self.root / "cache"
+        failing = True
+        def run(argv, **kwargs):
+            self.calls.append((argv, kwargs))
+            self.assertTrue(temporary.is_dir())
+            (temporary / "unpacked").touch()
+            cache.mkdir(exist_ok=True)
+            return FakeProcess([], returncode=int(failing and "--verify" in argv))
+        manager = rp.InstallManager(run)
+        manager.start_bundle("rag", "install")
+        manager.wait(5)
+        self.assertEqual(manager.status()["state"], "failed")
+        self.assertEqual(list(self.root.iterdir()), [cache])  # finished downloads wait for the retry
+        for argv, kwargs in self.calls:
+            self.assertEqual({kwargs["env"][name] for name in ("TMPDIR", "TEMP", "TMP")}, {str(temporary)})
+            if "--target" in argv:
+                self.assertEqual(argv[argv.index("--cache-dir") + 1], str(cache))
+        failing = False
+        manager.start_bundle("rag", "install")
+        manager.wait(5)
+        self.assertEqual(manager.status()["state"], "done")
+        self.assertEqual(list(self.root.iterdir()), [self.root / "pending"])
+        (temporary / "left").mkdir(parents=True)
+        bundles.prepare_startup()
+        self.assertFalse(temporary.exists())
+
+    def test_cancelled_install_removes_its_temporary_files(self):
+        started, hold = threading.Event(), threading.Event()
+        def run(*args, **kwargs):
+            (self.root / "tmp" / "unpacked").touch()
+            started.set()
+            return FakeProcess(hold=hold)
+        manager = rp.InstallManager(run)
+        manager.start_bundle("rag", "install")
+        self.assertTrue(started.wait(3))
+        manager.cancel()
+        manager.wait(5)
+        self.assertFalse((self.root / "tmp").exists())
+
+    FAKE_TORCH = """
+class version: cuda = "13.0"
+class cuda: is_available = staticmethod(lambda: True)
+class Value:
+    def sum(self): return self
+    def item(self): return 3
+    def all(self): return True
+float16 = "float16"
+def tensor(*a, **k): return Value()
+ones = isfinite = tensor
+"""
+    FAKE_BNB = """
+class nn:
+    class Linear4bit:
+        def __init__(self, *a, **k): pass
+        def to(self, device): return self
+        def __call__(self, value):
+            print("ran 4-bit")
+            %s
+            return value
+"""
+
+    def verify_cuda(self, home, bitsandbytes):
+        stage = home / "stage-test"
+        torch = self.layer("torch-cuda", "2.14.0+cu130", stage) / "torch" / "__init__.py"
+        torch.write_text(self.FAKE_TORCH)
+        # An outdated core left beside it must not take part in the check.
+        old = self.layer("torch-ml", "2.0.0+cpu", home)
+        (old / "bitsandbytes.py").write_text("raise RuntimeError('outdated layer used')")
+        (home.parent / "bitsandbytes.py").write_text(bitsandbytes)
+        # -S hides this checkout's own bitsandbytes, so only the fake one can be found.
+        argv = bundles.verify_command(stage, {"torch-cuda": ["torch==2.14.0+cu130"]})
+        return subprocess.run([argv[0], "-S", *argv[1:]], capture_output=True, text=True, timeout=30)
+
+    def test_acceleration_check_runs_a_four_bit_layer(self):
+        result = self.verify_cuda(self.home / "good" / "root", self.FAKE_BNB % "")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("ran 4-bit", result.stdout)
+        result = self.verify_cuda(self.home / "bad" / "root", self.FAKE_BNB % "raise RuntimeError('no kernel')")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("no kernel", result.stderr)
+
+    def test_verification_in_a_folder_with_spaces_and_accents(self):
+        result = self.verify_cuda(self.home / "Données de test" / "root", self.FAKE_BNB % "")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
 
 class BundleApiTests(unittest.IsolatedAsyncioTestCase):
     async def test_authenticated_fixed_actions_only(self):
