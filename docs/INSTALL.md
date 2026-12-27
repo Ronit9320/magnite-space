@@ -80,17 +80,32 @@ not a complete installation.
 
 ## Engines and first downloads
 
-Use GGUF weights for llama.cpp. Use compatible transformer snapshots for torch
-and training. vLLM must be installed into the backend's Python environment with
-compatible hardware; it starts a separate local subprocess. Ollama must already
-be installed and running; `MAGNITE_OLLAMA_URL` defaults to
-`http://127.0.0.1:11434`. Treat these optional integrations as experimental until
-live release checks pass.
+On first launch, choose **Continue with GGUF** or press Escape to skip setup.
+You can use local GGUF files offline with the included llama.cpp engine.
+If setup is skipped automatically, reopen **Settings → Runtime → Set up runtime**.
+No package downloads start without confirmation.
 
-GPU acceleration for llama.cpp depends on how llama-cpp-python was built. A
-working torch CUDA install does not by itself prove llama.cpp GPU offload works.
-Use the engine vendors' installation instructions for the actual hardware and
-version selected; no new dependency or GPU configuration is prescribed here.
+- **PyTorch and Transformers** runs compatible model snapshots and adapters.
+- **Training** adds fine-tuning. **Knowledge and PDF support** adds embeddings
+  and PDF extraction. Each includes the shared PyTorch stack if it is missing.
+- **NVIDIA PyTorch acceleration** appears for compatible systems.
+  **vLLM server** uses a separate runtime on eligible Linux NVIDIA machines.
+
+Full builds already include most of these dependencies. Check the estimated
+download and disk space, unload your model and finish active jobs first.
+You can continue using the workspace during a download. Restart Magnite Space
+after a successful change. Only one change can wait for restart.
+
+If a download fails or you cancel it, the active packages stay in place.
+Check **Show log**, free space and proxy settings before retrying. Use **Repair**
+to replace a managed bundle. **Remove** works offline and keeps your models and
+documents. Remove dependent bundles before removing the shared PyTorch stack.
+Packages shipped with the app stay installed.
+
+For GGUF graphics issues, open **Settings → Runtime → Graphics card**.
+The switch applies to the next model load. Restart if prompted. Installing
+PyTorch does not enable Vulkan. Ollama requires a separately running service.
+`MAGNITE_OLLAMA_URL` defaults to `http://127.0.0.1:11434`.
 
 Hugging Face search/download and the first RAG embedding load need network access
 unless all required files are cached. Gated repositories require access granted

@@ -131,6 +131,24 @@ class BundleTests(unittest.TestCase):
         self.assertEqual(list(self.root.iterdir()), [self.root / "rag"])
         self.assertTrue((self.root / "rag" / "old").exists())
 
+    def test_publication_denied_preserves_active_copy_and_allows_retry(self):
+        original = self.root / "training" / "original"
+        original.parent.mkdir(parents=True)
+        original.touch()
+        manager = rp.InstallManager(self.process)
+        with patch.object(Path, "rename", side_effect=PermissionError("read only")):
+            manager.start_bundle("training", "repair")
+            manager.wait(5)
+        result = manager.status()
+        self.assertEqual(result["state"], "failed")
+        self.assertFalse(result["restart_required"])
+        self.assertIn("PermissionError", result["log_tail"])
+        self.assertEqual(list(self.root.iterdir()), [original.parent])
+        manager.start_bundle("training", "remove")
+        manager.wait(5)
+        self.assertEqual(manager.status()["state"], "done")
+        self.assertTrue(original.is_file())
+
     def test_cancel_and_mutual_exclusion(self):
         started, hold = threading.Event(), threading.Event()
         def run(*a, **kw):

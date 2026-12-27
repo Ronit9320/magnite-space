@@ -155,7 +155,7 @@ real driver and with Vulkan driver discovery disabled. The torch candidate,
 worker and rollback tests used stand-ins. Discrete Vulkan offload and CUDA
 execution still need hardware verification.
 
-## Remaining phases
+## Implementation phases
 
 ### Phase 1 — Optional packages
 
@@ -185,3 +185,87 @@ installs, failed upgrades and removal. Cover Vulkan on discrete NVIDIA, AMD
 and Intel, disabled graphics, integrated-only systems, missing loaders, CPU
 fallback and Apple Metal/MPS. Check mixed cards, restart and offline behavior
 on full and slim builds. Record real-device results separately from simulations.
+
+
+### Repeating the packaged checks
+
+Use the staged interpreter from `packaging/prepare_runtime.py` with the cached
+`aladar/tiny-random-LlamaForCausalLM-GGUF` snapshot. Set `HF_HUB_CACHE` to its
+Hub cache root when needed. Use separate destinations for full and
+`--without-ml` builds. Run these offline checks on each.
+
+```sh
+py=/path/to/runtime/python/bin/python3
+"$py" -I -B backend/tests/live_backend_smoke.py
+"$py" -I -B backend/tests/live_backend_smoke.py --recovery
+# Linux and Windows packages with Vulkan
+"$py" -I -B packaging/smoke_vulkan.py
+```
+
+On Windows use `runtime/python/python.exe`. The recovery check substitutes a
+broken PyTorch import in a temporary pending layer. It checks GGUF with
+graphics on, off and back on, then verifies rollback on the next process start.
+On Linux repeat with `VK_DRIVER_FILES=/nonexistent/magnite-missing.json` to
+simulate an unavailable driver.
+
+**Network and disk use** — Each explicit cycle below installs and repairs
+real packages and can download several GB. Use a disposable test machine
+with space for downloads, caches, staging and the previous runtime. The test
+uses a fresh app home with spaces, a per-launch credential, a random loopback
+port and the normal shutdown endpoint. It leaves the package manager cache
+available for subsequent runs. Run only for missing, eligible bundles.
+
+```sh
+# Slim build
+"$py" -I -B backend/tests/live_backend_smoke.py --cycle torch-ml
+"$py" -I -B backend/tests/live_backend_smoke.py --cycle training
+"$py" -I -B backend/tests/live_backend_smoke.py --cycle rag
+# Full build on an eligible NVIDIA host
+"$py" -I -B backend/tests/live_backend_smoke.py --cycle torch-cuda
+# Eligible Linux NVIDIA host with at least 16 GiB of VRAM
+"$py" -I -B backend/tests/live_backend_smoke.py --cycle vllm
+```
+
+Each cycle checks GGUF completion, streaming and unload before installation,
+while changes await restart, after activation, after cancellation and a failed
+repair through an unreachable proxy, after successful repair and after offline
+removal. The test checks that dependent bundles protect the shared core.
+Staged byte counts are uncompressed file sizes, not network traffic.
+
+### Phase 4 evidence on the feature branch
+
+**Real Linux x86-64 runs** used the staged full and slim Python 3.12.12
+runtimes, the local desktop binary and an Intel Iris Xe laptop. Both Vulkan
+library probes saw the integrated GPU. Both selected the expected CPU binding.
+The slim build installed real pinned wheels with packaged pip in separate,
+temporary profiles. All three cycles passed, including restart, cancellation,
+failed repair, replacement, offline removal and GGUF checks.
+
+| Slim bundle | Staged bytes including shared core | GGUF load, completion, stream and unload checks |
+|---|---:|---:|
+| PyTorch and Transformers | 1,116,914,811 | 10 |
+| Training | 1,513,170,128 | 11 |
+| Knowledge and PDF support | 1,383,442,417 | 11 |
+
+Both offscreen desktop inference self-tests passed with
+`MAGNITE_SELFTEST_INFERENCE_MODEL=huggingface:aladar--tiny-random-LlamaForCausalLM-GGUF`
+and `HF_HUB_OFFLINE=1`. A bare repository name needs a remote file listing.
+The full run crashed inside the host Fcitx Qt plugin with the default offscreen
+input method. Both profiles passed with `QT_IM_MODULE=compose` scoped to the
+test processes.
+
+**Injected failures and simulations** used a refused proxy connection for
+the failed repairs and an import that raises an OS error for startup recovery.
+Both profiles kept GGUF usable and restored the original engine on restart.
+The full build exposed a Knowledge status error during this test. The fixed
+endpoint reports unavailable embeddings while the optional library is broken.
+Driver discovery was also disabled for a CPU fallback run. Unit tests covered
+denied publication, insufficient space, mixed devices, discrete Vulkan,
+CUDA selection and Metal/MPS using fixtures.
+
+**Still to verify** on the merged release candidate are the distributed
+AppImage, Windows and macOS packages, hardware CPU-only systems, discrete
+NVIDIA, AMD and Intel offload, CUDA and vLLM installation, real mixed-card
+systems, Apple Metal/MPS and authenticated corporate proxies. These results
+cover runtime activation and GGUF inference. They do not certify model
+training or embedding quality.

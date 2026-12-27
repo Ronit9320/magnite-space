@@ -68,6 +68,12 @@ class EmbedderTestCase(unittest.TestCase):
         embeddings._reset_for_tests()
 
 
+class AvailabilityTests(unittest.TestCase):
+    def test_broken_optional_library_marks_embeddings_unavailable(self):
+        with patch("builtins.__import__", side_effect=OSError("missing torch library")):
+            self.assertFalse(embeddings.is_available())
+
+
 class PromptTests(EmbedderTestCase):
     def test_qwen_prefixes_queries_but_not_documents(self):
         emb = embeddings.get_embedder(QWEN)
