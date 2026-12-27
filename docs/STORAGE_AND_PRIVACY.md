@@ -36,6 +36,11 @@ may contact Hugging Face and its download infrastructure. Ollama operations use
 MAGNITE_OLLAMA_URL, which is loopback by default but can point elsewhere. vLLM is
 started locally. The desktop-to-backend connection uses loopback HTTP/SSE.
 
+Optional runtime downloads start only after you choose Install, Repair or Update. They
+contact PyPI (`pypi.org`, `files.pythonhosted.org`) and, for PyTorch,
+`download-r2.pytorch.org`. Files go to `packages/` in the application data folder;
+unfinished downloads stay there after a cancel, for the next try.
+
 The app has no telemetry implementation. Local files and prompts are used for
 local training/inference/RAG; a configured remote Ollama service changes where
 its inference happens. This is not a guarantee that third-party libraries never

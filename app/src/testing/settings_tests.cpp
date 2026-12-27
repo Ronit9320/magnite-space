@@ -610,6 +610,18 @@ int runSettingsChecks(BackendClient* client, const QString& captures) {
         panel.installGpuTraining(&workspace, {{"id", "torch-cuda"}, {"bundle", true}, {"label", "NVIDIA PyTorch acceleration"}});
         check(!asked && progress, "accepting the offer installs at once and shows its progress");
         pump(300);
+        QString sentence;
+        QTimer::singleShot(0, &panel, [&] {
+            auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            if (!dialog) return;
+            if (auto* body = dialog->findChild<QLabel*>("appMessageBody")) sentence = body->text();
+            dialog->reject();
+        });
+        auto* sized = panel.createRuntimeSetup(true, &workspace);
+        sized->installRequested({{"id", "rag"}, {"bundle", true}, {"label", "Knowledge"},
+                                 {"size_hint", "Estimated download 3 GB · 5.7 GB installed"}});
+        delete sized;
+        check(sentence.contains("(estimated download 3 GB · 5.7 GB installed)"), "the confirmation keeps the units as written");
         auto* first = panel.createRuntimeSetup(true, &workspace);
         QString choice;
         QObject::connect(first, &RuntimeSetup::finished, [&](const QString& id) { choice = id; });

@@ -1581,9 +1581,11 @@ void SettingsPanel::installPackage(const QJsonObject& package, QWidget* owner) {
     const QString action = package["action"].toString("install");
     const QString verb = action == "remove" ? "Remove" : action != "repair" ? "Install"
                          : package["state"].toString() == "outdated" ? "Update" : "Repair";
+    QString size = package["size_hint"].toString();
+    if (!size.isEmpty()) size[0] = size[0].toLower();   // mid-sentence, but "GB" stays "GB"
     QString description = action == "remove"
         ? "Remove this optional bundle from Magnite Space's packages folder? Your models and chats will stay in place."
-        : label + " will be downloaded from the network (" + package["size_hint"].toString().toLower() +
+        : label + " will be downloaded from the network (" + size +
               ") and added to Magnite Space's own packages folder. Your models and chats stay in place.";
     if (bundle)
         description += " The local service restarts to apply the change; Magnite Space stays open.";

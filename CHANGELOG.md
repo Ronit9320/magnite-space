@@ -22,6 +22,11 @@ GitHub address changed. Install it by hand once; the data format is the same.
   or driver they run on the processor as before. AMD and Intel cards are not tested on
   real hardware yet.
 - Settings → Runtime → Graphics card: which card is used, and a switch to turn it off.
+- Runtime setup, on first launch and in Settings → Runtime: optional downloads for
+  Transformers models, training and Knowledge, checked before they are used.
+- Training, adapters and embeddings on NVIDIA cards in the Linux and Windows packages,
+  as an optional download of about 3 GB. New training run and a one-time message offer
+  it. Not tested on Windows with a real card yet.
 
 ### Changed
 
@@ -34,6 +39,7 @@ GitHub address changed. Install it by hand once; the data format is the same.
   version.
 - vLLM and Ollama use the model's real context instead of 2,048 tokens, and
   llama.cpp puts as many layers on the GPU as fit instead of always 20.
+- Installing or removing a runtime download restarts only the local service.
 - Images in model replies are shown as links, and HTML in names, tooltips and
   sample rows as plain text; the app never opens an image from any of them.
 
