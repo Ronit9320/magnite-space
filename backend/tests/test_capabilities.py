@@ -65,6 +65,9 @@ class DiscoveryTests(unittest.TestCase):
             self.current = supervisor.get_supervisor()
             result = cap.report({"appHomeFreeBytes": self.free})
             self.gguf = result["engines"]["llamacpp"]
+            gpu = system.gpu_info()
+            self.assertEqual(self.gguf["card"], gpu["card"])
+            self.assertEqual(self.gguf["backend"], gpu["llama"])
             self.torch = result["engines"]["torch"]
             self.rows = {row["id"]: row for row in result["recommendations"]}
             for row in self.rows.values():
@@ -77,7 +80,6 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual(self.probe.call_count, 1)
         self.assertEqual(self.gguf["backend"], "vulkan")
         self.assertTrue(self.gguf["gpuCapable"])
-        self.assertEqual(self.gguf["card"], system.gpu_info()["card"])
         self.assertFalse(self.torch["gpuCapable"])
         self.assertEqual(self.torch["cudaTarget"]["computeCapability"], "8.6")
         self.assertEqual([g["name"] for g in result["gpus"]].count("RTX"), 1)
@@ -101,7 +103,6 @@ class DiscoveryTests(unittest.TestCase):
             self.listed = [card]
             result = self.read()
             self.assertEqual(self.gguf["backend"], "cpu" if card.integrated else "vulkan")
-            self.assertEqual(self.gguf["card"], system.gpu_info()["card"])
             self.assertEqual(result["gpus"][0]["integrated"], card.integrated)
             self.assertFalse(self.rows)
 
@@ -210,7 +211,6 @@ class DiscoveryTests(unittest.TestCase):
         with patch.dict(sys.modules, llama_cpp=SimpleNamespace(llama_supports_gpu_offload=lambda: True)):
             self.read()
             self.assertEqual(self.gguf["backend"], "cuda")
-            self.assertEqual(system.gpu_info()["llama"], "cuda")
             self.assertEqual(self.probe.call_count, 1)
         self.missing = {"transformers"}
         self.read()
