@@ -17,6 +17,14 @@ public:
         }
         return {};
     }
+    // GPU PyTorch could be in use but is not: never installed, or left from before an app update.
+    static bool trainingOnProcessor(const QJsonObject &report) {
+        for (const auto &value : report["bundles"].toArray()) {
+            const auto row = value.toObject();
+            if (row["id"] == "torch-cuda" && row["state"] == "outdated" && row["repairable"].toBool()) return true;
+        }
+        return !offer(report).isEmpty();
+    }
     static bool shouldAsk(const QSettings &preferences, const QJsonObject &report) {
         if (preferences.contains("gpu/setupOffered") || preferences.contains("onboarding/completedVersion")) return false;
         for (const auto &value : report["recommendations"].toArray()) {

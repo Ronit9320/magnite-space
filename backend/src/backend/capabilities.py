@@ -92,7 +92,7 @@ def _recommendations(missing: set[str], torch: dict, vllm: bool, apple: bool,
         download, disk = runtime_bundles.estimate(key, bool(target), bool(missing.intersection(_TORCH)), system)
         if packages == ("bitsandbytes",):
             reason = "Add bitsandbytes for optional 4-bit and 8-bit QLoRA training."
-        minimum = runtime_bundles.space_needed(download, disk) * 10**9
+        minimum = runtime_bundles.space_for(key, download, disk) * 10**9
         enough = free is not None and free >= minimum
         rows.append({"id": key, "label": label, "reason": reason, "packages": list(packages),
                      "downloadBytes": round(download * 10**9), "diskBytes": round(disk * 10**9), "estimated": True,

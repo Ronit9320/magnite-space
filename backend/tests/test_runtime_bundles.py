@@ -4,6 +4,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -355,7 +356,7 @@ class BundleTests(unittest.TestCase):
             self.calls.append((argv, kwargs))
             self.assertTrue(temporary.is_dir())
             (temporary / "unpacked").touch()
-            cache.mkdir(exist_ok=True)
+            (cache / "finished").touch()
             return FakeProcess([], returncode=int(failing and "--verify" in argv))
         manager = rp.InstallManager(run)
         manager.start_bundle("rag", "install")
@@ -374,6 +375,58 @@ class BundleTests(unittest.TestCase):
         (temporary / "left").mkdir(parents=True)
         bundles.prepare_startup()
         self.assertFalse(temporary.exists())
+
+    def keep_cache(self, key, size):
+        """An install that fails after downloading `size` bytes."""
+        def run(argv, **kwargs):
+            with open(self.root / "cache" / "finished", "wb") as handle:
+                handle.truncate(size)  # sparse
+            return FakeProcess([], returncode=1)
+        manager = rp.InstallManager(run)
+        manager.start_bundle(key, "install")
+        manager.wait(5)
+        self.assertEqual(manager.status()["state"], "failed")
+
+    def test_kept_downloads_do_not_block_their_own_retry(self):
+        self.data["engines"]["torch"].update(build="cpu", cudaTarget={"name": "RTX"})
+        self.data["recommendations"].append({"id": "torch-cuda"})
+        self.data["disk"]["appHomeFreeBytes"] = 13 * 10**9
+        self.keep_cache("torch-cuda", 3 * 10**9)
+        self.data["disk"]["appHomeFreeBytes"] = 10 * 10**9  # what the kept files leave
+        row = self.row("torch-cuda")
+        self.assertTrue(row["installable"], row["reason"])
+        self.assertEqual(row["spaceBytes"], 9_700_000_000)
+        self.assertEqual(self.row("rag")["spaceBytes"], bundles.space_needed(2, 5) * 10**9)  # not its files
+        self.data["disk"]["appHomeFreeBytes"] = 9 * 10**9
+        self.assertEqual(self.row("torch-cuda")["reason"], "Needs 9.7 GB free. This drive has 9 GB.")
+
+    def test_kept_downloads_end_with_another_install_or_after_a_week(self):
+        cache = self.root / "cache"
+        self.keep_cache("rag", 10)
+        seen = []
+        def run(argv, **kwargs):
+            seen.append((cache / "finished").exists())
+            return FakeProcess([], returncode=1)
+        manager = rp.InstallManager(run)
+        manager.start_bundle("training", "install")
+        manager.wait(5)
+        self.assertEqual(seen, [False])
+        self.assertFalse(cache.exists())  # nothing was downloaded, nothing is kept
+        self.keep_cache("rag", 10)
+        bundles.prepare_startup()
+        self.assertTrue(cache.exists())
+        week_ago = time.time() - 8 * 86400
+        os.utime(cache / ".bundle", (week_ago, week_ago))
+        bundles.prepare_startup()
+        self.assertFalse(cache.exists())
+
+    def test_a_row_says_when_only_a_restart_helps(self):
+        self.layer("rag")
+        self.assertFalse(self.row("rag")["restart"])
+        (self.root / "rollback").mkdir()
+        row = self.row("rag")
+        self.assertTrue(row["restart"])
+        self.assertFalse(row["repairable"])
 
     def test_cancelled_install_removes_its_temporary_files(self):
         started, hold = threading.Event(), threading.Event()

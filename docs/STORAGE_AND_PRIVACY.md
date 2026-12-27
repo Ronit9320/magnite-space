@@ -39,7 +39,9 @@ started locally. The desktop-to-backend connection uses loopback HTTP/SSE.
 Optional runtime downloads start only after you choose Install, Repair or Update. They
 contact PyPI (`pypi.org`, `files.pythonhosted.org`) and, for PyTorch,
 `download-r2.pytorch.org`. Files go to `packages/` in the application data folder;
-unfinished downloads stay there after a cancel, for the next try.
+after a failure or cancel, files that finished downloading stay there for the next try.
+They are removed after a successful install, by installing something else, or at a start
+more than a week later.
 
 The app has no telemetry implementation. Local files and prompts are used for
 local training/inference/RAG; a configured remote Ollama service changes where

@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -329,7 +330,8 @@ class InstallManager:
 
         try:
             base = bundles.root()
-            with bundles.scratch(), tempfile.TemporaryDirectory(prefix="stage-", dir=base) as name:
+            kept = bundles.download_cache(self._id) if layers else nullcontext()
+            with bundles.scratch(), kept, tempfile.TemporaryDirectory(prefix="stage-", dir=base) as name:
                 stage = Path(name)
                 for key, groups in layers.items():
                     folder = stage / key

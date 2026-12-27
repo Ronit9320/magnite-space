@@ -410,7 +410,7 @@ void PackageList::renderPackages() {
             cancel->setAccessibleName("Cancel installing " + row["label"].toString(id));
             QObject::connect(cancel, &QPushButton::clicked, card, [this] { if (m_cancel) m_cancel(); });
             body->addWidget(cancel, 0, Qt::AlignRight);
-        } else if (state == "pending" && m_restart) {
+        } else if ((state == "pending" || row["restart"].toBool()) && m_restart) {
             auto* restart = new Button("Restart now");
             restart->setObjectName("secondaryBtn");
             restart->setProperty("packageButton", "restart");

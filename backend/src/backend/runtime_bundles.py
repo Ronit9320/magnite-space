@@ -6,6 +6,7 @@ import logging
 import os
 import shutil
 import sys
+import time
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -95,6 +96,52 @@ def scratch():
 
 def cache_dir() -> Path:
     return root() / "cache"
+
+
+KEEP_CACHE_SECONDS = 7 * 86400
+
+
+@contextmanager
+def download_cache(key: str):
+    """Finished downloads of one bundle, kept after a failure or cancel so a retry can reuse them."""
+    marker = cache_dir() / ".bundle"
+    if not _cached_for(key):
+        shutil.rmtree(cache_dir(), ignore_errors=True)
+    cache_dir().mkdir(parents=True, exist_ok=True)
+    marker.write_text(key)
+    try:
+        yield
+    finally:
+        if cache_dir().is_dir() and not any(path != marker for path in cache_dir().iterdir()):
+            shutil.rmtree(cache_dir(), ignore_errors=True)
+
+
+def _cached_for(key: str) -> bool:
+    try:
+        return (cache_dir() / ".bundle").read_text() == key
+    except OSError:
+        return False
+
+
+def _cached_gb(key: str) -> float:
+    if not _cached_for(key):
+        return 0
+    total = 0
+    for path in cache_dir().rglob("*"):
+        try:
+            total += path.stat().st_size if path.is_file() else 0
+        except OSError:
+            continue  # An install may be writing here.
+    return total / 10**9
+
+
+def _drop_old_cache():
+    try:
+        if time.time() - (cache_dir() / ".bundle").stat().st_mtime < KEEP_CACHE_SECONDS:
+            return
+    except OSError:
+        pass  # Without a marker nothing can reuse it.
+    shutil.rmtree(cache_dir(), ignore_errors=True)
 
 
 def vllm_path() -> Path | None:
@@ -193,6 +240,11 @@ def space_needed(download: float, disk: float) -> float:
     return round(2 * download + disk + 1, 1)
 
 
+def space_for(key: str, download: float, disk: float) -> float:
+    """What is still needed: files kept from an earlier try already take their part of the drive."""
+    return round(space_needed(download, disk) - min(_cached_gb(key), download), 1)
+
+
 def estimate(key, cuda, needs_core, system):
     def budget(name):
         return WINDOWS_CUDA if name == "torch-cuda" and system == "Windows" else BUDGETS[name][2:]
@@ -225,6 +277,7 @@ def rows(facts):
         requires_core = needs_core(torch) or key == "torch-ml" or "torch-ml" in stale
         core_cuda = bool(torch["cudaTarget"]) and "torch-cuda" not in installed
         download, disk = estimate(key, core_cuda, requires_core, facts["platform"]["system"])
+        needed = space_for(key, download, disk)
         free = facts["disk"]["appHomeFreeBytes"]
         recovering = _disabled or (base / "rollback").exists()
         if recovering:
@@ -235,8 +288,8 @@ def rows(facts):
             reason = "No installer is available."
         elif free is None:
             reason = "Free disk space could not be read."
-        elif free < space_needed(download, disk) * 10**9:
-            reason = f"Needs {space_needed(download, disk):g} GB free. This drive has {free // 10**8 / 10:g} GB."
+        elif free < needed * 10**9:
+            reason = f"Needs {needed:g} GB free. This drive has {free // 10**8 / 10:g} GB."
         else:
             try:
                 plan(key, facts)
@@ -250,7 +303,8 @@ def rows(facts):
                                  else "installed" if owned else "missing"),
                        "size_hint": f"Estimated download {download} GB · {disk} GB installed",
                        "downloadBytes": round(download * 10**9), "diskBytes": round(disk * 10**9),
-                       "spaceBytes": round(space_needed(download, disk) * 10**9),
+                       "spaceBytes": round(needed * 10**9),
+                       "restart": recovering or staged,
                        "reason": reason or ("Update this to match the new version of Magnite Space."
                                              if key in stale and not staged else ""),
                        "installable": not owned and not reason,
@@ -295,6 +349,7 @@ def prepare_startup():
     for stage in base.glob("stage-*"):
         shutil.rmtree(stage, ignore_errors=True)
     shutil.rmtree(temporary_dir(), ignore_errors=True)
+    _drop_old_cache()
     if not pending.is_dir():
         return
     backup.mkdir()

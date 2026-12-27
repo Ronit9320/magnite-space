@@ -79,7 +79,8 @@ uses the same hardware checks and isolated installer.
 Installs unpack and cache downloads inside the bundle folder (`tmp` and `cache`),
 because the system temp folder is often a small memory disk. `tmp` is removed after
 every install and at startup. `cache` stays after a failure or cancel so a retry can
-reuse finished downloads, and is removed after a success.
+reuse finished downloads, and counts towards the free space that retry needs. It is
+removed after a success, by another bundle's install, and at startup after a week.
 
 A bundle whose PyTorch differs from the version the app pins has the state
 `outdated`. It stays on disk but never loads, so the bundled runtime is used until it

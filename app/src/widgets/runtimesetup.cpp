@@ -218,7 +218,7 @@ void RuntimeSetup::setReport(const QJsonObject& report) {
     QJsonArray rows;
     m_rowStaged = false;
     for (const auto& value : report["bundles"].toArray())
-        m_rowStaged |= value.toObject()["state"].toString() == "pending";
+        m_rowStaged |= value.toObject()["state"].toString() == "pending" || value.toObject()["restart"].toBool();
     for (const auto& value : report["bundles"].toArray()) {
         auto row = value.toObject();
         if (!m_feature.isEmpty() && row["id"].toString() != m_feature) continue;

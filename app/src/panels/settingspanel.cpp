@@ -871,6 +871,7 @@ void SettingsPanel::setupUi() {
         m_diagnostics->setInstallHandlers([this](const QJsonObject& package) { installPackage(package); },
                                           [this] { cancelInstall(); });
         m_diagnostics->setRestartHandler([this] { emit restartRequested(); });
+        connect(this, &SettingsPanel::runtimeMessage, this, &SettingsPanel::setStatus);
         m_installPoll = new QTimer(this);
         m_installPoll->setInterval(1500);
         connect(m_installPoll, &QTimer::timeout, this, &SettingsPanel::pollInstall);

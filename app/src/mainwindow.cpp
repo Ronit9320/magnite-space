@@ -596,7 +596,7 @@ void MainWindow::setupUi() {
     });
     connect(m_settingsPanel, &SettingsPanel::runtimeReport, this, [this](const QJsonObject& report) {
         m_runtimeReport = report;
-        m_trainingPanel->setGpuSetupAvailable(!GpuSetupDialog::offer(report).isEmpty());
+        m_trainingPanel->setGpuSetupAvailable(GpuSetupDialog::trainingOnProcessor(report));
         QTimer::singleShot(0, this, &MainWindow::offerGpuSetup);
     });
     connect(m_ragPanel, &RagPanel::runtimeSetupRequested, this,
@@ -1270,6 +1270,8 @@ void MainWindow::quiesceAndRestart(QPointer<QWidget> owner, int attempts) {
         }
         m_runtimeRestarting = false;
         if (status != 200) {
+            // Without an answer the service may already have closed itself to new work.
+            if (status <= 0) m_backendClient->post("/updates/resume", {}, [](int, const QJsonDocument &) {});
             emit m_settingsPanel->runtimeMessage("Restart the local service to finish.");
             const QString reason = doc.object().value("detail").toString("Could not confirm that the local service is idle. Try again when all work is finished.");
             if (verificationRun()) fprintf(stderr, "[restart] %s\n", qUtf8Printable(reason));
@@ -1280,7 +1282,10 @@ void MainWindow::quiesceAndRestart(QPointer<QWidget> owner, int attempts) {
         dropBackendConnection();
         setBackendState("starting", "Restarting");
         // When it is slow to stop, the normal recovery relaunches it as soon as it exits.
-        if (!m_backend->restart()) setBackendState("starting", "Reconnecting");
+        if (m_backend->restart()) return;
+        setBackendState("starting", "Reconnecting");
+        if (!verificationRun()) Ui::showNotice(owner ? owner.data() : this, "Still shutting down",
+            "The local service is finishing its work and restarts when it is done. If it does not come back, close and reopen Magnite Space.");
     });
 }
 

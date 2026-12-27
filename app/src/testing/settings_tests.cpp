@@ -172,6 +172,13 @@ int runSettingsChecks(BackendClient* client, const QString& captures) {
             offered["installable"] = false;
             blocked["bundles"] = QJsonArray{offered};
             check(!GpuSetupDialog::shouldAsk(preferences, blocked), "no offer when it cannot be installed");
+            check(GpuSetupDialog::trainingOnProcessor(machine) && !GpuSetupDialog::trainingOnProcessor(blocked),
+                  "New training run speaks up while GPU support can be installed");
+            offered["state"] = "outdated";
+            offered["repairable"] = true;
+            blocked["bundles"] = QJsonArray{offered};
+            check(GpuSetupDialog::trainingOnProcessor(blocked) && !GpuSetupDialog::shouldAsk(preferences, blocked),
+                  "after an update, New training run says GPU support is not in use, without the one-time offer");
             GpuSetupDialog dialog(nullptr, machine);
             auto* body = dialog.findChild<QLabel*>("appMessageBody");
             check(body && body->textFormat() == Qt::PlainText &&
@@ -242,6 +249,12 @@ int runSettingsChecks(BackendClient* client, const QString& captures) {
             report["bundles"] = QJsonArray{};
             render();
             check(restart && !restart->isVisible(), "nothing to apply, no Restart now");
+            auto recovering = bundle;
+            recovering["state"] = "installed";
+            recovering["restart"] = true;
+            report["bundles"] = QJsonArray{recovering};
+            render();
+            check(restart && restart->isVisible(), "a runtime that waits for recovery offers Restart now too");
             report["bundles"] = QJsonArray{bundle};
         }
         first.probing();
@@ -356,6 +369,13 @@ int runSettingsChecks(BackendClient* client, const QString& captures) {
         summary.setRestartHandler([&] { restarted = true; });
         summary.setPackages({bundle});
         check(clickBundle("restart") && restarted, "a staged change in Diagnostics can restart the local service");
+        restarted = false;
+        bundle["state"] = "installed";
+        bundle["restart"] = true;
+        bundle["repairable"] = false;
+        bundle["removable"] = false;
+        summary.setPackages({bundle});
+        check(clickBundle("restart") && restarted, "Diagnostics offers the restart that recovers a runtime");
         summary.setPackages(rows);
         summary.setInstallJob(QJsonObject{{"id", "torch"}, {"state", "running"}, {"log_tail", ""}});
         check(summary.packageStatus("torch") == "Installing…" && summary.cancelButton() && !summary.installButton("torch"),
