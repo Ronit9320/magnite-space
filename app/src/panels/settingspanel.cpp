@@ -870,6 +870,7 @@ void SettingsPanel::setupUi() {
         m_diagnostics = new DiagnosticsSummary;
         m_diagnostics->setInstallHandlers([this](const QJsonObject& package) { installPackage(package); },
                                           [this] { cancelInstall(); });
+        m_diagnostics->setRestartHandler([this] { emit restartRequested(); });
         m_installPoll = new QTimer(this);
         m_installPoll->setInterval(1500);
         connect(m_installPoll, &QTimer::timeout, this, &SettingsPanel::pollInstall);
@@ -1231,6 +1232,7 @@ void SettingsPanel::setBackendClient(BackendClient* client) {
             ++m_packageRevision;
             ++m_jobRevision;
             m_startingJob = {};
+            if (m_client->isReady()) m_restarting = false;
             m_installPoll->stop();
             m_installPolling = false;
         });
@@ -1516,8 +1518,13 @@ RuntimeSetup* SettingsPanel::createRuntimeSetup(bool firstLaunch, QWidget* paren
     connect(view, &RuntimeSetup::installRequested, this,
             [this, view](const QJsonObject& row) { installPackage(row, view); });
     connect(view, &RuntimeSetup::cancelRequested, this, &SettingsPanel::cancelInstall);
+    connect(view, &RuntimeSetup::restartRequested, this, &SettingsPanel::restartRequested);
     if (m_client) {
         connect(m_client, &BackendClient::baseUrlChanged, view, [this, view] {
+            if (m_restarting && !m_client->isReady()) {
+                view->restarting();
+                return;
+            }
             view->probing();
             refreshPackages();
         });
@@ -1579,7 +1586,7 @@ void SettingsPanel::installPackage(const QJsonObject& package, QWidget* owner) {
         : label + " will be downloaded from the network (" + package["size_hint"].toString().toLower() +
               ") and added to Magnite Space's own packages folder. Your models and chats stay in place.";
     if (bundle)
-        description += " Restart Magnite Space to apply the change.";
+        description += " The local service restarts to apply the change; Magnite Space stays open.";
     const auto endpoint = m_client->baseUrl();
     // The loading page can disappear while this nested event loop is running.
     Ui::MessageDialog confirm(owner ? owner->window() : window(), verb + " " + label + "?", description, verb);
@@ -1639,7 +1646,7 @@ void SettingsPanel::pollInstall() {
         m_installPoll->stop();
         refreshPackages();
         if (state == "done" && job["restart_required"].toBool())
-            setStatus("Restart Magnite Space to apply the package changes.");
+            setStatus("Restart the local service to apply the package changes.");
         else if (state == "done")
             setStatus("Installed " + job["id"].toString() + ". It is ready to use.");
         else if (state == "failed")

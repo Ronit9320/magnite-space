@@ -16,6 +16,9 @@ public:
     void start();
     void stop();
     bool stopForUpdate();
+    // A clean stop, then a new process. False when the backend did not stop in time; it is never
+    // killed, and is relaunched by the normal recovery once it does exit.
+    bool restart();
     bool isRunning() const;
     // A backend that dies on its own is relaunched with backoff (off for self-tests, which must fail loudly).
     void setAutoRestart(bool enabled) { m_autoRestart = enabled; }

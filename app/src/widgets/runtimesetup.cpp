@@ -116,6 +116,12 @@ RuntimeSetup::RuntimeSetup(bool firstLaunch, QWidget* parent)
         connect(escape, &QShortcut::activated, this, [this] { finish(false); });
     }
     actions->addStretch();
+    m_restart = new Button("Restart now");
+    m_restart->setObjectName("runtimeRestart");
+    m_restart->setAccessibleDescription("Restarts the local service. Magnite Space stays open.");
+    m_restart->hide();
+    actions->addWidget(m_restart);
+    connect(m_restart, &Button::clicked, this, &RuntimeSetup::restartRequested);
     m_continue = new Button(firstLaunch ? "Continue with GGUF" : "Done");
     m_continue->setObjectName("primaryBtn");
     m_continue->setAccessibleDescription("Skip optional downloads. Set up later in Settings, Runtime.");
@@ -138,12 +144,26 @@ void RuntimeSetup::probing() {
     m_packages->hide();
     m_graphics->hide();
     m_choice.clear();
+    m_rowStaged = false;
     setJob({});
     m_continue->setText(m_firstLaunch ? "Continue" : "Done");
     m_machine->setText("Checking hardware…");
     m_torch->clear();
     setMessage("You can skip setup and return in Settings → Runtime.");
     m_deadline->start(4000);
+}
+
+void RuntimeSetup::restarting() {
+    probing();
+    m_machine->setText("Restarting the local service…");
+    setMessage("This takes a few seconds. You can keep this open.");
+    m_deadline->start(60000);
+}
+
+void RuntimeSetup::updateRestart() {
+    const bool staged = m_jobStaged || m_rowStaged;
+    m_restart->setVisible(staged);
+    if (staged) setMessage("Restart the local service to finish.");
 }
 
 void RuntimeSetup::setReport(const QJsonObject& report) {
@@ -194,6 +214,9 @@ void RuntimeSetup::setReport(const QJsonObject& report) {
                      : build == "unknown" ? "PyTorch build unknown."
                      : "PyTorch uses a separate " + build.toUpper() + " build for ML features.");
     QJsonArray rows;
+    m_rowStaged = false;
+    for (const auto& value : report["bundles"].toArray())
+        m_rowStaged |= value.toObject()["state"].toString() == "pending";
     for (const auto& value : report["bundles"].toArray()) {
         auto row = value.toObject();
         if (!m_feature.isEmpty() && row["id"].toString() != m_feature) continue;
@@ -212,6 +235,7 @@ void RuntimeSetup::setReport(const QJsonObject& report) {
                                                         : "This download is unavailable. Check Settings → Diagnostics.");
     else if (!report["installerAvailable"].toBool(true)) setMessage("No package installer is available.");
     else if (!m_engaged) setMessage("You can change this later in Settings → Runtime.");
+    updateRestart();
 }
 
 void RuntimeSetup::setMessage(const QString& text) {
@@ -242,7 +266,7 @@ void RuntimeSetup::setJob(const QJsonObject& job) {
         if (m_firstLaunch) m_continue->setText("Continue");
         setMessage(state == "starting" ? "Checking the request. You can continue to the workspace."
                    : state == "running" ? "You can continue while the install runs in the background."
-                   : job["restart_required"].toBool() ? "Restart Magnite Space to apply the changes."
+                   : job["restart_required"].toBool() ? "Restart the local service to finish."
                    : "Installation complete.");
     } else if (state == "idle" || state.isEmpty()) {
         m_choice.clear();
@@ -251,6 +275,8 @@ void RuntimeSetup::setJob(const QJsonObject& job) {
         setMessage(state == "failed" ? "Installation failed. Check the log or try again."
                                      : "Installation cancelled. Your current packages are unchanged.");
     }
+    m_jobStaged = job["restart_required"].toBool();
+    updateRestart();
 }
 
 void RuntimeSetup::continueIfIdle() {

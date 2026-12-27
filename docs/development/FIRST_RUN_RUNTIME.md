@@ -100,7 +100,10 @@ when bitsandbytes is present.
 An install stages wheels under the app's packages directory for the running
 Python ABI. Only the backend selects specs. An isolated interpreter checks
 versions, imports and device support. A failed or cancelled job leaves the
-active layers unchanged. Only one verified change can wait for restart.
+active layers unchanged. Only one verified change can wait for restart. Staged
+changes are applied when a backend process starts, so **Restart now** restarts only
+the local service. It uses `POST /updates/quiesce`: work in progress refuses the
+restart, and a refusal marked `transient` (an open request) is retried for ten seconds.
 Restart normally to apply it. The previous directories remain recoverable
 until startup reaches the engine checkpoint. An interrupted swap rolls back
 on the following launch. Removal needs no installer or network. Remove

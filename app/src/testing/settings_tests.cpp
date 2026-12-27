@@ -174,6 +174,27 @@ int runSettingsChecks(BackendClient* client, const QString& captures) {
         report["bundles"] = QJsonArray{bundle};
         render();
         check(!action("install"), "staged downloads cannot be installed twice");
+        {
+            auto* restart = first.findChild<QPushButton*>("runtimeRestart");
+            int asked = 0;
+            QObject::connect(&first, &RuntimeSetup::restartRequested, [&] { ++asked; });
+            auto said = [&](const QString& text) {
+                for (auto* label : first.findChildren<QLabel*>())
+                    if (label->isVisible() && label->text() == text) return true;
+                return false;
+            };
+            check(restart && restart->isVisible() && restart->text() == "Restart now" &&
+                      said("Restart the local service to finish."),
+                  "a staged change offers Restart now, without closing the app");
+            if (restart) restart->click();
+            check(asked == 1 && !left, "Restart now asks for the restart and keeps setup open");
+            first.restarting();
+            check(restart && !restart->isVisible() && said("Restarting the local service…"), "setup says the service is restarting");
+            report["bundles"] = QJsonArray{};
+            render();
+            check(restart && !restart->isVisible(), "nothing to apply, no Restart now");
+            report["bundles"] = QJsonArray{bundle};
+        }
         first.probing();
         first.setJob({{"state", "idle"}});
         bundle["state"] = "missing";
@@ -281,6 +302,11 @@ int runSettingsChecks(BackendClient* client, const QString& captures) {
         summary.setPackages({bundle});
         check(summary.packageStatus("training") == "Restart required" && !clickBundle("repair"),
               "staged changes wait for restart");
+        check(!clickBundle("restart"), "no Restart now where nobody handles it");
+        bool restarted = false;
+        summary.setRestartHandler([&] { restarted = true; });
+        summary.setPackages({bundle});
+        check(clickBundle("restart") && restarted, "a staged change in Diagnostics can restart the local service");
         summary.setPackages(rows);
         summary.setInstallJob(QJsonObject{{"id", "torch"}, {"state", "running"}, {"log_tail", ""}});
         check(summary.packageStatus("torch") == "Installing…" && summary.cancelButton() && !summary.installButton("torch"),

@@ -410,6 +410,13 @@ void PackageList::renderPackages() {
             cancel->setAccessibleName("Cancel installing " + row["label"].toString(id));
             QObject::connect(cancel, &QPushButton::clicked, card, [this] { if (m_cancel) m_cancel(); });
             body->addWidget(cancel, 0, Qt::AlignRight);
+        } else if (state == "pending" && m_restart) {
+            auto* restart = new Button("Restart now");
+            restart->setObjectName("secondaryBtn");
+            restart->setProperty("packageButton", "restart");
+            restart->setAccessibleName("Restart the local service to finish " + row["label"].toString(id));
+            QObject::connect(restart, &QPushButton::clicked, card, [this] { m_restart(); });
+            body->addWidget(restart, 0, Qt::AlignRight);
         } else if ((state == "installed" || state == "outdated") && bundle && (row["repairable"].toBool() || row["removable"].toBool())) {
             auto* actions = new QHBoxLayout;
             actions->addStretch();

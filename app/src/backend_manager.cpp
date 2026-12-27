@@ -87,6 +87,12 @@ bool BackendManager::stopForUpdate() {
     return false;
 }
 
+bool BackendManager::restart() {
+    if (!stopForUpdate()) return false;
+    start();
+    return true;
+}
+
 QString BackendManager::baseUrl() const {
     return QString("http://127.0.0.1:%1").arg(m_port);
 }

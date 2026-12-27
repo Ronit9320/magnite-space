@@ -93,8 +93,9 @@ No package downloads start without confirmation.
 
 Full builds already include most of these dependencies. Check the estimated
 download and disk space, unload your model and finish active jobs first.
-You can continue using the workspace during a download. Restart Magnite Space
-after a successful change. Only one change can wait for restart.
+You can continue using the workspace during a download. After a successful change,
+choose **Restart now**: only the local service restarts, and Magnite Space stays
+open. Only one change can wait for restart.
 
 If a download fails or you cancel it, the active packages stay in place.
 Check **Show log**, free space and proxy settings before retrying. Use **Repair**

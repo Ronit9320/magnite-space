@@ -228,9 +228,9 @@ def rows(facts):
         free = facts["disk"]["appHomeFreeBytes"]
         recovering = _disabled or (base / "rollback").exists()
         if recovering:
-            reason = "Restart Magnite Space to recover the previous runtime."
+            reason = "Restart the local service to recover the previous runtime."
         elif pending.exists():
-            reason = "Restart Magnite Space to apply pending changes."
+            reason = "Restart the local service to apply pending changes."
         elif not facts["installerAvailable"]:
             reason = "No installer is available."
         elif free is None:

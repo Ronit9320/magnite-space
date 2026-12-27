@@ -40,6 +40,8 @@ class SettingsPanel : public BasePanel {
     void refreshDetails();
     void showRuntimeSetup(QWidget* owner, const QString& feature = {});
     void showGraphicsCard();
+    // The local service is being restarted on request, so open setup views wait for it.
+    void setRestarting(bool on) { m_restarting = on; }
     RuntimeSetup* createRuntimeSetup(bool firstLaunch, QWidget* parent);
     // Re-reads every control from the stored settings (the profile menu can change the theme).
     void loadFromSettings();
@@ -53,6 +55,7 @@ class SettingsPanel : public BasePanel {
     void runtimeReport(const QJsonObject& report);
     void runtimeJob(const QJsonObject& job);
     void runtimeMessage(const QString& message);
+    void restartRequested();
     void closeRequested();
     void modelsRequested();
     void notificationPreviewRequested();
@@ -181,5 +184,6 @@ class SettingsPanel : public BasePanel {
     QString m_hubNotice;
     bool m_hubBusy = false;
     bool m_installPolling = false;
+    bool m_restarting = false;
     QTimer* m_installPoll = nullptr;
 };

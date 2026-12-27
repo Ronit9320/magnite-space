@@ -181,11 +181,7 @@ MainWindow::MainWindow(QWidget *parent)
     connect(m_backend, &BackendManager::restarting, this, [this, startupTimeout](int, int) {
         startupTimeout->stop();
         if (m_startupPage) m_startupPage->findChild<QLabel *>("startupStatus")->setText(tr("Reconnecting…"));
-        // The old process and its per-launch token are gone: drop in-flight requests, show it, no dialog.
-        m_backendClient->setBaseUrl(QString());
-        m_backendClient->abortAll();
-        m_backendClient->setAuthToken(QString());
-        m_chatPanel->refreshEngineStatus();
+        dropBackendConnection();   // no dialog: the state shows it
         setBackendState("starting", "Reconnecting");
     });
 
@@ -585,6 +581,7 @@ void MainWindow::setupUi() {
         m_settingsPanel->showGraphicsCard();
     };
     connect(m_chatPanel, &ChatPanel::graphicsSettingsRequested, this, openGraphics);
+    connect(m_settingsPanel, &SettingsPanel::restartRequested, this, &MainWindow::restartBackendForRuntime);
     connect(m_trainingPanel, &TrainingPanel::runtimeSetupRequested, this,
             [this] {
                 auto* sheet = QApplication::activeModalWidget();
@@ -1117,13 +1114,14 @@ void MainWindow::startPanelFade(const QPixmap &outgoing) {
 void MainWindow::setBackendState(const char *state, const QString &text) {
     const QString tone = QString::fromLatin1(state);
     m_appState->setBackend(tone == "ok" ? AppState::Backend::Ready
-                           : tone == "starting" ? (text == "Reconnecting" ? AppState::Backend::Reconnecting
+                           : tone == "starting" ? (text == "Reconnecting" || text == "Restarting" ? AppState::Backend::Reconnecting
                                                                           : AppState::Backend::Starting)
                                                 : AppState::Backend::Stopped);
     // The status bar names the state; the reason (and where the service runs) is its tooltip.
     m_statusBar->setBackendDetail(tone == "ok" ? "Magnite Space’s local service is connected.\n" + m_backend->baseUrl()
                                   : tone == "starting" ? (text == "Reconnecting"
                                                               ? "Magnite Space’s local service stopped unexpectedly. Reconnecting…"
+                                                          : text == "Restarting" ? "Restarting Magnite Space’s local service…"
                                                               : "Starting Magnite Space’s local service…")
                                                        : text);
 }
@@ -1218,6 +1216,50 @@ void MainWindow::loadPanelSettings() {
 
 void MainWindow::startBackend() {
     m_backend->start();
+}
+
+// The old process and its per-launch token are gone: drop in-flight requests.
+void MainWindow::dropBackendConnection() {
+    m_backendClient->setBaseUrl(QString());
+    m_backendClient->abortAll();
+    m_backendClient->setAuthToken(QString());
+    m_chatPanel->refreshEngineStatus();
+}
+
+void MainWindow::restartBackendForRuntime() {
+    if (!m_backendClient->isReady() || m_runtimeRestarting) return;
+    auto *sheet = QApplication::activeModalWidget();
+    QPointer<QWidget> owner = sheet ? sheet : this;
+    if (m_appState->model() != AppState::Model::None && !Ui::confirmAction(owner, "Restart the local service?",
+            "The loaded model will be unloaded. You can load it again after the restart. Your chats and files stay in place.",
+            "Restart now")) return;
+    m_runtimeRestarting = true;
+    emit m_settingsPanel->runtimeMessage("Waiting for current requests to finish…");
+    quiesceAndRestart(owner, 20);
+}
+
+// The same check as an update: refuses while training, downloads, workflows or replies are running.
+void MainWindow::quiesceAndRestart(QPointer<QWidget> owner, int attempts) {
+    m_backendClient->post("/updates/quiesce", {}, [this, owner, attempts](int status, const QJsonDocument &doc) {
+        // The app's own short requests (hardware readings, lists) are waited out for up to ten seconds.
+        if (status == 409 && attempts > 1 && doc.object().value("transient").toBool()) {
+            QTimer::singleShot(500, this, [this, owner, attempts] { quiesceAndRestart(owner, attempts - 1); });
+            return;
+        }
+        m_runtimeRestarting = false;
+        if (status != 200) {
+            emit m_settingsPanel->runtimeMessage("Restart the local service to finish.");
+            const QString reason = doc.object().value("detail").toString("Could not confirm that the local service is idle. Try again when all work is finished.");
+            if (verificationRun()) fprintf(stderr, "[restart] %s\n", qUtf8Printable(reason));
+            else Ui::showNotice(owner ? owner.data() : this, "Restart postponed", reason);
+            return;
+        }
+        m_settingsPanel->setRestarting(true);
+        dropBackendConnection();
+        setBackendState("starting", "Restarting");
+        // When it is slow to stop, the normal recovery relaunches it as soon as it exits.
+        if (!m_backend->restart()) setBackendState("starting", "Reconnecting");
+    });
 }
 
 void MainWindow::showWorkspace() {

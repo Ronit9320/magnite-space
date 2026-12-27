@@ -38,6 +38,7 @@ class PackageList : public QFrame {
     void setInstallJob(const QJsonObject& job);
     void setInstallHandlers(std::function<void(const QJsonObject& package)> install,
                             std::function<void()> cancel);
+    void setRestartHandler(std::function<void()> restart) { m_restart = std::move(restart); }
     // Seams for tests and accessibility; null / empty when the card or control is absent.
     QString packageStatus(const QString& id) const;
     QString packageNote(const QString& id) const;
@@ -51,7 +52,7 @@ class PackageList : public QFrame {
     QJsonObject m_job;
     QMap<QString, QFrame*> m_cards;
     std::function<void(const QJsonObject&)> m_install;
-    std::function<void()> m_cancel;
+    std::function<void()> m_cancel, m_restart;
 };
 
 class DiagnosticsSummary : public PackageList {
