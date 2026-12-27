@@ -213,7 +213,9 @@ class DiscoveryTests(unittest.TestCase):
             self.assertEqual(self.gguf["backend"], "cuda")
             self.assertEqual(self.probe.call_count, 1)
         self.missing = {"transformers"}
-        self.read()
+        with patch.dict(sys.modules, llama_cpp=None):   # another test may have loaded the real one
+            self.read()
+        self.assertEqual(self.gguf["backend"], "cpu")
         self.assertEqual(self.torch["missing"], ["transformers"])
 
 
