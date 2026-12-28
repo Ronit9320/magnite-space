@@ -452,7 +452,7 @@ QWidget *TrainingPanel::buildRunView() {
     m_runMeta=new ElidingLabel({},Qt::ElideRight,m_runView); m_runMeta->setObjectName("trainingRunMeta");
     // Try in Chat lives in the ⋯ menu (TR2); the hidden button keeps the adapter it would load.
     m_tryAdapter=new Button("Try in Chat",m_runView); m_tryAdapter->setObjectName("trainingTryAdapter"); m_tryAdapter->hide();
-    m_tryAdapter->setToolTip("Load this run's adapter on its base model and open Chat.");
+    m_tryAdapter->setToolTip("Load this run's adapter and open Chat.");
     connect(m_tryAdapter,&QPushButton::clicked,this,[this] {
         emit adapterTryRequested(m_tryAdapter->property("adapterId").toString(),m_tryAdapter->property("runName").toString());
     });

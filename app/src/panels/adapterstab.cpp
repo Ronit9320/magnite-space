@@ -81,6 +81,19 @@ void AdaptersTab::refreshInstalled() {
     });
 }
 
+void AdaptersTab::refreshBase() {
+    if (m_state.isEmpty() || !m_client || !m_client->isReady()) return;
+    QUrlQuery query;
+    query.addQueryItem("repo", m_repo);
+    query.addQueryItem("limit", "1");
+    m_client->get("/adapters/hub?" + query.toString(QUrl::FullyEncoded),
+                  [guard = QPointer<AdaptersTab>(this), repo = m_repo](int code, const QJsonDocument &document) {
+        if (!guard || code != 200 || guard->m_repo != repo || guard->m_state.isEmpty()) return;
+        const auto reply = document.object();
+        for (const QString key : {"base_downloaded", "base_bytes", "base_gguf", "base_gguf_converts"}) guard->m_state[key] = reply.value(key);
+    });
+}
+
 void AdaptersTab::setDownloadManager(DownloadManager *downloads) {
     m_downloads = downloads;
     if (!downloads) return;
@@ -89,7 +102,8 @@ void AdaptersTab::setDownloadManager(DownloadManager *downloads) {
         if (!success) return;
         const auto *item = m_downloads->find(repo);
         const bool adapter = item && !item->adapterBase.isEmpty();
-        // One GGUF file of the model is not enough: adapters need its original weights.
+        if (item && !adapter) refreshBase();
+        // One GGUF file is not its original weights; whether adapters run on that file is for the service to say.
         if (item && !adapter && item->file.isEmpty() && repo.compare(m_state.value("base").toString(), Qt::CaseInsensitive) == 0) m_state["base_downloaded"] = true;
         if (adapter && item->file.isEmpty())
             for (auto &entry : m_adapters)

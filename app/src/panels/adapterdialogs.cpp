@@ -14,6 +14,8 @@
 
 namespace {
 
+const QString kOriginal = "original";   // instead of a Library id: the model a standard adapter was trained on
+
 QListWidget *choiceList(Ui::LibraryDialog &dialog, const QString &name) {
     auto *list = new QListWidget(&dialog);
     list->setObjectName("choiceList");
@@ -50,6 +52,14 @@ QString askForModel(QWidget *parent, const QJsonObject &reply) {
     const auto models = reply.value("models").toArray();
     int row = -1;
     bool first = true, last = false;
+    if (reply.value("original").toString() == "ready") {   // a standard adapter whose own model can run
+        addHeading(list, "Made for " + base.section('/', -1));
+        addChoice(list, base.section('/', -1) + "  ·  Original model", kOriginal);
+        list->item(list->count() - 1)->setData(Qt::UserRole + 1, true);
+        row = list->count() - 1;
+        first = false;
+        last = true;
+    }
     for (const auto &value : models) {
         const auto model = value.toObject();
         const bool same = model.value("same_base").toBool();
@@ -82,9 +92,17 @@ bool askToFindModel(QWidget *parent, const QJsonObject &reply) {
     const QString base = reply.value("base").toString();
     Ui::LibraryDialog dialog(parent, "Use this adapter with", base.isEmpty() ? QString("Find a model") : "Find " + base.section('/', -1));
     dialog.setObjectName("adapterModelDialog");
-    QString text = reply.value("others").toInt() > 0 ? "None of your GGUF models fit this adapter. " + reply.value("reason").toString()
-                                                     : QString("This adapter needs a GGUF model, and you do not have one yet.");
-    if (!base.isEmpty()) text += "\n\nIt was made for " + base + ". Download a GGUF version of that model to use it.";
+    const bool standard = !reply.value("original").toString().isEmpty();
+    QString text = reply.value("reason").toString();
+    if (!reply.value("convertible").toBool(true)) {
+        if (!base.isEmpty()) text += "\n\nIt needs the original weights of " + base + ", which are not on this computer.";
+    } else {
+        text = reply.value("others").toInt() > 0 ? "None of your GGUF models fit this adapter. " + text
+             : standard ? QString("The model this adapter needs is not on this computer.")
+                        : QString("This adapter needs a GGUF model, and you do not have one yet.");
+        if (!base.isEmpty()) text += "\n\nIt was made for " + base + (standard ? ". Download that model, or a GGUF version of it, to use the adapter."
+                                                                             : ". Download a GGUF version of that model to use it.");
+    }
     dialog.form()->addWidget(HubUi::label(text, "hubMeta", &dialog));
     dialog.addActions();
     return dialog.exec() == QDialog::Accepted;
@@ -97,9 +115,11 @@ void AdapterDialogs::chooseModel(QWidget *parent, BackendClient *client, const Q
     client->get("/adapters/" + QString::fromUtf8(QUrl::toPercentEncoding(adapterId)) + "/models",
                 [parent = QPointer<QWidget>(parent), use, find](int code, const QJsonDocument &document) {
         if (!parent) return;
-        if (code != 200) { use({}); return; }   // a standard adapter; anything else is reported by loading it
+        if (code != 200) { use({}); return; }   // loading it reports what is wrong
         const auto reply = document.object();
         if (reply.value("models").toArray().isEmpty()) {
+            const QString original = reply.value("original").toString();
+            if (original == "ready" || original == "no_pytorch") { use(kOriginal); return; }   // the service says how to get PyTorch
             if (askToFindModel(parent, reply) && parent) find(reply.value("base").toString());
             return;
         }

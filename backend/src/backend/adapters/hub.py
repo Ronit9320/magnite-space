@@ -12,7 +12,7 @@ import re
 import shutil
 
 from backend.adapters.gguf_fit import DAMAGED, check_adapter_file
-from backend.adapters.gguf_models import has_gguf_of
+from backend.adapters.gguf_models import gguf_of
 from backend.adapters.linking import config_fields
 from backend.adapters.schemas import AdapterRecord
 from backend.adapters.validation import validate_weights
@@ -195,6 +195,7 @@ def list_hub_adapters(registry, store, repo: str, limit: int, offset: int) -> di
     _add_sizes(api, rows)
     downloaded = base_is_downloaded(registry, base)
     following = offset + seen
-    return {"base": base, "base_downloaded": downloaded, "base_gguf": has_gguf_of(registry.list_models(), base),
+    base_gguf, converts = gguf_of(registry.list_models(), base)
+    return {"base": base, "base_downloaded": downloaded, "base_gguf": base_gguf, "base_gguf_converts": converts,
             "base_bytes": None if downloaded else registry.repo_sizes([base], timeout=_SIZE_TIMEOUT)[base],
             "in_repo": in_repo, "adapters": rows, "next_offset": following if more and following <= MAX_OFFSET else None}

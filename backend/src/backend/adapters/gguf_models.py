@@ -44,9 +44,11 @@ def same_base(record: ModelRecord, base: str, repo: str = "") -> bool:
     return bool(name) and _plain_name(record.ref) in (name, f"{owner}_{name}")
 
 
-def has_gguf_of(records: list[ModelRecord], base: str) -> bool:
-    """Whether the Library has a GGUF version of a model."""
-    return any(same_base(record, base) and gguf_model_file(record) is not None for record in records)
+def gguf_of(records: list[ModelRecord], base: str) -> tuple[bool, bool]:
+    """Whether the Library has a GGUF version of a model, and one that standard adapters can be converted for."""
+    files = [file for record in records if same_base(record, base) and (file := gguf_model_file(record)) is not None]
+    headers = [read_gguf_header(file) for file in files]
+    return bool(files), any(header is not None and header.architecture in FAMILIES for header in headers)
 
 
 def base_repo(records: list[ModelRecord], base: str) -> str:
