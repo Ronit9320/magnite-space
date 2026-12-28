@@ -38,7 +38,7 @@ def write_gguf(path: Path, metadata: dict, tensors: dict, *, kind=0, fill=lambda
 
 
 def write_model(path: Path, *, arch="llama", width=8, blocks=2, base="", vocab=16, tied=False) -> Path:
-    metadata = {"general.architecture": arch, "general.type": "model"}
+    metadata = {"general.architecture": arch, "general.type": "model", f"{arch}.attention.head_count": 2}
     if base:
         metadata["general.base_model.0.repo_url"] = "https://huggingface.co/" + base
     tensors = {"token_embd.weight": (width, vocab)}

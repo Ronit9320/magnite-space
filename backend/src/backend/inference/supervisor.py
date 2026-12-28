@@ -10,6 +10,9 @@ from contextlib import contextmanager, aclosing
 from pathlib import Path
 from typing import Optional
 
+from backend.adapters.convert import converted_copy, prune_copies
+from backend.adapters.gguf_fit import misfit, read_tensors
+from backend.adapters.gguf_models import ORIGINAL, base_repo, gguf_model_file, standard_misfit, standard_tensors
 from backend.adapters.schemas import AdapterRecord, gguf_path, is_gguf
 from backend.adapters.store import AdapterStore
 from backend.inference.engines.base import BaseEngine
@@ -68,6 +71,7 @@ class InferenceSupervisor:
         self.use_gpu = os.environ.get("MAGNITE_USE_GPU") != "0"   # Settings' switch, for the next llama.cpp load
         self._adapter_store: Optional[AdapterStore] = None
         self.active_adapter: Optional[AdapterRecord] = None
+        self._lora = ""   # the GGUF file the active adapter runs from; empty with torch
 
         self.nvidia_inventory = devices.NvidiaInventory()
         cards = self.nvidia_inventory.read() if sys.platform != "darwin" else []
@@ -148,12 +152,12 @@ class InferenceSupervisor:
             raise ValueError(f"Unsupported inference engine: {engine_name}")
         return self.llamacpp_engine(model_ref, self.llamacpp_context())
 
-    def _engine_for(self, name: str, ref: str, adapter: AdapterRecord | None) -> BaseEngine:
-        """The engine for a model and, if there is one, its adapter: the adapter's format decides."""
+    def _engine_for(self, name: str, ref: str, adapter: AdapterRecord | None, lora: str) -> BaseEngine:
+        """The engine for a model and, if there is one, its adapter: with llama.cpp when it is a GGUF file (`lora`)."""
         if adapter is None:
             return self.make_engine(name, ref)
-        if is_gguf(adapter):
-            return self.llamacpp_engine(ref, self.llamacpp_context(), lora_path=str(gguf_path(adapter)))
+        if lora:
+            return self.llamacpp_engine(ref, self.llamacpp_context(), lora_path=lora)
         return TorchPeftEngine(ref, adapter.path)
 
     def llamacpp_engine(self, model_ref: str, n_ctx: int, **options) -> LlamaCppEngine:
@@ -269,23 +273,23 @@ class InferenceSupervisor:
                 raise ValueError(f"Not a GGUF model file (empty or damaged): {ref}")
 
     def _snapshot(self):
-        """What is loaded right now: (engine name, model ref, active adapter), or None."""
+        """What is loaded right now: (engine name, model ref, active adapter, its GGUF file), or None."""
         if self._engine is None or self._engine.failure() is not None:
             return None
-        return (self._engine.name, self.model_ref, self.active_adapter)
+        return (self._engine.name, self.model_ref, self.active_adapter, self._lora)
 
     def _restore(self, previous) -> None:
         """Best-effort reload of what was loaded before a failed swap; never raises."""
         if previous is None:
             return
-        name, ref, adapter = previous
+        name, ref, adapter, lora = previous
         try:
-            engine = self._engine_for(name, ref, adapter)
+            engine = self._engine_for(name, ref, adapter, lora)
             engine.load()
         except Exception as exc:  # noqa: BLE001
             logger.warning("Could not restore the previous model %s after a failed load: %s", ref, exc)
             return
-        self._engine, self.model_ref, self.active_adapter = engine, ref, adapter
+        self._engine, self.model_ref, self.active_adapter, self._lora = engine, ref, adapter, lora
 
     def activate_adapter(self, adapter_id: str, cancelled=None, model: str = "") -> AdapterRecord:
         with self.operation():
@@ -294,9 +298,10 @@ class InferenceSupervisor:
     def _activate_adapter(self, adapter_id: str, cancelled=None, model: str = "") -> AdapterRecord:
         """Activate an adapter for inference, restarting the engine.
 
-        A PEFT adapter is loaded on top of its base model via transformers + PEFT (the 'torch' engine).
-        A GGUF one runs with llama.cpp on `model`, a GGUF model in the Library, or on the one it was last
-        used with. Any currently-loaded model is unloaded, but only after every check passed.
+        A PEFT adapter is loaded on top of its base model via transformers + PEFT (the 'torch' engine), or, as a
+        GGUF copy made here, on a GGUF model. A GGUF adapter always needs a GGUF model. `model` is that model's
+        Library ID, or "original"; left out, it is the last choice. Any currently-loaded model is unloaded, but
+        only after every check passed.
         """
         if self._adapter_store is None:
             raise RuntimeError("Adapter store not initialized")
@@ -307,13 +312,19 @@ class InferenceSupervisor:
             raise ValueError(
                 f"Adapter '{rec.name}' cannot be used (missing files on disk)"
             )
-        base, chosen = self._gguf_adapter_base(rec, model) if is_gguf(rec) else (self._peft_adapter_base(rec), "")
+        wanted = model or str(rec.meta.get("model") or "")
+        if is_gguf(rec) or wanted not in ("", ORIGINAL):
+            base, chosen, lora = self._gguf_adapter_base(rec, model)
+        else:
+            base, chosen, lora = self._peft_adapter_base(rec), ORIGINAL, ""
+        if cancelled is not None and cancelled.is_set():   # converting may have taken a while
+            raise RuntimeError("Adapter loading cancelled")
 
         previous = self._snapshot()
         self._unload()
         engine = None
         try:
-            engine = self._engine_for("", base, rec)
+            engine = self._engine_for("", base, rec, lora)
             if cancelled is not None and cancelled.is_set():
                 raise RuntimeError("Adapter loading cancelled")
             engine.load()
@@ -326,7 +337,10 @@ class InferenceSupervisor:
             raise
         self._engine = engine
         self.model_ref = base
-        if chosen and rec.meta.get("model") != chosen:
+        self._lora = lora
+        if lora and not is_gguf(rec):
+            prune_copies(self._adapter_store.copies, rec.id, Path(lora))
+        if rec.meta.get("model") != chosen:
             rec = rec.model_copy(update={"meta": {**rec.meta, "model": chosen}})
             try:
                 self._adapter_store.upsert(rec)
@@ -360,15 +374,14 @@ class InferenceSupervisor:
             raise ValueError(f"Adapter base snapshot is unavailable: {base}")
         return base
 
-    def _gguf_adapter_base(self, rec: AdapterRecord, model: str) -> tuple[str, str]:
-        """(path, Library ID) of the GGUF model to run an adapter on, checked to fit it."""
-        from backend.adapters.gguf_fit import misfit
-        from backend.adapters.gguf_models import gguf_model_file
+    def _gguf_adapter_base(self, rec: AdapterRecord, model: str) -> tuple[str, str, str]:
+        """(path, Library ID, adapter file) of the GGUF model to run an adapter on, checked to fit it.
+        A standard adapter is converted here, if that has not been done yet."""
         from backend.routes.models import _get_registry
 
         if not self.llamacpp_ok:
             raise ValueError("GGUF adapters need llama.cpp, which is not installed.")
-        if not gguf_path(rec).is_file():
+        if is_gguf(rec) and not gguf_path(rec).is_file():
             raise ValueError(f"Adapter '{rec.name}' cannot be used (missing files on disk)")
         record = _get_registry().get_model(model or str(rec.meta.get("model") or ""))
         file = gguf_model_file(record) if record is not None else None
@@ -377,9 +390,15 @@ class InferenceSupervisor:
                 raise ValueError("Choose a model for this adapter.")
             raise ValueError(f"{record.name} has no GGUF weights on this computer." if record is not None
                              else f"Model is no longer registered: {model}")
-        if reason := misfit(gguf_path(rec), file, record.name):
+        if is_gguf(rec):
+            if reason := misfit(gguf_path(rec), file, record.name):
+                raise ValueError(reason)
+            return record.path, record.id, str(gguf_path(rec))
+        tensors = standard_tensors(rec)
+        if reason := standard_misfit(tensors, rec, base_repo(_get_registry().list_models(), rec.base_model), record, file):
             raise ValueError(reason)
-        return record.path, record.id
+        family = tensors.architecture or read_tensors(file).architecture
+        return record.path, record.id, str(converted_copy(self._adapter_store.copies, rec.id, Path(rec.path), family, file))
 
     @staticmethod
     def _hub_adapter_base(rec: AdapterRecord) -> str:
@@ -453,7 +472,7 @@ class InferenceSupervisor:
                 self._engine.unload()
             finally:
                 self._engine = None
-        self.active_adapter = None
+        self.active_adapter, self._lora = None, ""
 
 
 _supervisor: InferenceSupervisor | None = None

@@ -73,7 +73,7 @@ def standard_tensors(adapter: AdapterRecord) -> GgufTensors:
 
 
 def standard_misfit(lora: GgufTensors, adapter: AdapterRecord, base: str, record: ModelRecord, file: Path) -> str:
-    """Why a standard adapter's copy cannot be used with a GGUF model, or ""."""
+    """Why a standard adapter's copy cannot be used with a GGUF model, or "". `lora` is its standard_tensors."""
     if not lora.architecture:   # sizes alone cannot tell a Qwen2 adapter from a Qwen3 one: go by the name
         if not _is_same(adapter, base, record):
             return f"This adapter was made for {base}."

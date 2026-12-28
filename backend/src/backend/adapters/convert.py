@@ -7,15 +7,18 @@ An adapter is converted completely or refused with the reason: nothing is ever l
 from __future__ import annotations
 
 from dataclasses import dataclass
+import hashlib
 import json
 import math
+import os
 from pathlib import Path
 import re
+import shutil
 import struct
 
 import numpy as np
 
-from backend.adapters.gguf_fit import GgufTensors
+from backend.adapters.gguf_fit import GgufTensors, misfit, read_tensors
 from backend.adapters.validation import validate_weights
 from backend.models.adapterfiles import ADAPTER_WEIGHTS
 
@@ -38,6 +41,7 @@ _DTYPES = {"F32": "<f4", "F16": "<f2", "BF16": "<u2"}
 # Other ways to start training (PiSSA, OLoRA, ...) change the base model too, which a copy cannot carry.
 _PLAIN_STARTS = (True, False, None, "gaussian", "eva", "orthogonal")
 _ALIGNMENT = 32
+_VERSION = 1   # raise it when the same adapter converts differently: older copies are then made again
 
 
 class NotConvertible(ValueError):
@@ -188,3 +192,51 @@ def convert(folder: Path, target: Path, family: str, heads: tuple[int, int]) -> 
     except BaseException:
         Path(target).unlink(missing_ok=True)
         raise
+
+
+def _copies(root: Path, adapter_id: str) -> Path:
+    """The folder of one adapter's copies. IDs may hold characters that file names cannot."""
+    return root / hashlib.sha256(adapter_id.encode("utf-8")).hexdigest()[:16]
+
+
+def _stamp(folder: Path) -> str:
+    """Changes whenever the adapter's files, or these rules, do."""
+    info = (folder / ADAPTER_WEIGHTS).stat()
+    key = f"{_VERSION}\n{info.st_size}\n{info.st_mtime_ns}\n".encode() + (folder / "adapter_config.json").read_bytes()
+    return hashlib.sha256(key).hexdigest()[:12]
+
+
+def converted_copy(root: Path, adapter_id: str, folder: Path, family: str, model: Path) -> Path:
+    """The GGUF copy of the adapter in `folder` for a GGUF model of `family`, made now if there is none yet.
+    It is checked against the model either way. The adapter's own folder is only read."""
+    heads = read_tensors(model).heads if family == "llama" else (0, 0)
+    copies = _copies(root, adapter_id)
+    try:
+        target = copies / f"{family}-{heads[0]}-{heads[1]}-{_stamp(folder)}.gguf"
+        if target.is_file() and not misfit(target, model):
+            return target
+        copies.mkdir(parents=True, exist_ok=True)
+        for leftover in copies.glob("*.tmp"):   # the service was stopped while writing
+            leftover.unlink(missing_ok=True)
+        fresh = target.with_suffix(".tmp")
+        try:
+            convert(folder, fresh, family, heads)
+            if reason := misfit(fresh, model):
+                raise ValueError(reason)
+            os.replace(fresh, target)
+        finally:
+            fresh.unlink(missing_ok=True)
+    except OSError as exc:
+        raise ValueError(f"Could not prepare the adapter for this model: {exc.strerror or exc}") from exc
+    return target
+
+
+def prune_copies(root: Path, adapter_id: str, keep: Path) -> None:
+    """Remove an adapter's older copies once a newer one is in use."""
+    for path in _copies(root, adapter_id).glob("*"):
+        if path != keep:
+            path.unlink(missing_ok=True)
+
+
+def remove_copies(root: Path, adapter_id: str) -> None:
+    shutil.rmtree(_copies(root, adapter_id), ignore_errors=True)

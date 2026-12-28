@@ -357,7 +357,7 @@ def _remove_local(rec: AdapterRecord) -> None:
         root = (Path(app_home()) / "adapters").resolve()
         if path == root or not path.is_relative_to(root):
             raise HTTPException(status_code=400, detail="Adapter path is outside the managed store")
-        if path in (root / "imports", root / "exports", root / "hub"):
+        if path in (root / "imports", root / "exports", root / "hub", root / "converted"):
             raise HTTPException(status_code=400, detail="Refusing to remove a shared adapter directory")
         shutil.rmtree(path)
 
