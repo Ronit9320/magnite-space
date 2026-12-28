@@ -13,6 +13,7 @@ import struct
 from typing import Iterable
 
 ADAPTER_NOT_MODEL = "This file is an adapter for another model, not a model."
+ADAPTER_WEIGHTS = "adapter_model.safetensors"   # what PEFT calls them
 
 _WORD = re.compile(r"(?:^|[/._-])(?:lora|adapter)s?(?=[/._-]|$)", re.IGNORECASE)
 # "foo-lora-Q4_K_M.gguf" is a full model with a LoRA merged in: adapters themselves are not quantized like that.

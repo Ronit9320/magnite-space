@@ -17,7 +17,8 @@ from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, ValidationError
 
-from backend.adapters.hub import MAX_OFFSET, base_is_downloaded, install_adapter, list_hub_adapters
+from backend.adapters.hub import (MAX_OFFSET, base_is_downloaded, gguf_files, gguf_path, install_adapter,
+                                  install_gguf_adapter, is_gguf, list_hub_adapters, repo_files)
 from backend.adapters.schemas import AdapterRecord
 from backend.adapters.validation import validate_weights
 from backend.adapters.store import AdapterStore
@@ -108,6 +109,8 @@ def _with_status(rec: AdapterRecord) -> AdapterRecord:
     """Linked and Hub adapters: whether their files are still there and their base model is in the library."""
     if not (rec.meta.get("linked") or rec.meta.get("hub")):
         return rec
+    if is_gguf(rec):   # it runs on any GGUF model it fits: GET /adapters/{id}/models says which
+        return rec.model_copy(update={"missing": not gguf_path(rec).is_file()})
     missing = not os.path.isdir(rec.path) or not any(
         os.path.isfile(os.path.join(rec.path, n)) for n in ("adapter_model.safetensors", "adapter_model.bin"))
     from backend.routes.models import _registry
@@ -157,17 +160,36 @@ def hub_adapters(
 class AdapterPullRequest(BaseModel):
     repo: str = Field(min_length=1, max_length=200, description="The adapter's Hub repository")
     base_model: str = Field(min_length=1, max_length=200, description="The model it was opened from")
+    file: str | None = Field(default=None, max_length=500, description="One GGUF adapter file; left out: PEFT files")
+
+
+def _gguf_adapter_file(registry, store, repo: str, file: str) -> str:
+    """The file, if the repository really lists it as a GGUF adapter: the name becomes part of a path."""
+    from backend.routes.models import hub_failure
+    try:
+        files = repo_files(registry.hub_api.model_info(repo, files_metadata=False, timeout=12))
+    except (httpx.HTTPError, OSError) as exc:
+        raise hub_failure(exc, "Could not reach the Hugging Face Hub") from exc
+    if file not in {found["path"] for found in gguf_files(store, repo, files)}:
+        raise HTTPException(status_code=400, detail="That file is not a GGUF adapter in this repository.")
+    return file
 
 
 @router.post("/pull", response_model=PullJob, status_code=202)
 def pull_adapter(body: AdapterPullRequest):
-    """Download a PEFT adapter. Follow or cancel the job through /models/pull/{job_id}."""
+    """Download a PEFT adapter, or one GGUF adapter file. Follow or cancel the job through /models/pull/{job_id}."""
     from backend.routes.models import _get_registry
     repo, base = _valid_repo(body.repo), _valid_repo(body.base_model)
     registry, store, folder = _get_registry(), _get_store(), _hub_dir()
     try:
-        job_id = registry.pull_adapter(
-            repo, str(_hub_cache()), lambda snapshot: install_adapter(store, folder, snapshot, repo, base).name)
+        if body.file is None:
+            job_id = registry.pull_adapter(
+                repo, str(_hub_cache()), lambda snapshot: install_adapter(store, folder, snapshot, repo, base).name)
+        else:
+            file = _gguf_adapter_file(registry, store, repo, body.file)
+            job_id = registry.pull_adapter(
+                repo, str(_hub_cache()),
+                lambda snapshot: install_gguf_adapter(store, folder, snapshot, repo, file, base).name, file)
     except RuntimeError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     return registry.job_status(job_id)
@@ -179,6 +201,9 @@ def export_adapter(adapter_id: str):
     rec = _get_store().get(adapter_id)
     if rec is None:
         raise HTTPException(status_code=404, detail=f"No adapter '{adapter_id}'")
+    if is_gguf(rec):
+        raise HTTPException(status_code=400,
+                            detail="GGUF adapters cannot be exported. Copy the file from its folder instead.")
     # Each result is immutable, including repeated exports of the same adapter.
     filename = f"{uuid.uuid4().hex}.zip"
     exports = _exports_dir()

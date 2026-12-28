@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from functools import lru_cache
+import math
 from pathlib import Path
 import struct
 
@@ -19,7 +20,7 @@ _MAX_HEADER = 64 * 1024**2   # per file: a large vocabulary takes several MiB
 _MAX_TENSORS = 100_000
 _MAX_PARTS = 999
 _HUB = "https://huggingface.co/"
-_UINT32 = 4
+_UINT32, _FLOAT32 = 4, 6
 # ggml type -> (values per block, bytes per block), for the types adapters are saved in.
 _BLOCKS = {0: (1, 4), 1: (1, 2), 8: (32, 34), 30: (1, 2)}
 _KEYS = {"general.architecture": "architecture", "general.type": "type", "adapter.type": "adapter_type",
@@ -34,10 +35,21 @@ class GgufTensors:
     alora: bool                          # it only works after a trigger phrase
     base_repo: str                       # the Hub model it says it was made from
     shapes: dict[str, tuple[int, ...]]   # GGUF order, at least two sizes
+    alpha: float = 0.0
+
+    @property
+    def rank(self) -> int:
+        return max((a[1] for name, a in self.shapes.items() if name.endswith(".lora_a")), default=0)
+
+    @property
+    def targets(self) -> list[str]:
+        """The kinds of layers an adapter changes: attn_q for blk.0.attn_q.weight.lora_a."""
+        return sorted({name.split(".")[-3] for name in self.shapes
+                       if name.endswith(".lora_a") and name.count(".") >= 2})
 
 
-def _read_part(path: Path) -> tuple[dict[str, str], bool, dict[str, tuple[int, ...]]]:
-    found: dict[str, str] = {}
+def _read_part(path: Path) -> tuple[dict, bool, dict[str, tuple[int, ...]]]:
+    found: dict = {}
     shapes: dict[str, tuple[int, ...]] = {}
     alora, alignment, data_end = False, 32, 0
     with open(path, "rb") as handle:
@@ -53,6 +65,9 @@ def _read_part(path: Path) -> tuple[dict[str, str], bool, dict[str, tuple[int, .
                 found[_KEYS[key]] = reader.string()
             elif key == "general.alignment" and kind == _UINT32:
                 alignment = reader.number("I")
+            elif key == "adapter.lora.alpha" and kind == _FLOAT32:
+                value = struct.unpack("<f", reader.take(4))[0]
+                found["alpha"] = value if math.isfinite(value) else 0.0
             else:
                 alora = alora or key == "adapter.alora.invocation_tokens"
                 reader.skip(kind)
@@ -79,7 +94,7 @@ def _read_part(path: Path) -> tuple[dict[str, str], bool, dict[str, tuple[int, .
 
 @lru_cache(maxsize=64)
 def _read(parts: tuple[tuple[str, int, int], ...]) -> GgufTensors:
-    found: dict[str, str] = {}
+    found: dict = {}
     shapes: dict[str, tuple[int, ...]] = {}
     alora = False
     for number, (path, _size, _modified) in enumerate(parts):
@@ -88,7 +103,8 @@ def _read(parts: tuple[tuple[str, int, int], ...]) -> GgufTensors:
             found, alora = part[0], part[1]
         shapes.update(part[2])
     return GgufTensors(found.get("architecture", ""), found.get("type", ""), found.get("adapter_type", ""), alora,
-                       found.get("base_repo", "").removeprefix(_HUB).strip("/"), shapes)
+                       found.get("base_repo", "").removeprefix(_HUB).strip("/"), shapes,
+                       found.get("alpha", 0.0))
 
 
 def read_tensors(path: Path) -> GgufTensors:

@@ -5,7 +5,7 @@ from pydantic import BaseModel, Field
 
 
 class AdapterRecord(BaseModel):
-    """A trained LoRA/QLoRA adapter registered in the store."""
+    """A LoRA/QLoRA adapter, trained here or downloaded. meta["format"] is "gguf" for GGUF adapters."""
 
     id: str
     name: str
@@ -16,7 +16,7 @@ class AdapterRecord(BaseModel):
     target_modules: str = ""
     method: str = "lora"  # lora | qlora
     quantization: str = "none"  # none|4bit|8bit
-    path: str = Field(description="Directory holding the PEFT adapter files")
+    path: str = Field(description="Directory holding the adapter's files")
     size_mb: float = 0.0
     training_job_id: str = ""
     trained_at: str = ""

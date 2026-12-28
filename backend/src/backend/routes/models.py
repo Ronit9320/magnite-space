@@ -104,9 +104,12 @@ def hub_detail(repo: str = Query(min_length=1, max_length=200)):
     try:
         details = registry.hub_details(repo)
         if details["adapter_for"]:
-            from backend.adapters.hub import hub_adapter_id
+            from backend.adapters.hub import gguf_files, hub_adapter_id
             from backend.routes.adapters import _get_store
-            record = _get_store().get(hub_adapter_id(repo))
+            store = _get_store()
+            record = store.get(hub_adapter_id(repo))
+            details["adapter_files"] = gguf_files(
+                store, repo, {file["path"]: file["size_bytes"] for file in details["files"]})
             details["downloaded"] = record is not None
             details["adapter_id"] = record.id if record else ""
         return details

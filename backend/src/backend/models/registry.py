@@ -22,7 +22,7 @@ from huggingface_hub import HfApi, scan_cache_dir
 from huggingface_hub.constants import HF_HUB_CACHE
 from huggingface_hub.errors import CacheNotFound
 
-from backend.models.adapterfiles import ADAPTER_NOT_MODEL, is_adapter_gguf, is_adapter_only
+from backend.models.adapterfiles import ADAPTER_NOT_MODEL, ADAPTER_WEIGHTS, is_adapter_gguf, is_adapter_only
 from backend.models.hubmetadata import tagged_base
 from backend.models.hubsize import repo_size_bytes
 from backend.models.resolution import has_transformer_weights
@@ -681,14 +681,17 @@ class ModelRegistry:
         if job.error_detail != job.error:
             logger.warning("Download of %s failed (%s): %s", job.ref, job.error_kind, job.error_detail)
 
-    def pull_adapter(self, repo_id: str, cache_dir: str, install: Callable[[Path], str]) -> str:
-        """Download a PEFT adapter into a private cache, then hand the snapshot to `install`, which
-        takes the files over and returns the adapter's name. Never adds a model."""
-        return self._start_pull("huggingface", repo_id,
-                                lambda ref, job_id: self._run_adapter_pull(ref, job_id, cache_dir, install))
+    def pull_adapter(self, repo_id: str, cache_dir: str, install: Callable[[Path], str],
+                     file: str = ADAPTER_WEIGHTS) -> str:
+        """Download an adapter, PEFT or one GGUF file, into a private cache, then hand the snapshot to
+        `install`, which takes the files over and returns the adapter's name. Never adds a model."""
+        # The job names the file, so asking for another one of the same repository is not taken for this one.
+        ref = repo_id if file == ADAPTER_WEIGHTS else f"{repo_id}/{file}"
+        return self._start_pull("huggingface", ref, lambda _ref, job_id: self._run_adapter_pull(
+            repo_id, job_id, cache_dir, install, file))
 
     def _run_adapter_pull(self, repo_id: str, job_id: str, cache_dir: str,
-                          install: Callable[[Path], str]) -> None:
+                          install: Callable[[Path], str], file: str) -> None:
         job, control = self._jobs[job_id], self._controls[job_id]
         transaction = CacheTransaction(cache_dir, repo_id)
 
@@ -699,7 +702,7 @@ class ModelRegistry:
         try:
             job.status = "running"
             job.message = "Downloading from HuggingFace Hub"
-            path = self._hf_snapshot_path(repo_id, job_id, "adapter_model.safetensors", cache_dir)
+            path = self._hf_snapshot_path(repo_id, job_id, file, cache_dir)
             job.message = "Checking adapter"
             with control.lock:
                 if control.cancel.is_set() or not path:
