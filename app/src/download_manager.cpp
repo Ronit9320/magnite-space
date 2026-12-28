@@ -125,9 +125,10 @@ void DownloadManager::enqueue(const QString &repo, const QString &file) {
     append(item);
 }
 
-void DownloadManager::enqueueAdapter(const QString &repo, const QString &base) {
+void DownloadManager::enqueueAdapter(const QString &repo, const QString &base, const QString &file) {
     Item item;
     item.repo = repo;
+    item.file = file;
     item.adapterBase = base;
     append(item);
 }
@@ -144,7 +145,7 @@ void DownloadManager::append(const Item &wanted) {
 
 void DownloadManager::retry(const QString &repo) {
     const Item *previous = find(repo);
-    if (previous && !previous->adapterBase.isEmpty()) enqueueAdapter(repo, QString(previous->adapterBase));
+    if (previous && !previous->adapterBase.isEmpty()) enqueueAdapter(repo, QString(previous->adapterBase), QString(previous->file));
     else enqueue(repo, previous ? previous->file : QString());
 }
 
@@ -213,7 +214,11 @@ void DownloadManager::startNext() {
         emit guard->changed();
     };
     if (item.adapterBase.isEmpty()) m_client->post("/models/pull", body, accepted);
-    else m_client->post("/adapters/pull", QJsonObject{{"repo", repo}, {"base_model", item.adapterBase}}, accepted);
+    else {
+        QJsonObject adapter{{"repo", repo}, {"base_model", item.adapterBase}};
+        if (!item.file.isEmpty()) adapter["file"] = item.file;
+        m_client->post("/adapters/pull", adapter, accepted);
+    }
 }
 
 void DownloadManager::cancel(const QString &repo) {

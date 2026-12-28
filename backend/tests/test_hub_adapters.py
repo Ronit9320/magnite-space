@@ -215,6 +215,16 @@ class Listing(HubFixture):
         self.assertFalse(row["downloaded"])
         self.assertEqual((row["files"][0]["downloaded"], row["files"][0]["adapter_id"]), (True, gguf))
 
+    def test_a_gguf_version_of_the_model_is_recognised(self):
+        self.api.repos = [repo("a/peft", PEFT)]
+        self.assertFalse(self.get()["base_gguf"])
+        path = write_model(self.root / "m.gguf")
+        self.models.upsert(ModelRecord(id="local:m", name="m", source="local", ref="Other-Q4_K_M.gguf", path=str(path)))
+        self.assertFalse(self.get()["base_gguf"])
+        self.models.upsert(ModelRecord(id="local:m", name="m", source="local", ref="quants/Base-GGUF", path=str(path)))
+        data = self.get()
+        self.assertEqual((data["base_gguf"], data["base_downloaded"]), (True, False))
+
     def test_downloaded_adapters_and_base_are_marked(self):
         self.api.repos = [repo("a/Peft", PEFT)]
         self.assertFalse(self.get()["base_downloaded"])

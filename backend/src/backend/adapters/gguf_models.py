@@ -26,32 +26,39 @@ def _plain_name(ref: str) -> str:
     return name.lower()
 
 
-def _same_base(record: ModelRecord, file: Path, adapter: AdapterRecord) -> bool:
-    """Whether the model is, by its name, the one the adapter was made for. A wrong guess only changes the order."""
-    wanted = {adapter.base_model.lower(), str((adapter.meta.get("hub") or {}).get("repo") or "").lower()} - {""}
+def same_base(record: ModelRecord, file: Path, base: str, repo: str = "") -> bool:
+    """Whether a GGUF model is, by its name, `base` (the model an adapter was made for) or came from
+    `repo` (the adapter's own repository). A wrong guess only changes the order and the wording."""
+    wanted = {base.lower(), repo.lower()} - {""}
     try:
         origin = read_tensors(file).base_repo.lower()
     except ValueError:
         origin = ""
     if record.ref.lower() in wanted or (origin and origin in wanted):
         return True
-    owner, _, base = adapter.base_model.lower().rpartition("/")
-    return bool(base) and _plain_name(record.ref) in (base, f"{owner}_{base}")
+    owner, _, name = base.lower().rpartition("/")
+    return bool(name) and _plain_name(record.ref) in (name, f"{owner}_{name}")
+
+
+def has_gguf_of(records: list[ModelRecord], base: str) -> bool:
+    """Whether the Library has a GGUF version of a model."""
+    return any((file := gguf_model_file(record)) is not None and same_base(record, file, base) for record in records)
 
 
 def models_for(records: list[ModelRecord], adapter: AdapterRecord) -> dict:
     """The models it fits, those it was made for first, and why it does not fit one of the others."""
     fitting, reasons = [], []
+    repo = str((adapter.meta.get("hub") or {}).get("repo") or "")
     for record in records:
         file = gguf_model_file(record)
         if file is None:
             continue
-        same = _same_base(record, file, adapter)
+        same = same_base(record, file, adapter.base_model, repo)
         if reason := misfit(gguf_path(adapter), file, record.name):
             reasons.append((not same, reason))
         else:
             fitting.append({"id": record.id, "name": record.name, "size_mb": record.size_mb, "same_base": same})
     fitting.sort(key=lambda model: (not model["same_base"], model["name"].lower()))
     remembered = adapter.meta.get("model") or ""
-    return {"models": fitting, "others": len(reasons), "reason": min(reasons)[1] if reasons else "",
+    return {"base": adapter.base_model, "models": fitting, "others": len(reasons), "reason": min(reasons)[1] if reasons else "",
             "selected": remembered if any(model["id"] == remembered for model in fitting) else ""}

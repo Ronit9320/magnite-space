@@ -100,8 +100,9 @@ private:
     void updateFitBadges();
     void updateVariantTable();
     void startDownload();
-    void startAdapterDownload();   // the open page is an adapter's
-    void confirmAdapterDownload(const QString &repo, const QJsonValue &size, const QJsonObject &state);
+    void startAdapterDownload(const QString &file = {});   // the open page is an adapter's
+    void ggufAdapterAction();
+    void confirmAdapterDownload(const QString &repo, const QString &file, const QJsonValue &size, const QJsonObject &state);
     void startVariantDownload();
     void updateCompareAvailability();
     void updateVariantAction();
@@ -177,6 +178,7 @@ private:
     QPushButton *m_detailCancel = nullptr;
     QPushButton *m_viewDownloads = nullptr;
     AdaptersTab *m_adapters = nullptr;
+    QPushButton *m_detailGguf = nullptr;   // an adapter page's GGUF files
     QWidget *m_similarHost = nullptr;   // "Similar models" at the foot of a model's page
 
     QList<QJsonObject> m_models;

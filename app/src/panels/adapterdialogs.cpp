@@ -1,0 +1,135 @@
+#include "panels/adapterdialogs.h"
+
+#include "backend_client.h"
+#include "panels/hubui.h"
+#include "panels/modelcard.h"
+#include "widgets/button.h"
+#include "widgets/librarydialog.h"
+
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QListWidget>
+#include <QPointer>
+#include <QUrl>
+
+namespace {
+
+QListWidget *choiceList(Ui::LibraryDialog &dialog, const QString &name) {
+    auto *list = new QListWidget(&dialog);
+    list->setObjectName("choiceList");
+    list->setAccessibleName(name);
+    list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    list->setTextElideMode(Qt::ElideMiddle);
+    list->setMinimumHeight(180);
+    QObject::connect(list, &QListWidget::itemActivated, &dialog, &QDialog::accept);
+    return list;
+}
+
+void addHeading(QListWidget *list, const QString &text) {
+    auto *item = new QListWidgetItem(text, list);
+    item->setFlags(Qt::NoItemFlags);
+}
+
+void addChoice(QListWidget *list, const QString &text, const QString &value) {
+    auto *item = new QListWidgetItem(text, list);
+    item->setData(Qt::UserRole, value);
+    item->setToolTip(text);
+}
+
+QString chosen(const QListWidget *list) {
+    const auto *item = list->currentItem();
+    return item ? item->data(Qt::UserRole).toString() : QString();
+}
+
+// The Library id of the chosen model; empty when cancelled.
+QString askForModel(QWidget *parent, const QJsonObject &reply) {
+    const QString base = reply.value("base").toString();
+    Ui::LibraryDialog dialog(parent, "Use this adapter with", "Use adapter");
+    dialog.setObjectName("adapterModelDialog");
+    auto *list = choiceList(dialog, "Models this adapter can be used with");
+    const auto models = reply.value("models").toArray();
+    int row = -1;
+    bool first = true, last = false;
+    for (const auto &value : models) {
+        const auto model = value.toObject();
+        const bool same = model.value("same_base").toBool();
+        if (first || same != last) addHeading(list, same ? "Made for " + base.section('/', -1) : QString("Same type of model"));
+        first = false;
+        last = same;
+        const QString id = model.value("id").toString();
+        const QString size = ModelCard::formatSizeMb(model.value("size_mb").toDouble());
+        addChoice(list, model.value("name").toString() + (size == "-" ? QString() : "  ·  " + size), id);
+        list->item(list->count() - 1)->setData(Qt::UserRole + 1, same);
+        if (row < 0 || id == reply.value("selected").toString()) row = list->count() - 1;
+    }
+    dialog.form()->addWidget(list);
+    auto *note = HubUi::label("It was made for " + base + ", so replies may be poor with this model.", "hubMeta", &dialog);
+    note->setObjectName("adapterModelNote");
+    auto policy = note->sizePolicy();
+    policy.setRetainSizeWhenHidden(true);   // choosing another model must not resize the dialog
+    note->setSizePolicy(policy);
+    dialog.form()->addWidget(note);
+    QObject::connect(list, &QListWidget::currentItemChanged, note, [note](const QListWidgetItem *item) {
+        note->setVisible(item && !item->data(Qt::UserRole + 1).toBool());
+    });
+    list->setCurrentRow(row);
+    dialog.addActions();
+    list->setFocus();
+    return dialog.exec() == QDialog::Accepted ? chosen(list) : QString();
+}
+
+bool askToFindModel(QWidget *parent, const QJsonObject &reply) {
+    const QString base = reply.value("base").toString();
+    Ui::LibraryDialog dialog(parent, "Use this adapter with", base.isEmpty() ? QString("Find a model") : "Find " + base.section('/', -1));
+    dialog.setObjectName("adapterModelDialog");
+    QString text = reply.value("others").toInt() > 0 ? "None of your GGUF models fit this adapter. " + reply.value("reason").toString()
+                                                     : QString("This adapter needs a GGUF model, and you do not have one yet.");
+    if (!base.isEmpty()) text += "\n\nIt was made for " + base + ". Download a GGUF version of that model to use it.";
+    dialog.form()->addWidget(HubUi::label(text, "hubMeta", &dialog));
+    dialog.addActions();
+    return dialog.exec() == QDialog::Accepted;
+}
+
+}  // namespace
+
+void AdapterDialogs::chooseModel(QWidget *parent, BackendClient *client, const QString &adapterId,
+                                 std::function<void(const QString &)> use, std::function<void(const QString &)> find) {
+    client->get("/adapters/" + QString::fromUtf8(QUrl::toPercentEncoding(adapterId)) + "/models",
+                [parent = QPointer<QWidget>(parent), use, find](int code, const QJsonDocument &document) {
+        if (!parent) return;
+        if (code != 200) { use({}); return; }   // a standard adapter; anything else is reported by loading it
+        const auto reply = document.object();
+        if (reply.value("models").toArray().isEmpty()) {
+            if (askToFindModel(parent, reply) && parent) find(reply.value("base").toString());
+            return;
+        }
+        const QString model = askForModel(parent, reply);
+        if (parent && !model.isEmpty()) use(model);
+    });
+}
+
+QString AdapterDialogs::chooseFile(QWidget *parent, const QString &repo, const QJsonArray &files) {
+    Ui::LibraryDialog dialog(parent, "Choose an adapter file", "Download");
+    dialog.setObjectName("adapterFileDialog");
+    dialog.form()->addWidget(HubUi::label("Each file in " + repo + " is an adapter of its own.", "hubMeta", &dialog));
+    auto *list = choiceList(dialog, "Adapter files");
+    int row = -1;
+    for (const auto &value : files) {
+        const auto file = value.toObject();
+        QStringList parts{file.value("path").toString()};
+        if (file.value("size_bytes").toDouble() > 0) parts << ModelCard::formatBytes(qint64(file.value("size_bytes").toDouble()));
+        const bool here = file.value("downloaded").toBool();
+        if (here) parts << "Downloaded";
+        addChoice(list, parts.join("  ·  "), file.value("path").toString());
+        list->item(list->count() - 1)->setData(Qt::UserRole + 1, here);
+        if (row < 0 && !here) row = list->count() - 1;
+    }
+    dialog.form()->addWidget(list);
+    QObject::connect(list, &QListWidget::currentItemChanged, &dialog, [&dialog](const QListWidgetItem *item) {
+        dialog.acceptButton()->setText(item && item->data(Qt::UserRole + 1).toBool() ? "Open in Library" : "Download");
+    });
+    dialog.addActions();
+    list->setCurrentRow(qMax(0, row));
+    list->setFocus();
+    return dialog.exec() == QDialog::Accepted ? chosen(list) : QString();
+}

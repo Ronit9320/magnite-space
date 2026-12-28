@@ -11,7 +11,8 @@ class QPushButton;
 class QVBoxLayout;
 
 // A model page's Adapters tab: the LoRA adapters inside the open repository, then the ones the Hub
-// lists for its original model. Rows open the adapter's own page; only standard ones can be downloaded.
+// lists for its original model. Rows open the adapter's own page. A repository can offer a standard adapter,
+// GGUF ones (each file is an adapter of its own), or both.
 class AdaptersTab : public QWidget {
     Q_OBJECT
 public:
@@ -21,10 +22,13 @@ public:
     void load(const QString &repo);
     bool loaded() const { return !m_repo.isEmpty(); }
 
-    // Why an adapter of this kind cannot be downloaded; empty when it can.
-    static QString unavailable(const QString &kind);
-    // Library's adapters by lower-case Hub repository, from a GET /adapters reply: repository -> adapter id.
+    // Why nothing in a repository of this kind can be downloaded; empty when something can.
+    static QString unavailable(const QString &kind, const QJsonArray &files);
+    // Library's Hub adapters, from a GET /adapters reply: installedKey() -> adapter id.
     static QHash<QString, QString> installed(const QJsonArray &adapters);
+    static QString installedKey(const QString &repo, const QString &file = {});
+    // Marks the entries of a "files" list that are in the Library.
+    static QJsonArray markFiles(const QJsonArray &files, const QString &repo, const QHash<QString, QString> &installed);
 
 protected:
     void showEvent(QShowEvent *event) override;
@@ -32,13 +36,17 @@ protected:
 signals:
     void openRepository(const QString &repo);
     void openInLibrary(const QString &adapterId);
-    // state: base, base_downloaded and base_bytes, as /adapters/hub reports them.
-    void downloadRequested(const QString &repo, const QJsonValue &size, const QJsonObject &state);
+    // state: base, base_downloaded, base_bytes and base_gguf, as /adapters/hub reports them.
+    // `file` is one GGUF adapter, or empty for the standard one.
+    void downloadRequested(const QString &repo, const QString &file, const QJsonValue &size, const QJsonObject &state);
 
 private:
     void fetch(int offset);
     void render();
     QWidget *row(const QJsonObject &adapter, bool inRepository, QWidget *parent);
+    QPushButton *action(const QString &repo, bool gguf, const QString &file, QWidget *row);
+    QJsonArray filesOf(const QString &repo, const QString &file) const;   // one file's entry, or all of them
+    void act(const QString &repo, bool gguf, const QString &file);
     void updateActions();
     void refreshInstalled();   // an adapter may have been added or deleted elsewhere
 
@@ -47,7 +55,7 @@ private:
     QVBoxLayout *m_body = nullptr;
     QString m_repo;
     QString m_error;
-    QJsonObject m_state;       // the latest reply: base, base_downloaded, base_bytes
+    QJsonObject m_state;       // the latest reply: base, base_downloaded, base_bytes, base_gguf
     QJsonArray m_inRepository;
     QList<QJsonObject> m_adapters;
     int m_next = -1;           // offset of the next page; -1 when there is none
