@@ -236,8 +236,10 @@ void AdaptersTab::act(const QString &repo, bool gguf, const QString &file) {
         }
         return;
     }
-    const QString path = file.isEmpty() ? AdapterDialogs::chooseFile(this, repo, filesOf(repo, {})) : file;
-    if (path.isEmpty()) return;
+    // The page may be rebuilt while the choice is open: the dialog belongs to the window, not to this tab.
+    const QPointer<AdaptersTab> guard(this);
+    const QString path = file.isEmpty() ? AdapterDialogs::chooseFile(window(), repo, filesOf(repo, {})) : file;
+    if (!guard || path.isEmpty()) return;
     const auto found = filesOf(repo, path);
     if (found.isEmpty()) return;
     const auto entry = found.first().toObject();

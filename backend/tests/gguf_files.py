@@ -10,7 +10,7 @@ def text(value: str) -> bytes:
     return struct.pack("<Q", len(data)) + data
 
 
-def write_gguf(path: Path, metadata: dict, tensors: dict, *, fill=lambda name, count: b"\0" * 4 * count) -> Path:
+def write_gguf(path: Path, metadata: dict, tensors: dict, *, kind=0, fill=lambda name, count: b"\0" * 4 * count) -> Path:
     """`metadata` values: str, int (u32), float (f32) or a list of ints (u32 array). `tensors`: name -> GGUF shape."""
     body = b""
     for key, value in metadata.items():
@@ -28,7 +28,7 @@ def write_gguf(path: Path, metadata: dict, tensors: dict, *, fill=lambda name, c
         count = 1
         for size in shape:
             count *= size
-        body += text(name) + struct.pack(f"<I{len(shape)}Q", len(shape), *shape) + struct.pack("<IQ", 0, len(data))
+        body += text(name) + struct.pack(f"<I{len(shape)}Q", len(shape), *shape) + struct.pack("<IQ", kind, len(data))
         data += fill(name, count)
         data += b"\0" * (-len(data) % ALIGNMENT)
     head = b"GGUF" + struct.pack("<IQQ", 3, len(tensors), len(metadata)) + body
@@ -37,11 +37,13 @@ def write_gguf(path: Path, metadata: dict, tensors: dict, *, fill=lambda name, c
     return path
 
 
-def write_model(path: Path, *, arch="llama", width=8, blocks=2, base="", vocab=16) -> Path:
+def write_model(path: Path, *, arch="llama", width=8, blocks=2, base="", vocab=16, tied=False) -> Path:
     metadata = {"general.architecture": arch, "general.type": "model"}
     if base:
         metadata["general.base_model.0.repo_url"] = "https://huggingface.co/" + base
     tensors = {"token_embd.weight": (width, vocab)}
+    if not tied:
+        tensors["output.weight"] = (width, vocab)
     for block in range(blocks):
         tensors[f"blk.{block}.attn_q.weight"] = (width, width * 2)
         tensors[f"blk.{block}.attn_norm.weight"] = (width,)

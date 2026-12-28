@@ -63,7 +63,25 @@ class Fit(Folder):
             return self.adapter(extra={EMBEDDING + ".lora_a": a, EMBEDDING + ".lora_b": b})
         # The model's is (width 8, vocabulary 16). As in llama-adapter.cpp: model[0] == b[1] and model[1] == a[1].
         self.assertEqual(misfit(with_embedding((2, 16), (2, 8)), self.model), "")
-        self.assertIn("different size", misfit(with_embedding((8, 2), (2, 16)), self.model))
+        self.assertIn("different size", misfit(with_embedding((2, 16), (2, 4)), self.model))
+        self.assertIn("damaged", misfit(with_embedding((8, 2), (2, 16)), self.model))
+
+    def test_embeddings_that_are_also_the_output_layer_are_refused(self):
+        # llama.cpp loads such an adapter, then aborts the whole process at the first message.
+        tied = write_model(self.root / "tied.gguf", tied=True)
+        adapter = self.adapter(extra={EMBEDDING + ".lora_a": (2, 16), EMBEDDING + ".lora_b": (2, 8)})
+        self.assertEqual(misfit(adapter, self.model), "")
+        self.assertEqual(misfit(adapter, tied, "Tied"),
+                         "This adapter also changes the word embeddings, which does not work with Tied.")
+        self.assertEqual(misfit(self.adapter(), tied), "")
+
+    def test_expert_layers_need_one_adapter_per_expert(self):
+        name = "blk.0.ffn_up_exps.weight"
+        model = write_gguf(self.root / "moe.gguf", {"general.architecture": "llama"},
+                           {"blk.0.attn_q.weight": (8, 16), name: (8, 16, 4)})
+        for experts, fits in ((4, True), (1, False), (2, False)):
+            adapter = self.adapter(extra={name + ".lora_a": (8, 2, experts), name + ".lora_b": (2, 16, experts)})
+            self.assertEqual(misfit(adapter, model) == "", fits, experts)
 
     def test_norm_tensors_do_not_matter(self):
         self.assertEqual(misfit(self.adapter(extra={"blk.77.attn_norm.weight": (3,)}), self.model), "")
@@ -77,10 +95,9 @@ class Fit(Folder):
         self.assertEqual(misfit(self.adapter(), first), "")
         self.assertEqual(set(read_tensors(first).shapes), {"token_embd.weight", "blk.0.attn_q.weight"})
 
-    def test_the_original_model_is_read_from_the_header(self):
-        self.assertEqual(read_tensors(self.model).base_repo, "")
-        named = write_model(self.root / "named.gguf", base="Qwen/Qwen3-0.6B")
-        self.assertEqual(read_tensors(named).base_repo, "Qwen/Qwen3-0.6B")
+    def test_the_rank_is_not_the_vocabulary(self):
+        adapter = self.adapter(extra={EMBEDDING + ".lora_a": (2, 16), EMBEDDING + ".lora_b": (2, 8)})
+        self.assertEqual(read_tensors(adapter).rank, 2)
 
 
 class AdapterFile(Folder):
@@ -110,6 +127,14 @@ class AdapterFile(Folder):
         self.refused(write_adapter(self.root / "x.gguf", extra={"strange": (2, 2)}), damaged)
         self.refused(write_adapter(self.root / "y.gguf", extra={name + ".lora_a": (8, 2), name + ".lora_b": (3, 16)}),
                      damaged)
+        # llama.cpp loads each of these, then crashes at the first message.
+        part = "blk.0.attn_q.weight"
+        self.refused(write_adapter(self.root / "e.gguf", extra={EMBEDDING + ".lora_a": (3, 16),
+                                                                EMBEDDING + ".lora_b": (2, 8)}), damaged)
+        self.refused(write_adapter(self.root / "r.gguf", rank=0), damaged)
+        self.refused(write_gguf(self.root / "i.gguf", {"general.architecture": "llama", "general.type": "adapter",
+                                                       "adapter.type": "lora"},
+                                {part + ".lora_a": (8, 2), part + ".lora_b": (2, 16)}, kind=26), damaged)   # I32
         self.refused(write_gguf(self.root / "z.gguf", {"general.architecture": "llama", "general.type": "adapter",
                                                        "adapter.type": "lora"}, {}), damaged)
 
@@ -228,7 +253,7 @@ class Service(Folder):
             return engine
         self.enterContext(patch("backend.inference.supervisor.LlamaCppEngine", side_effect=build))
         self.client = TestClient(app)
-        self.model = self.add_model("Tiny", base="org/Base")
+        self.model = self.add_model("Tiny", ref="quants/Base-GGUF")
         self.adapter = self.add_adapter("lora")
 
     def add_model(self, name, *, ref="", **options):
@@ -340,7 +365,8 @@ class Service(Folder):
                                 ("c", "quants/org_Base-i1-GGUF", True), ("d", "Base-Q4_K_M.gguf", True),
                                 ("e", "a/x", True), ("f", "quants/Base-abliterated-GGUF", False),
                                 ("g", "quants/Other-GGUF", False)):
-            self.add_model(name, ref=ref)
+            # A fine-tune names the model it was derived from in its header. That does not make it that model.
+            self.add_model(name, ref=ref, base="org/Base")
             found = {m["id"]: m["same_base"] for m in self.choices()["models"]}
             self.assertEqual(found[f"local:{name}"], same, ref)
 

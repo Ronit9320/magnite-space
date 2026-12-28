@@ -273,7 +273,9 @@ def _import_adapter(body: AdapterImportRequest):
                 raise ValueError("Adapter metadata exceeds 1 MiB")
             rec = AdapterRecord.model_validate_json(zf.read("record.json"))
             # Only this machine's trainer may pin a base-model snapshot; an archive must not.
-            rec.meta.pop("resolved_base_model", None)
+            # Nor may it claim to be a GGUF adapter, which names a file to open: archives hold PEFT weights.
+            for key in ("resolved_base_model", "format", "file", "model"):
+                rec.meta.pop(key, None)
             if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_:\-]{0,127}", rec.id):
                 raise ValueError("Invalid adapter id")
             if _get_store().get(rec.id) is not None:

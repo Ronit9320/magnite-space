@@ -1319,7 +1319,7 @@
         [
           "activate",
           "Activate with the matching base",
-          "<p>Open Adapters after a successful run and activate the new adapter. Magnite Space uses its recorded base model with the PEFT/torch inference flow. Activation restarts the inference model; it is not a zero-restart multi-adapter switch.</p><p>Make sure the resolved base snapshot remains accessible. An adapter is not a standalone set of full model weights.</p><p>Adapters run with the torch engine. Adapters trained here are used through the Transformers base model, not a <a href=\"magnite-docs://article/model-types?section=three-artifacts\">GGUF</a> copy of it.</p>"
+          "<p>Open Adapters after a successful run and activate the new adapter. Magnite Space uses its recorded base model with the PEFT/torch inference flow. Activation restarts the inference model; it is not a zero-restart multi-adapter switch.</p><p>Make sure the resolved base snapshot remains accessible. An adapter is not a standalone set of full model weights.</p><p>Adapters trained here run with the torch engine, through the Transformers base model, not a <a href=\"magnite-docs://article/model-types?section=three-artifacts\">GGUF</a> copy of it.</p>"
         ],
         [
           "hub",

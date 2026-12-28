@@ -284,7 +284,7 @@ and ui-check suites in `app/src/testing/`.
 | `backend.adapters.gguf_models` | — |
 | `backend.adapters.hub` | `test_hub_adapters.py` |
 | `backend.adapters.linking` | `test_linked_models.py` |
-| `backend.adapters.schemas` | `test_blueprint_gguf.py`, `test_blueprints.py`, `test_gguf_adapters.py`, `test_hub_adapters.py`, `test_inference_requests.py`, `test_regressions.py` |
+| `backend.adapters.schemas` | `test_adapter_archives.py`, `test_blueprint_gguf.py`, `test_blueprints.py`, `test_gguf_adapters.py`, `test_hub_adapters.py`, `test_inference_requests.py`, `test_regressions.py` |
 | `backend.adapters.store` | `live_training_visualisation.py`, `test_datasets.py`, `test_device_scan_routes.py`, `test_gguf_adapters.py`, `test_hub_adapters.py`, `test_inference_requests.py`, `test_linked_models.py`, `test_regressions.py`, `test_startup_and_shutdown.py`, `test_training_worker.py` |
 | `backend.adapters.validation` | — |
 | `backend.attachments` | `test_attachments.py` |

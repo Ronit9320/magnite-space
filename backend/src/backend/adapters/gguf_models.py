@@ -4,7 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 import re
 
-from backend.adapters.gguf_fit import misfit, read_tensors
+from backend.adapters.gguf_fit import misfit
 from backend.adapters.schemas import AdapterRecord, gguf_path
 from backend.models.resolution import gguf_file
 from backend.models.schemas import ModelRecord
@@ -26,15 +26,11 @@ def _plain_name(ref: str) -> str:
     return name.lower()
 
 
-def same_base(record: ModelRecord, file: Path, base: str, repo: str = "") -> bool:
+def same_base(record: ModelRecord, base: str, repo: str = "") -> bool:
     """Whether a GGUF model is, by its name, `base` (the model an adapter was made for) or came from
-    `repo` (the adapter's own repository). A wrong guess only changes the order and the wording."""
-    wanted = {base.lower(), repo.lower()} - {""}
-    try:
-        origin = read_tensors(file).base_repo.lower()
-    except ValueError:
-        origin = ""
-    if record.ref.lower() in wanted or (origin and origin in wanted):
+    `repo` (the adapter's own repository). What its header says it was derived from does not count: a
+    fine-tune names its original there, and an adapter for the original may work poorly on it."""
+    if record.ref.lower() in {base.lower(), repo.lower()} - {""}:
         return True
     owner, _, name = base.lower().rpartition("/")
     return bool(name) and _plain_name(record.ref) in (name, f"{owner}_{name}")
@@ -42,7 +38,7 @@ def same_base(record: ModelRecord, file: Path, base: str, repo: str = "") -> boo
 
 def has_gguf_of(records: list[ModelRecord], base: str) -> bool:
     """Whether the Library has a GGUF version of a model."""
-    return any((file := gguf_model_file(record)) is not None and same_base(record, file, base) for record in records)
+    return any(same_base(record, base) and gguf_model_file(record) is not None for record in records)
 
 
 def models_for(records: list[ModelRecord], adapter: AdapterRecord) -> dict:
@@ -53,7 +49,7 @@ def models_for(records: list[ModelRecord], adapter: AdapterRecord) -> dict:
         file = gguf_model_file(record)
         if file is None:
             continue
-        same = same_base(record, file, adapter.base_model, repo)
+        same = same_base(record, adapter.base_model, repo)
         if reason := misfit(gguf_path(adapter), file, record.name):
             reasons.append((not same, reason))
         else:

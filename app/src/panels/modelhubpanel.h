@@ -111,6 +111,7 @@ private:
     void confirmAndDelete(const QString &id, double sizeMb, int dependentAdapters);
     void onDownloadFinished(const QString &repo, bool success, const QString &message);
     bool downloading(const QString &repo) const;
+    bool downloadingModel(const QString &repo) const;
     void updateDownloadUi();
     void status(const QString &message, const QString &tone = {});
 

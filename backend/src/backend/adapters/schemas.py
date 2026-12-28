@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from pydantic import BaseModel, Field
 
@@ -32,4 +32,4 @@ def is_gguf(rec: AdapterRecord) -> bool:
 
 
 def gguf_path(rec: AdapterRecord) -> Path:
-    return Path(rec.path) / str(rec.meta.get("file") or "")
+    return Path(rec.path) / PurePosixPath(str(rec.meta.get("file") or "")).name

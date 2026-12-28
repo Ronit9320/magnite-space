@@ -1644,6 +1644,31 @@ void adapterTabChecks() {
     auto *modelAction = hub.findChild<QPushButton *>("hubDownloadModel");
     check(modelAction && modelAction->text() == "Download repository", "which does not make the model downloaded: " + wording(modelAction));
 
+    // Nor does it make a model that is here look incomplete, also when the panel is shown again meanwhile.
+    fixture.routes["/models"] = json(QJsonArray{model("huggingface:org--Fresh", "Fresh", "huggingface", "org/Fresh", "/cache/fresh")});
+    hub.hide();
+    hub.show();
+    check(waitFor([&] { return wording(modelAction) == "Load in Conversation"; }), "the model is here: " + wording(modelAction));
+    fixture.routes["/models/pull/job1"] = json(QJsonObject{{"status", "running"}, {"progress", 40}});
+    hub.downloads()->enqueueAdapter("org/Fresh", "org/Base", "lora/x-lora.gguf");
+    fixture.requests.clear();
+    hub.hide();
+    hub.show();
+    check(waitFor([&] { return fixture.requests.contains("GET /models"); }), "the panel reads the Library again");
+    pump(200);
+    check(wording(modelAction) == "Load in Conversation", "an adapter downloading from its repository leaves the model usable: " + wording(modelAction));
+    fixture.routes["/models/pull/job1"] = json(QJsonObject{{"status", "done"}, {"progress", 100}});
+    check(waitFor([&] { return hub.downloads()->pendingCount() == 0; }), "that adapter finishes");
+    // Deleting the original weights does not stop GGUF adapters: they run on any GGUF model they fit.
+    fixture.routes["/adapters"] = json(QJsonArray{QJsonObject{{"id", "a"}, {"base_model", "org/Fresh"}, {"meta", QJsonObject{{"format", "gguf"}}}}});
+    said.clear();
+    answer("Cancel", &said);
+    for (auto *button : hub.findChildren<QPushButton *>("destructiveBtn")) if (button->text() == "Delete from this computer") button->click();
+    waitFor([&] { return !said.isEmpty(); });
+    check(said.contains("org/Fresh") && !said.contains("will stop working"), "deleting the model does not count its GGUF adapters: " + said);
+    fixture.routes["/models"] = "[]";
+    fixture.routes["/adapters"] = "[]";
+
     // Nothing found, and a failure that can be retried.
     fixture.routes["/models/hub-detail"] = json(QJsonObject{{"repo_id", "org/Lonely"}, {"files", QJsonArray{}}});
     fixture.routes["/adapters/hub"] = json(QJsonObject{{"base", "org/Lonely"}, {"base_downloaded", true}, {"in_repo", QJsonArray{}}, {"adapters", QJsonArray{}}, {"next_offset", QJsonValue()}});

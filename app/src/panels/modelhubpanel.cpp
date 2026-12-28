@@ -546,9 +546,9 @@ void ModelHubPanel::refreshLocalState() {
             local.insert(ref);
             m_localModels.insert(ref, model);
         }
-        for (auto &entry : m_models) entry["downloaded"] = local.contains(repoId(entry).toLower()) && !downloading(repoId(entry));
-        for (auto it = m_metadata.begin(); it != m_metadata.end(); ++it) if (adapterFor(it.value()).isEmpty()) it.value()["downloaded"] = local.contains(it.key().toLower()) && !downloading(it.key());
-        if (!m_detailRepo.isEmpty() && adapterFor(m_detailData).isEmpty()) m_detailData["downloaded"] = local.contains(m_detailRepo.toLower()) && !downloading(m_detailRepo);
+        for (auto &entry : m_models) entry["downloaded"] = local.contains(repoId(entry).toLower()) && !downloadingModel(repoId(entry));
+        for (auto it = m_metadata.begin(); it != m_metadata.end(); ++it) if (adapterFor(it.value()).isEmpty()) it.value()["downloaded"] = local.contains(it.key().toLower()) && !downloadingModel(it.key());
+        if (!m_detailRepo.isEmpty() && adapterFor(m_detailData).isEmpty()) m_detailData["downloaded"] = local.contains(m_detailRepo.toLower()) && !downloadingModel(m_detailRepo);
         updateDownloadUi();
         if (m_pages->currentIndex() == 0) renderCards();
     });
@@ -1884,6 +1884,11 @@ void ModelHubPanel::setDownloadManager(DownloadManager *manager) {
     updateDownloadUi();
 }
 
+// An adapter file inside a model's own repository downloads without making the model incomplete.
+bool ModelHubPanel::downloadingModel(const QString &repo) const {
+    return downloading(repo) && m_downloads->find(repo)->adapterBase.isEmpty();
+}
+
 bool ModelHubPanel::downloading(const QString &repo) const {
     return m_downloads && m_downloads->isPending(repo);
 }
@@ -2119,6 +2124,7 @@ void ModelHubPanel::deleteLocalModel() {
         int dependents = 0;
         if (code == 200 && document.isArray()) {
             for (const auto &entry : document.array()) {
+                if (entry.toObject().value("meta").toObject().value("format").toString() == "gguf") continue;   // runs on any GGUF model it fits
                 const QString base = entry.toObject().value("base_model").toString();
                 if (!base.isEmpty() && (base == id || base.compare(ref, Qt::CaseInsensitive) == 0)) ++dependents;
             }

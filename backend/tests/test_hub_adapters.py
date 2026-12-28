@@ -218,7 +218,7 @@ class Listing(HubFixture):
     def test_a_gguf_version_of_the_model_is_recognised(self):
         self.api.repos = [repo("a/peft", PEFT)]
         self.assertFalse(self.get()["base_gguf"])
-        path = write_model(self.root / "m.gguf")
+        path = write_model(self.root / "m.gguf", base=BASE)   # what it was derived from, not what it is
         self.models.upsert(ModelRecord(id="local:m", name="m", source="local", ref="Other-Q4_K_M.gguf", path=str(path)))
         self.assertFalse(self.get()["base_gguf"])
         self.models.upsert(ModelRecord(id="local:m", name="m", source="local", ref="quants/Base-GGUF", path=str(path)))

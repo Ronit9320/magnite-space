@@ -110,8 +110,9 @@ run. In Models → Discover, open the model and choose its **Adapters** tab. A q
 
 - **Download** saves the adapter to Library → Adapters, never to Models. If the model's
   original weights are not on this computer, **Download both** fetches them too. A GGUF
-  version of the model is not enough: adapters run on the original weights.
-- Only safetensors adapters can be downloaded. GGUF adapters are listed but not supported yet.
+  version of the model is not enough for a standard (safetensors) adapter.
+- A GGUF adapter runs on GGUF models instead, in Chat only. When you activate it, choose
+  which of your GGUF models to use it with. Models it does not fit are left out.
 - Some repositories tagged as adapters are full models with the adapter merged in. The
   tab leaves those out; find them with search.
 - In Library, "Made with" appears when the adapter names a different model than the page
