@@ -1243,6 +1243,7 @@ void MainWindow::dropBackendConnection() {
 void MainWindow::offerGpuSetup() {
     // Never over the welcome screen or another dialog; the next report or launch asks instead.
     if (verificationRun() || m_startupPage || !Greeting::nameAsked() || QApplication::activeModalWidget() ||
+        m_settingsWindow->isVisible() ||
         !m_backendClient->isReady() || !GpuSetupDialog::shouldAsk(QSettings(), m_runtimeReport)) return;
     QSettings().setValue("gpu/setupOffered", true);
     const auto report = m_runtimeReport;

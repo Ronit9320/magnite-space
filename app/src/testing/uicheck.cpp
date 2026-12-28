@@ -1527,6 +1527,7 @@ int runUiCheck(const QString &captures) {
     if (qEnvironmentVariableIsSet("MAGNITE_SEARCH_CHECK")) return (runSearchIndexChecks() + runSearchPaletteChecks(captures)) ? 1 : 0;
     if (qEnvironmentVariableIsSet("MAGNITE_HOMEPANEL_CHECK")) return runHomeChecks(captures) ? 1 : 0;
     if (qEnvironmentVariableIsSet("MAGNITE_THEMEFADE_CHECK")) return runThemeFadeChecks() ? 1 : 0;
+    if (qEnvironmentVariableIsSet("MAGNITE_SETTINGS_THEME_CHECK")) return (runSettingsThemeChecks(captures) + runSettingsFrameChecks(captures)) ? 1 : 0;
     if (qEnvironmentVariableIsSet("MAGNITE_SMOOTHWHEEL_CHECK")) return runSmoothWheelChecks() ? 1 : 0;
     if (qEnvironmentVariableIsSet("MAGNITE_UIKIT_CHECK")) return runUiKitChecks(captures) ? 1 : 0;
     if (qEnvironmentVariableIsSet("MAGNITE_BLUEPRINTS_LIVE_CHECK")) {
@@ -2719,6 +2720,7 @@ int runUiCheck(const QString &captures) {
     failures+=runWindowChromeChecks();
     failures+=runBehaviourChecks();
     failures+=runSettingsChecks(&client,QString());
+    failures+=runSettingsThemeChecks(QString())+runSettingsFrameChecks(QString());
     {
         // Training workspace (Task 6.1): runs list | run view | inspector, after the mockup's Training artboard.
         // Runs in every --ui-check; MAGNITE_TRAINING_DESIGN_CHECK runs it alone.

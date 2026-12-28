@@ -1,12 +1,13 @@
 #pragma once
 #include <QDialog>
+#include <QPointer>
+#include <QShortcut>
 class SettingsPanel;
 class Button;
 
 namespace Ui {
 Button *dialogCloseButton(QDialog *dialog, QWidget *parent = nullptr);
 }
-class QPropertyAnimation;
 
 // A modal utility window keeps the workspace and its current selection underneath.
 // Paint the opaque surface explicitly: translucent native windows do not reliably
@@ -23,6 +24,8 @@ class SettingsDetailDialog : public QDialog {
     void paintEvent(QPaintEvent* event) override;
 };
 
+// A large dialog drawn inside the workspace window, over a scrim. It is deliberately not a window of its own:
+// Qt cannot tell a Wayland compositor "no title bar", and some then put theirs above this frame.
 class SettingsWindow : public QDialog {
     Q_OBJECT
   public:
@@ -32,21 +35,23 @@ class SettingsWindow : public QDialog {
     SettingsWindow(QWidget* panel, const QString& title, const QString& name, QWidget* parent);
     void openSettings();
     void openWindow() { openSettings(); }
-    bool motionRunning() const;
-  public slots:
-    void done(int result) override;
 
   protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
     void paintEvent(QPaintEvent* event) override;
+    void hideEvent(QHideEvent* event) override;
+    void keyPressEvent(QKeyEvent* event) override;
+    bool focusNextPrevChild(bool next) override;
 
   private:
     void setUp(QWidget* panel);
     void positionWindow();
-    void animate(bool closing, int result = Rejected);
+    void focusInside();
+    void keepFocus(QWidget* now);
     QWidget* m_scrim;
-    QPropertyAnimation* m_fade;
-    bool m_finishing = false;
-    int m_finishResult = Rejected;
-    QSize m_preferred{960, 720};   // the size it opens at when the screen and the workspace allow
+    QSize m_preferred{960, 720};   // the size it opens at when the workspace allows
+    // While open, the workspace behind behaves as behind a modal window.
+    QList<QPointer<QShortcut>> m_heldShortcuts;
+    QPointer<QWidget> m_lastFocus;     // inside this dialog
+    QPointer<QWidget> m_returnFocus;   // in the workspace
 };

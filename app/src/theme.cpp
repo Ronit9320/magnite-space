@@ -58,7 +58,8 @@ void applyWindowSheet(QWidget *window) {
 }
 
 // Gives windows created later (startup notices, parentless dialogs) the current sheet
-// before they are first laid out.
+// before they are first laid out. A window later placed inside another gives its copy up:
+// theme changes reach only windows, so the copy would keep the old theme.
 class WindowSheetFilter : public QObject {
 public:
     using QObject::QObject;
@@ -66,6 +67,13 @@ protected:
     bool eventFilter(QObject *object, QEvent *event) override {
         if (event->type() == QEvent::Polish && !windowSheet.isEmpty() && object->isWidgetType())
             applyWindowSheet(static_cast<QWidget *>(object));
+        if (event->type() == QEvent::ParentChange && object->property(kThemeSheetProperty).toBool()) {
+            auto *widget = static_cast<QWidget *>(object);
+            if (widget->parentWidget()) {
+                widget->setProperty(kThemeSheetProperty, QVariant());
+                widget->setStyleSheet(QString());
+            }
+        }
         return false;
     }
 };

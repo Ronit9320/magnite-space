@@ -60,6 +60,10 @@ GitHub address changed. Install it by hand once; the data format is the same.
 - A GGUF model that llama.cpp cannot open names its architecture in the message.
 - Training estimates and the default embedding model no longer count on an NVIDIA
   card that the installed PyTorch cannot use.
+- Settings → Storage & privacy keeps up with a light/dark switch; its cards and
+  headings used to stay in the old theme.
+- Settings opens inside the main window, so no window manager adds a second title
+  bar above it.
 
 ## v0.2-preview — magnite-spacev0.2
 

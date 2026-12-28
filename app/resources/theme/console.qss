@@ -13,6 +13,7 @@ QCheckBox::indicator:disabled { background: @insetBackground; }
 QWidget { font-family: @bodyFont; font-size: 13px; color: @textPrimary; }
 QMainWindow { background: @canvasBackground; }
 QDialog { background: @canvasBackground; }
+QDialog[inWindowDialog="true"] { background: transparent; }
 QWidget#startupPage { background: @canvasBackground; }
 QFrame#runtimeSetup { background: @surfaceFill; border-radius: 14px; }
 QLabel#startupStatus { color: @textSecondary; }
