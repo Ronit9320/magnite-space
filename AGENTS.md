@@ -74,3 +74,5 @@ The Tool mode selftest needs Node 22.19+ and the Pi bridge packages (`npm ci --i
 ## Docs
 
 Architecture, implementation plans, process maps, and analysis reports live in `docs/development/`. Within that directory, `app.md` and `BUILD_PLAN.md` remain gitignored (local-only) — they won't exist in fresh clones. Public instructions live in `README.md`, `CONTRIBUTING.md`, `docs/`, and `RELEASE_CHECKLIST.md`. The release scope excludes hosted inference and cloud training.
+
+For Magnite implementation plans and their short briefs, use the [Magnite implementation plan skill](.agents/skills/magnite-implementation-plan/SKILL.md). Agents without skill discovery can read the file directly.
