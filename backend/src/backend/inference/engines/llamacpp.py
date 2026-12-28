@@ -26,13 +26,17 @@ class GraphicsLoadError(RuntimeError):
     """Both the automatic offload and the zero-layer retry failed."""
 
 
+class _AdapterRefused(RuntimeError):
+    """llama.cpp loaded the model but not the adapter."""
+
+
 class LlamaCppEngine(BaseEngine):
     """In-process llama.cpp engine via llama-cpp-python. Requires a GGUF file."""
 
     name = "llamacpp"
 
     def __init__(self, model_ref: str, n_ctx: int = DEFAULT_CONTEXT, n_threads: int = 0,
-                 n_gpu_layers: int = 0, fit_gpu: bool = False, use_gpu: bool = True):
+                 n_gpu_layers: int = 0, fit_gpu: bool = False, use_gpu: bool = True, lora_path: str = ""):
         super().__init__(model_ref)
         self.n_ctx = n_ctx
         self.n_threads = n_threads
@@ -40,6 +44,7 @@ class LlamaCppEngine(BaseEngine):
         # Choose n_gpu_layers at load time from the model's size and the free GPU memory.
         self.fit_gpu = fit_gpu
         self.use_gpu = use_gpu
+        self.lora_path = lora_path   # a GGUF adapter, applied for as long as the model is loaded
         self._llm = None
 
     @staticmethod
@@ -107,8 +112,8 @@ class LlamaCppEngine(BaseEngine):
             if trained.isdigit() and int(trained) > 0:
                 self.n_ctx = min(self.n_ctx, int(trained))
             if self.fit_gpu:
-                self.n_gpu_layers = (layers_that_fit(parse_metadata(metadata), weights_bytes(path), self.n_ctx,
-                                                     free_gpu_bytes())
+                weights = weights_bytes(path) + (os.path.getsize(self.lora_path) if self.lora_path else 0)
+                self.n_gpu_layers = (layers_that_fit(parse_metadata(metadata), weights, self.n_ctx, free_gpu_bytes())
                                      if llama_cpp.llama_supports_gpu_offload() else 0)
             self._llm = self._create(llama_cpp.Llama, path)
         self._loaded = True
@@ -117,18 +122,31 @@ class LlamaCppEngine(BaseEngine):
         options = dict(model_path=path, n_ctx=self.n_ctx, n_threads=self.n_threads or None, verbose=False)
         if not self.use_gpu:   # with no layers on the card, llama.cpp would still use it for long prompts
             options.update(offload_kqv=False, op_offload=False)
+        if self.lora_path:
+            options.update(lora_path=self.lora_path)
+
+        def create(layers: int):
+            llm = factory(n_gpu_layers=layers, **options)
+            # The binding misses llama.cpp refusing an adapter: it keeps a null pointer, and generating would crash.
+            if self.lora_path and not llm._lora_adapter:
+                llm.close()
+                raise _AdapterRefused(f"This adapter could not be applied to {os.path.basename(path)}.")
+            return llm
+
         try:
-            return factory(n_gpu_layers=self.n_gpu_layers, **options)
-        except ValueError:
+            return create(self.n_gpu_layers)
+        except (ValueError, _AdapterRefused) as exc:
             message = (f"llama.cpp could not load this model with a {self.n_ctx:,}-token context. If memory is "
                        "short, choose a smaller Context size in Settings → Runtime.")
             if self.fit_gpu and self.n_gpu_layers:
                 # Free GPU memory is only an estimate: the processor can still run the model.
                 self.n_gpu_layers = 0
                 try:
-                    return factory(n_gpu_layers=0, **options)
+                    return create(0)
                 except ValueError:
                     raise GraphicsLoadError(message + " You can also turn off the Graphics card there.") from None
+            if isinstance(exc, _AdapterRefused):
+                raise
             raise RuntimeError(message) from None
 
     def _ensure(self):

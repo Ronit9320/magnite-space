@@ -17,9 +17,10 @@ from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, ValidationError
 
-from backend.adapters.hub import (MAX_OFFSET, base_is_downloaded, gguf_files, gguf_path, install_adapter,
-                                  install_gguf_adapter, is_gguf, list_hub_adapters, repo_files)
-from backend.adapters.schemas import AdapterRecord
+from backend.adapters.hub import (MAX_OFFSET, base_is_downloaded, gguf_files, install_adapter,
+                                  install_gguf_adapter, list_hub_adapters, repo_files)
+from backend.adapters.gguf_models import models_for
+from backend.adapters.schemas import AdapterRecord, gguf_path, is_gguf
 from backend.adapters.validation import validate_weights
 from backend.adapters.store import AdapterStore
 from backend.inference.supervisor import get_supervisor
@@ -334,6 +335,18 @@ def get_adapter(adapter_id: str):
     if rec is None:
         raise HTTPException(status_code=404, detail=f"No adapter '{adapter_id}'")
     return _with_status(rec)
+
+
+@router.get("/{adapter_id}/models")
+def adapter_models(adapter_id: str):
+    """The GGUF models in the Library that a GGUF adapter can be used with, the ones it was made for first."""
+    rec = _get_store().get(adapter_id)
+    if rec is None:
+        raise HTTPException(status_code=404, detail=f"No adapter '{adapter_id}'")
+    if not is_gguf(rec):
+        raise HTTPException(status_code=400, detail="This adapter only runs on the model it was trained on.")
+    from backend.routes.models import _get_registry
+    return models_for(_get_registry().list_models(), rec)
 
 
 def _remove_local(rec: AdapterRecord) -> None:

@@ -10,7 +10,7 @@ from contextlib import contextmanager, aclosing
 from pathlib import Path
 from typing import Optional
 
-from backend.adapters.schemas import AdapterRecord
+from backend.adapters.schemas import AdapterRecord, gguf_path, is_gguf
 from backend.adapters.store import AdapterStore
 from backend.inference.engines.base import BaseEngine
 from backend.inference.engines.llamacpp import DEFAULT_CONTEXT, LlamaCppEngine
@@ -148,13 +148,22 @@ class InferenceSupervisor:
             raise ValueError(f"Unsupported inference engine: {engine_name}")
         return self.llamacpp_engine(model_ref, self.llamacpp_context())
 
-    def llamacpp_engine(self, model_ref: str, n_ctx: int) -> LlamaCppEngine:
+    def _engine_for(self, name: str, ref: str, adapter: AdapterRecord | None) -> BaseEngine:
+        """The engine for a model and, if there is one, its adapter: the adapter's format decides."""
+        if adapter is None:
+            return self.make_engine(name, ref)
+        if is_gguf(adapter):
+            return self.llamacpp_engine(ref, self.llamacpp_context(), lora_path=str(gguf_path(adapter)))
+        return TorchPeftEngine(ref, adapter.path)
+
+    def llamacpp_engine(self, model_ref: str, n_ctx: int, **options) -> LlamaCppEngine:
         """Chat and Blueprint steps both load GGUF models through here, so both follow the graphics card switch."""
         return LlamaCppEngine(
             model_ref,
             n_ctx=n_ctx,
             fit_gpu=self.has_gpu and self.llamacpp_ok and self.use_gpu,
             use_gpu=self.use_gpu,
+            **options,
         )
 
     def _resolve_engine(self, requested: str | None, model_ref: str | None = None) -> tuple[str, str]:
@@ -271,22 +280,23 @@ class InferenceSupervisor:
             return
         name, ref, adapter = previous
         try:
-            engine = TorchPeftEngine(ref, adapter.path) if adapter is not None else self.make_engine(name, ref)
+            engine = self._engine_for(name, ref, adapter)
             engine.load()
         except Exception as exc:  # noqa: BLE001
             logger.warning("Could not restore the previous model %s after a failed load: %s", ref, exc)
             return
         self._engine, self.model_ref, self.active_adapter = engine, ref, adapter
 
-    def activate_adapter(self, adapter_id: str, cancelled=None) -> AdapterRecord:
+    def activate_adapter(self, adapter_id: str, cancelled=None, model: str = "") -> AdapterRecord:
         with self.operation():
-            return self._activate_adapter(adapter_id, cancelled)
+            return self._activate_adapter(adapter_id, cancelled, model)
 
-    def _activate_adapter(self, adapter_id: str, cancelled=None) -> AdapterRecord:
-        """Activate a trained adapter for inference, restarting the engine.
+    def _activate_adapter(self, adapter_id: str, cancelled=None, model: str = "") -> AdapterRecord:
+        """Activate an adapter for inference, restarting the engine.
 
-        The adapter is loaded on top of its base model via transformers + PEFT
-        (the 'torch' engine). Any currently-loaded plain model is unloaded first.
+        A PEFT adapter is loaded on top of its base model via transformers + PEFT (the 'torch' engine).
+        A GGUF one runs with llama.cpp on `model`, a GGUF model in the Library, or on the one it was last
+        used with. Any currently-loaded model is unloaded, but only after every check passed.
         """
         if self._adapter_store is None:
             raise RuntimeError("Adapter store not initialized")
@@ -297,22 +307,13 @@ class InferenceSupervisor:
             raise ValueError(
                 f"Adapter '{rec.name}' cannot be used (missing files on disk)"
             )
-        if not self.torch_peft_ok:
-            raise TorchUnavailable()
-        # Even a pinned value goes through the offline resolver: records imported before imports stripped it can
-        # still carry an archive-chosen name. A pinned local directory is returned unchanged.
-        if rec.meta.get("hub"):
-            base = self._hub_adapter_base(rec)
-        else:
-            base = resolve_base_offline(rec.meta.get("resolved_base_model") or rec.base_model)
-        if os.path.isabs(base) and not os.path.isdir(base):
-            raise ValueError(f"Adapter base snapshot is unavailable: {base}")
+        base, chosen = self._gguf_adapter_base(rec, model) if is_gguf(rec) else (self._peft_adapter_base(rec), "")
 
         previous = self._snapshot()
         self._unload()
         engine = None
         try:
-            engine = TorchPeftEngine(base, rec.path)
+            engine = self._engine_for("", base, rec)
             if cancelled is not None and cancelled.is_set():
                 raise RuntimeError("Adapter loading cancelled")
             engine.load()
@@ -325,8 +326,48 @@ class InferenceSupervisor:
             raise
         self._engine = engine
         self.model_ref = base
+        if chosen and rec.meta.get("model") != chosen:
+            rec = rec.model_copy(update={"meta": {**rec.meta, "model": chosen}})
+            try:
+                self._adapter_store.upsert(rec)
+            except Exception as exc:  # noqa: BLE001 -- it is loaded: forgetting the choice is no reason to fail
+                logger.warning("Could not remember the model for adapter %s: %s", rec.name, exc)
         self.active_adapter = rec
         return rec
+
+    def _peft_adapter_base(self, rec: AdapterRecord) -> str:
+        if not self.torch_peft_ok:
+            raise TorchUnavailable()
+        # Even a pinned value goes through the offline resolver: records imported before imports stripped it can
+        # still carry an archive-chosen name. A pinned local directory is returned unchanged.
+        if rec.meta.get("hub"):
+            base = self._hub_adapter_base(rec)
+        else:
+            base = resolve_base_offline(rec.meta.get("resolved_base_model") or rec.base_model)
+        if os.path.isabs(base) and not os.path.isdir(base):
+            raise ValueError(f"Adapter base snapshot is unavailable: {base}")
+        return base
+
+    def _gguf_adapter_base(self, rec: AdapterRecord, model: str) -> tuple[str, str]:
+        """(path, Library ID) of the GGUF model to run an adapter on, checked to fit it."""
+        from backend.adapters.gguf_fit import misfit
+        from backend.adapters.gguf_models import gguf_model_file
+        from backend.routes.models import _get_registry
+
+        if not self.llamacpp_ok:
+            raise ValueError("GGUF adapters need llama.cpp, which is not installed.")
+        if not gguf_path(rec).is_file():
+            raise ValueError(f"Adapter '{rec.name}' cannot be used (missing files on disk)")
+        record = _get_registry().get_model(model or str(rec.meta.get("model") or ""))
+        file = gguf_model_file(record) if record is not None else None
+        if file is None:
+            if not model:   # nothing remembered, or that model is gone
+                raise ValueError("Choose a model for this adapter.")
+            raise ValueError(f"{record.name} has no GGUF weights on this computer." if record is not None
+                             else f"Model is no longer registered: {model}")
+        if reason := misfit(gguf_path(rec), file, record.name):
+            raise ValueError(reason)
+        return record.path, record.id
 
     @staticmethod
     def _hub_adapter_base(rec: AdapterRecord) -> str:

@@ -1,11 +1,28 @@
 """GGUF adapters: whether one fits a model, and running it with llama.cpp."""
+import asyncio
+import os
 from pathlib import Path
 import struct
 import tempfile
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
 
 from backend.adapters.gguf_fit import check_adapter_file, misfit, read_tensors
+from backend.adapters.schemas import AdapterRecord
+from backend.adapters.store import AdapterStore
+from backend.inference.engines.llamacpp import GraphicsLoadError, LlamaCppEngine
+from backend.models.registry import ModelRegistry
+from backend.models.schemas import ModelRecord
+from backend.models.store import ModelStore
+from backend.routes import adapters as adapter_routes
+from backend.routes import inference as inference_routes
+from backend.routes import models as model_routes
+from backend.server import app
 from gguf_files import text, write_adapter, write_gguf, write_model
+from test_regressions import FakeEngine, supervisor
 
 EMBEDDING = "token_embd.weight"
 
@@ -105,6 +122,314 @@ class AdapterFile(Folder):
                 path = self.root / f"{label}.gguf"
                 path.write_bytes((b"GGUF" + struct.pack("<IQQ", 3, 2**60, 0) if not data else start + data) + b"\0" * 64)
                 self.refused(path, "This adapter file is damaged or incomplete.")
+
+
+class FakeLlama:
+    """Stands in for llama_cpp.Llama. `refuse` is what llama.cpp does with an adapter it cannot apply:
+    the constructor succeeds and leaves a null pointer behind."""
+    made: list = []
+    refuse = False
+    short_of_memory = False
+
+    def __init__(self, **options):
+        self.options, self.closed = options, False
+        self.metadata = {"general.architecture": "llama", "llama.context_length": "4096"}
+        if options.get("vocab_only"):
+            return
+        type(self).made.append(self)
+        if type(self).short_of_memory and options["n_gpu_layers"]:
+            raise ValueError("Failed to create llama_context")
+        self._lora_adapter = (None if not options.get("lora_path") else 0 if type(self).refuse else 1)
+
+    def close(self):
+        self.closed = True
+
+
+class Engine(Folder):
+    def setUp(self):
+        super().setUp()
+        self.model = write_model(self.root / "Tiny.gguf")
+        self.lora = write_adapter(self.root / "lora.gguf")
+        self.llama = type("Fake", (FakeLlama,), {"made": []})
+        module = SimpleNamespace(Llama=self.llama, llama_supports_gpu_offload=lambda: True)
+        self.enterContext(patch.dict("sys.modules", llama_cpp=module))
+
+    def engine(self, **options):
+        return LlamaCppEngine(str(self.model), lora_path=str(self.lora), **options)
+
+    def test_the_adapter_is_loaded_with_the_model(self):
+        self.engine().load()
+        self.assertEqual(self.llama.made[0].options["lora_path"], str(self.lora))
+        self.llama.made.clear()
+        LlamaCppEngine(str(self.model)).load()
+        self.assertNotIn("lora_path", self.llama.made[0].options)   # it would turn off memory mapping
+
+    def test_a_refused_adapter_is_an_error_and_never_generates(self):
+        self.llama.refuse = True
+        engine = self.engine()
+        with self.assertRaisesRegex(RuntimeError, "This adapter could not be applied to Tiny.gguf."):
+            engine.load()
+        self.assertTrue(self.llama.made[0].closed)
+        self.assertIsNone(engine._llm)
+
+    def test_the_processor_retry_keeps_the_adapter(self):
+        self.llama.short_of_memory = True
+        with patch("backend.inference.gguf.free_gpu_bytes", return_value=2**40):
+            self.engine(fit_gpu=True).load()
+        self.assertEqual([(m.options["n_gpu_layers"], m.options["lora_path"]) for m in self.llama.made],
+                         [(-1, str(self.lora)), (0, str(self.lora))])
+
+    def test_an_adapter_the_card_has_no_room_for_is_tried_on_the_processor(self):
+        self.llama.refuse = True   # llama.cpp reports a full card the same way as a wrong adapter
+        with patch("backend.inference.gguf.free_gpu_bytes", return_value=2**40), \
+                self.assertRaisesRegex(RuntimeError, "could not be applied") as caught:
+            self.engine(fit_gpu=True).load()
+        self.assertNotIsInstance(caught.exception, GraphicsLoadError)
+        self.assertEqual([m.options["n_gpu_layers"] for m in self.llama.made], [-1, 0])
+        self.assertTrue(all(m.closed for m in self.llama.made))
+
+    def test_the_fit_counts_the_adapter(self):
+        with patch("backend.inference.gguf.free_gpu_bytes", return_value=2**40), \
+                patch("backend.inference.gguf.layers_that_fit", return_value=-1) as fit:
+            self.engine(fit_gpu=True).load()
+        self.assertEqual(fit.call_args.args[1], self.model.stat().st_size + self.lora.stat().st_size)
+
+
+class Service(Folder):
+    """The supervisor and the routes, with real files and stand-in engines."""
+
+    def setUp(self):
+        super().setUp()
+        self.enterContext(patch.dict(os.environ, {"MAGNITE_HOME": str(self.root / "home")}))
+        self.models = ModelStore(str(self.root / "home" / "models.db"))
+        self.registry = ModelRegistry(self.models, str(self.root / "hub"))
+        self.addCleanup(self.registry.shutdown)
+        self.store = AdapterStore(str(self.root / "home" / "adapters.db"))
+        self.sup = supervisor()
+        self.sup.set_adapter_store(self.store)
+        self.sup.torch_peft_ok = False   # GGUF adapters must not need PyTorch
+        self.working = self.sup._engine = FakeEngine("working")
+        self.sup.model_ref = "working"
+        self.built = []
+        self.enterContext(patch.object(model_routes, "_registry", self.registry))
+        self.enterContext(patch.object(adapter_routes, "_store", self.store))
+        self.enterContext(patch.object(adapter_routes, "get_supervisor", return_value=self.sup))
+        self.enterContext(patch.object(inference_routes, "get_supervisor", return_value=self.sup))
+        self.fails = lambda options: False
+
+        def build(ref, **options):
+            engine = FakeEngine(ref)
+            engine.name, engine.options = "llamacpp", options
+            if self.fails(options):
+                def load():
+                    raise RuntimeError("no memory")
+                engine.load = load
+            self.built.append(engine)
+            return engine
+        self.enterContext(patch("backend.inference.supervisor.LlamaCppEngine", side_effect=build))
+        self.client = TestClient(app)
+        self.model = self.add_model("Tiny", base="org/Base")
+        self.adapter = self.add_adapter("lora")
+
+    def add_model(self, name, *, ref="", **options):
+        path = write_model(self.root / "models" / f"{name}.gguf", **options)
+        record = ModelRecord(id=f"local:{name}", name=name, source="local", ref=ref or path.name, path=str(path),
+                             size_mb=4)
+        self.models.upsert(record)
+        return record
+
+    def add_adapter(self, identifier, *, base="org/Base", meta=None, **options):
+        folder = self.root / "home" / "adapters" / "hub" / identifier
+        write_adapter(folder / "x.gguf", **options)
+        record = AdapterRecord(id=identifier, name=identifier, base_model=base, path=str(folder),
+                               meta={"format": "gguf", "file": "x.gguf", "hub": {"repo": "a/x"}, **(meta or {})})
+        self.store.upsert(record)
+        return record
+
+    def use(self, adapter="lora", **body):
+        return self.client.post("/inference/adapter", json={"adapter_id": adapter, **body})
+
+    def test_a_gguf_adapter_runs_with_llama_cpp_on_the_chosen_model(self):
+        reply = self.use(model="local:Tiny")
+        self.assertEqual(reply.status_code, 200, reply.text)
+        self.assertEqual(reply.json()["active_adapter_id"], "lora")
+        self.assertEqual(self.built[0].model_ref, self.model.path)
+        self.assertEqual(self.built[0].options["lora_path"], str(Path(self.adapter.path) / "x.gguf"))
+        self.assertEqual(self.store.get("lora").meta["model"], "local:Tiny")
+        self.assertEqual(self.sup.model_ref, self.model.path)
+
+    def test_the_last_model_is_remembered_and_a_missing_one_is_asked_for(self):
+        reply = self.use()
+        self.assertEqual((reply.status_code, reply.json()["detail"]), (400, "Choose a model for this adapter."))
+        self.use(model="local:Tiny")
+        self.assertEqual(self.use().status_code, 200)
+        self.models.delete("local:Tiny")
+        reply = self.use()
+        self.assertEqual((reply.status_code, reply.json()["detail"]), (400, "Choose a model for this adapter."))
+        self.assertEqual(self.use(model="local:Gone").status_code, 400)
+
+    def test_a_wrong_model_is_refused_while_the_working_one_stays(self):
+        self.add_model("Other", arch="qwen3")
+        reply = self.use(model="local:Other")
+        self.assertEqual((reply.status_code, reply.json()["detail"]),
+                         (400, "This adapter is for llama models. Other is a qwen3 model."))
+        (Path(self.adapter.path) / "x.gguf").unlink()
+        self.assertEqual(self.use(model="local:Tiny").status_code, 400)
+        self.assertIs(self.sup._engine, self.working)
+        self.assertEqual(self.built, [])
+        self.assertNotIn("model", self.store.get("lora").meta)
+
+    def test_a_failed_load_brings_back_the_model_and_its_adapter(self):
+        self.use(model="local:Tiny")
+        self.add_adapter("second")
+        self.fails = lambda options: "second" in options.get("lora_path", "")
+        self.assertGreaterEqual(self.use("second", model="local:Tiny").status_code, 400)
+        self.assertEqual(self.sup.active_adapter.id, "lora")
+        self.assertIn(str(Path("lora") / "x.gguf"), self.sup._engine.options["lora_path"])
+        self.assertNotIn("model", self.store.get("second").meta)
+
+    def test_a_standard_adapter_still_starts_torch_and_is_brought_back(self):
+        self.sup.torch_peft_ok = True
+        folder = self.root / "peft"
+        folder.mkdir()
+        self.store.upsert(AdapterRecord(id="peft", name="peft", base_model="b", path=str(folder)))
+        with patch("backend.inference.supervisor.TorchPeftEngine", side_effect=lambda *a: FakeEngine(a[0])) as torch, \
+                patch("backend.inference.supervisor.resolve_base_offline", return_value=str(folder)):
+            self.assertEqual(self.use("peft").status_code, 200)
+            self.fails = lambda options: True
+            self.assertGreaterEqual(self.use(model="local:Tiny").status_code, 400)
+        self.assertEqual([call.args for call in torch.call_args_list], [(str(folder), str(folder))] * 2)
+        self.assertEqual(self.sup.active_adapter.id, "peft")
+
+    def test_a_plain_model_clears_the_adapter(self):
+        self.use(model="local:Tiny")
+        self.sup.load_model("local:Tiny")
+        self.assertIsNone(self.sup.active_adapter)
+        self.assertNotIn("lora_path", self.built[-1].options)
+
+    def test_deleting_the_active_adapter_unloads_it(self):
+        self.use(model="local:Tiny")
+        self.assertEqual(self.client.delete("/adapters/lora").status_code, 204)
+        self.assertIsNone(self.sup._engine)
+        self.assertFalse(Path(self.adapter.path).exists())
+        self.assertTrue(Path(self.model.path).exists())
+
+    def choices(self, adapter="lora"):
+        reply = self.client.get(f"/adapters/{adapter}/models")
+        self.assertEqual(reply.status_code, 200, reply.text)
+        return reply.json()
+
+    def test_the_models_an_adapter_can_be_used_with(self):
+        self.add_model("Another")
+        self.add_model("Wrong", arch="qwen3")
+        self.models.upsert(ModelRecord(id="ollama:x", name="x", source="ollama", ref="x", path="x"))
+        self.models.upsert(ModelRecord(id="local:gone", name="gone", source="local", ref="g", path="/gone.gguf"))
+        data = self.choices()
+        self.assertEqual(data["models"], [{"id": "local:Tiny", "name": "Tiny", "size_mb": 4.0, "same_base": True},
+                                          {"id": "local:Another", "name": "Another", "size_mb": 4.0,
+                                           "same_base": False}])
+        self.assertEqual((data["others"], data["selected"]), (1, ""))
+        self.assertEqual(data["reason"], "This adapter is for llama models. Wrong is a qwen3 model.")
+        self.use(model="local:Another")
+        self.assertEqual(self.choices()["selected"], "local:Another")
+        self.models.delete("local:Another")
+        self.assertEqual(self.choices()["selected"], "")
+
+    def test_the_same_model_is_recognised_by_its_repository_and_file_name(self):
+        for name, ref, same in (("a", "org/base", True), ("b", "quants/Base-GGUF", True),
+                                ("c", "quants/org_Base-i1-GGUF", True), ("d", "Base-Q4_K_M.gguf", True),
+                                ("e", "a/x", True), ("f", "quants/Base-abliterated-GGUF", False),
+                                ("g", "quants/Other-GGUF", False)):
+            self.add_model(name, ref=ref)
+            found = {m["id"]: m["same_base"] for m in self.choices()["models"]}
+            self.assertEqual(found[f"local:{name}"], same, ref)
+
+    def test_only_gguf_adapters_have_models_to_choose(self):
+        self.store.upsert(AdapterRecord(id="peft", name="peft", base_model="b", path="/x"))
+        self.assertEqual(self.client.get("/adapters/peft/models").status_code, 400)
+        self.assertEqual(self.client.get("/adapters/none/models").status_code, 404)
+
+
+def tiny_model() -> Path | None:
+    """A tiny real GGUF model, if this computer already has it. Never downloaded here."""
+    from huggingface_hub import scan_cache_dir
+    try:
+        for repo in scan_cache_dir().repos:
+            if repo.repo_id == "aladar/tiny-random-LlamaForCausalLM-GGUF":
+                return next(iter(sorted(repo.repo_path.rglob("*.gguf"))), None)
+    except Exception:  # noqa: BLE001 -- no cache
+        pass
+    return None
+
+
+class RealLlama(Folder):
+    """What llama.cpp really does with adapters that fit and ones that do not."""
+
+    def setUp(self):
+        super().setUp()
+        if not LlamaCppEngine.is_available():
+            self.skipTest("llama.cpp is not installed")
+        self.model = tiny_model()
+        if self.model is None:
+            self.skipTest("the tiny GGUF model is not in the cache")
+        self.name = "blk.0.attn_q.weight"
+        self.shape = read_tensors(self.model).shapes[self.name]
+
+    def adapter(self, name="", shape=None, arch="llama", **metadata):
+        name, (width, out) = name or self.name, shape or self.shape
+        count = getattr(self, "count", 0)
+        self.count = count + 1
+
+        def fill(tensor, size):
+            return struct.pack(f"<{size}f", *((0.5 if i % 3 else -0.7) for i in range(size)))
+        return write_gguf(self.root / f"{count}.gguf",
+                          {"general.architecture": arch, "general.type": "adapter", "adapter.type": "lora",
+                           "adapter.lora.alpha": 64.0, **metadata},
+                          {name + ".lora_a": (width, 2), name + ".lora_b": (2, out)}, fill=fill)
+
+    def reply(self, lora=""):
+        engine = LlamaCppEngine(str(self.model), n_ctx=256, lora_path=str(lora))
+        engine.load()
+
+        async def run():
+            stream = engine.complete_stream("Once upon a time", max_tokens=12, temperature=0)
+            return "".join([part async for part in stream])
+        try:
+            return asyncio.run(run())
+        finally:
+            engine.unload()
+
+    def test_a_fitting_adapter_changes_the_reply(self):
+        adapter = self.adapter()
+        self.assertEqual(misfit(adapter, self.model), "")
+        plain = self.reply()
+        self.assertEqual(self.reply(), plain)
+        self.assertNotEqual(self.reply(adapter), plain)
+
+    def test_our_check_and_llama_cpp_agree_on_what_does_not_fit(self):
+        width, out = self.shape
+        embedding = read_tensors(self.model).shapes["token_embd.weight"]
+        damaged = self.root / "cut.gguf"
+        damaged.write_bytes(self.adapter().read_bytes()[:-16])
+        for label, adapter in {
+                "architecture": self.adapter(arch="qwen3"), "size": self.adapter(shape=(width * 2, out)),
+                "part": self.adapter(name="blk.90.attn_q.weight"), "cut": damaged,
+                "embedding": self.adapter(name="token_embd.weight", shape=embedding),
+                "suffix": write_gguf(self.root / "s.gguf", {"general.architecture": "llama", "general.type": "adapter",
+                                                            "adapter.type": "lora"}, {"x.weight": (2, 2)})}.items():
+            with self.subTest(label):
+                self.assertNotEqual(misfit(adapter, self.model), "")
+                with self.assertRaisesRegex(RuntimeError, "could not be applied"):
+                    self.reply(adapter)
+
+    def test_an_adapter_for_the_embeddings_fits_the_way_llama_cpp_wants_it(self):
+        width, vocabulary = read_tensors(self.model).shapes["token_embd.weight"]
+        name = "token_embd.weight"
+        adapter = write_gguf(self.root / "e.gguf", {"general.architecture": "llama", "general.type": "adapter",
+                                                    "adapter.type": "lora", "adapter.lora.alpha": 1.0},
+                             {name + ".lora_a": (2, vocabulary), name + ".lora_b": (2, width)})
+        self.assertEqual(misfit(adapter, self.model), "")
+        self.reply(adapter)
 
 
 if __name__ == "__main__":

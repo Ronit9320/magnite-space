@@ -35,15 +35,6 @@ def hub_adapter_id(repo: str, file: str = "") -> str:
     return "hub-" + hashlib.sha256(key.encode("utf-8")).hexdigest()[:12]
 
 
-def is_gguf(rec: AdapterRecord) -> bool:
-    """Whether llama.cpp runs this adapter, on a GGUF model. All others are PEFT adapters."""
-    return rec.meta.get("format") == "gguf"
-
-
-def gguf_path(rec: AdapterRecord) -> Path:
-    return Path(rec.path) / str(rec.meta.get("file") or "")
-
-
 def gguf_name(repo: str, file: str) -> str:
     stem = PurePosixPath(file).stem
     return repo.rsplit("/", 1)[-1] if _GENERIC_NAME.fullmatch(stem) else stem

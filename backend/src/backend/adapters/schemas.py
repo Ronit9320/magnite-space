@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from pathlib import Path
 
 from pydantic import BaseModel, Field
 
@@ -23,3 +24,12 @@ class AdapterRecord(BaseModel):
     meta: dict = Field(default_factory=dict)
     status: str = "ready"
     missing: bool = False   # a linked adapter's files are gone (computed, not stored)
+
+
+def is_gguf(rec: AdapterRecord) -> bool:
+    """Whether llama.cpp runs this adapter, on a GGUF model. All others are PEFT adapters."""
+    return rec.meta.get("format") == "gguf"
+
+
+def gguf_path(rec: AdapterRecord) -> Path:
+    return Path(rec.path) / str(rec.meta.get("file") or "")

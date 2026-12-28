@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 from huggingface_hub.errors import RepositoryNotFoundError
 
 from backend.adapters import hub
-from backend.adapters.schemas import AdapterRecord
+from backend.adapters.schemas import AdapterRecord, gguf_path, is_gguf
 from backend.adapters.store import AdapterStore
 from backend.models.registry import ModelRegistry
 from backend.models.schemas import ModelRecord, model_id
@@ -364,8 +364,8 @@ class DownloadingGguf(PullFixture):
         self.assertEqual((record.rank, record.alpha, record.target_modules), (2, 4, "attn_q"))
         self.assertEqual(record.meta, {"format": "gguf", "file": "Tuned-lora-f16.gguf",
                                        "hub": {"repo": "a/both", "revision": "rev9", "file": self.FILE}})
-        self.assertTrue(hub.is_gguf(record))
-        self.assertEqual(hub.gguf_path(record).read_bytes(), self.source.read_bytes())
+        self.assertTrue(is_gguf(record))
+        self.assertEqual(gguf_path(record).read_bytes(), self.source.read_bytes())
         self.assertEqual(sorted(p.name for p in Path(record.path).iterdir()), ["README.md", "Tuned-lora-f16.gguf"])
         self.assertEqual(self.leftovers(), ([], []))
         self.assertEqual(self.models.list(), [])
@@ -393,7 +393,7 @@ class DownloadingGguf(PullFixture):
         before = self.source.read_bytes()
         self.source.write_bytes(b"junk")
         self.assertEqual(self.finished(self.pull("a/both", file=self.FILE))["status"], "error")
-        self.assertEqual(hub.gguf_path(self.store.get(self.id)).read_bytes(), before)
+        self.assertEqual(gguf_path(self.store.get(self.id)).read_bytes(), before)
 
     def test_a_second_download_remembers_the_chosen_model(self):
         self.finished(self.pull("a/both", file=self.FILE))
@@ -420,7 +420,7 @@ class DownloadingGguf(PullFixture):
         reply = self.client.post(f"/adapters/export/{self.id}")
         self.assertEqual((reply.status_code, reply.json()["detail"]),
                          (400, "GGUF adapters cannot be exported. Copy the file from its folder instead."))
-        hub.gguf_path(self.store.get(self.id)).unlink()
+        gguf_path(self.store.get(self.id)).unlink()
         self.assertTrue(self.client.get(f"/adapters/{self.id}").json()["missing"])
 
 
