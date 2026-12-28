@@ -269,6 +269,12 @@ QLabel#signalReading { color: @accentLabel; font-family: @headingFont; font-size
 QPushButton#historyNew { padding: 5px 10px; border: 1px solid transparent; background: transparent; font-family: @bodyFont; text-align: left; border-radius: 8px; color: @accentLabel; font-size: 12px; }
 QPushButton#historyNew:hover { background: @surfaceFillHover; }
 QPushButton#historyNew:disabled { color: @textMuted; }
+QListWidget#choiceList { background: @surfaceFill; border: 1px solid transparent; border-radius: 8px; outline: none; font-size: 13px; padding: 4px; }
+QListWidget#choiceList::item { padding: 6px 8px; border-radius: 6px; color: @textPrimary; }
+QListWidget#choiceList::item:disabled { color: @textMuted; background: transparent; }
+QListWidget#choiceList::item:hover:enabled { background: @surfaceFillHover; }
+QListWidget#choiceList::item:selected { background: @accentSelectedFill; color: @textPrimary; }
+QListWidget#choiceList:focus { border: 1px solid @accentLabel; }
 QListWidget#historyList { background: transparent; border: none; outline: none; font-family: @bodyFont; font-size: 12px; }
 QListWidget#historyList::item { padding: 4px 10px; border-radius: 8px; color: @textSecondary; border: 1px solid transparent; }
 QListWidget#historyList::item:hover { background: @surfaceFillHover; }

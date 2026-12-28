@@ -696,6 +696,7 @@ void ModelsPanel::deleteModel(const QString &modelId) {
         int dependents = 0;
         if (status == 200 && doc.isArray()) {
             for (const auto &entry : doc.array()) {
+                if (entry.toObject().value("meta").toObject().value("format").toString() == "gguf") continue;   // runs on any GGUF model it fits
                 const QString base = entry.toObject().value("base_model").toString();
                 if (!base.isEmpty() && (base == id || base == ref)) ++dependents;
             }

@@ -474,20 +474,21 @@ void MainWindow::setupUi() {
     connect(m_downloads, &DownloadManager::finished, this, [this](const QString &repo, bool success, const QString &message) {
         const auto *item = m_downloads->find(repo);
         const bool cancelled = item && item->state == DownloadManager::State::Cancelled;
+        const QString name = item && !item->adapterBase.isEmpty() && !item->file.isEmpty() ? item->file.section('/', -1) : repo;
         if (success) m_libraryPanel->refreshSection("adapters");   // a new adapter, or the model one was waiting for
         if (success && item && !item->adapterBase.isEmpty()) {
-            showToast(QString("%1 downloaded.").arg(repo), "ok", "Open", [this] { openModels(ModelsTab::Library, "adapters"); });
+            showToast(QString("%1 downloaded.").arg(name), "ok", "Open", [this] { openModels(ModelsTab::Library, "adapters"); });
         } else if (success) {
             showToast(QString("%1 downloaded.").arg(repo), "ok", "Open", [this, repo] {
                 openModels(ModelsTab::Discover, repo);
             });
         } else if (cancelled) {
-            showToast(QString("Download of %1 cancelled.").arg(repo), "error", "Downloads",
+            showToast(QString("Download of %1 cancelled.").arg(name), "error", "Downloads",
                       [this] { openModels(ModelsTab::Downloads); });
         } else {
             // The backend's message says what went wrong and what to do; the action does it.
             const auto fix = item ? DownloadManager::failureAction(*item) : DownloadManager::FailureAction{};
-            const QString text = QString("Couldn't download %1. %2").arg(repo, message);
+            const QString text = QString("Couldn't download %1. %2").arg(name, message);
             if (fix.signIn)
                 showToast(text, "error", fix.label, [this] { openHubSignIn(); });
             else if (!fix.label.isEmpty())
@@ -512,6 +513,7 @@ void MainWindow::setupUi() {
         switchPanel(PanelChat);
         m_chatPanel->tryAdapter(id, name);
     });
+    connect(m_chatPanel, &ChatPanel::findModelRequested, this, [this](const QString &repo) { openModels(ModelsTab::Discover, repo); });
     // Library shows which model is loaded and which adapter is active.
     connect(m_chatPanel, &ChatPanel::modelLoaded, m_libraryPanel, [this] { m_libraryPanel->refreshSection("adapters"); });
     connect(m_appState, &AppState::changed, m_libraryPanel, [this] {

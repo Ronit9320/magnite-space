@@ -15,8 +15,10 @@ GitHub address changed. Install it by hand once; the data format is the same.
 - A notice when a reply stops at its length limit; `finish_reason` in the local API.
 - Cancel for a running evaluation, and a What's new article in Docs.
 - An Adapters tab on every model page in Discover: LoRA adapters published on
-  Hugging Face for that model, downloaded into Library → Adapters. Only standard
-  (safetensors) adapters for now; GGUF adapters are listed but cannot be used yet.
+  Hugging Face for that model, downloaded into Library → Adapters, in standard
+  (safetensors) or GGUF format.
+- GGUF adapters in Chat: choose which of your GGUF models to use one with. The app checks
+  that it fits before the current model is unloaded.
 - GGUF models run on NVIDIA, AMD and separate Intel graphics cards in the Linux and
   Windows packages, through Vulkan, in Chat and in Blueprints. Without a usable card
   or driver they run on the processor as before. AMD and Intel cards are not tested on

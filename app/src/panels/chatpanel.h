@@ -92,6 +92,7 @@ public:
     bool startChatWith(const QString &text, bool toolMode = false);
 
 private:
+    void loadAdapter(const QString &adapterId, const QString &name, const QString &model);
     // The picker shows readable names; these map between them and backend model IDs.
     static QString displayModelName(const QJsonObject &model);
     QString selectedModelId() const;
@@ -116,6 +117,7 @@ public slots:
     void refreshEngineStatus();
     void loadModel(const QString &id);
     // Load a trained adapter on its base model (from Training's "Try in Conversation").
+    // Asks which model to use first when it is a GGUF adapter.
     void tryAdapter(const QString &adapterId, const QString &name);
     // Re-read the chat/meterStyle and chat/autoCompactPercent settings and apply them.
     void reloadContextSettings();
@@ -127,6 +129,7 @@ signals:
     void currentChatChanged(const QString &id);   // "" when a blank chat is shown
     void busyChanged(bool busy);
     void adaptersRequested();
+    void findModelRequested(const QString &repo);   // no GGUF model here fits the adapter
     // The Knowledge pane's "Manage in Models › Knowledge" link.
     void manageKnowledgeRequested();
     // The header's title menu: the window asks for the new name / confirms (ChatHistoryController).

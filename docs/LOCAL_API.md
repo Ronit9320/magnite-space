@@ -383,9 +383,10 @@ and are gone after a restart.
 | Training history/status/cancel | `GET /training/jobs`, `GET /training/status/{id}`, `POST /training/cancel/{id}` |
 | List adapters | `GET /adapters` |
 | Hugging Face adapters for a model | `GET /adapters/hub?repo=org/model&limit=12&offset=0`; pass `next_offset` as `offset` for the next page |
-| Download an adapter | `POST /adapters/pull` with `repo` and `base_model`; follow or cancel the job through `/models/pull/{job_id}` |
-| Activate / clear adapter | `POST /inference/adapter` with `adapter_id`; empty string clears |
-| Export / download | `POST /adapters/export/{id}`, then GET the returned `download_path` |
+| Download an adapter | `POST /adapters/pull` with `repo` and `base_model`, and `file` for one GGUF adapter file; follow or cancel the job through `/models/pull/{job_id}` |
+| GGUF models a GGUF adapter fits | `GET /adapters/{id}/models` |
+| Activate / clear adapter | `POST /inference/adapter` with `adapter_id`; empty string clears. A GGUF adapter also takes `model`, a GGUF model's registry ID; without it the last one is used |
+| Export / download | `POST /adapters/export/{id}` (not for GGUF adapters), then GET the returned `download_path` |
 | Import / delete | `POST /adapters/import` with local ZIP `path`; `DELETE /adapters/{id}` |
 | RAG status/config | `GET /rag/status` (also reports the `embedder`, including `measured_chunks_per_s`, the speed of the last real ingest/reindex or `null`, kept in memory only, and the effective `chunking`, including `max_chunk_size`, the largest chunk in words that fits the model or `null` when unknown; clients should display these, not stored or hardcoded values, so the UI matches the parameters in use after any model change), `GET /rag/config`, `POST /rag/config` with partial settings (`model`, `truncate_dim`, `chunk_size`, `chunk_overlap`, `top_k`, `min_score`, `search_mode`). `status.search` reports the effective search `mode` (`hybrid` or `vector`), the configured `requested_mode`, whether the FTS5 `keyword_available`, and `rrf_k`. Changing the model or `truncate_dim` while documents exist returns 409; use reindex. |
 | Progress | `GET /rag/activity` reports the running ingest or reindex: `active`, `kind`, `name`, `phase` (`extracting`, `chunking`, `embedding`, `saving`), `done`, `total` (chunks) and `waiting` (queued operations). Ingests and reindexes run one at a time; a request cancelled while queued leaves immediately, and cancelling a running one stops it within one batch with nothing stored. |

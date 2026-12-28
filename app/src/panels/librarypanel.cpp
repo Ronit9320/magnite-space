@@ -2,6 +2,7 @@
 
 #include "backend_client.h"
 #include "linkedlabel.h"
+#include "panels/adapterdialogs.h"
 #include "panels/devicefilesview.h"
 #include "panels/modelcard.h"
 #include "panels/modelspanel.h"
@@ -710,6 +711,7 @@ LibraryPanel::Row LibraryPanel::adapterRow(const QJsonObject &adapter) const {
     const auto meta = adapter.value("meta").toObject();
     const auto hub = meta.value("hub").toObject();
     const QString hubRepo = hub.value("repo").toString();
+    const bool gguf = meta.value("format").toString() == "gguf";
     const bool baseMissing = !hubRepo.isEmpty() && !meta.value("base_available").toBool(true);
     row.line = !hubRepo.isEmpty() ? "From Hugging Face · " + hubRepo
         : adapter.value("training_job_id").toString().isEmpty()
@@ -726,6 +728,7 @@ LibraryPanel::Row LibraryPanel::adapterRow(const QJsonObject &adapter) const {
     row.tone = missing ? "error" : active ? "ok" : baseMissing ? "warn" : "";
     const QString method = adapter.value("method").toString().toLower();
     row.chips << (method == "qlora" ? "QLoRA" : "LoRA");
+    if (gguf) row.chips << "GGUF";
     if (rank > 0) row.chips << QString("r%1").arg(rank);
     if (adapter.value("size_mb").toDouble() > 0) row.chips << row.c4;
     row.primary = active ? "Deactivate" : "Activate";
@@ -735,9 +738,10 @@ LibraryPanel::Row LibraryPanel::adapterRow(const QJsonObject &adapter) const {
         row.facts << qMakePair(QString("Made with"), made);
     row.facts << qMakePair(hubRepo.isEmpty() ? QString("Created") : QString("Downloaded"), dateOrDash(trained));
     row.facts << qMakePair(QString("Location"), row.path.isEmpty() ? QString("—") : Linked::shortPath(row.path));
-    row.note = active ? "Active for chats that use its base model."
+    row.note = active ? (gguf ? "Active in Chat." : "Active for chats that use its base model.")
              : missing ? "Its files are gone. Put them back, or remove it here."
-             : baseMissing ? "Its base model, " + base + ", is not downloaded." : QString();
+             : baseMissing ? "Its base model, " + base + ", is not downloaded."
+             : gguf ? "Works with GGUF models of " + lastSegment(base) + "." : QString();
     row.removable = true;
     return row;
 }
@@ -963,7 +967,7 @@ void LibraryPanel::renderDetail() {
     m_showFolder->setVisible(fileExists(row->path) && m_section != "knowledge");
     m_findBase->setVisible(m_section == "adapters" && (meta.value("linked").toBool() || meta.contains("hub")) && meta.contains("base_available") &&
                            !meta.value("base_available").toBool() && !row->data.value("base_model").toString().isEmpty());
-    m_export->setVisible(m_section == "adapters" && !missing);
+    m_export->setVisible(m_section == "adapters" && !missing && meta.value("format").toString() != "gguf");
     const bool canPin = !row->key.isEmpty();
     m_pin->setVisible(canPin);
     if (canPin) {
@@ -1020,7 +1024,10 @@ void LibraryPanel::act(const QString &action) {
         else if (action == "Unload") emit unloadRequested();
         else if (action == "delete") m_models->deleteModel(row.id);
     } else if (m_section == "adapters") {
-        if (action == "Activate" || action == "Deactivate") activateAdapter(row.id, action == "Activate");
+        if (action == "Activate" && row.data.value("meta").toObject().value("format").toString() == "gguf" && m_client && m_client->isReady())
+            AdapterDialogs::chooseModel(this, m_client, row.id, [this, id = row.id](const QString &model) { activateAdapter(id, true, model); },
+                                        [this](const QString &base) { emit openModelRequested(base); });
+        else if (action == "Activate" || action == "Deactivate") activateAdapter(row.id, action == "Activate");
         else if (action == "View run") emit runDetailsRequested(row.data.value("training_job_id").toString());
         else if (action == "Export…") exportAdapter(row.id);
         else if (action == "delete") deleteAdapter(row.data);
@@ -1052,12 +1059,14 @@ void LibraryPanel::setStatus(const QString &status, const QString &tone) {
     m_statusLine->setVisible(!status.isEmpty());
 }
 
-void LibraryPanel::activateAdapter(const QString &id, bool activate) {
+void LibraryPanel::activateAdapter(const QString &id, bool activate, const QString &model) {
     if (!m_client || !m_client->isReady()) return;
     setStatus(activate ? "Activating adapter (loading the base model and its weights)…" : "Clearing the active adapter…");
     m_primary->setEnabled(false);
     const QPointer<LibraryPanel> guard(this);
-    m_client->post("/inference/adapter", QJsonObject{{"adapter_id", activate ? id : QString()}},
+    QJsonObject body{{"adapter_id", activate ? id : QString()}};
+    if (!model.isEmpty()) body["model"] = model;
+    m_client->post("/inference/adapter", body,
                    [guard](int status, const QJsonDocument &doc) {
         if (!guard) return;
         if (status != 200) {
@@ -1081,7 +1090,9 @@ void LibraryPanel::deleteAdapter(const QJsonObject &adapter) {
         const QString folder = Linked::shortPath(Linked::folderOf(adapter));
         if (!Ui::confirmRemoval(this, "Remove adapter?", "Remove “" + id + "” from your adapters?\n\nIts folder stays in "
                                 + folder + ", and later scans leave it out.", "Remove")) return;
-    } else if (!Ui::confirmRemoval(this, "Delete adapter?", "Delete “" + id + "” and its local weights? Export a copy first if you want to keep it.")) {
+    } else if (!Ui::confirmRemoval(this, "Delete adapter?", "Delete “" + id + "” and its local weights? "
+        + (adapter.value("meta").toObject().value("format").toString() == "gguf" ? "You can download it again from Hugging Face."
+                                                                                 : "Export a copy first if you want to keep it."))) {
         return;
     }
     const QPointer<LibraryPanel> guard(this);

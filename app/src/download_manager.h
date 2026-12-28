@@ -19,7 +19,7 @@ public:
 
     struct Item {
         QString repo;
-        QString file;             // one GGUF variant, or empty for the whole repository
+        QString file;             // one GGUF file, or empty for the whole repository (or its standard adapter)
         QString adapterBase;      // the model an adapter is for; empty for models
         QString job;
         State state = State::Queued;
@@ -46,7 +46,8 @@ public:
     // Starts at once when nothing else is downloading; otherwise waits in the queue.
     void enqueue(const QString &repo, const QString &file = {});
     // A LoRA adapter for the model `base`: it goes to the adapter store, not the model library.
-    void enqueueAdapter(const QString &repo, const QString &base);
+    // `file` is one GGUF adapter of the repository; without it the standard adapter is fetched.
+    void enqueueAdapter(const QString &repo, const QString &base, const QString &file = {});
     // Downloads the same thing again: the repository, the one GGUF variant or the adapter it was.
     void retry(const QString &repo);
     // Cancels the running download or takes a queued one out of the queue.

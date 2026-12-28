@@ -2,6 +2,7 @@
 
 #include "backend_client.h"
 #include "download_manager.h"
+#include "panels/adapterdialogs.h"
 #include "panels/hubdetailpage.h"
 #include "panels/hubui.h"
 #include "panels/modelcard.h"
@@ -12,6 +13,7 @@
 #include <QHBoxLayout>
 #include <QJsonDocument>
 #include <QPointer>
+#include <QRegularExpression>
 #include <QShowEvent>
 #include <QUrlQuery>
 #include <QVBoxLayout>
@@ -25,20 +27,37 @@ AdaptersTab::AdaptersTab(QWidget *parent) : QWidget(parent) {
     m_body->setSpacing(6);
 }
 
-QString AdaptersTab::unavailable(const QString &kind) {
-    if (kind == "peft") return {};
+QString AdaptersTab::unavailable(const QString &kind, const QJsonArray &files) {
+    if (kind == "peft" || !files.isEmpty()) return {};
     return kind == "pickle" ? QStringLiteral("Only safetensors adapters are supported")
-                            : QStringLiteral("GGUF adapters are not supported yet");
+                            : QStringLiteral("No adapter file was found");
+}
+
+QString AdaptersTab::installedKey(const QString &repo, const QString &file) {
+    return repo.toLower() + '\n' + file;
 }
 
 QHash<QString, QString> AdaptersTab::installed(const QJsonArray &adapters) {
     QHash<QString, QString> found;
     for (const auto &value : adapters) {
         const auto adapter = value.toObject();
-        const QString repo = adapter.value("meta").toObject().value("hub").toObject().value("repo").toString();
-        if (!repo.isEmpty()) found.insert(repo.toLower(), adapter.value("id").toString());
+        const auto hub = adapter.value("meta").toObject().value("hub").toObject();
+        const QString repo = hub.value("repo").toString();
+        if (!repo.isEmpty()) found.insert(installedKey(repo, hub.value("file").toString()), adapter.value("id").toString());
     }
     return found;
+}
+
+QJsonArray AdaptersTab::markFiles(const QJsonArray &files, const QString &repo, const QHash<QString, QString> &installed) {
+    QJsonArray marked;
+    for (const auto &value : files) {
+        auto file = value.toObject();
+        const QString id = installed.value(installedKey(repo, file.value("path").toString()));
+        file["downloaded"] = !id.isEmpty();
+        file["adapter_id"] = id;
+        marked.append(file);
+    }
+    return marked;
 }
 
 void AdaptersTab::showEvent(QShowEvent *event) {
@@ -52,10 +71,12 @@ void AdaptersTab::refreshInstalled() {
         if (!guard || code != 200) return;
         const auto found = installed(document.array());
         for (auto &entry : guard->m_adapters) {
-            const QString id = found.value(entry.value("repo_id").toString().toLower());
+            const QString repo = entry.value("repo_id").toString(), id = found.value(installedKey(repo));
             entry["downloaded"] = !id.isEmpty();
             entry["adapter_id"] = id;
+            entry["files"] = markFiles(entry.value("files").toArray(), repo, found);
         }
+        guard->m_inRepository = markFiles(guard->m_inRepository, guard->m_repo, found);
         guard->updateActions();
     });
 }
@@ -70,8 +91,9 @@ void AdaptersTab::setDownloadManager(DownloadManager *downloads) {
         const bool adapter = item && !item->adapterBase.isEmpty();
         // One GGUF file of the model is not enough: adapters need its original weights.
         if (item && !adapter && item->file.isEmpty() && repo.compare(m_state.value("base").toString(), Qt::CaseInsensitive) == 0) m_state["base_downloaded"] = true;
-        for (auto &entry : m_adapters)
-            if (adapter && entry.value("repo_id").toString().compare(repo, Qt::CaseInsensitive) == 0) entry["downloaded"] = true;
+        if (adapter && item->file.isEmpty())
+            for (auto &entry : m_adapters)
+                if (entry.value("repo_id").toString().compare(repo, Qt::CaseInsensitive) == 0) entry["downloaded"] = true;
         updateActions();
         if (adapter) refreshInstalled();   // for its id
     });
@@ -155,7 +177,13 @@ QWidget *AdaptersTab::row(const QJsonObject &adapter, bool inRepository, QWidget
     identity->addLayout(top);
     QStringList facts;
     if (!inRepository) facts << repo.section('/', 0, 0);
-    facts << (kind == "gguf" ? "GGUF" : kind == "pickle" ? "PyTorch" : "Safetensors");
+    const auto files = inRepository ? QJsonArray{adapter} : adapter.value("files").toArray();
+    QStringList formats;
+    if (kind != "gguf") formats << (kind == "pickle" ? "PyTorch" : "Safetensors");
+    if (!files.isEmpty()) formats << (files.size() > 1 ? QString("%1 GGUF files").arg(files.size()) : QString("GGUF"));
+    facts << formats.join(", ");
+    if (kind == "gguf" && !inRepository && files.size() == 1 && files.first().toObject().value("size_bytes").toDouble() > 0)
+        facts << ModelCard::formatBytes(qint64(files.first().toObject().value("size_bytes").toDouble()));
     if (adapter.value("size_bytes").toDouble() > 0) facts << ModelCard::formatBytes(qint64(adapter.value("size_bytes").toDouble()));
     if (!inRepository) facts << countLabel(adapter.value("downloads").toDouble()) + " downloads";
     if (adapter.value("gated").toBool()) facts << "access on request";
@@ -163,26 +191,60 @@ QWidget *AdaptersTab::row(const QJsonObject &adapter, bool inRepository, QWidget
     meta->setFullText(facts.join(" · "));
     identity->addWidget(meta);
     line->addLayout(identity, 1);
-    if (const QString reason = unavailable(kind); !reason.isEmpty()) {
+    if (const QString reason = unavailable(kind, files); !reason.isEmpty()) {
         auto *why = label(reason, "hubSmallMeta", frame);
         why->setWordWrap(false);
         why->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Preferred);
         line->addWidget(why);
         return frame;
     }
-    auto *action = new Button("Download", frame);
-    action->setObjectName("hubAdapterAction");
-    action->setProperty("repo", repo);
-    connect(action, &QPushButton::clicked, this, [this, repo] {
+    if (inRepository) line->addWidget(action(m_repo, true, repo, frame));
+    else {
+        if (!files.isEmpty()) line->addWidget(action(repo, true, files.size() == 1 ? files.first().toObject().value("path").toString() : QString(), frame));
+        if (kind == "peft") line->addWidget(action(repo, false, {}, frame));
+    }
+    return frame;
+}
+
+// A row's button: the standard adapter's, one GGUF file's, or (no file) the choice between several.
+QPushButton *AdaptersTab::action(const QString &repo, bool gguf, const QString &file, QWidget *row) {
+    auto *button = new Button("Download", row);
+    button->setObjectName(gguf ? "hubGgufAction" : "hubAdapterAction");
+    button->setProperty("repo", repo);
+    button->setProperty("file", file);
+    connect(button, &QPushButton::clicked, this, [this, repo, gguf, file] { act(repo, gguf, file); });
+    return button;
+}
+
+QJsonArray AdaptersTab::filesOf(const QString &repo, const QString &file) const {
+    QJsonArray all;
+    if (repo == m_repo) all = m_inRepository;
+    for (const auto &entry : m_adapters)
+        if (entry.value("repo_id").toString() == repo) all = entry.value("files").toArray();
+    if (file.isEmpty()) return all;
+    for (const auto &value : all) if (value.toObject().value("path").toString() == file) return {value};
+    return {};
+}
+
+void AdaptersTab::act(const QString &repo, bool gguf, const QString &file) {
+    if (!gguf) {
         for (const auto &entry : m_adapters) {
             if (entry.value("repo_id").toString() != repo) continue;
             if (entry.value("downloaded").toBool()) emit openInLibrary(entry.value("adapter_id").toString());
-            else emit downloadRequested(repo, entry.value("size_bytes"), m_state);
+            else emit downloadRequested(repo, {}, entry.value("size_bytes"), m_state);
             return;
         }
-    });
-    line->addWidget(action);
-    return frame;
+        return;
+    }
+    // The page may be rebuilt while the choice is open: the dialog belongs to the window, not to this tab.
+    const QPointer<AdaptersTab> guard(this);
+    const QString path = file.isEmpty() ? AdapterDialogs::chooseFile(window(), repo, filesOf(repo, {})) : file;
+    if (!guard || path.isEmpty()) return;
+    const auto found = filesOf(repo, path);
+    if (found.isEmpty()) return;
+    const auto entry = found.first().toObject();
+    if (entry.value("downloaded").toBool()) emit openInLibrary(entry.value("adapter_id").toString());
+    else emit downloadRequested(repo, path, entry.value("size_bytes"), m_state);
 }
 
 void AdaptersTab::render() {
@@ -228,17 +290,27 @@ void AdaptersTab::render() {
 }
 
 void AdaptersTab::updateActions() {
-    for (auto *action : findChildren<QPushButton *>("hubAdapterAction")) {
-        const QString repo = action->property("repo").toString();
+    const auto buttons = findChildren<QPushButton *>(QRegularExpression("^hub(Adapter|Gguf)Action$"));
+    for (auto *button : buttons) {
+        const QString repo = button->property("repo").toString(), file = button->property("file").toString();
+        const bool gguf = button->objectName() == "hubGgufAction";
         const auto entry = std::find_if(m_adapters.cbegin(), m_adapters.cend(),
                                         [&repo](const QJsonObject &adapter) { return adapter.value("repo_id").toString() == repo; });
-        const bool local = entry != m_adapters.cend() && entry->value("downloaded").toBool();
+        const auto files = gguf ? filesOf(repo, file) : QJsonArray();
+        const bool several = gguf && file.isEmpty();
+        const bool local = gguf ? !several && !files.isEmpty() && files.first().toObject().value("downloaded").toBool()
+                                : entry != m_adapters.cend() && entry->value("downloaded").toBool();
+        // The row has two buttons when the repository holds both formats: say which one is GGUF.
+        const bool both = gguf && entry != m_adapters.cend() && entry->value("kind").toString() == "peft";
         const auto *item = m_downloads && m_downloads->isPending(repo) ? m_downloads->find(repo) : nullptr;
-        QString text = local ? "Downloaded" : "Download";
-        if (item) text = item->state == DownloadManager::State::Queued ? QString("Queued") : QString("Downloading %1%").arg(qBound(0, int(item->progress), 100));
-        action->setText(text);
-        action->setEnabled(!item);
-        action->setToolTip(local && !item ? "Open it in Library" : QString());
-        action->setAccessibleName(text + " " + repo);
+        const bool mine = item && (gguf ? !item->file.isEmpty() && !item->adapterBase.isEmpty() && (several || item->file == file)
+                                        : item->file.isEmpty() && !item->adapterBase.isEmpty());
+        QString text = several ? QString(both ? "GGUF files…" : "Choose file…")
+                     : local ? QString(both ? "GGUF downloaded" : "Downloaded") : QString(both ? "Download GGUF" : "Download");
+        if (mine) text = item->state == DownloadManager::State::Queued ? QString("Queued") : QString("Downloading %1%").arg(qBound(0, int(item->progress), 100));
+        button->setText(text);
+        button->setEnabled(!item || (local && !mine));
+        button->setToolTip(mine ? QString() : local ? "Open it in Library" : item ? "Another file of this repository is downloading" : file);
+        button->setAccessibleName(text + " " + (file.isEmpty() ? repo : file));
     }
 }

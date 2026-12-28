@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 from huggingface_hub.errors import RepositoryNotFoundError
 
 from backend.adapters import hub
-from backend.adapters.schemas import AdapterRecord
+from backend.adapters.schemas import AdapterRecord, gguf_path, is_gguf
 from backend.adapters.store import AdapterStore
 from backend.models.registry import ModelRegistry
 from backend.models.schemas import ModelRecord, model_id
@@ -23,6 +23,7 @@ from backend.models.store import ModelStore
 from backend.routes import adapters as adapter_routes
 from backend.routes import models as model_routes
 from backend.server import app
+from gguf_files import write_adapter, write_model
 from test_regressions import FakeEngine, supervisor
 
 # Lays out a real Hub cache for one adapter repository; the repository's name picks what is in it.
@@ -48,7 +49,10 @@ FAKE_WORKER = textwrap.dedent(r"""
         files["adapter_model.bin"] = files.pop("adapter_model.safetensors")
     if mode == "noconfig":
         del files["adapter_config.json"]
-    if mode == "twice" and (cache.parent.parent.parent / "broken").exists():
+    if len(sys.argv) > 3 and sys.argv[3].endswith(".gguf"):   # a GGUF adapter: the test left it in <root>/gguf
+        made = cache.parent.parent.parent / "gguf" / sys.argv[3]
+        files = {"README.md": b"hello", **({sys.argv[3]: made.read_bytes()} if made.exists() else {})}
+    if mode == "twice" and "adapter_model.safetensors" in files and (cache.parent.parent.parent / "broken").exists():
         files["adapter_model.safetensors"] = b"junk"
     folder = cache / ("models--" + repo.replace("/", "--"))
     snap = folder / "snapshots" / "rev9"
@@ -56,8 +60,9 @@ FAKE_WORKER = textwrap.dedent(r"""
     for i, (name, data) in enumerate(files.items()):
         blob = folder / "blobs" / f"b{i}"
         blob.write_bytes(data)
+        (snap / name).parent.mkdir(parents=True, exist_ok=True)
         if (snap / name).is_symlink(): (snap / name).unlink()
-        (snap / name).symlink_to(os.path.relpath(blob, snap))
+        (snap / name).symlink_to(os.path.relpath(blob, (snap / name).parent))
     emit(total=100); emit(done=50, total=100)
     if mode == "slow":
         (folder / "started").write_text("1"); time.sleep(60)
@@ -183,8 +188,42 @@ class Listing(HubFixture):
             siblings=files(["m-Q4_K_M.gguf", "lora/x-lora.gguf"], {"lora/x-lora.gguf": 200}))
         data = self.get("q/base-GGUF")
         self.assertEqual(data["base"], BASE)
-        self.assertEqual(data["in_repo"], [{"path": "lora/x-lora.gguf", "size_bytes": 200, "kind": "gguf"}])
+        self.assertEqual(data["in_repo"], [{"path": "lora/x-lora.gguf", "size_bytes": 200, "kind": "gguf",
+                                            "downloaded": False, "adapter_id": ""}])
         self.assertEqual(self.api.queries[0]["filter"], f"base_model:adapter:{BASE}")
+
+    def test_every_gguf_adapter_file_is_listed_with_its_size(self):
+        many = [f"step-{i:02d}/x-lora-f16.gguf" for i in range(22)]
+        self.api.repos = [repo("a/both", [*PEFT, "x-lora-f16.gguf", "x-Q4_K_M.gguf", "mmproj-lora.gguf",
+                                            "../x-lora.gguf"]),
+                          repo("a/many", many), repo("a/peft", PEFT)]
+        both, several, peft = self.get()["adapters"]
+        self.assertEqual((both["kind"], both["size_bytes"]), ("peft", 5000))
+        self.assertEqual(both["files"], [{"path": "x-lora-f16.gguf", "size_bytes": 10, "downloaded": False,
+                                          "adapter_id": ""}])
+        self.assertEqual([f["path"] for f in several["files"]], many)
+        self.assertEqual(peft["files"], [])
+        detail = self.client.get("/models/hub-detail", params={"repo": "a/both"}).json()
+        self.assertEqual(detail["adapter_files"], both["files"])
+
+    def test_the_two_formats_of_a_repository_are_marked_separately(self):
+        self.api.repos = [repo("a/both", [*PEFT, "x-lora-f16.gguf"])]
+        gguf = hub.hub_adapter_id("A/both", "x-lora-f16.gguf")
+        self.assertNotEqual(gguf, hub.hub_adapter_id("a/both"))
+        self.store.upsert(AdapterRecord(id=gguf, name="p", base_model=BASE, path="/x"))
+        row = self.get()["adapters"][0]
+        self.assertFalse(row["downloaded"])
+        self.assertEqual((row["files"][0]["downloaded"], row["files"][0]["adapter_id"]), (True, gguf))
+
+    def test_a_gguf_version_of_the_model_is_recognised(self):
+        self.api.repos = [repo("a/peft", PEFT)]
+        self.assertFalse(self.get()["base_gguf"])
+        path = write_model(self.root / "m.gguf", base=BASE)   # what it was derived from, not what it is
+        self.models.upsert(ModelRecord(id="local:m", name="m", source="local", ref="Other-Q4_K_M.gguf", path=str(path)))
+        self.assertFalse(self.get()["base_gguf"])
+        self.models.upsert(ModelRecord(id="local:m", name="m", source="local", ref="quants/Base-GGUF", path=str(path)))
+        data = self.get()
+        self.assertEqual((data["base_gguf"], data["base_downloaded"]), (True, False))
 
     def test_downloaded_adapters_and_base_are_marked(self):
         self.api.repos = [repo("a/Peft", PEFT)]
@@ -219,8 +258,8 @@ class Listing(HubFixture):
 
 
 class PullFixture(HubFixture):
-    def pull(self, name, base=BASE):
-        reply = self.client.post("/adapters/pull", json={"repo": name, "base_model": base})
+    def pull(self, name, base=BASE, **extra):
+        reply = self.client.post("/adapters/pull", json={"repo": name, "base_model": base, **extra})
         self.assertEqual(reply.status_code, 202, reply.text)
         return reply.json()["id"]
 
@@ -233,8 +272,8 @@ class PullFixture(HubFixture):
             time.sleep(0.02)
         self.fail("the download did not finish")
 
-    def folder(self, name):
-        return self.home / "adapters" / "hub" / hub.hub_adapter_id(name)
+    def folder(self, name, file=""):
+        return self.home / "adapters" / "hub" / hub.hub_adapter_id(name, file)
 
     def leftovers(self):
         """Everything under the managed hub folder and the private cache that belongs to no adapter."""
@@ -316,6 +355,83 @@ class Downloading(PullFixture):
         stale.mkdir(parents=True)
         adapter_routes._adapter_setup()
         self.assertFalse(stale.exists())
+
+
+class DownloadingGguf(PullFixture):
+    FILE = "lora/Tuned-lora-f16.gguf"
+
+    def setUp(self):
+        super().setUp()
+        self.api.repos = [repo("a/both", [*PEFT, self.FILE, "x-Q4_K_M.gguf"])]
+        self.source = write_adapter(self.root / "gguf" / self.FILE)
+        self.id = hub.hub_adapter_id("a/both", self.FILE)
+
+    def test_it_lands_in_the_adapter_store(self):
+        status = self.finished(self.pull("a/both", file=self.FILE))
+        self.assertEqual(status["status"], "done", status)
+        record = self.store.get(self.id)
+        self.assertEqual((record.name, record.base_model, record.architecture), ("Tuned-lora-f16", BASE, "llama"))
+        self.assertEqual((record.rank, record.alpha, record.target_modules), (2, 4, "attn_q"))
+        self.assertEqual(record.meta, {"format": "gguf", "file": "Tuned-lora-f16.gguf",
+                                       "hub": {"repo": "a/both", "revision": "rev9", "file": self.FILE}})
+        self.assertTrue(is_gguf(record))
+        self.assertEqual(gguf_path(record).read_bytes(), self.source.read_bytes())
+        self.assertEqual(sorted(p.name for p in Path(record.path).iterdir()), ["README.md", "Tuned-lora-f16.gguf"])
+        self.assertEqual(self.leftovers(), ([], []))
+        self.assertEqual(self.models.list(), [])
+
+    def test_a_generic_file_name_takes_the_repositorys_name(self):
+        self.assertEqual(hub.gguf_name("a/Pirate", "ggml-adapter-model-f16.gguf"), "Pirate")
+        self.assertEqual(hub.gguf_name("a/Pirate", "x/Pirate-v2-lora-Q8_0.gguf"), "Pirate-v2-lora-Q8_0")
+
+    def test_only_an_adapter_file_of_the_repository_can_be_asked_for(self):
+        for file in ("x-Q4_K_M.gguf", "other-lora.gguf", "../x-lora.gguf", "adapter_config.json", ""):
+            reply = self.client.post("/adapters/pull", json={"repo": "a/both", "base_model": BASE, "file": file})
+            self.assertEqual(reply.status_code, 400, file)
+
+    def test_a_file_that_is_no_usable_adapter_is_not_kept(self):
+        write_model(self.root / "gguf" / self.FILE)
+        status = self.finished(self.pull("a/both", file=self.FILE))
+        self.assertEqual((status["status"], status["error"]), ("error", "This file is not an adapter."))
+        self.source.unlink()
+        self.assertEqual(self.finished(self.pull("a/both", file=self.FILE))["status"], "error")
+        self.assertIsNone(self.store.get(self.id))
+        self.assertEqual(self.leftovers(), ([], []))
+
+    def test_a_failed_second_download_keeps_the_working_copy(self):
+        self.finished(self.pull("a/both", file=self.FILE))
+        before = self.source.read_bytes()
+        self.source.write_bytes(b"junk")
+        self.assertEqual(self.finished(self.pull("a/both", file=self.FILE))["status"], "error")
+        self.assertEqual(gguf_path(self.store.get(self.id)).read_bytes(), before)
+
+    def test_a_second_download_remembers_the_chosen_model(self):
+        self.finished(self.pull("a/both", file=self.FILE))
+        record = self.store.get(self.id)
+        self.store.upsert(record.model_copy(update={"name": "Mine", "meta": {**record.meta, "model": "local:x"}}))
+        self.finished(self.pull("a/both", file=self.FILE))
+        self.assertEqual((self.store.get(self.id).name, self.store.get(self.id).meta["model"]), ("Mine", "local:x"))
+
+    def test_deleting_one_format_keeps_the_other(self):
+        self.finished(self.pull("a/both"))
+        self.finished(self.pull("a/both", file=self.FILE))
+        self.assertEqual(len(self.store.list()), 2)
+        with patch.object(adapter_routes, "get_supervisor", return_value=supervisor()):
+            self.assertEqual(self.client.delete(f"/adapters/{self.id}").status_code, 204)
+        self.assertFalse(self.folder("a/both", self.FILE).exists())
+        self.assertTrue((self.folder("a/both") / "adapter_model.safetensors").exists())
+        self.assertIsNotNone(self.store.get(hub.hub_adapter_id("a/both")))
+
+    def test_missing_files_and_export(self):
+        self.finished(self.pull("a/both", file=self.FILE))
+        shown = self.client.get(f"/adapters/{self.id}").json()
+        self.assertFalse(shown["missing"])
+        self.assertNotIn("base_available", shown["meta"], "any fitting GGUF model will do")
+        reply = self.client.post(f"/adapters/export/{self.id}")
+        self.assertEqual((reply.status_code, reply.json()["detail"]),
+                         (400, "GGUF adapters cannot be exported. Copy the file from its folder instead."))
+        gguf_path(self.store.get(self.id)).unlink()
+        self.assertTrue(self.client.get(f"/adapters/{self.id}").json()["missing"])
 
 
 class Using(PullFixture):

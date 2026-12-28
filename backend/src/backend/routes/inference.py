@@ -33,6 +33,8 @@ MAX_METER_CHARS = 1_000_000
 
 class AdapterActivateRequest(BaseModel):
     adapter_id: str = ""
+    # For a GGUF adapter: the Library ID of the GGUF model to use it with. Left out: the last one.
+    model: str = Field(default="", max_length=500)
 
 
 def _sse(data: str) -> str:
@@ -145,10 +147,10 @@ async def compact(req: CompactRequest, request: Request):
 
 @router.post("/adapter", response_model=InferenceStatus)
 async def set_adapter(body: AdapterActivateRequest, request: Request):
-    """Activate (or clear) a trained adapter for the current inference session.
+    """Activate (or clear) an adapter for the current inference session.
 
-    Switching adapters restart the engine on the adapter's base model with the
-    PEFT weights loaded. An empty ``adapter_id`` clears the active adapter.
+    Switching adapters restarts the engine: on the adapter's base model for PEFT weights,
+    on the chosen GGUF model for a GGUF adapter. An empty ``adapter_id`` clears the active adapter.
     """
     sup = get_supervisor()
     adapter_id = (body.adapter_id or "").strip()
@@ -156,11 +158,14 @@ async def set_adapter(body: AdapterActivateRequest, request: Request):
         if not adapter_id:
             await request_work(request, lambda cancelled: sup.deactivate_adapter())
         else:
-            await request_work(request, lambda cancelled: sup.activate_adapter(adapter_id, cancelled))
+            await request_work(request, lambda cancelled: sup.activate_adapter(
+                adapter_id, cancelled, body.model.strip()))
     except ClientDisconnected:
         return Response(status_code=499)
     except TorchUnavailable as exc:
         raise HTTPException(status_code=409, detail=str(exc), headers={"X-Magnite-Runtime": "torch-ml"}) from exc
+    except GraphicsLoadError as exc:
+        raise HTTPException(status_code=409, detail=str(exc), headers={"X-Magnite-Runtime": "graphics"}) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:  # noqa: BLE001

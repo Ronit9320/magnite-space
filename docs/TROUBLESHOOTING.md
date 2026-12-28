@@ -23,7 +23,7 @@
 | Context exceeds limit | Start a shorter conversation, reduce requested output tokens, or reduce retrieved context. Or choose a larger Settings → Runtime → Context size and load the model again. |
 | Reply stops early | It reached Response tokens. Raise that limit in Model settings and retry. |
 | Adapter import rejected | Use a complete Magnite export ZIP; duplicate IDs and invalid archives are rejected. |
-| Adapter chat fails | Ensure the matching transformer base model and PEFT/torch dependencies are accessible. GGUF-only base weights do not satisfy this path. |
+| Adapter chat fails | Ensure the matching transformer base model and PEFT/torch dependencies are accessible. GGUF-only base weights do not satisfy this path. A GGUF adapter is the opposite: it needs a GGUF model of the same type and size, and the message says what does not match. |
 | Cancel appears delayed | Native loading, embedding, or generation may need to return before cooperative cancellation completes. |
 | Data directory change has no effect | Restart the app; check MAGNITE_HOME precedence. Existing data is not moved automatically. |
 | vLLM startup fails | Check optional installation/hardware and `vllm.log` under application data. |

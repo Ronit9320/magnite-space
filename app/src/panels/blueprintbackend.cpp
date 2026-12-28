@@ -1086,7 +1086,8 @@ void BlueprintPreview::refreshOptions() {
         QJsonArray ready;
         for (const auto &value : doc.array()) {
             const auto adapter = value.toObject();
-            if (adapter["status"] == "ready")
+            const bool gguf = adapter["meta"].toObject()["format"] == "gguf";   // those work in Chat only
+            if (adapter["status"] == "ready" && !gguf)
                 ready.append(QJsonObject{{"id", adapter["id"]}, {"name", adapter["name"]},
                                          {"base_model", adapter["base_model"]}});
         }

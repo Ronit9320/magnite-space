@@ -757,6 +757,12 @@ class PullWorkerTests(unittest.TestCase):
         self.assertEqual(fetch.call_args.kwargs["allow_patterns"],
                          ["adapter_model.safetensors", "adapter_config.json", "README.md", "LICENSE*"])
 
+    def test_a_gguf_adapter_download_fetches_only_that_file(self):
+        with patch.object(pull_worker, "HfApi"), patch.object(pull_worker, "_start_parent_watch"), \
+                patch.object(pull_worker, "snapshot_download", return_value="/x") as fetch:
+            pull_worker.main(["org/m", "/cache", "lora/x[1]-lora.gguf"], out=io.StringIO())
+        self.assertEqual(fetch.call_args.kwargs["allow_patterns"], ["lora/x[[]1]-lora.gguf", "README.md", "LICENSE*"])
+
     def test_a_variant_download_fetches_only_that_file_and_expects_its_size(self):
         calls = []
         def download(repo_id, cache_dir, tqdm_class, **kw):

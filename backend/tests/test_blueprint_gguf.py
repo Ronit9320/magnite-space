@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 from threading import Event
 
+from backend.adapters.schemas import AdapterRecord
 from backend.blueprints.bindings import BindingResolver
 from backend.blueprints.graph import Graph
 from backend.blueprints.schemas import (
@@ -53,6 +54,12 @@ class GgufResolutionTests(unittest.TestCase):
             empty = root / "empty"
             empty.mkdir()
             self.assertIsNone(gguf_file(empty))
+
+    def test_gguf_adapters_are_refused(self):
+        record = AdapterRecord(id="a", name="a", base_model="tiny", path="/a", meta={"format": "gguf", "file": "x.gguf"})
+        bindings = BindingResolver(Registry(Path("/x")), adapters=SimpleNamespace(get=lambda _: record), datasets=None)
+        with self.assertRaisesRegex(ValueError, "^GGUF adapters work in Chat only.$"):
+            bindings.adapter("a")
 
     def test_resolver_snapshots_gguf_models(self):
         with tempfile.TemporaryDirectory() as folder:
