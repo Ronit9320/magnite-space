@@ -34,6 +34,7 @@ class GgufTensors:
     shapes: dict[str, tuple[int, ...]]   # GGUF order, at least two sizes
     types: dict[str, int]                # ggml types
     alpha: float = 0.0
+    heads: tuple[int, int] = (0, 0)      # attention and key/value heads; zeros when they differ between layers
 
     @property
     def rank(self) -> int:
@@ -64,6 +65,10 @@ def _read_part(path: Path) -> tuple[dict, bool, dict[str, tuple[int, ...]], dict
                 found[_KEYS[key]] = reader.string()
             elif key == "general.alignment" and kind == _UINT32:
                 alignment = reader.number("I")
+            elif key.endswith((".attention.head_count", ".attention.head_count_kv")):
+                found[key.rsplit(".", 1)[-1]] = reader.number("I") if kind == _UINT32 else 0
+                if kind != _UINT32:
+                    reader.skip(kind)
             elif key == "adapter.lora.alpha" and kind == _FLOAT32:
                 value = struct.unpack("<f", reader.take(4))[0]
                 found["alpha"] = value if math.isfinite(value) else 0.0
@@ -104,8 +109,10 @@ def _read(parts: tuple[tuple[str, int, int], ...]) -> GgufTensors:
             found, alora = part[0], part[1]
         shapes.update(part[2])
         types.update(part[3])
+    heads = found.get("head_count", 0)
+    shared = found.get("head_count_kv", heads)
     return GgufTensors(found.get("architecture", ""), found.get("type", ""), found.get("adapter_type", ""), alora,
-                       shapes, types, found.get("alpha", 0.0))
+                       shapes, types, found.get("alpha", 0.0), (heads, shared) if heads and shared else (0, 0))
 
 
 def read_tensors(path: Path) -> GgufTensors:
