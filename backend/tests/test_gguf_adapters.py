@@ -2,6 +2,7 @@
 import asyncio
 import os
 from pathlib import Path
+import shutil
 import struct
 import tempfile
 from types import SimpleNamespace
@@ -22,6 +23,7 @@ from backend.routes import inference as inference_routes
 from backend.routes import models as model_routes
 from backend.server import app
 from gguf_files import text, write_adapter, write_gguf, write_model
+from test_convert_adapters import START, write_peft
 from test_regressions import FakeEngine, supervisor
 
 EMBEDDING = "token_embd.weight"
@@ -220,7 +222,7 @@ class Engine(Folder):
         self.assertEqual(fit.call_args.args[1], self.model.stat().st_size + self.lora.stat().st_size)
 
 
-class Service(Folder):
+class ServiceFixture(Folder):
     """The supervisor and the routes, with real files and stand-in engines."""
 
     def setUp(self):
@@ -274,6 +276,13 @@ class Service(Folder):
     def use(self, adapter="lora", **body):
         return self.client.post("/inference/adapter", json={"adapter_id": adapter, **body})
 
+    def choices(self, adapter="lora"):
+        reply = self.client.get(f"/adapters/{adapter}/models")
+        self.assertEqual(reply.status_code, 200, reply.text)
+        return reply.json()
+
+
+class Service(ServiceFixture):
     def test_a_gguf_adapter_runs_with_llama_cpp_on_the_chosen_model(self):
         reply = self.use(model="local:Tiny")
         self.assertEqual(reply.status_code, 200, reply.text)
@@ -339,11 +348,6 @@ class Service(Folder):
         self.assertFalse(Path(self.adapter.path).exists())
         self.assertTrue(Path(self.model.path).exists())
 
-    def choices(self, adapter="lora"):
-        reply = self.client.get(f"/adapters/{adapter}/models")
-        self.assertEqual(reply.status_code, 200, reply.text)
-        return reply.json()
-
     def test_the_models_an_adapter_can_be_used_with(self):
         self.add_model("Another")
         self.add_model("Wrong", arch="qwen3")
@@ -383,10 +387,84 @@ class Service(Folder):
         self.assertEqual(self.use(model="local:Wrong").json()["detail"],
                          "This adapter is for llama models. Wrong is a qwen3 model.")
 
-    def test_only_gguf_adapters_have_models_to_choose(self):
-        self.store.upsert(AdapterRecord(id="peft", name="peft", base_model="b", path="/x"))
-        self.assertEqual(self.client.get("/adapters/peft/models").status_code, 400)
+    def test_an_unknown_adapter_has_no_models(self):
         self.assertEqual(self.client.get("/adapters/none/models").status_code, 404)
+
+
+class StandardService(ServiceFixture):
+    """The same for standard adapters, which get a GGUF copy."""
+
+    def add_standard(self, identifier="std", *, base="org/Base", architecture="LlamaForCausalLM", meta=None, **options):
+        folder = write_peft(self.root / "home" / "adapters" / identifier.replace(":", "-"), **options)
+        record = AdapterRecord(id=identifier, name=identifier, base_model=base, architecture=architecture,
+                               path=str(folder), meta=meta or {})
+        self.store.upsert(record)
+        return record
+
+    def original(self, ref="org/Base", weights=True):
+        folder = self.root / "original"
+        folder.mkdir(exist_ok=True)
+        (folder / "config.json").write_text('{"model_type": "llama"}')
+        if weights:
+            (folder / "model.safetensors").write_bytes(b"x")
+        self.models.upsert(ModelRecord(id="huggingface:" + ref.replace("/", "--"), name=ref, source="huggingface",
+                                       ref=ref, path=str(folder)))
+        return folder
+
+    def offered(self, adapter="std"):
+        return [model["id"] for model in self.choices(adapter)["models"]]
+
+    def test_a_trained_adapter_fits_every_model_of_its_family(self):
+        self.add_model("Tuned", ref="else/Tuned-GGUF")
+        self.add_model("Wide", width=16)
+        self.add_model("Qwen", arch="qwen3")
+        self.add_standard()
+        data = self.choices("std")
+        self.assertEqual([(m["id"], m["same_base"]) for m in data["models"]],
+                         [("local:Tiny", True), ("local:Tuned", False)])
+        self.assertEqual((data["others"], data["convertible"], data["original"]), (2, True, "no_weights"))
+
+    def test_a_downloaded_adapter_is_only_offered_its_own_model(self):
+        # Its family is not recorded, and a Qwen2 and a Qwen3 model can have the same sizes.
+        self.models.delete("local:Tiny")
+        self.add_model("Other", arch="qwen3", ref="quants/Other-GGUF")
+        self.add_standard(architecture="", meta={"hub": {"repo": "a/std"}})
+        data = self.choices("std")
+        self.assertEqual((data["models"], data["reason"]), ([], "This adapter was made for org/Base."))
+        self.add_model("Mine", arch="qwen2", ref="quants/Base-GGUF")
+        self.assertEqual(self.offered(), ["local:Mine"])
+        self.add_model("Phi", arch="gpt2", ref="more/Base-GGUF")   # the right name, but no supported family
+        self.assertEqual(self.offered(), ["local:Mine"])
+
+    def test_the_original_model_is_reported(self):
+        self.add_standard(base="huggingface:org--Base")
+        self.assertEqual(self.choices("std")["original"], "no_weights")
+        self.original(weights=False)   # only its small files were downloaded
+        self.assertEqual(self.choices("std")["original"], "no_weights")
+        self.original()
+        self.assertEqual(self.choices("std")["original"], "no_pytorch")
+        self.sup.torch_peft_ok = True
+        self.assertEqual(self.choices("std")["original"], "ready")
+        self.assertEqual(self.choices("lora")["original"], "")
+
+    def test_registry_ids_are_read_as_repositories(self):
+        self.models.upsert(ModelRecord(id="local:abc", name="Mine", source="local", ref="org/Base", path="/gone"))
+        for base in ("huggingface:org--Base", "hf|org/Base", "local:abc", "org/Base"):
+            with self.subTest(base):
+                self.add_standard(base=base)
+                data = self.choices("std")
+                self.assertEqual((data["base"], data["models"][0]["same_base"]), ("org/Base", True))
+
+    def test_an_adapter_that_cannot_be_converted_says_why(self):
+        for options, reason in (({"use_dora": True}, "it uses DoRA."),
+                                ({"architecture": "GPT2LMHeadModel"}, "GPT2LMHeadModel models are not supported yet.")):
+            self.add_standard(**options)
+            data = self.choices("std")
+            self.assertEqual((data["models"], data["convertible"], data["reason"]), ([], False, START + reason))
+        shutil.rmtree(self.store.get("std").path)
+        self.add_standard(use_dora=False)
+        self.assertTrue(self.choices("std")["convertible"])
+        self.assertTrue(self.choices("lora")["convertible"])
 
 
 def tiny_model() -> Path | None:

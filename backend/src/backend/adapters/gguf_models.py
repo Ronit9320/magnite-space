@@ -1,16 +1,19 @@
 """Which GGUF models in the Library an adapter can be used with."""
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 import re
 
-from backend.adapters.gguf_fit import misfit
-from backend.adapters.schemas import AdapterRecord, gguf_path
+from backend.adapters.convert import FAMILIES, NotConvertible, describe, family_of
+from backend.adapters.gguf_fit import GgufTensors, misfit, misfit_with
+from backend.adapters.schemas import AdapterRecord, gguf_path, is_gguf
 from backend.models.adapterfiles import read_gguf_header
 from backend.models.resolution import gguf_file
 from backend.models.schemas import ModelRecord
 
 _QUANTIZED = re.compile(r"[-_.](?:I?Q\d+(?:_[A-Z0-9]+)*|BF16|F16|F32)$", re.IGNORECASE)
+ORIGINAL = "original"   # instead of a model ID: run a standard adapter on the model it was trained on
 _GGUF = re.compile(r"(?:[-_.]i1)?[-_.]gguf$", re.IGNORECASE)
 
 
@@ -46,20 +49,66 @@ def has_gguf_of(records: list[ModelRecord], base: str) -> bool:
     return any(same_base(record, base) and gguf_model_file(record) is not None for record in records)
 
 
-def models_for(records: list[ModelRecord], adapter: AdapterRecord) -> dict:
-    """The models it fits, those it was made for first, and why it does not fit one of the others."""
-    fitting, reasons = [], []
-    repo = str((adapter.meta.get("hub") or {}).get("repo") or "")
+def base_repo(records: list[ModelRecord], base: str) -> str:
+    """The repository behind an adapter's base model: training stores the Library ID, huggingface:org--name."""
     for record in records:
+        if record.id == base:
+            return record.ref
+    if base.startswith("huggingface:"):
+        return base.removeprefix("huggingface:").replace("--", "/", 1)
+    return base.removeprefix("hf|")
+
+
+def _is_same(adapter: AdapterRecord, base: str, record: ModelRecord) -> bool:
+    return same_base(record, base, str((adapter.meta.get("hub") or {}).get("repo") or ""))
+
+
+def standard_tensors(adapter: AdapterRecord) -> GgufTensors:
+    """What a GGUF copy of a standard adapter would hold, its architecture "" when it does not say what model
+    it is for. Raises ValueError when it cannot be converted."""
+    family = family_of(adapter.architecture)
+    if adapter.architecture and not family:
+        raise NotConvertible(f"{adapter.architecture} models are not supported yet.")
+    return describe(Path(adapter.path), family)
+
+
+def standard_misfit(lora: GgufTensors, adapter: AdapterRecord, base: str, record: ModelRecord, file: Path) -> str:
+    """Why a standard adapter's copy cannot be used with a GGUF model, or ""."""
+    if not lora.architecture:   # sizes alone cannot tell a Qwen2 adapter from a Qwen3 one: go by the name
+        if not _is_same(adapter, base, record):
+            return f"This adapter was made for {base}."
+        header = read_gguf_header(file)
+        family = header.architecture if header is not None else ""
+        if family not in FAMILIES:
+            return str(NotConvertible(f"{family or 'these'} models are not supported yet."))
+        lora = replace(lora, architecture=family)
+    return misfit_with(lora, file, record.name)
+
+
+def models_for(records: list[ModelRecord], adapter: AdapterRecord, original: str = "") -> dict:
+    """The GGUF models it fits, those it was made for first, and why it does not fit one of the others.
+    `original`: for a standard adapter, whether the model it was trained on can run."""
+    base, fitting, reasons = base_repo(records, adapter.base_model), [], []
+    lora, problem = None, ""
+    if not is_gguf(adapter):
+        try:
+            lora = standard_tensors(adapter)
+        except ValueError as exc:
+            problem = str(exc)
+    for record in records if not problem else ():
         file = gguf_model_file(record)
         if file is None:
             continue
-        same = same_base(record, adapter.base_model, repo)
-        if reason := misfit(gguf_path(adapter), file, record.name):
+        same = _is_same(adapter, base, record)
+        reason = (misfit(gguf_path(adapter), file, record.name) if lora is None
+                  else standard_misfit(lora, adapter, base, record, file))
+        if reason:
             reasons.append((not same, reason))
         else:
             fitting.append({"id": record.id, "name": record.name, "size_mb": record.size_mb, "same_base": same})
     fitting.sort(key=lambda model: (not model["same_base"], model["name"].lower()))
     remembered = adapter.meta.get("model") or ""
-    return {"base": adapter.base_model, "models": fitting, "others": len(reasons), "reason": min(reasons)[1] if reasons else "",
-            "selected": remembered if any(model["id"] == remembered for model in fitting) else ""}
+    usable = {model["id"] for model in fitting} | ({ORIGINAL} if original == "ready" else set())
+    return {"base": base, "original": original, "convertible": not problem, "models": fitting, "others": len(reasons),
+            "reason": problem or (min(reasons)[1] if reasons else ""),
+            "selected": remembered if remembered in usable else ""}

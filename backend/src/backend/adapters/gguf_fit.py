@@ -177,11 +177,15 @@ def check_adapter_file(path: Path) -> GgufTensors:
 
 def misfit(adapter: Path, model: Path, name: str = "") -> str:
     """Why an adapter cannot be used with a model, or "" when it can. `name` is what to call the model."""
-    name = name or Path(model).name
     try:
-        lora = check_adapter_file(adapter)
+        return misfit_with(check_adapter_file(adapter), model, name)
     except ValueError as exc:
         return str(exc)
+
+
+def misfit_with(lora: GgufTensors, model: Path, name: str = "") -> str:
+    """The same for an adapter that is not a file yet."""
+    name = name or Path(model).name
     header = read_gguf_header(model)   # much quicker than all tensors, and usually enough to say no
     if header is not None and header.architecture and header.architecture != lora.architecture:
         return f"This adapter is for {lora.architecture} models. {name} is a {header.architecture} model."

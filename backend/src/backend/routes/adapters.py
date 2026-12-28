@@ -341,14 +341,14 @@ def get_adapter(adapter_id: str):
 
 @router.get("/{adapter_id}/models")
 def adapter_models(adapter_id: str):
-    """The GGUF models in the Library that a GGUF adapter can be used with, the ones it was made for first."""
+    """The GGUF models in the Library an adapter can be used with, the ones it was made for first. For a standard
+    adapter, `original` says whether the model it was trained on can run: ready, no_pytorch or no_weights."""
     rec = _get_store().get(adapter_id)
     if rec is None:
         raise HTTPException(status_code=404, detail=f"No adapter '{adapter_id}'")
-    if not is_gguf(rec):
-        raise HTTPException(status_code=400, detail="This adapter only runs on the model it was trained on.")
     from backend.routes.models import _get_registry
-    return models_for(_get_registry().list_models(), rec)
+    return models_for(_get_registry().list_models(), rec,
+                      "" if is_gguf(rec) else get_supervisor().original_model_state(rec))
 
 
 def _remove_local(rec: AdapterRecord) -> None:

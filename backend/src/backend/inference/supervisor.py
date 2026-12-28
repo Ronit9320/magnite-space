@@ -21,7 +21,7 @@ from backend.inference.engines.streaming import run_blocking
 from backend.inference.schemas import EngineInfo, InferenceStatus
 from backend.gpu import devices
 from backend.models.adapterfiles import ADAPTER_NOT_MODEL, is_adapter_only
-from backend.models.resolution import gguf_file, resolve_base_offline
+from backend.models.resolution import gguf_file, has_transformer_weights, resolve_base_offline
 
 logger = logging.getLogger(__name__)
 
@@ -335,9 +335,21 @@ class InferenceSupervisor:
         self.active_adapter = rec
         return rec
 
+    def original_model_state(self, rec: AdapterRecord) -> str:
+        """Whether a standard adapter can run on the model it was trained on: ready, no_pytorch or no_weights."""
+        try:
+            if not has_transformer_weights(Path(self._original_base(rec))):   # perhaps only its small files are here
+                return "no_weights"
+        except (ValueError, OSError):
+            return "no_weights"
+        return "ready" if self.torch_peft_ok else "no_pytorch"
+
     def _peft_adapter_base(self, rec: AdapterRecord) -> str:
         if not self.torch_peft_ok:
             raise TorchUnavailable()
+        return self._original_base(rec)
+
+    def _original_base(self, rec: AdapterRecord) -> str:
         # Even a pinned value goes through the offline resolver: records imported before imports stripped it can
         # still carry an archive-chosen name. A pinned local directory is returned unchanged.
         if rec.meta.get("hub"):
