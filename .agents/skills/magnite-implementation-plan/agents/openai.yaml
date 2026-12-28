@@ -1,0 +1,4 @@
+interface:
+  display_name: "Magnite Implementation Plan"
+  short_description: "Write consistent Magnite design plans and team briefs"
+  default_prompt: "Use $magnite-implementation-plan to plan the requested Magnite change and write the detailed design and short brief."
