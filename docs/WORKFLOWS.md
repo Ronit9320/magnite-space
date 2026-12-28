@@ -109,10 +109,10 @@ run. In Models → Discover, open the model and choose its **Adapters** tab. A q
 (GGUF) repository shows the adapters made for its original model.
 
 - **Download** saves the adapter to Library → Adapters, never to Models. If the model's
-  original weights are not on this computer, **Download both** fetches them too. A GGUF
-  version of the model is not enough for a standard (safetensors) adapter.
-- A GGUF adapter runs on GGUF models instead, in Chat only. When you activate it, choose
-  which of your GGUF models to use it with. Models it does not fit are left out.
+  original weights are not on this computer, **Download both** fetches them too. With a GGUF
+  version of a supported model, the adapter alone is enough.
+- When you activate an adapter, choose which model to use it with. Models it does not fit are
+  left out. A GGUF adapter runs on GGUF models only.
 - Some repositories tagged as adapters are full models with the adapter merged in. The
   tab leaves those out; find them with search.
 - In Library, "Made with" appears when the adapter names a different model than the page
@@ -120,8 +120,11 @@ run. In Models → Discover, open the model and choose its **Adapters** tab. A q
 
 ## Use, export, and import adapters
 
-1. Activate a completed adapter from Library → Adapters. This restarts inference using its
-   base model and PEFT/torch weights; it is not zero-restart native multi-LoRA.
+1. Activate a completed adapter from Library → Adapters and choose the original model or one of
+   your GGUF models. The original needs PyTorch and its weights. For a GGUF model the app first
+   makes a GGUF copy of the adapter, keeps it for next time and deletes it with the adapter.
+   The adapter itself does not change. Activating restarts inference; it is not zero-restart
+   native multi-LoRA.
 2. Chat and confirm the active adapter is shown.
 3. Clear/deactivate the adapter when finished. This unloads inference; load a
    base model again to continue without the adapter.

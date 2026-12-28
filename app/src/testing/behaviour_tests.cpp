@@ -1846,7 +1846,7 @@ void adapterModelChecks() {
         seen = {};
         loaded.clear();
         wanted.clear();
-        fixture.bodies.remove("/inference/adapter");
+        fixture.bodies["/inference/adapter"] = {};
     };
     standard(models, "ready");
     answer(&seen, "Use adapter");

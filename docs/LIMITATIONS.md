@@ -69,13 +69,19 @@ and [the release checklist](../RELEASE_CHECKLIST.md) for remaining acceptance wo
 - Ordinary chat adapter activation restarts the Torch engine. Blueprint Model
   nodes can select compatible PEFT adapters within a run. Clearing the chat
   adapter unloads inference. [Blueprint capabilities](BLUEPRINTS.md#supported-runtimes-and-checkpoints)
-- Adapters from Hugging Face are LoRA adapters in one of two formats. Safetensors (PEFT)
-  adapters need the model's original weights. GGUF adapters run in Chat only, on a GGUF model
-  they fit, one at a time and at full strength; Blueprints cannot use them. The app checks the
-  model's type, size and parts, but cannot tell whether an adapter was made for another
-  fine-tune of the same model. Adapters trained in the app do not run on GGUF models.
-- A GGUF adapter slows down replies, on a graphics card through Vulkan (the packages) by up to
-  about half in one test.
+- Adapters are LoRA adapters in one of two formats. Standard (safetensors, PEFT) adapters run
+  on the model's original weights with PyTorch or, in Chat, on a GGUF model through a
+  converted copy. GGUF adapters run on GGUF models only, in Chat only. On a GGUF model an
+  adapter runs alone and at full strength. Blueprints use standard adapters on the original
+  weights. The app checks the model's type, size and parts, but cannot tell whether an adapter
+  was made for another fine-tune of the same model.
+- Standard adapters can be converted for Llama, Mistral, Qwen 2 and 3, Gemma 2 and 3, and Phi-3
+  models. Adapters that a GGUF file cannot hold exactly are refused with the reason: DoRA,
+  PiSSA and similar kinds, and ones that also change embeddings, bias values or whole layers.
+  Downloaded adapters do not say which type of model they are for, so they are offered only
+  for GGUF versions of the model they were made for, recognised by name.
+- An adapter on a GGUF model slows down replies, on a graphics card through Vulkan
+  (the packages) by up to about half in one test.
 - Cancellation is cooperative. Download progress and independent job
   management need further work. A download can be cancelled (partial files are removed)
   or resumed from Library → Downloads, but the backend does not keep model-pull job history
