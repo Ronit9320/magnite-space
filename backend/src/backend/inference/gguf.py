@@ -64,14 +64,18 @@ def gguf_info(path: str) -> GgufInfo:
         llm.close()
 
 
+def model_parts(path: str | Path) -> list[Path]:
+    """Every file of a GGUF model, in order: more than one when it is split. They may not all exist."""
+    file = Path(path)
+    if match := re.fullmatch(r"(.*)-\d{5}-of-(\d{5})\.gguf", file.name):
+        return [file.with_name(f"{match[1]}-{number:05d}-of-{match[2]}.gguf")
+                for number in range(1, int(match[2]) + 1)]
+    return [file]
+
+
 def weights_bytes(path: str) -> int:
     """The size of a GGUF model, counting every part of a split one."""
-    file = Path(path)
-    parts = [file]
-    if match := re.fullmatch(r"(.*)-\d{5}-of-(\d{5})\.gguf", file.name):
-        parts = [file.with_name(f"{match[1]}-{number:05d}-of-{match[2]}.gguf")
-                 for number in range(1, int(match[2]) + 1)]
-    return sum(part.stat().st_size for part in parts if part.is_file())
+    return sum(part.stat().st_size for part in model_parts(path) if part.is_file())
 
 
 def free_gpu_bytes() -> int:

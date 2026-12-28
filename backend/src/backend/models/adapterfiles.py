@@ -20,10 +20,10 @@ _MERGED = re.compile(r"(?:^|[._-])(?:merged|I?Q\d(?:_[A-Z0-9]+)*)(?=[._-]|$)", r
 _FULL_WEIGHTS = {"model.safetensors", "model.safetensors.index.json", "pytorch_model.bin",
                  "pytorch_model.bin.index.json"}
 
-_MAX_KEYS = 4096
+MAX_KEYS = 4096
 _MAX_STRING = 1024**2
 _MAX_READ = 16 * 1024**2
-_STRING, _ARRAY = 8, 9
+STRING, _ARRAY = 8, 9
 _SIZES = {0: 1, 1: 1, 2: 2, 3: 2, 4: 4, 5: 4, 6: 4, 7: 1, 10: 8, 11: 8, 12: 8}
 
 
@@ -34,12 +34,16 @@ class GgufHeader:
     adapter_type: str = ""
 
 
-class _Reader:
+class GgufReader:
     """Bounded reads: a damaged or hostile header ends in ValueError, never in a huge read."""
 
-    def __init__(self, handle):
+    def __init__(self, handle, limit: int = _MAX_READ):
         self._handle = handle
-        self._left = _MAX_READ
+        self._limit = self._left = limit
+
+    @property
+    def position(self) -> int:
+        return self._limit - self._left
 
     def take(self, size: int) -> bytes:
         if size > self._left:
@@ -59,14 +63,28 @@ class _Reader:
             raise ValueError("GGUF string is too long")
         return self.take(size).decode("utf-8", "replace")
 
+    def skip_strings(self, count: int) -> None:
+        """Pass over `count` strings. A vocabulary has hundreds of thousands, so this is a tight loop."""
+        read, left, unpack = self._handle.read, self._left, struct.Struct("<Q").unpack
+        for _ in range(count):   # each one is charged at least 8 bytes, so this is bounded
+            head = read(8)
+            if len(head) != 8:
+                raise ValueError("GGUF metadata is cut short")
+            size = unpack(head)[0]
+            left -= 8 + size
+            if size > _MAX_STRING or left < 0:
+                raise ValueError("GGUF metadata is too large")
+            if len(read(size)) != size:
+                raise ValueError("GGUF metadata is cut short")
+        self._left = left
+
     def skip(self, kind: int) -> None:
-        if kind == _STRING:
+        if kind == STRING:
             self.string()
         elif kind == _ARRAY:
             item, count = self.number("I"), self.number("Q")
-            if item == _STRING:
-                for _ in range(count):   # each one is charged at least 8 bytes, so this is bounded
-                    self.string()
+            if item == STRING:
+                self.skip_strings(count)
             elif item in _SIZES:
                 self.take(_SIZES[item] * count)
             else:
@@ -83,19 +101,19 @@ def _read_header(path: str, _size: int, _modified: int) -> GgufHeader | None:
     found: dict[str, str] = {}
     try:
         with open(path, "rb") as handle:
-            reader = _Reader(handle)
+            reader = GgufReader(handle)
             if reader.take(4) != b"GGUF" or reader.number("I") not in (2, 3):
                 return None
             reader.number("Q")   # tensors
             count = reader.number("Q")
-            if count > _MAX_KEYS:
+            if count > MAX_KEYS:
                 return None
             for _ in range(count):
                 key = reader.string()
                 if key.startswith("tokenizer."):
                     break   # only models carry one, and it is long
                 kind = reader.number("I")
-                if key in names and kind == _STRING:
+                if key in names and kind == STRING:
                     found[names[key]] = reader.string()
                     if len(found) == len(names):
                         break
