@@ -512,6 +512,7 @@ void MainWindow::setupUi() {
         switchPanel(PanelChat);
         m_chatPanel->tryAdapter(id, name);
     });
+    connect(m_chatPanel, &ChatPanel::findModelRequested, this, [this](const QString &repo) { openModels(ModelsTab::Discover, repo); });
     // Library shows which model is loaded and which adapter is active.
     connect(m_chatPanel, &ChatPanel::modelLoaded, m_libraryPanel, [this] { m_libraryPanel->refreshSection("adapters"); });
     connect(m_appState, &AppState::changed, m_libraryPanel, [this] {

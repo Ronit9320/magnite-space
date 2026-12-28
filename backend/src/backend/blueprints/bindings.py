@@ -4,6 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 
+from backend.adapters.schemas import is_gguf
 from backend.adapters.store import AdapterStore
 from backend.adapters.validation import validate_weights
 from backend.blueprints.graph import Graph, validate_value
@@ -123,6 +124,8 @@ class BindingResolver:
         record = self.adapters.get(adapter_id)
         if record is None or record.status != "ready" or not record.path:
             raise ValueError(f"Adapter '{adapter_id}' is not ready in the local adapter store")
+        if is_gguf(record):
+            raise ValueError("GGUF adapters work in Chat only.")
         path = Path(record.path).resolve()
         validate_weights(path)
         # Locally trained adapters may pin an exact snapshot. Prefer that pin to

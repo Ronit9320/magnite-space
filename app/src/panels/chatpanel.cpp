@@ -10,6 +10,7 @@
 
 #include "attachments.h"
 #include "widgets/attachmenttray.h"
+#include "panels/adapterdialogs.h"
 #include "panels/blueprintpanel.h"
 #include "panels/chatstore.h"
 #include "panels/ragpanel.h"
@@ -784,6 +785,14 @@ void ChatPanel::tryAdapter(const QString &adapterId, const QString &name) {
         setStatus("Backend not connected.", "error");
         return;
     }
+    AdapterDialogs::chooseModel(this, m_client, adapterId,
+                                [this, adapterId, name](const QString &model) { loadAdapter(adapterId, name, model); },
+                                [this](const QString &repo) { emit findModelRequested(repo); });
+}
+
+void ChatPanel::loadAdapter(const QString &adapterId, const QString &name, const QString &model) {
+    // Something else may have started while the question was open.
+    if (isBusy() || (m_toolMode && m_toolMode->hasActiveTask()) || !m_client || !m_client->isReady()) return;
     ++m_engineStatusRequest;
     m_loadingRef = name;   // the picker reads "Loading <adapter>…"
     m_modelOperation = ModelOperation::Loading;
@@ -791,7 +800,9 @@ void ChatPanel::tryAdapter(const QString &adapterId, const QString &name) {
     updateActions();
     setStatus("Loading the base model with the " + name + " adapter…");
     if (m_appState) m_appState->modelLoading(name);
-    m_client->post("/inference/adapter", QJsonObject{{"adapter_id", adapterId}},
+    QJsonObject body{{"adapter_id", adapterId}};
+    if (!model.isEmpty()) body["model"] = model;
+    m_client->post("/inference/adapter", body,
                    [panel = QPointer<ChatPanel>(this), name](int status, const QJsonDocument &doc) {
         if (!panel) return;
         panel->m_modelOperation = ModelOperation::Idle;
