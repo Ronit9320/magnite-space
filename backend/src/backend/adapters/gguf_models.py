@@ -6,6 +6,7 @@ import re
 
 from backend.adapters.gguf_fit import misfit
 from backend.adapters.schemas import AdapterRecord, gguf_path
+from backend.models.adapterfiles import read_gguf_header
 from backend.models.resolution import gguf_file
 from backend.models.schemas import ModelRecord
 
@@ -17,7 +18,11 @@ def gguf_model_file(record: ModelRecord) -> Path | None:
     """The file llama.cpp opens for a model, or None when it has no GGUF weights on disk."""
     if record.source == "ollama" or record.status != "ready" or not record.path:
         return None
-    return gguf_file(Path(record.path))
+    path = Path(record.path)
+    if path.is_file():   # its header decides: imported through a link, the real file may have no .gguf extension
+        header = read_gguf_header(path)
+        return path if header is not None and header.type != "adapter" else None
+    return gguf_file(path)
 
 
 def _plain_name(ref: str) -> str:

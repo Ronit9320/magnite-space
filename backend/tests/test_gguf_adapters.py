@@ -370,6 +370,19 @@ class Service(Folder):
             found = {m["id"]: m["same_base"] for m in self.choices()["models"]}
             self.assertEqual(found[f"local:{name}"], same, ref)
 
+    def test_a_model_imported_through_a_link_counts(self):
+        # Hugging Face's cache links snapshots to files without an extension; importing keeps the real path.
+        blob = write_model(self.root / "blobs" / "0a1b2c")
+        wrong = write_model(self.root / "blobs" / "9f8e7d", arch="qwen3")
+        lora = write_adapter(self.root / "blobs" / "555555")
+        for name, path in (("Linked", blob), ("Wrong", wrong), ("Lora", lora)):
+            self.models.upsert(ModelRecord(id=f"local:{name}", name=name, source="local", ref=name, path=str(path)))
+        self.assertIn("local:Linked", [m["id"] for m in self.choices()["models"]])
+        self.assertEqual(self.choices()["others"], 1)
+        self.assertEqual(self.use(model="local:Linked").status_code, 200)
+        self.assertEqual(self.use(model="local:Wrong").json()["detail"],
+                         "This adapter is for llama models. Wrong is a qwen3 model.")
+
     def test_only_gguf_adapters_have_models_to_choose(self):
         self.store.upsert(AdapterRecord(id="peft", name="peft", base_model="b", path="/x"))
         self.assertEqual(self.client.get("/adapters/peft/models").status_code, 400)
