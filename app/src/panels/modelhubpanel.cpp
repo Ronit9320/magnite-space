@@ -1955,7 +1955,7 @@ void ModelHubPanel::confirmAdapterDownload(const QString &repo, const QString &f
         return;
     }
     if (state.value("base_gguf_converts").toBool()) {
-        message += "\n\nIt will run on your GGUF version of " + base + ".";
+        message += "\n\nIt should run on your GGUF version of " + base + ". A few adapters need the original weights instead.";
         if (Ui::confirmAction(this, "Download adapter", message, "Download adapter")) m_downloads->enqueueAdapter(repo, base);
         return;
     }

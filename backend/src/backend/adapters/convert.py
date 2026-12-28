@@ -9,18 +9,22 @@ from __future__ import annotations
 from dataclasses import dataclass
 import hashlib
 import json
+import logging
 import math
 import os
 from pathlib import Path
 import re
 import shutil
 import struct
+from typing import Iterable
 
 import numpy as np
 
 from backend.adapters.gguf_fit import GgufTensors, misfit, read_tensors
 from backend.adapters.validation import validate_weights
 from backend.models.adapterfiles import ADAPTER_WEIGHTS
+
+logger = logging.getLogger(__name__)
 
 # GGUF architecture -> the Transformers classes whose adapters are known to convert exactly.
 _CLASSES = {
@@ -199,6 +203,15 @@ def _copies(root: Path, adapter_id: str) -> Path:
     return root / hashlib.sha256(adapter_id.encode("utf-8")).hexdigest()[:16]
 
 
+def _discard(paths: Iterable[Path]) -> None:
+    """Remove files nobody needs. One that another program holds open (Windows) can wait for the next time."""
+    for path in list(paths):
+        try:
+            path.unlink(missing_ok=True)
+        except OSError as exc:
+            logger.info("Could not remove an old adapter copy yet: %s", exc)
+
+
 def _stamp(folder: Path) -> str:
     """Changes whenever the adapter's files, or these rules, do."""
     info = (folder / ADAPTER_WEIGHTS).stat()
@@ -216,8 +229,7 @@ def converted_copy(root: Path, adapter_id: str, folder: Path, family: str, model
         if target.is_file() and not misfit(target, model):
             return target
         copies.mkdir(parents=True, exist_ok=True)
-        for leftover in copies.glob("*.tmp"):   # the service was stopped while writing
-            leftover.unlink(missing_ok=True)
+        _discard(copies.glob("*.tmp"))   # the service was stopped while writing
         fresh = target.with_suffix(".tmp")
         try:
             convert(folder, fresh, family, heads)
@@ -233,9 +245,7 @@ def converted_copy(root: Path, adapter_id: str, folder: Path, family: str, model
 
 def prune_copies(root: Path, adapter_id: str, keep: Path) -> None:
     """Remove an adapter's older copies once a newer one is in use."""
-    for path in _copies(root, adapter_id).glob("*"):
-        if path != keep:
-            path.unlink(missing_ok=True)
+    _discard(path for path in _copies(root, adapter_id).glob("*") if path != keep)
 
 
 def remove_copies(root: Path, adapter_id: str) -> None:

@@ -713,6 +713,7 @@ LibraryPanel::Row LibraryPanel::adapterRow(const QJsonObject &adapter) const {
     const QString hubRepo = hub.value("repo").toString();
     const bool gguf = meta.value("format").toString() == "gguf";
     const bool baseMissing = !hubRepo.isEmpty() && !meta.value("base_available").toBool(true);
+    const bool needsBase = baseMissing && !meta.value("convertible").toBool(true);   // no GGUF model will do
     row.line = !hubRepo.isEmpty() ? "From Hugging Face · " + hubRepo
         : adapter.value("training_job_id").toString().isEmpty()
         ? (Linked::isLinked(adapter) ? "Linked from " + Linked::shortPath(Linked::folderOf(adapter)) : QString("Imported"))
@@ -724,8 +725,8 @@ LibraryPanel::Row LibraryPanel::adapterRow(const QJsonObject &adapter) const {
     row.c4 = ModelCard::formatSizeMb(adapter.value("size_mb").toDouble());
     const bool missing = adapter.value("missing").toBool();
     const bool active = !m_activeAdapter.isEmpty() && row.id == m_activeAdapter;
-    row.status = missing ? "Missing" : active ? "Active" : "Ready";
-    row.tone = missing ? "error" : active ? "ok" : "";
+    row.status = missing ? "Missing" : active ? "Active" : needsBase ? "Needs base" : "Ready";
+    row.tone = missing ? "error" : active ? "ok" : needsBase ? "warn" : "";
     const QString method = adapter.value("method").toString().toLower();
     row.chips << (method == "qlora" ? "QLoRA" : "LoRA");
     if (gguf) row.chips << "GGUF";
@@ -740,6 +741,7 @@ LibraryPanel::Row LibraryPanel::adapterRow(const QJsonObject &adapter) const {
     row.facts << qMakePair(QString("Location"), row.path.isEmpty() ? QString("—") : Linked::shortPath(row.path));
     row.note = active ? "Active in Chat."
              : missing ? "Its files are gone. Put them back, or remove it here."
+             : needsBase ? "Needs the original weights of " + base + ", which are not on this computer."
              : baseMissing ? "Works with GGUF models of " + lastSegment(base) + ". Its original weights are not on this computer."
              : gguf ? "Works with GGUF models of " + lastSegment(base) + "." : QString();
     row.removable = true;

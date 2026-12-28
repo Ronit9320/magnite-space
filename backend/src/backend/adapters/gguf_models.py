@@ -62,7 +62,10 @@ def base_repo(records: list[ModelRecord], base: str) -> str:
 
 
 def _is_same(adapter: AdapterRecord, base: str, record: ModelRecord) -> bool:
-    return same_base(record, base, str((adapter.meta.get("hub") or {}).get("repo") or ""))
+    """Whether a model is the one an adapter was made for. A repository of GGUF adapters may hold that model too.
+    Next to a standard adapter a GGUF model is usually the finished fine-tune, with the adapter merged in."""
+    hub = adapter.meta.get("hub")
+    return same_base(record, base, str(hub.get("repo") or "") if is_gguf(adapter) and isinstance(hub, dict) else "")
 
 
 def standard_tensors(adapter: AdapterRecord) -> GgufTensors:
@@ -72,6 +75,15 @@ def standard_tensors(adapter: AdapterRecord) -> GgufTensors:
     if adapter.architecture and not family:
         raise NotConvertible(f"{adapter.architecture} models are not supported yet.")
     return describe(Path(adapter.path), family)
+
+
+def is_convertible(adapter: AdapterRecord) -> bool:
+    """Whether a standard adapter can run on some GGUF model."""
+    try:
+        standard_tensors(adapter)
+    except (ValueError, OSError):
+        return False
+    return True
 
 
 def standard_misfit(lora: GgufTensors, adapter: AdapterRecord, base: str, record: ModelRecord, file: Path) -> str:
@@ -87,9 +99,9 @@ def standard_misfit(lora: GgufTensors, adapter: AdapterRecord, base: str, record
     return misfit_with(lora, file, record.name)
 
 
-def models_for(records: list[ModelRecord], adapter: AdapterRecord, original: str = "") -> dict:
+def models_for(records: list[ModelRecord], adapter: AdapterRecord, original: str = "", llama_cpp: bool = True) -> dict:
     """The GGUF models it fits, those it was made for first, and why it does not fit one of the others.
-    `original`: for a standard adapter, whether the model it was trained on can run."""
+    `original`: for a standard adapter, whether the model it was trained on can run. Without `llama_cpp` nothing else can."""
     base, fitting, reasons = base_repo(records, adapter.base_model), [], []
     lora, problem = None, ""
     if not is_gguf(adapter):
@@ -97,7 +109,7 @@ def models_for(records: list[ModelRecord], adapter: AdapterRecord, original: str
             lora = standard_tensors(adapter)
         except ValueError as exc:
             problem = str(exc)
-    for record in records if not problem else ():
+    for record in records if llama_cpp and not problem else ():
         file = gguf_model_file(record)
         if file is None:
             continue

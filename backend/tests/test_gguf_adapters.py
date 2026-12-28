@@ -596,6 +596,81 @@ class StandardService(ServiceFixture):
         self.assertEqual(self.client.delete("/adapters/own").status_code, 204)
         self.assertEqual(self.copies(), [])
 
+    def test_a_model_with_the_adapter_merged_in_is_not_its_base(self):
+        # A fine-tune's repository often holds the adapter and a GGUF of the finished model.
+        self.add_model("Merged", ref="me/finetune")
+        hub = {"hub": {"repo": "me/finetune"}}
+        self.add_standard(architecture="", meta=hub)
+        self.assertEqual(self.offered(), ["local:Tiny"])
+        self.assertEqual(self.use("std", model="local:Merged").json()["detail"], "This adapter was made for org/Base.")
+        self.add_standard("trained", meta=hub)
+        self.assertEqual({m["id"]: m["same_base"] for m in self.choices("trained")["models"]},
+                         {"local:Tiny": True, "local:Merged": False})
+
+    def test_an_old_copy_that_cannot_be_removed_does_not_matter(self):
+        self.add_standard()
+        self.use("std", model="local:Tiny")
+        [old] = self.copies()
+        (old.parent / "leftover.tmp").write_bytes(b"x")
+        self.add_standard(rank=4)
+        real = Path.unlink
+
+        def unlink(path, *args, **options):
+            if path.name in (old.name, "leftover.tmp"):   # open in another program, on Windows
+                raise PermissionError(13, "Permission denied")
+            real(path, *args, **options)
+        with patch.object(Path, "unlink", unlink):
+            reply = self.use("std", model="local:Tiny")
+        self.assertEqual((reply.status_code, reply.json().get("active_adapter_id")), (200, "std"), reply.text)
+        self.assertNotEqual(self.sup._engine.options["lora_path"], str(old))
+
+    def test_new_weights_of_the_same_size_are_converted_again(self):
+        record = self.add_standard()
+        self.use("std", model="local:Tiny")
+        [old] = self.copies()
+        weights = Path(record.path) / "adapter_model.safetensors"
+        data, before = weights.read_bytes(), weights.stat().st_mtime_ns
+        weights.write_bytes(data[:-4] + struct.pack("<f", 9.0))
+        os.utime(weights, ns=(before + 10**9, before + 10**9))
+        self.use("std", model="local:Tiny")
+        [new] = self.copies()
+        self.assertNotEqual((new, new.read_bytes()), (old, b""))
+        self.assertIn(struct.pack("<f", 9.0), new.read_bytes())
+
+    def test_odd_metadata_from_an_archive_is_harmless(self):
+        self.add_standard(meta={"hub": "x"})
+        self.assertEqual(self.offered(), ["local:Tiny"])
+        self.assertEqual(self.use("std", model="local:Tiny").status_code, 200)
+        self.assertEqual(self.client.get("/adapters").status_code, 200)
+
+    def test_a_download_that_finishes_during_the_load_is_kept(self):
+        self.add_standard()
+
+        def fails(options):   # called while the engine is built
+            self.store.upsert(self.store.get("std").model_copy(update={"rank": 99, "meta": {"hub": {"revision": "new"}}}))
+            return False
+        self.fails = fails
+        self.use("std", model="local:Tiny")
+        record = self.store.get("std")
+        self.assertEqual((record.rank, record.meta), (99, {"hub": {"revision": "new"}, "model": "local:Tiny"}))
+
+    def test_without_llama_cpp_only_the_original_is_offered(self):
+        self.original()
+        self.add_standard(base="huggingface:org--Base")
+        self.sup.torch_peft_ok, self.sup.llamacpp_ok = True, False
+        data = self.choices("std")
+        self.assertEqual((data["models"], data["original"]), ([], "ready"))
+        self.assertEqual(self.use("std", model="local:Tiny").json()["detail"],
+                         "Using an adapter with a GGUF model needs llama.cpp, which is not installed.")
+
+    def test_the_list_says_when_a_missing_base_cannot_be_replaced(self):
+        hub = {"hub": {"repo": "a/x"}}
+        self.add_standard("good", architecture="", meta=hub)
+        self.add_standard("dora", architecture="", meta=hub, use_dora=True)
+        found = {item["id"]: item["meta"].get("convertible") for item in self.client.get("/adapters").json()}
+        self.assertEqual((found["good"], found["dora"]), (True, False))
+        self.assertNotIn("convertible", self.store.get("dora").meta)
+
     def test_an_export_has_no_copy(self):
         self.add_standard()
         self.use("std", model="local:Tiny")

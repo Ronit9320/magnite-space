@@ -19,7 +19,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from backend.adapters.hub import (MAX_OFFSET, base_is_downloaded, gguf_files, install_adapter,
                                   install_gguf_adapter, list_hub_adapters, repo_files)
-from backend.adapters.gguf_models import models_for
+from backend.adapters.gguf_models import is_convertible, models_for
 from backend.adapters.schemas import AdapterRecord, gguf_path, is_gguf
 from backend.adapters.validation import validate_weights
 from backend.adapters.store import AdapterStore
@@ -121,7 +121,8 @@ def _with_status(rec: AdapterRecord) -> AdapterRecord:
     else:
         available = _registry is not None and any(
             base in (m.id.lower(), m.ref.lower()) for m in _registry.list_models())
-    return rec.model_copy(update={"missing": missing, "meta": {**rec.meta, "base_available": available}})
+    extra = {} if available or missing else {"convertible": is_convertible(rec)}   # else it can only run as a GGUF copy
+    return rec.model_copy(update={"missing": missing, "meta": {**rec.meta, "base_available": available, **extra}})
 
 
 @router.get("", response_model=list[AdapterRecord])
@@ -347,8 +348,10 @@ def adapter_models(adapter_id: str):
     if rec is None:
         raise HTTPException(status_code=404, detail=f"No adapter '{adapter_id}'")
     from backend.routes.models import _get_registry
-    return models_for(_get_registry().list_models(), rec,
-                      "" if is_gguf(rec) else get_supervisor().original_model_state(rec))
+    if is_gguf(rec):
+        return models_for(_get_registry().list_models(), rec)
+    sup = get_supervisor()
+    return models_for(_get_registry().list_models(), rec, sup.original_model_state(rec), sup.llamacpp_ok)
 
 
 def _remove_local(rec: AdapterRecord) -> None:

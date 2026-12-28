@@ -1571,7 +1571,7 @@ void adapterTabChecks() {
     answer("Download both", &said);
     if (action("a/Late")) action("a/Late")->click();
     pump(200);
-    check(said.contains("It will run on your GGUF version of org/Base.") && !said.contains("original weights") && hub.downloads()->pendingCount() == 0,
+    check(said.contains("It should run on your GGUF version of org/Base. A few adapters need the original weights instead.") && hub.downloads()->pendingCount() == 0,
           "with a GGUF version the adapter is enough: " + said);
     fixture.routes["/adapters/hub"] = before;
     tab->load("org/Base");
@@ -1760,6 +1760,14 @@ void adapterLibraryChecks() {
     check(texts().contains("Made with") && texts().contains("unsloth/base-4bit"), "a different base in its own file is shown");
     auto *findBase = detail->findChild<QAction *>("libraryFindBase");
     check(findBase && findBase->isVisible(), "it offers Find base model");
+    library.setSectionData("adapters", QJsonArray{QJsonObject{{"id", "hub-2"}, {"name", "Dora"}, {"base_model", "org/Base"}, {"path", "/x"}, {"rank", 8},
+        {"meta", QJsonObject{{"hub", QJsonObject{{"repo", "a/Dora"}}}, {"base_available", false}, {"convertible", false}}}}});
+    library.showSection("adapters", "hub-2");
+    pump();
+    if (auto *list = library.findChild<QTreeWidget *>())
+        for (auto *item : list->findItems("Dora", Qt::MatchExactly)) status = item->text(4);
+    check(status == "Needs base" && texts().contains("Needs the original weights of org/Base, which are not on this computer."),
+          "one that cannot be converted needs its base: " + status + " | " + texts());
     capture(&library, "library-hub-adapter");
 }
 

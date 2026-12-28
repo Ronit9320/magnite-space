@@ -338,15 +338,15 @@ class InferenceSupervisor:
         self._engine = engine
         self.model_ref = base
         self._lora = lora
+        self.active_adapter = rec = rec.model_copy(update={"meta": {**rec.meta, "model": chosen}})
         if lora and not is_gguf(rec):
             prune_copies(self._adapter_store.copies, rec.id, Path(lora))
-        if rec.meta.get("model") != chosen:
-            rec = rec.model_copy(update={"meta": {**rec.meta, "model": chosen}})
-            try:
-                self._adapter_store.upsert(rec)
-            except Exception as exc:  # noqa: BLE001 -- it is loaded: forgetting the choice is no reason to fail
-                logger.warning("Could not remember the model for adapter %s: %s", rec.name, exc)
-        self.active_adapter = rec
+        try:
+            stored = self._adapter_store.get(rec.id)   # a new download may have replaced it during the load
+            if stored is not None and stored.meta.get("model") != chosen:
+                self._adapter_store.upsert(stored.model_copy(update={"meta": {**stored.meta, "model": chosen}}))
+        except Exception as exc:  # noqa: BLE001 -- it is loaded: forgetting the choice is no reason to fail
+            logger.warning("Could not remember the model for adapter %s: %s", rec.name, exc)
         return rec
 
     def original_model_state(self, rec: AdapterRecord) -> str:
@@ -380,7 +380,7 @@ class InferenceSupervisor:
         from backend.routes.models import _get_registry
 
         if not self.llamacpp_ok:
-            raise ValueError("GGUF adapters need llama.cpp, which is not installed.")
+            raise ValueError("Using an adapter with a GGUF model needs llama.cpp, which is not installed.")
         if is_gguf(rec) and not gguf_path(rec).is_file():
             raise ValueError(f"Adapter '{rec.name}' cannot be used (missing files on disk)")
         record = _get_registry().get_model(model or str(rec.meta.get("model") or ""))
