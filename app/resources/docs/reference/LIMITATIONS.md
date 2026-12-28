@@ -66,9 +66,13 @@ and the release checklist (repository: `RELEASE_CHECKLIST.md`) for remaining acc
 - Ordinary chat adapter activation restarts the Torch engine. Blueprint Model
   nodes can select compatible PEFT adapters within a run. Clearing the chat
   adapter unloads inference. Blueprint capabilities
-- Adapters from Hugging Face must be PEFT LoRA adapters in safetensors format and need the
-  model's original weights. GGUF adapters cannot be used yet, and adapters trained in the
-  app do not run on GGUF models.
+- Adapters from Hugging Face are LoRA adapters in one of two formats. Safetensors (PEFT)
+  adapters need the model's original weights. GGUF adapters run in Chat only, on a GGUF model
+  they fit, one at a time and at full strength; Blueprints cannot use them. The app checks the
+  model's type, size and parts, but cannot tell whether an adapter was made for another
+  fine-tune of the same model. Adapters trained in the app do not run on GGUF models.
+- A GGUF adapter slows down replies, on a graphics card through Vulkan (the packages) by up to
+  about half in one test.
 - Cancellation is cooperative. Download progress and independent job
   management need further work. A download can be cancelled (partial files are removed)
   or resumed from Library → Downloads, but the backend does not keep model-pull job history

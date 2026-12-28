@@ -78,8 +78,9 @@ opens your existing data, and later updates work from inside the app again.
   GGUF models on an NVIDIA, AMD or separate Intel card. **Settings → Runtime → Graphics
   card** shows which card is used and can turn it off.
 - **Adapters from Hugging Face.** Every model page has an **Adapters** tab with the LoRA
-  adapters published for that model. They download into Library → Adapters and need the
-  model's original weights, not a GGUF version.
+  adapters published for that model. They download into Library → Adapters.
+  Standard ones need the model's original weights; GGUF ones run on a GGUF model, which
+  you choose when you activate the adapter.
 - **Chat attachments.** Attach text files and PDFs to a message; the model reads
   them as part of the prompt.
 - **Training.** A new run dialog with a memory estimate for your device, a loss
@@ -125,7 +126,7 @@ opens your existing data, and later updates work from inside the app again.
   Transformers models run on the CPU there, and QLoRA (which needs a supported NVIDIA
   GPU) is not usable; QLoRA is not available on macOS either. macOS GPU use was checked
   on an M1 with small models; CI checks the macOS package on the CPU.
-- GGUF adapters are listed but cannot be used yet.
+- GGUF adapters work in Chat only, one at a time, and can slow down replies.
 - vLLM and Ollama are not bundled. An Ollama service you already run can be
   connected. This release was tested against stand-ins for both, not the real servers.
 - An action you approve in Tool mode or Blueprints runs with your own user's
