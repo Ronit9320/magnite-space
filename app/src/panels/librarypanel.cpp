@@ -325,7 +325,7 @@ LibraryPanel::LibraryPanel(ModelsPanel *models, QWidget *parent)
     m_list->header()->setSectionResizeMode(0, QHeaderView::Stretch);
     for (int column = 1; column < 5; ++column) {
         m_list->header()->setSectionResizeMode(column, QHeaderView::Fixed);
-        m_list->setColumnWidth(column, column == 1 ? 112 : column == 4 ? 88 : 80);
+        m_list->setColumnWidth(column, column == 1 ? 112 : column == 4 ? 108 : 80);
     }
     m_list->headerItem()->setTextAlignment(4, Qt::AlignRight | Qt::AlignVCenter);
     EdgeScrollBar::attach(m_list);
