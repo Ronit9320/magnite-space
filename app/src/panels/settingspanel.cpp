@@ -1,4 +1,5 @@
 #include "panels/settingspanel.h"
+#include "panels/graphicscard.h"
 #include "backend_client.h"
 #include "hub_credentials.h"
 #include "panels/chatpanel.h"
@@ -18,6 +19,7 @@
 #include "widgets/contextmeter.h"
 #include "widgets/motion.h"
 #include "widgets/settingssummary.h"
+#include "widgets/runtimesetup.h"
 #include "widgets/settingswindow.h"
 #include "widgets/shortcuts.h"
 #include "widgets/themechoice.h"
@@ -523,10 +525,41 @@ void SettingsPanel::setupUi() {
         m_engineOverride->setMinimumWidth(200);
         addRow(card, 3, "Default inference engine",
                "Auto chooses a compatible engine for your model and hardware.", m_engineOverride);
-        addCardHint(3, "Applies to the next model you load. Your current model keeps its engine. "
+        m_contextSize = new ComboBox;
+        m_contextSize->setAccessibleName("Context size");
+        m_contextSize->addItem("Automatic", 0);
+        for (const int tokens : {4096, 8192, 16384, 32768, 65536, 131072})
+            m_contextSize->addItem(QString("%1K tokens").arg(tokens / 1024), tokens);
+        m_contextSize->setMinimumWidth(200);
+        addRow(card, 3, "Context size",
+               "How much text a model can read at once. A larger size uses more memory.", m_contextSize);
+        addCardHint(3, "Both apply to the next model you load. Automatic uses 8K tokens for GGUF models, and what the "
+                       "server chooses for vLLM and Ollama. A model never gets more than it was trained for.");
+        addCardHint(3, "Your current model keeps its engine and size. "
                        "Per-model overrides, including torch and Ollama, live in Conversation → Model "
                        "settings.");
+        card = addSection(3, "Graphics card");
+        auto* gpuBlock = addBlock(card, 3);
+        m_graphicsCard = new GraphicsCardView;
+        gpuBlock->addWidget(m_graphicsCard);
+        m_searchIndex.append({3, "Graphics card", "gpu vulkan cuda nvidia amd radeon intel arc vram", gpuBlock->parentWidget()});
+        m_useGpu = new ToggleSwitch("", this);
+        m_useGpu->setObjectName("useGpuToggle");
+        m_useGpu->setAccessibleName("Use the graphics card");
+        auto* gpuRow = addRow(card, 3, "Use the graphics card",
+                              "Turn this off if models fail to load or replies look wrong. It applies to the next GGUF "
+                              "model you load.", m_useGpu);
+        gpuRow->setEnabled(false);   // until a card is known
+        connect(m_graphicsCard, &GraphicsCardView::cardAvailable, gpuRow, &QWidget::setEnabled);
+        connect(m_useGpu, &QCheckBox::toggled, m_graphicsCard, &GraphicsCardView::setUseGpu);
         card = addSection(3, "Local runtime");
+        auto* setup = button("Set up runtime");
+        setup->setObjectName("openRuntimeSetup");
+        addRow(card, 3, "Runtime setup",
+               "Review your hardware and optional downloads for Transformers, training and Knowledge.", setup);
+        connect(setup, &QPushButton::clicked, this, [this] {
+            showRuntimeSetup(this);
+        });
         auto* details = button("View diagnostics");
         addRow(card, 3, "Runtime details",
                "Check backend connectivity, installed engines and detected hardware.", details);
@@ -555,8 +588,8 @@ void SettingsPanel::setupUi() {
             auto* paneBody = new QVBoxLayout(pane);
             paneBody->setContentsMargins(0, 0, 0, 0);
             paneBody->setSpacing(0);
-            pane->setVisible(i == 0);   // hidden panes take no space
             page->addWidget(pane);
+            pane->setVisible(i == 0);   // hidden panes take no space; once parented, or it would open as a window
             m_storagePanes << pane;
         }
         connect(m_storageTabs, &QTabBar::currentChanged, this, [this](int index) { selectStorageTab(index); });
@@ -837,6 +870,8 @@ void SettingsPanel::setupUi() {
         m_diagnostics = new DiagnosticsSummary;
         m_diagnostics->setInstallHandlers([this](const QJsonObject& package) { installPackage(package); },
                                           [this] { cancelInstall(); });
+        m_diagnostics->setRestartHandler([this] { emit restartRequested(); });
+        connect(this, &SettingsPanel::runtimeMessage, this, &SettingsPanel::setStatus);
         m_installPoll = new QTimer(this);
         m_installPoll->setInterval(1500);
         connect(m_installPoll, &QTimer::timeout, this, &SettingsPanel::pollInstall);
@@ -916,14 +951,18 @@ void SettingsPanel::setupUi() {
     m_pageEffect = new QGraphicsOpacityEffect(m_pages);
     m_pages->setGraphicsEffect(m_pageEffect);
     m_pageEffect->setOpacity(1);
-    m_pageMotion = new MotionValue(this, [this](qreal value) { m_pageEffect->setOpacity(value); });
+    m_pageMotion = new MotionValue(this, [this](qreal value) {
+        m_pageEffect->setOpacity(value);
+        // Off at rest: Qt misplaces a widget with an effect when its window is rendered into a painter (--film).
+        m_pageEffect->setEnabled(value < 1);
+    });
     m_pageMotion->snap(1);
     loadFromSettings();
-    for (auto* combo : {m_theme, m_scale, m_sendKey, m_meterStyle, m_autoCompact, m_engineOverride})
+    for (auto* combo : {m_theme, m_scale, m_sendKey, m_meterStyle, m_autoCompact, m_engineOverride, m_contextSize})
         connect(combo, qOverload<int>(&QComboBox::currentIndexChanged), this,
                 [this] { saveImmediate(); });
     for (auto* control : {m_grid, m_reducedMotion, m_startMaximized, m_trainingNotice, m_downloadNotice,
-                          m_sound, m_automatic, m_inAppNotice, m_confirmChatDelete})
+                          m_sound, m_automatic, m_inAppNotice, m_confirmChatDelete, m_useGpu})
         connect(control, &QCheckBox::toggled, this, [this] { saveImmediate(); });
     connect(m_profileName, &QLineEdit::editingFinished, this, [this] {
         Greeting::setUserName(m_profileName->text());
@@ -1043,6 +1082,9 @@ void SettingsPanel::loadFromSettings() {
     s.remove("hosted/apiKey");
     s.remove("hosted/endpoint");
     m_engineOverride->setCurrentIndex(qBound(0, s.value("engine/override", 0).toInt(), 2));
+    m_useGpu->setChecked(s.value("engine/useGpu", true).toBool());
+    m_graphicsCard->setUseGpu(m_useGpu->isChecked());   // a switch that did not change sends no signal
+    m_contextSize->setCurrentIndex(qMax(0, m_contextSize->findData(s.value("engine/contextSize", 0).toInt())));
     m_dataDir->setText(s.value("storage/dataDir").toString());
     m_profileName->setText(Greeting::userName());
     m_grid->setChecked(s.value("appearance/studio3Ambient", true).toBool());
@@ -1086,6 +1128,8 @@ void SettingsPanel::saveImmediate() {
     s.setValue("notifications/inApp", m_inAppNotice->isChecked());
     s.setValue("chat/confirmDelete", m_confirmChatDelete->isChecked());
     s.setValue("engine/override", m_engineOverride->currentIndex());
+    s.setValue("engine/contextSize", m_contextSize->currentData());
+    s.setValue("engine/useGpu", m_useGpu->isChecked());
     s.sync();
     if (MotionValue::reduced())
         m_pageMotion->snap(1);
@@ -1188,6 +1232,16 @@ void SettingsPanel::showEvent(QShowEvent* event) {
 void SettingsPanel::setBackendClient(BackendClient* client) {
     m_client = client;
     m_deviceFiles->setClient(client);
+    if (client) {
+        connect(client, &BackendClient::baseUrlChanged, this, [this] {
+            ++m_packageRevision;
+            ++m_jobRevision;
+            m_startingJob = {};
+            if (m_client->isReady()) m_restarting = false;
+            m_installPoll->stop();
+            m_installPolling = false;
+        });
+    }
 }
 void SettingsPanel::setChatContext(ChatStore* store, ChatPanel* chat) {
     m_store = store;
@@ -1223,6 +1277,7 @@ void SettingsPanel::refreshDetails() {
         m_diagnostics->setDetails(m_info);
     });
     refreshPackages();
+    refreshGpu();
     m_deviceFiles->refresh();
     refreshHubAccount();
     m_client->get("/system/storage", [this](int status, const QJsonDocument& doc) {
@@ -1434,65 +1489,185 @@ void SettingsPanel::hubSignOut() {
         guard->renderHubAccount();
     });
 }
+void SettingsPanel::refreshGpu() {
+    if (!m_client || !m_client->isReady())
+        return;
+    m_client->get("/system/gpu", [this](int status, const QJsonDocument& doc) {
+        if (status == 200 && doc.isObject())
+            m_graphicsCard->setState(doc.object());
+    });
+}
+void SettingsPanel::showGraphicsCard() {
+    openSearchResult({3, {}, {}, m_graphicsCard});
+}
+
+void SettingsPanel::showRuntimeSetup(QWidget* owner, const QString& feature) {
+    SettingsDetailDialog dialog(owner);
+    dialog.setWindowTitle("Runtime setup");
+    auto* layout = new QVBoxLayout(&dialog);
+    layout->setContentsMargins(0, 0, 0, 0);
+    auto* view = createRuntimeSetup(false, &dialog);
+    view->setFeature(feature);
+    layout->addWidget(view);
+    dialog.resize(660, 600);
+    connect(view, &RuntimeSetup::finished, &dialog, &QDialog::accept);
+    view->focusContinue();
+    dialog.exec();
+}
+
+RuntimeSetup* SettingsPanel::createRuntimeSetup(bool firstLaunch, QWidget* parent) {
+    auto* view = new RuntimeSetup(firstLaunch, parent);
+    connect(this, &SettingsPanel::runtimeReport, view, &RuntimeSetup::setReport);
+    connect(this, &SettingsPanel::runtimeJob, view, &RuntimeSetup::setJob);
+    connect(this, &SettingsPanel::runtimeMessage, view, &RuntimeSetup::setMessage);
+    connect(view, &RuntimeSetup::installRequested, this,
+            [this, view](const QJsonObject& row) { installPackage(row, view); });
+    connect(view, &RuntimeSetup::cancelRequested, this, &SettingsPanel::cancelInstall);
+    connect(view, &RuntimeSetup::restartRequested, this, &SettingsPanel::restartRequested);
+    if (m_client) {
+        connect(m_client, &BackendClient::baseUrlChanged, view, [this, view] {
+            if (m_restarting && !m_client->isReady()) {
+                view->restarting();
+                return;
+            }
+            view->probing();
+            refreshPackages();
+        });
+        if (m_client->isReady()) refreshPackages();
+    }
+    return view;
+}
+
 void SettingsPanel::refreshPackages() {
     if (!m_client || !m_client->isReady())
         return;
-    m_client->get("/system/packages", [this](int status, const QJsonDocument& doc) {
-        if (status == 200 && doc.isObject())
-            m_diagnostics->setPackages(doc.object()["packages"].toArray());
-    });
-    m_client->get("/system/packages/install", [this](int status, const QJsonDocument& doc) {
-        if (status != 200 || !doc.isObject())
+    QPointer<SettingsPanel> guard(this);
+    const int revision = ++m_packageRevision;
+    m_client->get("/system/capabilities", [this, guard, revision](int status, const QJsonDocument& doc) {
+        if (!guard || revision != m_packageRevision)
             return;
-        m_diagnostics->setInstallJob(doc.object());
+        if (status != 200 || !doc.object()["packages"].isArray()) {
+            emit runtimeReport({});
+            m_client->get("/system/packages", [this, guard, revision](int code, const QJsonDocument& fallback) {
+                if (guard && revision == m_packageRevision && code == 200)
+                    m_diagnostics->setPackages(fallback.object()["packages"].toArray());
+            });
+            return;
+        }
+        emit runtimeReport(doc.object());
+        auto rows = doc.object()["bundles"].toArray();
+        for (const auto& item : doc.object()["packages"].toArray())
+            rows.append(item);
+        m_diagnostics->setPackages(rows);
+    });
+    // A reopened setup needs the new hardware report even if the POST is still pending.
+    if (!m_startingJob.isEmpty()) {
+        showInstallJob(m_startingJob);
+        return;
+    }
+    const int jobRevision = ++m_jobRevision;
+    m_client->get("/system/packages/install", [this, guard, jobRevision](int status, const QJsonDocument& doc) {
+        if (!guard || jobRevision != m_jobRevision || status != 200 || !doc.isObject())
+            return;
+        showInstallJob(doc.object());
         if (doc.object()["state"].toString() == "running")
             m_installPoll->start(); // an install started earlier is still going
     });
 }
-void SettingsPanel::installPackage(const QJsonObject& package) {
-    if (!m_client || !m_client->isReady())
+void SettingsPanel::showInstallJob(const QJsonObject& job) {
+    m_diagnostics->setInstallJob(job);
+    emit runtimeJob(job);
+}
+void SettingsPanel::installPackage(const QJsonObject& package, QWidget* owner) {
+    if (!m_client || !m_client->isReady() || !m_startingJob.isEmpty())
         return;
     const QString label = package["label"].toString(), id = package["id"].toString();
-    if (!Ui::confirmAction(this, "Install " + label + "?",
-                           label + " will be downloaded from the network (" +
-                               package["size_hint"].toString().toLower() +
-                               ") and added to Magnite Space's own packages folder. Your models, chats and "
-                               "the app itself are not changed.",
-                           "Install"))
+    const bool bundle = package["bundle"].toBool();
+    const QString action = package["action"].toString("install");
+    const QString verb = action == "remove" ? "Remove" : action != "repair" ? "Install"
+                         : package["state"].toString() == "outdated" ? "Update" : "Repair";
+    QString size = package["size_hint"].toString();
+    if (!size.isEmpty()) size[0] = size[0].toLower();   // mid-sentence, but "GB" stays "GB"
+    QString description = action == "remove"
+        ? "Remove this optional bundle from Magnite Space's packages folder? Your models and chats will stay in place."
+        : label + " will be downloaded from the network (" + size +
+              ") and added to Magnite Space's own packages folder. Your models and chats stay in place.";
+    if (bundle)
+        description += " The local service restarts to apply the change; Magnite Space stays open.";
+    const auto endpoint = m_client->baseUrl();
+    // The loading page can disappear while this nested event loop is running.
+    Ui::MessageDialog confirm(owner ? owner->window() : window(), verb + " " + label + "?", description, verb);
+    connect(m_client, &BackendClient::baseUrlChanged, &confirm, &QDialog::reject);
+    if (owner) connect(owner, &QObject::destroyed, &confirm, &QDialog::reject);
+    if (confirm.exec() != QDialog::Accepted || endpoint != m_client->baseUrl())
         return;
-    m_client->post("/system/packages/" + QString::fromUtf8(QUrl::toPercentEncoding(id)) + "/install",
-                   QJsonObject{}, [this, label](int status, const QJsonDocument& doc) {
-                       if (status != 202 || !doc.isObject()) {
-                           setStatus(doc.object()["detail"].toString("Could not start the install."));
-                           return;
-                       }
-                       m_diagnostics->setInstallJob(doc.object());
-                       m_installPoll->start();
-                       setStatus("Installing " + label + "…");
-                   });
+    beginInstall(package);
+}
+void SettingsPanel::installGpuTraining(QWidget* owner, const QJsonObject& row) {
+    beginInstall(row);
+    showRuntimeSetup(owner, "torch-cuda");
+}
+void SettingsPanel::beginInstall(const QJsonObject& package) {
+    if (!m_client || !m_client->isReady() || !m_startingJob.isEmpty())
+        return;
+    const QString label = package["label"].toString(), id = package["id"].toString();
+    const bool bundle = package["bundle"].toBool();
+    const QString action = package["action"].toString("install");
+    const auto endpoint = m_client->baseUrl();
+    ++m_jobRevision;
+    m_startingJob = {{"state", "starting"}, {"id", id}, {"action", action}};
+    showInstallJob(m_startingJob);
+    const QString encoded = QString::fromUtf8(QUrl::toPercentEncoding(id));
+    QString path = "/system/packages/" + encoded + "/install";
+    if (bundle)
+        path = QString("/system/bundles/%1/%2").arg(encoded, action);
+    QPointer<SettingsPanel> guard(this);
+    m_client->post(path, QJsonObject{}, [this, guard, label, action, endpoint](int status, const QJsonDocument& doc) {
+        if (!guard || endpoint != m_client->baseUrl())
+            return;
+        m_startingJob = {};
+        if (status != 202 || !doc.isObject()) {
+            showInstallJob({});
+            const auto error = doc.object()["detail"].toString("Could not start the install.");
+            setStatus(error);
+            emit runtimeMessage(error);
+            return;
+        }
+        showInstallJob(doc.object());
+        m_installPoll->start();
+        setStatus((action == "remove" ? "Removing " : "Installing ") + label + "…");
+    });
 }
 void SettingsPanel::cancelInstall() {
     if (!m_client || !m_client->isReady())
         return;
+    QPointer<SettingsPanel> guard(this);
     m_client->post("/system/packages/install/cancel", QJsonObject{},
-                   [this](int, const QJsonDocument&) { pollInstall(); });
+                   [guard](int, const QJsonDocument&) { if (guard) guard->pollInstall(); });
 }
 void SettingsPanel::pollInstall() {
     if (!m_client || !m_client->isReady() || m_installPolling)
         return;
     m_installPolling = true;
-    m_client->get("/system/packages/install", [this](int status, const QJsonDocument& doc) {
+    QPointer<SettingsPanel> guard(this);
+    const auto endpoint = m_client->baseUrl();
+    m_client->get("/system/packages/install", [this, guard, endpoint](int status, const QJsonDocument& doc) {
+        if (!guard || endpoint != m_client->baseUrl())
+            return;
         m_installPolling = false;
         if (status != 200 || !doc.isObject())
             return;
         const auto job = doc.object();
         const QString state = job["state"].toString();
-        m_diagnostics->setInstallJob(job);
+        ++m_jobRevision;
+        showInstallJob(job);
         if (state == "running")
             return;
         m_installPoll->stop();
         refreshPackages();
-        if (state == "done")
+        if (state == "done" && job["restart_required"].toBool())
+            setStatus("Restart the local service to apply the package changes.");
+        else if (state == "done")
             setStatus("Installed " + job["id"].toString() + ". It is ready to use.");
         else if (state == "failed")
             setStatus("Install failed. The details are shown on the package.");
@@ -1513,6 +1688,7 @@ void SettingsPanel::resetPreferences() {
           "appearance/studio3ReducedMotion", "appearance/startMaximized", "chat/sendKey", "chat/meterStyle",
           "chat/autoCompactPercent", "notifications/training", "notifications/downloads",
           "notifications/sound", "notifications/inApp", "chat/confirmDelete", "engine/override",
+          "engine/contextSize", "engine/useGpu", "gpu/setupOffered",
           "updates/checkOnStartup"})
         s.remove(key);
     s.setValue("appearance/themeMode", "dark");

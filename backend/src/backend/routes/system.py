@@ -1,12 +1,12 @@
 """Local settings information and the Hugging Face sign-in. Never import an ML runtime to inspect it."""
 from __future__ import annotations
 
-import importlib.metadata
 import os
 from pathlib import Path
 import platform
 import re
 import stat
+import sys
 import time
 
 from fastapi import APIRouter, HTTPException
@@ -21,10 +21,8 @@ router = APIRouter(prefix="/system", tags=["system"])
 
 
 def package_version(name: str) -> str | None:
-    try:
-        return importlib.metadata.version(name)
-    except importlib.metadata.PackageNotFoundError:
-        return None
+    from backend.runtime_packages import installed_version
+    return installed_version(name)
 
 
 @router.get("/info")
@@ -38,10 +36,52 @@ def system_info():
             "device": device_telemetry()}
 
 
+@router.get("/gpu")
+def gpu_info():
+    """The graphics card, and what GGUF models use when the switch is on.
+
+    Only ``use_gpu`` follows the switch: the app combines the rest with its own, so no answer is ever out of date."""
+    from backend.gpu import devices, llama_libs
+    from backend.inference.supervisor import get_supervisor
+
+    current = get_supervisor()
+    listed = devices.llama_devices()
+    cards = current.nvidia_inventory.read() if listed is None and sys.platform != "darwin" else []
+    return llama_libs.graphics_state(listed, cards, current.use_gpu)
+
+
+@router.get("/capabilities")
+def capabilities():
+    from huggingface_hub.constants import HF_HUB_CACHE
+    from backend.capabilities import report
+
+    home, cache = Path(app_home()), Path(HF_HUB_CACHE)
+    data_disk, cache_disk = _disk_usage(home), _disk_usage(cache)
+    volume = _volume_id(home)
+    return report({"appHomeFreeBytes": data_disk["free"], "appHomeTotalBytes": data_disk["total"],
+                   "cacheFreeBytes": cache_disk["free"], "cacheTotalBytes": cache_disk["total"],
+                   "cacheOnDataVolume": volume is not None and volume == _volume_id(cache)})
+
+
 @router.get("/packages")
 def runtime_packages():
     from backend import runtime_packages as catalogue
     return {"packages": catalogue.status()}
+
+
+class BundleRequest(BaseModel, extra="forbid"):
+    pass
+
+
+@router.post("/bundles/{bundle_id}/{action}", status_code=202)
+def change_bundle(bundle_id: str, action: str, body: BundleRequest = BundleRequest()):
+    from backend import runtime_packages as catalogue
+    manager = catalogue.get_manager()
+    try:
+        manager.start_bundle(bundle_id, action)
+    except catalogue.InstallRefused as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+    return manager.status()
 
 
 @router.post("/packages/{package_id}/install", status_code=202)
@@ -215,6 +255,7 @@ def storage_info():
 
 
 def redact_log(text: str) -> str:
+    text = re.sub(r"(?i)(https?://)[^/\s]+@", r"\1[redacted]@", text)
     text = re.sub(r"(?i)(bearer\s+)\S+", r"\1[redacted]", text)
     text = re.sub(r"(?i)((?:api[_-]?key|token|password|secret)\s*[=:]\s*)[^\s,;]+",
                   r"\1[redacted]", text)

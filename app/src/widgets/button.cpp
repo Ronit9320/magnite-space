@@ -111,7 +111,7 @@ bool Button::event(QEvent *event) {
     }
     if (event->type()==QEvent::ToolTip && m_truncated && toolTip().isEmpty()) {
         auto *help=static_cast<QHelpEvent *>(event);
-        QToolTip::showText(help->globalPos(),"<qt>"+text().toHtmlEscaped().replace('\n',"<br/>")+"</qt>",this);
+        QToolTip::showText(help->globalPos(),text(),this);
         return true;
     }
     return QPushButton::event(event);

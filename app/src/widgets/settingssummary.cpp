@@ -2,6 +2,7 @@
 #include "widgets/settingssummary.h"
 #include "theme.h"
 #include "widgets/button.h"
+#include "widgets/uikit.h"
 #include <QCoreApplication>
 #include <QGridLayout>
 #include <QHBoxLayout>
@@ -183,9 +184,20 @@ void StorageSummary::setMeasurements(const QJsonObject& data) {
         m_total->text() + " measured files. " +
         (complete ? "Scan complete." : "Partial scan; values are lower bounds."));
 }
-DiagnosticsSummary::DiagnosticsSummary(QWidget* parent) : QFrame(parent) {
-    setObjectName("settingsDiagnosticsOverview");
+PackageList::PackageList(QWidget* parent) : QFrame(parent) {
     auto* body = new QVBoxLayout(this);
+    body->setContentsMargins(0, 0, 0, 0);
+    body->setSpacing(14);
+    m_packages = new QVBoxLayout;
+    m_packages->setSpacing(8);
+    body->addLayout(m_packages);
+}
+
+DiagnosticsSummary::DiagnosticsSummary(QWidget* parent) : PackageList(parent) {
+    setObjectName("settingsDiagnosticsOverview");
+    auto* outer = static_cast<QVBoxLayout*>(layout());
+    auto* body = new QVBoxLayout;
+    outer->insertLayout(0, body);
     body->setContentsMargins(0, 0, 0, 0);
     body->setSpacing(14);
     auto* header = new QHBoxLayout;
@@ -214,12 +226,7 @@ DiagnosticsSummary::DiagnosticsSummary(QWidget* parent) : QFrame(parent) {
     deviceBody->addWidget(m_memory);
     body->addWidget(device);
     body->addWidget(text("Runtime packages", "settingsRowTitle"));
-    auto* packages = new QWidget;
-    m_packages = new QVBoxLayout(packages);
-    m_packages->setContentsMargins(0, 0, 0, 0);
-    m_packages->setSpacing(8);
-    body->addWidget(packages);
-    body->addWidget(text("Installed packages do not guarantee hardware or model compatibility. "
+    outer->addWidget(text("Installed packages do not guarantee hardware or model compatibility. "
                          "Installs go to Magnite Space's own packages folder; the app itself is never modified.",
                          "settingsHint"));
     setPackages({});
@@ -236,9 +243,8 @@ void DiagnosticsSummary::setUnavailable(const QString& message) {
     m_python->setText("Unknown");
     m_device->setText("Not measured");
     m_memory->setText(message);
-    m_rows = {};
-    m_job = {};
-    renderPackages();
+    setPackages({});
+    setInstallJob({});
 }
 void DiagnosticsSummary::setDetails(const QJsonObject& data) {
     m_status->setText("● Connected");
@@ -255,25 +261,46 @@ void DiagnosticsSummary::setDetails(const QJsonObject& data) {
                       device["kind"].toString("Memory") + " · " +
                       device["accelerator"].toString("Unknown accelerator"));
 }
-void DiagnosticsSummary::setInstallHandlers(std::function<void(const QJsonObject&)> install,
+void PackageList::setInstallHandlers(std::function<void(const QJsonObject&)> install,
                                             std::function<void()> cancel) {
     m_install = std::move(install);
     m_cancel = std::move(cancel);
 }
-void DiagnosticsSummary::setPackages(const QJsonArray& rows) {
+void PackageList::setPackages(const QJsonArray& rows) {
     m_rows = rows;
     renderPackages();
 }
-void DiagnosticsSummary::setInstallJob(const QJsonObject& job) {
+static QString runningStatus(const QJsonObject& job) {
+    const QString phase = job["phase"].toString();
+    if (phase == "checking")
+        return "Checking…";
+    if (phase != "downloading")
+        return "Installing…";
+    // The total is an estimate, so it grows with the download when it was too low.
+    const double done = job["done_bytes"].toDouble(), total = qMax(done, job["total_bytes"].toDouble());
+    return QString("Downloading · %1 of about %2 GB").arg(done / 1e9, 0, 'f', 1).arg(total / 1e9, 0, 'f', 1);
+}
+void PackageList::setInstallJob(const QJsonObject& job) {
+    if (m_job == job) return;
+    auto before = m_job, after = job;
+    before.remove("done_bytes");
+    after.remove("done_bytes");
     m_job = job;
+    auto* card = m_cards.value(job["id"].toString());
+    auto* status = card ? card->findChild<QLabel*>("settingsPackageStatus") : nullptr;
+    // Rebuilding the cards would replace Cancel under the pointer at every poll.
+    if (before == after && status && job["state"] == "running") {
+        status->setText(runningStatus(job));
+        return;
+    }
     renderPackages();
 }
-QString DiagnosticsSummary::packageStatus(const QString& id) const {
+QString PackageList::packageStatus(const QString& id) const {
     auto* card = m_cards.value(id);
     auto* status = card ? card->findChild<QLabel*>("settingsPackageStatus") : nullptr;
     return status ? status->text() : QString();
 }
-QString DiagnosticsSummary::packageNote(const QString& id) const {
+QString PackageList::packageNote(const QString& id) const {
     auto* card = m_cards.value(id);
     auto* note = card ? card->findChild<QLabel*>("settingsPackageNote") : nullptr;
     return note ? note->text() : QString();
@@ -286,16 +313,16 @@ static QPushButton* packageButton(QFrame* card, const char* kind) {
             return button;
     return nullptr;
 }
-QPushButton* DiagnosticsSummary::installButton(const QString& id) const {
+QPushButton* PackageList::installButton(const QString& id) const {
     return packageButton(m_cards.value(id), "install");
 }
-QPushButton* DiagnosticsSummary::cancelButton() const {
+QPushButton* PackageList::cancelButton() const {
     for (auto* card : m_cards)
         if (auto* cancel = packageButton(card, "cancel"))
             return cancel;
     return nullptr;
 }
-void DiagnosticsSummary::renderPackages() {
+void PackageList::renderPackages() {
     m_cards.clear();
     while (auto* item = m_packages->takeAt(0)) {
         if (auto* old = item->widget()) {
@@ -309,26 +336,46 @@ void DiagnosticsSummary::renderPackages() {
         m_packages->addWidget(text("Package status appears once the local backend is connected.", "settingsHint"));
         return;
     }
-    const bool installing = m_job["state"].toString() == "running";
+    const bool installing = m_job["state"] == "running" || m_job["state"] == "starting";
+    bool inBundles = false;
     for (const auto& value : m_rows) {
         const auto row = value.toObject();
+        const bool bundle = row["bundle"].toBool();
+        if (bundle != inBundles) {
+            inBundles = bundle;
+            m_packages->addWidget(text(bundle ? "Optional bundles" : "Individual packages", "settingsRowTitle"));
+        }
         const QString id = row["id"].toString(), state = row["state"].toString();
         const bool thisJob = m_job["id"].toString() == id;
         const QString jobState = thisJob ? m_job["state"].toString() : QString();
         QString status, tone = "muted", note;
-        if (jobState == "running") {
-            status = "Installing…";
+        if (jobState == "starting") {
+            status = "Starting…";
             tone = "installing";
-        } else if (state == "installed") {
-            status = "Installed · " + row["installed_version"].toString("unknown version");
-            tone = "installed";
+        } else if (jobState == "running") {
+            status = runningStatus(m_job);
+            tone = "installing";
+            if (bundle)
+                note = m_job["log_tail"].toString().trimmed().section('\n', -2);
+        } else if (state == "pending") {
+            status = "Restart required";
+            note = row["reason"].toString();
         } else if (jobState == "failed") {
             status = "Install failed";
             tone = "failed";
             note = m_job["log_tail"].toString().trimmed();
+        } else if (state == "installed") {
+            status = bundle ? "Installed" : "Installed · " + row["installed_version"].toString("unknown version");
+            tone = "installed";
+            note = row["reason"].toString();
+        } else if (state == "outdated") {
+            status = "Update needed";
+            note = row["reason"].toString();
         } else if (state == "missing") {
             status = "Not installed";
             note = row["installable"].toBool() ? row["size_hint"].toString() : row["reason"].toString();
+            if (bundle && !row["installable"].toBool() && !row["size_hint"].toString().isEmpty())
+                note += "\n" + row["size_hint"].toString();
             if (jobState == "cancelled")
                 note = "Install cancelled. " + note;
         } else {
@@ -342,6 +389,8 @@ void DiagnosticsSummary::renderPackages() {
         body->setSpacing(5);
         auto* head = new QHBoxLayout;
         head->addWidget(text(row["label"].toString(id), "settingsRowTitle"), 1);
+        if (row["recommended"].toBool() && !thisJob)
+            head->addWidget(UiKit::tag("Recommended", "accent", card));
         auto* pill = text(status, "settingsPackageStatus");
         pill->setWordWrap(false); // a status such as "Not available on macOS" stays on one line
         pill->setProperty("packageState", tone);
@@ -351,7 +400,7 @@ void DiagnosticsSummary::renderPackages() {
         if (!note.isEmpty())
             body->addWidget(text(note, "settingsPackageNote"));
         if (jobState == "running") {
-            // pip reports no total, so the install is shown as busy work, not as a bar.
+            // The total is only an estimate, so the install is shown as busy work, not as a bar.
             auto* busy = new BusyMessage(card);
             body->addWidget(busy);
             busy->start("Installing " + row["label"].toString(id) + "…");
@@ -361,6 +410,34 @@ void DiagnosticsSummary::renderPackages() {
             cancel->setAccessibleName("Cancel installing " + row["label"].toString(id));
             QObject::connect(cancel, &QPushButton::clicked, card, [this] { if (m_cancel) m_cancel(); });
             body->addWidget(cancel, 0, Qt::AlignRight);
+        } else if ((state == "pending" || row["restart"].toBool()) && m_restart) {
+            auto* restart = new Button("Restart now");
+            restart->setObjectName("secondaryBtn");
+            restart->setProperty("packageButton", "restart");
+            restart->setAccessibleName("Restart the local service to finish " + row["label"].toString(id));
+            QObject::connect(restart, &QPushButton::clicked, card, [this] { m_restart(); });
+            body->addWidget(restart, 0, Qt::AlignRight);
+        } else if ((state == "installed" || state == "outdated") && bundle && (row["repairable"].toBool() || row["removable"].toBool())) {
+            auto* actions = new QHBoxLayout;
+            actions->addStretch();
+            for (const QString& action : {QString("repair"), QString("remove")}) {
+                if (!row[action == "repair" ? "repairable" : "removable"].toBool())
+                    continue;
+                const QString verb = action != "repair" ? "Remove" : state == "outdated" ? "Update" : "Repair";
+                auto* button = new Button(verb);
+                button->setObjectName("secondaryBtn");
+                button->setProperty("packageButton", action);
+                button->setAccessibleName(verb + " " + row["label"].toString(id));
+                button->setEnabled(!installing);
+                QObject::connect(button, &QPushButton::clicked, card, [this, row, action] {
+                    auto request = row;
+                    request["action"] = action;
+                    if (m_install)
+                        m_install(request);
+                });
+                actions->addWidget(button);
+            }
+            body->addLayout(actions);
         } else if (state == "missing" && row["installable"].toBool()) {
             auto* install = new Button(jobState == "failed" ? "Retry" : "Install");
             install->setObjectName("secondaryBtn");

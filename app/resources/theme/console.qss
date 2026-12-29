@@ -13,7 +13,9 @@ QCheckBox::indicator:disabled { background: @insetBackground; }
 QWidget { font-family: @bodyFont; font-size: 13px; color: @textPrimary; }
 QMainWindow { background: @canvasBackground; }
 QDialog { background: @canvasBackground; }
+QDialog[inWindowDialog="true"] { background: transparent; }
 QWidget#startupPage { background: @canvasBackground; }
+QFrame#runtimeSetup { background: @surfaceFill; border-radius: 14px; }
 QLabel#startupStatus { color: @textSecondary; }
 QLabel { background: transparent; border: none; }
 QWidget#sidebar { background: @sidebarFill; border: none; border-right: 1px solid @divider; }
@@ -268,6 +270,12 @@ QLabel#signalReading { color: @accentLabel; font-family: @headingFont; font-size
 QPushButton#historyNew { padding: 5px 10px; border: 1px solid transparent; background: transparent; font-family: @bodyFont; text-align: left; border-radius: 8px; color: @accentLabel; font-size: 12px; }
 QPushButton#historyNew:hover { background: @surfaceFillHover; }
 QPushButton#historyNew:disabled { color: @textMuted; }
+QListWidget#choiceList { background: @surfaceFill; border: 1px solid transparent; border-radius: 8px; outline: none; font-size: 13px; padding: 4px; }
+QListWidget#choiceList::item { padding: 6px 8px; border-radius: 6px; color: @textPrimary; }
+QListWidget#choiceList::item:disabled { color: @textMuted; background: transparent; }
+QListWidget#choiceList::item:hover:enabled { background: @surfaceFillHover; }
+QListWidget#choiceList::item:selected { background: @accentSelectedFill; color: @textPrimary; }
+QListWidget#choiceList:focus { border: 1px solid @accentLabel; }
 QListWidget#historyList { background: transparent; border: none; outline: none; font-family: @bodyFont; font-size: 12px; }
 QListWidget#historyList::item { padding: 4px 10px; border-radius: 8px; color: @textSecondary; border: 1px solid transparent; }
 QListWidget#historyList::item:hover { background: @surfaceFillHover; }
@@ -603,9 +611,9 @@ QPushButton#docsHistoryBack, QPushButton#docsHistoryForward, QPushButton#docsMen
 /* Native desktop model discovery. */
 QLabel#hubPageTitle { font-family: @headingFont; font-size: 28px; font-weight: 600; color: @textPrimary; }
 QLabel#hubCardTitle { font-family: @headingFont; font-size: 18px; font-weight: 600; color: @textPrimary; }
-QLabel#hubSectionTitle { font-family: @headingFont; font-size: 16px; font-weight: 600; color: @textPrimary; }
+QLabel#hubSectionTitle, QLabel#hubAdaptersTitle { font-family: @headingFont; font-size: 16px; font-weight: 600; color: @textPrimary; }
 QLabel#hubStatValue { font-family: @headingFont; font-size: 20px; color: @textPrimary; }
-QLabel#hubMeta { font-size: 12px; color: @textSecondary; }
+QLabel#hubMeta, QLabel#hubAdaptersIntro, QLabel#hubAdaptersNote { font-size: 12px; color: @textSecondary; }
 QLabel#hubSmallMeta { font-size: 11px; color: @textMuted; }
 QLabel#hubValue { font-size: 13px; color: @textPrimary; }
 QLabel#hubLocalState { font-size: 11px; color: @statusSuccess; }
@@ -875,7 +883,7 @@ QTreeView#projectFiles::item { padding: 3px 0; }
 QTreeView#projectFiles::item:hover { background: @surfaceFillHover; }
 QTreeView#projectFiles::item:selected { background: @surfaceFill; color: @textPrimary; }
 QLabel#projectRunName { font-size: 13px; color: @textSecondary; }
-QLabel#projectRunStatus { font-size: 12px; color: @textMuted; }
+QLabel#projectRunStatus, QLabel#projectRunAge { font-size: 12px; color: @textMuted; }
 QLabel#projectRunStatus[tone="success"] { color: @statusSuccess; }
 QLabel#projectRunStatus[tone="error"] { color: @statusError; }
 QLabel#projectRunStatus[tone="warning"] { color: @statusWarning; }
@@ -1073,10 +1081,10 @@ QPushButton#libraryPrimary[destructive="true"] { color: @dangerText; background:
 QPushButton#libraryPrimary[destructive="true"]:hover { background: @dangerHover; }
 
 /* Discover (Models › Discover): rows under column heads, the Filters dialog and the detail pages. */
-QFrame#hubModelRow, QFrame#datasetHubRow, QFrame#blueprintListRow { background: transparent; border: none; border-bottom: 1px solid @divider; border-radius: 0; }
-QFrame#hubModelRow:focus, QFrame#datasetHubRow:focus, QFrame#blueprintListRow:focus { border: 1px solid @accentLabel; }
+QFrame#hubModelRow, QFrame#hubAdapterRow, QFrame#datasetHubRow, QFrame#blueprintListRow { background: transparent; border: none; border-bottom: 1px solid @divider; border-radius: 0; }
+QFrame#hubModelRow:focus, QFrame#hubAdapterRow:focus, QFrame#datasetHubRow:focus, QFrame#blueprintListRow:focus { border: 1px solid @accentLabel; }
 QWidget#hubKind { background: @insetBackground; border: 1px solid transparent; border-radius: 10px; }
-QFrame#hubModelRow:hover, QFrame#datasetHubRow:hover, QFrame#blueprintListRow:hover { background: @surfaceFillHover; }
+QFrame#hubModelRow:hover, QFrame#hubAdapterRow:hover, QFrame#datasetHubRow:hover, QFrame#blueprintListRow:hover { background: @surfaceFillHover; }
 QFrame#hubModelRow[selected="true"], QFrame#datasetHubRow[selected="true"] { background: @surfaceFill; }
 QFrame#hubModelRow[compared="true"] { background: @accentSelectedFill; }
 QFrame#hubModelRow:focus, QFrame#datasetHubRow:focus, QFrame#blueprintListRow:focus { border-color: @accentLabel; }

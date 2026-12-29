@@ -679,9 +679,15 @@ def _fit_tool_output(messages: list[dict], size: Callable[[list[dict]], int], li
     return fitted
 
 
+class _Reply(str):
+    """A model turn's text, and whether it ended because it used up its tokens (None when the engine can't say)."""
+    cut_off: bool | None = None
+
+
 def _generate(messages: list[dict], tools: list[dict], engine, stop: Event, native: bool) -> str:
     """Run one model turn on the loaded chat engine and return its raw text."""
     supervisor = get_supervisor()
+    outcome: dict = {}
 
     def verify(active):
         if active is not engine:
@@ -702,7 +708,7 @@ def _generate(messages: list[dict], tools: list[dict], engine, stop: Event, nati
                                       active.context_size() - TURN_TOKENS)
             return prompt_for(fitted)
 
-        stream = supervisor.complete_stream(None, prepare=render, max_tokens=TURN_TOKENS,
+        stream = supervisor.complete_stream(None, prepare=render, outcome=outcome, max_tokens=TURN_TOKENS,
                                             temperature=0, templated=True)
     else:
         def check(active):
@@ -712,9 +718,12 @@ def _generate(messages: list[dict], tools: list[dict], engine, stop: Event, nati
                                       active.context_size() - TURN_TOKENS)
             return _plain_messages(fitted, tools)
 
-        stream = supervisor.chat_stream(None, prepare=check, max_tokens=TURN_TOKENS,
+        stream = supervisor.chat_stream(None, prepare=check, outcome=outcome, max_tokens=TURN_TOKENS,
                                         temperature=0, tool_mode=True)
-    return asyncio.run(_stream_text(stream, stop))
+    reply = _Reply(asyncio.run(_stream_text(stream, stop)))
+    if reason := outcome.get("finish_reason"):
+        reply.cut_off = reason == "length"
+    return reply
 
 
 def _context_window(engine) -> int:
@@ -725,7 +734,9 @@ def _context_window(engine) -> int:
 
 
 def _hit_token_cap(engine, raw: str) -> bool:
-    """Whether a reply ran into the per-turn token cap. Engines stream text without a finish reason."""
+    """Whether a reply ran into the per-turn token cap."""
+    if (cut_off := getattr(raw, "cut_off", None)) is not None:
+        return cut_off
     try:
         return engine.count_tokens(raw) >= TURN_TOKENS
     except (AttributeError, RuntimeError, ValueError):

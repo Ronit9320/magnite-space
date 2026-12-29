@@ -2,6 +2,34 @@
 
 ## v0.3-preview — magnite-spacev0.3 (not released yet)
 
+v0.2-preview cannot update to this version from inside the app, because the project's
+GitHub address changed. Install it by hand once; the data format is the same.
+
+### Added
+
+- Blueprints: saved workflows built on a canvas, in projects with their own folder,
+  with approvals, run history, triggers, evaluations, templates, export and import.
+- Tool mode in Chat: a local model proposes actions, and each waits for approval.
+- File attachments in Chat, Tool mode and workflow inputs.
+- Settings → Runtime → Context size, for llama.cpp, vLLM and Ollama.
+- A notice when a reply stops at its length limit; `finish_reason` in the local API.
+- Cancel for a running evaluation, and a What's new article in Docs.
+- An Adapters tab on every model page in Discover: LoRA adapters published on
+  Hugging Face for that model, downloaded into Library → Adapters, in standard
+  (safetensors) or GGUF format.
+- GGUF adapters in Chat: choose which of your GGUF models to use one with. The app checks
+  that it fits before the current model is unloaded.
+- GGUF models run on NVIDIA, AMD and separate Intel graphics cards in the Linux and
+  Windows packages, through Vulkan, in Chat and in Blueprints. Without a usable card
+  or driver they run on the processor as before. AMD and Intel cards are not tested on
+  real hardware yet.
+- Settings → Runtime → Graphics card: which card is used, and a switch to turn it off.
+- Runtime setup, on first launch and in Settings → Runtime: optional downloads for
+  Transformers models, training and Knowledge, checked before they are used.
+- Training, adapters and embeddings on NVIDIA cards in the Linux and Windows packages,
+  as an optional download of about 3 GB. New training run and a one-time message offer
+  it. Not tested on Windows with a real card yet.
+
 ### Changed
 
 - Redesigned interface: title-bar search and model chip, Home, Models (Library,
@@ -11,6 +39,31 @@
 - The model and the hardware readings are shown once each, in the title bar and
   the sidebar. The status bar keeps the local service, background work and the
   version.
+- vLLM and Ollama use the model's real context instead of 2,048 tokens, and
+  llama.cpp puts as many layers on the GPU as fit instead of always 20.
+- Installing or removing a runtime download restarts only the local service.
+- Images in model replies are shown as links, and HTML in names, tooltips and
+  sample rows as plain text; the app never opens an image from any of them.
+
+### Fixed
+
+- A workflow that runs another workflow with an Open, command or approval step.
+- One triggered run waiting for approval no longer holds up the others.
+- Listing a folder with a broken link, and importing a damaged, encrypted or
+  unsupported project archive, which now says what is wrong with it.
+- Read files checks its 8 MiB limit before loading large files.
+- vLLM stops with the backend, and a crashed vLLM is no longer shown as loaded.
+- Thinking from Ollama models, and loading after Ollama was stopped.
+- GGUF adapters are no longer offered, stored or loaded as models. One that is
+  already in the Library is marked as an adapter and can be deleted.
+- A repository that holds a model and a smaller LoRA file loads the model.
+- A GGUF model that llama.cpp cannot open names its architecture in the message.
+- Training estimates and the default embedding model no longer count on an NVIDIA
+  card that the installed PyTorch cannot use.
+- Settings → Storage & privacy keeps up with a light/dark switch; its cards and
+  headings used to stay in the old theme.
+- Settings opens inside the main window, so no window manager adds a second title
+  bar above it.
 
 ## v0.2-preview — magnite-spacev0.2
 

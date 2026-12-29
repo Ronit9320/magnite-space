@@ -1,6 +1,7 @@
 #include "panels/blueprintlibrarydock.h"
 
 #include "panels/blueprintpreview.h"
+#include "panels/hubdetailpage.h"
 #include "theme.h"
 #include "widgets/blueprintstyle.h"
 #include "widgets/button.h"
@@ -257,14 +258,15 @@ QWidget *BlueprintLibraryDock::row(const Entry &entry) {
     auto *labels = new QVBoxLayout;
     labels->setSpacing(1);
     // Both lines give way to the dock's width; the row's tooltip carries the full description.
-    auto *titleLabel = text(name, "blueprintLibraryTitle");
-    titleLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    labels->addWidget(titleLabel);
+    const auto line = [labels](const QString &value, const char *style) {
+        auto *label = new HubElideLabel(style);
+        label->setAttribute(Qt::WA_TransparentForMouseEvents);
+        label->setFullText(value);
+        labels->addWidget(label);
+    };
+    line(name, "blueprintLibraryTitle");
     const auto detail = entry.operation.isEmpty() ? spec["label"].toString() : spec["detail"].toString();
-    auto *detailLabel = text({}, "cardMeta");
-    detailLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    detailLabel->setText(detailLabel->fontMetrics().elidedText(detail, Qt::ElideRight, 160));
-    labels->addWidget(detailLabel);
+    line(detail, "cardMeta");
     layout->addLayout(labels, 1);
     auto *details = smallButton("info", "Details for " + name);
     layout->addWidget(details, 0, Qt::AlignTop);

@@ -45,6 +45,7 @@ public:
     void ingestFiles(const QStringList &files);
 
 signals:
+    void runtimeSetupRequested();
     void sourceScopeChanged();
 
 protected:
@@ -89,6 +90,7 @@ private:
     void cancelOperations();
 
     BackendClient *m_client;
+    QPushButton *m_setupButton = nullptr;
     QPushButton *m_addButton;
     QPushButton *m_removeButton;
     QPushButton *m_clearButton;

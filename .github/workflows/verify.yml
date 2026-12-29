@@ -70,6 +70,10 @@ jobs:
       QT_FORCE_STDERR_LOGGING: '1'
       HF_HUB_OFFLINE: '1'
       CMAKE_BUILD_PARALLEL_LEVEL: '3'
+      # pip compiles llama.cpp and caches the wheel, which later runs reuse on runners with other CPUs.
+      # Never build it for this runner's own CPU. Metal stays on by default on macOS.
+      # pip does not notice changed flags: after changing them, rename PIP_CACHE_DIR below.
+      CMAKE_ARGS: '-DGGML_NATIVE=OFF'
       LOGS: ci-logs
       APP: ${{ matrix.app }}
       # Full end-to-end selftest everywhere except dev pushes and PRs into dev.
@@ -79,6 +83,9 @@ jobs:
         run: |
           echo "MAGNITE_HOME=$RUNNER_TEMP/magnite-data" >> "$GITHUB_ENV"
           echo "XDG_CONFIG_HOME=$RUNNER_TEMP/magnite-config" >> "$GITHUB_ENV"
+          # A new folder name is what drops old wheels: setup-python falls back to any older pip cache
+          # whose key has the same prefix, but only one saved from the same path.
+          echo "PIP_CACHE_DIR=$RUNNER_TEMP/pip-cache-portable" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
       - name: Create the log folder (checkout empties the workspace)
         run: mkdir -p "$LOGS"
@@ -144,6 +151,7 @@ jobs:
           "$PY" -m pip install ruff==0.16.3
           "$PY" -m ruff check --config backend/pyproject.toml backend tools packaging 2>&1 | tee "$LOGS/ruff.log"
       - name: Offline backend regressions
+        timeout-minutes: 20   # normally 2 to 6 minutes; a hang must not use up the whole job
         env:
           PYTHONPATH: backend/src
           MAGNITE_REQUIRE_PI: '1'

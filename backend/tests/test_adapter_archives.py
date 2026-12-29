@@ -9,6 +9,7 @@ from unittest.mock import patch
 import test_regressions as fixtures
 
 
+from backend.adapters.schemas import gguf_path
 from backend.routes import adapters as adapter_routes
 
 
@@ -30,6 +31,13 @@ class Finding5ImportedBase(unittest.IsolatedAsyncioTestCase):
         meta = adapter_routes._get_store().get(adapter_id).meta
         self.assertNotIn("resolved_base_model", meta)
         self.assertEqual(meta.get("keep"), 1)
+
+    async def test_an_archive_cannot_name_a_gguf_file(self):
+        adapter_id = await self.import_adapter(meta={"format": "gguf", "file": "/etc/hostname", "model": "local:x"})
+        record = adapter_routes._get_store().get(adapter_id)
+        self.assertEqual(record.meta, {})
+        outside = record.model_copy(update={"meta": {"format": "gguf", "file": "../../x.gguf"}})
+        self.assertEqual(gguf_path(outside), Path(record.path) / "x.gguf")
 
     async def test_unknown_base_is_a_400_and_never_touches_the_network(self):
         from huggingface_hub.errors import LocalEntryNotFoundError

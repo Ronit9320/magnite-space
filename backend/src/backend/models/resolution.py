@@ -5,6 +5,8 @@ from pathlib import Path
 
 from huggingface_hub import snapshot_download
 
+from backend.models.adapterfiles import is_adapter_gguf
+
 
 def has_transformer_weights(path: Path) -> bool:
     """Recognize a local Transformers checkpoint without importing ML."""
@@ -32,14 +34,15 @@ def has_transformer_weights(path: Path) -> bool:
 def gguf_file(path: Path) -> Path | None:
     """The GGUF weights at path: the file itself, or a folder's smallest model file.
 
-    Multimodal projector files (``*mmproj*``) are not language models and are skipped.
+    Multimodal projector files (``*mmproj*``) and adapters are not language models and are skipped.
     """
     path = Path(path)
     if path.is_file():
-        return path if path.suffix.lower() == ".gguf" else None
+        return path if path.suffix.lower() == ".gguf" and not is_adapter_gguf(path) else None
     if not path.is_dir():
         return None
-    files = [f for f in path.rglob("*.gguf") if f.is_file() and "mmproj" not in f.name.lower()]
+    files = [f for f in path.rglob("*.gguf") if f.is_file() and "mmproj" not in f.name.lower()
+             and not is_adapter_gguf(f)]
     return min(files, key=lambda f: (f.stat().st_size, str(f))) if files else None
 
 

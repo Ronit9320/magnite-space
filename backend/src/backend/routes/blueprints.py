@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import shutil
 import sqlite3
+import struct
 import tempfile
 from typing import Annotated, get_args
 from uuid import uuid4
@@ -506,15 +507,15 @@ def import_project(body: ArchivePath):
         raise HTTPException(422, detail=f"There is no file at {source}")
     try:
         with zipfile.ZipFile(source) as archive:
-            manifest, texts, files = project_folders.read_archive(archive)
-            fresh = {old: uuid4().hex for old in texts}
+            manifest, graphs, files = project_folders.read_archive(archive)
+            fresh = {old: uuid4().hex for old in graphs}
             workflows = {}
-            for old, text in texts.items():
-                graph = json.loads(text)
-                for item in graph.get("nodes", []) if isinstance(graph, dict) else []:
+            for old, graph in graphs.items():
+                nodes = graph.get("nodes")
+                for item in nodes if isinstance(nodes, list) else []:
                     # Children pinned inside the archive point at their copies, first revision.
-                    if isinstance(item, dict) and item.get("kind") == "workflow" and item.get("blueprint_id") in fresh:
-                        item["blueprint_id"], item["revision"] = fresh[item["blueprint_id"]], 1
+                    if isinstance(item, dict) and item.get("kind") == "workflow" and str(item.get("blueprint_id")) in fresh:
+                        item["blueprint_id"], item["revision"] = fresh[str(item["blueprint_id"])], 1
                 workflows[old] = Blueprint.model_validate(graph)
                 graph_for(workflows[old])
             name = _free_name(str(manifest.get("name") or "").strip() or source.stem)
@@ -544,6 +545,12 @@ def import_project(body: ArchivePath):
         raise HTTPException(413, detail=str(exc)) from exc
     except Problems as exc:
         raise _invalid(exc) from exc
+    except RecursionError as exc:
+        raise HTTPException(422, detail="The project archive cannot be imported: a workflow in it is nested too "
+                                        "deeply") from exc
+    except (NotImplementedError, struct.error) as exc:  # From zipfile, for a table of contents it cannot read.
+        raise HTTPException(422, detail="The project archive cannot be imported: Magnite cannot read this kind of "
+                                        "zip file") from exc
     except (zipfile.BadZipFile, ValidationError, ValueError, KeyError, OSError, UnicodeDecodeError) as exc:
         reason = exc.strerror if isinstance(exc, OSError) and exc.strerror else str(exc)
         raise HTTPException(422, detail=f"The project archive cannot be imported: {reason}") from exc

@@ -6,13 +6,18 @@ from dataclasses import dataclass
 import hashlib
 import json
 from pathlib import Path
+import sys
 
 from backend.blueprints.constrain import answer_schema
 from backend.blueprints.graph import Graph
 from backend.blueprints.schemas import (
     Bindings, GenerationNode, Issue, ModelSnapshot, Problems, ReasoningNode, checked_json,
 )
+from backend.inference.engines.base import FALLBACK_CONTEXT, text_config, trained_context
 from backend.inference.engines.torch import TorchPeftEngine, messages_to_prompt, torch_device
+from backend.inference.gguf import (  # noqa: F401  (GgufInfo is part of this module's interface)
+    GPU_RESERVE_BYTES, GgufInfo, free_gpu_bytes, gguf_info,
+)
 from backend.inference.supervisor import get_supervisor
 
 
@@ -73,58 +78,6 @@ def tokenizer_fingerprint(path: Path) -> str:
                 for chunk in iter(lambda: handle.read(128 * 1024), b""):
                     digest.update(chunk)
     return digest.hexdigest()
-
-
-@dataclass
-class GgufInfo:
-    context: int
-    template: str
-    architecture: str
-    layers: int = 0
-    width: int = 0
-    heads: int = 0
-    kv_heads: int = 0
-    key_length: int = 0
-    value_length: int = 0
-
-    def kv_bytes(self, tokens: int) -> int:
-        """llama.cpp's f16 key and value cache for `tokens` tokens."""
-        if not (self.layers and self.width and self.heads):
-            return 0
-        heads = self.kv_heads or self.heads
-        head = self.width // self.heads
-        per_token = heads * ((self.key_length or head) + (self.value_length or head))
-        return self.layers * tokens * per_token * 2
-
-    @property
-    def reasoning(self) -> bool:
-        return "enable_thinking" in self.template
-
-
-def gguf_info(path: str) -> GgufInfo:
-    """Read a GGUF file's metadata without loading its weights."""
-    from llama_cpp import Llama
-
-    llm = Llama(model_path=path, vocab_only=True, verbose=False)
-    try:
-        metadata = dict(llm.metadata or {})
-    finally:
-        llm.close()
-    architecture = str(metadata.get("general.architecture", ""))
-    try:
-        context = int(metadata.get(f"{architecture}.context_length", 2048))
-    except (TypeError, ValueError):
-        context = 2048
-    def number(key: str) -> int:
-        try:
-            return int(metadata.get(f"{architecture}.{key}", 0))
-        except (TypeError, ValueError):
-            return 0
-
-    return GgufInfo(context=context, template=str(metadata.get("tokenizer.chat_template", "")),
-                    architecture=architecture, layers=number("block_count"), width=number("embedding_length"),
-                    heads=number("attention.head_count"), kv_heads=number("attention.head_count_kv"),
-                    key_length=number("attention.key_length"), value_length=number("attention.value_length"))
 
 
 @dataclass
@@ -189,11 +142,12 @@ def read_checkpoint(model: ModelSnapshot) -> Checkpoint:
         reasoning = thinking != plain and "</think>" in plain
     except (ValueError, TypeError, RuntimeError):
         pass
-    context = int(getattr(config, "max_position_embeddings", 2048))
-    heads = getattr(config, "num_attention_heads", None) or 1
-    kv_heads = getattr(config, "num_key_value_heads", None) or heads
-    head_width = getattr(config, "head_dim", None) or getattr(config, "hidden_size", 0) // heads
-    kv_values = 2 * kv_heads * head_width * getattr(config, "num_hidden_layers", 0)
+    context = trained_context(config) or FALLBACK_CONTEXT
+    decoder = text_config(config)
+    heads = getattr(decoder, "num_attention_heads", None) or 1
+    kv_heads = getattr(decoder, "num_key_value_heads", None) or heads
+    head_width = getattr(decoder, "head_dim", None) or getattr(decoder, "hidden_size", 0) // heads
+    kv_values = 2 * kv_heads * head_width * getattr(decoder, "num_hidden_layers", 0)
     return Checkpoint(model, tokenizer, context, size, reasoning, kv_values)
 
 
@@ -207,8 +161,20 @@ def device_memory() -> tuple[str, int]:
     return device, int(psutil.virtual_memory().available)
 
 
-# llama.cpp allocates its KV cache for the whole context up front, so cap it.
-MAX_GGUF_CONTEXT = 8192
+def gguf_context(info: GgufInfo) -> int:
+    """The context a GGUF step runs with: Settings' Context size, like chat, within what the model supports."""
+    return min(info.context, get_supervisor().llamacpp_context())
+
+
+def graphics_memory() -> int:
+    """What GGUF steps can put on a separate graphics card, on top of system memory; 0 when they would not use one."""
+    import llama_cpp
+
+    supervisor = get_supervisor()
+    if (sys.platform == "darwin" or not (supervisor.has_gpu and supervisor.use_gpu)
+            or not llama_cpp.llama_supports_gpu_offload()):
+        return 0   # a Mac's graphics memory is its system memory
+    return max(0, free_gpu_bytes() - GPU_RESERVE_BYTES)
 
 
 def check_gguf(node: GenerationNode, model: ModelSnapshot, adapter, available: int) -> dict:
@@ -220,7 +186,7 @@ def check_gguf(node: GenerationNode, model: ModelSnapshot, adapter, available: i
     info = gguf_info(model.path)
     if isinstance(node, ReasoningNode) and not info.reasoning:
         raise ValueError("The GGUF chat template must support explicit thinking mode")
-    context = min(info.context, MAX_GGUF_CONTEXT)
+    context = gguf_context(info)
     if node.max_tokens >= context:
         raise ValueError(f"Output budget must leave room for input in the {context}-token context")
     # Weights, the KV cache llama.cpp allocates for the whole context up front, and runtime overhead.
@@ -251,7 +217,7 @@ def check_runtime(graph: Graph, bindings: Bindings) -> dict:
 
             if not LlamaCppEngine.is_available():
                 raise ValueError("Install llama-cpp-python to run GGUF models")
-            memory = int(psutil.virtual_memory().available)
+            memory = int(psutil.virtual_memory().available) + graphics_memory()
     except (ImportError, RuntimeError, OSError, ValueError) as exc:
         raise Problems([Issue(code="runtime_unavailable", message=str(exc))]) from exc
 
@@ -336,15 +302,14 @@ class LlamaBlueprintSession:
         self._engine = None
 
     def generate(self, node: GenerationNode, inputs: dict, bindings: Bindings, stop, feedback=()) -> dict:
-        from backend.inference.engines.llamacpp import LlamaCppEngine
-
         model = bindings.models[node.id]
         try:
-            with get_supervisor().operation(wait_for=stop):
+            supervisor = get_supervisor()
+            with supervisor.operation(wait_for=stop):
                 if self._engine is None or self._engine.model_ref != model.path:
                     self.close()
-                    context = min(gguf_info(model.path).context, MAX_GGUF_CONTEXT)
-                    self._engine = LlamaCppEngine(model.path, n_ctx=context)
+                    context = gguf_context(gguf_info(model.path))
+                    self._engine = supervisor.llamacpp_engine(model.path, context)
                     self._engine.load()
                 raw = self._engine.generate_blueprint(model_messages(node, inputs, feedback), max_tokens=node.max_tokens,
                                                       reasoning=isinstance(node, ReasoningNode), stop=stop,

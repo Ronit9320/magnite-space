@@ -5,6 +5,7 @@
 #include <QUrl>
 #include <QShortcut>
 #include "mainwindow.h"
+#include "panels/gpusetupdialog.h"
 #include <QScrollArea>
 #include "backend_manager.h"
 #include "backend_client.h"
@@ -43,6 +44,7 @@
 #include "panels/docspanel.h"
 #include "panels/datasethubview.h"
 #include "widgets/settingswindow.h"
+#include "widgets/runtimesetup.h"
 #include "widgets/windowchrome.h"
 #include "widgets/shortcuts.h"
 #include "widgets/brandmark.h"
@@ -125,22 +127,53 @@ MainWindow::MainWindow(QWidget *parent)
     resize(1280, 820);
     setMinimumSize(Theme::minWindowWidth(), Theme::minWindowHeight());
 
-    auto finishStartup = [this] {
-        if (!m_startupPage || !m_backendClient->isReady()) return;
+    auto finishStartup = [this](bool settings = false) {
+        if (!m_startupPage) return;
         showWorkspace();
-        if (!verificationRun()) QTimer::singleShot(0, this, &MainWindow::askForNameIfNeeded);
+        if (!verificationRun()) QTimer::singleShot(0, this, [this, settings] {
+            askForNameIfNeeded();
+            if (settings) {
+                m_settingsPanel->selectCategory(3);
+                m_settingsWindow->openSettings();
+            } else {
+                offerGpuSetup();
+            }
+        });
     };
     auto *startupTimeout = new QTimer(this);
     startupTimeout->setSingleShot(true);
     startupTimeout->setInterval(4000);
-    connect(startupTimeout, &QTimer::timeout, this, finishStartup);
-    connect(m_modelHubPanel, &ModelHubPanel::searchFinished, this, [startupTimeout, finishStartup] {
-        if (!startupTimeout->isActive()) return;
+    // The existing Hub search doubles as the offline fallback. Never wait on a second network probe.
+    auto hubFinished = [this, startupTimeout, finishStartup](bool succeeded) {
         startupTimeout->stop();
-        finishStartup();
+        if (!m_backendClient->isReady()) return;
+        if (!m_runtimeSetup) finishStartup();
+        else if (!succeeded) m_runtimeSetup->continueIfIdle();
+    };
+    connect(startupTimeout, &QTimer::timeout, this, [hubFinished] { hubFinished(false); });
+    connect(m_modelHubPanel, &ModelHubPanel::searchFinished, this, [startupTimeout, hubFinished](bool ok) {
+        if (startupTimeout->isActive()) hubFinished(ok);
     });
-    connect(m_backend, &BackendManager::started, this, [this, startupTimeout] {
+    connect(m_backend, &BackendManager::started, this, [this, startupTimeout, finishStartup] {
         if (m_startupPage) {
+            if (!m_runtimeSetup && !verificationRun() && RuntimeSetup::shouldOffer(QSettings())) {
+                m_startupPage->findChild<QWidget*>("startupLoading")->hide();
+                m_runtimeSetup = m_settingsPanel->createRuntimeSetup(true, m_startupPage);
+                m_runtimeSetup->setFixedWidth(660);
+                m_runtimeSetup->setMaximumHeight(660);
+                auto* layout = static_cast<QVBoxLayout*>(m_startupPage->layout());
+                layout->addWidget(m_runtimeSetup, 1, Qt::AlignHCenter);
+                layout->addSpacing(24);
+                connect(m_runtimeSetup, &RuntimeSetup::finished, this,
+                        [this, startupTimeout, finishStartup](const QString& choice, bool settings) {
+                    if (!m_runtimeSetup) return;
+                    startupTimeout->stop();
+                    QSettings preferences;
+                    RuntimeSetup::remember(preferences, choice);
+                    finishStartup(settings);
+                });
+                m_runtimeSetup->focusContinue();
+            }
             m_startupPage->findChild<QLabel *>("startupStatus")->setText(tr("Loading Model Hub…"));
             startupTimeout->start();
         }
@@ -151,11 +184,7 @@ MainWindow::MainWindow(QWidget *parent)
     connect(m_backend, &BackendManager::restarting, this, [this, startupTimeout](int, int) {
         startupTimeout->stop();
         if (m_startupPage) m_startupPage->findChild<QLabel *>("startupStatus")->setText(tr("Reconnecting…"));
-        // The old process and its per-launch token are gone: drop in-flight requests, show it, no dialog.
-        m_backendClient->abortAll();
-        m_backendClient->setBaseUrl(QString());
-        m_backendClient->setAuthToken(QString());
-        m_chatPanel->refreshEngineStatus();
+        dropBackendConnection();   // no dialog: the state shows it
         setBackendState("starting", "Reconnecting");
     });
 
@@ -259,7 +288,7 @@ void MainWindow::setupUi() {
     auto *shortcutsKey = new QShortcut(Shortcuts::keyboardShortcuts(), this);   // P3: Ctrl / lists the shortcuts
     connect(shortcutsKey, &QShortcut::activated, this, [this] { if (!m_startupPage) m_settingsPanel->showShortcuts(); });
     connect(profile, &ProfileMenu::helpRequested, this, [this] { switchPanel(PanelDocs); });
-    connect(profile, &ProfileMenu::whatsNewRequested, this, [this] { switchPanel(PanelDocs); m_docsPanel->openArticle("install-updates"); });
+    connect(profile, &ProfileMenu::whatsNewRequested, this, [this] { switchPanel(PanelDocs); m_docsPanel->openArticle("whats-new"); });
     connect(profile, &ProfileMenu::updatesRequested, this, [this] {
         m_settingsPanel->selectCategory(7);   // Updates
         switchPanel(PanelSettings);
@@ -437,21 +466,29 @@ void MainWindow::setupUi() {
     connect(m_downloadsPanel, &DownloadsPanel::openRepository, this, [this](const QString &repo) {
         openModels(ModelsTab::Discover, repo);
     });
+    connect(m_modelHubPanel, &ModelHubPanel::adapterInLibraryRequested, this, [this](const QString &id) {
+        openModels(ModelsTab::Library, "adapters");
+        m_libraryPanel->showSection("adapters", id);
+    });
     connect(m_modelHubPanel, &ModelHubPanel::downloadsRequested, this, [this] { openModels(ModelsTab::Downloads); });
     connect(m_downloads, &DownloadManager::finished, this, [this](const QString &repo, bool success, const QString &message) {
         const auto *item = m_downloads->find(repo);
         const bool cancelled = item && item->state == DownloadManager::State::Cancelled;
-        if (success) {
+        const QString name = item && !item->adapterBase.isEmpty() && !item->file.isEmpty() ? item->file.section('/', -1) : repo;
+        if (success) m_libraryPanel->refreshSection("adapters");   // a new adapter, or the model one was waiting for
+        if (success && item && !item->adapterBase.isEmpty()) {
+            showToast(QString("%1 downloaded.").arg(name), "ok", "Open", [this] { openModels(ModelsTab::Library, "adapters"); });
+        } else if (success) {
             showToast(QString("%1 downloaded.").arg(repo), "ok", "Open", [this, repo] {
                 openModels(ModelsTab::Discover, repo);
             });
         } else if (cancelled) {
-            showToast(QString("Download of %1 cancelled.").arg(repo), "error", "Downloads",
+            showToast(QString("Download of %1 cancelled.").arg(name), "error", "Downloads",
                       [this] { openModels(ModelsTab::Downloads); });
         } else {
             // The backend's message says what went wrong and what to do; the action does it.
             const auto fix = item ? DownloadManager::failureAction(*item) : DownloadManager::FailureAction{};
-            const QString text = QString("Couldn't download %1. %2").arg(repo, message);
+            const QString text = QString("Couldn't download %1. %2").arg(name, message);
             if (fix.signIn)
                 showToast(text, "error", fix.label, [this] { openHubSignIn(); });
             else if (!fix.label.isEmpty())
@@ -476,6 +513,7 @@ void MainWindow::setupUi() {
         switchPanel(PanelChat);
         m_chatPanel->tryAdapter(id, name);
     });
+    connect(m_chatPanel, &ChatPanel::findModelRequested, this, [this](const QString &repo) { openModels(ModelsTab::Discover, repo); });
     // Library shows which model is loaded and which adapter is active.
     connect(m_chatPanel, &ChatPanel::modelLoaded, m_libraryPanel, [this] { m_libraryPanel->refreshSection("adapters"); });
     connect(m_appState, &AppState::changed, m_libraryPanel, [this] {
@@ -543,6 +581,37 @@ void MainWindow::setupUi() {
     m_settingsPanel->setBackendClient(m_backendClient);
     m_settingsPanel->setChatContext(m_chatStore,m_chatPanel);
     m_settingsPanel->setRuntimeLogs([this]{return m_backend->recentLogs();});
+    const auto openGraphics = [this] {
+        m_settingsWindow->openSettings();
+        m_settingsPanel->showGraphicsCard();
+    };
+    connect(m_chatPanel, &ChatPanel::graphicsSettingsRequested, this, openGraphics);
+    connect(m_settingsPanel, &SettingsPanel::restartRequested, this, &MainWindow::restartBackendForRuntime);
+    connect(m_trainingPanel, &TrainingPanel::runtimeSetupRequested, this,
+            [this] {
+                auto* sheet = QApplication::activeModalWidget();
+                m_settingsPanel->showRuntimeSetup(sheet ? sheet : this, "training");
+            });
+    connect(m_trainingPanel, &TrainingPanel::gpuSetupRequested, this, [this] {
+        auto* sheet = QApplication::activeModalWidget();
+        m_settingsPanel->showRuntimeSetup(sheet ? sheet : this, "torch-cuda");
+    });
+    connect(m_settingsPanel, &SettingsPanel::runtimeReport, this, [this](const QJsonObject& report) {
+        m_runtimeReport = report;
+        m_trainingPanel->setGpuSetupAvailable(GpuSetupDialog::trainingOnProcessor(report));
+        QTimer::singleShot(0, this, &MainWindow::offerGpuSetup);
+    });
+    connect(m_ragPanel, &RagPanel::runtimeSetupRequested, this,
+            [this] { m_settingsPanel->showRuntimeSetup(this, "rag"); });
+    connect(m_backendClient, &BackendClient::runtimeHelpAvailable, this, [this, openGraphics](const QString& feature) {
+        if (feature == "graphics") {
+            showToast("GGUF load failed after retrying without GPU layers.", "error", "Graphics card", openGraphics);
+            return;
+        }
+        const auto message = feature == "rag" ? "Knowledge or PDF support is unavailable."
+                                              : "PyTorch and Transformers are unavailable.";
+        showToast(message, "error", "Set up", [this, feature] { m_settingsPanel->showRuntimeSetup(this, feature); });
+    });
     connect(m_settingsPanel,&SettingsPanel::modelsRequested,this,[this]{m_settingsWindow->accept();openModels(ModelsTab::Library);});
     auto *settingsKey=new QShortcut(Shortcuts::settings(),this);
     connect(settingsKey,&QShortcut::activated,this,[this]{switchPanel(PanelSettings);});
@@ -564,7 +633,9 @@ void MainWindow::setupUi() {
     connect(m_settingsPanel, &SettingsPanel::settingsChanged, this, [this]() {
         if (m_backendClient->isReady()) {
             m_backendClient->post("/inference/settings",
-                QJsonObject{{"engine_override", QSettings().value("engine/override", 0).toInt()}},
+                QJsonObject{{"engine_override", QSettings().value("engine/override", 0).toInt()},
+                            {"context_size", QSettings().value("engine/contextSize", 0).toInt()},
+                            {"use_gpu", QSettings().value("engine/useGpu", true).toBool()}},
                 [this](int status, const QJsonDocument &) {
                     if (status != 200) onBackendError(QProcess::UnknownError);
                 });
@@ -727,10 +798,16 @@ void MainWindow::setupUi() {
         m_workspaceHeader = bar;
         layout->addWidget(header);
 
-        auto *brand = new BrandLockup(380, m_startupPage);
-        layout->addStretch(1);
-        layout->addWidget(brand, 0, Qt::AlignHCenter);
-        layout->addStretch(1);
+        auto *loading = new QWidget(m_startupPage);
+        loading->setObjectName("startupLoading");
+        layout->addWidget(loading, 1);
+        auto *loadingLayout = new QVBoxLayout(loading);
+        loadingLayout->setContentsMargins(0, 0, 0, 0);
+        loadingLayout->setSpacing(0);
+        auto *brand = new BrandLockup(380, loading);
+        loadingLayout->addStretch(1);
+        loadingLayout->addWidget(brand, 0, Qt::AlignHCenter);
+        loadingLayout->addStretch(1);
 
         auto *footer = new QWidget(m_startupPage);
         auto *footerLayout = new QHBoxLayout(footer);
@@ -742,7 +819,7 @@ void MainWindow::setupUi() {
         status->setAccessibleName(tr("Connecting to the local backend"));
         footerLayout->addWidget(progress);
         footerLayout->addWidget(status);
-        layout->addWidget(footer, 0, Qt::AlignHCenter);
+        loadingLayout->addWidget(footer, 0, Qt::AlignHCenter);
 
         m_startupPages->addWidget(m_startupPage);
         m_startupPages->setCurrentWidget(m_startupPage);
@@ -1051,13 +1128,14 @@ void MainWindow::startPanelFade(const QPixmap &outgoing) {
 void MainWindow::setBackendState(const char *state, const QString &text) {
     const QString tone = QString::fromLatin1(state);
     m_appState->setBackend(tone == "ok" ? AppState::Backend::Ready
-                           : tone == "starting" ? (text == "Reconnecting" ? AppState::Backend::Reconnecting
+                           : tone == "starting" ? (text == "Reconnecting" || text == "Restarting" ? AppState::Backend::Reconnecting
                                                                           : AppState::Backend::Starting)
                                                 : AppState::Backend::Stopped);
     // The status bar names the state; the reason (and where the service runs) is its tooltip.
     m_statusBar->setBackendDetail(tone == "ok" ? "Magnite Space’s local service is connected.\n" + m_backend->baseUrl()
                                   : tone == "starting" ? (text == "Reconnecting"
                                                               ? "Magnite Space’s local service stopped unexpectedly. Reconnecting…"
+                                                          : text == "Restarting" ? "Restarting Magnite Space’s local service…"
                                                               : "Starting Magnite Space’s local service…")
                                                        : text);
 }
@@ -1154,6 +1232,66 @@ void MainWindow::startBackend() {
     m_backend->start();
 }
 
+// The old process and its per-launch token are gone: drop in-flight requests.
+void MainWindow::dropBackendConnection() {
+    m_backendClient->setBaseUrl(QString());
+    m_backendClient->abortAll();
+    m_backendClient->setAuthToken(QString());
+    m_chatPanel->refreshEngineStatus();
+}
+
+void MainWindow::offerGpuSetup() {
+    // Never over the welcome screen or another dialog; the next report or launch asks instead.
+    if (verificationRun() || m_startupPage || !Greeting::nameAsked() || QApplication::activeModalWidget() ||
+        m_settingsWindow->isVisible() ||
+        !m_backendClient->isReady() || !GpuSetupDialog::shouldAsk(QSettings(), m_runtimeReport)) return;
+    QSettings().setValue("gpu/setupOffered", true);
+    const auto report = m_runtimeReport;
+    GpuSetupDialog dialog(this, report);
+    if (dialog.exec() == QDialog::Accepted) m_settingsPanel->installGpuTraining(this, GpuSetupDialog::offer(report));
+}
+
+void MainWindow::restartBackendForRuntime() {
+    if (!m_backendClient->isReady() || m_runtimeRestarting) return;
+    auto *sheet = QApplication::activeModalWidget();
+    QPointer<QWidget> owner = sheet ? sheet : this;
+    if (m_appState->model() != AppState::Model::None && !Ui::confirmAction(owner, "Restart the local service?",
+            "The loaded model will be unloaded. You can load it again after the restart. Your chats and files stay in place.",
+            "Restart now")) return;
+    m_runtimeRestarting = true;
+    emit m_settingsPanel->runtimeMessage("Waiting for current requests to finish…");
+    quiesceAndRestart(owner, 20);
+}
+
+// The same check as an update: refuses while training, downloads, workflows or replies are running.
+void MainWindow::quiesceAndRestart(QPointer<QWidget> owner, int attempts) {
+    m_backendClient->post("/updates/quiesce", {}, [this, owner, attempts](int status, const QJsonDocument &doc) {
+        // The app's own short requests (hardware readings, lists) are waited out for up to ten seconds.
+        if (status == 409 && attempts > 1 && doc.object().value("transient").toBool()) {
+            QTimer::singleShot(500, this, [this, owner, attempts] { quiesceAndRestart(owner, attempts - 1); });
+            return;
+        }
+        m_runtimeRestarting = false;
+        if (status != 200) {
+            // Without an answer the service may already have closed itself to new work.
+            if (status <= 0) m_backendClient->post("/updates/resume", {}, [](int, const QJsonDocument &) {});
+            emit m_settingsPanel->runtimeMessage("Restart the local service to finish.");
+            const QString reason = doc.object().value("detail").toString("Could not confirm that the local service is idle. Try again when all work is finished.");
+            if (verificationRun()) fprintf(stderr, "[restart] %s\n", qUtf8Printable(reason));
+            else Ui::showNotice(owner ? owner.data() : this, "Restart postponed", reason);
+            return;
+        }
+        m_settingsPanel->setRestarting(true);
+        dropBackendConnection();
+        setBackendState("starting", "Restarting");
+        // When it is slow to stop, the normal recovery relaunches it as soon as it exits.
+        if (m_backend->restart()) return;
+        setBackendState("starting", "Reconnecting");
+        if (!verificationRun()) Ui::showNotice(owner ? owner.data() : this, "Still shutting down",
+            "The local service is finishing its work and restarts when it is done. If it does not come back, close and reopen Magnite Space.");
+    });
+}
+
 void MainWindow::showWorkspace() {
     if (!m_startupPage) return;
     for (auto *button : m_startupWindowControls)
@@ -1162,6 +1300,7 @@ void MainWindow::showWorkspace() {
     m_startupPages->setCurrentIndex(0);
     m_startupPages->removeWidget(m_startupPage);
     m_startupPage->deleteLater();
+    m_runtimeSetup = nullptr;
     m_startupPage = nullptr;
 }
 
@@ -1178,6 +1317,7 @@ void MainWindow::onBackendStarted() {
     m_chatPanel->setBackendClient(m_backendClient);
     m_chatPanel->setAppState(m_appState);
     m_homePanel->refreshMachine();
+    m_settingsPanel->refreshPackages();
     if(m_settingsWindow->isVisible())m_settingsPanel->refreshDetails();
     // A corrupt data file is set aside by the backend rather than stopping it; say so once.
     m_backendClient->get("/health", [this](int status, const QJsonDocument &doc) {

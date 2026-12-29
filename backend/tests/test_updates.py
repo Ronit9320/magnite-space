@@ -1,5 +1,6 @@
 """Update lifecycle admission must preserve active jobs and streamed work."""
 import asyncio
+import json
 import unittest
 from unittest.mock import patch
 
@@ -58,6 +59,25 @@ class UpdateGateTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await self.request(gate, "/updates/quiesce"), 409)
             registry.return_value.has_active_pulls.return_value = False
             self.assertEqual(await self.request(gate, "/updates/quiesce"), 200)
+
+    async def test_refusals_fit_both_updates_and_runtime_restarts(self):
+        gate = UpdateGate(None)
+        with patch("backend.runtime_packages.get_manager") as installs:
+            installs.return_value.status.return_value = {"state": "running"}
+            self.assertEqual(gate.background_busy(), "Finish the package install before restarting.")
+
+    async def test_only_open_requests_are_marked_as_passing(self):
+        async def refusal(gate):
+            sent = []
+            async def send(message):
+                sent.append(message)
+            await gate({"type": "http", "path": "/updates/quiesce", "method": "POST"}, None, send)
+            return json.loads(sent[1]["body"])
+        gate = UpdateGate(None)
+        with patch.object(gate, "background_busy", return_value="Training is queued or running."):
+            self.assertNotIn("transient", await refusal(gate))
+            gate.active = 1
+            self.assertTrue((await refusal(gate))["transient"])
 
     async def test_exception_cleans_up_activity_count(self):
         async def app(scope, receive, send):

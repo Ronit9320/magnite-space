@@ -87,6 +87,12 @@ bool BackendManager::stopForUpdate() {
     return false;
 }
 
+bool BackendManager::restart() {
+    if (!stopForUpdate()) return false;
+    start();
+    return true;
+}
+
 QString BackendManager::baseUrl() const {
     return QString("http://127.0.0.1:%1").arg(m_port);
 }
@@ -110,6 +116,8 @@ void BackendManager::launchBackend() {
     if (!env.value("MAGNITE_HOME").isEmpty())
         env.insert("MAGNITE_HOME", QFileInfo(env.value("MAGNITE_HOME")).absoluteFilePath());
     env.insert("MAGNITE_ENGINE_OVERRIDE", QString::number(qBound(0, settings.value("engine/override", 0).toInt(), 2)));
+    env.insert("MAGNITE_CONTEXT_SIZE", QString::number(qMax(0, settings.value("engine/contextSize", 0).toInt())));
+    env.insert("MAGNITE_USE_GPU", settings.value("engine/useGpu", true).toBool() ? "1" : "0");
     // The Hugging Face sign-in, from the system password store. A token the user set in the
     // environment wins (the backend then reports it as theirs and keeps it read-only).
     env.remove("MAGNITE_HF_TOKEN_FROM_APP");

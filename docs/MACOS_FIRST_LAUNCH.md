@@ -4,7 +4,7 @@ The macOS preview build is **not notarized** by Apple. macOS Gatekeeper therefor
 This is expected. You approve the app once, in System Settings, and macOS remembers the choice. Updates installed from inside
 the app don't ask again.
 
-Only install a copy downloaded from the [project's GitHub releases](https://github.com/Ronit9320/magnite_llm/releases), and
+Only install a copy downloaded from the [project's GitHub releases](https://github.com/Ronit9320/magnite-space/releases), and
 compare its checksum with the release's `SHA256SUMS` first:
 
 ```sh

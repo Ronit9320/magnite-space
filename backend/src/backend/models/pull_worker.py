@@ -17,10 +17,12 @@ Protocol, one JSON object per stdout line (anything else is ignored):
 
 Usage: python -m backend.models.pull_worker <repo_id> <cache_dir> [file]
 
-With a file (one GGUF variant), only that file and small metadata files are fetched.
+With a file (one GGUF variant, or an adapter's weights), only that file and the small files that
+describe it are fetched.
 """
 from __future__ import annotations
 
+import glob
 import json
 import os
 import sys
@@ -31,6 +33,7 @@ from pathlib import Path
 from huggingface_hub import HfApi, get_token, snapshot_download
 from tqdm import tqdm
 
+from backend.models.adapterfiles import ADAPTER_WEIGHTS, is_adapter_name
 from backend.models.hubsize import DEFAULT_TIMEOUT, downloaded_siblings, ignored_patterns
 
 _PARENT_POLL_SECONDS = 1.0
@@ -134,6 +137,16 @@ def _progress_bar_class(reporter: Reporter):
 
 # Besides the chosen variant: the small files a GGUF repo describes itself with.
 _VARIANT_EXTRAS = ["*.json", "README.md", "LICENSE*"]
+# An adapter repo's other JSON files are its base model's tokenizer.
+_ADAPTER_EXTRAS = ["adapter_config.json", "README.md", "LICENSE*"]
+_GGUF_ADAPTER_EXTRAS = ["README.md", "LICENSE*"]
+
+
+def _wanted(file: str) -> list[str]:
+    """What to fetch along with one file. Its name is not a pattern, whatever characters it has."""
+    extras = (_ADAPTER_EXTRAS if file == ADAPTER_WEIGHTS else
+              _GGUF_ADAPTER_EXTRAS if is_adapter_name(file) else _VARIANT_EXTRAS)
+    return [glob.escape(file), *extras]
 
 
 def _blob_name(sibling) -> str:
@@ -301,7 +314,7 @@ def main(argv: list[str] | None = None, out=None) -> int:
             reporter.expect(total)
         if cached:
             reporter.resume_from(cached)
-        options = ({"allow_patterns": [file, *_VARIANT_EXTRAS]} if file else
+        options = ({"allow_patterns": _wanted(file)} if file else
                    {"ignore_patterns": ignore} if (ignore := _ignore_for(repo_id)) else {})
         path = snapshot_download(
             repo_id=repo_id, cache_dir=cache_dir,

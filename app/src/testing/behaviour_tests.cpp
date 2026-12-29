@@ -9,17 +9,31 @@
 #include "trainingformat.h"
 #include "textformat.h"
 #include "modelfacts.h"
+#include "panels/adapterstab.h"
+#include "panels/downloadspanel.h"
+#include "panels/librarypanel.h"
+#include "panels/modelcard.h"
+#include "panels/modelspanel.h"
+#include "searchitems.h"
 #include "panels/modelhubpanel.h"
 #include "panels/hubfilterdialog.h"
 #include "panels/trainingpanel.h"
+#include "panels/blueprintautomation.h"
+#include "panels/blueprintpreview.h"
 #include "panels/chatpanel.h"
 #include "panels/datasetimportdialog.h"
 #include "panels/datasethubview.h"
 #include "dataset_downloads.h"
+#include "widgets/docscontentview.h"
+#include <QImage>
+#include <QTemporaryDir>
+#include <QToolTip>
+#include <QVBoxLayout>
 #include <QCheckBox>
 #include <QPointer>
 #include <QSpinBox>
 #include <QTabWidget>
+#include <QTreeWidget>
 #include <QTextBrowser>
 #include <QScrollBar>
 #include <QScrollArea>
@@ -1302,6 +1316,611 @@ void variantDownloadChecks() {
     if (auto *cancel = hub.findChild<QPushButton *>("hubDetailCancelDownload")) cancel->click();
     pump(100);
 }
+void capture(QWidget *widget, const QString &name);
+// Adapters are never offered as models: the tab that lists them, their downloads, Library and the pickers.
+QJsonObject hubFile(const QString &path, double size) { return {{"path", path}, {"size_bytes", size}}; }
+
+void adapterNameChecks() {
+    for (const QString name : {"v2/lora/Qwen4-Heretic-v2-LoRA.gguf", "adapter.gguf", "x-lora-f16.gguf", "x-LoRA-unmerged-f16.gguf", "adapters/x.gguf"})
+        check(ModelFacts::isAdapterFile(name) && !ModelFacts::isVariantFile(name), "an adapter is not a weight variant: " + name);
+    for (const QString name : {"m-Q4_K_M.gguf", "foo-lora-Q4_K_M.gguf", "foo-lora-IQ3_S.gguf", "foo-lora-merged-f16.gguf", "Explorah-f16.gguf", "Qwen4-35B-BF16.gguf"})
+        check(!ModelFacts::isAdapterFile(name) && ModelFacts::isVariantFile(name), "a model stays a weight variant: " + name);
+}
+
+void adapterVariantChecks() {
+    check(ModelFacts::preferredVariant({{"x-lora-Q8_0.gguf", 2e8}, {"m-Q8_0.gguf", 4e9}, {"m-Q5_K_M.gguf", 3e9}}) == 2, "a small file that mentions a LoRA is never the default");
+    check(ModelFacts::preferredVariant({{"x-lora-Q8_0.gguf", 2e8}, {"x-lora-Q5_K_M.gguf", 1e8}}) == 1, "when every file mentions one, the smallest is");
+}
+
+void adapterDownloadChecks() {
+    RouteFixture fixture;
+    if (!fixture.listen(QHostAddress::LocalHost)) { check(false, "fixture listens"); return; }
+    fixture.routes["/adapters/pull"] = json(QJsonObject{{"id", "job1"}});
+    fixture.codes["/adapters/pull"] = 202;
+    fixture.routes["/models/pull/job1"] = json(QJsonObject{{"status", "error"}, {"error", "Connection lost"}});
+    fixture.routes["/models/partials"] = "[]";
+    BackendClient client;
+    client.setBaseUrl(QString("http://127.0.0.1:%1").arg(fixture.serverPort()));
+    const auto failed = [](DownloadManager &manager) {
+        return waitFor([&manager] { const auto *item = manager.find("a/b"); return item && item->state == DownloadManager::State::Failed; });
+    };
+    {
+        DownloadManager manager;
+        manager.clearHistory();
+        manager.setBackendClient(&client);
+        manager.enqueueAdapter("a/b", "org/base");
+        check(failed(manager), "an adapter download reports its failure");
+        const auto body = QJsonDocument::fromJson(fixture.bodies.value("/adapters/pull")).object();
+        check(body == QJsonObject{{"repo", "a/b"}, {"base_model", "org/base"}}, "the adapter and its model are requested");
+        DownloadsPanel panel(&manager);
+        panel.show();
+        pump();
+        bool named = false;
+        for (auto *label : panel.findChildren<QLabel *>()) named |= label->text().startsWith("Adapter for base") || label->accessibleName().startsWith("Adapter for base");
+        check(named, "Downloads says it is an adapter, and for which model");
+    }
+    DownloadManager restarted;   // reads the saved history
+    restarted.setBackendClient(&client);
+    fixture.requests.clear();
+    restarted.retry("a/b");
+    check(failed(restarted) && fixture.requests.contains("POST /adapters/pull") && !fixture.requests.contains("POST /models/pull"),
+          "after a restart, Retry still downloads it as an adapter: " + fixture.requests.join(", "));
+    restarted.clearHistory();
+    QSettings().setValue("downloads/history", R"([{"repo":"org/old","state":"done"}])");
+    DownloadManager old;
+    check(old.find("org/old") && old.find("org/old")->adapterBase.isEmpty(), "history from before adapters loads as models");
+    old.clearHistory();
+}
+
+void adapterTabChecks() {
+    RouteFixture fixture;
+    if (!fixture.listen(QHostAddress::LocalHost)) { check(false, "fixture listens"); return; }
+    fixture.routes["/models/discover"] = json(QJsonArray{
+        QJsonObject{{"repo_id", "org/Base"}, {"pipeline_tag", "text-generation"}},
+        QJsonObject{{"repo_id", "a/Tuned"}, {"pipeline_tag", "text-generation"}, {"adapter_for", "org/Base"}, {"adapter_kind", "peft"}}});
+    fixture.routes["/models/sizes"] = "{}";
+    fixture.routes["/training/telemetry"] = "{}";
+    fixture.routes["/models/partials"] = "[]";
+    fixture.routes["/models/hub-detail"] = json(QJsonObject{{"repo_id", "org/Base"}, {"pipeline_tag", "text-generation"}, {"total_bytes", 1e9}, {"file_count", 2},
+        {"files", QJsonArray{hubFile("lora/x-lora.gguf", 2e8), hubFile("m-00001-of-00002.gguf", 9e9)}}});
+    const auto gguf = [](const QString &path, double size) { return QJsonObject{{"path", path}, {"size_bytes", size}, {"downloaded", false}, {"adapter_id", ""}}; };
+    const auto row = [](const QString &repo, const QString &kind, const QJsonValue &size, bool downloaded = false, const QJsonArray &files = {}) {
+        return QJsonObject{{"repo_id", repo}, {"kind", kind}, {"size_bytes", size}, {"downloads", 3578}, {"likes", 1}, {"gated", false},
+                           {"downloaded", downloaded}, {"adapter_id", downloaded ? "hub-1" : ""}, {"files", files}};
+    };
+    const auto page = [&](const QJsonArray &rows, const QJsonValue &next, bool baseLocal) {
+        return json(QJsonObject{{"base", "org/Base"}, {"base_downloaded", baseLocal}, {"base_bytes", baseLocal ? QJsonValue() : QJsonValue(1.5e9)},
+                                {"in_repo", QJsonArray{QJsonObject{{"path", "lora/x-lora.gguf"}, {"size_bytes", 2e8}, {"kind", "gguf"}, {"downloaded", false}, {"adapter_id", ""}}}},
+                                {"adapters", rows}, {"next_offset", next}});
+    };
+    fixture.routes["/adapters/hub"] = page({row("a/Safe", "peft", 1.8e7), row("a/Mine", "peft", 5e6, true), row("a/Gguf", "gguf", {}, false, {gguf("g-lora-f16.gguf", 3e8)}), row("a/Pickle", "pickle", {}),
+                                            row("a/Both", "peft", 1e7, false, {gguf("both-lora-f16.gguf", 4e8)}),
+                                            row("a/Many", "gguf", {}, false, {gguf("one/x-lora.gguf", 1e8), gguf("two/x-lora.gguf", 2e8)})}, 12, false);
+    fixture.routes["/adapters/pull"] = json(QJsonObject{{"id", "job1"}});
+    fixture.codes["/adapters/pull"] = 202;
+    fixture.routes["/models/pull"] = json(QJsonObject{{"id", "job1"}});
+    fixture.codes["/models/pull"] = 202;
+    fixture.routes["/models/pull/job1"] = json(QJsonObject{{"status", "running"}, {"progress", 30}, {"bytes_done", 3e6}, {"bytes_total", 1e7}});
+    BackendClient client;
+    client.setBaseUrl(QString("http://127.0.0.1:%1").arg(fixture.serverPort()));
+    ModelHubPanel hub;
+    hub.downloads()->clearHistory();
+    hub.resize(1180, 850);
+    hub.setBackendClient(&client);
+    hub.show();
+    const auto badge = [&hub](const QString &repo) { return cardTexts(hub, repo).join(" | "); };
+    check(waitFor([&] { return badge("a/Tuned").contains("Adapter for Base"); }), "a search result that is an adapter says for which model: " + badge("a/Tuned"));
+    check(!badge("org/Base").contains("Adapter"), "a model's row has no adapter badge");
+
+    hub.revealRepository("org/Base");
+    const auto tabs = [&hub] { return hub.findChild<QTabWidget *>("hubDetailTabs"); };
+    pump(300);   // the fresh reply rebuilds the page
+    auto *weight = hub.findChild<QComboBox *>("hubEstimateWeight");
+    check(weight && weight->count() == 1, "a repository whose only single file is a LoRA offers no weight variant");
+    QStringList names;
+    for (int i = 0; tabs() && i < tabs()->count(); ++i) names << tabs()->tabText(i);
+    check(names == QStringList{"Overview", "Files and variants", "Specifications", "Evaluations", "Adapters", "Similar models"}, "the page has an Adapters tab: " + names.join(", "));
+    check(!fixture.requests.contains("GET /adapters/hub"), "adapters are looked up only when the tab is opened");
+    if (!tabs()) return;
+    tabs()->setCurrentIndex(names.indexOf("Adapters"));
+    auto *tab = hub.findChild<AdaptersTab *>();
+    const auto rows = [&hub] {
+        QHash<QString, QFrame *> found;
+        for (auto *frame : hub.findChildren<QFrame *>("hubAdapterRow")) if (frame->isVisibleTo(&hub)) found.insert(frame->property("repo").toString(), frame);
+        return found;
+    };
+    const auto texts = [&rows](const QString &repo) {
+        QStringList out;
+        if (auto *frame = rows().value(repo)) for (auto *label : frame->findChildren<QLabel *>()) if (!label->isHidden()) out << (label->accessibleName().isEmpty() ? label->text() : label->accessibleName());
+        return out.join(" | ");
+    };
+    const auto action = [&rows](const QString &repo) { auto *frame = rows().value(repo); return frame ? frame->findChild<QPushButton *>("hubAdapterAction") : nullptr; };
+    const auto ggufAction = [&rows](const QString &repo) { auto *frame = rows().value(repo); return frame ? frame->findChild<QPushButton *>("hubGgufAction") : nullptr; };
+    const auto wording = [](QPushButton *button) { return button ? button->text() : QString("no button"); };
+    check(tab && waitFor([&] { return rows().size() == 7; }), "the tab lists the repository's own adapter and the Hub's");
+    if (!tab || rows().size() != 7) return;
+    const auto heading = tab->findChild<QLabel *>("hubAdaptersTitle");
+    const auto intro = tab->findChild<QLabel *>("hubAdaptersIntro");
+    check(heading && heading->text() == "Adapters for Base" && intro && intro->text() == "Small add-ons that change this model. They need it to run.", "the tab says what adapters are");
+    check(texts("a/Safe").contains("Adapter") && texts("a/Safe").contains("3.6k downloads") && texts("a/Safe").contains("18"), "a row has its badge, size and downloads: " + texts("a/Safe"));
+    check(action("a/Safe") && action("a/Safe")->text() == "Download" && action("a/Safe")->isEnabled(), "a standard adapter can be downloaded");
+    check(action("a/Mine") && action("a/Mine")->text() == "Downloaded", "a downloaded adapter says so");
+    check(!action("a/Gguf") && wording(ggufAction("a/Gguf")) == "Download" && texts("a/Gguf").contains("GGUF") && texts("a/Gguf").contains(ModelCard::formatBytes(3e8)),
+          "a GGUF adapter can be downloaded: " + wording(ggufAction("a/Gguf")) + " | " + texts("a/Gguf"));
+    check(wording(action("a/Both")) == "Download" && wording(ggufAction("a/Both")) == "Download GGUF" && texts("a/Both").contains("Safetensors, GGUF"),
+          "a repository with both formats offers both: " + wording(ggufAction("a/Both")) + " | " + texts("a/Both"));
+    check(wording(ggufAction("a/Many")) == "Choose file…" && texts("a/Many").contains("2 GGUF files"), "several files are a choice: " + texts("a/Many"));
+    check(!action("a/Pickle") && texts("a/Pickle").contains("Only safetensors adapters are supported"), "a pickle adapter is refused: " + texts("a/Pickle"));
+    check(wording(ggufAction("lora/x-lora.gguf")) == "Download" && rows().value("lora/x-lora.gguf")->y() < rows().value("a/Safe")->y(),
+          "the repository's own adapter comes first");
+    QStringList opened;
+    QObject::connect(&hub, &ModelHubPanel::adapterInLibraryRequested, &hub, [&opened](const QString &id) { opened << id; });
+    action("a/Mine")->click();
+    check(opened == QStringList{"hub-1"}, "Downloaded opens the adapter in Library");
+    capture(&hub, "adapters-tab");
+
+    const auto more = [&hub, tab]() -> QPushButton * {   // the list is rebuilt: only the live button counts
+        for (auto *button : tab->findChildren<QPushButton *>("hubAdaptersMore")) if (button->isVisibleTo(&hub)) return button;
+        return nullptr;
+    };
+    check(more(), "Show more is offered while the Hub has more");
+    fixture.routes["/adapters/hub"] = page({row("a/Safe", "peft", 1.8e7), row("a/Next", "peft", 1e6)}, QJsonValue(), false);
+    if (more()) more()->click();
+    check(waitFor([&] { return rows().size() == 8 && !more(); }) && fixture.targets.last().contains("offset=12"), "Show more adds the next page once, without duplicates");
+
+    const auto answer = [](const QString &button, QString *text) {
+        QTimer::singleShot(80, [button, text] {
+            auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            if (!dialog) return;
+            for (auto *label : dialog->findChildren<QLabel *>()) *text += label->text() + "\n";
+            for (auto *candidate : dialog->findChildren<QPushButton *>()) if (candidate->text() == button) { candidate->click(); return; }
+            dialog->reject();
+        });
+    };
+    QString said;
+    answer("Cancel", &said);
+    action("a/Safe")->click();
+    check(hub.downloads()->pendingCount() == 0 && said.contains("org/Base") && said.contains("1.5"), "a missing model is named with its size, and Cancel downloads nothing: " + said);
+    answer("Adapter only", &said);
+    action("a/Safe")->click();
+    check(hub.downloads()->pendingCount() == 1 && hub.downloads()->isPending("a/Safe"), "Adapter only leaves the model out");
+    check(waitFor([&] { return action("a/Safe") && !action("a/Safe")->isEnabled() && action("a/Safe")->text().contains("30%"); }), "a downloading adapter shows its progress and cannot start twice");
+    said.clear();
+    answer("Download both", &said);
+    action("a/Next")->click();
+    QStringList order;
+    for (const auto &item : hub.downloads()->pending()) order << item.repo + ":" + item.adapterBase;
+    check(order == QStringList{"a/Safe:org/Base", "org/Base:", "a/Next:org/Base"}, "Download both queues the model before the adapter: " + order.join(", "));
+    fixture.routes["/models/pull/job1"] = json(QJsonObject{{"status", "done"}, {"progress", 100}});
+    QStringList models;
+    QObject::connect(&hub, &ModelHubPanel::modelsChanged, &hub, [&models] { models << "changed"; });
+    check(waitFor([&] { return action("a/Safe") && action("a/Safe")->text() == "Downloaded"; }), "a finished adapter turns into Downloaded");
+    check(waitFor([&] { return hub.downloads()->pendingCount() == 0; }) && models.size() == 1, "only the finished model changes the model list");
+
+    // GGUF files: each is an adapter of its own, and never asks for the original weights.
+    fixture.routes["/models/pull/job1"] = json(QJsonObject{{"status", "running"}, {"progress", 40}});
+    said.clear();
+    answer("Download adapter", &said);
+    ggufAction("a/Both")->click();
+    check(said.contains("both-lora-f16.gguf") && said.contains("It works with GGUF versions of org/Base. You do not have one yet") && !said.contains("original weights"),
+          "a GGUF download says what it works with: " + said);
+    check(waitFor([&] { return wording(ggufAction("a/Both")).contains("40%"); }) && wording(action("a/Both")) == "Download" && !action("a/Both")->isEnabled(),
+          "progress shows on the right button: " + wording(ggufAction("a/Both")) + " / " + wording(action("a/Both")));
+    const auto sent = QJsonDocument::fromJson(fixture.bodies.value("/adapters/pull")).object();
+    check(sent == QJsonObject{{"repo", "a/Both"}, {"base_model", "org/Base"}, {"file", "both-lora-f16.gguf"}}, "that file is asked for");
+    fixture.routes["/adapters"] = json(QJsonArray{QJsonObject{{"id", "hub-both"}, {"meta", QJsonObject{{"format", "gguf"},
+        {"hub", QJsonObject{{"repo", "a/both"}, {"file", "both-lora-f16.gguf"}}}}}}});
+    fixture.routes["/models/pull/job1"] = json(QJsonObject{{"status", "done"}, {"progress", 100}});
+    check(waitFor([&] { return wording(ggufAction("a/Both")) == "GGUF downloaded"; }) && wording(action("a/Both")) == "Download",
+          "the finished file is marked, the standard adapter is not: " + wording(ggufAction("a/Both")));
+    opened.clear();
+    ggufAction("a/Both")->click();
+    check(opened == QStringList{"hub-both"}, "it opens that adapter in Library: " + opened.join(", "));
+    QStringList choices;
+    QTimer::singleShot(80, [&choices] {   // the file choice, then the confirmation
+        auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        auto *list = dialog ? dialog->findChild<QListWidget *>("choiceList") : nullptr;
+        if (!list) { if (dialog) dialog->reject(); return; }
+        for (int i = 0; i < list->count(); ++i) choices << list->item(i)->text();
+        list->setCurrentRow(1);
+        QTimer::singleShot(80, [] {
+            auto *confirm = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            if (!confirm) return;
+            for (auto *candidate : confirm->findChildren<QPushButton *>()) if (candidate->text() == "Download adapter") { candidate->click(); return; }
+            confirm->reject();
+        });
+        dialog->accept();
+    });
+    ggufAction("a/Many")->click();
+    check(choices.size() == 2 && choices.value(1).contains("two/x-lora.gguf") && choices.value(1).contains(ModelCard::formatBytes(2e8)), "the choice lists each file with its size: " + choices.join(", "));
+    check(waitFor([&] { return QJsonDocument::fromJson(fixture.bodies.value("/adapters/pull")).object().value("file") == "two/x-lora.gguf"; }), "the chosen file is downloaded");
+    check(waitFor([&] { return hub.downloads()->pendingCount() == 0; }), "it finishes");
+    // Library changed meanwhile: the tab catches up when it is shown again, and knows each adapter's id.
+    const auto installed = [&fixture](const QStringList &repos) {
+        QJsonArray list;
+        for (const auto &repo : repos) list << QJsonObject{{"id", "hub-" + repo.section('/', -1)}, {"meta", QJsonObject{{"hub", QJsonObject{{"repo", repo}}}}}};
+        fixture.routes["/adapters"] = json(list);
+    };
+    installed({"a/Safe"});
+    hub.hide();
+    hub.show();
+    check(waitFor([&] { return wording(action("a/Mine")) == "Download" && wording(action("a/Safe")) == "Downloaded"; }), "an adapter deleted in Library can be downloaded again");
+    opened.clear();
+    if (action("a/Safe")) action("a/Safe")->click();
+    check(opened == QStringList{"hub-Safe"}, "a new adapter opens by its id: " + opened.join(", "));
+    // One GGUF file of the model does not make it ready for adapters.
+    fixture.routes["/adapters/hub"] = page({row("a/Late", "peft", 1e6)}, QJsonValue(), false);
+    tab->load("org/Base");
+    check(waitFor([&] { return action("a/Late") != nullptr; }), "the list reloads");
+    hub.downloads()->enqueue("org/Base", "m-Q4_K_M.gguf");
+    check(waitFor([&] { return hub.downloads()->pendingCount() == 0; }), "one file of the model finishes");
+    said.clear();
+    answer("Cancel", &said);
+    if (action("a/Late")) action("a/Late")->click();
+    check(said.contains("original weights of org/Base"), "the original weights are still asked for: " + said);
+    check(said.contains("A GGUF version also works for Llama, Mistral, Qwen 2 and 3, Gemma 2 and 3, and Phi-3 models."), "and says when a GGUF version would do: " + said);
+    // With a GGUF version it can be converted for, nothing else is needed.
+    auto converts = QJsonDocument::fromJson(page({row("a/Late", "peft", 1e6)}, QJsonValue(), false)).object();
+    converts["base_gguf"] = converts["base_gguf_converts"] = true;
+    const auto before = fixture.routes["/adapters/hub"];
+    fixture.routes["/adapters/hub"] = json(converts);
+    hub.downloads()->enqueue("org/Base", "m-Q4_K_M.gguf");   // the open list has to notice it
+    check(waitFor([&] { return hub.downloads()->pendingCount() == 0; }), "a GGUF version finishes");
+    pump(200);
+    said.clear();
+    answer("Download both", &said);
+    if (action("a/Late")) action("a/Late")->click();
+    pump(200);
+    check(said.contains("It should run on your GGUF version of org/Base. A few adapters need the original weights instead.") && hub.downloads()->pendingCount() == 0,
+          "with a GGUF version the adapter is enough: " + said);
+    fixture.routes["/adapters/hub"] = before;
+    tab->load("org/Base");
+    check(waitFor([&] { return action("a/Late") != nullptr; }), "the list reloads again");
+    // While that file is still downloading the whole repository cannot be queued, so it is not offered.
+    fixture.routes["/models/pull/job1"] = json(QJsonObject{{"status", "running"}, {"progress", 30}});
+    hub.downloads()->enqueue("org/Base", "m-Q4_K_M.gguf");
+    said.clear();
+    answer("Download both", &said);
+    if (action("a/Late")) action("a/Late")->click();
+    check(said.contains("once it has finished") && hub.downloads()->pendingCount() == 1, "Download both is not offered while a file of the model downloads: " + said);
+    answer("Adapter only", &said);
+    if (action("a/Late")) action("a/Late")->click();
+    check(hub.downloads()->isPending("a/Late"), "the adapter alone can still be queued");
+    fixture.routes["/models/pull/job1"] = json(QJsonObject{{"status", "done"}, {"progress", 100}});
+    check(waitFor([&] { return hub.downloads()->pendingCount() == 0; }), "both finish");
+
+    // An adapter's own page: what it is for, and its download goes to the adapter store.
+    fixture.routes["/models/hub-detail"] = json(QJsonObject{{"repo_id", "a/Tuned"}, {"pipeline_tag", "text-generation"}, {"adapter_for", "org/Base"}, {"adapter_kind", "peft"},
+        {"files", QJsonArray{hubFile("adapter_model.safetensors", 1.8e7), hubFile("merged-Q4_K_M.gguf", 4e8)}}, {"file_count", 2}});
+    fixture.routes["/adapters/hub"] = page({}, QJsonValue(), true);
+    hub.revealRepository("a/Tuned");
+    pump(300);
+    auto *link = hub.findChild<QPushButton *>("hubAdapterFor");
+    auto *download = hub.findChild<QPushButton *>("hubDownloadModel");
+    weight = hub.findChild<QComboBox *>("hubEstimateWeight");
+    check(link && link->isVisibleTo(&hub) && link->text() == "Adapter for Base", "an adapter's page names its model");
+    check(weight && weight->count() == 2 && weight->currentIndex() == 0 && weight->currentText() == "Adapter", "its download starts from the adapter, not from a merged model in the repository");
+    check(download && download->isVisibleTo(&hub) && download->text() == "Download adapter", "its action downloads the adapter: " + (download ? download->text() : QString()));
+    names.clear();
+    for (int i = 0; tabs() && i < tabs()->count(); ++i) names << tabs()->tabText(i);
+    check(!names.contains("Adapters"), "an adapter's page has no Adapters tab of its own");
+    fixture.requests.clear();
+    said.clear();
+    const auto accept = [&] { answer("Download adapter", &said); };
+    QTimer waiter;   // the page asks whether the model is here before it opens the dialog
+    waiter.setInterval(30);
+    QObject::connect(&waiter, &QTimer::timeout, &waiter, [&] { if (QApplication::activeModalWidget()) { waiter.stop(); accept(); } });
+    waiter.start();
+    installed({"a/Tuned"});   // what the store holds once the download is done
+    if (download) download->click();
+    check(waitFor([&] { return fixture.requests.contains("POST /adapters/pull"); }) && !fixture.requests.contains("POST /models/pull"), "the page downloads it as an adapter");
+    check(waitFor([&] { return download->text() == "Open in Library"; }), "once downloaded the page opens it in Library: " + download->text());
+    pump(200);
+    opened.clear();
+    download->click();
+    check(opened == QStringList{"hub-Tuned"}, "by its id: " + opened.join(", "));
+    installed({});
+    hub.hide();
+    hub.show();
+    check(waitFor([&] { return download->text() == "Download adapter"; }), "deleted in Library, its page offers it again: " + download->text());
+    if (link) link->click();
+    pump(60);
+    check(fixture.targets.last().contains("org") || fixture.targets.filter("hub-detail").last().contains("org"), "the badge opens the model");
+
+    // The page of a repository with GGUF adapters: beside the standard one, or alone.
+    const auto ggufPage = [&](const QString &repo, const QString &kind, const QJsonArray &files) {
+        fixture.routes["/models/hub-detail"] = json(QJsonObject{{"repo_id", repo}, {"adapter_for", "org/Base"}, {"adapter_kind", kind}, {"adapter_files", files},
+            {"files", QJsonArray{hubFile("both-lora-f16.gguf", 4e8)}}, {"file_count", 1}});
+        hub.revealRepository(repo);
+        pump(300);
+        QStringList shown;
+        for (const char *name : {"hubDownloadModel", "hubDownloadGguf"})
+            if (auto *button = hub.findChild<QPushButton *>(name); button && button->isVisibleTo(&hub)) shown << button->text();
+        return shown.join(" | ");
+    };
+    installed({});
+    QString buttons = ggufPage("a/Both", "peft", {gguf("both-lora-f16.gguf", 4e8)});
+    check(buttons == "Download adapter | Download GGUF", "its page offers both formats: " + buttons);
+    buttons = ggufPage("a/Gguf", "gguf", {gguf("both-lora-f16.gguf", 4e8)});
+    check(buttons == "Download adapter", "a GGUF-only page has one download: " + buttons);
+    buttons = ggufPage("a/Many", "gguf", {gguf("a-lora.gguf", 4e8), gguf("b-lora.gguf", 4e8)});
+    check(buttons == "Choose GGUF file…", "several files are a choice there too: " + buttons);
+
+    // An adapter inside a model's own repository is not the model.
+    fixture.routes["/models/hub-detail"] = json(QJsonObject{{"repo_id", "org/Fresh"}, {"files", QJsonArray{hubFile("lora/x-lora.gguf", 2e8)}}, {"total_bytes", 1e9}, {"file_count", 1}});
+    fixture.routes["/adapters/hub"] = page({}, QJsonValue(), false);
+    hub.revealRepository("org/Fresh");
+    pump(300);
+    if (!tabs()) return;
+    tabs()->setCurrentIndex(4);
+    check(waitFor([&] { return ggufAction("lora/x-lora.gguf") != nullptr; }), "a model's page lists the adapter in its repository");
+    answer("Download adapter", &said);
+    if (auto *own = ggufAction("lora/x-lora.gguf")) own->click();
+    check(waitFor([&] { return hub.downloads()->pendingCount() == 0; }) && QJsonDocument::fromJson(fixture.bodies.value("/adapters/pull")).object().value("repo") == "org/Fresh",
+          "it can be downloaded");
+    pump(200);
+    auto *modelAction = hub.findChild<QPushButton *>("hubDownloadModel");
+    check(modelAction && modelAction->text() == "Download repository", "which does not make the model downloaded: " + wording(modelAction));
+
+    // Nor does it make a model that is here look incomplete, also when the panel is shown again meanwhile.
+    fixture.routes["/models"] = json(QJsonArray{model("huggingface:org--Fresh", "Fresh", "huggingface", "org/Fresh", "/cache/fresh")});
+    hub.hide();
+    hub.show();
+    check(waitFor([&] { return wording(modelAction) == "Load in Conversation"; }), "the model is here: " + wording(modelAction));
+    fixture.routes["/models/pull/job1"] = json(QJsonObject{{"status", "running"}, {"progress", 40}});
+    hub.downloads()->enqueueAdapter("org/Fresh", "org/Base", "lora/x-lora.gguf");
+    fixture.requests.clear();
+    hub.hide();
+    hub.show();
+    check(waitFor([&] { return fixture.requests.contains("GET /models"); }), "the panel reads the Library again");
+    pump(200);
+    check(wording(modelAction) == "Load in Conversation", "an adapter downloading from its repository leaves the model usable: " + wording(modelAction));
+    fixture.routes["/models/pull/job1"] = json(QJsonObject{{"status", "done"}, {"progress", 100}});
+    check(waitFor([&] { return hub.downloads()->pendingCount() == 0; }), "that adapter finishes");
+    // Deleting the original weights does not stop GGUF adapters: they run on any GGUF model they fit.
+    fixture.routes["/adapters"] = json(QJsonArray{QJsonObject{{"id", "a"}, {"base_model", "org/Fresh"}, {"meta", QJsonObject{{"format", "gguf"}}}}});
+    said.clear();
+    answer("Cancel", &said);
+    for (auto *button : hub.findChildren<QPushButton *>("destructiveBtn")) if (button->text() == "Delete from this computer") button->click();
+    waitFor([&] { return !said.isEmpty(); });
+    check(said.contains("org/Fresh") && !said.contains("will stop working"), "deleting the model does not count its GGUF adapters: " + said);
+    fixture.routes["/models"] = "[]";
+    fixture.routes["/adapters"] = "[]";
+
+    // Nothing found, and a failure that can be retried.
+    fixture.routes["/models/hub-detail"] = json(QJsonObject{{"repo_id", "org/Lonely"}, {"files", QJsonArray{}}});
+    fixture.routes["/adapters/hub"] = json(QJsonObject{{"base", "org/Lonely"}, {"base_downloaded", true}, {"in_repo", QJsonArray{}}, {"adapters", QJsonArray{}}, {"next_offset", QJsonValue()}});
+    hub.revealRepository("org/Lonely");
+    pump(300);
+    if (!tabs()) return;
+    tabs()->setCurrentIndex(4);
+    const auto note = [&hub] { for (auto *label : hub.findChildren<QLabel *>("hubAdaptersNote")) if (label->isVisibleTo(&hub)) return label->text(); return QString(); };
+    check(waitFor([&] { return note() == "No adapters for this model were found on the Hub."; }), "a model without adapters says so: " + note());
+    fixture.routes["/adapters/hub"] = json(QJsonObject{{"detail", "Could not reach the Hugging Face Hub"}});
+    fixture.codes["/adapters/hub"] = 502;
+    hub.revealRepository("org/Offline");
+    pump(300);
+    tabs()->setCurrentIndex(4);
+    auto retry = [&hub] { return hub.findChild<QPushButton *>("hubAdaptersRetry"); };
+    check(waitFor([&] { return retry() && retry()->isVisibleTo(&hub) && note().contains("Could not reach"); }), "a failure explains itself and offers Retry: " + note());
+    fixture.codes.remove("/adapters/hub");
+    fixture.routes["/adapters/hub"] = page({row("a/Safe", "peft", 1.8e7)}, QJsonValue(), true);
+    if (retry()) retry()->click();
+    check(waitFor([&] { return rows().contains("a/Safe"); }), "Retry loads the list");
+    hub.downloads()->clearHistory();
+}
+
+void adapterLibraryChecks() {
+    const auto broken = [] {
+        auto entry = model("huggingface:q--lora", "Qwen4-LoRA", "huggingface", "q/lora", "/cache/models--q--lora/snapshots/1", false, "GGUF");
+        entry["adapter_only"] = true;
+        return entry;
+    }();
+    const QJsonArray models{broken, model("huggingface:a--Smol", "Smol", "huggingface", "a/Smol", "/cache/models--a--Smol/snapshots/1")};
+    const auto entries = ModelLabels::entries(models);
+    check(entries.size() == 1 && entries.first().label == "Smol", "the pickers leave out an adapter registered as a model");
+    const auto found = SearchItems::models(models);
+    check(found.size() == 1 && found.first().title == "Smol", "so does the title-bar search");
+    LibraryPanel library(new ModelsPanel);
+    library.resize(1100, 720);
+    library.show();
+    library.setSectionData("models", models);
+    library.showSection("models", "huggingface:q--lora");
+    pump();
+    auto *detail = library.findChild<QWidget *>("libraryDetail");
+    const auto texts = [&library] {
+        QStringList out;
+        for (auto *label : library.findChildren<QLabel *>()) if (label->isVisibleTo(&library)) out << QString(label->text()).remove(QChar(0x200b)) << label->accessibleName();
+        return out.join(" | ");
+    };
+    const auto button = [&detail](const QString &text) -> QPushButton * {
+        for (auto *candidate : detail->findChildren<QPushButton *>()) if (candidate->text() == text && !candidate->isHidden()) return candidate;
+        return nullptr;
+    };
+    if (!detail) { check(false, "Library has a detail pane"); return; }
+    QString status;
+    if (auto *list = library.findChild<QTreeWidget *>())
+        for (auto *item : list->findItems("Qwen4-LoRA", Qt::MatchExactly)) status = item->text(1) + " / " + item->text(4);
+    check(status == "Adapter / Can't load" && texts().contains("Adapter, not a model"), "Library says it is an adapter: " + status + " | " + texts());
+    check(!texts().contains("Transformers |"), "an adapter names no engine");
+    capture(&library, "library-adapter-only");
+    check(!button("Load") && !button("New chat"), "it cannot be loaded or chatted with");
+    auto *remove = detail->findChild<QAction *>("libraryDelete");
+    check(remove && remove->isVisible(), "it can still be deleted");
+    library.setSectionData("adapters", QJsonArray{QJsonObject{{"id", "hub-1"}, {"name", "Tuned"}, {"base_model", "org/Base"}, {"path", "/x"}, {"rank", 8},
+        {"meta", QJsonObject{{"hub", QJsonObject{{"repo", "a/Tuned"}, {"config_base", "unsloth/base-4bit"}}}, {"base_available", false}}}}});
+    library.showSection("adapters", "hub-1");
+    pump();
+    check(texts().contains("From Hugging Face · a/Tuned"), "a Hub adapter says where it came from: " + texts());
+    check(texts().contains("Works with GGUF models of Base. Its original weights are not on this computer.") && button("Activate") && button("Activate")->isEnabled(),
+          "without its original weights it can still be used with a GGUF model: " + texts());
+    if (auto *list = library.findChild<QTreeWidget *>())
+        for (auto *item : list->findItems("Tuned", Qt::MatchExactly)) status = item->text(4);
+    check(status == "Ready", "so it is Ready: " + status);
+    check(texts().contains("Made with") && texts().contains("unsloth/base-4bit"), "a different base in its own file is shown");
+    auto *findBase = detail->findChild<QAction *>("libraryFindBase");
+    check(findBase && findBase->isVisible(), "it offers Find base model");
+    library.setSectionData("adapters", QJsonArray{QJsonObject{{"id", "hub-2"}, {"name", "Dora"}, {"base_model", "org/Base"}, {"path", "/x"}, {"rank", 8},
+        {"meta", QJsonObject{{"hub", QJsonObject{{"repo", "a/Dora"}}}, {"base_available", false}, {"convertible", false}}}}});
+    library.showSection("adapters", "hub-2");
+    pump();
+    if (auto *list = library.findChild<QTreeWidget *>())
+        for (auto *item : list->findItems("Dora", Qt::MatchExactly)) status = item->text(4);
+    check(status == "Needs base" && texts().contains("Needs the original weights of org/Base, which are not on this computer."),
+          "one that cannot be converted needs its base: " + status + " | " + texts());
+    capture(&library, "library-hub-adapter");
+}
+
+// A GGUF adapter asks which model to use it with, in Library and in Conversation.
+void adapterModelChecks() {
+    RouteFixture fixture;
+    if (!fixture.listen(QHostAddress::LocalHost)) { check(false, "fixture listens"); return; }
+    const auto choice = [](const QString &id, const QString &name, bool same) {
+        return QJsonObject{{"id", id}, {"name", name}, {"size_mb", 2500}, {"same_base", same}};
+    };
+    const auto reply = [](const QJsonArray &models, const QString &selected, int others, const QString &reason) {
+        return json(QJsonObject{{"base", "org/Base"}, {"models", models}, {"selected", selected}, {"others", others}, {"reason", reason}});
+    };
+    const QString path = "/adapters/hub-g/models";
+    const QJsonArray models{choice("local:base", "Base Q4", true), choice("local:tuned", "Tuned Q4", false)};
+    fixture.routes[path] = reply(models, {}, 1, "no");
+    const QJsonObject status{{"engine", QJsonObject{{"name", "llamacpp"}}}, {"loaded_model", "/m/base.gguf"}, {"active_adapter", "Pirate"}, {"active_adapter_id", "hub-g"}};
+    fixture.routes["/inference/adapter"] = json(status);
+    const QJsonObject adapter{{"id", "hub-g"}, {"name", "Pirate"}, {"base_model", "org/Base"}, {"path", "/x"}, {"rank", 8}, {"status", "ready"},
+        {"meta", QJsonObject{{"format", "gguf"}, {"file", "p.gguf"}, {"hub", QJsonObject{{"repo", "a/Pirate"}, {"file", "p.gguf"}}}}}};
+    fixture.routes["/adapters"] = json(QJsonArray{adapter});
+    BackendClient client;
+    client.setBaseUrl(QString("http://127.0.0.1:%1").arg(fixture.serverPort()));
+
+    // What the dialog shows, then presses `button` after choosing `row` (-1: leave the choice as it is).
+    struct Seen { QStringList items; QString current, text; int notes = 0; };
+    const auto answer = [](Seen *seen, const QString &button, int row = -1) {
+        auto *timer = new QTimer(qApp);
+        timer->setInterval(30);
+        QObject::connect(timer, &QTimer::timeout, timer, [=] {
+            auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            if (!dialog) return;
+            timer->deleteLater();
+            timer->stop();
+            if (auto *list = dialog->findChild<QListWidget *>("choiceList")) {
+                for (int i = 0; i < list->count(); ++i) seen->items << list->item(i)->text();
+                if (row >= 0) list->setCurrentRow(row);
+                seen->current = list->currentItem() ? list->currentItem()->text() : QString();
+                capture(dialog, row >= 0 ? "adapter-model-dialog-other" : "adapter-model-dialog");
+            }
+            for (auto *label : dialog->findChildren<QLabel *>()) if (label->isVisibleTo(dialog)) seen->text += label->text() + "\n";
+            for (auto *candidate : dialog->findChildren<QPushButton *>()) if (candidate->text() == button) { candidate->click(); return; }
+            seen->text += "NO BUTTON " + button;
+            dialog->reject();
+        });
+        timer->start();
+    };
+    const auto posted = [&fixture] { return QJsonDocument::fromJson(fixture.bodies.value("/inference/adapter")).object(); };
+
+    ChatPanel chat;
+    chat.setBackendClient(&client);
+    QStringList loaded, wanted;
+    QObject::connect(&chat, &ChatPanel::modelLoaded, &chat, [&loaded](const QString &name) { loaded << name; });
+    QObject::connect(&chat, &ChatPanel::findModelRequested, &chat, [&wanted](const QString &repo) { wanted << repo; });
+    Seen seen;
+    answer(&seen, "Cancel");
+    chat.tryAdapter("hub-g", "Pirate");
+    check(waitFor([&] { return !seen.text.isEmpty(); }), "Conversation asks which model to use");
+    pump(100);
+    check(!fixture.requests.contains("POST /inference/adapter") && loaded.isEmpty(), "Cancel changes nothing");
+    check(seen.text.contains("Use this adapter with") && seen.items.value(0) == "Made for Base" && seen.items.value(1).startsWith("Base Q4") &&
+          seen.items.value(2) == "Same type of model" && seen.items.value(3).startsWith("Tuned Q4"), "the models it was made for come first: " + seen.items.join(" | "));
+    check(seen.current.startsWith("Base Q4") && !seen.text.contains("replies may be poor"), "the best one is chosen, without a warning: " + seen.current);
+    seen = {};
+    answer(&seen, "Use adapter", 3);
+    chat.tryAdapter("hub-g", "Pirate");
+    check(waitFor([&] { return loaded.size() == 1; }) && posted() == QJsonObject{{"adapter_id", "hub-g"}, {"model", "local:tuned"}}, "the chosen model is used");
+    check(seen.text.contains("It was made for org/Base, so replies may be poor with this model."), "another model of the same type comes with a warning: " + seen.text);
+    fixture.routes[path] = reply(models, "local:tuned", 0, {});
+    seen = {};
+    answer(&seen, "Cancel");
+    chat.tryAdapter("hub-g", "Pirate");
+    check(waitFor([&] { return !seen.text.isEmpty(); }) && seen.current.startsWith("Tuned Q4"), "the last choice is remembered: " + seen.current);
+    fixture.routes[path] = reply({}, {}, 2, "This adapter is for qwen3 models. Tiny is a llama model.");
+    seen = {};
+    answer(&seen, "Find Base");
+    chat.tryAdapter("hub-g", "Pirate");
+    check(waitFor([&] { return wanted == QStringList{"org/Base"}; }) && seen.text.contains("None of your GGUF models fit this adapter. This adapter is for qwen3 models."),
+          "when none fits it says why and offers to find one: " + seen.text);
+    // A standard adapter also runs on the model it was trained on.
+    const auto standard = [&](const QJsonArray &fitting, const QString &original, const QString &selected = {}, const QString &reason = {}, bool convertible = true) {
+        fixture.routes["/adapters/peft/models"] = json(QJsonObject{{"base", "org/Base"}, {"models", fitting}, {"original", original}, {"selected", selected},
+            {"others", 0}, {"reason", reason}, {"convertible", convertible}});
+        seen = {};
+        loaded.clear();
+        wanted.clear();
+        fixture.bodies["/inference/adapter"] = {};
+    };
+    standard(models, "ready");
+    answer(&seen, "Use adapter");
+    chat.tryAdapter("peft", "Standard");
+    check(waitFor([&] { return loaded.size() == 1; }) && posted() == QJsonObject{{"adapter_id", "peft"}, {"model", "original"}}, "the original model is chosen unless another was used before");
+    check(seen.items.value(0) == "Made for Base" && seen.items.value(1) == "Base  ·  Original model" && seen.items.value(2).startsWith("Base Q4") &&
+          seen.items.value(3) == "Same type of model" && !seen.text.contains("replies may be poor"), "it comes first: " + seen.items.join(" | "));
+    standard({choice("local:tuned", "Tuned Q4", false)}, "ready", "local:tuned");
+    answer(&seen, "Use adapter");
+    chat.tryAdapter("peft", "Standard");
+    check(waitFor([&] { return loaded.size() == 1; }) && posted().value("model") == "local:tuned" && seen.current.startsWith("Tuned Q4"), "a GGUF model used before stays chosen: " + seen.current);
+    for (const QString original : {"no_weights", "no_pytorch"}) {
+        standard(models, original);
+        answer(&seen, "Use adapter");
+        chat.tryAdapter("peft", "Standard");
+        check(waitFor([&] { return loaded.size() == 1; }) && posted().value("model") == "local:base" && !seen.items.join("|").contains("Original"), "an original that cannot run is not offered: " + seen.items.join(" | "));
+    }
+    for (const QString original : {"ready", "no_pytorch"}) {   // without PyTorch the service answers with how to get it
+        standard({}, original);
+        chat.tryAdapter("peft", "Standard");
+        check(waitFor([&] { return loaded.size() == 1; }) && posted() == QJsonObject{{"adapter_id", "peft"}, {"model", "original"}}, "with only the original nothing is asked");
+    }
+    standard({}, "no_weights");
+    answer(&seen, "Find Base");
+    chat.tryAdapter("peft", "Standard");
+    check(waitFor([&] { return wanted == QStringList{"org/Base"}; }) && seen.text.contains("It was made for org/Base. Download that model, or a GGUF version of it, to use the adapter."), "with neither it offers to find one: " + seen.text);
+    standard({}, "no_weights", {}, "This adapter cannot be used with GGUF models: it uses DoRA.", false);
+    answer(&seen, "Find Base");
+    chat.tryAdapter("peft", "Standard");
+    check(waitFor([&] { return wanted == QStringList{"org/Base"}; }) && seen.text.contains("it uses DoRA.") && seen.text.contains("It needs the original weights of org/Base") && !seen.text.contains("GGUF version"),
+          "an adapter that cannot be converted does not send anyone to a GGUF model: " + seen.text);
+
+    LibraryPanel library(new ModelsPanel);
+    library.setBackendClient(&client);
+    library.resize(1100, 720);
+    library.show();
+    library.showSection("adapters", "hub-g");
+    library.setSectionData("adapters", QJsonArray{adapter});
+    pump(200);
+    auto *detail = library.findChild<QWidget *>("libraryDetail");
+    QStringList texts;
+    for (auto *label : library.findChildren<QLabel *>()) if (label->isVisibleTo(&library)) texts << QString(label->text()).remove(QChar(0x200b));
+    check(texts.contains("GGUF") && texts.contains("Works with GGUF models of Base."), "Library says it is GGUF and what it works with: " + texts.join(" | "));
+    QPushButton *activate = nullptr;
+    QAction *exporting = nullptr;
+    if (detail) {
+        for (auto *button : detail->findChildren<QPushButton *>()) if (button->text() == "Activate" && !button->isHidden()) activate = button;
+        for (auto *entry : detail->findChildren<QAction *>()) if (entry->text().startsWith("Export")) exporting = entry;
+    }
+    check(exporting && !exporting->isVisible(), "a GGUF adapter has no Export");
+    check(activate && activate->isEnabled(), "it can be activated");
+    capture(&library, "library-gguf-adapter");
+    if (!activate) return;
+    fixture.routes[path] = reply(models, {}, 0, {});
+    fixture.codes["/inference/adapter"] = 400;
+    fixture.routes["/inference/adapter"] = json(QJsonObject{{"detail", "This adapter file is damaged or incomplete."}});
+    seen = {};
+    answer(&seen, "Use adapter");
+    activate->click();
+    const auto shows = [&library](const QString &text) {
+        for (auto *label : library.findChildren<QLabel *>()) if (label->isVisibleTo(&library) && label->text().contains(text)) return true;
+        return false;
+    };
+    check(waitFor([&] { return shows("This adapter file is damaged or incomplete."); }) && posted().value("model") == "local:base", "Library uses the chosen model and reports a failure");
+}
+
 // Item 27: cards show real facts or nothing, not filler.
 void cardFillerChecks() {
     RouteFixture fixture;
@@ -2051,8 +2670,125 @@ void trainingClosedChecks() {
 }
 }
 
-int runBehaviourChecks() {
+// Evaluate: an evaluation still running when the dialog opens is followed, and can be cancelled.
+void evaluationCancelChecks() {
+    RouteFixture fixture;
+    if (!fixture.listen(QHostAddress::LocalHost)) { check(false, "fixture listens"); return; }
+    const auto report = [](const QString &status) {
+        return QJsonObject{{"id", "e1"}, {"revision", 2}, {"status", status}, {"total", 5}, {"done", 1}, {"passed", 1},
+                           {"cases", QJsonArray{}}, {"fields", QJsonObject{}}};
+    };
+    fixture.routes["/blueprints/b1/evaluation-cases"] = json(QJsonObject{{"cases", QJsonArray{}}});
+    fixture.routes["/blueprints/b1/evaluations"] = json(QJsonArray{report("running")});
+    fixture.routes["/blueprints/evaluations/e1"] = json(report("running"));
+    fixture.routes["/blueprints/evaluations/e1/cancel"] = json(QJsonObject{{"detail", "not now"}});
+    fixture.codes["/blueprints/evaluations/e1/cancel"] = 409;
+    BackendClient client;
+    client.setBaseUrl(QString("http://127.0.0.1:%1").arg(fixture.serverPort()));
+    BlueprintPreview preview(client, nullptr);
+    QWidget parent;
+    bool ran = false;
+    QTimer::singleShot(0, &parent, [&] {
+        QPointer<QDialog> dialog(qobject_cast<QDialog *>(QApplication::activeModalWidget()));
+        if (!dialog) return;
+        const auto named = [&](const QString &start) -> QPushButton * {
+            for (auto *button : dialog->findChildren<QPushButton *>())
+                if (button->text().startsWith(start)) return button;
+            return nullptr;
+        };
+        const auto shows = [&](const QString &text) {
+            for (auto *label : dialog->findChildren<QLabel *>())
+                if (label->isVisible() && label->text().contains(text)) return true;
+            return false;
+        };
+        auto *run = named("Evaluate revision"), *cancel = named("Cancel evaluation");
+        check(run && cancel, "Evaluate has a run and a cancel button");
+        if (run && cancel) {
+            check(waitFor([&] { return cancel->isVisible() && !run->isEnabled(); }), "a running evaluation is followed and can be cancelled");
+            cancel->click();
+            check(!cancel->isEnabled(), "Cancel is sent once");
+            check(waitFor([&] { return cancel->isEnabled() && shows("not now"); }), "a refused cancel says why and can be tried again");
+            fixture.codes["/blueprints/evaluations/e1/cancel"] = 204;
+            fixture.routes["/blueprints/evaluations/e1/cancel"] = {};
+            cancel->click();
+            check(waitFor([&] { return fixture.requests.count("POST /blueprints/evaluations/e1/cancel") == 2; }), "Cancel asks the backend to stop");
+            fixture.routes["/blueprints/evaluations/e1"] = json(report("cancelled"));
+            check(waitFor([&] { return !cancel->isVisible() && run->isEnabled() && shows("cancelled"); }), "a cancelled evaluation says so and another can start");
+            ran = true;
+        }
+        dialog->accept();
+    });
+    openBlueprintEvaluation(preview, &parent, QJsonObject{{"id", "b1"}, {"revision", 2}, {"nodes", QJsonArray{}}});
+    check(ran, "the Evaluate dialog was checked");
+}
+
+// Names, licences, sample rows and dataset cards come from other people: an image written in them is never
+// opened, in a label, a tooltip or the card reader. On Windows `//host/share` would contact that computer.
+void outsideTextChecks() {
+    QTemporaryDir folder;
+    const QString file = folder.filePath("red.png");
+    QImage picture(40, 40, QImage::Format_RGB32);
+    picture.fill(Qt::red);
+    check(folder.isValid() && picture.save(file), "a picture to look for is saved");
+    const auto drawn = [](QWidget *widget) {
+        const QImage image = widget->grab().toImage();
+        for (int y = 0; y < image.height(); ++y)
+            for (int x = 0; x < image.width(); ++x)
+                if (const QColor c = image.pixelColor(x, y); c.red() > 240 && c.green() < 20 && c.blue() < 20) return true;
+        return false;
+    };
+    const auto tip = []() -> QLabel * {
+        for (auto *widget : QApplication::topLevelWidgets())
+            if (widget->inherits("QTipLabel") && widget->isVisible()) return qobject_cast<QLabel *>(widget);
+        return nullptr;
+    };
+    QWidget window;
+    auto *layout = new QVBoxLayout(&window);
+    auto *asked = new QLabel(&window);
+    asked->setTextFormat(Qt::RichText);
+    auto *wrapped = new QLabel(&window);
+    wrapped->setWordWrap(true);
+    auto *selectable = new QLabel(&window);
+    selectable->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    auto *later = new QLabel("plain", &window);
+    auto *reader = new DocsTextView(&window);
+    for (QWidget *widget : std::initializer_list<QWidget *>{asked, wrapped, selectable, later, reader}) layout->addWidget(widget);
+    const QString image = "A name <img src=\"" + file + "\"> here";
+    asked->setText(image);
+    wrapped->setText(image);
+    selectable->setText(image);
+    reader->setReferenceMarkdown("Card ![a](" + file + ")\n\n" + image);
+    window.resize(500, 600);
+    window.show();
+    pump();
+    later->setText(image);
+    pump();
+    check(drawn(asked), "a label that asks for HTML draws its picture (so the checks below can fail)");
+    check(!drawn(wrapped) && !drawn(selectable) && !drawn(later), "a label shows an image tag as text, whenever it is set");
+    check(wrapped->text() == image, "the label keeps the text it was given");
+    check(!drawn(reader), "a dataset card draws no picture");
+    for (const QString &text : {image, QString("<b>x</b>" + image)}) {   // a new tooltip, then the same one with new text
+        QToolTip::showText(window.mapToGlobal(QPoint(10, 10)), text, &window, QRect(), 10000);
+        auto *label = tip();
+        check(label && label->text() == text && !drawn(label), "a tooltip shows an image tag as text");
+    }
+    QToolTip::hideText();
+}
+
+int runBehaviourChecks(const QString &only) {
     failures = 0;
+    adapterNameChecks();
+    adapterVariantChecks();
+    adapterDownloadChecks();
+    adapterTabChecks();
+    adapterLibraryChecks();
+    adapterModelChecks();
+    if (only == "adapters") {
+        fprintf(stderr, "[behaviour] %s (%d failures)\n", failures ? "FAIL" : "PASS", failures);
+        return failures;
+    }
+    outsideTextChecks();
+    evaluationCancelChecks();
     modelLabelChecks();
     trainingModelListChecks();
     chatPickerChecks();

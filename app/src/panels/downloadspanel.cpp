@@ -91,6 +91,7 @@ QString when(const QDateTime &time) {
 // DL3: the sub-line under a pending download: "publisher · 1.2 of 2.0 GB · 4.1 MB/s", or why it waits.
 QString subLine(const DownloadManager::Item &item) {
     QStringList parts;
+    if (!item.adapterBase.isEmpty()) parts << "Adapter for " + item.adapterBase.section('/', -1);
     const QString who = item.repo.contains('/') ? item.repo.section('/', 0, 0) : QString();
     if (!who.isEmpty()) parts << who;
     if (item.state == State::Queued) {
@@ -422,6 +423,7 @@ void DownloadsPanel::renderHistory() {
     for (const auto &item : items) {
         const bool done = item.state == State::Done;
         QStringList sub;
+        if (!item.adapterBase.isEmpty()) sub << "Adapter for " + item.adapterBase.section('/', -1);
         if (!publisher(item.repo).isEmpty()) sub << publisher(item.repo);
         if (item.bytesTotal > 0) sub << ModelCard::formatBytes(done ? item.bytesTotal : item.bytesDone) +
                                           (done ? QString() : " of " + ModelCard::formatBytes(item.bytesTotal));

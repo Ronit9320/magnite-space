@@ -5,6 +5,8 @@
 
 #include "backend_client.h"
 #include "download_manager.h"
+#include "panels/adapterdialogs.h"
+#include "panels/adapterstab.h"
 #include "panels/datasethubview.h"
 #include "panels/hubdetailpage.h"
 #include "panels/hubui.h"
@@ -80,6 +82,11 @@ QString bytes(const QJsonValue &value) {
 
 QString repoId(const QJsonObject &model) {
     return model.value("repo_id").toString();
+}
+
+// The model an adapter repository is for; empty for a model.
+QString adapterFor(const QJsonObject &model) {
+    return model.value("adapter_for").toString();
 }
 
 QString localId(QString repo) {
@@ -516,20 +523,32 @@ void ModelHubPanel::showEvent(QShowEvent *event) {
 
 void ModelHubPanel::refreshLocalState() {
     if (m_models.isEmpty() && m_detailRepo.isEmpty()) return;
+    if (!adapterFor(m_detailData).isEmpty())
+        request("/adapters", [this, repo = m_detailRepo](int code, const QJsonDocument &document) {
+            if (code != 200 || repo != m_detailRepo) return;
+            const auto found = AdaptersTab::installed(document.array());
+            const QString id = found.value(AdaptersTab::installedKey(repo));
+            for (auto *data : {&m_detailData, &m_metadata[repo]}) {
+                (*data)["downloaded"] = !id.isEmpty();
+                (*data)["adapter_id"] = id;
+                (*data)["adapter_files"] = AdaptersTab::markFiles(data->value("adapter_files").toArray(), repo, found);
+            }
+            updateDownloadUi();
+        });
     request("/models?source=huggingface", [this](int code, const QJsonDocument &document) {
         if (code != 200 || !document.isArray()) return;
         QSet<QString> local;
         m_localModels.clear();
         for (const auto &entry : document.array()) {
             const auto model = entry.toObject();
-            if (model.value("status").toString("ready") != "ready") continue;
+            if (model.value("status").toString("ready") != "ready" || model.value("adapter_only").toBool()) continue;
             const QString ref = model.value("ref").toString().toLower();
             local.insert(ref);
             m_localModels.insert(ref, model);
         }
-        for (auto &entry : m_models) entry["downloaded"] = local.contains(repoId(entry).toLower()) && !downloading(repoId(entry));
-        for (auto it = m_metadata.begin(); it != m_metadata.end(); ++it) it.value()["downloaded"] = local.contains(it.key().toLower()) && !downloading(it.key());
-        if (!m_detailRepo.isEmpty()) m_detailData["downloaded"] = local.contains(m_detailRepo.toLower()) && !downloading(m_detailRepo);
+        for (auto &entry : m_models) entry["downloaded"] = local.contains(repoId(entry).toLower()) && !downloadingModel(repoId(entry));
+        for (auto it = m_metadata.begin(); it != m_metadata.end(); ++it) if (adapterFor(it.value()).isEmpty()) it.value()["downloaded"] = local.contains(it.key().toLower()) && !downloadingModel(it.key());
+        if (!m_detailRepo.isEmpty() && adapterFor(m_detailData).isEmpty()) m_detailData["downloaded"] = local.contains(m_detailRepo.toLower()) && !downloadingModel(m_detailRepo);
         updateDownloadUi();
         if (m_pages->currentIndex() == 0) renderCards();
     });
@@ -562,7 +581,7 @@ void ModelHubPanel::search(bool append) {
         if (code != 200 || !document.isArray()) {
             renderCards();
             status("Could not search the Hub. " + document.object().value("detail").toString(), "error");
-            emit searchFinished();
+            emit searchFinished(false);
             return;
         }
         if (!append) m_models.clear();
@@ -577,7 +596,7 @@ void ModelHubPanel::search(bool append) {
         m_hasMore = document.array().size() == pageSize && m_offset <= 1000;
         renderCards();
         status(QString());   // the result count above the cards says what was found
-        emit searchFinished();
+        emit searchFinished(true);
         QUrlQuery sizes;
         for (const auto &value : document.array()) sizes.addQueryItem("repo", repoId(value.toObject()));
         if (document.array().isEmpty()) return;
@@ -769,6 +788,11 @@ void ModelHubPanel::renderCards() {
             local->setObjectName("hubLocalPill");
             local->setToolTip("In library");
             top->addWidget(local, 0, Qt::AlignVCenter);
+        }
+        if (const QString base = adapterFor(model); !base.isEmpty()) {
+            auto *adapter = UiKit::tag("Adapter for " + base.section('/', -1), "muted", row);
+            adapter->setToolTip("Changes " + base + " and needs it to run");
+            top->addWidget(adapter, 0, Qt::AlignVCenter);
         }
         top->addStretch(1);
         identity->addLayout(top);
@@ -1051,9 +1075,12 @@ void ModelHubPanel::renderDetails() {
     m_memoryStatus = nullptr;
     m_estimateDetail = nullptr;
     m_detailDevice = nullptr;
+    m_adapters = nullptr;
+    m_detailGguf = nullptr;
     m_similarHost = nullptr;
     m_detailFit = nullptr;
     m_variantTable = nullptr;
+    const QString adapterBase = adapterFor(m_detailData);
 
     // ---- Heading: Back and the page's actions, the name with its fit, one line of facts.
     m_page = new HubDetailPage(m_returnTo.isEmpty() ? QStringLiteral("Results") : m_returnTo, m_details);
@@ -1102,6 +1129,13 @@ void ModelHubPanel::renderDetails() {
         local->setToolTip("In library");
         m_page->addBadge(local);
     }
+    if (!adapterBase.isEmpty()) {
+        auto *link = new Button("Adapter for " + adapterBase.section('/', -1), m_page);
+        link->setObjectName("hubAdapterFor");
+        link->setToolTip("Open " + adapterBase + ", the model this adapter changes");
+        connect(link, &QPushButton::clicked, this, [this, adapterBase] { openDetails(adapterBase); });
+        m_page->addBadge(link);
+    }
     QStringList facts{m_detailRepo.section('/', 0, 0)};
     if (!taskName(m_detailData).isEmpty()) facts << taskName(m_detailData);
     if (!m_detailData.value("license").toString().isEmpty()) facts << m_detailData.value("license").toString();
@@ -1148,13 +1182,15 @@ void ModelHubPanel::renderDetails() {
         connect(retry, &QPushButton::clicked, this, [this] { openDetails(m_detailRepo); });
         m_page->band()->addWidget(retry, 0, Qt::AlignLeft);
     }
+    if (const QString reason = AdaptersTab::unavailable(m_detailData.value("adapter_kind").toString("peft"), m_detailData.value("adapter_files").toArray()); !adapterBase.isEmpty() && !reason.isEmpty())
+        m_page->band()->addWidget(label(reason, "hubMeta", m_page));
     m_tabs = m_page->tabs();
     const auto inventory = m_detailData.value("files").toArray();
     // MD2: the variant to download sits in the header beside Download ("Whole repository" first, then each GGUF file).
     m_weight = new ComboBox(m_page);
     m_weight->setObjectName("hubEstimateWeight");
     m_weight->setAccessibleName("Weight variant");
-    m_weight->addItem("Whole repository", -1.0);
+    m_weight->addItem(adapterBase.isEmpty() ? "Whole repository" : "Adapter", -1.0);
     QList<QPair<QString, double>> variants;
     for (const auto &entry : inventory) {
         const auto file = entry.toObject();
@@ -1169,9 +1205,16 @@ void ModelHubPanel::renderDetails() {
     }
     const int weightIndex = m_weight->findText(previousWeight);
     if (weightIndex >= 0 && (hadWeightChoices || m_weight->count() == 1)) m_weight->setCurrentIndex(weightIndex);
-    else if (m_weight->count() > 1) m_weight->setCurrentIndex(1 + ModelFacts::preferredVariant(variants));
+    else if (m_weight->count() > 1 && adapterBase.isEmpty()) m_weight->setCurrentIndex(1 + ModelFacts::preferredVariant(variants));
     m_weight->setVisible(m_weight->count() > 1);   // a repository without GGUF files has nothing to choose
     m_page->addAction(m_weight);
+    if (!adapterBase.isEmpty()) {
+        m_detailGguf = new Button({}, m_page);
+        m_detailGguf->setObjectName("hubDownloadGguf");
+        m_detailGguf->setProperty("primary", m_detailData.value("adapter_kind").toString("peft") != "peft");
+        connect(m_detailGguf, &QPushButton::clicked, this, &ModelHubPanel::ggufAdapterAction);
+        m_page->addAction(m_detailGguf);
+    }
     m_variantDownload = new Button("Download", m_page);
     m_variantDownload->setObjectName("hubDownloadVariant");
     m_variantDownload->setProperty("primary", true);
@@ -1306,7 +1349,10 @@ void ModelHubPanel::renderDetails() {
         railLayout->addWidget(glanceBox);
     }
     connect(m_detailAction, &QPushButton::clicked, this, [this] {
-        if (m_detailData.value("downloaded").toBool()) emit loadRequested(localId(m_detailRepo));
+        if (!adapterFor(m_detailData).isEmpty()) {
+            if (m_detailData.value("downloaded").toBool()) emit adapterInLibraryRequested(m_detailData.value("adapter_id").toString());
+            else startAdapterDownload();
+        } else if (m_detailData.value("downloaded").toBool()) emit loadRequested(localId(m_detailRepo));
         else startDownload();
     });
     connect(m_weight, &QComboBox::currentIndexChanged, this, &ModelHubPanel::updateVariantAction);
@@ -1377,6 +1423,23 @@ void ModelHubPanel::renderDetails() {
     }
     evaluationLayout->addWidget(evaluationBody->parentWidget());
     evaluationLayout->addStretch();
+
+    // ---- Adapters: looked up when the tab is first opened.
+    if (adapterBase.isEmpty()) {
+        auto *adapterLayout = m_page->addTab("Adapters");
+        m_adapters = new AdaptersTab(m_page);
+        m_adapters->setBackendClient(m_client);
+        m_adapters->setDownloadManager(m_downloads);
+        connect(m_adapters, &AdaptersTab::openRepository, this, &ModelHubPanel::openDetails);
+        connect(m_adapters, &AdaptersTab::openInLibrary, this, &ModelHubPanel::adapterInLibraryRequested);
+        connect(m_adapters, &AdaptersTab::downloadRequested, this, &ModelHubPanel::confirmAdapterDownload);
+        adapterLayout->addWidget(m_adapters);
+        adapterLayout->addStretch();
+        const int at = m_tabs->count() - 1;
+        connect(m_tabs, &QTabWidget::currentChanged, m_adapters, [this, at, tab = m_adapters](int index) {
+            if (index == at && !tab->loaded()) tab->load(m_detailRepo);
+        });
+    }
 
     // ---- Similar models
     auto *similarLayout = m_page->addTab("Similar models");
@@ -1537,6 +1600,8 @@ void ModelHubPanel::backToDiscovery() {
     m_memoryBar = nullptr;
     m_memoryStatus = nullptr;
     m_detailDevice = nullptr;
+    m_adapters = nullptr;
+    m_detailGguf = nullptr;
     m_similarHost = nullptr;
     m_detailFit = nullptr;
     m_variantTable = nullptr;
@@ -1654,7 +1719,7 @@ void ModelHubPanel::updateEstimate() {
     explanation += cacheKnown ? "Includes an estimated FP16 KV cache for one sequence. Allow additional runtime memory." : "KV cache is unknown. Allow additional cache and runtime memory.";
     // Every device gets a verdict: NVIDIA VRAM, Apple unified memory and plain system RAM all
     // report total and used bytes. Without a known KV cache only "too large" can be said for sure.
-    const bool gpu = m_telemetry.value("accelerator").toString() == "CUDA";
+    const bool gpu = isGraphicsCard(m_telemetry.value("accelerator").toString());
     const double available = m_telemetry.value("used_bytes").isDouble() ? capacity - m_telemetry.value("used_bytes").toDouble() : 0;
     auto fit = ModelFacts::memoryFit(static_cast<double>(total), available);
     if (!cacheKnown && fit != ModelFacts::Fit::TooLarge) fit = ModelFacts::Fit::Unknown;
@@ -1782,7 +1847,7 @@ void ModelHubPanel::showDeviceDetails() {
             return value.isDouble() ? QString::number(value.toDouble(), 'f', 0) + suffix : QString("Not reported");
         };
         // Plain names; a reading the system does not report is left out rather than listed as missing.
-        const bool gpu = m_telemetry.value("accelerator").toString() == "CUDA";
+        const bool gpu = isGraphicsCard(m_telemetry.value("accelerator").toString());
         const QString kind = m_telemetry.value("kind").toString();
         for (const auto &entry : QList<QPair<QString, QString>>{
                  {gpu ? "Graphics card" : "Chip", known(m_telemetry.value("device").toString())},
@@ -1819,6 +1884,11 @@ void ModelHubPanel::setDownloadManager(DownloadManager *manager) {
     updateDownloadUi();
 }
 
+// An adapter file inside a model's own repository downloads without making the model incomplete.
+bool ModelHubPanel::downloadingModel(const QString &repo) const {
+    return downloading(repo) && m_downloads->find(repo)->adapterBase.isEmpty();
+}
+
 bool ModelHubPanel::downloading(const QString &repo) const {
     return m_downloads && m_downloads->isPending(repo);
 }
@@ -1832,6 +1902,77 @@ void ModelHubPanel::startDownload() {
     if (!Ui::confirmAction(this, "Download repository", message, "Download repository")) return;
     m_downloads->enqueue(m_detailRepo);
     status(active ? QString("Queued %1. Follow it in Downloads.").arg(m_detailRepo) : QString());
+}
+
+void ModelHubPanel::ggufAdapterAction() {
+    const auto files = m_detailData.value("adapter_files").toArray();
+    const QString repo = m_detailRepo;
+    const QString path = files.size() == 1 ? files.first().toObject().value("path").toString() : AdapterDialogs::chooseFile(this, repo, files);
+    if (path.isEmpty() || repo != m_detailRepo) return;
+    for (const auto &value : m_detailData.value("adapter_files").toArray()) {
+        const auto file = value.toObject();
+        if (file.value("path").toString() != path) continue;
+        if (file.value("downloaded").toBool()) emit adapterInLibraryRequested(file.value("adapter_id").toString());
+        else startAdapterDownload(path);
+        return;
+    }
+}
+
+void ModelHubPanel::startAdapterDownload(const QString &file) {
+    const QString repo = m_detailRepo, base = adapterFor(m_detailData);
+    if (repo.isEmpty() || !m_client || !m_client->isReady() || downloading(repo)) return;
+    const QString weights = file.isEmpty() ? QStringLiteral("adapter_model.safetensors") : file;
+    QJsonValue size;
+    for (const auto &entry : m_detailData.value("files").toArray())
+        if (entry.toObject().value("path").toString() == weights) size = entry.toObject().value("size_bytes");
+    // Whether its model is here already, and how large it is if not.
+    QUrlQuery query;
+    query.addQueryItem("repo", base);
+    query.addQueryItem("limit", "1");
+    for (auto *button : {m_detailAction, m_detailGguf}) if (button) button->setEnabled(false);
+    m_client->get("/adapters/hub?" + query.toString(QUrl::FullyEncoded),
+                  [guard = QPointer<ModelHubPanel>(this), repo, file, size](int code, const QJsonDocument &document) {
+        if (!guard || guard->m_detailRepo != repo) return;
+        guard->updateDownloadUi();
+        if (code == 200) guard->confirmAdapterDownload(repo, file, size, document.object());
+        else guard->status("Could not check this adapter's model. " + document.object().value("detail").toString(), "error");
+    });
+}
+
+void ModelHubPanel::confirmAdapterDownload(const QString &repo, const QString &file, const QJsonValue &size, const QJsonObject &state) {
+    const QString base = state.value("base").toString();
+    if (base.isEmpty() || !m_downloads || downloading(repo)) return;
+    QString message = QString("Download the adapter %1 for %2?\n\nSize: %3\nReview the publisher’s license and access terms first.")
+        .arg(file.isEmpty() ? repo : file.section('/', -1) + " from " + repo, base, bytes(size));
+    if (!file.isEmpty()) {   // llama.cpp applies it to a GGUF model; the original weights are no use to it
+        message += "\n\nIt works with GGUF versions of " + base + ".";
+        if (!state.value("base_gguf").toBool()) message += " You do not have one yet: download one before you use the adapter.";
+        if (Ui::confirmAction(this, "Download adapter", message, "Download adapter")) m_downloads->enqueueAdapter(repo, base, file);
+        return;
+    }
+    if (state.value("base_downloaded").toBool() || (downloading(base) && m_downloads->find(base)->file.isEmpty())) {
+        if (Ui::confirmAction(this, "Download adapter", message, "Download adapter")) m_downloads->enqueueAdapter(repo, base);
+        return;
+    }
+    if (state.value("base_gguf_converts").toBool()) {
+        message += "\n\nIt should run on your GGUF version of " + base + ". A few adapters need the original weights instead.";
+        if (Ui::confirmAction(this, "Download adapter", message, "Download adapter")) m_downloads->enqueueAdapter(repo, base);
+        return;
+    }
+    const auto baseSize = state.value("base_bytes");
+    message += QString("\n\nThe adapter needs the original weights of %1, which are not on this computer (%2). A GGUF version also works for Llama, Mistral, Qwen 2 and 3, Gemma 2 and 3, and Phi-3 models.")
+        .arg(base, baseSize.isDouble() ? bytes(baseSize) : QString("size unknown"));
+    if (downloading(base)) {   // one GGUF file of it: a repository downloads once at a time
+        message += "\n\nA file from that repository is downloading now. Download the original weights once it has finished.";
+        if (Ui::confirmAction(this, "Download adapter", message, "Adapter only")) m_downloads->enqueueAdapter(repo, base);
+        return;
+    }
+    Ui::MessageDialog dialog(this, "Download adapter", message, "Download both");
+    bool alone = false;
+    connect(dialog.addChoice("Adapter only"), &QPushButton::clicked, &dialog, [&] { alone = true; dialog.accept(); });
+    if (dialog.exec() != QDialog::Accepted) return;
+    if (!alone) m_downloads->enqueue(base);
+    m_downloads->enqueueAdapter(repo, base);
 }
 
 // The selected weight variant's file, when it is a single GGUF file ("" for the FP16 estimate).
@@ -1868,8 +2009,17 @@ void ModelHubPanel::cancelDownload() {
 }
 
 void ModelHubPanel::onDownloadFinished(const QString &repo, bool success, const QString &message) {
+    const auto *item = m_downloads->find(repo);
+    const bool adapter = item && !item->adapterBase.isEmpty();
+    const bool gguf = adapter && !item->file.isEmpty();
     const bool cancelled = !success && m_downloads->find(repo) && m_downloads->find(repo)->state == DownloadManager::State::Cancelled;
-    if (success) {
+    if (success && adapter) {
+        // A GGUF file is one of several, and may even sit in the model's own repository: its state is looked up.
+        if (!gguf && m_metadata.contains(repo)) m_metadata[repo]["downloaded"] = true;
+        if (!gguf && m_detailRepo.compare(repo, Qt::CaseInsensitive) == 0) m_detailData["downloaded"] = true;
+        refreshLocalState();   // for the adapter's id
+        emit downloadFinished(true);
+    } else if (success) {
         for (auto &entry : m_models) if (repoId(entry).compare(repo, Qt::CaseInsensitive) == 0) entry["downloaded"] = true;
         if (m_metadata.contains(repo)) m_metadata[repo]["downloaded"] = true;
         if (m_detailRepo.compare(repo, Qt::CaseInsensitive) == 0) m_detailData["downloaded"] = true;
@@ -1877,7 +2027,8 @@ void ModelHubPanel::onDownloadFinished(const QString &repo, bool success, const 
         emit downloadFinished(true);
     } else if (!cancelled) emit downloadFinished(false);
     emit downloadActivity(repo, success ? "Completed" : cancelled ? "Cancelled" : "Failed", message);
-    const QString text = success ? QString("%1 downloaded and available in Library.").arg(repo)
+    const QString text = success && adapter ? QString("%1 downloaded. Find it in Library → Adapters.").arg(gguf ? item->file.section('/', -1) : repo)
+                       : success ? QString("%1 downloaded and available in Library.").arg(repo)
                        : cancelled ? QString("Download of %1 cancelled. Partial files were removed.").arg(repo)
                                    : QString("Download of %1 failed. %2").arg(repo, message);
     status(text, success ? "ok" : "error");
@@ -1917,7 +2068,9 @@ void ModelHubPanel::updateDownloadUi() {
             case State::Starting: text = "Starting download…"; break;
             case State::Cancelling: text = "Cancelling and removing partial files…"; break;
             default: {
-                QStringList parts{QString("Downloading · %1%").arg(progress)};
+                // Say which file when it is only one adapter of this repository, not the repository itself.
+                const QString what = item->adapterBase.isEmpty() || item->file.isEmpty() ? QString() : " " + item->file.section('/', -1);
+                QStringList parts{"Downloading" + what + QString(" · %1%").arg(progress)};
                 if (item->bytesTotal > 0) parts << ModelCard::formatBytes(item->bytesDone) + " of " + ModelCard::formatBytes(item->bytesTotal);
                 const QString rate = DownloadManager::formatRate(item->bytesPerSecond);
                 if (!rate.isEmpty()) parts << rate;
@@ -1936,15 +2089,27 @@ void ModelHubPanel::updateDownloadUi() {
     }
     if (m_detailAction) {
         const bool local = m_detailData.value("downloaded").toBool();
-        m_detailAction->setText(local ? "Load in Conversation"
+        const bool adapter = !adapterFor(m_detailData).isEmpty();
+        m_detailAction->setText(local ? (adapter ? "Open in Library" : "Load in Conversation")
                                 : item ? (item->state == State::Queued ? "Queued" : QString("Downloading %1%").arg(qBound(0, int(item->progress), 100)))
-                                : m_downloads && m_downloads->activeItem() ? "Queue download" : "Download repository");
+                                : m_downloads && m_downloads->activeItem() ? "Queue download" : adapter ? "Download adapter" : "Download repository");
         m_detailAction->setEnabled(!m_deleting && (local || (!item && !m_detailLoading && m_detailError.isEmpty())));
-        m_detailAction->setVisible(local || !item);   // while it downloads, the progress panel replaces it
+        const bool offered = !adapter || m_detailData.value("adapter_kind").toString("peft") == "peft";
+        m_detailAction->setVisible(offered && (local || !item));   // while it downloads, the progress panel replaces it
+    }
+    if (m_detailGguf) {
+        const auto files = m_detailData.value("adapter_files").toArray();
+        const bool local = files.size() == 1 && files.first().toObject().value("downloaded").toBool();
+        const bool only = m_detailData.value("adapter_kind").toString("peft") != "peft";   // no standard adapter beside it
+        m_detailGguf->setText(files.size() > 1 ? QString("Choose GGUF file…")
+                              : local ? QString(only ? "Open in Library" : "Open GGUF in Library")
+                                      : QString(only ? "Download adapter" : "Download GGUF"));
+        m_detailGguf->setVisible(!files.isEmpty() && !item);
+        m_detailGguf->setEnabled(!m_detailLoading && m_detailError.isEmpty());
     }
     updateVariantAction();
     if (m_detailDelete) {
-        const bool local = m_detailData.value("downloaded").toBool();
+        const bool local = m_detailData.value("downloaded").toBool() && adapterFor(m_detailData).isEmpty();   // Library deletes adapters
         m_detailDelete->setVisible(local);
         m_detailDelete->setEnabled(local && !m_deleting);
         m_detailDelete->setText(m_deleting ? "Deleting…" : "Delete from this computer");
@@ -1964,6 +2129,7 @@ void ModelHubPanel::deleteLocalModel() {
         int dependents = 0;
         if (code == 200 && document.isArray()) {
             for (const auto &entry : document.array()) {
+                if (entry.toObject().value("meta").toObject().value("format").toString() == "gguf") continue;   // runs on any GGUF model it fits
                 const QString base = entry.toObject().value("base_model").toString();
                 if (!base.isEmpty() && (base == id || base.compare(ref, Qt::CaseInsensitive) == 0)) ++dependents;
             }

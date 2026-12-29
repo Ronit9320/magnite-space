@@ -10,38 +10,52 @@ from contextlib import contextmanager, aclosing
 from pathlib import Path
 from typing import Optional
 
-from backend.adapters.schemas import AdapterRecord
+from backend.adapters.convert import converted_copy, prune_copies
+from backend.adapters.gguf_fit import misfit, read_tensors
+from backend.adapters.gguf_models import ORIGINAL, base_repo, gguf_model_file, standard_misfit, standard_tensors
+from backend.adapters.schemas import AdapterRecord, gguf_path, is_gguf
 from backend.adapters.store import AdapterStore
 from backend.inference.engines.base import BaseEngine
-from backend.inference.engines.llamacpp import LlamaCppEngine
+from backend.inference.engines.llamacpp import DEFAULT_CONTEXT, LlamaCppEngine
 from backend.inference.engines.torch import TorchPeftEngine
 from backend.inference.engines.vllm import VllmEngine
-from backend.inference.engines.ollama import OllamaEngine
+from backend.inference.engines.ollama import OllamaEngine, is_running as ollama_running
 from backend.inference.engines.streaming import run_blocking
 from backend.inference.schemas import EngineInfo, InferenceStatus
-from backend.models.resolution import resolve_base_offline
+from backend.gpu import devices
+from backend.models.adapterfiles import ADAPTER_NOT_MODEL, is_adapter_only
+from backend.models.resolution import gguf_file, has_transformer_weights, resolve_base_offline
 
 logger = logging.getLogger(__name__)
 
 
-def detect_gpu() -> tuple[bool, str]:
-    """Return (has_usable_gpu, detail). Prefers an NVIDIA GPU via nvidia-smi."""
+def detect_gpu(cards: list[devices.NvidiaCard] | None = None) -> tuple[bool, str]:
+    """Whether llama.cpp has a graphics card to use, and which."""
     if sys.platform == "darwin" and platform.machine().lower() in ("arm64", "aarch64"):
         return True, "Apple Silicon (Metal/MPS)"
-    try:
-        import subprocess
-
-        out = subprocess.run(
-            ["nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader"],
-            capture_output=True, text=True, timeout=5,
-        )
-        if out.returncode == 0 and out.stdout.strip():
-            return True, out.stdout.strip().splitlines()[0].strip()
+    listed = devices.llama_devices()
+    if listed is None:   # nobody asked llama.cpp: a source checkout, where an NVIDIA card is what counts
+        if cards is None:
+            cards = devices.nvidia_cards()
+        if cards:
+            return True, f"{cards[0].name}, {cards[0].total_bytes // devices.MIB} MiB"
         return False, "No NVIDIA GPU detected"
-    except FileNotFoundError:
-        return False, "nvidia-smi not found"
-    except Exception as exc:  # noqa: BLE001
-        return False, str(exc)
+    card = next(iter(devices.usable(listed)), None)
+    if card is None:
+        return False, "No supported graphics card detected"
+    return True, f"{card.name}, {card.total_bytes // devices.MIB} MiB"
+
+
+def _context_size(value: str | None) -> int:
+    """The app's saved Context size, or automatic for anything the setting could not hold."""
+    size = int(value) if value and value.isascii() and value.isdigit() else 0
+    return size if 512 <= size <= 1_048_576 else 0
+
+
+class TorchUnavailable(RuntimeError):
+    def __init__(self):
+        super().__init__("Transformers and adapters require the ML runtime. "
+                         "Open Settings → Runtime → Set up runtime → PyTorch and Transformers.")
 
 
 class InferenceSupervisor:
@@ -52,12 +66,19 @@ class InferenceSupervisor:
         self._engine: Optional[BaseEngine] = None
         self.model_ref = model_ref
         self.engine_override = int(os.environ.get("MAGNITE_ENGINE_OVERRIDE", engine_override))
+        # Settings' Context size for the next load, in tokens; 0 leaves it to each engine.
+        self.context_size = _context_size(os.environ.get("MAGNITE_CONTEXT_SIZE"))
+        self.use_gpu = os.environ.get("MAGNITE_USE_GPU") != "0"   # Settings' switch, for the next llama.cpp load
         self._adapter_store: Optional[AdapterStore] = None
         self.active_adapter: Optional[AdapterRecord] = None
+        self._lora = ""   # the GGUF file the active adapter runs from; empty with torch
 
-        has_gpu, gpu_detail = detect_gpu()
+        self.nvidia_inventory = devices.NvidiaInventory()
+        cards = self.nvidia_inventory.read() if sys.platform != "darwin" else []
+        has_gpu, gpu_detail = detect_gpu(cards)
         self.has_gpu = has_gpu
         self.gpu_detail = gpu_detail
+        self.has_nvidia = bool(cards)   # vLLM runs on nothing else
         self.llamacpp_ok = LlamaCppEngine.is_available()
         self.vllm_ok = VllmEngine.is_available()
         self.torch_peft_ok = TorchPeftEngine.is_available()
@@ -80,30 +101,34 @@ class InferenceSupervisor:
             return "vllm"
         if self.engine_override == 2:
             return "llamacpp"
-        if self.has_gpu and self.vllm_ok and sys.platform != "darwin":
+        if self.has_nvidia and self.vllm_ok:
             return "vllm"
         if self.llamacpp_ok:
             return "llamacpp"
         return "llamacpp" if self._engine is not None else "none"
 
+    def llamacpp_context(self) -> int:
+        return self.context_size or DEFAULT_CONTEXT
+
     def available_engines(self, model_ref: str | None = None) -> list[EngineInfo]:
         preferred = self._preferred_engine_name()
+        ollama = ollama_running()
         engines = [
-            EngineInfo(name="ollama", available=True, selected=False,
-                       description="Local Ollama server", detail="Requires a running Ollama server"),
+            EngineInfo(name="ollama", available=ollama, selected=False,
+                       description="Local Ollama server", detail="Running" if ollama else "Not running"),
             EngineInfo(
                 name="vllm",
                 available=self.vllm_ok,
                 selected=(preferred == "vllm"),
                 description="Local GPU serving (requires vLLM)",
-                detail=("GPU: " + self.gpu_detail) if (self.vllm_ok and self.has_gpu) else "Not installed",
+                detail=("GPU: " + self.gpu_detail) if (self.vllm_ok and self.has_nvidia) else "Not installed",
             ),
             EngineInfo(
                 name="llamacpp",
                 available=self.llamacpp_ok,
                 selected=(preferred == "llamacpp"),
                 description="Local serving via llama.cpp (CPU/GPU)",
-                detail=("GPU: " + self.gpu_detail) if self.has_gpu else "CPU-only",
+                detail=("GPU: " + self.gpu_detail) if self.has_gpu and self.use_gpu else "CPU-only",
             ),
             EngineInfo(
                 name="torch",
@@ -119,15 +144,30 @@ class InferenceSupervisor:
         if engine_name == "torch":
             return TorchPeftEngine(model_ref)
         if engine_name == "ollama":
-            return OllamaEngine(model_ref)
+            return OllamaEngine(model_ref, context_size=self.context_size)
         if engine_name == "vllm":
-            gpu_util = 0.85 if self.has_gpu else 0.0
-            return VllmEngine(model_ref, gpu_memory_utilization=gpu_util)
+            gpu_util = 0.85 if self.has_nvidia else 0.0
+            return VllmEngine(model_ref, gpu_memory_utilization=gpu_util, context_size=self.context_size)
         if engine_name != "llamacpp":
             raise ValueError(f"Unsupported inference engine: {engine_name}")
+        return self.llamacpp_engine(model_ref, self.llamacpp_context())
+
+    def _engine_for(self, name: str, ref: str, adapter: AdapterRecord | None, lora: str) -> BaseEngine:
+        """The engine for a model and, if there is one, its adapter: with llama.cpp when it is a GGUF file (`lora`)."""
+        if adapter is None:
+            return self.make_engine(name, ref)
+        if lora:
+            return self.llamacpp_engine(ref, self.llamacpp_context(), lora_path=lora)
+        return TorchPeftEngine(ref, adapter.path)
+
+    def llamacpp_engine(self, model_ref: str, n_ctx: int, **options) -> LlamaCppEngine:
+        """Chat and Blueprint steps both load GGUF models through here, so both follow the graphics card switch."""
         return LlamaCppEngine(
             model_ref,
-            n_gpu_layers=20 if self.has_gpu and self.llamacpp_ok else 0,
+            n_ctx=n_ctx,
+            fit_gpu=self.has_gpu and self.llamacpp_ok and self.use_gpu,
+            use_gpu=self.use_gpu,
+            **options,
         )
 
     def _resolve_engine(self, requested: str | None, model_ref: str | None = None) -> tuple[str, str]:
@@ -151,9 +191,9 @@ class InferenceSupervisor:
                     raise ValueError("Local GGUF models require Auto or llama.cpp")
                 return "llamacpp", ref
         if ref and os.path.isdir(ref) and not requested and not self.engine_override:
-            if any(Path(ref).rglob("*.gguf")):
+            if gguf_file(Path(ref)) is not None:
                 return "llamacpp", ref
-            return ("vllm" if self.has_gpu and self.vllm_ok else "torch"), ref
+            return ("vllm" if self.has_nvidia and self.vllm_ok else "torch"), ref
         if requested:
             return requested, (ref or "")
         prefer = self._preferred_engine_name()
@@ -163,11 +203,13 @@ class InferenceSupervisor:
 
     def status(self) -> InferenceStatus:
         available = self.available_engines()
-        active_name = self._engine.name if self._engine else None
+        # An engine whose server died holds no model, whatever was loaded before.
+        engine = self._engine if self._engine is not None and self._engine.failure() is None else None
+        active_name = engine.name if engine else None
         active = next((e for e in available if e.name == active_name), None)
         return InferenceStatus(
             engine=active,
-            loaded_model=self.model_ref if self._engine else None,
+            loaded_model=self.model_ref if engine else None,
             model_source="",
             backend_available=True,
             active_adapter=self.active_adapter.name if self.active_adapter else None,
@@ -185,6 +227,8 @@ class InferenceSupervisor:
             raise ValueError("No model selected for inference")
         # Reject an unusable model before touching the one that works.
         self._validate_ref(ename, mref)
+        if ename == "torch" and not self.torch_peft_ok:
+            raise TorchUnavailable()
         previous = self._snapshot()
         # Unload any existing engine/model (also clears the active adapter).
         self._unload()
@@ -217,6 +261,8 @@ class InferenceSupervisor:
             return
         if not os.path.exists(ref):
             raise ValueError(f"Model not found: {ref}")
+        if is_adapter_only(Path(ref)):
+            raise ValueError(ADAPTER_NOT_MODEL)
         if engine_name == "llamacpp" and os.path.isfile(ref):
             try:
                 with open(ref, "rb") as f:
@@ -227,33 +273,35 @@ class InferenceSupervisor:
                 raise ValueError(f"Not a GGUF model file (empty or damaged): {ref}")
 
     def _snapshot(self):
-        """What is loaded right now: (engine name, model ref, active adapter), or None."""
-        if self._engine is None:
+        """What is loaded right now: (engine name, model ref, active adapter, its GGUF file), or None."""
+        if self._engine is None or self._engine.failure() is not None:
             return None
-        return (self._engine.name, self.model_ref, self.active_adapter)
+        return (self._engine.name, self.model_ref, self.active_adapter, self._lora)
 
     def _restore(self, previous) -> None:
         """Best-effort reload of what was loaded before a failed swap; never raises."""
         if previous is None:
             return
-        name, ref, adapter = previous
+        name, ref, adapter, lora = previous
         try:
-            engine = TorchPeftEngine(ref, adapter.path) if adapter is not None else self.make_engine(name, ref)
+            engine = self._engine_for(name, ref, adapter, lora)
             engine.load()
         except Exception as exc:  # noqa: BLE001
             logger.warning("Could not restore the previous model %s after a failed load: %s", ref, exc)
             return
-        self._engine, self.model_ref, self.active_adapter = engine, ref, adapter
+        self._engine, self.model_ref, self.active_adapter, self._lora = engine, ref, adapter, lora
 
-    def activate_adapter(self, adapter_id: str, cancelled=None) -> AdapterRecord:
+    def activate_adapter(self, adapter_id: str, cancelled=None, model: str = "") -> AdapterRecord:
         with self.operation():
-            return self._activate_adapter(adapter_id, cancelled)
+            return self._activate_adapter(adapter_id, cancelled, model)
 
-    def _activate_adapter(self, adapter_id: str, cancelled=None) -> AdapterRecord:
-        """Activate a trained adapter for inference, restarting the engine.
+    def _activate_adapter(self, adapter_id: str, cancelled=None, model: str = "") -> AdapterRecord:
+        """Activate an adapter for inference, restarting the engine.
 
-        The adapter is loaded on top of its base model via transformers + PEFT
-        (the 'torch' engine). Any currently-loaded plain model is unloaded first.
+        A PEFT adapter is loaded on top of its base model via transformers + PEFT (the 'torch' engine), or, as a
+        GGUF copy made here, on a GGUF model. A GGUF adapter always needs a GGUF model. `model` is that model's
+        Library ID, or "original"; left out, it is the last choice. Any currently-loaded model is unloaded, but
+        only after every check passed.
         """
         if self._adapter_store is None:
             raise RuntimeError("Adapter store not initialized")
@@ -264,22 +312,19 @@ class InferenceSupervisor:
             raise ValueError(
                 f"Adapter '{rec.name}' cannot be used (missing files on disk)"
             )
-        if not self.torch_peft_ok:
-            raise RuntimeError(
-                "Adapter inference needs transformers + peft. Install with "
-                "'uv pip install --python .venv/bin/python -e 'backend[ml]''."
-            )
-        # Even a pinned value goes through the offline resolver: records imported before imports stripped it can
-        # still carry an archive-chosen name. A pinned local directory is returned unchanged.
-        base = resolve_base_offline(rec.meta.get("resolved_base_model") or rec.base_model)
-        if os.path.isabs(base) and not os.path.isdir(base):
-            raise ValueError(f"Adapter base snapshot is unavailable: {base}")
+        wanted = model or str(rec.meta.get("model") or "")
+        if is_gguf(rec) or wanted not in ("", ORIGINAL):
+            base, chosen, lora = self._gguf_adapter_base(rec, model)
+        else:
+            base, chosen, lora = self._peft_adapter_base(rec), ORIGINAL, ""
+        if cancelled is not None and cancelled.is_set():   # converting may have taken a while
+            raise RuntimeError("Adapter loading cancelled")
 
         previous = self._snapshot()
         self._unload()
         engine = None
         try:
-            engine = TorchPeftEngine(base, rec.path)
+            engine = self._engine_for("", base, rec, lora)
             if cancelled is not None and cancelled.is_set():
                 raise RuntimeError("Adapter loading cancelled")
             engine.load()
@@ -292,8 +337,79 @@ class InferenceSupervisor:
             raise
         self._engine = engine
         self.model_ref = base
-        self.active_adapter = rec
+        self._lora = lora
+        self.active_adapter = rec = rec.model_copy(update={"meta": {**rec.meta, "model": chosen}})
+        if lora and not is_gguf(rec):
+            prune_copies(self._adapter_store.copies, rec.id, Path(lora))
+        try:
+            stored = self._adapter_store.get(rec.id)   # a new download may have replaced it during the load
+            if stored is not None and stored.meta.get("model") != chosen:
+                self._adapter_store.upsert(stored.model_copy(update={"meta": {**stored.meta, "model": chosen}}))
+        except Exception as exc:  # noqa: BLE001 -- it is loaded: forgetting the choice is no reason to fail
+            logger.warning("Could not remember the model for adapter %s: %s", rec.name, exc)
         return rec
+
+    def original_model_state(self, rec: AdapterRecord) -> str:
+        """Whether a standard adapter can run on the model it was trained on: ready, no_pytorch or no_weights."""
+        try:
+            if not has_transformer_weights(Path(self._original_base(rec))):   # perhaps only its small files are here
+                return "no_weights"
+        except (ValueError, OSError):
+            return "no_weights"
+        return "ready" if self.torch_peft_ok else "no_pytorch"
+
+    def _peft_adapter_base(self, rec: AdapterRecord) -> str:
+        if not self.torch_peft_ok:
+            raise TorchUnavailable()
+        return self._original_base(rec)
+
+    def _original_base(self, rec: AdapterRecord) -> str:
+        # Even a pinned value goes through the offline resolver: records imported before imports stripped it can
+        # still carry an archive-chosen name. A pinned local directory is returned unchanged.
+        if rec.meta.get("hub"):
+            base = self._hub_adapter_base(rec)
+        else:
+            base = resolve_base_offline(rec.meta.get("resolved_base_model") or rec.base_model)
+        if os.path.isabs(base) and not os.path.isdir(base):
+            raise ValueError(f"Adapter base snapshot is unavailable: {base}")
+        return base
+
+    def _gguf_adapter_base(self, rec: AdapterRecord, model: str) -> tuple[str, str, str]:
+        """(path, Library ID, adapter file) of the GGUF model to run an adapter on, checked to fit it.
+        A standard adapter is converted here, if that has not been done yet."""
+        from backend.routes.models import _get_registry
+
+        if not self.llamacpp_ok:
+            raise ValueError("Using an adapter with a GGUF model needs llama.cpp, which is not installed.")
+        if is_gguf(rec) and not gguf_path(rec).is_file():
+            raise ValueError(f"Adapter '{rec.name}' cannot be used (missing files on disk)")
+        record = _get_registry().get_model(model or str(rec.meta.get("model") or ""))
+        file = gguf_model_file(record) if record is not None else None
+        if file is None:
+            if not model:   # nothing remembered, or that model is gone
+                raise ValueError("Choose a model for this adapter.")
+            raise ValueError(f"{record.name} has no GGUF weights on this computer." if record is not None
+                             else f"Model is no longer registered: {model}")
+        if is_gguf(rec):
+            if reason := misfit(gguf_path(rec), file, record.name):
+                raise ValueError(reason)
+            return record.path, record.id, str(gguf_path(rec))
+        tensors = standard_tensors(rec)
+        if reason := standard_misfit(tensors, rec, base_repo(_get_registry().list_models(), rec.base_model), record, file):
+            raise ValueError(reason)
+        family = tensors.architecture or read_tensors(file).architecture
+        return record.path, record.id, str(converted_copy(self._adapter_store.copies, rec.id, Path(rec.path), family, file))
+
+    @staticmethod
+    def _hub_adapter_base(rec: AdapterRecord) -> str:
+        """The Library's own copy of a Hub adapter's base model; it is never fetched here."""
+        from backend.adapters.hub import base_record
+        from backend.routes.models import _get_registry
+
+        base = base_record(_get_registry(), rec.base_model)
+        if base is None:
+            raise ValueError(f"Adapter base model is not downloaded: {rec.base_model}")
+        return base.path
 
     def deactivate_adapter(self) -> None:
         """Clear the active adapter and unload the adapter engine."""
@@ -304,6 +420,8 @@ class InferenceSupervisor:
         engine = self._engine
         if engine is None:
             raise RuntimeError("No inference engine loaded. Load a model first.")
+        if reason := engine.failure():
+            raise RuntimeError(reason)
         return engine
 
     def chat_stream(self, messages, **kwargs):
@@ -330,15 +448,19 @@ class InferenceSupervisor:
 
     async def _stream(self, method, data, **kwargs):
         with self.operation():
-            if self._engine is None:
-                raise RuntimeError("No inference engine loaded. Load a model first.")
+            engine = self.current_engine()
             prepare = kwargs.pop("prepare", None)
+            # Filled in once the reply has ended, while this call still owns the engine.
+            outcome = kwargs.pop("outcome", None)
             if prepare:
                 with anyio.CancelScope(shield=True):
-                    data = await run_blocking(prepare, self._engine)
-            async with aclosing(getattr(self._engine, method)(data, **kwargs)) as stream:
+                    data = await run_blocking(prepare, engine)
+            engine.finish_reason = None
+            async with aclosing(getattr(engine, method)(data, **kwargs)) as stream:
                 async for text in stream:
                     yield text
+            if outcome is not None:
+                outcome["finish_reason"] = engine.finish_reason
 
     def unload(self) -> None:
         with self.operation():
@@ -350,7 +472,7 @@ class InferenceSupervisor:
                 self._engine.unload()
             finally:
                 self._engine = None
-        self.active_adapter = None
+        self.active_adapter, self._lora = None, ""
 
 
 _supervisor: InferenceSupervisor | None = None
@@ -360,4 +482,9 @@ def get_supervisor() -> InferenceSupervisor:
     global _supervisor
     if _supervisor is None:
         _supervisor = InferenceSupervisor()
+    return _supervisor
+
+
+def current_supervisor() -> InferenceSupervisor | None:
+    """Read startup state without triggering engine imports during discovery."""
     return _supervisor

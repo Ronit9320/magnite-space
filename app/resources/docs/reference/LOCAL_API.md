@@ -43,7 +43,7 @@ Stream frames use SSE `data:` lines with JSON objects, separated by blank lines:
 ```text
 data: {"delta": "Hello"}
 
-data: {"done": true}
+data: {"done": true, "finish_reason": "stop"}
 
 ```
 
@@ -90,8 +90,11 @@ stream requests cleanup; native work may stop only after yielding or returning.
 | Training capability probe | `GET /training/capabilities`; reports quantization availability and platform reason |
 | Training history/status/cancel | `GET /training/jobs`, `GET /training/status/{id}`, `POST /training/cancel/{id}` |
 | List adapters | `GET /adapters` |
-| Activate / clear adapter | `POST /inference/adapter` with `adapter_id`; empty string clears |
-| Export / download | `POST /adapters/export/{id}`, then GET the returned `download_path` |
+| Hugging Face adapters for a model | `GET /adapters/hub?repo=org/model&limit=12&offset=0`; pass `next_offset` as `offset` for the next page |
+| Download an adapter | `POST /adapters/pull` with `repo` and `base_model`, and `file` for one GGUF adapter file; follow or cancel the job through `/models/pull/{job_id}` |
+| GGUF models a GGUF adapter fits | `GET /adapters/{id}/models` |
+| Activate / clear adapter | `POST /inference/adapter` with `adapter_id`; empty string clears. A GGUF adapter also takes `model`, a GGUF model's registry ID; without it the last one is used |
+| Export / download | `POST /adapters/export/{id}` (not for GGUF adapters), then GET the returned `download_path` |
 | Import / delete | `POST /adapters/import` with local ZIP `path`; `DELETE /adapters/{id}` |
 | RAG status/config | `GET /rag/status` (also reports the `embedder`, including `measured_chunks_per_s`, the speed of the last real ingest/reindex or `null`, kept in memory only, and the effective `chunking`, including `max_chunk_size`, the largest chunk in words that fits the model or `null` when unknown; clients should display these, not stored or hardcoded values, so the UI matches the parameters in use after any model change), `GET /rag/config`, `POST /rag/config` with partial settings (`model`, `truncate_dim`, `chunk_size`, `chunk_overlap`, `top_k`, `min_score`, `search_mode`). `status.search` reports the effective search `mode` (`hybrid` or `vector`), the configured `requested_mode`, whether the FTS5 `keyword_available`, and `rrf_k`. Changing the model or `truncate_dim` while documents exist returns 409; use reindex. |
 | Progress | `GET /rag/activity` reports the running ingest or reindex: `active`, `kind`, `name`, `phase` (`extracting`, `chunking`, `embedding`, `saving`), `done`, `total` (chunks) and `waiting` (queued operations). Ingests and reindexes run one at a time; a request cancelled while queued leaves immediately, and cancelling a running one stops it within one batch with nothing stored. |
@@ -103,7 +106,7 @@ stream requests cleanup; native work may stop only after yielding or returning.
 | Attach a file | `POST /attachments/extract` with `path` (a local file) and optional `max_tokens` (the reply reserve, default 256). Returns `name`, resolved `path`, `kind` (`text`, `md`, `html` or `pdf`), `bytes`, `chars`, `tokens` (the file as the model sees it, wrapped in `<attached_file name=… path=…>`), `exact` (false when no model is loaded and `tokens` is an estimate), `context_limit` and `text`. Refusals are 422 with `detail.code` (`not_found`, `not_a_file`, `unreadable`, `image`, `office`, `binary`, `unsupported`, `too_large_bytes`, `empty`, `too_long_for_model`, `pdf_unavailable`, `pdf_unreadable`) and a readable `detail.message`. Limits: 2 MB text, 25 MB PDF. |
 | Context usage | `POST /inference/context-usage` with `messages`, `max_tokens`; returns `used`, `reserved`, `limit`, `fill`, `exact` (409 when no model is loaded; works during generation) |
 | Compact a long chat | `POST /inference/compact` with `messages`, optional `previous_summary`, `max_tokens`, `target_fill`, `keep_recent`; returns `summary`, `covered`, `method` (409 while busy) |
-| Runtime engine preference | `POST /inference/settings` with `engine_override`: 0 Auto, 1 vLLM, 2 llama.cpp |
+| Runtime engine preference | `POST /inference/settings` with `engine_override`: 0 Auto, 1 vLLM, 2 llama.cpp; and optional `context_size`: the context for the next model loaded, in tokens (512–1,048,576), or 0 for automatic; and optional `use_gpu`: whether the next llama.cpp load may use the graphics card. Leave either out to keep its current value. Returns all three. |
 | Prepare application update | `POST /updates/quiesce` with `{}`; 200 when idle, 409 while work is active |
 | Desktop graceful shutdown | `POST /_desktop/shutdown`; requires a configured launch token; absent in tokenless developer mode |
 | Cancel update maintenance | `POST /updates/resume` with `{}`; 200 restores request admission |
@@ -167,6 +170,8 @@ Lightweight device-wide compute readings, with no ML runtime imports. Returns
 `device`, `accelerator`, `kind`, `used_bytes`, `total_bytes`,
 `utilization_percent`, `temperature_c`, `power_w` and `detail`.
 An available NVIDIA probe describes one GPU; memory is never summed across GPUs.
+`accelerator` is `CUDA` for that, `VULKAN` for another vendor's card (name and memory
+only), otherwise `SYSTEM`.
 If GPU telemetry is unavailable, the response labels system/unified memory and
 leaves unsupported scalars `null`. These are device-wide readings, not an
 assertion that the selected training job uses that GPU. The desktop refreshes
@@ -181,6 +186,9 @@ These read-only endpoints use the desktop launch credential like other routes
   inference/training package versions and device telemetry. Missing packages and
   measurements are `null`; package inspection does not import ML runtimes.
   Installed packages do not guarantee hardware/model compatibility.
+- `GET /system/gpu`: `card` (`name`, `vendor`, `total_bytes`) or `null`; `llama`, what GGUF
+  models run on when `use_gpu` is on: `vulkan`, `cuda`, `metal` or `cpu`; `use_gpu`, the switch;
+  `restart_needed`, when the service started with the card switched off; and `training`, reserved (`null`).
 - `GET /system/storage`: resolved `data_directory` and Hugging Face `model_cache`,
   `workspace` and `models` objects (`bytes`, `complete`), `free_bytes` for the data
   volume, and `combined_locations`. Scans are bounded by time and entry count,

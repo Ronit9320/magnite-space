@@ -1,6 +1,6 @@
 # Native package builds and integration verification
 
-**Verified 2026-11-06:** [run 42117841134](https://github.com/Ronit9320/magnite_llm/actions/runs/42117841134)
+**Verified 2026-11-06:** [run 42117841134](https://github.com/Ronit9320/magnite-space/actions/runs/42117841134)
 passed all three native jobs and the combined artifact gate from clean source
 `57d6be0125905f8cbd1d3ddbee3abd7713a37f0b`, including the latest Mac app fixes
 through `2164dc7` and integration review fixes. Shared verification passed too.
@@ -31,9 +31,9 @@ It checks one source SHA and passes that exact SHA to reusable native jobs:
 
 | Job | Native runner | Output |
 | --- | --- | --- |
-| `build-linux.yml` | Ubuntu 22.04 x86-64 | CPU AppImage, glibc ≤ 2.35 |
+| `build-linux.yml` | Ubuntu 22.04 x86-64 | AppImage, glibc ≤ 2.35; CPU PyTorch, llama.cpp for CPU and Vulkan |
 | `build-macos.yml` | macOS 15 ARM (`uname -m` must be arm64) | Ad-hoc-signed app in a DMG plus the same bundle zipped for in-app updates, declared macOS 14 minimum |
-| `build-windows.yml` | Windows Server 2022 x64, MSVC 2022 | Unsigned per-user CPU installer |
+| `build-windows.yml` | Windows Server 2022 x64, MSVC 2022 | Unsigned per-user installer; CPU PyTorch, llama.cpp for CPU and Vulkan |
 
 Runner labels follow the
 [GitHub runner reference](https://docs.github.com/en/actions/reference/runners/github-hosted-runners).

@@ -136,7 +136,10 @@ ModelCard::ModelCard(const QJsonObject &data, bool isHub, QWidget *parent, bool 
     action->setObjectName("primaryBtn");
     action->setProperty("libraryPrimaryAction", true);   // the Library places Pin right after it
     m_actionButton = action;
-    if (loads && data.value("missing").toBool()) {   // a linked model whose files are gone
+    if (loads && data.value("adapter_only").toBool()) {
+        action->setEnabled(false);
+        action->setToolTip("Adapter, not a model");
+    } else if (loads && data.value("missing").toBool()) {   // a linked model whose files are gone
         action->setEnabled(false);
         action->setToolTip("The linked files are missing: " + data.value("path").toString());
     }

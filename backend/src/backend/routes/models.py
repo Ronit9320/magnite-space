@@ -10,6 +10,7 @@ from pydantic import StringConstraints
 
 from fastapi import APIRouter, HTTPException, Query, Response
 
+from backend.models.adapterfiles import is_adapter_name
 from backend.models.registry import ModelRegistry
 from backend.models.schemas import HubSearchResult, ImportModelRequest, ModelRecord, PullJob, PullRequest
 from backend.paths import app_home
@@ -83,6 +84,15 @@ def discover_hub(
         raise HTTPException(status_code=502, detail=f"Could not reach the Hugging Face Hub: {exc}") from exc
 
 
+def hub_failure(exc: Exception, action: str) -> HTTPException:
+    """What to tell the user when the Hub refused or could not be reached."""
+    from huggingface_hub.errors import GatedRepoError, RepositoryNotFoundError
+    if isinstance(exc, RepositoryNotFoundError) and not isinstance(exc, GatedRepoError):
+        return HTTPException(status_code=404, detail="This repository wasn't found on Hugging Face. It may have been "
+                                                     "renamed or removed, or be private.")
+    return HTTPException(status_code=502, detail=f"{action}: {exc}")
+
+
 @router.get("/hub-detail")
 def hub_detail(repo: str = Query(min_length=1, max_length=200)):
     from huggingface_hub.utils import HFValidationError, validate_repo_id
@@ -92,9 +102,19 @@ def hub_detail(repo: str = Query(min_length=1, max_length=200)):
         raise HTTPException(status_code=400, detail="Invalid Hub repository ID") from exc
     registry = _get_registry()
     try:
-        return registry.hub_details(repo)
+        details = registry.hub_details(repo)
+        if details["adapter_for"]:
+            from backend.adapters.hub import gguf_files, hub_adapter_id
+            from backend.routes.adapters import _get_store
+            store = _get_store()
+            record = store.get(hub_adapter_id(repo))
+            details["adapter_files"] = gguf_files(
+                store, repo, {file["path"]: file["size_bytes"] for file in details["files"]})
+            details["downloaded"] = record is not None
+            details["adapter_id"] = record.id if record else ""
+        return details
     except (httpx.HTTPError, OSError) as exc:
-        raise HTTPException(status_code=502, detail=f"Could not read model metadata: {exc}") from exc
+        raise hub_failure(exc, "Could not read model metadata") from exc
 
 
 @router.get("/sizes", response_model=dict[str, Optional[int]])
@@ -153,6 +173,8 @@ def _variant_file_error(file: str) -> str:
     name = parts[-1].lower()
     if "mmproj" in name or _SHARD.search(name):
         return "That file is not a complete model variant."
+    if is_adapter_name(file):
+        return "That file is an adapter for a model, not a model."
     return ""
 
 

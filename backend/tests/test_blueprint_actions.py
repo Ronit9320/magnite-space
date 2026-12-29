@@ -10,6 +10,7 @@ import unittest
 from unittest.mock import patch
 
 from backend.blueprints import commands
+from backend.tooling.actions import ActionResult
 from test_blueprints import blueprint, edge, node
 from test_blueprint_workflows import WorkflowTestCase
 
@@ -243,6 +244,66 @@ class OpenTests(WorkflowTestCase):
                 self.assertIsNone(pending)
                 self.assertEqual((run["status"], run["error"]["code"]), ("failed", "invalid_tool_action"))
                 self.assertNotIn("pydantic", run["error"]["message"])
+
+
+class ChildApprovalTests(WorkflowTestCase):
+    """A child workflow's approvals are asked for, shown on the step that runs it, and obeyed."""
+
+    def open_child(self):
+        return self.save(blueprint(
+            node("target", "input", "input", outputs={"value": S}),
+            node("open", "tool", "open", inputs={"target": S}, outputs={"receipt": O}),
+            node("result", "output", "output", inputs={"value": O}, outputs={"value": O}),
+            edges=[edge("target", "open", in_port="target"), edge("open", "result", out_port="receipt")], name="Open"))
+
+    def command_child(self):
+        script = self.home / "tool-workspace" / ("notify.exe" if os.name == "nt" else "notify.sh")
+        script.parent.mkdir(exist_ok=True)
+        script.write_text("#!/bin/sh\n")  # Never run: the action itself is replaced.
+        script.chmod(0o755)
+        return self.save(command_graph(f'"{script.as_posix()}" {{path}}'))
+
+    def agent_free_approval_child(self):
+        return self.save(blueprint(
+            node("target", "input", "input", outputs={"value": O}),
+            node("ask", "tool", "approval", inputs={"value": O}, outputs={"receipt": O}),
+            node("result", "output", "output", inputs={"value": O}, outputs={"value": O}),
+            edges=[edge("target", "ask"), edge("ask", "result", out_port="receipt")], name="Ask"))
+
+    def run_parent(self, child, entry, value, kind, decision="approve_once"):
+        workflow = node("run", "workflow", "run-blueprint", inputs={entry: child["blueprint"]["nodes"][0]["outputs"]["value"]},
+                        outputs={"result": O}, blueprint_id=child["id"], revision=1)
+        parent = self.save(blueprint(
+            node("request", "input", "input", outputs={"value": workflow["inputs"][entry]}), workflow,
+            node("final", "output", "output", inputs={"value": O}, outputs={"value": O}),
+            edges=[edge("request", "run", in_port=entry), edge("run", "final", out_port="result")], name="Parent"))
+        with patch("backend.tooling.actions.execute", return_value=ActionResult("completed", 0, "done")) as execute:
+            response = self.start(parent, {"request": value})
+            path = f"/blueprints/runs/{response.json()['id']}"
+            deadline = time.monotonic() + 8
+            while not (items := self.client.get(path + "/approvals").json()):
+                run = self.client.get(path).json()
+                self.assertIn(run["status"], ("queued", "running"), run.get("error"))
+                self.assertLess(time.monotonic(), deadline)
+                time.sleep(0.02)
+            self.assertEqual((items[0]["kind"], items[0]["node_id"]), (kind, "run"))
+            self.client.post(f"{path}/approvals/{items[0]['id']}/decision",
+                             json={"decision": decision, "fingerprint": items[0]["fingerprint"]})
+            run = self.finish(response)
+        return run, execute.call_count
+
+    def test_open_command_and_approval_steps_run_inside_a_child(self):
+        link = "https://example.com/"
+        for child, entry, value, kind in ((self.open_child(), "target", link, "open"),
+                                          (self.command_child(), "path", "x", "command"),
+                                          (self.agent_free_approval_child(), "target",
+                                           {"action": "open", "target": link}, "open")):
+            with self.subTest(kind=kind, name=child["blueprint"]["name"]):
+                run, executed = self.run_parent(child, entry, value, kind)
+                self.assertEqual((run["status"], executed), ("passed", 1), run.get("error"))
+                run, executed = self.run_parent(child, entry, value, kind, decision="deny")
+                self.assertEqual((run["status"], executed), ("failed", 0))
+                self.assertEqual(run["error"]["code"], "tool_denied")
 
 
 if __name__ == "__main__":

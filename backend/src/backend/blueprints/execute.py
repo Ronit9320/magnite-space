@@ -550,7 +550,7 @@ def run_subgraph(child: ChildSnapshot, inputs: dict, ctx: ExecutionContext, *, o
                          working_directory=ctx.request.working_directory)
     # Progress belongs to the top-level For each step that asked for it, never to a nested one.
     inner = replace(ctx, request=request, bindings=child.bindings, children=child.children,
-                    approve=lambda _node_id, proposal: ctx.approve(owner, proposal),
+                    approve=lambda _node_id, proposal, **options: ctx.approve(owner, proposal, **options),
                     progress=lambda done, total: None)
     steps: list[Step] = []
     outputs: dict[str, dict] = {}

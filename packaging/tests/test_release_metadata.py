@@ -54,6 +54,23 @@ class ReleaseMetadataTests(unittest.TestCase):
             suffix = pattern.split("{version}", 1)[1]
             self.assertRegex(source, re.escape(f'platform == "{platform}-{architecture}") return "Magnite-" + version + "{suffix}"'))
 
+    def test_every_build_takes_the_release_repository_from_the_identity(self):
+        repository = release_metadata.identity()["RELEASE_REPOSITORY"]
+        self.assertEqual(release_metadata.check_repository(None, {"RELEASE_REPOSITORY": repository}), repository)
+        self.assertIn("RELEASE_REPOSITORY = ", (ROOT / "app/CMakeLists.txt").read_text())
+        # No other build input may name a repository of its own.
+        for path in ("app/CMakeLists.txt", "packaging/build_appimage.sh", "packaging/macos/build_app.sh",
+                     "packaging/windows/build_package.ps1", "packaging/release_metadata.py"):
+            text = (ROOT / path).read_text(encoding="utf-8")
+            self.assertNotIn("Ronit9320/", text, path)
+            self.assertNotIn("-DMAGNITE_RELEASE_REPOSITORY", text, path)
+
+    def test_publishing_under_another_name_is_refused(self):
+        release = {"RELEASE_REPOSITORY": "owner/new-name"}
+        self.assertEqual(release_metadata.check_repository("owner/new-name", release), "owner/new-name")
+        with self.assertRaisesRegex(SystemExit, "owner/old-name"):
+            release_metadata.check_repository("owner/old-name", release)
+
     def test_installer_and_updater_share_the_windows_minimum(self):
         self.assertEqual(release_metadata.minimum_windows(), "10.0.17763")
 

@@ -42,19 +42,20 @@ public:
     // Shows the panel's feedback in the sheet and keeps Start in step with the panel.
     void showFeedback(const QString &text, const QString &tone, bool feedback);
     void fit();
+    void updateStartState();
 
 private:
     void build();
     bool validate();
     void queueEstimate();
     void requestEstimate();
-    void updateStartState();
     void reportPreset(const QString &text, const QString &tone, QString *error);
 
     TrainingPanel *m_panel = nullptr;
     QVBoxLayout *m_layout = nullptr;
     QHash<QString, QWidget *> m_editors;
     QPointer<QLabel> m_status;
+    QPointer<QWidget> m_gpuRow;         // "Set up GPU training", while training would use the processor
     QPointer<QLabel> m_estimate;        // memory needed: "x – y of z" or why there is no number
     QPointer<QLabel> m_estimateNote;    // what to change when it does not fit, and that it is advisory
     QPointer<QLabel> m_time;            // estimated time

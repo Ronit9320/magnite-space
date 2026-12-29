@@ -224,7 +224,7 @@ Model deletion checks the active inference reference and queued/running training
 
 | Engine | Execution model | Inputs and behavior |
 | --- | --- | --- |
-| `llamacpp` | `llama-cpp-python` in the backend process | Resolves GGUF weights; streams native generation through a worker bridge; default context size is 2048 |
+| `llamacpp` | `llama-cpp-python` in the backend process | Resolves GGUF weights; streams native generation through a worker bridge; context from Settings or 8,192, never above the trained one; puts as many layers on the GPU as fit |
 | `torch` | Transformers and optional PEFT weights in the backend process | Loads a tokenizer and causal LM; chooses CUDA, MPS, or CPU; uses a text streamer and generation thread |
 | `vllm` | Managed Python child process | Starts vLLM's OpenAI-compatible server on another loopback port; proxies streamed results over HTTP; logs stderr to `vllm.log` |
 | `ollama` | Existing external service | Checks the model with `/api/show`, translates chat/completion calls to Ollama, parses NDJSON deltas, requests unload with `keep_alive=0` |
@@ -273,7 +273,7 @@ Failures after streaming begins use `data: {"error": "..."}`. Fetching the first
 
 With `stream=false`, the route consumes the same generator and returns a JSON completion object with `choices`, timestamps, model and an ID. Chat choices contain an assistant message; completion choices contain text.
 
-Context validation reserves the requested output budget. Torch uses its tokenizer and formatted chat prompt; llama.cpp supplies token counts but inherits message-overhead estimation. Engines without specialized counting inherit a conservative UTF-8 byte count and a 2048 context fallback. These checks are not exact upstream token accounting for every engine.
+Context validation reserves the requested output budget. Torch uses its tokenizer and formatted chat prompt; llama.cpp supplies token counts but inherits message-overhead estimation. vLLM counts through its `/tokenize` route. Ollama has no such route, so its count is an estimate that runs a little high. These checks are not exact upstream token accounting for every engine.
 
 ### Context meter and compaction
 

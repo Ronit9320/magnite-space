@@ -72,8 +72,8 @@ security-policy draft, issue/PR templates, CI workflow configuration, dark/light
 preview screenshots, dependency/asset inventory, limited local-history scan,
 and current baseline verification.
 
-**Owner-deferred:** replace `[PRIVATE_SECURITY_CONTACT_PENDING]` in SECURITY.md
-before publication. The user will supply the contact later. Hosted source and Linux CPU preview CI
+**Owner-deferred:** SECURITY.md sends reports to GitHub private vulnerability
+reporting. A repository admin must switch it on (Settings → Security) before publication. Hosted source and Linux CPU preview CI
 passed on 2026-10-23; icon provenance, native clean-machine installation, final support policy,
 recorded demo, and remaining source changes are not claimed complete.
 
@@ -218,6 +218,7 @@ Completion: licensing, provenance, contribution, and reporting information are a
 - [x] Verify an exported clean source tree and fresh base-only Python 3.12.12 environment on the development host: install, build, 24 regressions, theme, and desktop/IPC tests passed.
 - [ ] Verify a clean clone and fresh Python environment on the first supported OS; document tested distro, compiler, Qt, Python, and hardware versions plus system packages.
 - [x] Provide full dependency constraints for the packaged Linux CPU, Mac ARM and Windows CPU runtimes, installed/tested by the native jobs. Source pyproject bounds remain broad; GPU recipes need separate verification. See `packaging/constraints-cpu.txt`, `packaging/macos/constraints-macos-arm64.txt`, and `packaging/windows/constraints-windows-x86_64.txt`.
+- [ ] When the pinned PyTorch changes, update `TORCH_VERSION`, the recipes and sizes in `runtime_bundles.py`, and `torch_wheels.py`, then run `live_backend_smoke.py --cycle torch-cuda` on an NVIDIA card. Installed GPU PyTorch from the older version then shows "Update needed".
 - [ ] Verify/document CPU llama.cpp installation, including native build prerequisites, and the supported GPU setup. Document vLLM and Ollama installation separately because they are not supplied by the current ML extra.
 - [ ] Verify whether the single `[ml]` extra is suitable for each supported platform. Separate training/RAG/quantization extras if necessary, or publish explicit limits; do not promise QLoRA everywhere.
 - [x] Document the required `<repo>/build/magnite-app` and `<repo>/.venv` layout for source installs, with actionable diagnostics for missing Python, packages, or backend startup failure.
@@ -239,7 +240,7 @@ Completion: no known data-loss, unauthorized local-file operation, orphan-proces
 ### 5. Establish release verification
 
 - [x] Configure CI for offline backend regressions, CMake build, theme audit, and the bare desktop selftest with loopback access.
-- [x] Run hosted verification: [source CI](https://github.com/Ronit9320/magnite_llm/actions/runs/39993267083) and [Linux preview package/publication](https://github.com/Ronit9320/magnite_llm/actions/runs/39993267559) passed on 2026-10-23.
+- [x] Run hosted verification: [source CI](https://github.com/Ronit9320/magnite-space/actions/runs/39993267083) and [Linux preview package/publication](https://github.com/Ronit9320/magnite-space/actions/runs/39993267559) passed on 2026-10-23.
 - [x] Verify the historical 2026-09-29 baseline: 24 regressions, build, theme, bare desktop test, all five feature tests, and combined workflow. Current native candidate evidence is in docs/development/NATIVE_PACKAGES.md; these are separate snapshots.
 - [x] Run all five feature selftests on the UI candidate with disposable MAGNITE_HOME and XDG_CONFIG_HOME: pull, inference, training, adapters, and RAG. Passed 2026-09-30. Rerun after subsequent functional changes.
 - [x] Run `backend/tests/live_workflow.py` for the combined train → adapter → RAG chat → export/import workflow. Passed locally and in the hosted v0.1-preview package job with disposable data.
@@ -260,7 +261,7 @@ Completion: reproducible checks pass for the exact candidate commit and its adve
 - [x] Capture current empty-state screenshots in both themes with disposable data/settings.
 - [ ] Refresh screenshots after source cleanup and record a populated end-to-end demo; avoid credentials, private paths, datasets, and unsupported claims.
 - [x] Use the canonical v0.1-preview identity across CMake, Python, and FastAPI (Python package metadata spelling is derived); prepare CHANGELOG and draft release notes with features, installation, limitations, and verification links.
-- [x] Publish the first explicitly unfinished [v0.1-preview](https://github.com/Ronit9320/magnite_llm/releases/tag/v0.1-preview) on 2026-10-23 at `e629bfb`, with final preview notes. The owner deferred the broader checklist; unchecked gates remain open.
+- [x] Publish the first explicitly unfinished [v0.1-preview](https://github.com/Ronit9320/magnite-space/releases/tag/v0.1-preview) on 2026-10-23 at `e629bfb`, with final preview notes. The owner deferred the broader checklist; unchecked gates remain open.
 
 Completion: a user can understand, install, use, and troubleshoot the released product without local planning files or maintainer assistance.
 

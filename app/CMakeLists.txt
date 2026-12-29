@@ -32,7 +32,9 @@ file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/../backend/src/backend/_version.py" MA
 string(REGEX MATCH "[0-9]+" MAGNITE_UPDATE_SEQUENCE "${MAGNITE_SEQUENCE_LINE}")
 file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/../backend/src/backend/_version.py" MAGNITE_SCHEMA_LINE REGEX "^DATA_SCHEMA = ")
 string(REGEX MATCH "[0-9]+" MAGNITE_DATA_SCHEMA "${MAGNITE_SCHEMA_LINE}")
-set(MAGNITE_RELEASE_REPOSITORY "Ronit9320/magnite_llm" CACHE STRING "Public GitHub release repository")
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/../backend/src/backend/_version.py" MAGNITE_REPOSITORY_LINE REGEX "^RELEASE_REPOSITORY = ")
+# Not a cache entry: an old build folder would keep the previous name.
+string(REGEX REPLACE "^RELEASE_REPOSITORY = \"([^\"]*)\".*$" "\\1" MAGNITE_RELEASE_REPOSITORY "${MAGNITE_REPOSITORY_LINE}")
 if(NOT MAGNITE_RELEASE_REPOSITORY MATCHES "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
     message(FATAL_ERROR "Invalid GitHub release repository")
 endif()
@@ -169,6 +171,10 @@ set(MAGNITE_SOURCES
     src/panels/devicefilesview.cpp
     src/panels/devicefilesview.h
     src/panels/hubui.h
+    src/panels/adapterdialogs.cpp
+    src/panels/adapterdialogs.h
+    src/panels/adapterstab.cpp
+    src/panels/adapterstab.h
     src/panels/downloadspanel.cpp
     src/panels/downloadspanel.h
     src/panels/greeting.cpp
@@ -194,6 +200,7 @@ set(MAGNITE_SOURCES
     src/panels/ragparams.cpp
     src/panels/ragparams.h
     src/panels/settingspanel.cpp
+    src/panels/graphicscard.cpp
     src/panels/trainingpanel.cpp
     src/panels/newrundialog.cpp
     src/panels/newrundialog.h
@@ -240,6 +247,8 @@ set(MAGNITE_SOURCES
     src/widgets/profilemenu.h
     src/widgets/progressbar.cpp
     src/widgets/progressbar.h
+    src/widgets/runtimesetup.cpp
+    src/widgets/runtimesetup.h
     src/widgets/settingssummary.cpp
     src/widgets/settingssummary.h
     src/widgets/settingswindow.cpp
@@ -270,6 +279,8 @@ set(MAGNITE_SOURCES
     src/widgets/utilizationmeter.h
     src/widgets/versionswitcher.cpp
     src/widgets/versionswitcher.h
+    src/widgets/plaintextlabels.cpp
+    src/widgets/plaintextlabels.h
     src/widgets/wheelguard.cpp
     src/widgets/wheelguard.h
     src/widgets/windowchrome.cpp

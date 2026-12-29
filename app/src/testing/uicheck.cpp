@@ -266,6 +266,7 @@ struct Fixture : QTcpServer {
     // chatEmpty: the reply streams no text (just "done", or nothing at all while held); chatStatus: an HTTP error instead of a stream.
     bool chatEmpty = false;
     int chatStatus = 200;
+    QString chatFinish;   // finish_reason sent with "done", when not empty
     QString chatReply = QStringLiteral("A local model can use your documents to give more useful answers.\n\nTry a specific question about your project.");
     QPointer<QTcpSocket> heldCompactSocket;
     // An unrelated request that stays in flight (/held-other), to prove cancelling a compaction leaves it alone.
@@ -285,7 +286,7 @@ struct Fixture : QTcpServer {
     bool serveActiveTraining = false;
     bool designPreview = false;
     QString pastRunName;   // set by a check to give the finished design-preview run a long name
-    bool packageInstallRunning = false;
+    QString runningPackage;
     bool hubSignedIn = false;
     bool emptyTrainingJobs = false;
     bool includeSubmittedTraining = false;
@@ -327,6 +328,7 @@ struct Fixture : QTcpServer {
     }
     QPointer<QTcpSocket> chatSocket;
     int starts = 0, clears = 0;
+    bool missingRuntime = false;
     // Knowledge (RAG): GET /rag/status follows ragModel the way the backend does (effective
     // chunking clamped to the model); POSTs to /rag/config are recorded and can fail.
     QString ragModel = "all-MiniLM-L6-v2";
@@ -340,7 +342,7 @@ struct Fixture : QTcpServer {
     QJsonObject ragActivity{{"active",false},{"kind",QJsonValue()},{"name",""},{"phase",""},{"done",0},{"total",0},{"waiting",0}};
     QByteArray ragStatusJson() const {
         const bool bge = ragModel == "BAAI/bge-m3";
-        QJsonObject status{{"engine_ready",true},{"model",ragModel},{"documents",ragDocuments},{"chunks",ragChunks},
+        QJsonObject status{{"engine_ready",!missingRuntime},{"model",ragModel},{"documents",ragDocuments},{"chunks",ragChunks},
             {"config",QJsonObject{{"chunk_size",bge?320:512},{"chunk_overlap",bge?40:64},{"top_k",4},{"min_score",0.0},{"model",ragModel},{"truncate_dim",0}}},
             {"embedder",QJsonObject{{"model",ragModel},{"label",bge?"Quality":"Light"},{"max_seq_tokens",bge?1024:256},{"dim",bge?1024:384},
                 {"loaded",!bge},{"device",bge?QJsonValue():QJsonValue("cpu")},{"dtype",bge?QJsonValue():QJsonValue("float32")},{"measured_chunks_per_s",QJsonValue()}}},
@@ -372,7 +374,16 @@ struct Fixture : QTcpServer {
                     const QString path = target.section('?',0,0);
                     QByteArray body = "{}", type = "application/json";
                     int status = 200;
-                    if (path == "/models/sizes") {
+                    QByteArray extraHeaders;
+                    if (missingRuntime && path == "/training/capabilities") {
+                        body = R"({"training_ready":false,"quantization":false})";
+                    } else if (missingRuntime && path == "/inference/chat") {
+                        status = 400;
+                        extraHeaders = "X-Magnite-Runtime: rag\r\n";
+                    } else if (missingRuntime && path == "/inference/load") {
+                        status = 409;
+                        extraHeaders = "X-Magnite-Runtime: torch-ml\r\n";
+                    } else if (path == "/models/sizes") {
                         sizesRequests << target;
                         status = sizesStatus;
                         if (sizesStatus == 200) {
@@ -487,14 +498,17 @@ struct Fixture : QTcpServer {
                                 socket->write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"+body);
                                 return;
                             }
-                            body+="data: {\"done\":true}\n\n";
+                            body+=chatFinish.isEmpty()?QByteArray("data: {\"done\":true}\n\n"):"data: {\"done\":true,\"finish_reason\":\""+chatFinish.toUtf8()+"\"}\n\n";
                         }
                     }
                     else if (path == "/system/info") body=R"({"version":"v0.1-preview","system":"Fixture OS","architecture":"test","python":"3.12","engines":{"llama.cpp":"test","vLLM":null,"torch":null,"PEFT":null},"device":{"device":"Fixture CPU","kind":"RAM","total_bytes":17179869184,"accelerator":"SYSTEM"}})";
-                    else if (path == "/system/packages/install" && method == "GET") body=QJsonDocument(QJsonObject{{"id",packageInstallRunning?QJsonValue("torch"):QJsonValue()},{"state",packageInstallRunning?"running":"idle"},{"log_tail",""}}).toJson();
-                    else if (path == "/system/packages/torch/install" && method == "POST") { packageInstallRunning=true; status=202; body=R"({"id":"torch","state":"running","log_tail":""})"; }
-                    else if (path == "/system/packages/install/cancel" && method == "POST") { packageInstallRunning=false; body=R"({"cancelled":true})"; }
-                    else if (path == "/system/packages") body=R"({"packages":[{"id":"llama.cpp","label":"llama.cpp","role":"Chat engine for GGUF models","installed_version":"0.3.35","state":"installed","reason":null,"size_hint":"May compile on install","installable":false},{"id":"vLLM","label":"vLLM","role":"High-throughput GPU model server","installed_version":null,"state":"unsupported","reason":"Not available on macOS","size_hint":"Several GB","installable":false},{"id":"torch","label":"PyTorch","role":"Training, adapters and Transformers inference","installed_version":null,"state":"missing","reason":null,"size_hint":"Large download, from 200 MB to several GB","installable":true},{"id":"PEFT","label":"PEFT","role":"LoRA adapters for Transformers models","installed_version":null,"state":"blocked","reason":"Needs PyTorch first","size_hint":"Small, but pulls in PyTorch dependencies","installable":false}]})";
+                    else if (path == "/system/gpu") body=R"({"card":{"name":"AMD Radeon RX 7800 XT","vendor":"amd","total_bytes":17179869184},"llama":"vulkan","use_gpu":true,"restart_needed":false,"training":null})";
+                    else if (path == "/system/packages/install" && method == "GET") body=QJsonDocument(QJsonObject{{"id",!runningPackage.isEmpty()?QJsonValue(runningPackage):QJsonValue()},{"state",!runningPackage.isEmpty()?"running":"idle"},{"log_tail",""}}).toJson();
+                    else if (path == "/system/packages/torch/install" && method == "POST") { runningPackage="torch"; status=202; body=R"({"id":"torch","state":"running","log_tail":""})"; }
+                    else if (path == "/system/packages/install/cancel" && method == "POST") { runningPackage.clear(); body=R"({"cancelled":true})"; }
+                    else if (path == "/system/bundles/torch-cuda/install" && method == "POST") { runningPackage="torch-cuda"; status=202; body=R"({"id":"torch-cuda","state":"running","log_tail":""})"; }
+                    else if (path == "/system/bundles/rag/install" && method == "POST") { runningPackage="rag"; status=202; body=R"({"id":"rag","state":"running","log_tail":""})"; }
+                    else if (path == "/system/capabilities") body=R"({"cpu":{"name":"Test CPU"},"memory":{"totalBytes":17179869184},"disk":{"appHomeFreeBytes":64424509440},"gpus":[{"name":"Test GPU","vramBytes":8589934592}],"engines":{"llamacpp":{"backend":"vulkan","use_gpu":true,"available":true,"card":{"name":"Test GPU"}},"torch":{"build":"cpu"}},"recommendations":[{"id":"rag","recommended":true}],"bundles":[{"id":"rag","label":"Knowledge","bundle":true,"state":"missing","size_hint":"3 GB","installable":true},{"id":"torch-cuda","label":"NVIDIA PyTorch acceleration","bundle":true,"state":"missing","size_hint":"3 GB","installable":true}],"packages":[{"id":"llama.cpp","label":"llama.cpp","role":"Chat engine for GGUF models","installed_version":"0.3.35","state":"installed","reason":null,"size_hint":"May compile on install","installable":false},{"id":"vLLM","label":"vLLM","role":"High-throughput GPU model server","installed_version":null,"state":"unsupported","reason":"Not available on macOS","size_hint":"Several GB","installable":false},{"id":"torch","label":"PyTorch","role":"Training, adapters and Transformers inference","installed_version":null,"state":"missing","reason":null,"size_hint":"Large download, from 200 MB to several GB","installable":true},{"id":"PEFT","label":"PEFT","role":"LoRA adapters for Transformers models","installed_version":null,"state":"blocked","reason":"Needs PyTorch first","size_hint":"Small, but pulls in PyTorch dependencies","installable":false}]})";
                     else if (path == "/system/huggingface" || path == "/system/huggingface/token") {
                         if (method == "PUT") hubSignedIn = true;
                         else if (method == "DELETE") hubSignedIn = false;
@@ -537,7 +551,7 @@ struct Fixture : QTcpServer {
                     else if (path == "/rag/clear") { ++clears; status=204; }
                     else if (path == "/export-ok") { body="test-archive-payload"; type="application/zip"; }
                     else if (path == "/export-fail") { status=500; body="fixture error"; }
-                    socket->write("HTTP/1.1 "+QByteArray::number(status)+" Fixture\r\nContent-Type: "+type+"\r\nContent-Length: "+QByteArray::number(body.size())+"\r\nConnection: close\r\n\r\n"+body);
+                    socket->write("HTTP/1.1 "+QByteArray::number(status)+" Fixture\r\n"+extraHeaders+"Content-Type: "+type+"\r\nContent-Length: "+QByteArray::number(body.size())+"\r\nConnection: close\r\n\r\n"+body);
                     socket->disconnectFromHost();
                 });
             }
@@ -1513,6 +1527,7 @@ int runUiCheck(const QString &captures) {
     if (qEnvironmentVariableIsSet("MAGNITE_SEARCH_CHECK")) return (runSearchIndexChecks() + runSearchPaletteChecks(captures)) ? 1 : 0;
     if (qEnvironmentVariableIsSet("MAGNITE_HOMEPANEL_CHECK")) return runHomeChecks(captures) ? 1 : 0;
     if (qEnvironmentVariableIsSet("MAGNITE_THEMEFADE_CHECK")) return runThemeFadeChecks() ? 1 : 0;
+    if (qEnvironmentVariableIsSet("MAGNITE_SETTINGS_THEME_CHECK")) return (runSettingsThemeChecks(captures) + runSettingsFrameChecks(captures)) ? 1 : 0;
     if (qEnvironmentVariableIsSet("MAGNITE_SMOOTHWHEEL_CHECK")) return runSmoothWheelChecks() ? 1 : 0;
     if (qEnvironmentVariableIsSet("MAGNITE_UIKIT_CHECK")) return runUiKitChecks(captures) ? 1 : 0;
     if (qEnvironmentVariableIsSet("MAGNITE_BLUEPRINTS_LIVE_CHECK")) {
@@ -1529,7 +1544,7 @@ int runUiCheck(const QString &captures) {
         return runToolModeChecks(group == "1" ? QString() : group) ? 1 : 0;
     }
     if (qEnvironmentVariableIsSet("MAGNITE_BLUEPRINTS_DESIGN_CHECK")) return (runBlueprintChecks(captures) + runBlueprintEditorChecks(captures)) ? 1 : 0;
-    if (qEnvironmentVariableIsSet("MAGNITE_BEHAVIOUR_CHECK")) return runBehaviourChecks() ? 1 : 0;
+    if (qEnvironmentVariableIsSet("MAGNITE_BEHAVIOUR_CHECK")) return runBehaviourChecks(qEnvironmentVariable("MAGNITE_BEHAVIOUR_CHECK")) ? 1 : 0;
     if (qEnvironmentVariableIsSet("MAGNITE_MODELHUB_DESIGN_CHECK")) {
         int hubFailures = 0;
         const bool original = Theme::isDark();
@@ -2640,12 +2655,72 @@ int runUiCheck(const QString &captures) {
         QSettings().remove("library/organization");
         if (libraryOnly) return failures ? 1 : 0;
     }
-    if (qEnvironmentVariableIsSet("MAGNITE_SETTINGS_DESIGN_CHECK")) return runSettingsChecks(&client,captures)?1:0;
+    {
+        fixture.missingRuntime = true;
+        TrainingPanel training;
+        RagPanel knowledge;
+        training.setBackendClient(&client);
+        knowledge.setBackendClient(&client);
+        QString offer;
+        QObject::connect(&client, &BackendClient::runtimeHelpAvailable, &training,
+                         [&](const QString& feature) { offer = feature; });
+        client.post("/inference/load", {{"model", "fixture"}}, {});
+        pump(500);
+        check(offer == "torch-ml", "missing Transformers offers the core runtime");
+        client.streamPost("/inference/chat", {}, {}, {});
+        pump(250);
+        check(offer == "rag", "chat offers Knowledge setup on a missing embedding engine");
+        auto available = [](QWidget& panel, const QString& title) {
+            for (auto* button : panel.findChildren<QPushButton*>())
+                if (button->text() == title && !button->isHidden()) return true;
+            return false;
+        };
+        check(available(training, "Set up training") && available(knowledge, "Set up Knowledge"),
+              "missing dependencies expose setup in Training and Knowledge");
+        auto* sheet = training.newRunDialog();
+        sheet->openSheet();
+        pump();
+        int setupRequests = 0;
+        QObject::connect(&training, &TrainingPanel::runtimeSetupRequested, sheet, [&] { ++setupRequests; });
+        const auto draft = sheet->recipe();
+        for (auto* button : sheet->findChildren<QPushButton*>())
+            if (button->property("dialogStart").toBool() && button->text() == "Set up training") button->click();
+        check(setupRequests == 1 && sheet->isConfiguring() && draft == sheet->recipe(),
+              "New run offers setup without submitting or losing the draft");
+        fixture.missingRuntime = false;
+        training.setBackendClient(&client);
+        knowledge.refresh();
+        pump(500);
+        check(available(*sheet, "Start training"), "open draft updates after runtime becomes available");
+        {
+            auto* row = sheet->findChild<QWidget*>("trainingGpuSetup");
+            check(row && row->isHidden(), "New run says nothing about GPU setup when there is nothing to install");
+            training.setGpuSetupAvailable(true);
+            pump();
+            int gpuRequests = 0;
+            QObject::connect(&training, &TrainingPanel::gpuSetupRequested, sheet, [&] { ++gpuRequests; });
+            for (auto* button : sheet->findChildren<QPushButton*>())
+                if (button->text() == "Set up GPU training") button->click();
+            check(row && !row->isHidden() && gpuRequests == 1 && sheet->isConfiguring() && TextFit::clippedText(sheet).isEmpty(),
+                  "New run says training would use the processor and offers GPU setup, keeping the draft");
+            if (!captures.isEmpty()) sheet->grab().save(captures + "/new-run-gpu-setup.png");
+            training.setGpuSetupAvailable(false);
+            check(row && row->isHidden(), "the line goes away once GPU training is installed");
+        }
+        sheet->closeSheet();
+        check(!available(training, "Set up training") && !available(knowledge, "Set up Knowledge"),
+              "available dependencies and older backends need no setup prompt");
+    }
+    if (qEnvironmentVariableIsSet("MAGNITE_SETTINGS_DESIGN_CHECK")) {
+        failures += runSettingsChecks(&client, captures);
+        return failures ? 1 : 0;
+    }
     failures+=runUiKitChecks(captures);
     failures+=runDocsChecks();
     failures+=runWindowChromeChecks();
     failures+=runBehaviourChecks();
     failures+=runSettingsChecks(&client,QString());
+    failures+=runSettingsThemeChecks(QString())+runSettingsFrameChecks(QString());
     {
         // Training workspace (Task 6.1): runs list | run view | inspector, after the mockup's Training artboard.
         // Runs in every --ui-check; MAGNITE_TRAINING_DESIGN_CHECK runs it alone.
@@ -2869,6 +2944,7 @@ int runUiCheck(const QString &captures) {
             auto *logSearch=training.findChild<QLineEdit *>("trainingLogSearch");
             auto *follow=training.findChild<QPushButton *>("trainingLogFollow");
             check(log && logSearch && follow && log->isVisible() && !training.findChild<QPushButton *>("trainingLogToggle"),"the event log is shown without a toggle");
+            check(log && log->lineWrapMode()==QPlainTextEdit::WidgetWidth && log->horizontalScrollBar()->maximum()==0,"long event lines wrap instead of being cut off");
             if (log && logSearch && follow) {
                 // TR11: each line is a time, then a keyword (step, eval, started…) and the measurements.
                 QStringList odd;
@@ -5222,6 +5298,17 @@ int runUiCheck(const QString &captures) {
                 check(sendAndWait("last"),"a fourth reply with thinking is received");
                 check(!rows().last()->bubble()->thinkingExpanded(),"hiding it again hides it for the replies after");
             }
+            // A reply cut off at its length limit says so; a finished one does not.
+            {
+                auto *status=chat.findChild<QLabel *>("statusLabel");
+                fixture.chatReply="The answer is"; fixture.chatFinish="length";
+                check(sendAndWait("cut off") && status && status->isVisibleTo(&chat) && status->text().contains("stopped at its length limit") && status->text().contains("Response tokens (now "),"a cut-off reply says it reached its length limit");
+                fixture.chatReply="<think>\nstill thinking";
+                check(sendAndWait("cut off thinking") && status && status->isVisibleTo(&chat) && status->text().contains("while thinking"),"a reply that ended while thinking says why there is no answer");
+                fixture.chatReply="Complete."; fixture.chatFinish="stop";
+                check(sendAndWait("complete") && status && !status->isVisibleTo(&chat),"a complete reply shows no notice");
+                fixture.chatFinish.clear();
+            }
             // Replies are rendered as Markdown (bold, lists, code), sized so nothing is clipped; the user's text is not.
             fixture.chatReply="Key features:\n- **Multilingual Support**: many languages\n- **Strong Reasoning**: problem solving\n\n1. first step\n2. second step\n\n```\ncode line one\ncode line two\n```\nDone with `inline code`.\nPlain next line <b>not bold</b>";
             check(sendAndWait("markdown please"),"a reply with Markdown is received");
@@ -5527,6 +5614,18 @@ int runUiCheck(const QString &captures) {
     bool hosted=false; for(auto *edit:settings.findChildren<QLineEdit *>()) hosted|=edit->echoMode()==QLineEdit::Password && edit->objectName()!="hubAccountToken";
     QComboBox *engineCombo=nullptr; for(auto *combo:settings.findChildren<QComboBox *>()) if(combo->accessibleName()=="Default inference engine") engineCombo=combo;
     check(!hosted && engineCombo && engineCombo->count()==3,"Settings exposes only supported local engines");
+    QComboBox *contextCombo=nullptr; for(auto *combo:settings.findChildren<QComboBox *>()) if(combo->accessibleName()=="Context size") contextCombo=combo;
+    check(contextCombo && contextCombo->currentData().toInt()==0,"Context size starts on Automatic");
+    if(contextCombo) {
+        int saved=0; const auto link=QObject::connect(&settings,&SettingsPanel::settingsChanged,&settings,[&saved]{++saved;});
+        contextCombo->setCurrentIndex(contextCombo->findData(32768));
+        check(QSettings().value("engine/contextSize").toInt()==32768 && saved==1,"Context size saves immediately"); QObject::disconnect(link);
+        settings.selectCategory(3); pump(); capture(&settings,"settings-runtime");
+        QSettings().setValue("engine/contextSize",12345); settings.loadFromSettings();
+        check(contextCombo->currentData().toInt()==0,"an unknown saved Context size reads as Automatic");
+        contextCombo->setCurrentIndex(contextCombo->findData(4096)); contextCombo->setCurrentIndex(0);
+        check(QSettings().value("engine/contextSize").toInt()==0,"Context size returns to Automatic");
+    }
     auto *motion=settings.findChild<QCheckBox *>("reducedMotionToggle"); motion->setChecked(true);
     check(QSettings().value("appearance/studio3ReducedMotion").toBool(),"reduced motion saves immediately");
     settings.selectCategory(1); pump(); capture(&settings,"settings-appearance"); settings.hide();

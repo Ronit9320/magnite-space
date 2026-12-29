@@ -50,6 +50,13 @@ public:
         }
         row->addWidget(m_accept);
     }
+    // One more choice, between Cancel and the main action. Call after addActions().
+    Button *addChoice(const QString &text) {
+        auto *button = new Button(text, this);
+        button->setAutoDefault(false);
+        m_bands.footer->insertWidget(m_bands.footer->count() - 1, button);
+        return button;
+    }
 private:
     UiKit::DialogBands m_bands;
     QVBoxLayout *m_layout;

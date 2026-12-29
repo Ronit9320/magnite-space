@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 from threading import Event
 
+from backend.adapters.schemas import AdapterRecord
 from backend.blueprints.bindings import BindingResolver
 from backend.blueprints.graph import Graph
 from backend.blueprints.schemas import (
@@ -53,6 +54,12 @@ class GgufResolutionTests(unittest.TestCase):
             empty = root / "empty"
             empty.mkdir()
             self.assertIsNone(gguf_file(empty))
+
+    def test_gguf_adapters_are_refused(self):
+        record = AdapterRecord(id="a", name="a", base_model="tiny", path="/a", meta={"format": "gguf", "file": "x.gguf"})
+        bindings = BindingResolver(Registry(Path("/x")), adapters=SimpleNamespace(get=lambda _: record), datasets=None)
+        with self.assertRaisesRegex(ValueError, "^GGUF adapters work in Chat only.$"):
+            bindings.adapter("a")
 
     def test_resolver_snapshots_gguf_models(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -195,10 +202,62 @@ class GgufRuntimeTests(unittest.TestCase):
                                 heads=32, kv_heads=32)
         self.assertEqual(info.kv_bytes(8192), 8192 * 512 * 1024)
         with patch.object(runtime, "gguf_info", return_value=info), \
+                patch.object(runtime, "graphics_memory", return_value=0), \
                 patch("psutil.virtual_memory", return_value=SimpleNamespace(available=2 * 1024**3)):
             with self.assertRaises(Problems) as raised:
                 self.check(model_node())
         self.assertIn("MiB is needed", raised.exception.issues[0].message)
+
+    def supervised(self, has_gpu=True, use_gpu=True, free=6 * 1024**3):
+        """Blueprints with this graphics card and Settings switch."""
+        from backend.blueprints import runtime
+        from backend.inference import gguf
+
+        supervisor = runtime.get_supervisor()
+        for target, name, value in ((supervisor, "has_gpu", has_gpu), (supervisor, "use_gpu", use_gpu),
+                                    (supervisor, "llamacpp_ok", True)):
+            self.enterContext(patch.object(target, name, value))
+        self.enterContext(patch("llama_cpp.llama_supports_gpu_offload", return_value=True))
+        self.enterContext(patch("sys.platform", "linux"))
+        for module in (gguf, runtime):
+            self.enterContext(patch.object(module, "free_gpu_bytes", return_value=free))
+        return runtime
+
+    def loaded(self):
+        """How a Model step loads its file: (layers on the card, the other options)."""
+        made = []
+
+        class Recorded(FakeLlama):
+            def __init__(self, model_path, **options):
+                super().__init__(model_path, **options)
+                if not options.get("vocab_only"):
+                    made.append(options)
+
+        FakeLlama.reply = '{"n":1}'
+        with patch("llama_cpp.Llama", Recorded):
+            self.generate(model_node())
+        self.assertEqual(len(made), 1)
+        return made[0]["n_gpu_layers"], made[0]
+
+    def test_gguf_steps_use_the_graphics_card(self):
+        self.supervised()
+        self.assertEqual(self.loaded()[0], -1)
+
+    def test_gguf_steps_follow_the_graphics_card_switch(self):
+        self.supervised(use_gpu=False)
+        layers, options = self.loaded()
+        self.assertEqual(layers, 0)
+        self.assertIs(options["op_offload"], False)
+        self.assertIs(options["offload_kqv"], False)
+
+    def test_the_memory_check_counts_the_card_only_when_it_is_used(self):
+        from backend.inference.gguf import GPU_RESERVE_BYTES
+
+        for has_gpu, use_gpu, expected in ((True, True, 6 * 1024**3 - GPU_RESERVE_BYTES), (True, False, 0),
+                                           (False, True, 0)):
+            with self.subTest(has_gpu=has_gpu, use_gpu=use_gpu):
+                self.assertEqual(self.supervised(has_gpu, use_gpu).graphics_memory(), expected)
+        self.assertEqual(self.supervised(free=0).graphics_memory(), 0)
 
     def test_gguf_runtime_reports_its_engine(self):
         report = self.check(model_node())

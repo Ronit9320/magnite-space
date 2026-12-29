@@ -16,8 +16,7 @@ from backend.adapters.store import AdapterStore
 from backend.training.schemas import TrainingConfig, TrainingJob
 
 _ML_HELP = (
-    "Training requires the ML extras. Install with: "
-    "uv pip install --python .venv/bin/python -e 'backend[ml]'"
+    "Training requires the ML extras. Open Settings → Runtime → Set up runtime → Training."
 )
 
 
@@ -49,7 +48,7 @@ def require_ml_installed() -> None:
 
     The training child process would only discover this after starting; asking `find_spec`
     keeps the backend itself free of torch and answers at once."""
-    for name in ("torch", "transformers", "peft", "datasets"):
+    for name in ("torch", "transformers", "peft", "datasets", "accelerate"):
         try:
             found = importlib.util.find_spec(name)
         except (ImportError, ValueError):   # a finder that refuses the package counts as absent

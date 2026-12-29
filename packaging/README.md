@@ -13,6 +13,12 @@ updater behavior and publication.
 
 Requires Python 3.12+, CMake, a C++20 compiler, OpenSSL development files,
 Qt6 Widgets/Network/Svg development files, binutils, `curl`, and `uv`.
+Linux and Windows packages carry two sets of llama.cpp libraries: the processor set inside `llama_cpp`, and a Vulkan set
+in `runtime/llama-vulkan` built by `prepare_vulkan.py` from the same pinned source and processor flags. The Vulkan SDK
+(`vulkan.lock.json`, about 410 MB on Linux and 280 MB on Windows) is fetched from LunarG, checked, and never shipped; the
+Vulkan loader comes with the user's graphics driver. The AppImage's `libstdc++` must be new enough for host graphics
+drivers: Mesa's currently need `GLIBCXX_3.4.30`, exactly what Ubuntu 22.04 provides, so do not build on anything older.
+
 The preview CI builds on Ubuntu 22.04 and rejects glibc requirements above 2.35.
 
 ```sh

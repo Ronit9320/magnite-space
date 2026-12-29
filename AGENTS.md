@@ -35,6 +35,7 @@ MAGNITE_SELFTEST_TRAINING=1   ./build/magnite-app --selftest        # LoRA job e
 MAGNITE_SELFTEST_ADAPTER=1   ./build/magnite-app --selftest        # train + hot-switch e2e
 MAGNITE_SELFTEST_RAG=1       ./build/magnite-app --selftest        # ingest -> query -> delete e2e
 MAGNITE_SELFTEST_TOOLMODE=1  ./build/magnite-app --selftest        # Tool mode tab: load -> send -> approve/deny e2e
+MAGNITE_SELFTEST_RESTART=1   ./build/magnite-app --selftest        # Restart now: new backend process, app reconnects
 MAGNITE_SELFTEST_ATTACH=1    ./build/magnite-app --selftest        # Chat attachments: .md + .pdf -> real model quotes a codeword
 ./build/magnite-app --screenshot <dir>                             # capture panels, then exit
 ```
@@ -73,3 +74,5 @@ The Tool mode selftest needs Node 22.19+ and the Pi bridge packages (`npm ci --i
 ## Docs
 
 Architecture, implementation plans, process maps, and analysis reports live in `docs/development/`. Within that directory, `app.md` and `BUILD_PLAN.md` remain gitignored (local-only) — they won't exist in fresh clones. Public instructions live in `README.md`, `CONTRIBUTING.md`, `docs/`, and `RELEASE_CHECKLIST.md`. The release scope excludes hosted inference and cloud training.
+
+For Magnite implementation plans and their short briefs, use the [Magnite implementation plan skill](.agents/skills/magnite-implementation-plan/SKILL.md). Agents without skill discovery can read the file directly.

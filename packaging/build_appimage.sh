@@ -11,8 +11,7 @@ dist_dir="$(cd -- "$dist_dir" && pwd)"
 release_version="$(python3 "$repo_dir/packaging/release_metadata.py" --print-version)"
 
 cmake -S "$repo_dir/app" -B "$repo_dir/build" \
-    -DCMAKE_BUILD_TYPE=Release \
-    -DMAGNITE_RELEASE_REPOSITORY="${GITHUB_REPOSITORY:-Ronit9320/magnite_llm}"
+    -DCMAKE_BUILD_TYPE=Release
 cmake --build "$repo_dir/build" -j "${MAGNITE_BUILD_JOBS:-2}"
 python3 "$repo_dir/packaging/reset_native_stage.py" "$app_dir"
 cmake --install "$repo_dir/build" --prefix "$app_dir/usr"

@@ -1,6 +1,7 @@
 // MainWindow's --selftest flows: real backend, real tiny models, end to end (see src/testing/AGENTS.md).
 // Split from mainwindow.cpp, which keeps the window, panel wiring and notifications.
 #include "mainwindow.h"
+#include "appstate.h"
 #include "panels/librarypanel.h"
 #include "panels/homepanel.h"
 #include <QLabel>
@@ -591,6 +592,8 @@ void MainWindow::runSelfTest() {
                         ragSelfTest(failCount, finish);
                     } else if (qEnvironmentVariableIsSet("MAGNITE_SELFTEST_TOOLMODE")) {
                         toolModeSelfTest(failCount, finish);
+                    } else if (qEnvironmentVariableIsSet("MAGNITE_SELFTEST_RESTART")) {
+                        restartSelfTest(failCount, finish);
                     } else if (qEnvironmentVariableIsSet("MAGNITE_SELFTEST_ATTACH")) {
                         attachmentSelfTest(failCount, finish);
                     } else {
@@ -758,6 +761,41 @@ void MainWindow::pollPullSelfTest(const QString &jobId, int attempts,
                 });
             }
         });
+}
+
+void MainWindow::restartSelfTest(std::shared_ptr<int> failCount, std::function<void()> finish) {
+    // "Restart now" for runtime changes: the same app, a new backend process with a new access key.
+    auto check = [failCount](bool ok, const char *name) {
+        if (!ok) ++(*failCount);
+        fprintf(stderr, "[selftest] %s %s\n", ok ? "ok:" : "FAIL:", name);
+    };
+    const QString token = m_backend->apiToken();
+    auto crashes = std::make_shared<int>(0);
+    auto *watch = new QObject(this);
+    connect(m_backend, &BackendManager::restarting, watch, [crashes](int, int) { ++*crashes; });
+    connect(m_backend, &BackendManager::errorOccurred, watch, [crashes](QProcess::ProcessError) { ++*crashes; });
+    auto *deadline = new QTimer(watch);
+    deadline->setSingleShot(true);
+    connect(deadline, &QTimer::timeout, watch, [watch, check, finish] {
+        watch->deleteLater();
+        check(false, "the local service came back within 90 seconds");
+        finish();
+    });
+    deadline->start(90000);
+    connect(m_backend, &BackendManager::started, watch, [this, watch, check, finish, token, crashes] {
+        watch->deleteLater();
+        check(m_backend->apiToken() != token, "Restart now starts a new backend process");
+        check(*crashes == 0, "a requested restart is not treated as a crash");
+        QTimer::singleShot(0, this, [this, check, finish] {
+            check(m_backendClient->isReady() && m_appState->backend() == AppState::Backend::Ready,
+                  "the app reconnects after the restart");
+            m_backendClient->get("/system/capabilities", [check, finish](int status, const QJsonDocument &) {
+                check(status == 200, "requests work with the new access key");
+                finish();
+            });
+        });
+    });
+    restartBackendForRuntime();
 }
 
 void MainWindow::inferenceSelfTest(std::shared_ptr<int> failCount,

@@ -601,7 +601,7 @@ Things found while writing this document. None is a confirmed vulnerability in t
 is worth a decision.
 
 1. **vLLM's own server has no credential.** `inference/engines/vllm.py` starts
-   `vllm.entrypoints.openai.api_server` on `127.0.0.1:<random>` without `--api-key`. Any local account can find
+   its server on `127.0.0.1:<random>` without `--api-key`. Any local account can find
    the port and use the loaded model directly, bypassing the Host and token checks. Fix: generate a key per load,
    pass it in the environment (`VLLM_API_KEY`) rather than `--api-key` on the command line, and send it from the
    engine.

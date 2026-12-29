@@ -12,14 +12,19 @@ import threading
 import time
 from pathlib import Path, PurePosixPath
 
-from fastapi import APIRouter, HTTPException
+import httpx
+from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, Field, ValidationError
 
-from backend.adapters.schemas import AdapterRecord
+from backend.adapters.hub import (MAX_OFFSET, base_is_downloaded, gguf_files, install_adapter,
+                                  install_gguf_adapter, list_hub_adapters, repo_files)
+from backend.adapters.gguf_models import is_convertible, models_for
+from backend.adapters.schemas import AdapterRecord, gguf_path, is_gguf
 from backend.adapters.validation import validate_weights
 from backend.adapters.store import AdapterStore
 from backend.inference.supervisor import get_supervisor
+from backend.models.schemas import PullJob
 from backend.paths import app_home
 
 router = APIRouter(prefix="/adapters", tags=["adapters"])
@@ -48,7 +53,16 @@ def _get_store() -> AdapterStore:
 def _adapter_setup() -> AdapterStore:
     global _store
     _store = AdapterStore(os.path.join(app_home(), "adapters.db"))
+    shutil.rmtree(_hub_cache(), ignore_errors=True)   # partial adapter downloads of an earlier run
     return _store
+
+
+def _hub_dir() -> Path:
+    return Path(app_home()) / "adapters" / "hub"
+
+
+def _hub_cache() -> Path:
+    return Path(app_home()) / "adapters" / ".hub-cache"
 
 
 def _exports_dir() -> str:
@@ -93,16 +107,22 @@ def _prune_exports(exports: str, max_age_s: float = 86400.0, now: float | None =
 
 
 def _with_status(rec: AdapterRecord) -> AdapterRecord:
-    """Linked adapters: whether their files are still there and their base model is in the library."""
-    if not rec.meta.get("linked"):
+    """Linked and Hub adapters: whether their files are still there and their base model is in the library."""
+    if not (rec.meta.get("linked") or rec.meta.get("hub")):
         return rec
+    if is_gguf(rec):   # it runs on any GGUF model it fits: GET /adapters/{id}/models says which
+        return rec.model_copy(update={"missing": not gguf_path(rec).is_file()})
     missing = not os.path.isdir(rec.path) or not any(
         os.path.isfile(os.path.join(rec.path, n)) for n in ("adapter_model.safetensors", "adapter_model.bin"))
     from backend.routes.models import _registry
     base = rec.base_model.lower()
-    available = _registry is not None and any(
-        base in (m.id.lower(), m.ref.lower()) for m in _registry.list_models())
-    return rec.model_copy(update={"missing": missing, "meta": {**rec.meta, "base_available": available}})
+    if rec.meta.get("hub"):
+        available = _registry is not None and base_is_downloaded(_registry, base)
+    else:
+        available = _registry is not None and any(
+            base in (m.id.lower(), m.ref.lower()) for m in _registry.list_models())
+    extra = {} if available or missing else {"convertible": is_convertible(rec)}   # else it can only run as a GGUF copy
+    return rec.model_copy(update={"missing": missing, "meta": {**rec.meta, "base_available": available, **extra}})
 
 
 @router.get("", response_model=list[AdapterRecord])
@@ -115,12 +135,77 @@ def list_adapters(q: str = "", base_model: str = ""):
     return recs
 
 
+def _valid_repo(repo: str) -> str:
+    from huggingface_hub.utils import HFValidationError, validate_repo_id
+    try:
+        validate_repo_id(repo)
+    except HFValidationError as exc:
+        raise HTTPException(status_code=400, detail="Invalid Hub repository ID") from exc
+    return repo
+
+
+@router.get("/hub")
+def hub_adapters(
+    repo: str = Query(min_length=1, max_length=200, description="The model whose adapters to list"),
+    limit: int = Query(default=12, ge=1, le=50),
+    offset: int = Query(default=0, ge=0, le=MAX_OFFSET, description="next_offset of the previous page"),
+):
+    """Adapters published on the Hub for a model, and the adapter files inside its own repository."""
+    from backend.routes.models import _get_registry, hub_failure
+    _valid_repo(repo)
+    try:
+        return list_hub_adapters(_get_registry(), _get_store(), repo, limit, offset)
+    except (httpx.HTTPError, OSError) as exc:
+        raise hub_failure(exc, "Could not reach the Hugging Face Hub") from exc
+
+
+class AdapterPullRequest(BaseModel):
+    repo: str = Field(min_length=1, max_length=200, description="The adapter's Hub repository")
+    base_model: str = Field(min_length=1, max_length=200, description="The model it was opened from")
+    file: str | None = Field(default=None, max_length=500, description="One GGUF adapter file; left out: PEFT files")
+
+
+def _gguf_adapter_file(registry, store, repo: str, file: str) -> str:
+    """The file, if the repository really lists it as a GGUF adapter: the name becomes part of a path."""
+    from backend.routes.models import hub_failure
+    try:
+        files = repo_files(registry.hub_api.model_info(repo, files_metadata=False, timeout=12))
+    except (httpx.HTTPError, OSError) as exc:
+        raise hub_failure(exc, "Could not reach the Hugging Face Hub") from exc
+    if file not in {found["path"] for found in gguf_files(store, repo, files)}:
+        raise HTTPException(status_code=400, detail="That file is not a GGUF adapter in this repository.")
+    return file
+
+
+@router.post("/pull", response_model=PullJob, status_code=202)
+def pull_adapter(body: AdapterPullRequest):
+    """Download a PEFT adapter, or one GGUF adapter file. Follow or cancel the job through /models/pull/{job_id}."""
+    from backend.routes.models import _get_registry
+    repo, base = _valid_repo(body.repo), _valid_repo(body.base_model)
+    registry, store, folder = _get_registry(), _get_store(), _hub_dir()
+    try:
+        if body.file is None:
+            job_id = registry.pull_adapter(
+                repo, str(_hub_cache()), lambda snapshot: install_adapter(store, folder, snapshot, repo, base).name)
+        else:
+            file = _gguf_adapter_file(registry, store, repo, body.file)
+            job_id = registry.pull_adapter(
+                repo, str(_hub_cache()),
+                lambda snapshot: install_gguf_adapter(store, folder, snapshot, repo, file, base).name, file)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return registry.job_status(job_id)
+
+
 @router.post("/export/{adapter_id}", response_model=AdapterExportResult)
 def export_adapter(adapter_id: str):
     """Package an adapter record + weights into a zip under adapters/exports."""
     rec = _get_store().get(adapter_id)
     if rec is None:
         raise HTTPException(status_code=404, detail=f"No adapter '{adapter_id}'")
+    if is_gguf(rec):
+        raise HTTPException(status_code=400,
+                            detail="GGUF adapters cannot be exported. Copy the file from its folder instead.")
     # Each result is immutable, including repeated exports of the same adapter.
     filename = f"{uuid.uuid4().hex}.zip"
     exports = _exports_dir()
@@ -189,7 +274,9 @@ def _import_adapter(body: AdapterImportRequest):
                 raise ValueError("Adapter metadata exceeds 1 MiB")
             rec = AdapterRecord.model_validate_json(zf.read("record.json"))
             # Only this machine's trainer may pin a base-model snapshot; an archive must not.
-            rec.meta.pop("resolved_base_model", None)
+            # Nor may it claim to be a GGUF adapter, which names a file to open: archives hold PEFT weights.
+            for key in ("resolved_base_model", "format", "file", "model"):
+                rec.meta.pop(key, None)
             if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_:\-]{0,127}", rec.id):
                 raise ValueError("Invalid adapter id")
             if _get_store().get(rec.id) is not None:
@@ -253,13 +340,27 @@ def get_adapter(adapter_id: str):
     return _with_status(rec)
 
 
+@router.get("/{adapter_id}/models")
+def adapter_models(adapter_id: str):
+    """The GGUF models in the Library an adapter can be used with, the ones it was made for first. For a standard
+    adapter, `original` says whether the model it was trained on can run: ready, no_pytorch or no_weights."""
+    rec = _get_store().get(adapter_id)
+    if rec is None:
+        raise HTTPException(status_code=404, detail=f"No adapter '{adapter_id}'")
+    from backend.routes.models import _get_registry
+    if is_gguf(rec):
+        return models_for(_get_registry().list_models(), rec)
+    sup = get_supervisor()
+    return models_for(_get_registry().list_models(), rec, sup.original_model_state(rec), sup.llamacpp_ok)
+
+
 def _remove_local(rec: AdapterRecord) -> None:
     if rec.path and os.path.isdir(rec.path):
         path = Path(rec.path).resolve()
         root = (Path(app_home()) / "adapters").resolve()
         if path == root or not path.is_relative_to(root):
             raise HTTPException(status_code=400, detail="Adapter path is outside the managed store")
-        if path in (root / "imports", root / "exports"):
+        if path in (root / "imports", root / "exports", root / "hub", root / "converted"):
             raise HTTPException(status_code=400, detail="Refusing to remove a shared adapter directory")
         shutil.rmtree(path)
 

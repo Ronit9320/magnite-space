@@ -10,9 +10,11 @@
 
 #include "attachments.h"
 #include "widgets/attachmenttray.h"
+#include "panels/adapterdialogs.h"
 #include "panels/blueprintpanel.h"
 #include "panels/chatstore.h"
 #include "panels/ragpanel.h"
+#include "reasoning.h"
 #include "theme.h"
 #include "widgets/uikit.h"
 #include "widgets/edgescrollbar.h"
@@ -317,6 +319,10 @@ void ChatPanel::setupUi() {
         controls->addWidget(pill);
     }
     m_adapterPill->hide();
+    auto *graphics = new Button("GGUF graphics settings", this);
+    graphics->setObjectName("secondaryBtn");
+    connect(graphics, &QPushButton::clicked, this, &ChatPanel::graphicsSettingsRequested);
+    controls->addWidget(graphics, 0, Qt::AlignLeft);
     auto *manageAdapters = new Button("Manage adapters", this);
     connect(manageAdapters, &QPushButton::clicked, this, &ChatPanel::adaptersRequested);
     controls->addWidget(manageAdapters, 0, Qt::AlignLeft);
@@ -779,14 +785,25 @@ void ChatPanel::tryAdapter(const QString &adapterId, const QString &name) {
         setStatus("Backend not connected.", "error");
         return;
     }
+    AdapterDialogs::chooseModel(this, m_client, adapterId,
+                                [this, adapterId, name](const QString &model) { loadAdapter(adapterId, name, model); },
+                                [this](const QString &repo) { emit findModelRequested(repo); });
+}
+
+void ChatPanel::loadAdapter(const QString &adapterId, const QString &name, const QString &model) {
+    // Something else may have started while the question was open.
+    if (isBusy() || (m_toolMode && m_toolMode->hasActiveTask()) || !m_client || !m_client->isReady()) return;
     ++m_engineStatusRequest;
     m_loadingRef = name;   // the picker reads "Loading <adapter>…"
     m_modelOperation = ModelOperation::Loading;
     if (m_toolMode) m_toolMode->modelChanged(true);
     updateActions();
-    setStatus("Loading the base model with the " + name + " adapter…");
+    setStatus(model.isEmpty() || model == "original" ? "Loading the base model with the " + name + " adapter…"
+                                                     : "Preparing the " + name + " adapter and loading the model…");
     if (m_appState) m_appState->modelLoading(name);
-    m_client->post("/inference/adapter", QJsonObject{{"adapter_id", adapterId}},
+    QJsonObject body{{"adapter_id", adapterId}};
+    if (!model.isEmpty()) body["model"] = model;
+    m_client->post("/inference/adapter", body,
                    [panel = QPointer<ChatPanel>(this), name](int status, const QJsonDocument &doc) {
         if (!panel) return;
         panel->m_modelOperation = ModelOperation::Idle;
@@ -1180,6 +1197,7 @@ void ChatPanel::startSend(const PendingSend &send) {
     QJsonObject body;
     body["messages"] = effectiveMessages();
     body["max_tokens"] = m_maxTokensSpin->value();
+    const int responseTokens = m_maxTokensSpin->value();
     body["temperature"] = m_tempSpin->value();
     body["stream"] = true;
     QJsonObject knowledge{{"enabled", m_ragCheck->isChecked()}};
@@ -1192,7 +1210,7 @@ void ChatPanel::startSend(const PendingSend &send) {
         "/inference/chat",
         body,
         // onEvent
-        [this, requestId](const QJsonObject &event) {
+        [this, requestId, responseTokens](const QJsonObject &event) {
             if (requestId != m_requestId) return;
             if (event.contains("error")) {
                 m_streamFailed = true;
@@ -1210,6 +1228,7 @@ void ChatPanel::startSend(const PendingSend &send) {
             }
             if (event.value("done").toBool()) {
                 updateStreamingBubble(m_pendingResponse, false);
+                const auto reply = Reasoning::parse(m_pendingResponse);
                 const bool committed = commitReply();
                 if (committed) noteReplySpeed();
                 const bool retryFailed = !committed && m_streamKind == PendingSend::Retry;
@@ -1222,6 +1241,12 @@ void ChatPanel::startSend(const PendingSend &send) {
                 updateActions();
                 m_stopButton->setEnabled(false);
                 if (retryFailed) setStatus(m_streamHadReply ? "Retry failed; kept the previous reply." : "No reply received.", "warn");
+                else if (event["finish_reason"].toString() == "length")
+                    setStatus(QString(reply.answer.trimmed().isEmpty() && (reply.open || reply.hasThinking)
+                                  ? "The model ran out of room while thinking, before it answered. Raise Response tokens (now %1) "
+                                    "in Model settings, then retry."
+                                  : "The reply stopped at its length limit. Raise Response tokens (now %1) in Model settings "
+                                    "for longer replies.").arg(responseTokens), "warn");
                 else setStatus("Ready.");
                 refreshContextUsage();
             }

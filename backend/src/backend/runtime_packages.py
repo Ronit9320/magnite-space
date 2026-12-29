@@ -1,8 +1,7 @@
 """Optional runtime packages: a fixed catalogue, honest status, and a user-writable install location.
 
 Nothing here accepts a package name from a caller. Installs go to ``<app_home>/packages`` so the
-signed application bundle is never modified, and that directory is *appended* to ``sys.path`` so a
-bundled copy always wins over an installed one.
+signed application bundle is never modified. Only managed ML modules may override a bundled copy.
 """
 from __future__ import annotations
 
@@ -10,11 +9,14 @@ import importlib.metadata
 import importlib.util
 import os
 import platform
+import re
 import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
+from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -60,14 +62,22 @@ def packages_dir() -> Path:
 
 
 def activate() -> None:
-    """Make installed packages importable. Appended, so bundled copies are never shadowed."""
+    """Append legacy installs and enable allowlisted ML layers for this interpreter."""
+    from backend import runtime_bundles as bundles
     target = str(packages_dir())
     if target not in sys.path:
         sys.path.append(target)
     importlib.invalidate_caches()
+    bundles.runtime.activate(bundles.active())
 
 
 def installed_version(distribution: str) -> str | None:
+    from backend import runtime_bundles as bundles
+    for key, folder in bundles.active().items():
+        if distribution in bundles.DISTRIBUTIONS[key]:
+            version = bundles.runtime.versions(folder).get(distribution)
+            if version:
+                return version
     try:
         return importlib.metadata.version(distribution)
     except importlib.metadata.PackageNotFoundError:
@@ -137,6 +147,9 @@ def busy_reason() -> str:
         from backend.inference.supervisor import get_supervisor
         from backend.routes.models import _get_registry
         from backend.routes.training import _get_manager
+        from backend.routes.blueprints import blueprint_busy
+        if blueprint_busy():
+            return "Finish the active blueprint before installing packages."
         if any(job.status in ("queued", "running") for job in _get_manager().list()):
             return "Training is queued or running. Finish it before installing packages."
         if _get_registry().has_active_pulls():
@@ -156,6 +169,28 @@ def _refresh_engines() -> None:
         pass
 
 
+class DownloadProgress:
+    """Adds up pip's raw progress lines, which start again at 0 for every file."""
+    _LINE = re.compile(r"Progress (\d+) of (\d+)\s*$")
+
+    def __init__(self):
+        self.done = self._finished = self._current = self._size = 0
+        self.seen = False
+
+    def feed(self, line: str) -> bool:
+        match = self._LINE.match(line)
+        if not match:
+            return False
+        current, size = map(int, match.groups())
+        if size != self._size or current < self._current:
+            # A file that starts over after a dropped connection is not counted twice.
+            if self._current == self._size or not self._size:
+                self._finished += self._current
+        self._current, self._size, self.seen = current, size, True
+        self.done = max(self.done, self._finished + current)
+        return True
+
+
 class InstallManager:
     """One cancellable install at a time; the log is bounded and redacted before it leaves."""
     _RAW_LOG = 8192
@@ -168,13 +203,21 @@ class InstallManager:
         self._process = None
         self._id: str | None = None
         self._state = "idle"
+        self._action = None
         self._log = ""
         self._cancelled = False
+        self._phase = None
+        self._progress = DownloadProgress()
+        self._expected_bytes = None
 
     def status(self) -> dict:
         from backend.routes.system import redact_log
         with self._lock:
             return {"id": self._id, "state": self._state,
+                    "action": self._action, "restart_required": bool(self._action and self._state == "done"),
+                    "phase": self._phase if self._state == "running" else None,
+                    "done_bytes": self._progress.done if self._progress.seen else None,
+                    "total_bytes": self._expected_bytes if self._progress.seen else None,
                     "log_tail": redact_log(self._log)[-self._TAIL:]}
 
     def wait(self, timeout: float | None = None) -> None:
@@ -191,6 +234,8 @@ class InstallManager:
             raise InstallRefused(409, f"{package.label} is already installed")
         if not row["installable"]:
             raise InstallRefused(409, row["reason"] or f"{package.label} cannot be installed here")
+        if package_id == "vLLM":
+            return self.start_bundle("vllm", "install")
         installer = find_installer()
         with self._lock:
             if self._state == "running":
@@ -198,6 +243,10 @@ class InstallManager:
             busy = busy_reason()
             if busy:
                 raise InstallRefused(409, busy)
+            from backend.runtime_bundles import root
+            if (root() / "pending").exists():
+                raise InstallRefused(409, "Restart to apply pending changes first.")
+            self._action = None
             target = packages_dir()
             target.mkdir(parents=True, exist_ok=True)
             # The installer runs build scripts and downloads; it never inherits Magnite's own settings.
@@ -206,16 +255,113 @@ class InstallManager:
                       "env": env, "start_new_session": os.name == "posix"}
             self._process = self._popen(build_command(installer, package, target), **kwargs)
             self._id, self._state, self._log, self._cancelled = package_id, "running", "", False
+            self._phase, self._progress, self._expected_bytes = None, DownloadProgress(), None
             self._thread = threading.Thread(target=self._run, args=(self._process, package),
                                             name="package-install", daemon=True)
             self._thread.start()
 
+    def start_bundle(self, key: str, action: str) -> None:
+        from backend import runtime_bundles as bundles
+        from backend.routes.system import capabilities
+
+        if key not in bundles.BUDGETS or action not in ("install", "repair", "remove"):
+            raise InstallRefused(404, "Unknown runtime bundle or action")
+        with self._lock:
+            if self._state == "running":
+                raise InstallRefused(409, "An install is already running")
+            busy = busy_reason()
+            if busy:
+                raise InstallRefused(409, busy)
+            facts = capabilities()
+            layers = bundles.request(key, action, facts)
+            expected = next(row["downloadBytes"] for row in bundles.rows(facts) if row["id"] == key)
+            installer = find_installer()
+            if layers and installer is None:
+                raise InstallRefused(409, "No installer is available.")
+            self._id, self._action = key, action
+            self._state, self._log, self._cancelled = "running", "", False
+            self._phase, self._progress, self._expected_bytes = None, DownloadProgress(), None
+            self._expected_bytes = expected
+            self._thread = threading.Thread(target=self._run_bundle, args=(installer, layers),
+                                            name="bundle-install", daemon=True)
+            self._thread.start()
+
+    def _step(self, argv, label):
+        from backend import runtime_bundles as bundles
+        from backend.routes.system import redact_log
+
+        env = {k: v for k, v in os.environ.items()
+               if not k.upper().startswith(("MAGNITE_", "PIP_", "UV_", "PYTHON", "HF_"))
+               and k != "LLAMA_CPP_LIB_PATH"}
+        temporary = str(bundles.temporary_dir())
+        env.update(PIP_CONFIG_FILE=os.devnull, HF_HUB_OFFLINE="1",
+                   TMPDIR=temporary, TEMP=temporary, TMP=temporary)
+        with self._lock:
+            if self._cancelled:
+                raise InterruptedError
+            self._log = (self._log + label + "\n")[-self._RAW_LOG:]
+            if "--verify" in argv:
+                self._phase = "checking"
+            process = self._process = self._popen(
+                argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
+                env=env, start_new_session=os.name == "posix")
+        timer = threading.Timer(180 if "--verify" in argv else 7200, process.kill)
+        timer.start()
+        try:
+            for line in process.stdout or ():
+                with self._lock:
+                    if self._progress.feed(line):
+                        self._phase = "downloading"
+                        continue
+                    if line.startswith("Installing collected packages"):
+                        self._phase = "installing"
+                    self._log = (self._log + redact_log(line))[-self._RAW_LOG:]
+            if process.wait():
+                raise RuntimeError(label + " failed")
+        finally:
+            timer.cancel()
+            if hasattr(process.stdout, "close"):
+                process.stdout.close()
+            with self._lock:
+                self._process = None
+
+    def _run_bundle(self, installer, layers):
+        from backend import runtime_bundles as bundles
+
+        try:
+            base = bundles.root()
+            kept = bundles.download_cache(self._id) if layers else nullcontext()
+            with bundles.scratch(), kept, tempfile.TemporaryDirectory(prefix="stage-", dir=base) as name:
+                stage = Path(name)
+                for key, groups in layers.items():
+                    folder = stage / key
+                    folder.mkdir()
+                    for deps, specs in groups:
+                        self._step(bundles.command(installer, folder, deps, specs), "Installing " + key)
+                if layers:
+                    self._step(bundles.verify_command(stage, bundles.expected(layers)), "Verifying packages")
+                else:
+                    (stage / self._id).touch()
+                with self._lock:
+                    if self._cancelled:
+                        raise InterruptedError
+                    stage.rename(base / "pending")
+                    # Kept after a failure or cancel, so a retry does not download finished files again.
+                    shutil.rmtree(bundles.cache_dir(), ignore_errors=True)
+                    self._state = "done"
+        except Exception as exc:  # Any failure must leave the previous runtime intact.
+            with self._lock:
+                self._state = "cancelled" if self._cancelled else "failed"
+                self._log = (self._log + f"\n{type(exc).__name__}: {exc}")[-self._RAW_LOG:]
+
     def cancel(self) -> bool:
         with self._lock:
-            if self._state != "running" or self._process is None:
+            if self._state != "running":
                 return False
             self._cancelled = True
             process = self._process
+            if process is None:
+                return True
         try:
             if self._popen is subprocess.Popen and os.name == "posix":
                 os.killpg(os.getpgid(process.pid), signal.SIGTERM)   # pip build children too
@@ -253,11 +399,8 @@ class InstallManager:
             self._process = None
 
 
-_manager: InstallManager | None = None
+_manager = InstallManager()
 
 
 def get_manager() -> InstallManager:
-    global _manager
-    if _manager is None:
-        _manager = InstallManager()
     return _manager

@@ -7,10 +7,15 @@
 #include "panels/modelcard.h"
 #include "panels/chatpanel.h"
 #include "panels/chatstore.h"
+#include "panels/graphicscard.h"
+#include "panels/gpusetupdialog.h"
 #include "panels/settingspanel.h"
+#include "textformat.h"
 #include "theme.h"
 #include "widgets/busydots.h"
+#include "widgets/edgescrollbar.h"
 #include "widgets/settingssummary.h"
+#include "widgets/runtimesetup.h"
 #include "widgets/settingswindow.h"
 #include "widgets/shortcuts.h"
 #include <QApplication>
@@ -31,17 +36,22 @@
 #include <QLineEdit>
 #include <QLocale>
 #include <QMessageBox>
+#include <QPainter>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QScreen>
 #include <QScrollBar>
+#include <QSet>
 #include <QSettings>
+#include <QShortcut>
 #include <QStackedWidget>
 #include <QTabBar>
 #include <QTemporaryDir>
 #include <QThread>
 #include <QTimer>
+#include <QVBoxLayout>
+#include <QWindow>
 #include <cstdio>
 
 namespace {
@@ -73,6 +83,200 @@ int runSettingsChecks(BackendClient* client, const QString& captures) {
             ++failures;
         fprintf(stderr, "[settings-check] %s %s\n", ok ? "ok:" : "FAIL:", name);
     };
+    {
+        QTemporaryDir dir;
+        QSettings prefs(dir.filePath("launch.ini"), QSettings::IniFormat);
+        prefs.setValue("appearance/darkRefinementApplied", true);
+        check(RuntimeSetup::shouldOffer(prefs), "theme initialization does not hide first launch");
+        prefs.setValue("updates/highestSequence", 1);
+        check(!RuntimeSetup::shouldOffer(prefs), "returning users go straight to the workspace");
+        prefs.remove("updates/highestSequence");
+        RuntimeSetup probing(true);
+        int completions = 0;
+        QObject::connect(&probing, &RuntimeSetup::finished, [&](const QString& choice, bool) {
+            ++completions;
+            RuntimeSetup::remember(prefs, choice);
+        });
+        probing.findChild<QPushButton*>("primaryBtn")->click();
+        probing.setReport({});
+        probing.continueIfIdle();
+        check(completions == 1 && prefs.value("onboarding/choice") == "gguf-only" &&
+              !RuntimeSetup::shouldOffer(prefs), "skip works before a reply, persists once and ignores late results");
+        RuntimeSetup offline(true), failed(true);
+        QObject::connect(&offline, &RuntimeSetup::finished, [&] { ++completions; });
+        QObject::connect(&failed, &RuntimeSetup::finished, [&] { ++completions; });
+        offline.continueIfIdle();
+        failed.setReport({});
+        check(completions == 3, "offline and failed probes proceed without user input");
+    }
+    {
+        RuntimeSetup first(true);
+        first.resize(660, 580);
+        first.show();
+        QJsonObject gguf{{"backend", "vulkan"}, {"available", true}, {"use_gpu", false},
+                         {"card", QJsonObject{{"name", "NVIDIA GeForce RTX 4080"}}}};
+        QJsonObject bundle{{"id", "torch-cuda"}, {"label", "NVIDIA PyTorch acceleration"},
+                           {"role", "Use CUDA for Transformers, training and embeddings."},
+                           {"size_hint", "Estimated download 6 GB · 12 GB installed"},
+                           {"bundle", true}, {"installable", true}, {"state", "missing"}};
+        QJsonObject report{{"cpu", QJsonObject{{"name", "AMD Ryzen 9 7900X"}}},
+                           {"memory", QJsonObject{{"totalBytes", 34359738368.0}}},
+                           {"disk", QJsonObject{{"appHomeFreeBytes", 268435456000.0}}},
+                           {"gpus", QJsonArray{QJsonObject{{"name", "NVIDIA GeForce RTX 4080"}, {"vramBytes", 17179869184.0}}}},
+                           {"recommendations", QJsonArray{QJsonObject{{"id", "torch-cuda"}, {"recommended", true}}}},
+                           {"bundles", QJsonArray{bundle}}};
+        auto render = [&] {
+            report["engines"] = QJsonObject{{"llamacpp", gguf}, {"torch", QJsonObject{{"build", "cpu"}}}};
+            first.setReport(report);
+            pump();
+        };
+        int actions = 0;
+        QObject::connect(&first, &RuntimeSetup::installRequested, [&](const QJsonObject&) { ++actions; });
+        render();
+        auto* gpu = first.findChild<GraphicsCardView*>();
+        check(gpu->statusText().contains("Switched off"), "first launch respects disabled GGUF graphics");
+        gguf["use_gpu"] = true;
+        gguf["restart_needed"] = true;
+        render();
+        check(gpu->statusText().contains("Restart"), "setup respects a pending graphics restart");
+        gguf["restart_needed"] = false;
+        render();
+        check(gpu->statusText().contains("Vulkan") && !actions, "probing never starts a download");
+        check(TextFit::clippedText(&first).isEmpty(), "runtime setup fits the minimum workspace");
+        if (!captures.isEmpty()) {
+            QDir().mkpath(captures);
+            first.grab().save(captures + "/runtime-setup.png");
+        }
+        {
+            report["engines"] = QJsonObject{{"llamacpp", gguf},
+                                            {"torch", QJsonObject{{"build", "cpu"}, {"cudaReason", "Update your NVIDIA driver to version 580 or newer."}}}};
+            first.setReport(report);
+            bool explained = false;
+            for (auto* label : first.findChildren<QLabel*>()) explained |= label->text().endsWith("version 580 or newer.");
+            check(explained, "setup says why GPU training is not offered");
+            render();
+        }
+        {
+            // The one-time offer for people who used the app before runtime setup existed.
+            auto offered = bundle;
+            offered["downloadBytes"] = 3000000000.0;
+            offered["spaceBytes"] = 12700000000.0;
+            QJsonObject machine{{"engines", QJsonObject{{"torch", QJsonObject{{"cudaTarget", QJsonObject{{"name", "RTX <b>%2</b>"}}}}}}},
+                                {"recommendations", QJsonArray{QJsonObject{{"id", "torch-cuda"}, {"recommended", true}}}},
+                                {"bundles", QJsonArray{offered}}};
+            QTemporaryDir folder;
+            QSettings preferences(folder.filePath("offer.ini"), QSettings::IniFormat);
+            check(GpuSetupDialog::shouldAsk(preferences, machine), "an existing NVIDIA user is offered GPU training");
+            check(!GpuSetupDialog::shouldAsk(preferences, {}), "no report, no offer");
+            preferences.setValue("onboarding/completedVersion", "1");
+            check(!GpuSetupDialog::shouldAsk(preferences, machine), "people who saw first-launch setup are not asked again");
+            preferences.clear();
+            preferences.setValue("gpu/setupOffered", true);
+            check(!GpuSetupDialog::shouldAsk(preferences, machine), "the offer appears once");
+            preferences.clear();
+            auto blocked = machine;
+            offered["installable"] = false;
+            blocked["bundles"] = QJsonArray{offered};
+            check(!GpuSetupDialog::shouldAsk(preferences, blocked), "no offer when it cannot be installed");
+            check(GpuSetupDialog::trainingOnProcessor(machine) && !GpuSetupDialog::trainingOnProcessor(blocked),
+                  "New training run speaks up while GPU support can be installed");
+            offered["state"] = "outdated";
+            offered["repairable"] = true;
+            blocked["bundles"] = QJsonArray{offered};
+            check(GpuSetupDialog::trainingOnProcessor(blocked) && !GpuSetupDialog::shouldAsk(preferences, blocked),
+                  "after an update, New training run says GPU support is not in use, without the one-time offer");
+            GpuSetupDialog dialog(nullptr, machine);
+            auto* body = dialog.findChild<QLabel*>("appMessageBody");
+            check(body && body->textFormat() == Qt::PlainText &&
+                      body->text() == "Magnite Space found your RTX <b>%2</b>. With GPU support installed, training and adapters run "
+                                      "on it instead of the processor. The download is about 3 GB and needs 12.7 GB of free space. "
+                                      "You can keep using the app while it downloads.",
+                  "the offer names the card and the real sizes as plain text");
+            QPushButton* later = nullptr;
+            for (auto* button : dialog.findChildren<QPushButton*>())
+                if (button->text() == "Not now") later = button;
+            check(later && later->isDefault() && !dialog.acceptButton()->isDefault() && dialog.acceptButton()->text() == "Install",
+                  "Enter does not start a download by accident");
+            dialog.show();
+            pump();
+            check(TextFit::clippedText(&dialog).isEmpty(), "the offer fits its dialog");
+            if (!captures.isEmpty()) dialog.grab().save(captures + "/gpu-setup-offer.png");
+        }
+        RuntimeSetup focused(false);
+        focused.setFeature("rag");
+        auto knowledge = bundle;
+        knowledge["id"] = "rag";
+        knowledge["label"] = "Knowledge and PDF support";
+        auto features = report;
+        features["bundles"] = QJsonArray{bundle, knowledge};
+        focused.setReport(features);
+        const auto cards = focused.findChildren<QFrame*>("settingsPackageCard");
+        check(cards.size() == 1 && cards.first()->property("packageId") == "rag",
+              "Knowledge setup only offers its own bundle");
+        focused.setReport(report);
+        check(focused.findChildren<QFrame*>("settingsPackageCard").isEmpty(),
+              "missing feature never offers a different download");
+        bool left = false;
+        QObject::connect(&first, &RuntimeSetup::finished, [&] { left = true; });
+        auto action = [&](const QString& kind) -> QPushButton* {
+            for (auto* button : first.findChildren<QPushButton*>())
+                if (button->property("packageButton").toString() == kind) return button;
+            return nullptr;
+        };
+        if (auto* install = action("install")) install->click();
+        first.continueIfIdle();
+        check(actions == 1 && !left, "a late Hub failure cannot dismiss a chosen install");
+        first.setJob({{"state", "running"}, {"id", "torch-cuda"}, {"log_tail", "Downloading"}});
+        check(action("cancel") && !action("install"), "first launch exposes cancellation during install");
+        first.setJob({{"state", "failed"}, {"id", "torch-cuda"}, {"log_tail", "Offline"}});
+        check(action("install") && action("install")->text() == "Retry", "a failed bundle can be retried");
+        first.setJob({{"state", "done"}, {"id", "torch-cuda"}, {"restart_required", true}});
+        bundle["state"] = "pending";
+        bundle["installable"] = false;
+        report["bundles"] = QJsonArray{bundle};
+        render();
+        check(!action("install"), "staged downloads cannot be installed twice");
+        {
+            auto* restart = first.findChild<QPushButton*>("runtimeRestart");
+            int asked = 0;
+            QObject::connect(&first, &RuntimeSetup::restartRequested, [&] { ++asked; });
+            auto said = [&](const QString& text) {
+                for (auto* label : first.findChildren<QLabel*>())
+                    if (label->isVisible() && label->text() == text) return true;
+                return false;
+            };
+            check(restart && restart->isVisible() && restart->text() == "Restart now" &&
+                      said("Restart the local service to finish."),
+                  "a staged change offers Restart now, without closing the app");
+            if (restart) restart->click();
+            check(asked == 1 && !left, "Restart now asks for the restart and keeps setup open");
+            first.restarting();
+            check(restart && !restart->isVisible() && said("Restarting the local service…"), "setup says the service is restarting");
+            report["bundles"] = QJsonArray{};
+            render();
+            check(restart && !restart->isVisible(), "nothing to apply, no Restart now");
+            auto recovering = bundle;
+            recovering["state"] = "installed";
+            recovering["restart"] = true;
+            report["bundles"] = QJsonArray{recovering};
+            render();
+            check(restart && restart->isVisible(), "a runtime that waits for recovery offers Restart now too");
+            report["bundles"] = QJsonArray{bundle};
+        }
+        first.probing();
+        first.setJob({{"state", "idle"}});
+        bundle["state"] = "missing";
+        bundle["reason"] = "Insufficient or unknown free disk space.";
+        report["bundles"] = QJsonArray{bundle};
+        render();
+        QStringList visible;
+        for (auto* label : first.findChildren<QLabel*>())
+            if (label->isVisible()) visible << label->text();
+        check(!action("install") && visible.join(" ").contains("6 GB") &&
+              visible.join(" ").contains("free disk space"), "reconnection rechecks eligibility and explains disk limits");
+        first.findChild<QPushButton*>("primaryBtn")->click();
+        check(left, "a restart is never forced by setup");
+    }
     {
         // Storage capacity bar: Models | Workspace | Other used | Free, all measured, never guessed.
         constexpr double GiB = 1073741824.0;
@@ -130,6 +334,55 @@ int runSettingsChecks(BackendClient* client, const QString& captures) {
               "only a missing, installable package offers Install");
         summary.installButton("torch")->click();
         check(installed == "torch", "Install hands the chosen package to the panel");
+        auto bundle = row("training", "installed", "5.0.1", "", false);
+        bundle["bundle"] = true;
+        bundle["repairable"] = true;
+        bundle["removable"] = true;
+        summary.setPackages({bundle});
+        auto clickBundle = [&](const QString& action) {
+            for (auto* b : summary.findChildren<QPushButton*>()) {
+                if (b->property("packageButton").toString() == action) {
+                    b->click();
+                    return true;
+                }
+            }
+            return false;
+        };
+        summary.setInstallHandlers([&](const QJsonObject& item) { installed = item["action"].toString(); },
+                                   [&] { cancelled = "cancel"; });
+        check(clickBundle("repair") && installed == "repair", "a managed bundle offers repair");
+        check(clickBundle("remove") && installed == "remove", "a managed bundle offers removal");
+        bundle["state"] = "outdated";
+        bundle["reason"] = "Update this to match the new version of Magnite Space.";
+        summary.setPackages({bundle});
+        {
+            QStringList verbs, notes;
+            for (auto* b : summary.findChildren<QPushButton*>())
+                if (!b->property("packageButton").toString().isEmpty()) verbs << b->text();
+            for (auto* note : summary.findChildren<QLabel*>("settingsPackageNote")) notes << note->text();
+            check(summary.packageStatus("training") == "Update needed" && verbs == QStringList{"Update", "Remove"} &&
+                      notes.contains(bundle["reason"].toString()),
+                  "a bundle from an earlier version offers Update and says why");
+            check(clickBundle("repair") && installed == "repair", "Update replaces the outdated bundle");
+        }
+        bundle["state"] = "pending";
+        bundle["reason"] = "Restart required";
+        summary.setPackages({bundle});
+        check(summary.packageStatus("training") == "Restart required" && !clickBundle("repair"),
+              "staged changes wait for restart");
+        check(!clickBundle("restart"), "no Restart now where nobody handles it");
+        bool restarted = false;
+        summary.setRestartHandler([&] { restarted = true; });
+        summary.setPackages({bundle});
+        check(clickBundle("restart") && restarted, "a staged change in Diagnostics can restart the local service");
+        restarted = false;
+        bundle["state"] = "installed";
+        bundle["restart"] = true;
+        bundle["repairable"] = false;
+        bundle["removable"] = false;
+        summary.setPackages({bundle});
+        check(clickBundle("restart") && restarted, "Diagnostics offers the restart that recovers a runtime");
+        summary.setPackages(rows);
         summary.setInstallJob(QJsonObject{{"id", "torch"}, {"state", "running"}, {"log_tail", ""}});
         check(summary.packageStatus("torch") == "Installing…" && summary.cancelButton() && !summary.installButton("torch"),
               "a running install shows progress and Cancel instead of Install");
@@ -141,6 +394,27 @@ int runSettingsChecks(BackendClient* client, const QString& captures) {
             auto* busyText = busy ? busy->findChild<QLabel*>("busyMessageText") : nullptr;
             check(!indeterminate && busy && !busy->isHidden() && busyText && busyText->text() == "Installing torch…",
                   "a running install names the work beside busy dots, not an endless bar");
+        }
+        {
+            QJsonObject job{{"id", "torch"}, {"state", "running"}, {"log_tail", ""}, {"phase", "downloading"},
+                            {"done_bytes", 1200000000.0}, {"total_bytes", 3000000000.0}};
+            summary.setInstallJob(job);
+            check(summary.packageStatus("torch") == "Downloading · 1.2 of about 3.0 GB", "a download shows how far it is");
+            const QPointer<QPushButton> cancel = summary.cancelButton();
+            job["done_bytes"] = 1400000000.0;
+            summary.setInstallJob(job);
+            check(summary.packageStatus("torch") == "Downloading · 1.4 of about 3.0 GB" && cancel &&
+                      cancel == summary.cancelButton(),
+                  "progress updates in place and keeps the same Cancel button");
+            job["done_bytes"] = 3100000000.0;
+            summary.setInstallJob(job);
+            check(summary.packageStatus("torch") == "Downloading · 3.1 of about 3.1 GB", "a low estimate never reads as over 100%");
+            job["phase"] = "installing";
+            summary.setInstallJob(job);
+            check(summary.packageStatus("torch") == "Installing…", "unpacking follows the download");
+            job["phase"] = "checking";
+            summary.setInstallJob(job);
+            check(summary.packageStatus("torch") == "Checking…", "the final check is named");
         }
         summary.cancelButton()->click();
         check(cancelled == "cancel", "Cancel reaches the panel");
@@ -319,21 +593,141 @@ int runSettingsChecks(BackendClient* client, const QString& captures) {
     QWidget workspace;
     workspace.resize(1280, 820);
     workspace.show();
+    // Parent the panel before processing events so it inherits its window’s theme.
     SettingsWindow window(&panel, &workspace);
+    {
+        // A terminal backend failure removes the startup page during the nested confirmation loop.
+        BackendClient reconnect;
+        reconnect.setBaseUrl(client->baseUrl());
+        SettingsPanel controller;
+        controller.setBackendClient(&reconnect);
+        auto* page = new QWidget(&workspace);
+        auto* setup = controller.createRuntimeSetup(true, page);
+        bool checked = false;
+        QTimer::singleShot(0, setup, [&] {
+            auto* confirmation = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            if (!confirmation) return;
+            checked = true;
+            const bool stable = confirmation->parentWidget() == &workspace;
+            check(stable, "install confirmation is owned by the surviving workspace window");
+            reconnect.setBaseUrl({});
+            check(!confirmation->isVisible(), "disconnect dismisses setup confirmation before page teardown");
+            if (confirmation->isVisible()) confirmation->reject();
+            if (stable) delete page;
+        });
+        setup->installRequested({{"id", "rag"}, {"bundle", true}, {"label", "Knowledge"}});
+        check(checked, "a bundle always requires confirmation");
+    }
+    {
+        bool asked = false, progress = false;
+        QTimer::singleShot(400, &panel, [&] {
+            auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            if (!dialog) return;
+            asked = dialog->objectName() == "appMessageDialog";
+            for (auto* button : dialog->findChildren<QPushButton*>())
+                if (button->property("packageButton").toString() == "cancel") {
+                    progress = true;
+                    button->click();
+                    break;
+                }
+            pump(300);
+            dialog->reject();
+        });
+        panel.installGpuTraining(&workspace, {{"id", "torch-cuda"}, {"bundle", true}, {"label", "NVIDIA PyTorch acceleration"}});
+        check(!asked && progress, "accepting the offer installs at once and shows its progress");
+        pump(300);
+        QString sentence;
+        QTimer::singleShot(0, &panel, [&] {
+            auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            if (!dialog) return;
+            if (auto* body = dialog->findChild<QLabel*>("appMessageBody")) sentence = body->text();
+            dialog->reject();
+        });
+        auto* sized = panel.createRuntimeSetup(true, &workspace);
+        sized->installRequested({{"id", "rag"}, {"bundle", true}, {"label", "Knowledge"},
+                                 {"size_hint", "Estimated download 3 GB · 5.7 GB installed"}});
+        delete sized;
+        check(sentence.contains("(estimated download 3 GB · 5.7 GB installed)"), "the confirmation keeps the units as written");
+        auto* first = panel.createRuntimeSetup(true, &workspace);
+        QString choice;
+        QObject::connect(first, &RuntimeSetup::finished, [&](const QString& id) { choice = id; });
+        answer("Install");
+        first->installRequested({{"id", "rag"}, {"bundle", true}, {"label", "Knowledge"}});
+        first->findChild<QPushButton*>("primaryBtn")->click();
+        check(choice == "rag", "Continue records consent even before the installer acknowledges the request");
+        delete first;
+        auto* reopened = panel.createRuntimeSetup(false, &workspace);
+        pump(500);
+        QPushButton* cancel = nullptr;
+        for (auto* button : reopened->findChildren<QPushButton*>())
+            if (button->property("packageButton").toString() == "cancel") cancel = button;
+        check(cancel, "immediate setup re-entry retains the running package and cancellation");
+        if (cancel) cancel->click();
+        else reopened->cancelRequested();
+        pump(400);
+        delete reopened;
+    }
     window.openSettings();
     pump();
-    check(window.isModal() && window.isVisible() && panel.isVisible(),
-          "settings opens as a modal native utility window");
+    check(!window.isWindow() && window.isVisible() && panel.isVisible() && window.parentWidget() == &workspace,
+          "settings opens inside the workspace window");
+    {
+        auto* setupButton = panel.findChild<QPushButton*>("openRuntimeSetup");
+        check(setupButton, "Runtime can reopen optional setup");
+        if (setupButton) {
+            panel.selectCategory(3);
+            QTimer::singleShot(300, &panel, [&] {
+                auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+                if (!dialog) return;
+                auto* setup = dialog->findChild<QFrame*>("runtimeSetup");
+                auto* graphics = setup ? setup->findChild<GraphicsCardView*>() : nullptr;
+                check(graphics && graphics->statusText().contains("Vulkan"), "setup reports existing Vulkan support");
+                QStringList lines;
+                if (setup)
+                    for (auto* line : setup->findChildren<QLabel*>()) lines << line->text();
+                check(lines.join(" ").contains("PyTorch") && lines.join(" ").contains("Test CPU"),
+                      "setup shows hardware and PyTorch separately");
+                check(lines.contains("Recommended"), "setup marks the recommended optional download");
+                auto findAction = [&](const QString& action) -> QPushButton* {
+                    for (auto* button : dialog->findChildren<QPushButton*>())
+                        if (button->property("packageButton").toString() == action) return button;
+                    return nullptr;
+                };
+                auto* install = findAction("install");
+                check(install, "setup offers an eligible bundle");
+                if (install) {
+                    answer("Cancel");
+                    install->click();
+                    pump(200);
+                    check(!findAction("cancel"), "declining setup confirmation starts no job");
+                    if (auto* optedIn = findAction("install")) {
+                        answer("Install");
+                        optedIn->click();
+                        pump(400);
+                        auto* cancel = findAction("cancel");
+                        check(cancel, "confirmed setup uses the shared installer");
+                        if (cancel) cancel->click();
+                        pump(400);
+                        check(findAction("install"), "setup allows a retry after cancellation");
+                    }
+                }
+                auto* done = dialog->findChild<QPushButton*>("primaryBtn");
+                check(done && done->isEnabled(), "setup can close without an install");
+                if (done) done->click();
+                else dialog->reject();
+            });
+            setupButton->click();
+            panel.selectCategory(0);
+        }
+    }
     {
         // 1180 × 820 for long lists (the old size was 960 × 720), or as much of it as the
-        // workspace and the screen leave, never below its minimum size: the offscreen screen CI
-        // runs on is only 800 × 800.
-        const QRect screen = workspace.screen()->availableGeometry();
-        const QSize room(qMin(workspace.width() - 40, screen.width() - 32), qMin(workspace.height() - 40, screen.height() - 32));
+        // workspace leaves, never below its minimum size.
+        const QSize room = workspace.size() - QSize(40, 40);
         const QSize wanted = QSize(1180, 820).boundedTo(room).expandedTo(window.minimumSize());
         auto text = [](const QSize& size) { return QString("%1 × %2").arg(size.width()).arg(size.height()); };
-        check(window.size() == wanted, ("settings opens at 1180 × 820, or the room the workspace and screen leave: " +
-                                        text(window.size()) + " on a " + text(screen.size()) + " screen, wanted " + text(wanted))
+        check(window.size() == wanted, ("settings opens at 1180 × 820, or the room the workspace leaves: " +
+                                        text(window.size()) + " in " + text(workspace.size()) + ", wanted " + text(wanted))
                                            .toUtf8().constData());
     }
     auto* pages = panel.findChild<QStackedWidget*>("settingsPages");
@@ -424,6 +818,56 @@ int runSettingsChecks(BackendClient* client, const QString& captures) {
         pump(100);
     check(client && client->isReady(), "fixture backend is connected for the runtime-package flow");
     if (client && client->isReady()) {
+        {   // Settings → Runtime → Graphics card, from the service and with every state it can report.
+            panel.showGraphicsCard();
+            panel.refreshDetails();
+            pump(400);
+            auto* view = panel.findChild<GraphicsCardView*>();
+            check(view && view->property("searchHit").toBool(), "graphics help targets the existing GGUF card");
+            auto* toggle = panel.findChild<QCheckBox*>("useGpuToggle");
+            check(view && toggle, "Runtime has a graphics card section");
+            if (view && toggle) {
+                check(view->cardName() == "AMD Radeon RX 7800 XT" &&
+                          view->statusText() == "GGUF models run on this card (Vulkan)." && toggle->isEnabled() &&
+                          toggle->isChecked(), "the section names the card and what runs on it");
+                int saved = 0;
+                const auto link = QObject::connect(&panel, &SettingsPanel::settingsChanged, &panel, [&saved] { ++saved; });
+                toggle->setChecked(false);
+                check(!QSettings().value("engine/useGpu", true).toBool() && saved == 1 &&
+                          view->statusText() == "Switched off. GGUF models run on the processor.",
+                      "switching the card off saves and says so at once");
+                toggle->setChecked(true);
+                QObject::disconnect(link);
+                const auto state = [&](const char* json) { view->setState(QJsonDocument::fromJson(json).object()); };
+                state(R"({"card":{"name":"RTX <b>3050</b>"},"llama":"cpu","use_gpu":true,"restart_needed":true})");
+                check(view->statusText() == "Restart Magnite Space to use this card." && view->cardName() == "RTX <b>3050</b>",
+                      "a card switched on after the start asks for a restart, and its name is plain text");
+                {   // Switched off, saved, and the app started again: the sentence follows the switch, not the default.
+                    QSettings().setValue("engine/useGpu", false);
+                    SettingsPanel again;
+                    auto* fresh = again.findChild<GraphicsCardView*>();
+                    fresh->setState(QJsonDocument::fromJson(R"({"card":{"name":"RTX 3050"},"llama":"cpu","use_gpu":false,"restart_needed":true})").object());
+                    check(fresh->statusText() == "Switched off. GGUF models run on the processor.",
+                          "a card switched off before the start reads as switched off");
+                    again.findChild<QCheckBox*>("useGpuToggle")->setChecked(true);
+                    check(fresh->statusText() == "Restart Magnite Space to use this card.",
+                          "switching it on then asks for a restart at once");
+                    QSettings().setValue("engine/useGpu", true);
+                }
+                state(R"({"card":{"name":"RTX 3050"},"llama":"cpu","use_gpu":true,"restart_needed":false})");
+                check(view->statusText().contains("cannot use this card"), "an installation without card support says so");
+                state(R"({"card":null,"llama":"cpu","use_gpu":true,"restart_needed":false})");
+                check(view->cardName() == "No supported graphics card found" &&
+                          view->statusText() == "Models run on the processor." && !toggle->isEnabled(),
+                      "without a card there is nothing to switch");
+                panel.refreshDetails();
+                pump(400);
+                check(toggle->isEnabled(), "a card found later enables the switch");
+                check(TextFit::clippedText(view).isEmpty(), "the graphics card text is not cut off");
+            }
+            check(isGraphicsCard("VULKAN") && isGraphicsCard("CUDA") && !isGraphicsCard("SYSTEM"),
+                  "the Model Hub counts any vendor's card as a graphics card");
+        }
         // The panel end to end: confirm, install, see progress, cancel.
         panel.selectCategory(6);
         panel.refreshDetails();
@@ -446,6 +890,18 @@ int runSettingsChecks(BackendClient* client, const QString& captures) {
             pump(800);
             check(packages->packageStatus("torch") == "Not installed" && !packages->cancelButton(),
                   "cancelling returns the package to not installed");
+        }
+        check(packages && packages->installButton("rag"), "Diagnostics offers eligible bundles");
+        if (packages && packages->installButton("rag")) {
+            answer("Install");
+            packages->installButton("rag")->click();
+            pump(500);
+            check(packages->packageStatus("rag") == "Installing…" && packages->cancelButton(),
+                  "confirmed bundle starts through its own endpoint");
+            if (packages->cancelButton())
+                packages->cancelButton()->click();
+            pump(800);
+            check(packages->packageStatus("rag") == "Not installed", "bundle cancellation is reflected");
         }
         panel.selectCategory(0);
     }
@@ -675,6 +1131,7 @@ int runSettingsChecks(BackendClient* client, const QString& captures) {
           "confirmed bulk deletion updates the store and current chat");
     preferences.setValue("storage/dataDir", data.path());
     preferences.setValue("updates/highestSequence", 88);
+    preferences.setValue("gpu/setupOffered", true);
     panel.selectCategory(0);
     answer("Cancel");
     panel.findChild<QPushButton*>("resetPreferencesButton")->click();
@@ -682,7 +1139,7 @@ int runSettingsChecks(BackendClient* client, const QString& captures) {
           "cancelling preference reset preserves values");
     answer("Reset preferences");
     panel.findChild<QPushButton*>("resetPreferencesButton")->click();
-    check(!preferences.contains("chat/sendKey") &&
+    check(!preferences.contains("chat/sendKey") && !preferences.contains("gpu/setupOffered") &&
               preferences.value("storage/dataDir") == data.path() &&
               preferences.value("updates/highestSequence").toInt() == 88,
           "reset preserves storage and updater trust state");
@@ -703,5 +1160,236 @@ int runSettingsChecks(BackendClient* client, const QString& captures) {
     Theme::applyPreferences();
     Theme::setDark(wasDark);
     fprintf(stderr, "[settings-check] %s (%d failures)\n", failures ? "FAIL" : "PASS", failures);
+    return failures;
+}
+
+int runSettingsThemeChecks(const QString& captures) {
+    int failures = 0;
+    QSettings preferences;
+    const QVariant storedMode = preferences.value("appearance/themeMode");
+    const bool wasDark = Theme::isDark();
+    // Cards and section headings that do not show the current theme's colours, on one page.
+    const auto stale = [](QWidget* page) {
+        QStringList found;
+        const auto differs = [](const QColor& a, const QColor& b) {
+            return qAbs(a.red() - b.red()) + qAbs(a.green() - b.green()) + qAbs(a.blue() - b.blue()) > 12;
+        };
+        for (auto* frame : page->findChildren<QFrame*>()) {
+            const QString name = frame->objectName();
+            if (name != "settingsCard" && name != "settingsStorageOverview") continue;
+            if (!frame->isVisible() || frame->width() < 20 || frame->height() < 20) continue;
+            const QImage image = frame->grab().toImage();
+            const qreal ratio = image.devicePixelRatio();
+            const QColor fill = image.pixelColor(int(6 * ratio), int(9 * ratio))   /* above the first row, clear of the dividers */;
+            if (differs(fill, QColor(Theme::surfaceFill()))) found << name + " is " + fill.name();
+        }
+        for (auto* heading : page->findChildren<QLabel*>("settingsSectionTitle"))
+            if (heading->isVisible() && differs(heading->palette().color(QPalette::WindowText), QColor(Theme::textPrimary())))
+                found << "heading \"" + heading->text() + "\" is " + heading->palette().color(QPalette::WindowText).name();
+        return found;
+    };
+    enum Way { OnThePage, OnAppearance, Closed };
+    const QStringList ways{"that page open", "Appearance open", "Settings closed"};
+    for (const bool startDark : {true, false})
+        for (const bool animate : {false, true})
+            for (const int way : {OnThePage, OnAppearance, Closed})
+                for (const bool visited : {true, false}) {
+                    if (way == OnThePage && !visited) continue;
+                    if (animate && way != OnAppearance) continue;   // the fade is the same whatever is open
+                    preferences.setValue("appearance/themeMode", startDark ? "dark" : "light");
+                    Theme::applyPreferences();
+                    QWidget workspace;
+                    workspace.resize(1280, 820);
+                    auto* panel = new SettingsPanel;
+                    SettingsWindow window(panel, &workspace);
+                    workspace.show();
+                    pump(30);
+                    auto* pages = panel->findChild<QStackedWidget*>("settingsPages");
+                    if (visited) {
+                        window.openSettings();
+                        for (int page = 0; page < pages->count(); ++page) {
+                            panel->selectCategory(page);
+                            pump(10);
+                        }
+                        panel->selectCategory(way == OnThePage ? 4 : 1);
+                        pump(30);
+                    }
+                    if (way == Closed) window.hide();
+                    else window.openSettings();
+                    preferences.setValue("appearance/themeMode", startDark ? "light" : "dark");
+                    Theme::applyPreferences(animate);
+                    pump(animate ? Theme::motionThemeMs() + 80 : 30);
+                    window.openSettings();
+                    QStringList found;
+                    for (int page = 0; page < pages->count(); ++page) {
+                        panel->selectCategory(page);
+                        for (int tab = 0; tab < (page == 4 ? 3 : 1); ++tab) {
+                            if (page == 4) panel->selectStorageTab(tab);
+                            pump(20);
+                            for (const auto& problem : stale(pages->currentWidget()))
+                                found << QString("page %1 tab %2: %3").arg(page).arg(tab).arg(problem);
+                        }
+                    }
+                    for (auto* widget : panel->findChildren<QWidget*>())
+                        if (widget->styleSheet().size() > 2000)
+                            found << QString("%1 %2 keeps its own copy of the theme").arg(widget->metaObject()->className(), widget->objectName());
+                    if (!captures.isEmpty() && animate) {
+                        QDir().mkpath(captures);
+                        panel->selectCategory(4);
+                        panel->selectStorageTab(0);
+                        pump(40);
+                        window.grab().save(captures + QString("/settings-theme-%1-%2-%3.png")
+                                                          .arg(startDark ? "to-light" : "to-dark").arg(way).arg(visited));
+                    }
+                    if (!found.isEmpty()) ++failures;
+                    fprintf(stderr, "[settings-theme] %s %s to %s, %s, %s, %s%s%s\n", found.isEmpty() ? "ok:" : "FAIL:",
+                            startDark ? "dark" : "light", startDark ? "light" : "dark", qPrintable(ways[way]),
+                            visited ? "pages seen before" : "pages never seen", animate ? "animated" : "instant",
+                            found.isEmpty() ? "" : " -> ", qPrintable(found.join("; ")));
+                    window.hide();
+                }
+    if (storedMode.isValid()) preferences.setValue("appearance/themeMode", storedMode);
+    else preferences.remove("appearance/themeMode");
+    Theme::applyPreferences();
+    Theme::setDark(wasDark);
+    fprintf(stderr, "[settings-theme] %s (%d failures)\n", failures ? "FAIL" : "PASS", failures);
+    return failures;
+}
+
+int runSettingsFrameChecks(const QString& captures) {
+    int failures = 0;
+    auto check = [&](bool ok, const QString& name) {
+        if (!ok) ++failures;
+        fprintf(stderr, "[settings-frame] %s %s\n", ok ? "ok:" : "FAIL:", qPrintable(name));
+    };
+    {
+        // A widget shown before it has a parent is a window for a moment; placed inside another it follows theme changes.
+        const bool dark = Theme::isDark();
+        QWidget host;
+        auto* layout = new QVBoxLayout(&host);
+        auto* early = new QFrame;
+        early->setObjectName("settingsCard");
+        early->setFixedSize(80, 40);
+        early->show();
+        pump(20);
+        layout->addWidget(early);
+        host.show();
+        pump(20);
+        Theme::setDark(!dark);
+        pump(20);
+        check(early->styleSheet().isEmpty() && early->grab().toImage().pixelColor(40, 20) == QColor(Theme::surfaceFill()),
+              "a widget shown before it was placed in a window still follows a theme change");
+        Theme::setDark(dark);
+    }
+    QWidget workspace;
+    workspace.resize(1280, 820);
+    auto* behind = new QLineEdit(&workspace);
+    behind->setGeometry(4, 4, 160, 30);
+    auto* workspaceFind = new QShortcut(QKeySequence::Find, &workspace);
+    auto* off = new QShortcut(QKeySequence("Ctrl+J"), &workspace);
+    off->setEnabled(false);
+    auto* list = new QScrollArea(&workspace);
+    list->setGeometry(900, 0, 380, 820);
+    auto* rows = new QWidget;
+    rows->setFixedSize(300, 4000);
+    list->setWidget(rows);
+    auto* edge = EdgeScrollBar::attach(list);
+    auto* panel = new SettingsPanel;
+    SettingsWindow window(panel, &workspace);
+    workspace.show();
+    workspace.activateWindow();
+    pump();
+    behind->setFocus();
+    pump(20);
+    check(behind->hasFocus(), "the workspace field has focus before Settings opens");
+    const auto windowsBefore = QGuiApplication::topLevelWindows().size();
+    window.openSettings();
+    panel->selectCategory(4);
+    pump();
+    check(window.isVisible() && !window.isWindow() && !window.windowHandle() &&
+              QGuiApplication::topLevelWindows().size() == windowsBefore,
+          "opening Settings creates no window that a title bar could be put on");
+    check(window.geometry().center() == workspace.rect().center() && workspace.rect().contains(window.geometry()),
+          "Settings is centred inside the workspace");
+    const auto inside = [&] {
+        auto* focus = QApplication::focusWidget();
+        return focus && (focus == &window || window.isAncestorOf(focus));
+    };
+    check(inside(), "focus moves into Settings");
+    for (const bool next : {true, false}) {
+        QSet<QWidget*> seen;
+        bool stayed = true;
+        for (int i = 0; i < 60; ++i) {
+            key(QApplication::focusWidget(), next ? Qt::Key_Tab : Qt::Key_Backtab, next ? Qt::NoModifier : Qt::ShiftModifier);
+            stayed = stayed && inside();
+            seen << QApplication::focusWidget();
+        }
+        check(stayed && seen.size() > 8, QString("%1 goes round inside Settings (%2 controls)").arg(next ? "Tab" : "Shift+Tab").arg(seen.size()));
+    }
+    behind->setFocus();
+    pump();
+    check(inside(), "a workspace field that asks for focus does not take typing away");
+    check(!workspaceFind->isEnabled(), "workspace shortcuts rest while Settings is open");
+    auto* hit = workspace.childAt(behind->geometry().center());
+    check(hit && hit != behind && hit->property("inWindowDialog").toBool(), "clicks beside Settings land on the scrim");
+    {
+        const QImage image = workspace.grab().toImage();
+        const qreal ratio = image.devicePixelRatio();
+        const auto at = [&](QPoint p) { return image.pixelColor(int(p.x() * ratio), int(p.y() * ratio)); };
+        const QPoint corner = window.geometry().topLeft();
+        check(at(corner) == at(corner - QPoint(3, 3)), "outside the rounded corners the scrim shows, not a square edge");
+        check(at(corner + QPoint(40, 6)) == QColor(Theme::surfaceFill()), "the surface itself is opaque");
+        if (!captures.isEmpty()) {
+            QDir().mkpath(captures);
+            image.save(captures + "/settings-in-window.png");
+        }
+        // Beside the dialog nothing may change, however the page is painted: rendered into a painter as --film does, and mid-fade.
+        const QRect beside(window.geometry().right() + 4, 200, 1, workspace.height() - 260);
+        const auto spills = [&](const QImage& other) {
+            for (int y = beside.top(); y < beside.bottom(); y += 5)
+                if (other.pixelColor(int(beside.x() * ratio), int(y * ratio)) != at({beside.x(), y})) return true;
+            return false;
+        };
+        QPixmap film(image.size());
+        film.setDevicePixelRatio(ratio);
+        film.fill(Qt::black);
+        {
+            QPainter painter(&film);
+            workspace.render(&painter, QPoint(), QRegion(), QWidget::DrawWindowBackground | QWidget::DrawChildren);
+        }
+        check(!spills(film.toImage()), "the page stays inside Settings when the window is filmed");
+        auto* effect = panel->findChild<QGraphicsOpacityEffect*>();
+        effect->setEnabled(true);
+        effect->setOpacity(.5);
+        const QImage fading = workspace.grab().toImage();
+        effect->setOpacity(1);
+        effect->setEnabled(false);
+        check(!spills(fading), "the page stays inside Settings while it fades in");
+    }
+    workspace.resize(1100, 700);
+    pump();
+    check(window.geometry().center() == workspace.rect().center() && workspace.rect().contains(window.geometry()),
+          "Settings stays centred when the workspace is resized");
+    {
+        // A list that grows behind Settings (a reply still arriving) places its bar again.
+        rows->setFixedSize(300, 6000);
+        pump();
+        const auto* bar = edge->bar();
+        QWidget* over = workspace.childAt(bar->geometry().center());
+        check(bar->isVisible() && bar->parentWidget() == &workspace && over && over != bar && over->property("inWindowDialog").toBool(),
+              "the workspace's scroll bar stays under the scrim");
+    }
+    key(QApplication::focusWidget(), Qt::Key_Escape);
+    pump();
+    check(!window.isVisible() && behind->hasFocus() && workspaceFind->isEnabled() && !off->isEnabled() &&
+              workspace.childAt(behind->geometry().center()) == behind,
+          "Escape closes Settings and gives the workspace its focus, shortcuts and clicks back");
+    window.openSettings();
+    pump(20);
+    check(window.isVisible() && inside(), "Settings opens again");
+    window.hide();
+    pump(20);
+    check(workspaceFind->isEnabled(), "hiding it directly restores the workspace too");
+    fprintf(stderr, "[settings-frame] %s (%d failures)\n", failures ? "FAIL" : "PASS", failures);
     return failures;
 }

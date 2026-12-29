@@ -6,7 +6,7 @@ build is planned for a later release. You approve the installer once. Updates
 installed from inside the app don't show these warnings again.
 
 Only install a copy downloaded from the
-[project's GitHub releases](https://github.com/Ronit9320/magnite_llm/releases),
+[project's GitHub releases](https://github.com/Ronit9320/magnite-space/releases),
 and compare its checksum with the release's `SHA256SUMS` first. In PowerShell:
 
 ```powershell

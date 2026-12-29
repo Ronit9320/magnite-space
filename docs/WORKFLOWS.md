@@ -2,11 +2,10 @@
 
 These instructions describe the current app. Use the [example inputs](../examples/README.md)
 for a small walkthrough; they are format demonstrations, not a useful training corpus.
-The sidebar opens Model hub, Library, Training, Docs and your conversations;
-Chat and Knowledge (document retrieval) live in Conversation, and Settings opens
-in its own window. That is what the v0.2-preview packages
-contain. Builds with Blueprints and Tool mode switched on (the `dev` branch) also
-show a Blueprints workspace, where workflows live in projects, and Tool mode in Chat; see
+The sidebar opens Home, Chat, Models (Library, Discover and Downloads), Training and
+Blueprints, with your recent work below. Knowledge (document retrieval) and Tool mode
+live in Chat, workflows live in Blueprints projects, and Settings opens
+in its own window. For Blueprints and Tool mode see
 the [Blueprints guide](BLUEPRINTS.md).
 
 ## Download, load, and chat
@@ -22,6 +21,15 @@ the [Blueprints guide](BLUEPRINTS.md).
    llama.cpp; transformer weights use torch/vLLM.
 4. Send a short prompt. Enter sends; Shift+Enter inserts a newline.
 5. Stop generation before switching models. Unload to release the inference model.
+
+A reply can be at most **Response tokens** long (Model settings, 256 at first). When one
+stops at that limit, a notice above the message box says so; raise the limit and retry.
+A thinking model can use the whole limit before it answers.
+
+**Settings → Runtime → Context size** sets how much text the next model you load can read
+at once: the conversation, attached files and the reply together. Automatic uses 8,192
+tokens for GGUF files, and what the server chooses for vLLM and Ollama. A model never gets
+more than it was trained for. Larger sizes use more memory.
 
 Auto respects the global engine override. If an incompatible override was saved,
 choose an explicit compatible engine or reset Settings to Auto.
@@ -50,7 +58,7 @@ paperclip on the Run tab fills a workflow's file or folder Input with a path ins
 
 ## Run a saved workflow
 
-In builds with Blueprints switched on:
+In Blueprints:
 
 1. Open Blueprints and choose a project, or **New project**. Each project has a
    folder for its input files and results, by default
@@ -94,10 +102,29 @@ architecture's module names work everywhere.
 QLoRA requires a working quantization backend and compatible hardware. The
 “8-bit (bitsandbytes)” option selects bitsandbytes 8-bit loading.
 
+## Download an adapter from Hugging Face
+
+An adapter is a small add-on that changes one particular model and needs that model to
+run. In Models → Discover, open the model and choose its **Adapters** tab. A quantized
+(GGUF) repository shows the adapters made for its original model.
+
+- **Download** saves the adapter to Library → Adapters, never to Models. If the model's
+  original weights are not on this computer, **Download both** fetches them too. With a GGUF
+  version of a supported model, the adapter alone is enough.
+- When you activate an adapter, choose which model to use it with. Models it does not fit are
+  left out. A GGUF adapter runs on GGUF models only.
+- Some repositories tagged as adapters are full models with the adapter merged in. The
+  tab leaves those out; find them with search.
+- In Library, "Made with" appears when the adapter names a different model than the page
+  you downloaded it from. Results can then differ from what its publisher describes.
+
 ## Use, export, and import adapters
 
-1. Activate a completed adapter from Library → Adapters. This restarts inference using its
-   base model and PEFT/torch weights; it is not zero-restart native multi-LoRA.
+1. Activate a completed adapter from Library → Adapters and choose the original model or one of
+   your GGUF models. The original needs PyTorch and its weights. For a GGUF model the app first
+   makes a GGUF copy of the adapter, keeps it for next time and deletes it with the adapter.
+   The adapter itself does not change. Activating restarts inference; it is not zero-restart
+   native multi-LoRA.
 2. Chat and confirm the active adapter is shown.
 3. Clear/deactivate the adapter when finished. This unloads inference; load a
    base model again to continue without the adapter.

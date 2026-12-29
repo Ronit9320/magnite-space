@@ -30,8 +30,10 @@ class QuantizationSupportTests(unittest.TestCase):
 
     def test_capabilities_route_reports_support(self):
         with patch.object(training_routes, "quantization_support", return_value=(False, "why")):
-            self.assertEqual(training_routes.training_capabilities(),
-                             {"quantization": False, "quantization_detail": "why"})
+            for present in (False, True):
+                with patch.object(trainer.importlib.util, "find_spec", return_value=object() if present else None):
+                    self.assertEqual(training_routes.training_capabilities(),
+                                     {"quantization": False, "quantization_detail": "why", "training_ready": present})
 
 
 if __name__ == "__main__":

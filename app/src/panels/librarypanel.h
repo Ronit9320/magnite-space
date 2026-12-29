@@ -110,7 +110,7 @@ private:
     void refreshStorage();
     void togglePinned(const QString &key);
     bool pinned(const QString &key) const;
-    void activateAdapter(const QString &id, bool activate);
+    void activateAdapter(const QString &id, bool activate, const QString &model = {});
     void deleteAdapter(const QJsonObject &adapter);
     void exportAdapter(const QString &id);
     void importAdapter();

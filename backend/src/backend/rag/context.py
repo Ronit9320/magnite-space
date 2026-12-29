@@ -41,13 +41,20 @@ _NAME_MAX = 120
 _SENTENCE_END = re.compile(r"[.!?][\"')\]]*(?=\s|$)")
 
 
+class EmbeddingsUnavailable(RuntimeError):
+    """The optional embedding engine is missing, independently of the index."""
+
+
 def retrieve_chunks(query: str, top_k: Optional[int], min_score: Optional[float],
                     document_ids: Optional[list[str]], search_mode: Optional[str] = None) -> list[RagChunk]:
     """Retrieve passages, reporting failures instead of silently answering without RAG."""
     ensure_utf8(query, "Message")
     store = get_rag_store()
-    if store is None or not is_available():
-        raise RuntimeError("RAG is unavailable. Install the ML extras or disable document retrieval.")
+    if store is None:
+        raise RuntimeError("RAG is unavailable. The Knowledge store is not initialized.")
+    if not is_available():
+        raise EmbeddingsUnavailable("RAG is unavailable. Set up Knowledge and PDF support in Settings → Runtime "
+                                    "or turn off Knowledge for this chat.")
     if store.count_chunks() == 0:
         raise ValueError("No RAG documents are indexed. Add documents or disable document retrieval.")
     if document_ids is not None and not document_ids:

@@ -48,6 +48,8 @@ Title-bar search (Ctrl K): `searchindex` (ranking), `searchitems` (backend lists
 - New `.cpp`/`.h` files go in `MAGNITE_SOURCES` in `CMakeLists.txt`. Build with the two-step
   `-j 4` commands from the root `AGENTS.md`, never an unbounded `-j`.
 - Never hardcode colors: add a token to `theme.h` and extend `Theme::selfCheck()`.
+- Labels and tooltips show plain text (`widgets/plaintextlabels.h`). One that needs HTML sets
+  `Qt::RichText` itself and escapes what it is given.
 - Icons are Lucide-style SVGs with `stroke="currentColor"`, tinted via `Theme::coloredIcon()`.
 - Blueprint and Tool mode UI is only shown when `MAGNITE_BLUEPRINTS_AND_TOOLS` is 1. The code always
   compiles.
