@@ -1,4 +1,5 @@
 import gc
+import json
 import os
 import shutil
 import tempfile
@@ -6,6 +7,7 @@ import types
 import unittest
 import weakref
 import zlib
+from pathlib import Path
 from unittest.mock import patch
 
 import httpx
@@ -72,6 +74,76 @@ class AvailabilityTests(unittest.TestCase):
     def test_broken_optional_library_marks_embeddings_unavailable(self):
         with patch("builtins.__import__", side_effect=OSError("missing torch library")):
             self.assertFalse(embeddings.is_available())
+
+
+class DownloadedModelTests(unittest.TestCase):
+    """A downloaded model is read from its folder. Loading it by Hub id asks huggingface.co about every
+    file, which hangs for minutes without a connection."""
+
+    MODULES = [("", "Transformer"), ("1_Pooling", "Pooling"), ("2_Normalize", "Normalize")]
+
+    def setUp(self):
+        cache = tempfile.TemporaryDirectory()
+        self.addCleanup(cache.cleanup)
+        self.repo = Path(cache.name) / "models--sentence-transformers--all-MiniLM-L6-v2"
+        self.loads, self.broken = [], set()
+
+        def load(source, **kwargs):
+            self.loads.append(source)
+            if source in self.broken:
+                raise OSError("no weights in this folder")
+            return types.SimpleNamespace(max_seq_length=256)
+        for p in (patch.dict(os.environ, {"SENTENCE_TRANSFORMERS_HOME": cache.name}),
+                  patch.dict("sys.modules", {"sentence_transformers": types.SimpleNamespace(SentenceTransformer=load)}),
+                  patch.object(memguard, "apply_mps_limits")):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def download(self, without=()):
+        folder = self.repo / "snapshots" / ("a" * 40)
+        (self.repo / "refs").mkdir(parents=True)
+        (self.repo / "refs" / "main").write_text("a" * 40)
+        files = {"modules.json": json.dumps([{"idx": i, "name": str(i), "path": path, "type": f"sentence_transformers.models.{kind}"}
+                                             for i, (path, kind) in enumerate(self.MODULES)]),
+                 "config.json": "{}", "1_Pooling/config.json": "{}"}
+        # The Hub's own list of the repository, which names files sentence-transformers never downloads.
+        (self.repo / "trees").mkdir()
+        (self.repo / "trees" / f"{'a' * 40}.json").write_text(json.dumps({"format_version": 1, "files": {
+            name: {"size": 2, "blob_id": "b" * 40} for name in [*files, "README.md", "onnx/model.onnx"]}}))
+        for name, text in files.items():
+            if name not in without:
+                (folder / name).parent.mkdir(parents=True, exist_ok=True)
+                (folder / name).write_text(text)
+        return str(folder)
+
+    def load(self):
+        return embeddings._load_encoder(PRESETS[MINILM], "cpu", "float32")
+
+    def test_a_downloaded_model_is_read_from_its_folder(self):
+        folder = self.download()
+        self.load()
+        self.assertEqual([os.path.realpath(s) for s in self.loads], [os.path.realpath(folder)])
+
+    def test_a_model_that_is_not_downloaded_comes_from_the_hub(self):
+        self.load()
+        self.assertEqual(self.loads, [MINILM])
+
+    def test_a_half_finished_download_is_not_used(self):
+        for missing in ("modules.json", "1_Pooling/config.json"):
+            with self.subTest(missing=missing):
+                shutil.rmtree(self.repo, ignore_errors=True)
+                self.loads.clear()
+                self.download(without=(missing,))
+                self.load()
+                self.assertEqual(self.loads, [MINILM])
+
+    def test_a_folder_that_does_not_load_falls_back_to_the_hub(self):
+        self.download()
+        folder = embeddings._downloaded_copy(MINILM)
+        self.broken.add(folder)
+        with self.assertLogs("backend.rag", level="WARNING"):
+            self.load()
+        self.assertEqual(self.loads, [folder, MINILM])
 
 
 class PromptTests(EmbedderTestCase):
