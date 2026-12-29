@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import contextlib
 import functools
+import json
 import logging
 import os
 import platform
@@ -26,6 +27,7 @@ import sys
 import threading
 import time
 from dataclasses import asdict, dataclass, field
+from pathlib import Path
 from typing import Callable, Mapping, Optional
 
 import numpy as np
@@ -189,16 +191,50 @@ def is_available() -> bool:
         return False
 
 
+def _downloaded_copy(model_id: str) -> Optional[str]:
+    """The folder of a model that is already downloaded, or None. Never uses the network.
+
+    ``snapshot_download(local_files_only=True)`` is no help here: it refuses a folder that lacks any file of
+    the repository, and sentence-transformers never downloads the ones it does not need (README, ONNX, ...).
+    A half-finished download does not count: when a module's files are missing, sentence-transformers quietly
+    falls back to its own pooling, which gives wrong vectors."""
+    from huggingface_hub import try_to_load_from_cache
+    try:
+        listing = Path(try_to_load_from_cache(model_id, "modules.json",
+                                              cache_dir=os.environ.get("SENTENCE_TRANSFORMERS_HOME")))
+        folder = listing.parent
+        modules = json.loads(listing.read_text(encoding="utf-8"))
+        for module in modules:           # Normalize has no settings, so it has no file to look for
+            if not module["type"].endswith("Normalize") and not (folder / module["path"] / "config.json").is_file():
+                return None
+    except Exception:                    # not downloaded, a local path, or files we cannot read
+        return None
+    return str(folder)
+
+
 def _load_encoder(spec: EmbedderSpec, device: str, dtype: str):
     """The only place sentence-transformers is imported. May download the model."""
     memguard.apply_mps_limits()          # only effective if torch has not been imported yet
     from sentence_transformers import SentenceTransformer
 
     kwargs = {"trust_remote_code": True} if spec.trust_remote_code else {}
-    try:
-        model = SentenceTransformer(spec.model_id, device=device, model_kwargs={"dtype": dtype}, **kwargs)
-    except TypeError:                    # older transformers spell it torch_dtype
-        model = SentenceTransformer(spec.model_id, device=device, model_kwargs={"torch_dtype": dtype}, **kwargs)
+
+    def load(source: str):
+        try:
+            return SentenceTransformer(source, device=device, model_kwargs={"dtype": dtype}, **kwargs)
+        except TypeError:                # older transformers spell it torch_dtype
+            return SentenceTransformer(source, device=device, model_kwargs={"torch_dtype": dtype}, **kwargs)
+
+    # Given a Hub id, sentence-transformers asks huggingface.co about every file, with retries, even when all
+    # of them are on disk: without a connection the first question then hangs for minutes. A folder is just read.
+    model, folder = None, _downloaded_copy(spec.model_id)
+    if folder is not None:
+        try:
+            model = load(folder)
+        except (OSError, ValueError) as exc:
+            logger.warning("The downloaded copy of %s could not be loaded (%s); asking the Hub.", spec.model_id, exc)
+    if model is None:
+        model = load(spec.model_id)
     model.max_seq_length = min(model.max_seq_length or MAX_SEQ_TOKENS_CAP, MAX_SEQ_TOKENS_CAP)
     return model
 
