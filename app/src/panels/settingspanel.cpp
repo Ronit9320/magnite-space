@@ -588,8 +588,8 @@ void SettingsPanel::setupUi() {
             auto* paneBody = new QVBoxLayout(pane);
             paneBody->setContentsMargins(0, 0, 0, 0);
             paneBody->setSpacing(0);
-            pane->setVisible(i == 0);   // hidden panes take no space
             page->addWidget(pane);
+            pane->setVisible(i == 0);   // hidden panes take no space; once parented, or it would open as a window
             m_storagePanes << pane;
         }
         connect(m_storageTabs, &QTabBar::currentChanged, this, [this](int index) { selectStorageTab(index); });
@@ -951,7 +951,11 @@ void SettingsPanel::setupUi() {
     m_pageEffect = new QGraphicsOpacityEffect(m_pages);
     m_pages->setGraphicsEffect(m_pageEffect);
     m_pageEffect->setOpacity(1);
-    m_pageMotion = new MotionValue(this, [this](qreal value) { m_pageEffect->setOpacity(value); });
+    m_pageMotion = new MotionValue(this, [this](qreal value) {
+        m_pageEffect->setOpacity(value);
+        // Off at rest: Qt misplaces a widget with an effect when its window is rendered into a painter (--film).
+        m_pageEffect->setEnabled(value < 1);
+    });
     m_pageMotion->snap(1);
     loadFromSettings();
     for (auto* combo : {m_theme, m_scale, m_sendKey, m_meterStyle, m_autoCompact, m_engineOverride, m_contextSize})

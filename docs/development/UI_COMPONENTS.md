@@ -24,7 +24,7 @@ References reviewed: [Button](https://ui.shadcn.com/docs/components/radix/button
 | Tabs | `widgets/tabwidget.h` | A single segmented track with a sliding selected pill. Native pages and selection change immediately; keyboard and disabled-tab behavior remain native. |
 | Progress | `widgets/progressbar.h` | Rounded, interpolated presentation; the actual numeric value and signals update immediately. New-operation resets snap to zero. Indeterminate/vertical bars retain native painting. |
 | Context menus and tooltips | Shared QSS | Themed surfaces, padding, separators, disabled states and quiet selection. Native focus, Escape and menu navigation remain in use. |
-| Window frames | `widgets/windowchrome.h` | Compact app-owned controls replace the system title bar. The main window reuses its workspace masthead; dialogs and Qt file pickers receive a small title/close row. Settings keeps its existing controls. Drag the header to move, drag window edges to resize, or double-click the main masthead to maximize/restore. |
+| Window frames | `widgets/windowchrome.h` | Compact app-owned controls replace the system title bar. The main window reuses its workspace masthead; dialogs and Qt file pickers receive a small title/close row. Settings (`widgets/settingswindow.h`) is drawn inside the main window over a scrim, with its own controls, so no window manager can add a title bar to it. Drag the header to move, drag window edges to resize, or double-click the main masthead to maximize/restore. |
 | Removal confirmation | `widgets/confirmation.h` | Spaced dialog content and shared action buttons. Cancel remains the default and Escape action. |
 
 Use the shared classes when creating ordinary controls. Specialized sidebar,

@@ -138,6 +138,8 @@ protected:
         for (auto *target = widget; target && target != window; target = target->parentWidget()) {
             // Buttons and editors in a masthead must retain normal interaction.
             if (qobject_cast<QAbstractButton *>(target)) return false;
+            // A dialog drawn inside the window (Settings) does not move the window behind it.
+            if (target->property("inWindowDialog").toBool()) return false;
             if (target->property("windowDragRegion").toBool()) { dragRegion = true; break; }
         }
         if (!dragRegion) return false;

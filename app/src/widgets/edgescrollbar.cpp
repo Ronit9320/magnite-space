@@ -84,6 +84,12 @@ void EdgeScrollBar::place() {
     m_bar->setGeometry(window->width() - kWidth, top.y(), kWidth, m_area->height());
     m_bar->show();
     m_bar->raise();
+    // Never above a dialog drawn inside this window (Settings) or its scrim, whichever is lower.
+    for (auto *child : window->findChildren<QWidget *>(Qt::FindDirectChildrenOnly))
+        if (child->isVisible() && child->property("inWindowDialog").toBool()) {
+            m_bar->stackUnder(child);
+            break;
+        }
 }
 
 bool EdgeScrollBar::eventFilter(QObject *watched, QEvent *event) {

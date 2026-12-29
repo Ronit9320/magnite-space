@@ -13,6 +13,7 @@
 #include "textformat.h"
 #include "theme.h"
 #include "widgets/busydots.h"
+#include "widgets/edgescrollbar.h"
 #include "widgets/settingssummary.h"
 #include "widgets/runtimesetup.h"
 #include "widgets/settingswindow.h"
@@ -35,17 +36,22 @@
 #include <QLineEdit>
 #include <QLocale>
 #include <QMessageBox>
+#include <QPainter>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QScreen>
 #include <QScrollBar>
+#include <QSet>
 #include <QSettings>
+#include <QShortcut>
 #include <QStackedWidget>
 #include <QTabBar>
 #include <QTemporaryDir>
 #include <QThread>
 #include <QTimer>
+#include <QVBoxLayout>
+#include <QWindow>
 #include <cstdio>
 
 namespace {
@@ -663,8 +669,8 @@ int runSettingsChecks(BackendClient* client, const QString& captures) {
     }
     window.openSettings();
     pump();
-    check(window.isModal() && window.isVisible() && panel.isVisible(),
-          "settings opens as a modal native utility window");
+    check(!window.isWindow() && window.isVisible() && panel.isVisible() && window.parentWidget() == &workspace,
+          "settings opens inside the workspace window");
     {
         auto* setupButton = panel.findChild<QPushButton*>("openRuntimeSetup");
         check(setupButton, "Runtime can reopen optional setup");
@@ -716,14 +722,12 @@ int runSettingsChecks(BackendClient* client, const QString& captures) {
     }
     {
         // 1180 × 820 for long lists (the old size was 960 × 720), or as much of it as the
-        // workspace and the screen leave, never below its minimum size: the offscreen screen CI
-        // runs on is only 800 × 800.
-        const QRect screen = workspace.screen()->availableGeometry();
-        const QSize room(qMin(workspace.width() - 40, screen.width() - 32), qMin(workspace.height() - 40, screen.height() - 32));
+        // workspace leaves, never below its minimum size.
+        const QSize room = workspace.size() - QSize(40, 40);
         const QSize wanted = QSize(1180, 820).boundedTo(room).expandedTo(window.minimumSize());
         auto text = [](const QSize& size) { return QString("%1 × %2").arg(size.width()).arg(size.height()); };
-        check(window.size() == wanted, ("settings opens at 1180 × 820, or the room the workspace and screen leave: " +
-                                        text(window.size()) + " on a " + text(screen.size()) + " screen, wanted " + text(wanted))
+        check(window.size() == wanted, ("settings opens at 1180 × 820, or the room the workspace leaves: " +
+                                        text(window.size()) + " in " + text(workspace.size()) + ", wanted " + text(wanted))
                                            .toUtf8().constData());
     }
     auto* pages = panel.findChild<QStackedWidget*>("settingsPages");
@@ -1156,5 +1160,236 @@ int runSettingsChecks(BackendClient* client, const QString& captures) {
     Theme::applyPreferences();
     Theme::setDark(wasDark);
     fprintf(stderr, "[settings-check] %s (%d failures)\n", failures ? "FAIL" : "PASS", failures);
+    return failures;
+}
+
+int runSettingsThemeChecks(const QString& captures) {
+    int failures = 0;
+    QSettings preferences;
+    const QVariant storedMode = preferences.value("appearance/themeMode");
+    const bool wasDark = Theme::isDark();
+    // Cards and section headings that do not show the current theme's colours, on one page.
+    const auto stale = [](QWidget* page) {
+        QStringList found;
+        const auto differs = [](const QColor& a, const QColor& b) {
+            return qAbs(a.red() - b.red()) + qAbs(a.green() - b.green()) + qAbs(a.blue() - b.blue()) > 12;
+        };
+        for (auto* frame : page->findChildren<QFrame*>()) {
+            const QString name = frame->objectName();
+            if (name != "settingsCard" && name != "settingsStorageOverview") continue;
+            if (!frame->isVisible() || frame->width() < 20 || frame->height() < 20) continue;
+            const QImage image = frame->grab().toImage();
+            const qreal ratio = image.devicePixelRatio();
+            const QColor fill = image.pixelColor(int(6 * ratio), int(9 * ratio))   /* above the first row, clear of the dividers */;
+            if (differs(fill, QColor(Theme::surfaceFill()))) found << name + " is " + fill.name();
+        }
+        for (auto* heading : page->findChildren<QLabel*>("settingsSectionTitle"))
+            if (heading->isVisible() && differs(heading->palette().color(QPalette::WindowText), QColor(Theme::textPrimary())))
+                found << "heading \"" + heading->text() + "\" is " + heading->palette().color(QPalette::WindowText).name();
+        return found;
+    };
+    enum Way { OnThePage, OnAppearance, Closed };
+    const QStringList ways{"that page open", "Appearance open", "Settings closed"};
+    for (const bool startDark : {true, false})
+        for (const bool animate : {false, true})
+            for (const int way : {OnThePage, OnAppearance, Closed})
+                for (const bool visited : {true, false}) {
+                    if (way == OnThePage && !visited) continue;
+                    if (animate && way != OnAppearance) continue;   // the fade is the same whatever is open
+                    preferences.setValue("appearance/themeMode", startDark ? "dark" : "light");
+                    Theme::applyPreferences();
+                    QWidget workspace;
+                    workspace.resize(1280, 820);
+                    auto* panel = new SettingsPanel;
+                    SettingsWindow window(panel, &workspace);
+                    workspace.show();
+                    pump(30);
+                    auto* pages = panel->findChild<QStackedWidget*>("settingsPages");
+                    if (visited) {
+                        window.openSettings();
+                        for (int page = 0; page < pages->count(); ++page) {
+                            panel->selectCategory(page);
+                            pump(10);
+                        }
+                        panel->selectCategory(way == OnThePage ? 4 : 1);
+                        pump(30);
+                    }
+                    if (way == Closed) window.hide();
+                    else window.openSettings();
+                    preferences.setValue("appearance/themeMode", startDark ? "light" : "dark");
+                    Theme::applyPreferences(animate);
+                    pump(animate ? Theme::motionThemeMs() + 80 : 30);
+                    window.openSettings();
+                    QStringList found;
+                    for (int page = 0; page < pages->count(); ++page) {
+                        panel->selectCategory(page);
+                        for (int tab = 0; tab < (page == 4 ? 3 : 1); ++tab) {
+                            if (page == 4) panel->selectStorageTab(tab);
+                            pump(20);
+                            for (const auto& problem : stale(pages->currentWidget()))
+                                found << QString("page %1 tab %2: %3").arg(page).arg(tab).arg(problem);
+                        }
+                    }
+                    for (auto* widget : panel->findChildren<QWidget*>())
+                        if (widget->styleSheet().size() > 2000)
+                            found << QString("%1 %2 keeps its own copy of the theme").arg(widget->metaObject()->className(), widget->objectName());
+                    if (!captures.isEmpty() && animate) {
+                        QDir().mkpath(captures);
+                        panel->selectCategory(4);
+                        panel->selectStorageTab(0);
+                        pump(40);
+                        window.grab().save(captures + QString("/settings-theme-%1-%2-%3.png")
+                                                          .arg(startDark ? "to-light" : "to-dark").arg(way).arg(visited));
+                    }
+                    if (!found.isEmpty()) ++failures;
+                    fprintf(stderr, "[settings-theme] %s %s to %s, %s, %s, %s%s%s\n", found.isEmpty() ? "ok:" : "FAIL:",
+                            startDark ? "dark" : "light", startDark ? "light" : "dark", qPrintable(ways[way]),
+                            visited ? "pages seen before" : "pages never seen", animate ? "animated" : "instant",
+                            found.isEmpty() ? "" : " -> ", qPrintable(found.join("; ")));
+                    window.hide();
+                }
+    if (storedMode.isValid()) preferences.setValue("appearance/themeMode", storedMode);
+    else preferences.remove("appearance/themeMode");
+    Theme::applyPreferences();
+    Theme::setDark(wasDark);
+    fprintf(stderr, "[settings-theme] %s (%d failures)\n", failures ? "FAIL" : "PASS", failures);
+    return failures;
+}
+
+int runSettingsFrameChecks(const QString& captures) {
+    int failures = 0;
+    auto check = [&](bool ok, const QString& name) {
+        if (!ok) ++failures;
+        fprintf(stderr, "[settings-frame] %s %s\n", ok ? "ok:" : "FAIL:", qPrintable(name));
+    };
+    {
+        // A widget shown before it has a parent is a window for a moment; placed inside another it follows theme changes.
+        const bool dark = Theme::isDark();
+        QWidget host;
+        auto* layout = new QVBoxLayout(&host);
+        auto* early = new QFrame;
+        early->setObjectName("settingsCard");
+        early->setFixedSize(80, 40);
+        early->show();
+        pump(20);
+        layout->addWidget(early);
+        host.show();
+        pump(20);
+        Theme::setDark(!dark);
+        pump(20);
+        check(early->styleSheet().isEmpty() && early->grab().toImage().pixelColor(40, 20) == QColor(Theme::surfaceFill()),
+              "a widget shown before it was placed in a window still follows a theme change");
+        Theme::setDark(dark);
+    }
+    QWidget workspace;
+    workspace.resize(1280, 820);
+    auto* behind = new QLineEdit(&workspace);
+    behind->setGeometry(4, 4, 160, 30);
+    auto* workspaceFind = new QShortcut(QKeySequence::Find, &workspace);
+    auto* off = new QShortcut(QKeySequence("Ctrl+J"), &workspace);
+    off->setEnabled(false);
+    auto* list = new QScrollArea(&workspace);
+    list->setGeometry(900, 0, 380, 820);
+    auto* rows = new QWidget;
+    rows->setFixedSize(300, 4000);
+    list->setWidget(rows);
+    auto* edge = EdgeScrollBar::attach(list);
+    auto* panel = new SettingsPanel;
+    SettingsWindow window(panel, &workspace);
+    workspace.show();
+    workspace.activateWindow();
+    pump();
+    behind->setFocus();
+    pump(20);
+    check(behind->hasFocus(), "the workspace field has focus before Settings opens");
+    const auto windowsBefore = QGuiApplication::topLevelWindows().size();
+    window.openSettings();
+    panel->selectCategory(4);
+    pump();
+    check(window.isVisible() && !window.isWindow() && !window.windowHandle() &&
+              QGuiApplication::topLevelWindows().size() == windowsBefore,
+          "opening Settings creates no window that a title bar could be put on");
+    check(window.geometry().center() == workspace.rect().center() && workspace.rect().contains(window.geometry()),
+          "Settings is centred inside the workspace");
+    const auto inside = [&] {
+        auto* focus = QApplication::focusWidget();
+        return focus && (focus == &window || window.isAncestorOf(focus));
+    };
+    check(inside(), "focus moves into Settings");
+    for (const bool next : {true, false}) {
+        QSet<QWidget*> seen;
+        bool stayed = true;
+        for (int i = 0; i < 60; ++i) {
+            key(QApplication::focusWidget(), next ? Qt::Key_Tab : Qt::Key_Backtab, next ? Qt::NoModifier : Qt::ShiftModifier);
+            stayed = stayed && inside();
+            seen << QApplication::focusWidget();
+        }
+        check(stayed && seen.size() > 8, QString("%1 goes round inside Settings (%2 controls)").arg(next ? "Tab" : "Shift+Tab").arg(seen.size()));
+    }
+    behind->setFocus();
+    pump();
+    check(inside(), "a workspace field that asks for focus does not take typing away");
+    check(!workspaceFind->isEnabled(), "workspace shortcuts rest while Settings is open");
+    auto* hit = workspace.childAt(behind->geometry().center());
+    check(hit && hit != behind && hit->property("inWindowDialog").toBool(), "clicks beside Settings land on the scrim");
+    {
+        const QImage image = workspace.grab().toImage();
+        const qreal ratio = image.devicePixelRatio();
+        const auto at = [&](QPoint p) { return image.pixelColor(int(p.x() * ratio), int(p.y() * ratio)); };
+        const QPoint corner = window.geometry().topLeft();
+        check(at(corner) == at(corner - QPoint(3, 3)), "outside the rounded corners the scrim shows, not a square edge");
+        check(at(corner + QPoint(40, 6)) == QColor(Theme::surfaceFill()), "the surface itself is opaque");
+        if (!captures.isEmpty()) {
+            QDir().mkpath(captures);
+            image.save(captures + "/settings-in-window.png");
+        }
+        // Beside the dialog nothing may change, however the page is painted: rendered into a painter as --film does, and mid-fade.
+        const QRect beside(window.geometry().right() + 4, 200, 1, workspace.height() - 260);
+        const auto spills = [&](const QImage& other) {
+            for (int y = beside.top(); y < beside.bottom(); y += 5)
+                if (other.pixelColor(int(beside.x() * ratio), int(y * ratio)) != at({beside.x(), y})) return true;
+            return false;
+        };
+        QPixmap film(image.size());
+        film.setDevicePixelRatio(ratio);
+        film.fill(Qt::black);
+        {
+            QPainter painter(&film);
+            workspace.render(&painter, QPoint(), QRegion(), QWidget::DrawWindowBackground | QWidget::DrawChildren);
+        }
+        check(!spills(film.toImage()), "the page stays inside Settings when the window is filmed");
+        auto* effect = panel->findChild<QGraphicsOpacityEffect*>();
+        effect->setEnabled(true);
+        effect->setOpacity(.5);
+        const QImage fading = workspace.grab().toImage();
+        effect->setOpacity(1);
+        effect->setEnabled(false);
+        check(!spills(fading), "the page stays inside Settings while it fades in");
+    }
+    workspace.resize(1100, 700);
+    pump();
+    check(window.geometry().center() == workspace.rect().center() && workspace.rect().contains(window.geometry()),
+          "Settings stays centred when the workspace is resized");
+    {
+        // A list that grows behind Settings (a reply still arriving) places its bar again.
+        rows->setFixedSize(300, 6000);
+        pump();
+        const auto* bar = edge->bar();
+        QWidget* over = workspace.childAt(bar->geometry().center());
+        check(bar->isVisible() && bar->parentWidget() == &workspace && over && over != bar && over->property("inWindowDialog").toBool(),
+              "the workspace's scroll bar stays under the scrim");
+    }
+    key(QApplication::focusWidget(), Qt::Key_Escape);
+    pump();
+    check(!window.isVisible() && behind->hasFocus() && workspaceFind->isEnabled() && !off->isEnabled() &&
+              workspace.childAt(behind->geometry().center()) == behind,
+          "Escape closes Settings and gives the workspace its focus, shortcuts and clicks back");
+    window.openSettings();
+    pump(20);
+    check(window.isVisible() && inside(), "Settings opens again");
+    window.hide();
+    pump(20);
+    check(workspaceFind->isEnabled(), "hiding it directly restores the workspace too");
+    fprintf(stderr, "[settings-frame] %s (%d failures)\n", failures ? "FAIL" : "PASS", failures);
     return failures;
 }

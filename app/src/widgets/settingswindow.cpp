@@ -2,15 +2,14 @@
 #include "widgets/settingswindow.h"
 #include "panels/settingspanel.h"
 #include "theme.h"
-#include "widgets/motion.h"
 #include <QApplication>
 #include <QEvent>
 #include <QPainter>
-#include <QPropertyAnimation>
-#include <QScreen>
+#include <QKeyEvent>
 #include <QScrollArea>
 #include <QLayout>
 #include <algorithm>
+#include <QTimer>
 #include <QVBoxLayout>
 
 namespace {
@@ -82,31 +81,18 @@ void SettingsDetailDialog::fitToContent(QScrollArea* scroll, int width, int maxH
     scroll->setMinimumHeight(shown);
     resize(width, std::min(maxHeight, chrome + shown));
 }
-void SettingsWindow::paintEvent(QPaintEvent*) {
-    paintSurface(this);
-}
 
 SettingsWindow::SettingsWindow(SettingsPanel* panel, QWidget* parent)
-    : QDialog(parent, Qt::Dialog | Qt::FramelessWindowHint), m_scrim(new Scrim(parent)),
-      m_fade(new QPropertyAnimation(this, "windowOpacity", this)) {
+    : QDialog(parent), m_scrim(new Scrim(parent)) {
     setObjectName("settingsWindow");
     setWindowTitle("Settings — Magnite Space");
     m_preferred = QSize(1180, 820);   // long lists (Files on this device) need the room
     setUp(panel);
     connect(panel, &SettingsPanel::closeRequested, this, &QDialog::reject);
-    connect(panel, &SettingsPanel::settingsChanged, this, [this] {
-        if (MotionValue::reduced()) {
-            m_fade->stop();
-            setWindowOpacity(1);
-            if (m_finishing)
-                QDialog::done(m_finishResult);
-        }
-    });
 }
 
 SettingsWindow::SettingsWindow(QWidget* panel, const QString& title, const QString& name, QWidget* parent)
-    : QDialog(parent, Qt::Dialog | Qt::FramelessWindowHint), m_scrim(new Scrim(parent)),
-      m_fade(new QPropertyAnimation(this, "windowOpacity", this)) {
+    : QDialog(parent), m_scrim(new Scrim(parent)) {
     setObjectName(name);
     setWindowTitle(title + " — Magnite Space");
     setUp(panel);
@@ -115,77 +101,110 @@ SettingsWindow::SettingsWindow(QWidget* panel, const QString& title, const QStri
 }
 
 void SettingsWindow::setUp(QWidget* panel) {
-    setAttribute(Qt::WA_TranslucentBackground);
-    setWindowModality(Qt::WindowModal);
+    setWindowFlags(Qt::Widget);   // QDialog's constructor always makes a window
+    setProperty("inWindowDialog", true);
+    m_scrim->setProperty("inWindowDialog", true);
+    // Clicks and scrolling stop here instead of reaching the workspace.
+    setAttribute(Qt::WA_NoMousePropagation);
+    m_scrim->setAttribute(Qt::WA_NoMousePropagation);
     setMinimumSize(760, 560);
-    resize(m_preferred.width(), m_preferred.height() - 58);
+    resize(m_preferred);
     auto* body = new QVBoxLayout(this);
     body->setContentsMargins(1, 1, 1, 1);
     body->addWidget(panel);
+    hide();
     m_scrim->hide();
     parentWidget()->installEventFilter(this);
-    m_fade->setDuration(Theme::motionFastMs());
-    m_fade->setEasingCurve(QEasingCurve::OutCubic);
-    connect(this, &QDialog::finished, this, [this] {
-        m_scrim->hide();
-        setWindowOpacity(1);
-        m_finishing = false;
-    });
+    connect(qApp, &QApplication::focusChanged, this, [this](QWidget*, QWidget* now) { keepFocus(now); });
+}
+void SettingsWindow::paintEvent(QPaintEvent*) {
+    // Only the rounded surface: the scrim shows through outside the corners.
+    QPainter painter(this);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setBrush(QColor(Theme::surfaceFill()));
+    painter.setPen(Qt::NoPen);
+    painter.drawRoundedRect(QRectF(rect()).adjusted(.5, .5, -.5, -.5), 14, 14);
 }
 void SettingsWindow::positionWindow() {
-    const auto parent = parentWidget();
-    const auto available = parent->screen()->availableGeometry();
-    const QSize wanted(qMin(m_preferred.width(), qMin(parent->width() - 40, available.width() - 32)),
-                       qMin(m_preferred.height(), qMin(parent->height() - 40, available.height() - 32)));
-    resize(wanted.expandedTo(minimumSize()).boundedTo(available.size()));
-    move(parent->frameGeometry().center() - rect().center());
+    const auto* parent = parentWidget();
+    resize(m_preferred.boundedTo(parent->size() - QSize(40, 40)).expandedTo(minimumSize()));
+    move(parent->rect().center() - rect().center());
 }
 void SettingsWindow::openSettings() {
     if (isVisible()) {
         raise();
-        activateWindow();
+        focusInside();
         return;
     }
-    m_finishing = false;
+    m_returnFocus = window()->focusWidget();
+    // Two enabled shortcuts on one key cancel each other out, so the workspace's are held, not filtered.
+    for (auto* shortcut : window()->findChildren<QShortcut*>()) {
+        auto* owner = qobject_cast<QWidget*>(shortcut->parent());
+        if (!shortcut->isEnabled() || !owner || owner == this || isAncestorOf(owner) || owner->window() != window()) continue;
+        shortcut->setEnabled(false);
+        m_heldShortcuts << shortcut;
+    }
     positionWindow();
     m_scrim->setGeometry(parentWidget()->rect());
     m_scrim->show();
     m_scrim->raise();
-    open();
+    setResult(0);
+    show();
     raise();
-    activateWindow();
-    animate(false);
+    window()->activateWindow();
+    focusInside();
 }
-bool SettingsWindow::motionRunning() const {
-    return m_fade->state() == QAbstractAnimation::Running;
+void SettingsWindow::focusInside() {
+    if (m_lastFocus && isAncestorOf(m_lastFocus) && m_lastFocus->isVisible() && m_lastFocus->isEnabled())
+        m_lastFocus->setFocus(Qt::ActiveWindowFocusReason);
+    else if (!focusNextPrevChild(true))
+        setFocus(Qt::ActiveWindowFocusReason);
 }
-void SettingsWindow::animate(bool closing, int result) {
-    m_fade->stop();
-    disconnect(m_fade, &QPropertyAnimation::finished, this, nullptr);
-    if (MotionValue::reduced() || QApplication::platformName() == "offscreen") {
-        setWindowOpacity(1);
-        if (closing)
-            QDialog::done(result);
+void SettingsWindow::keepFocus(QWidget* now) {
+    if (!now || !isVisible()) return;
+    if (now == this || isAncestorOf(now)) {
+        m_lastFocus = now;
         return;
     }
-    m_fade->setStartValue(closing ? windowOpacity() : .9);
-    m_fade->setEndValue(closing ? .9 : 1.);
-    connect(m_fade, &QPropertyAnimation::finished, this, [this, closing, result] {
-        if (closing)
-            QDialog::done(result);
+    // Dialogs opened from here take focus as usual, and so does a click on a notice shown above. Anything else
+    // in the workspace (a composer that is ready again, say) must not pull typing away from this dialog.
+    if (now->window() != window() || QApplication::mouseButtons() != Qt::NoButton) return;
+    QTimer::singleShot(0, this, [this] {
+        auto* current = window()->focusWidget();
+        if (isVisible() && current != this && !isAncestorOf(current)) focusInside();
     });
-    m_fade->start();
 }
-void SettingsWindow::done(int result) {
-    if (m_finishing)
-        return;
-    m_finishing = true;
-    m_finishResult = result;
-    animate(true, result);
+bool SettingsWindow::focusNextPrevChild(bool next) {
+    if (!isVisible()) return QDialog::focusNextPrevChild(next);
+    // Tab goes round inside the dialog, as it does inside a window.
+    QWidget* start = window()->focusWidget();
+    if (!start || !isAncestorOf(start)) start = this;
+    for (QWidget* widget = start;;) {
+        widget = next ? widget->nextInFocusChain() : widget->previousInFocusChain();
+        if (!widget || widget == start) return false;
+        if (isAncestorOf(widget) && (widget->focusPolicy() & Qt::TabFocus) == Qt::TabFocus && !widget->focusProxy() &&
+            widget->isVisible() && widget->isEnabled()) {
+            widget->setFocus(next ? Qt::TabFocusReason : Qt::BacktabFocusReason);
+            return true;
+        }
+    }
+}
+void SettingsWindow::keyPressEvent(QKeyEvent* event) {
+    QDialog::keyPressEvent(event);
+    event->accept();   // a key nobody here uses does not go on to the workspace
+}
+void SettingsWindow::hideEvent(QHideEvent* event) {
+    QDialog::hideEvent(event);
+    if (!isHidden()) return;   // the whole window was hidden or minimized; this is still open in it
+    m_scrim->hide();
+    for (const auto& shortcut : std::as_const(m_heldShortcuts))
+        if (shortcut) shortcut->setEnabled(true);
+    m_heldShortcuts.clear();
+    if (m_returnFocus && m_returnFocus->isVisible()) m_returnFocus->setFocus(Qt::ActiveWindowFocusReason);
+    m_returnFocus.clear();
 }
 bool SettingsWindow::eventFilter(QObject* watched, QEvent* event) {
-    if (watched == parentWidget() && isVisible() &&
-        (event->type() == QEvent::Resize || event->type() == QEvent::Move)) {
+    if (watched == parentWidget() && isVisible() && event->type() == QEvent::Resize) {
         m_scrim->setGeometry(parentWidget()->rect());
         positionWindow();
     }
