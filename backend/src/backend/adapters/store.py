@@ -6,8 +6,10 @@ import sqlite3
 
 from backend.database import connection, open_or_quarantine
 import threading
+from pathlib import Path
 from typing import Optional
 
+from backend.adapters.convert import remove_copies
 from backend.adapters.schemas import AdapterRecord
 
 _SCHEMA = """
@@ -105,11 +107,18 @@ class AdapterStore:
             ).fetchall()
         return [self._from_row(r) for r in rows]
 
+    @property
+    def copies(self) -> Path:
+        """Where GGUF copies of standard adapters are kept (see convert.py)."""
+        return Path(self._db_path).parent / "adapters" / "converted"
+
     def delete(self, adapter_id: str) -> bool:
+        """Forget an adapter and remove its GGUF copies. Its own files are up to the caller."""
         with self._lock, self._conn() as conn:
             cur = conn.execute("DELETE FROM adapters WHERE id = ?", (adapter_id,))
             conn.commit()
-            return cur.rowcount > 0
+        remove_copies(self.copies, adapter_id)
+        return cur.rowcount > 0
 
     @staticmethod
     def _from_row(row: sqlite3.Row) -> AdapterRecord:

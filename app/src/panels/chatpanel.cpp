@@ -798,7 +798,8 @@ void ChatPanel::loadAdapter(const QString &adapterId, const QString &name, const
     m_modelOperation = ModelOperation::Loading;
     if (m_toolMode) m_toolMode->modelChanged(true);
     updateActions();
-    setStatus("Loading the base model with the " + name + " adapter…");
+    setStatus(model.isEmpty() || model == "original" ? "Loading the base model with the " + name + " adapter…"
+                                                     : "Preparing the " + name + " adapter and loading the model…");
     if (m_appState) m_appState->modelLoading(name);
     QJsonObject body{{"adapter_id", adapterId}};
     if (!model.isEmpty()) body["model"] = model;

@@ -33,7 +33,8 @@ MAX_METER_CHARS = 1_000_000
 
 class AdapterActivateRequest(BaseModel):
     adapter_id: str = ""
-    # For a GGUF adapter: the Library ID of the GGUF model to use it with. Left out: the last one.
+    # The Library ID of the GGUF model to use it with, or "original" for the model a standard adapter was
+    # trained on. Left out: the last choice.
     model: str = Field(default="", max_length=500)
 
 
@@ -149,8 +150,8 @@ async def compact(req: CompactRequest, request: Request):
 async def set_adapter(body: AdapterActivateRequest, request: Request):
     """Activate (or clear) an adapter for the current inference session.
 
-    Switching adapters restarts the engine: on the adapter's base model for PEFT weights,
-    on the chosen GGUF model for a GGUF adapter. An empty ``adapter_id`` clears the active adapter.
+    Switching adapters restarts the engine: on the adapter's base model for PEFT weights, or on the
+    chosen GGUF model, for which a PEFT adapter is converted first. An empty ``adapter_id`` clears the active adapter.
     """
     sup = get_supervisor()
     adapter_id = (body.adapter_id or "").strip()

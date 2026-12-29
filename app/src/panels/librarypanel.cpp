@@ -325,7 +325,7 @@ LibraryPanel::LibraryPanel(ModelsPanel *models, QWidget *parent)
     m_list->header()->setSectionResizeMode(0, QHeaderView::Stretch);
     for (int column = 1; column < 5; ++column) {
         m_list->header()->setSectionResizeMode(column, QHeaderView::Fixed);
-        m_list->setColumnWidth(column, column == 1 ? 112 : column == 4 ? 88 : 80);
+        m_list->setColumnWidth(column, column == 1 ? 112 : column == 4 ? 108 : 80);
     }
     m_list->headerItem()->setTextAlignment(4, Qt::AlignRight | Qt::AlignVCenter);
     EdgeScrollBar::attach(m_list);
@@ -713,6 +713,7 @@ LibraryPanel::Row LibraryPanel::adapterRow(const QJsonObject &adapter) const {
     const QString hubRepo = hub.value("repo").toString();
     const bool gguf = meta.value("format").toString() == "gguf";
     const bool baseMissing = !hubRepo.isEmpty() && !meta.value("base_available").toBool(true);
+    const bool needsBase = baseMissing && !meta.value("convertible").toBool(true);   // no GGUF model will do
     row.line = !hubRepo.isEmpty() ? "From Hugging Face · " + hubRepo
         : adapter.value("training_job_id").toString().isEmpty()
         ? (Linked::isLinked(adapter) ? "Linked from " + Linked::shortPath(Linked::folderOf(adapter)) : QString("Imported"))
@@ -724,8 +725,8 @@ LibraryPanel::Row LibraryPanel::adapterRow(const QJsonObject &adapter) const {
     row.c4 = ModelCard::formatSizeMb(adapter.value("size_mb").toDouble());
     const bool missing = adapter.value("missing").toBool();
     const bool active = !m_activeAdapter.isEmpty() && row.id == m_activeAdapter;
-    row.status = missing ? "Missing" : active ? "Active" : baseMissing ? "Needs base" : "Ready";
-    row.tone = missing ? "error" : active ? "ok" : baseMissing ? "warn" : "";
+    row.status = missing ? "Missing" : active ? "Active" : needsBase ? "Needs base" : "Ready";
+    row.tone = missing ? "error" : active ? "ok" : needsBase ? "warn" : "";
     const QString method = adapter.value("method").toString().toLower();
     row.chips << (method == "qlora" ? "QLoRA" : "LoRA");
     if (gguf) row.chips << "GGUF";
@@ -738,9 +739,10 @@ LibraryPanel::Row LibraryPanel::adapterRow(const QJsonObject &adapter) const {
         row.facts << qMakePair(QString("Made with"), made);
     row.facts << qMakePair(hubRepo.isEmpty() ? QString("Created") : QString("Downloaded"), dateOrDash(trained));
     row.facts << qMakePair(QString("Location"), row.path.isEmpty() ? QString("—") : Linked::shortPath(row.path));
-    row.note = active ? (gguf ? "Active in Chat." : "Active for chats that use its base model.")
+    row.note = active ? "Active in Chat."
              : missing ? "Its files are gone. Put them back, or remove it here."
-             : baseMissing ? "Its base model, " + base + ", is not downloaded."
+             : needsBase ? "Needs the original weights of " + base + ", which are not on this computer."
+             : baseMissing ? "Works with GGUF models of " + lastSegment(base) + ". Its original weights are not on this computer."
              : gguf ? "Works with GGUF models of " + lastSegment(base) + "." : QString();
     row.removable = true;
     return row;
@@ -950,8 +952,7 @@ void LibraryPanel::renderDetail() {
     m_primary->setVisible(!row->primary.isEmpty());
     const bool missing = row->data.value("missing").toBool();
     const auto meta = row->data.value("meta").toObject();
-    const bool withoutBase = m_section == "adapters" && row->primary == "Activate" && meta.contains("hub") && !meta.value("base_available").toBool(true);
-    m_primary->setEnabled(!withoutBase && !(missing && QStringList{"Load", "Activate", "New run with this"}.contains(row->primary)) &&
+    m_primary->setEnabled(!(missing && QStringList{"Load", "Activate", "New run with this"}.contains(row->primary)) &&
                           !(row->primary == "Re-index" && (row->path.isEmpty() || m_indexing)));
     m_primary->setProperty("primary", row->primary != "Delete…");
     m_primary->setProperty("destructive", row->primary == "Delete…");
@@ -1024,7 +1025,7 @@ void LibraryPanel::act(const QString &action) {
         else if (action == "Unload") emit unloadRequested();
         else if (action == "delete") m_models->deleteModel(row.id);
     } else if (m_section == "adapters") {
-        if (action == "Activate" && row.data.value("meta").toObject().value("format").toString() == "gguf" && m_client && m_client->isReady())
+        if (action == "Activate" && m_client && m_client->isReady())
             AdapterDialogs::chooseModel(this, m_client, row.id, [this, id = row.id](const QString &model) { activateAdapter(id, true, model); },
                                         [this](const QString &base) { emit openModelRequested(base); });
         else if (action == "Activate" || action == "Deactivate") activateAdapter(row.id, action == "Activate");
@@ -1061,7 +1062,8 @@ void LibraryPanel::setStatus(const QString &status, const QString &tone) {
 
 void LibraryPanel::activateAdapter(const QString &id, bool activate, const QString &model) {
     if (!m_client || !m_client->isReady()) return;
-    setStatus(activate ? "Activating adapter (loading the base model and its weights)…" : "Clearing the active adapter…");
+    setStatus(activate ? (model.isEmpty() || model == "original" ? QString("Activating adapter (loading the base model and its weights)…")
+                                                              : QString("Preparing the adapter and loading the model…")) : QString("Clearing the active adapter…"));
     m_primary->setEnabled(false);
     const QPointer<LibraryPanel> guard(this);
     QJsonObject body{{"adapter_id", activate ? id : QString()}};

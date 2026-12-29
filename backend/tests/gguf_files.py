@@ -38,7 +38,7 @@ def write_gguf(path: Path, metadata: dict, tensors: dict, *, kind=0, fill=lambda
 
 
 def write_model(path: Path, *, arch="llama", width=8, blocks=2, base="", vocab=16, tied=False) -> Path:
-    metadata = {"general.architecture": arch, "general.type": "model"}
+    metadata = {"general.architecture": arch, "general.type": "model", f"{arch}.attention.head_count": 2}
     if base:
         metadata["general.base_model.0.repo_url"] = "https://huggingface.co/" + base
     tensors = {"token_embd.weight": (width, vocab)}
@@ -58,3 +58,32 @@ def write_adapter(path: Path, *, arch="llama", width=8, block=0, rank=2, missing
         del tensors[f"{name}.{missing}"]
     return write_gguf(path, {"general.architecture": arch, "general.type": "adapter", "adapter.type": kind,
                              "adapter.lora.alpha": 4.0, **(metadata or {})}, tensors)
+
+
+def read_gguf(path: Path) -> tuple[dict, dict[str, tuple[tuple[int, ...], int, bytes]]]:
+    """({key: string or number}, {tensor: (GGUF shape, type, data)}) of a file with 32-bit tensors."""
+    with open(path, "rb") as handle:
+        def number(form):
+            return struct.unpack("<" + form, handle.read(struct.calcsize("<" + form)))[0]
+
+        def string():
+            return handle.read(number("Q")).decode()
+        assert handle.read(4) == b"GGUF" and number("I") == 3
+        tensors, keys = number("Q"), number("Q")
+        metadata, found = {}, {}
+        for _ in range(keys):
+            key, kind = string(), number("I")
+            metadata[key] = string() if kind == 8 else number({4: "I", 6: "f"}[kind])
+        for _ in range(tensors):
+            name = string()
+            shape = tuple(number("Q") for _ in range(number("I")))
+            found[name] = (shape, number("I"), number("Q"))
+        start = handle.tell() + -handle.tell() % ALIGNMENT
+        data = {}
+        for name, (shape, kind, offset) in found.items():
+            count = 4
+            for size in shape:
+                count *= size
+            handle.seek(start + offset)
+            data[name] = (shape, kind, handle.read(count))
+    return metadata, data

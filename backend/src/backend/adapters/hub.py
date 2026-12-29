@@ -12,7 +12,7 @@ import re
 import shutil
 
 from backend.adapters.gguf_fit import DAMAGED, check_adapter_file
-from backend.adapters.gguf_models import has_gguf_of
+from backend.adapters.gguf_models import gguf_of
 from backend.adapters.linking import config_fields
 from backend.adapters.schemas import AdapterRecord
 from backend.adapters.validation import validate_weights
@@ -82,13 +82,14 @@ def install_adapter(store, root: Path, snapshot: Path, repo: str, base_model: st
     config = json.loads((snapshot / "adapter_config.json").read_text(encoding="utf-8"))
     adapter_id = hub_adapter_id(repo)
     existing = store.get(adapter_id)
+    remembered = {"model": existing.meta["model"]} if existing and existing.meta.get("model") else {}
     return _install(store, root, [entry for entry in snapshot.iterdir() if entry.is_file()], AdapterRecord(
         id=adapter_id, name=existing.name if existing else repo.rsplit("/", 1)[-1], base_model=base_model,
         **config_fields(config), path=str(root / adapter_id),
         size_mb=round((snapshot / WEIGHTS).stat().st_size / 1e6, 1),
         trained_at=datetime.now(timezone.utc).isoformat(),
         meta={"hub": {"repo": repo, "revision": snapshot.name,
-                      "config_base": str(config.get("base_model_name_or_path") or "")}}))
+                      "config_base": str(config.get("base_model_name_or_path") or "")}, **remembered}))
 
 
 def install_gguf_adapter(store, root: Path, snapshot: Path, repo: str, file: str, base_model: str) -> AdapterRecord:
@@ -194,6 +195,7 @@ def list_hub_adapters(registry, store, repo: str, limit: int, offset: int) -> di
     _add_sizes(api, rows)
     downloaded = base_is_downloaded(registry, base)
     following = offset + seen
-    return {"base": base, "base_downloaded": downloaded, "base_gguf": has_gguf_of(registry.list_models(), base),
+    base_gguf, converts = gguf_of(registry.list_models(), base)
+    return {"base": base, "base_downloaded": downloaded, "base_gguf": base_gguf, "base_gguf_converts": converts,
             "base_bytes": None if downloaded else registry.repo_sizes([base], timeout=_SIZE_TIMEOUT)[base],
             "in_repo": in_repo, "adapters": rows, "next_offset": following if more and following <= MAX_OFFSET else None}

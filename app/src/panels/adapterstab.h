@@ -36,7 +36,7 @@ protected:
 signals:
     void openRepository(const QString &repo);
     void openInLibrary(const QString &adapterId);
-    // state: base, base_downloaded, base_bytes and base_gguf, as /adapters/hub reports them.
+    // state: base, base_downloaded, base_bytes, base_gguf and base_gguf_converts, as /adapters/hub reports them.
     // `file` is one GGUF adapter, or empty for the standard one.
     void downloadRequested(const QString &repo, const QString &file, const QJsonValue &size, const QJsonObject &state);
 
@@ -49,13 +49,14 @@ private:
     void act(const QString &repo, bool gguf, const QString &file);
     void updateActions();
     void refreshInstalled();   // an adapter may have been added or deleted elsewhere
+    void refreshBase();        // a model was downloaded: adapters may be able to run now
 
     BackendClient *m_client = nullptr;
     DownloadManager *m_downloads = nullptr;
     QVBoxLayout *m_body = nullptr;
     QString m_repo;
     QString m_error;
-    QJsonObject m_state;       // the latest reply: base, base_downloaded, base_bytes, base_gguf
+    QJsonObject m_state;       // the latest reply: base, base_downloaded, base_bytes, base_gguf, base_gguf_converts
     QJsonArray m_inRepository;
     QList<QJsonObject> m_adapters;
     int m_next = -1;           // offset of the next page; -1 when there is none

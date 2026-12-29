@@ -191,7 +191,7 @@ New here? Follow the [workflow guide](docs/WORKFLOWS.md) with the small
 | Transformer inference | HF/local transformer weights, `[ml]` | torch path checked with tiny models |
 | LoRA training | Transformer base model + JSONL/CSV/text dataset, `[ml]` | Tiny-model workflow checked; runs on MPS on Apple silicon |
 | QLoRA training | Supported GPU + bitsandbytes, `[ml]` | Historical tiny-model check; not supported on macOS |
-| Adapter chat | PEFT adapter + matching base model, `[ml]`; or GGUF adapter + GGUF model | Activating loads the model again |
+| Adapter chat | PEFT adapter + matching base model, `[ml]`; or PEFT or GGUF adapter + GGUF model | Activating loads the model again |
 | RAG | sentence-transformers, pypdf (in `[ml]`) | Local SQLite + NumPy; first use may download embedding weights |
 | vLLM / Ollama | Installed separately | Integrations exist; live release checks pending |
 

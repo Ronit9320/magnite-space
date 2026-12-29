@@ -280,7 +280,8 @@ and ui-check suites in `app/src/testing/`.
 | `backend._features` | `test_blueprints.py`, `test_feature_profile.py`, `test_tool_approvals.py`, `test_usage_stats.py` |
 | `backend._version` | `test_updates.py` |
 | `backend.adapters` | `test_hub_adapters.py` |
-| `backend.adapters.gguf_fit` | `test_gguf_adapters.py` |
+| `backend.adapters.convert` | `test_convert_adapters.py`, `test_gguf_adapters.py` |
+| `backend.adapters.gguf_fit` | `test_convert_adapters.py`, `test_gguf_adapters.py` |
 | `backend.adapters.gguf_models` | — |
 | `backend.adapters.hub` | `test_hub_adapters.py` |
 | `backend.adapters.linking` | `test_linked_models.py` |

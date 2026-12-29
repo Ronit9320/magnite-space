@@ -2,14 +2,18 @@
 import asyncio
 import os
 from pathlib import Path
+import shutil
 import struct
 import tempfile
+import threading
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
+import zipfile
 
 from fastapi.testclient import TestClient
 
+from backend.adapters.convert import converted_copy
 from backend.adapters.gguf_fit import check_adapter_file, misfit, read_tensors
 from backend.adapters.schemas import AdapterRecord
 from backend.adapters.store import AdapterStore
@@ -22,6 +26,7 @@ from backend.routes import inference as inference_routes
 from backend.routes import models as model_routes
 from backend.server import app
 from gguf_files import text, write_adapter, write_gguf, write_model
+from test_convert_adapters import START, write_peft
 from test_regressions import FakeEngine, supervisor
 
 EMBEDDING = "token_embd.weight"
@@ -220,7 +225,7 @@ class Engine(Folder):
         self.assertEqual(fit.call_args.args[1], self.model.stat().st_size + self.lora.stat().st_size)
 
 
-class Service(Folder):
+class ServiceFixture(Folder):
     """The supervisor and the routes, with real files and stand-in engines."""
 
     def setUp(self):
@@ -274,6 +279,13 @@ class Service(Folder):
     def use(self, adapter="lora", **body):
         return self.client.post("/inference/adapter", json={"adapter_id": adapter, **body})
 
+    def choices(self, adapter="lora"):
+        reply = self.client.get(f"/adapters/{adapter}/models")
+        self.assertEqual(reply.status_code, 200, reply.text)
+        return reply.json()
+
+
+class Service(ServiceFixture):
     def test_a_gguf_adapter_runs_with_llama_cpp_on_the_chosen_model(self):
         reply = self.use(model="local:Tiny")
         self.assertEqual(reply.status_code, 200, reply.text)
@@ -339,11 +351,6 @@ class Service(Folder):
         self.assertFalse(Path(self.adapter.path).exists())
         self.assertTrue(Path(self.model.path).exists())
 
-    def choices(self, adapter="lora"):
-        reply = self.client.get(f"/adapters/{adapter}/models")
-        self.assertEqual(reply.status_code, 200, reply.text)
-        return reply.json()
-
     def test_the_models_an_adapter_can_be_used_with(self):
         self.add_model("Another")
         self.add_model("Wrong", arch="qwen3")
@@ -383,10 +390,294 @@ class Service(Folder):
         self.assertEqual(self.use(model="local:Wrong").json()["detail"],
                          "This adapter is for llama models. Wrong is a qwen3 model.")
 
-    def test_only_gguf_adapters_have_models_to_choose(self):
-        self.store.upsert(AdapterRecord(id="peft", name="peft", base_model="b", path="/x"))
-        self.assertEqual(self.client.get("/adapters/peft/models").status_code, 400)
+    def test_an_unknown_adapter_has_no_models(self):
         self.assertEqual(self.client.get("/adapters/none/models").status_code, 404)
+
+
+class StandardService(ServiceFixture):
+    """The same for standard adapters, which get a GGUF copy."""
+
+    def add_standard(self, identifier="std", *, base="org/Base", architecture="LlamaForCausalLM", meta=None, **options):
+        folder = write_peft(self.root / "home" / "adapters" / identifier.replace(":", "-"), **options)
+        record = AdapterRecord(id=identifier, name=identifier, base_model=base, architecture=architecture,
+                               path=str(folder), meta=meta or {})
+        self.store.upsert(record)
+        return record
+
+    def original(self, ref="org/Base", weights=True):
+        folder = self.root / "original"
+        folder.mkdir(exist_ok=True)
+        (folder / "config.json").write_text('{"model_type": "llama"}')
+        if weights:
+            (folder / "model.safetensors").write_bytes(b"x")
+        self.models.upsert(ModelRecord(id="huggingface:" + ref.replace("/", "--"), name=ref, source="huggingface",
+                                       ref=ref, path=str(folder)))
+        return folder
+
+    def offered(self, adapter="std"):
+        return [model["id"] for model in self.choices(adapter)["models"]]
+
+    def test_a_trained_adapter_fits_every_model_of_its_family(self):
+        self.add_model("Tuned", ref="else/Tuned-GGUF")
+        self.add_model("Wide", width=16)
+        self.add_model("Qwen", arch="qwen3")
+        self.add_standard()
+        data = self.choices("std")
+        self.assertEqual([(m["id"], m["same_base"]) for m in data["models"]],
+                         [("local:Tiny", True), ("local:Tuned", False)])
+        self.assertEqual((data["others"], data["convertible"], data["original"]), (2, True, "no_weights"))
+
+    def test_a_downloaded_adapter_is_only_offered_its_own_model(self):
+        # Its family is not recorded, and a Qwen2 and a Qwen3 model can have the same sizes.
+        self.models.delete("local:Tiny")
+        self.add_model("Other", arch="qwen3", ref="quants/Other-GGUF")
+        self.add_standard(architecture="", meta={"hub": {"repo": "a/std"}})
+        data = self.choices("std")
+        self.assertEqual((data["models"], data["reason"]), ([], "This adapter was made for org/Base."))
+        self.add_model("Mine", arch="qwen2", ref="quants/Base-GGUF")
+        self.assertEqual(self.offered(), ["local:Mine"])
+        self.add_model("Phi", arch="gpt2", ref="more/Base-GGUF")   # the right name, but no supported family
+        self.assertEqual(self.offered(), ["local:Mine"])
+
+    def test_the_original_model_is_reported(self):
+        self.add_standard(base="huggingface:org--Base")
+        self.assertEqual(self.choices("std")["original"], "no_weights")
+        self.original(weights=False)   # only its small files were downloaded
+        self.assertEqual(self.choices("std")["original"], "no_weights")
+        self.original()
+        self.assertEqual(self.choices("std")["original"], "no_pytorch")
+        self.sup.torch_peft_ok = True
+        self.assertEqual(self.choices("std")["original"], "ready")
+        self.assertEqual(self.choices("lora")["original"], "")
+
+    def test_registry_ids_are_read_as_repositories(self):
+        self.models.upsert(ModelRecord(id="local:abc", name="Mine", source="local", ref="org/Base", path="/gone"))
+        for base in ("huggingface:org--Base", "hf|org/Base", "local:abc", "org/Base"):
+            with self.subTest(base):
+                self.add_standard(base=base)
+                data = self.choices("std")
+                self.assertEqual((data["base"], data["models"][0]["same_base"]), ("org/Base", True))
+
+    def test_an_adapter_that_cannot_be_converted_says_why(self):
+        for options, reason in (({"use_dora": True}, "it uses DoRA."),
+                                ({"architecture": "GPT2LMHeadModel"}, "GPT2LMHeadModel models are not supported yet.")):
+            self.add_standard(**options)
+            data = self.choices("std")
+            self.assertEqual((data["models"], data["convertible"], data["reason"]), ([], False, START + reason))
+        shutil.rmtree(self.store.get("std").path)
+        self.add_standard(use_dora=False)
+        self.assertTrue(self.choices("std")["convertible"])
+        self.assertTrue(self.choices("lora")["convertible"])
+
+    def copies(self):
+        root = self.root / "home" / "adapters" / "converted"
+        return sorted(path for path in root.rglob("*") if path.is_file()) if root.exists() else []
+
+    def test_a_standard_adapter_runs_on_a_gguf_model_without_pytorch(self):
+        self.add_standard("adapter:12ab")   # a trained adapter's ID holds a character Windows forbids in names
+        reply = self.use("adapter:12ab", model="local:Tiny")
+        self.assertEqual(reply.status_code, 200, reply.text)
+        self.assertEqual(reply.json()["active_adapter_id"], "adapter:12ab")
+        [copy] = self.copies()
+        self.assertNotIn(":", str(copy.relative_to(self.root)))
+        self.assertEqual((self.built[0].model_ref, self.built[0].options["lora_path"]), (self.model.path, str(copy)))
+        self.assertEqual(misfit(copy, Path(self.model.path)), "")
+        self.assertEqual(self.store.get("adapter:12ab").meta["model"], "local:Tiny")
+
+    def test_the_copy_is_reused_and_replaced_when_the_adapter_changes(self):
+        self.add_model("Again")
+        self.add_standard()
+        self.use("std", model="local:Tiny")
+        [first] = self.copies()
+        written = first.stat().st_mtime_ns
+        self.assertEqual(self.use("std", model="local:Again").status_code, 200)
+        self.assertEqual([(path, path.stat().st_mtime_ns) for path in self.copies()], [(first, written)])
+        self.add_standard(rank=4)
+        self.assertEqual(self.use("std", model="local:Tiny").status_code, 200)
+        [second] = self.copies()
+        self.assertNotEqual(second, first)
+        self.assertEqual(check_adapter_file(second).rank, 4)
+        self.add_standard(rank=4, use_rslora=True)   # only the settings changed
+        self.use("std", model="local:Tiny")
+        self.assertEqual([check_adapter_file(path).alpha for path in self.copies()], [8.0])
+
+    def test_a_damaged_copy_is_made_again(self):
+        self.add_standard()
+        self.use("std", model="local:Tiny")
+        [copy] = self.copies()
+        whole = copy.read_bytes()
+        copy.write_bytes(whole[:-40])
+        self.assertEqual(self.use("std", model="local:Tiny").status_code, 200)
+        self.assertEqual(copy.read_bytes(), whole)
+
+    def test_an_unconvertible_adapter_leaves_the_working_model(self):
+        self.add_model("Other", arch="qwen3")
+        self.add_standard("dora", use_dora=True)
+        self.add_standard("std")
+        for adapter, model, reason in (
+                ("dora", "local:Tiny", START + "it uses DoRA."),
+                ("std", "local:Other", "This adapter is for llama models. Other is a qwen3 model."),
+                ("std", "local:Gone", "Model is no longer registered: local:Gone")):
+            reply = self.use(adapter, model=model)
+            self.assertEqual((reply.status_code, reply.json()["detail"]), (400, reason))
+        self.assertIs(self.sup._engine, self.working)
+        self.assertEqual((self.built, self.copies()), ([], []))
+
+    def test_a_failed_conversion_leaves_no_file(self):
+        self.add_standard()
+        with patch("backend.adapters.convert._values", side_effect=OSError("No space left on device")):
+            self.assertGreaterEqual(self.use("std", model="local:Tiny").status_code, 400)
+        self.assertEqual(self.copies(), [])
+        self.assertIs(self.sup._engine, self.working)
+        self.use("std", model="local:Tiny")
+        [copy] = self.copies()
+        (copy.parent / "leftover.tmp").write_bytes(b"x")   # the service was stopped while writing
+        self.use("std", model="local:Tiny")
+        self.assertEqual(self.copies(), [copy])
+
+    def test_a_failed_load_brings_back_the_same_copy(self):
+        self.add_standard()
+        self.use("std", model="local:Tiny")
+        before = self.sup._engine.options["lora_path"]
+        self.add_standard(rank=4)   # downloaded again meanwhile
+        self.fails = lambda options: options.get("lora_path") != before
+        self.assertGreaterEqual(self.use("std", model="local:Tiny").status_code, 400)
+        self.assertEqual((self.sup.active_adapter.id, self.sup._engine.options["lora_path"]), ("std", before))
+        self.assertGreaterEqual(self.use("lora", model="local:Tiny").status_code, 400)
+        self.assertEqual((self.sup.active_adapter.id, self.sup._engine.options["lora_path"]), ("std", before))
+
+    def test_original_is_used_when_asked_or_when_nothing_is_remembered(self):
+        folder = self.original()
+        self.add_standard()
+        self.sup.torch_peft_ok = True
+        path = self.store.get("std").path
+        with patch("backend.inference.supervisor.TorchPeftEngine", side_effect=lambda *a: FakeEngine(a)), \
+                patch("backend.inference.supervisor.resolve_base_offline", return_value=str(folder)):
+            self.assertEqual(self.use("std").status_code, 200)
+            self.assertEqual(self.sup._engine.model_ref, (str(folder), path))
+            self.assertEqual(self.choices("std")["selected"], "original")
+            self.use("std", model="local:Tiny")
+            self.assertEqual(self.choices("std")["selected"], "local:Tiny")
+            self.use("std")   # the last choice
+            self.assertEqual(self.sup._engine.name, "llamacpp")
+            self.use("std", model="original")
+            self.assertEqual(self.sup._engine.model_ref, (str(folder), path))
+            self.fails = lambda options: True   # and it is what comes back
+            self.use("std", model="local:Tiny")
+            self.assertEqual(self.sup._engine.model_ref, (str(folder), path))
+        self.assertEqual(self.use("lora", model="original").status_code, 400)
+
+    def test_a_remembered_model_that_is_gone_is_asked_for(self):
+        self.add_standard()
+        self.use("std", model="local:Tiny")
+        self.models.delete("local:Tiny")
+        self.assertEqual(self.use("std").json()["detail"], "Choose a model for this adapter.")
+
+    def test_cancelling_before_the_load_keeps_the_working_model(self):
+        self.add_standard()
+        cancelled = threading.Event()
+        cancelled.set()
+        with self.assertRaisesRegex(RuntimeError, "cancelled"):
+            self.sup.activate_adapter("std", cancelled, "local:Tiny")
+        self.assertIs(self.sup._engine, self.working)
+
+    def test_deleting_removes_the_copies(self):
+        self.add_standard("own")
+        linked = write_peft(self.root / "users")
+        self.store.upsert(AdapterRecord(id="lnk-1", name="l", base_model="org/Base", architecture="LlamaForCausalLM",
+                                        path=str(linked), meta={"linked": True}))
+        before = {path.name: path.read_bytes() for path in linked.iterdir()}
+        self.use("own", model="local:Tiny")
+        self.use("lnk-1", model="local:Tiny")
+        self.assertEqual(len(self.copies()), 2)
+        self.store.delete("lnk-1")   # how a scan removes one
+        self.assertEqual(len(self.copies()), 1)
+        self.assertEqual({path.name: path.read_bytes() for path in linked.iterdir()}, before)
+        self.assertEqual(self.client.delete("/adapters/own").status_code, 204)
+        self.assertEqual(self.copies(), [])
+
+    def test_a_model_with_the_adapter_merged_in_is_not_its_base(self):
+        # A fine-tune's repository often holds the adapter and a GGUF of the finished model.
+        self.add_model("Merged", ref="me/finetune")
+        hub = {"hub": {"repo": "me/finetune"}}
+        self.add_standard(architecture="", meta=hub)
+        self.assertEqual(self.offered(), ["local:Tiny"])
+        self.assertEqual(self.use("std", model="local:Merged").json()["detail"], "This adapter was made for org/Base.")
+        self.add_standard("trained", meta=hub)
+        self.assertEqual({m["id"]: m["same_base"] for m in self.choices("trained")["models"]},
+                         {"local:Tiny": True, "local:Merged": False})
+
+    def test_an_old_copy_that_cannot_be_removed_does_not_matter(self):
+        self.add_standard()
+        self.use("std", model="local:Tiny")
+        [old] = self.copies()
+        (old.parent / "leftover.tmp").write_bytes(b"x")
+        self.add_standard(rank=4)
+        real = Path.unlink
+
+        def unlink(path, *args, **options):
+            if path.name in (old.name, "leftover.tmp"):   # open in another program, on Windows
+                raise PermissionError(13, "Permission denied")
+            real(path, *args, **options)
+        with patch.object(Path, "unlink", unlink):
+            reply = self.use("std", model="local:Tiny")
+        self.assertEqual((reply.status_code, reply.json().get("active_adapter_id")), (200, "std"), reply.text)
+        self.assertNotEqual(self.sup._engine.options["lora_path"], str(old))
+
+    def test_new_weights_of_the_same_size_are_converted_again(self):
+        record = self.add_standard()
+        self.use("std", model="local:Tiny")
+        [old] = self.copies()
+        weights = Path(record.path) / "adapter_model.safetensors"
+        data, before = weights.read_bytes(), weights.stat().st_mtime_ns
+        weights.write_bytes(data[:-4] + struct.pack("<f", 9.0))
+        os.utime(weights, ns=(before + 10**9, before + 10**9))
+        self.use("std", model="local:Tiny")
+        [new] = self.copies()
+        self.assertNotEqual((new, new.read_bytes()), (old, b""))
+        self.assertIn(struct.pack("<f", 9.0), new.read_bytes())
+
+    def test_odd_metadata_from_an_archive_is_harmless(self):
+        self.add_standard(meta={"hub": "x"})
+        self.assertEqual(self.offered(), ["local:Tiny"])
+        self.assertEqual(self.use("std", model="local:Tiny").status_code, 200)
+        self.assertEqual(self.client.get("/adapters").status_code, 200)
+
+    def test_a_download_that_finishes_during_the_load_is_kept(self):
+        self.add_standard()
+
+        def fails(options):   # called while the engine is built
+            self.store.upsert(self.store.get("std").model_copy(update={"rank": 99, "meta": {"hub": {"revision": "new"}}}))
+            return False
+        self.fails = fails
+        self.use("std", model="local:Tiny")
+        record = self.store.get("std")
+        self.assertEqual((record.rank, record.meta), (99, {"hub": {"revision": "new"}, "model": "local:Tiny"}))
+
+    def test_without_llama_cpp_only_the_original_is_offered(self):
+        self.original()
+        self.add_standard(base="huggingface:org--Base")
+        self.sup.torch_peft_ok, self.sup.llamacpp_ok = True, False
+        data = self.choices("std")
+        self.assertEqual((data["models"], data["original"]), ([], "ready"))
+        self.assertEqual(self.use("std", model="local:Tiny").json()["detail"],
+                         "Using an adapter with a GGUF model needs llama.cpp, which is not installed.")
+
+    def test_the_list_says_when_a_missing_base_cannot_be_replaced(self):
+        hub = {"hub": {"repo": "a/x"}}
+        self.add_standard("good", architecture="", meta=hub)
+        self.add_standard("dora", architecture="", meta=hub, use_dora=True)
+        found = {item["id"]: item["meta"].get("convertible") for item in self.client.get("/adapters").json()}
+        self.assertEqual((found["good"], found["dora"]), (True, False))
+        self.assertNotIn("convertible", self.store.get("dora").meta)
+
+    def test_an_export_has_no_copy(self):
+        self.add_standard()
+        self.use("std", model="local:Tiny")
+        made = self.client.post("/adapters/export/std").json()["download_path"]
+        with zipfile.ZipFile(self.root / "home" / "adapters" / "exports" / made.rsplit("/", 1)[-1]) as archive:
+            self.assertEqual(sorted(archive.namelist()),
+                             ["record.json", "weights/adapter_config.json", "weights/adapter_model.safetensors"])
 
 
 def tiny_model() -> Path | None:
@@ -444,6 +735,14 @@ class RealLlama(Folder):
         plain = self.reply()
         self.assertEqual(self.reply(), plain)
         self.assertNotEqual(self.reply(adapter), plain)
+
+    def test_a_converted_adapter_changes_the_reply(self):
+        width, out = self.shape
+        folder = write_peft(self.root / "peft", width=width, out=out, lora_alpha=4000)
+        copy = converted_copy(self.root / "copies", "peft", folder, "llama", self.model)
+        plain = self.reply()
+        self.assertNotEqual(self.reply(copy), plain)
+        self.assertEqual(self.reply(), plain)
 
     def test_our_check_and_llama_cpp_agree_on_what_does_not_fit(self):
         width, out = self.shape

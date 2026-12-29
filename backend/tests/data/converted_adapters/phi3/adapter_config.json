@@ -1,0 +1,13 @@
+{
+ "peft_type": "LORA",
+ "r": 2,
+ "lora_alpha": 6,
+ "bias": "none",
+ "init_lora_weights": true,
+ "target_modules": [
+  "qkv_proj",
+  "o_proj",
+  "gate_up_proj",
+  "down_proj"
+ ]
+}

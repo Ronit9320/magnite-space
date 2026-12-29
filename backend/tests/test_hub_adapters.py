@@ -24,6 +24,7 @@ from backend.routes import adapters as adapter_routes
 from backend.routes import models as model_routes
 from backend.server import app
 from gguf_files import write_adapter, write_model
+from test_convert_adapters import write_peft
 from test_regressions import FakeEngine, supervisor
 
 # Lays out a real Hub cache for one adapter repository; the repository's name picks what is in it.
@@ -223,7 +224,17 @@ class Listing(HubFixture):
         self.assertFalse(self.get()["base_gguf"])
         self.models.upsert(ModelRecord(id="local:m", name="m", source="local", ref="quants/Base-GGUF", path=str(path)))
         data = self.get()
-        self.assertEqual((data["base_gguf"], data["base_downloaded"]), (True, False))
+        self.assertEqual((data["base_gguf"], data["base_gguf_converts"], data["base_downloaded"]), (True, True, False))
+        write_model(path, arch="gpt2")   # no standard adapter can be converted for it
+        data = self.get()
+        self.assertEqual((data["base_gguf"], data["base_gguf_converts"]), (True, False))
+
+    def test_a_second_standard_download_remembers_the_chosen_model(self):
+        record = AdapterRecord(id=hub.hub_adapter_id("a/twice"), name="p", base_model=BASE, path="/x", meta={"model": "local:m"})
+        self.store.upsert(record)
+        snapshot = write_peft(self.root / "snapshot")
+        hub.install_adapter(self.store, self.root / "installed", snapshot, "a/twice", BASE)
+        self.assertEqual(self.store.get(record.id).meta["model"], "local:m")
 
     def test_downloaded_adapters_and_base_are_marked(self):
         self.api.repos = [repo("a/Peft", PEFT)]

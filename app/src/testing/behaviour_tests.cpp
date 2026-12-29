@@ -1558,6 +1558,24 @@ void adapterTabChecks() {
     answer("Cancel", &said);
     if (action("a/Late")) action("a/Late")->click();
     check(said.contains("original weights of org/Base"), "the original weights are still asked for: " + said);
+    check(said.contains("A GGUF version also works for Llama, Mistral, Qwen 2 and 3, Gemma 2 and 3, and Phi-3 models."), "and says when a GGUF version would do: " + said);
+    // With a GGUF version it can be converted for, nothing else is needed.
+    auto converts = QJsonDocument::fromJson(page({row("a/Late", "peft", 1e6)}, QJsonValue(), false)).object();
+    converts["base_gguf"] = converts["base_gguf_converts"] = true;
+    const auto before = fixture.routes["/adapters/hub"];
+    fixture.routes["/adapters/hub"] = json(converts);
+    hub.downloads()->enqueue("org/Base", "m-Q4_K_M.gguf");   // the open list has to notice it
+    check(waitFor([&] { return hub.downloads()->pendingCount() == 0; }), "a GGUF version finishes");
+    pump(200);
+    said.clear();
+    answer("Download both", &said);
+    if (action("a/Late")) action("a/Late")->click();
+    pump(200);
+    check(said.contains("It should run on your GGUF version of org/Base. A few adapters need the original weights instead.") && hub.downloads()->pendingCount() == 0,
+          "with a GGUF version the adapter is enough: " + said);
+    fixture.routes["/adapters/hub"] = before;
+    tab->load("org/Base");
+    check(waitFor([&] { return action("a/Late") != nullptr; }), "the list reloads again");
     // While that file is still downloading the whole repository cannot be queued, so it is not offered.
     fixture.routes["/models/pull/job1"] = json(QJsonObject{{"status", "running"}, {"progress", 30}});
     hub.downloads()->enqueue("org/Base", "m-Q4_K_M.gguf");
@@ -1734,13 +1752,22 @@ void adapterLibraryChecks() {
     library.showSection("adapters", "hub-1");
     pump();
     check(texts().contains("From Hugging Face · a/Tuned"), "a Hub adapter says where it came from: " + texts());
-    check(texts().contains("Its base model, org/Base, is not downloaded.") && button("Activate") && !button("Activate")->isEnabled(), "without its model it cannot be activated");
+    check(texts().contains("Works with GGUF models of Base. Its original weights are not on this computer.") && button("Activate") && button("Activate")->isEnabled(),
+          "without its original weights it can still be used with a GGUF model: " + texts());
     if (auto *list = library.findChild<QTreeWidget *>())
         for (auto *item : list->findItems("Tuned", Qt::MatchExactly)) status = item->text(4);
-    check(status == "Needs base", "without its model an adapter is not Ready: " + status);
+    check(status == "Ready", "so it is Ready: " + status);
     check(texts().contains("Made with") && texts().contains("unsloth/base-4bit"), "a different base in its own file is shown");
     auto *findBase = detail->findChild<QAction *>("libraryFindBase");
     check(findBase && findBase->isVisible(), "it offers Find base model");
+    library.setSectionData("adapters", QJsonArray{QJsonObject{{"id", "hub-2"}, {"name", "Dora"}, {"base_model", "org/Base"}, {"path", "/x"}, {"rank", 8},
+        {"meta", QJsonObject{{"hub", QJsonObject{{"repo", "a/Dora"}}}, {"base_available", false}, {"convertible", false}}}}});
+    library.showSection("adapters", "hub-2");
+    pump();
+    if (auto *list = library.findChild<QTreeWidget *>())
+        for (auto *item : list->findItems("Dora", Qt::MatchExactly)) status = item->text(4);
+    check(status == "Needs base" && texts().contains("Needs the original weights of org/Base, which are not on this computer."),
+          "one that cannot be converted needs its base: " + status + " | " + texts());
     capture(&library, "library-hub-adapter");
 }
 
@@ -1820,12 +1847,45 @@ void adapterModelChecks() {
     chat.tryAdapter("hub-g", "Pirate");
     check(waitFor([&] { return wanted == QStringList{"org/Base"}; }) && seen.text.contains("None of your GGUF models fit this adapter. This adapter is for qwen3 models."),
           "when none fits it says why and offers to find one: " + seen.text);
-    // A standard adapter runs on its own base: the service has no choice to offer, so nothing is asked.
-    fixture.routes["/adapters/peft/models"] = json(QJsonObject{{"detail", "no"}});
-    fixture.codes["/adapters/peft/models"] = 400;
-    loaded.clear();
+    // A standard adapter also runs on the model it was trained on.
+    const auto standard = [&](const QJsonArray &fitting, const QString &original, const QString &selected = {}, const QString &reason = {}, bool convertible = true) {
+        fixture.routes["/adapters/peft/models"] = json(QJsonObject{{"base", "org/Base"}, {"models", fitting}, {"original", original}, {"selected", selected},
+            {"others", 0}, {"reason", reason}, {"convertible", convertible}});
+        seen = {};
+        loaded.clear();
+        wanted.clear();
+        fixture.bodies["/inference/adapter"] = {};
+    };
+    standard(models, "ready");
+    answer(&seen, "Use adapter");
     chat.tryAdapter("peft", "Standard");
-    check(waitFor([&] { return loaded.size() == 1; }) && posted() == QJsonObject{{"adapter_id", "peft"}}, "a standard adapter asks nothing");
+    check(waitFor([&] { return loaded.size() == 1; }) && posted() == QJsonObject{{"adapter_id", "peft"}, {"model", "original"}}, "the original model is chosen unless another was used before");
+    check(seen.items.value(0) == "Made for Base" && seen.items.value(1) == "Base  ·  Original model" && seen.items.value(2).startsWith("Base Q4") &&
+          seen.items.value(3) == "Same type of model" && !seen.text.contains("replies may be poor"), "it comes first: " + seen.items.join(" | "));
+    standard({choice("local:tuned", "Tuned Q4", false)}, "ready", "local:tuned");
+    answer(&seen, "Use adapter");
+    chat.tryAdapter("peft", "Standard");
+    check(waitFor([&] { return loaded.size() == 1; }) && posted().value("model") == "local:tuned" && seen.current.startsWith("Tuned Q4"), "a GGUF model used before stays chosen: " + seen.current);
+    for (const QString original : {"no_weights", "no_pytorch"}) {
+        standard(models, original);
+        answer(&seen, "Use adapter");
+        chat.tryAdapter("peft", "Standard");
+        check(waitFor([&] { return loaded.size() == 1; }) && posted().value("model") == "local:base" && !seen.items.join("|").contains("Original"), "an original that cannot run is not offered: " + seen.items.join(" | "));
+    }
+    for (const QString original : {"ready", "no_pytorch"}) {   // without PyTorch the service answers with how to get it
+        standard({}, original);
+        chat.tryAdapter("peft", "Standard");
+        check(waitFor([&] { return loaded.size() == 1; }) && posted() == QJsonObject{{"adapter_id", "peft"}, {"model", "original"}}, "with only the original nothing is asked");
+    }
+    standard({}, "no_weights");
+    answer(&seen, "Find Base");
+    chat.tryAdapter("peft", "Standard");
+    check(waitFor([&] { return wanted == QStringList{"org/Base"}; }) && seen.text.contains("It was made for org/Base. Download that model, or a GGUF version of it, to use the adapter."), "with neither it offers to find one: " + seen.text);
+    standard({}, "no_weights", {}, "This adapter cannot be used with GGUF models: it uses DoRA.", false);
+    answer(&seen, "Find Base");
+    chat.tryAdapter("peft", "Standard");
+    check(waitFor([&] { return wanted == QStringList{"org/Base"}; }) && seen.text.contains("it uses DoRA.") && seen.text.contains("It needs the original weights of org/Base") && !seen.text.contains("GGUF version"),
+          "an adapter that cannot be converted does not send anyone to a GGUF model: " + seen.text);
 
     LibraryPanel library(new ModelsPanel);
     library.setBackendClient(&client);
