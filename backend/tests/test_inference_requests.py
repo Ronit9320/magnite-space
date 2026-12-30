@@ -220,6 +220,24 @@ class Finding11EmptyPrompt(unittest.IsolatedAsyncioTestCase):
     asyncSetUp = fixtures.ApiTests.asyncSetUp
     asyncTearDown = fixtures.ApiTests.asyncTearDown
 
+    async def test_busy_before_streaming(self):
+        with self.sup.operation():
+            for path, body in (("load", {"model": "test"}), ("adapter", {"adapter_id": "test"}),
+                               ("unload", {}), ("completion", {"prompt": "hi"}), ("compact", {"messages": []}),
+                               ("chat", {"messages": [{"role": "user", "content": "hi"}]})):
+                with self.subTest(path=path):
+                    response = await self.client.post("/inference/" + path, json=body)
+                    self.assertEqual(response.status_code, 409)
+                    self.assertEqual(response.json()["code"], "busy")
+
+    async def test_unexpected_engine_failure_is_not_busy(self):
+        with patch.object(self.sup, "current_engine", side_effect=RuntimeError("unexpected")):
+            response = await self.client.post("/inference/completion", json={"prompt": "hi"})
+            self.assertEqual(response.status_code, 500)
+        with patch.object(self.sup, "load_model", side_effect=RuntimeError("unexpected")):
+            response = await self.client.post("/inference/load", json={"model": "test"})
+            self.assertEqual(response.status_code, 500)
+
     async def test_empty_and_blank_prompts_are_400_with_a_message(self):
         for prompt in ("", "   ", "\n\t"):
             response = await self.client.post("/inference/completion", json={"prompt": prompt, "stream": False})

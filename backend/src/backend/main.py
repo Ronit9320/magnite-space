@@ -2,6 +2,7 @@ import argparse
 import faulthandler
 import os
 from pathlib import Path
+import secrets
 import signal
 import socket
 import sys
@@ -10,7 +11,8 @@ import time
 
 import uvicorn
 
-from backend import local_access
+from backend import endpoint, local_access
+from backend._version import RELEASE_VERSION
 from backend.gpu import llama_libs
 from backend.inference.engines.streaming import abort_all_streams
 from backend.paths import app_home
@@ -88,6 +90,22 @@ def _enable_parent_death_signal() -> None:
 class MagniteServer(uvicorn.Server):
     """Stop streaming work before Uvicorn waits for responses to drain."""
 
+    on_ready = None
+    on_stopped = None
+
+    async def startup(self, sockets=None):
+        await super().startup(sockets=sockets)
+        if self.started and not self.should_exit and self.on_ready:
+            self.on_ready()
+
+    async def shutdown(self, sockets=None):
+        try:
+            await super().shutdown(sockets=sockets)
+        finally:
+            # Uvicorn may re-raise SIGTERM before run() returns to the caller.
+            if self.on_stopped:
+                self.on_stopped()
+
     def handle_exit(self, sig, frame):
         abort_all_streams()
         stop_blueprint_runs()
@@ -100,12 +118,6 @@ class MagniteServer(uvicorn.Server):
         self.should_exit = True
 
 
-def find_free_port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
-
-
 def main():
     parser = argparse.ArgumentParser(description="Magnite Space Backend")
     parser.add_argument("--port", type=int, default=0, help="Port to listen on (0 = random)")
@@ -114,16 +126,31 @@ def main():
         default=None,
         help="Data directory for the registry (default: ~/.magnite)",
     )
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--desktop", action="store_true", help="Run under the desktop launcher")
+    modes.add_argument("--serve", action="store_true", help="Run an authenticated foreground service")
     args = parser.parse_args()
+    mode = "serve" if args.serve else "desktop" if args.desktop else "standalone"
 
     if args.home:
         os.environ["MAGNITE_HOME"] = os.path.abspath(args.home)
 
-    _enable_parent_death_signal()
+    if args.serve:
+        os.environ.pop(local_access.TOKEN_ENV, None)
+        token = secrets.token_urlsafe(32)
+    else:
+        _enable_parent_death_signal()
+        if args.desktop and not os.environ.get(local_access.TOKEN_ENV):
+            parser.error("--desktop requires a launch credential")
+        token = local_access.take_token()
 
-    token = local_access.take_token()
+    home = Path(app_home()).absolute()
+    if mode != "standalone":
+        endpoint.check_home(home)
+        home = home.resolve()
+        os.environ["MAGNITE_HOME"] = str(home)
     try:
-        data_lock = local_access.acquire_data_dir_lock(app_home())  # noqa: F841 -- held until exit
+        data_lock = local_access.acquire_data_dir_lock(str(home))
     except local_access.DataDirInUse as exc:
         print(f"[magnite] {exc}", file=sys.stderr)
         sys.exit(local_access.EXIT_DATA_DIR_IN_USE)
@@ -134,14 +161,39 @@ def main():
         pass   # diagnostics only
 
     llama_libs.select()   # before anything imports llama_cpp: its libraries are fixed from then on
-    port = args.port if args.port else find_free_port()
-    print(f"Magnite Space backend starting on http://127.0.0.1:{port}", file=sys.stderr)
-    def request_shutdown():
-        server.request_exit()
+    with data_lock, socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+        listener.bind(("127.0.0.1", args.port))
+        url = f"http://127.0.0.1:{listener.getsockname()[1]}"
+        published = None
 
-    network_app = local_access.LocalAccessMiddleware(app, token, shutdown=request_shutdown)
-    server = MagniteServer(uvicorn.Config(network_app, host="127.0.0.1", port=port, log_level="info"))
-    server.run()
+        def ready():
+            nonlocal published
+            if mode != "standalone":
+                published = endpoint.publish(home, {
+                    "url": url, "pid": os.getpid(), "token": token,
+                    "version": RELEASE_VERSION, "mode": mode,
+                })
+            print(f"Magnite Space backend starting on {url}", file=sys.stderr)
+
+        def cleanup():
+            nonlocal published
+            if published:
+                endpoint.cleanup(published, os.getpid(), token)
+                published = None
+
+        def request_shutdown():
+            server.request_exit()
+
+        network_app = local_access.LocalAccessMiddleware(app, token, shutdown=request_shutdown, mode=mode)
+        server = MagniteServer(uvicorn.Config(network_app, access_log=False, proxy_headers=False))
+        server.on_ready = ready
+        server.on_stopped = cleanup
+        try:
+            server.run(sockets=[listener])
+            if not server.started:
+                sys.exit(1)
+        finally:
+            cleanup()
 
 
 if __name__ == "__main__":

@@ -18,6 +18,7 @@ Source: `backend/src/backend/maintenance.py`
 
 | Method | Path | Handler | Desktop callers |
 | --- | --- | --- | --- |
+| POST | `/_terminal/stop` | `UpdateGate` | — |
 | POST | `/updates/quiesce` | `UpdateGate` | `mainwindow.cpp` |
 | POST | `/updates/resume` | `UpdateGate` | `mainwindow.cpp` |
 
@@ -276,9 +277,9 @@ and ui-check suites in `app/src/testing/`.
 
 | Module | Tests |
 | --- | --- |
-| `backend` | `test_attachments.py`, `test_feature_profile.py`, `test_hub_account.py`, `test_local_access.py`, `test_parent_watch.py`, `test_runtime_bundles.py`, `test_runtime_packages.py`, `test_startup_and_shutdown.py` |
+| `backend` | `test_attachments.py`, `test_feature_profile.py`, `test_hub_account.py`, `test_local_access.py`, `test_parent_watch.py`, `test_runtime_bundles.py`, `test_runtime_packages.py`, `test_startup_and_shutdown.py`, `test_terminal_service.py` |
 | `backend._features` | `test_blueprints.py`, `test_feature_profile.py`, `test_tool_approvals.py`, `test_usage_stats.py` |
-| `backend._version` | `test_updates.py` |
+| `backend._version` | `test_terminal_service.py`, `test_updates.py` |
 | `backend.adapters` | `test_hub_adapters.py` |
 | `backend.adapters.convert` | `test_convert_adapters.py`, `test_gguf_adapters.py` |
 | `backend.adapters.gguf_fit` | `test_convert_adapters.py`, `test_gguf_adapters.py` |
@@ -314,6 +315,8 @@ and ui-check suites in `app/src/testing/`.
 | `backend.bundle_runtime` | — |
 | `backend.capabilities` | `test_capabilities.py` |
 | `backend.database` | `test_blueprint_projects.py`, `test_blueprints.py`, `test_database.py`, `test_startup_and_shutdown.py`, `test_tool_approvals.py`, `test_training_persistence.py`, `test_training_worker.py`, `test_usage_stats.py` |
+| `backend.endpoint` | `test_terminal_service.py` |
+| `backend.endpoint_windows` | `test_terminal_service.py` |
 | `backend.gpu` | `test_capabilities.py`, `test_gpu_devices.py`, `test_gpu_llama_libs.py`, `test_gpu_routes.py` |
 | `backend.gpu.devices` | `test_capabilities.py`, `test_gpu_devices.py`, `test_gpu_llama_libs.py`, `test_gpu_routes.py` |
 | `backend.gpu.llama_libs` | `test_capabilities.py`, `test_gpu_devices.py`, `test_gpu_llama_libs.py`, `test_gpu_routes.py` |
@@ -333,9 +336,9 @@ and ui-check suites in `app/src/testing/`.
 | `backend.inference.gguf` | `test_blueprint_gguf.py`, `test_gpu_devices.py`, `test_inference_engines.py` |
 | `backend.inference.schemas` | `test_context_window.py`, `test_inference_engines.py`, `test_rag_context_packing.py`, `test_regressions.py` |
 | `backend.inference.supervisor` | `test_adapter_files.py`, `test_capabilities.py`, `test_device_scan_routes.py`, `test_gpu_devices.py`, `test_gpu_llama_libs.py`, `test_gpu_routes.py`, `test_model_delete.py`, `test_regressions.py` |
-| `backend.local_access` | `live_blueprint_support.py`, `test_blueprint_files.py`, `test_blueprint_workflows.py`, `test_blueprints.py`, `test_capabilities.py`, `test_local_access.py`, `test_runtime_bundles.py`, `test_runtime_packages.py`, `test_system_settings.py`, `test_tool_approvals.py` |
-| `backend.main` | `test_parent_watch.py` |
-| `backend.maintenance` | `test_local_access.py`, `test_system_settings.py`, `test_updates.py` |
+| `backend.local_access` | `live_blueprint_support.py`, `test_blueprint_files.py`, `test_blueprint_workflows.py`, `test_blueprints.py`, `test_capabilities.py`, `test_local_access.py`, `test_runtime_bundles.py`, `test_runtime_packages.py`, `test_system_settings.py`, `test_terminal_service.py`, `test_tool_approvals.py` |
+| `backend.main` | `test_parent_watch.py`, `test_terminal_service.py` |
+| `backend.maintenance` | `test_local_access.py`, `test_system_settings.py`, `test_terminal_service.py`, `test_updates.py` |
 | `backend.models` | `test_model_pull.py`, `test_model_sizes.py` |
 | `backend.models.adapterfiles` | `test_adapter_files.py` |
 | `backend.models.hubmetadata` | `test_hub_metadata.py` |

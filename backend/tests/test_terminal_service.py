@@ -1,0 +1,246 @@
+"""Exercise the advertised backend through real loopback requests in disposable homes."""
+import asyncio
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from unittest.mock import Mock, patch
+
+import httpx
+
+from backend._version import RELEASE_VERSION
+from backend.local_access import LocalAccessMiddleware
+from backend.maintenance import UpdateGate
+
+
+class ServiceTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name)
+        self.path = self.home / "run/backend.json"
+        self.command = [sys.executable, "-m", "backend.main", "--home", tmp.name]
+
+    def launch(self, mode):
+        log = tempfile.TemporaryFile()
+        self.addCleanup(log.close)
+        proc = subprocess.Popen([*self.command, "--" + mode], stdout=log, stderr=log,
+                                env=dict(os.environ, MAGNITE_API_TOKEN="desktop-test"))
+        def reap():
+            if proc.poll() is None:
+                proc.kill()
+            proc.wait(10)
+        self.addCleanup(reap)
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline and proc.poll() is None:
+            if self.path.exists():
+                record = json.loads(self.path.read_text())
+                if record["pid"] == proc.pid:
+                    return proc, record, log
+            time.sleep(.05)
+        self.fail(f"{mode} failed to publish, exit {proc.poll()}")
+
+    def test_authenticated_stop(self):
+        for mode in ("desktop", "serve"):
+            with self.subTest(mode=mode):
+                proc, record, log = self.launch(mode)
+                self.assertEqual(set(record), {"url", "token", "pid", "version", "mode"})
+                self.assertEqual(record["mode"], mode)
+                self.assertEqual(record["version"], RELEASE_VERSION)
+                self.assertRegex(record["url"], r"^http://127\.0\.0\.1:[1-9]\d*$")
+                self.assertEqual(record["token"] == "desktop-test", mode == "desktop")
+                if os.name == "posix":
+                    self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
+                    self.assertEqual(self.path.parent.stat().st_mode & 0o777, 0o700)
+                else:
+                    from backend import endpoint_windows
+                    endpoint_windows.check(self.path.parent, private=True)
+                    endpoint_windows.check(self.path, private=True)
+                with httpx.Client(base_url=record["url"], trust_env=False) as client:
+                    self.assertEqual(client.get("/health").status_code, 401)
+                    self.assertEqual(client.post("/_terminal/stop").status_code, 401)
+                    client.headers["Authorization"] = "Bearer " + record["token"]
+                    self.assertEqual(client.get("/inference/status").status_code, 200)
+                    self.assertEqual(client.get("/health").status_code, 200)
+                    if mode == "desktop":
+                        self.assertEqual(client.post("/_terminal/stop").status_code, 403)
+                        self.assertEqual(client.post("/_desktop/shutdown").status_code, 200)
+                    else:
+                        self.assertEqual(client.post("/_desktop/shutdown").status_code, 403)
+                        second = subprocess.run([*self.command, "--serve"], timeout=60, capture_output=True)
+                        self.assertEqual(second.returncode, 75)
+                        self.assertTrue(json.loads(self.path.read_text()) == record)
+                        self.assertEqual(client.post("/_terminal/stop").status_code, 200)
+                self.assertEqual(proc.wait(20), 0)
+                self.assertFalse(self.path.exists())
+                log.seek(0)
+                self.assertFalse(record["token"].encode() in log.read())
+
+    def test_no_publication_on_failure(self):
+        import socket
+        env = os.environ.copy()
+        env.pop("MAGNITE_API_TOKEN", None)
+        with socket.socket() as bound:
+            bound.bind(("127.0.0.1", 0))
+            bound.listen()
+            for args in (["--desktop"], ["--serve", "--port", str(bound.getsockname()[1])]):
+                result = subprocess.run(self.command + args, env=env, capture_output=True, timeout=60)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse(self.path.exists())
+
+    def test_failed_lifespan_never_publishes(self):
+        code = """
+from pathlib import Path
+import sys
+from backend import main
+async def fail():
+    assert not (Path(sys.argv[-1]) / "run/backend.json").exists()
+    raise RuntimeError("synthetic startup failure")
+main.app.router.on_startup.insert(0, fail)
+main.main()
+"""
+        result = subprocess.run([sys.executable, "-c", code, "--serve", "--home", str(self.home)],
+                                capture_output=True, timeout=60)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(b"synthetic startup failure", result.stderr)
+        self.assertFalse(self.path.exists())
+
+    def test_network_home_warning(self):
+        from backend import endpoint
+        with patch.object(endpoint, "_network_home", return_value=True), patch("sys.stderr") as stderr:
+            with self.assertRaises(PermissionError):
+                endpoint.publish(self.home, {})
+            self.assertIn("network-backed", str(stderr.write.call_args_list))
+            self.assertFalse(self.path.exists())
+
+    @unittest.skipUnless(os.name == "posix", "POSIX reparenting")
+    def test_parent_lifetime(self):
+        import psutil
+        launcher = ("import subprocess, sys, time; "
+                    "child = subprocess.Popen(sys.argv[1:]); print(child.pid, flush=True); time.sleep(120)")
+        for mode in ("desktop", "standalone", "serve"):
+            with self.subTest(mode=mode), tempfile.TemporaryFile() as log:
+                flags = [] if mode == "standalone" else ["--" + mode]
+                parent = subprocess.Popen([sys.executable, "-c", launcher, *self.command, *flags],
+                                          env=dict(os.environ, MAGNITE_API_TOKEN="test"),
+                                          stdout=subprocess.PIPE, stderr=log, text=True)
+                child = psutil.Process(int(parent.stdout.readline()))
+                def running():
+                    return child.is_running() and child.status() != psutil.STATUS_ZOMBIE
+                try:
+                    deadline = time.monotonic() + 60
+                    while running() and time.monotonic() < deadline:
+                        if b"starting on http" in os.pread(log.fileno(), 65536, 0):
+                            break
+                        time.sleep(.1)
+                    else:
+                        self.fail("backend did not become ready")
+                    self.assertEqual(self.path.exists(), mode != "standalone")
+                    parent.kill()
+                    parent.wait(5)
+                    if mode == "serve":
+                        time.sleep(1.5)
+                        record = json.loads(self.path.read_text())
+                        with httpx.Client(base_url=record["url"], trust_env=False,
+                                          headers={"Authorization": "Bearer " + record["token"]}) as client:
+                            self.assertEqual(client.get("/inference/status").status_code, 200)
+                            self.assertEqual(client.post("/_terminal/stop").status_code, 200)
+                    deadline = time.monotonic() + 20
+                    while running() and time.monotonic() < deadline:
+                        time.sleep(.1)
+                    self.assertFalse(running())
+                    self.assertFalse(self.path.exists())
+                finally:
+                    parent.kill()
+                    parent.wait(5)
+                    parent.stdout.close()
+                    if running():
+                        child.kill()
+
+    @unittest.skipUnless(os.name == "posix", "POSIX graceful termination")
+    def test_sigterm_cleans_up(self):
+        proc, _, _ = self.launch("serve")
+        proc.terminate()
+        proc.wait(20)
+        self.assertFalse(self.path.exists())
+
+    def test_crash_rotation(self):
+        proc, first, _ = self.launch("serve")
+        proc.kill()
+        proc.wait(10)
+        _, current, _ = self.launch("serve")
+        self.assertFalse(first["token"] == current["token"])
+        from backend import endpoint
+        endpoint.cleanup(self.path, first["pid"], first["token"])
+        self.assertTrue(self.path.exists())
+        with httpx.Client(base_url=current["url"], trust_env=False) as client:
+            self.assertEqual(client.get("/health", headers={
+                "Authorization": "Bearer " + first["token"]}).status_code, 401)
+
+    @unittest.skipUnless(os.name == "posix", "POSIX permissions")
+    def test_unsafe_publication(self):
+        from backend import endpoint
+        alias = self.home / "alias"
+        alias.symlink_to(self.home)
+        with self.assertRaises(OSError):
+            endpoint.publish(alias / "nested", {})
+        run = self.path.parent
+        run.symlink_to(self.home)
+        with self.assertRaises(OSError):
+            endpoint.publish(self.home, {})
+        run.unlink()
+        run.mkdir()
+        run.chmod(0o755)
+        with self.assertRaises(OSError):
+            endpoint.publish(self.home, {})
+        run.chmod(0o700)
+        self.path.symlink_to(self.home / "target")
+        with self.assertRaises(OSError):
+            endpoint.publish(self.home, {})
+        self.assertFalse((self.home / "target").exists())
+
+
+class StopTests(unittest.IsolatedAsyncioTestCase):
+    async def test_busy_and_resume(self):
+        started, release = asyncio.Event(), asyncio.Event()
+        async def stream(scope, receive, send):
+            started.set()
+            await release.wait()
+            await UpdateGate.respond(send, 200, "done")
+        gate = UpdateGate(stream)
+        stop = Mock()
+        app = LocalAccessMiddleware(gate, "test", shutdown=stop, mode="serve")
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1",
+                                     headers={"Authorization": "Bearer test"}) as client:
+            request = asyncio.create_task(client.get("/stream"))
+            await started.wait()
+            self.assertEqual((await client.post("/_terminal/stop")).status_code, 409)
+            release.set()
+            await request
+            with patch("backend.routes.training._get_manager") as training:
+                training.return_value.list.return_value = [Mock(status="queued")]
+                self.assertEqual((await client.post("/_terminal/stop")).status_code, 409)
+            with patch("backend.routes.training._get_manager") as training, \
+                    patch("backend.routes.models._get_registry") as registry, \
+                    patch("backend.routes.training._hub_datasets") as datasets, \
+                    patch("backend.runtime_packages.get_manager") as packages:
+                training.return_value.list.return_value = []
+                packages.return_value.status.return_value = {"state": "running"}
+                registry.return_value.has_active_pulls.return_value = False
+                self.assertEqual((await client.post("/_terminal/stop")).status_code, 409)
+                packages.return_value.status.return_value = {"state": "idle"}
+                registry.return_value.has_active_pulls.return_value = True
+                self.assertEqual((await client.post("/_terminal/stop")).status_code, 409)
+                registry.return_value.has_active_pulls.return_value = False
+                datasets.jobs.return_value = [{"state": "running"}]
+                self.assertEqual((await client.post("/_terminal/stop")).status_code, 409)
+            stop.assert_not_called()
+            with patch.object(gate, "background_busy", return_value=""):
+                self.assertEqual((await client.post("/_terminal/stop")).status_code, 200)
+            stop.assert_called_once()
+            self.assertEqual((await client.post("/updates/resume")).status_code, 503)
+            self.assertEqual((await client.get("/models")).status_code, 503)

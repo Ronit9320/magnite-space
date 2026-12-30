@@ -1,0 +1,17 @@
+# Optional user unit. Replace both absolute paths before using this example.
+[Unit]
+Description=Magnite local backend
+
+[Service]
+Type=exec
+ExecStart=/opt/magnite/.venv/bin/magnite-backend --serve --home /home/alice/.magnite
+UMask=0077
+Restart=no
+TimeoutStopSec=45
+StandardOutput=journal
+StandardError=journal
+LogRateLimitIntervalSec=30s
+LogRateLimitBurst=100
+
+[Install]
+WantedBy=default.target
