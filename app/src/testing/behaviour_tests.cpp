@@ -1,4 +1,5 @@
 #include "widgets/modelpicker.h"
+#include "widgets/systemdialog.h"
 #include "testing/behaviour_tests.h"
 #include "testing/textfit.h"
 #include "theme.h"
@@ -1772,6 +1773,248 @@ void adapterLibraryChecks() {
 }
 
 // A GGUF adapter asks which model to use it with, in Library and in Conversation.
+// Chat chooses the engine before a model is loaded, and an engine picked for one model does not follow to the next.
+void chatEngineChecks() {
+    RouteFixture fixture;
+    if (!fixture.listen(QHostAddress::LocalHost)) { check(false, "fixture listens"); return; }
+    fixture.routes["/models"] = json(QJsonArray{model("local:tiny", "Tiny Q4", "local", "tiny.gguf", "/m/tiny.gguf"),
+                                                model("huggingface:org--Base", "Base", "huggingface", "org/Base", "/m/base")});
+    const auto loadedAs = [&fixture](const QString &engine, const QString &path) {
+        fixture.routes["/inference/load"] = json(QJsonObject{{"engine", QJsonObject{{"name", engine}}}, {"loaded_model", path}});
+    };
+    fixture.routes["/inference/status"] = json(QJsonObject{{"engine", QJsonValue()}});
+    BackendClient client;
+    client.setBaseUrl(QString("http://127.0.0.1:%1").arg(fixture.serverPort()));
+    ChatPanel chat;
+    chat.resize(1100, 760);
+    chat.setBackendClient(&client);
+    chat.show();
+    auto *picker = chat.findChild<ModelPicker *>("conversationModelPicker");
+    if (!picker) { check(false, "Chat has a model picker"); return; }
+    check(waitFor([picker] { return picker->count() == 2 && picker->isEnabled(); }), "the models are listed");
+    int loads = 0;
+    QObject::connect(&chat, &ChatPanel::modelLoaded, &chat, [&loads] { ++loads; });
+    const auto posted = [&fixture] { return QJsonDocument::fromJson(fixture.bodies.value("/inference/load")).object(); };
+
+    picker->showPopup();
+    pump(60);
+    auto *row = picker->popup()->findChild<QPushButton *>("modelPickerEngine");
+    check(row && row->isVisible() && row->text() == "Engine: Automatic", "with no model loaded the list offers the engine: " + (row ? row->text() : QString()));
+    capture(picker->popup(), "chat-model-picker-engine");
+    if (row) row->click();
+    pump(40);
+    auto *menu = row ? row->findChild<QMenu *>("modelPickerEngines") : nullptr;
+    QStringList names;
+    if (menu) for (auto *action : menu->actions()) names << action->text();
+    check(names == QStringList{"Automatic", "vLLM", "llama.cpp", "PyTorch", "Ollama"}, "every engine is there: " + names.join(", "));
+    if (menu) { menu->actions().value(2)->trigger(); menu->close(); }
+    check(chat.currentEngineName() == "llamacpp" && picker->engine() == "llamacpp" && row->text() == "Engine: llama.cpp", "the choice is kept");
+    picker->hidePopup();
+
+    loadedAs("llamacpp", "/m/tiny.gguf");
+    emit picker->chosen("local:tiny");
+    check(waitFor([&loads] { return loads == 1; }) && posted() == QJsonObject{{"model", "local:tiny"}, {"engine", "llamacpp"}}, "the next load uses it");
+    const QString saved = chat.settingsJson();
+    loadedAs("torch", "/m/base");
+    emit picker->chosen("huggingface:org--Base");
+    check(waitFor([&loads] { return loads == 2; }) && posted() == QJsonObject{{"model", "huggingface:org--Base"}} && chat.currentEngineName().isEmpty(),
+          "another model goes back to automatic instead of staying on llama.cpp");
+    emit picker->chosen("huggingface:org--Base");
+    pump(60);
+    check(loads == 2, "choosing the loaded model again does nothing");
+    chat.setEngineName("vllm");
+    loadedAs("vllm", "/m/base");
+    emit picker->chosen("huggingface:org--Base");
+    check(waitFor([&loads] { return loads == 3; }) && posted().value("engine") == "vllm", "unless another engine was chosen for it");
+
+    // The saved engine belongs to the model it was used for, also after a restart.
+    ChatPanel next;
+    static_cast<BasePanel &>(next).applySettingsJson(saved);
+    next.setBackendClient(&client);
+    auto *nextPicker = next.findChild<ModelPicker *>("conversationModelPicker");
+    check(waitFor([nextPicker] { return nextPicker->count() == 2 && nextPicker->isEnabled(); }) && next.currentEngineName() == "llamacpp", "the engine is restored");
+    int nextLoads = 0;
+    QObject::connect(&next, &ChatPanel::modelLoaded, &next, [&nextLoads] { ++nextLoads; });
+    loadedAs("torch", "/m/base");
+    emit nextPicker->chosen("huggingface:org--Base");
+    check(waitFor([&nextLoads] { return nextLoads == 1; }) && !posted().contains("engine"), "and does not block a different model in the next session");
+}
+
+// Adapters are switched on and off in Chat itself.
+void chatAdapterMenuChecks() {
+    RouteFixture fixture;
+    if (!fixture.listen(QHostAddress::LocalHost)) { check(false, "fixture listens"); return; }
+    fixture.routes["/models"] = json(QJsonArray{model("huggingface:org--Base", "Base", "huggingface", "org/Base", "/m/base"),
+                                                model("local:base-q4", "Base Q4", "local", "Base-Q4_K_M.gguf", "/m/base-q4.gguf")});
+    const auto adapter = [](const QString &id, const QString &name, const QString &status, bool missing) {
+        return QJsonObject{{"id", id}, {"name", name}, {"base_model", "org/Base"}, {"status", status}, {"missing", missing}};
+    };
+    fixture.routes["/adapters"] = json(QJsonArray{adapter("a1", "support-tone", "ready", false), adapter("a2", "gone", "ready", true)});
+    fixture.routes["/adapters/a1/models"] = json(QJsonObject{{"base", "org/Base"}, {"original", "ready"}, {"selected", ""}, {"others", 0}, {"reason", ""},
+        {"models", QJsonArray{QJsonObject{{"id", "local:base-q4"}, {"name", "Base Q4"}, {"size_mb", 400}, {"same_base", true}}}}});
+    const auto status = [](const QString &engine, const QString &path, const QString &active) {
+        return json(QJsonObject{{"engine", QJsonObject{{"name", engine}}}, {"loaded_model", path},
+                                {"active_adapter", active.isEmpty() ? QJsonValue() : QJsonValue("support-tone")},
+                                {"active_adapter_id", active.isEmpty() ? QJsonValue() : QJsonValue(active)}});
+    };
+    BackendClient client;
+    client.setBaseUrl(QString("http://127.0.0.1:%1").arg(fixture.serverPort()));
+    for (const bool gguf : {false, true}) {
+        const QString engine = gguf ? "llamacpp" : "torch", path = gguf ? "/m/base-q4.gguf" : "/m/base", tag = gguf ? " (GGUF)" : " (PyTorch)";
+        fixture.routes["/inference/status"] = status(engine, path, {});
+        fixture.routes["/inference/adapter"] = status(engine, path, "a1");
+        fixture.routes["/inference/load"] = status(engine, path, {});
+        ChatPanel chat;
+        chat.resize(1100, 760);
+        int library = 0, changes = 0;
+        QObject::connect(&chat, &ChatPanel::adaptersRequested, &chat, [&library] { ++library; });
+        QObject::connect(&chat, &ChatPanel::modelLoaded, &chat, [&changes] { ++changes; });
+        chat.setBackendClient(&client);
+        chat.show();
+        auto *chip = chat.findChild<QPushButton *>("chatAdapterChip");
+        auto *picker = chat.findChild<ModelPicker *>("conversationModelPicker");
+        check(waitFor([picker] { return !picker->loadedId().isEmpty() && picker->count() == 2; }), "a model is loaded" + tag);
+        const auto open = [&]() -> QMenu * {
+            chip->click();
+            QMenu *menu = nullptr;
+            waitFor([&] { menu = chat.findChild<QMenu *>("chatAdapterMenu"); return menu && menu->isVisible(); });
+            return menu;
+        };
+        auto *menu = open();
+        QStringList entries;
+        if (menu) for (auto *action : menu->actions()) if (!action->isSeparator()) entries << action->text() + (action->isChecked() ? " ✓" : "");
+        check(entries == QStringList{"No adapter ✓", "support-tone · Base", "Manage adapters…"}, "the chip lists the usable adapters" + tag + ": " + entries.join(" | "));
+        if (!menu) return;
+        if (!gguf) capture(menu, "chat-adapter-menu");
+        for (auto *action : menu->actions()) if (action->data().toString() == "a1") action->trigger();
+        menu->close();
+        check(waitFor([&] { return changes == 1; }) && QJsonDocument::fromJson(fixture.bodies.value("/inference/adapter")).object() ==
+              QJsonObject{{"adapter_id", "a1"}, {"model", gguf ? "local:base-q4" : "original"}}, "it goes on the loaded model without a question" + tag);
+        check(chip->text() == "support-tone" && library == 0, "the chip names it and Chat stays open" + tag);
+        pump(20);
+        menu = open();
+        QAction *none = menu ? menu->actions().value(0) : nullptr;
+        check(none && !none->isChecked(), "the active adapter is the checked one" + tag);
+        if (none) none->trigger();
+        if (menu) menu->close();
+        check(waitFor([&] { return changes == 2; }) && QJsonDocument::fromJson(fixture.bodies.value("/inference/load")).object() ==
+              QJsonObject{{"model", path}, {"engine", engine}} && chip->text() == "No adapter" && !picker->loadedId().isEmpty(),
+              "No adapter keeps the model loaded, on the same engine" + tag);
+        check(chat.currentEngineName().isEmpty(), "and leaves the engine choice alone" + tag);
+    }
+}
+
+// Models › Downloads lists dataset downloads: running, finished and failed, also after a restart.
+void datasetDownloadsPageChecks() {
+    QSettings().remove("downloads/datasets");
+    QSettings().remove("downloads/history");
+    RouteFixture fixture;
+    if (!fixture.listen(QHostAddress::LocalHost)) { check(false, "fixture listens"); return; }
+    const auto job = [](const QString &id, const QString &repo, const QString &state) {
+        QJsonObject value{{"id", id}, {"repo", repo}, {"config", "default"}, {"split", "train"}, {"state", state}, {"bytes_done", 40}, {"bytes_total", 100}};
+        if (state == "done") value["dataset"] = QJsonObject{{"id", "d9"}, {"name", "qa"}, {"rows", 1200}};
+        if (state == "failed") value["error"] = "Not enough disk space.";
+        return json(value);
+    };
+    fixture.routes["/models/partials"] = "[]";
+    fixture.routes["/datasets"] = json(QJsonArray{
+        QJsonObject{{"id", "old"}, {"name", "old"}, {"rows", 60}, {"source", "hf:org/earlier/default/train"}, {"created_at", "2026-12-01T10:00:00Z"}},
+        QJsonObject{{"id", "mine"}, {"name", "mine"}, {"rows", 5}, {"source", "/home/me/mine.csv"}}});
+    fixture.routes["/datasets/hub/pull"] = job("j1", "org/qa", "running");
+    fixture.codes["/datasets/hub/pull"] = 202;
+    fixture.routes["/datasets/hub/pull/j1"] = job("j1", "org/qa", "running");
+    BackendClient client;
+    client.setBaseUrl(QString("http://127.0.0.1:%1").arg(fixture.serverPort()));
+    DownloadManager models;
+    models.setBackendClient(&client);
+    DatasetDownloads datasets;
+    datasets.setBackendClient(&client);
+    DownloadsPanel panel(&models);
+    panel.useAsTab();
+    panel.setDatasetDownloads(&datasets);
+    panel.resize(1000, 700);
+    panel.show();
+    const auto rows = [](DownloadsPanel &page, const QString &group) {
+        QStringList titles;
+        for (auto *card : page.findChildren<QFrame *>("hubSurface"))
+            if (card->property("downloadGroup").toString() == group && card->isVisibleTo(&page))
+                for (auto *row : card->findChildren<QFrame *>("downloadRow"))
+                    if (row->isVisibleTo(&page)) titles << row->findChild<QLabel *>("hubValue")->text() + " | " + row->findChild<QLabel *>("hubSmallMeta")->text();
+        return titles;
+    };
+    const auto button = [&panel](const QString &name) -> QPushButton * {
+        for (auto *candidate : panel.findChildren<QPushButton *>()) if (candidate->accessibleName() == name && candidate->isVisibleTo(&panel)) return candidate;
+        return nullptr;
+    };
+    check(waitFor([&] { return rows(panel, "history") == QStringList{"earlier · train | Dataset · org · 60 rows"}; }),
+          "datasets downloaded before are listed, imported files are not: " + rows(panel, "history").join("; "));
+    datasets.start(QJsonObject{{"repo", "org/qa"}, {"config", "default"}, {"split", "train"}});
+    check(waitFor([&] { return rows(panel, "progress").value(0).startsWith("qa · train | Dataset · org · 40"); }) && datasets.activeCount() == 1,
+          "a running dataset download shows its progress: " + rows(panel, "progress").join("; "));
+    capture(&panel, "downloads-dataset-running");
+    fixture.routes["/datasets/hub/pull/j1"] = job("j1", "org/qa", "failed");
+    check(waitFor([&] { return rows(panel, "history").value(0) == "qa · train | Dataset · org · Not enough disk space."; }) && rows(panel, "progress").isEmpty(),
+          "a failed one says why: " + rows(panel, "history").join("; "));
+    fixture.routes["/datasets/hub/pull"] = job("j2", "org/qa", "running");
+    fixture.routes["/datasets/hub/pull/j2"] = job("j2", "org/qa", "done");
+    fixture.bodies["/datasets/hub/pull"] = {};
+    auto *retry = button("Retry dataset download org/qa");
+    if (retry) retry->click();
+    check(retry && waitFor([&] { return rows(panel, "history").value(0) == "qa · train | Dataset · org · 1,200 rows"; }) && rows(panel, "history").size() == 2,
+          "Retry downloads it again and replaces the row: " + rows(panel, "history").join("; "));
+    check(QJsonDocument::fromJson(fixture.bodies.value("/datasets/hub/pull")).object().value("repo") == "org/qa", "with the same choices");
+    capture(&panel, "downloads-dataset-history");
+    QString opened;
+    QObject::connect(&panel, &DownloadsPanel::openDataset, &panel, [&opened](const QString &id) { opened = id; });
+    if (auto *open = button("Open dataset org/qa")) open->click();
+    check(opened == "d9", "Open leads to the dataset: " + opened);
+    DatasetDownloads later;
+    check(later.history().size() == 2 && later.jobs().isEmpty(), "the history is there after a restart");
+    if (auto *remove = button("Remove dataset org/earlier from history")) remove->click();
+    pump(40);
+    check(rows(panel, "history").size() == 1 && panel.headerAction()->isVisibleTo(&panel), "a row can be removed, and Clear history shows for datasets alone");
+    datasets.clearHistory();
+    pump(40);
+    check(panel.findChild<QWidget *>("downloadsEmpty")->isVisibleTo(&panel), "with nothing left the page says so");
+    QSettings().remove("downloads/datasets");
+}
+
+// The sidebar's hardware card opens this computer's details.
+void systemDialogChecks() {
+    SystemDialog dialog;
+    dialog.setTelemetry(QJsonObject{{"device", "NVIDIA GeForce RTX 3060"}, {"accelerator", "CUDA"}, {"kind", "VRAM"}, {"used_bytes", 7.3e9}, {"total_bytes", 12e9},
+        {"utilization_percent", 94}, {"temperature_c", 68}, {"power_w", 142.5}, {"cpu_percent", 12}, {"cpu_count", 16}, {"ram_used_bytes", 9e9}, {"ram_total_bytes", 32e9}});
+    dialog.setCapabilities(QJsonObject{{"cpu", QJsonObject{{"name", "AMD Ryzen 7 5800H"}, {"logicalCores", 16}}},
+        {"memory", QJsonObject{{"totalBytes", 32e9}, {"availableBytes", 1e9}}}, {"disk", QJsonObject{{"appHomeFreeBytes", 80e9}, {"appHomeTotalBytes", 245e9}}},
+        {"gpus", QJsonArray{QJsonObject{{"name", "NVIDIA GeForce RTX 3060"}, {"vramBytes", 12e9}}}},
+        {"platform", QJsonObject{{"system", "Linux"}, {"machine", "x86_64"}, {"python", "3.12.4"}}},
+        {"engines", QJsonObject{{"llamacpp", QJsonObject{{"version", "0.3.35"}, {"backend", "vulkan"}}}, {"torch", QJsonObject{{"version", "2.9.0"}, {"build", "cuda"}}},
+                                {"vllm", QJsonObject{{"version", QJsonValue()}}}}}});
+    dialog.show();
+    pump(80);
+    check(dialog.value("gpu") == "94%" && dialog.value("vram") == "7.3 GB of 12.0 GB" && dialog.value("thermal").startsWith("68°C · 14"), "the card's load, memory, temperature and power show: " + dialog.value("thermal"));
+    check(dialog.value("cpu") == "12%" && dialog.value("ram") == "9.0 GB of 32.0 GB" && dialog.value("disk") == "80.0 GB free of 245.0 GB", "so do the processor, live memory and free disk space: " + dialog.value("ram"));
+    check(dialog.value("system") == "Linux x86_64" && dialog.value("llamacpp") == "0.3.35 · VULKAN" && dialog.value("torch") == "2.9.0 · CUDA" && dialog.value("vllm") == "Not installed", "and the engines: " + dialog.value("llamacpp"));
+    auto *scroll = dialog.findChild<QScrollArea *>();
+    check(scroll && scroll->verticalScrollBar()->maximum() == 0 && scroll->widget()->width() <= scroll->viewport()->width(), "everything fits without scrolling");
+    capture(&dialog, "system-dialog");
+    int settings = 0;
+    QObject::connect(&dialog, &SystemDialog::graphicsSettingsRequested, &dialog, [&settings] { ++settings; });
+    if (auto *button = dialog.findChild<QPushButton *>("systemGraphicsSettings")) button->click();
+    check(settings == 1 && !dialog.isVisible(), "it leads to the graphics card settings");
+
+    SystemDialog plain;   // a computer without a graphics card
+    plain.setTelemetry(QJsonObject{{"device", "Intel Core i7"}, {"accelerator", "SYSTEM"}, {"kind", "System RAM"}, {"used_bytes", 5e9}, {"total_bytes", 16e9},
+        {"cpu_percent", 30}, {"ram_used_bytes", 5e9}, {"ram_total_bytes", 16e9}});
+    plain.setCapabilities(QJsonObject{{"cpu", QJsonObject{{"name", "Intel Core i7"}, {"logicalCores", 8}}}, {"gpus", QJsonArray{}}});
+    plain.show();
+    pump(40);
+    QStringList texts;
+    for (auto *label : plain.findChildren<QLabel *>("hubValue")) if (label->isVisibleTo(&plain)) texts << label->text();
+    check(texts == QStringList{"No supported graphics card detected", "Intel Core i7 · 8 threads"} && plain.value("vram").isEmpty() && plain.value("gpu").isEmpty() && plain.value("cpu") == "30%",
+          "without a card it says so and never shows system memory as VRAM: " + texts.join(" | "));
+}
+
 void adapterModelChecks() {
     RouteFixture fixture;
     if (!fixture.listen(QHostAddress::LocalHost)) { check(false, "fixture listens"); return; }
@@ -2783,6 +3026,10 @@ int runBehaviourChecks(const QString &only) {
     adapterTabChecks();
     adapterLibraryChecks();
     adapterModelChecks();
+    chatEngineChecks();
+    chatAdapterMenuChecks();
+    datasetDownloadsPageChecks();
+    systemDialogChecks();
     if (only == "adapters") {
         fprintf(stderr, "[behaviour] %s (%d failures)\n", failures ? "FAIL" : "PASS", failures);
         return failures;

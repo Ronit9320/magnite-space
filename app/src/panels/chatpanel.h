@@ -2,6 +2,7 @@
 #include <QHash>
 #include <QElapsedTimer>
 
+#include "panels/adapterdialogs.h"
 #include "panels/basepanel.h"
 #include "panels/chatbubble.h"
 #include "panels/chattree.h"
@@ -59,7 +60,13 @@ public:
     // The title bar's model chip drives these.
     void openModelPicker();
     void unloadModel() { onUnloadModel(); }
-    void setEngineName(const QString &engine);   // "", "vllm", "llamacpp", "torch", "ollama"
+    // The engine to load with: "", "vllm", "llamacpp", "torch" or "ollama". It applies to the next load and stays
+    // with that model; choosing another model goes back to automatic, so one GGUF model does not leave the rest
+    // stuck on llama.cpp.
+    void setEngineName(const QString &engine);
+    QString currentEngineName() const;
+    // The adapters to use with the loaded model, listed under `anchor` (the header's adapter chip by default).
+    void openAdapterMenu(QWidget *anchor = nullptr);
     void refreshModels();
     void setKnowledgePanel(RagPanel *panel);
     void showKnowledge();
@@ -92,6 +99,12 @@ public:
     bool startChatWith(const QString &text, bool toolMode = false);
 
 private:
+    void useAdapter(const QString &adapterId, const QString &name);
+    void tryAdapter(const QString &adapterId, const QString &name, const AdapterDialogs::Loaded &loaded);
+    void showAdapterMenu(QWidget *anchor, const QJsonArray &adapters);
+    // Back to the loaded model on its own, on the engine it is running on.
+    void clearAdapter();
+    void loadWith(const QString &modelRef, const QString &engine);
     void loadAdapter(const QString &adapterId, const QString &name, const QString &model);
     // The picker shows readable names; these map between them and backend model IDs.
     static QString displayModelName(const QJsonObject &model);
@@ -128,7 +141,8 @@ signals:
     void graphicsSettingsRequested();
     void currentChatChanged(const QString &id);   // "" when a blank chat is shown
     void busyChanged(bool busy);
-    void adaptersRequested();
+    void adaptersRequested();   // manage adapters in the Library
+    void engineNameChanged(const QString &engine);
     void findModelRequested(const QString &repo);   // no GGUF model here fits the adapter
     // The Knowledge pane's "Manage in Models › Knowledge" link.
     void manageKnowledgeRequested();
@@ -186,7 +200,6 @@ private:
     void scrollToBottom();
     void updateActions();
     void ensureTrailingStretch();
-    QString currentEngineName() const;
     // What is sent to the model: the compaction summary (if any) plus the uncompacted messages,
     // over the first `pathCount` messages of the active path (-1 = all of it).
     QJsonArray effectiveMessages(int pathCount = -1) const;
@@ -218,6 +231,10 @@ private:
     BackendClient *m_client;
     ModelPicker *m_modelPicker = nullptr;
     QComboBox *m_engineCombo;
+    bool m_engineFresh = false;   // chosen since the last load
+    QString m_engineModel;        // otherwise the model it was chosen for
+    QString m_loadedEngine, m_activeAdapterId;
+    QPointer<QMenu> m_adapterMenu;
     QSpinBox *m_maxTokensSpin;
     QDoubleSpinBox *m_tempSpin;
     QCheckBox *m_ragCheck;

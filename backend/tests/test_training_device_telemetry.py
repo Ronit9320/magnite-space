@@ -68,6 +68,14 @@ class CpuAndMacMemoryTests(unittest.TestCase):
         self.assertEqual(data["utilization_percent"], 94)
         self.assertEqual(data["cpu_percent"], 12.0)
 
+    @patch("backend.training.telemetry.subprocess.run")
+    def test_system_memory_is_reported_alongside_the_card(self, run):
+        run.return_value.stdout = "NVIDIA RTX 3060, 7475, 12288, 94, 68, 142.5\n"
+        memory = type("M", (), {"total": 16 * 1024**3, "available": 10 * 1024**3})()
+        with patch("psutil.virtual_memory", return_value=memory):
+            data = device_telemetry()
+        self.assertEqual((data["kind"], data["ram_used_bytes"], data["ram_total_bytes"]), ("VRAM", 6 * 1024**3, 16 * 1024**3))
+
     @patch("backend.training.telemetry.subprocess.run", side_effect=FileNotFoundError)
     def test_macos_memory_used_comes_from_psutil(self, run):
         from backend.training import estimates

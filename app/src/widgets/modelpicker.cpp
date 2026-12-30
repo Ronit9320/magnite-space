@@ -6,8 +6,11 @@
 #include <QDateTime>
 #include <QFrame>
 #include <QKeyEvent>
+#include <QHBoxLayout>
+#include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QMenu>
 #include <QPainter>
 #include <QPixmap>
 #include <QScreen>
@@ -39,6 +42,24 @@ ModelPicker::ModelPicker(QWidget *parent) : Button(parent) {
 void ModelPicker::setModels(const QList<QPair<QString, QString>> &models) {
     m_models = models;
     if (isPopupVisible()) fillList();
+}
+
+const QList<QPair<QString, QString>> &ModelPicker::engines() {
+    static const QList<QPair<QString, QString>> list{{tr("Automatic"), ""}, {"vLLM", "vllm"}, {"llama.cpp", "llamacpp"},
+                                                     {"PyTorch", "torch"}, {"Ollama", "ollama"}};
+    return list;
+}
+
+QString ModelPicker::engineLabel(const QString &id) {
+    for (const auto &[label, value] : engines()) if (value == id) return label;
+    return id;
+}
+
+void ModelPicker::setEngine(const QString &id) {
+    m_engine = id;
+    if (!m_engineRow) return;
+    m_engineRow->setText(tr("Engine: %1").arg(engineLabel(id)));
+    m_engineRow->setAccessibleName(m_engineRow->text());
 }
 
 int ModelPicker::findId(const QString &id) const {
@@ -102,6 +123,41 @@ void ModelPicker::buildPopup() {
     m_list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_list->setIconSize(QSize(14, 14));
     layout->addWidget(m_list);
+    // The engine for the next load, in reach before any model is loaded.
+    auto *engineRule = new QFrame(frame);
+    engineRule->setObjectName("modelPickerRule");
+    engineRule->setFixedHeight(1);
+    layout->addWidget(engineRule);
+    m_engineRow = new Button(frame);
+    m_engineRow->setObjectName("modelPickerEngine");
+    m_engineRow->setFlat(true);
+    m_engineRow->setProperty("leftAligned", true);
+    m_engineRow->setProperty("quietFocus", true);
+    m_engineRow->setFocusPolicy(Qt::NoFocus);
+    m_engineRow->setToolTip(tr("What runs the model you choose. Automatic picks the engine that fits its files."));
+    auto *engineLine = new QHBoxLayout(m_engineRow);
+    engineLine->setContentsMargins(0, 0, 8, 0);
+    engineLine->addStretch(1);
+    auto *chevron = new QLabel(m_engineRow);
+    chevron->setFixedSize(12, 12);
+    chevron->setAttribute(Qt::WA_TransparentForMouseEvents);
+    chevron->setProperty("themeIcon", "chevron-right");
+    chevron->setProperty("themeIconSize", 12);
+    chevron->setPixmap(Theme::coloredIcon("chevron-right", QColor(Theme::textMuted()), 12).pixmap(12, 12));
+    engineLine->addWidget(chevron);
+    layout->addWidget(m_engineRow);
+    connect(m_engineRow, &QPushButton::clicked, this, [this] {
+        auto *menu = new QMenu(m_engineRow);
+        menu->setObjectName("modelPickerEngines");
+        menu->setAttribute(Qt::WA_DeleteOnClose);
+        for (const auto &[label, id] : engines()) {
+            auto *action = menu->addAction(label, this, [this, id = id] { setEngine(id); emit engineChosen(id); });
+            action->setCheckable(true);
+            action->setChecked(id == m_engine);
+        }
+        menu->popup(m_engineRow->mapToGlobal(QPoint(0, m_engineRow->height() + 2)));
+    });
+    setEngine(m_engine);
     m_unloadRule = new QFrame(frame);
     m_unloadRule->setObjectName("modelPickerRule");
     m_unloadRule->setFixedHeight(1);

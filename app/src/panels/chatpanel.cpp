@@ -240,15 +240,18 @@ void ChatPanel::setupUi() {
         chevron->setPixmap(Theme::coloredIcon("chevron-down", QColor(Theme::textMuted()), 12).pixmap(12, 12));
         row->addWidget(chevron);
     }
-    connect(m_adapterChip, &QPushButton::clicked, this, &ChatPanel::adaptersRequested);
+    connect(m_adapterChip, &QPushButton::clicked, this, [this] { openAdapterMenu(); });
     // The model choice lives in the composer, beside Send (placeModelPicker); picking a model loads it.
     m_modelPicker = new ModelPicker(this);
     connect(m_modelPicker, &ModelPicker::chosen, this, [this](const QString &id) {
-        if (m_modelLoaded && modelRow(m_loadedRef) >= 0 && modelRow(m_loadedRef) == modelRow(id)) return;   // already loaded
+        const QString engine = currentEngineName();
+        if (m_modelLoaded && modelRow(m_loadedRef) >= 0 && modelRow(m_loadedRef) == modelRow(id) &&
+            (engine.isEmpty() || engine == m_loadedEngine)) return;   // already loaded
         selectModelId(id);
         loadModelRef(id);
     });
     connect(m_modelPicker, &ModelPicker::unloadRequested, this, &ChatPanel::onUnloadModel);
+    connect(m_modelPicker, &ModelPicker::engineChosen, this, &ChatPanel::setEngineName);
     toolbar->addStretch(1);
     toolbar->addWidget(m_adapterChip);
     m_settingsToggle = toolbarIcon(this, "Model settings", "sliders-horizontal");
@@ -298,6 +301,11 @@ void ChatPanel::setupUi() {
     m_engineCombo = new ComboBox(this);
     m_engineCombo->addItems({"Auto (global setting)", "Local (vLLM)", "Local (llama.cpp)", "Local (torch)", "Local (Ollama)"});
     Surface::field(controls, "Engine", m_engineCombo);
+    connect(m_engineCombo, &QComboBox::currentIndexChanged, this, [this] {
+        m_engineFresh = true;
+        m_modelPicker->setEngine(currentEngineName());
+        emit engineNameChanged(currentEngineName());
+    });
     m_maxTokensSpin = new SpinBox(this);
     m_maxTokensSpin->setRange(1, 8192);
     m_maxTokensSpin->setValue(256);
@@ -695,6 +703,8 @@ void ChatPanel::requestEngineStatus(const QString &error) {
 void ChatPanel::applyEngineStatus(const QJsonObject &status) {
     const auto engine = status["engine"].toObject();
     m_modelLoaded = !engine.isEmpty();
+    m_loadedEngine = engine["name"].toString();
+    m_activeAdapterId = m_modelLoaded ? status["active_adapter_id"].toString() : QString();
     m_enginePill->setText("engine: " + (m_modelLoaded ? engine["description"].toString() : QStringLiteral("none")));
     const auto loadedModel = m_modelLoaded ? status["loaded_model"].toString() : QString();
     if (!loadedModel.isEmpty() && loadedModel != m_loadedRef) selectModelId(loadedModel);
@@ -746,9 +756,17 @@ void ChatPanel::loadModelRef(const QString &modelRef) {
         setStatus("Enter or select a model id.", "error");
         return;
     }
-    const QString engineName = currentEngineName();
+    // An engine chosen for another model does not follow to this one.
+    const bool sameModel = m_engineModel == modelRef || (modelRow(modelRef) >= 0 && modelRow(m_engineModel) == modelRow(modelRef));
+    if (!m_engineFresh && !sameModel) m_engineCombo->setCurrentIndex(0);
+    m_engineFresh = false;
+    m_engineModel = modelRef;
+    loadWith(modelRef, currentEngineName());
+}
+
+void ChatPanel::loadWith(const QString &modelRef, const QString &engine) {
     QJsonObject body{{"model", modelRef}};
-    if (!engineName.isEmpty()) body["engine"] = engineName;
+    if (!engine.isEmpty()) body["engine"] = engine;
 
     ++m_engineStatusRequest;
     m_loadingRef = modelRef;
@@ -779,7 +797,75 @@ void ChatPanel::loadModelRef(const QString &modelRef) {
     });
 }
 
-void ChatPanel::tryAdapter(const QString &adapterId, const QString &name) {
+void ChatPanel::openAdapterMenu(QWidget *anchor) {
+    const QPointer<QWidget> at(anchor ? anchor : m_adapterChip);
+    if (!m_client || !m_client->isReady()) { showAdapterMenu(at, {}); return; }
+    m_client->get("/adapters", [panel = QPointer<ChatPanel>(this), at](int status, const QJsonDocument &doc) {
+        if (!panel || !at) return;
+        if (status != 200) { panel->setStatus(QString("Could not read the adapters (HTTP %1).").arg(status), "error"); return; }
+        panel->showAdapterMenu(at, doc.array());
+    });
+}
+
+void ChatPanel::showAdapterMenu(QWidget *anchor, const QJsonArray &adapters) {
+    if (m_adapterMenu) m_adapterMenu->close();
+    auto *menu = new QMenu(this);
+    m_adapterMenu = menu;
+    menu->setObjectName("chatAdapterMenu");
+    menu->setAttribute(Qt::WA_DeleteOnClose);
+    menu->setToolTipsVisible(true);
+    const bool idle = !isBusy() && !(m_toolMode && m_toolMode->hasActiveTask()) && m_client && m_client->isReady();
+    auto *none = menu->addAction("No adapter", this, &ChatPanel::clearAdapter);
+    none->setCheckable(true);
+    none->setChecked(m_activeAdapterId.isEmpty());
+    none->setEnabled(idle);
+    menu->addSeparator();
+    int listed = 0;
+    for (const auto &value : adapters) {
+        const auto adapter = value.toObject();
+        if (adapter["status"].toString() != "ready" || adapter["missing"].toBool()) continue;
+        const QString id = adapter["id"].toString(), name = adapter["name"].toString(id), base = adapter["base_model"].toString();
+        // "support-tone · Qwen3-0.6B": the model it was made for, which decides where it can be used.
+        QString text = menu->fontMetrics().elidedText(name, Qt::ElideMiddle, 260);
+        if (!base.isEmpty()) text += " · " + menu->fontMetrics().elidedText(modelLabel(base), Qt::ElideMiddle, 200);
+        auto *action = menu->addAction(text.replace('&', "&&"), this, [this, id, name] {
+            if (id != m_activeAdapterId) useAdapter(id, name);
+        });
+        action->setCheckable(true);
+        action->setChecked(id == m_activeAdapterId);
+        action->setData(id);
+        action->setToolTip(base.isEmpty() ? name : name + "\nMade for " + base);
+        action->setEnabled(idle);
+        ++listed;
+    }
+    if (!listed) menu->addAction("No adapters yet")->setEnabled(false);
+    menu->addSeparator();
+    menu->addAction("Manage adapters…", this, &ChatPanel::adaptersRequested);
+    // Under the chip, right edges in line: the chip sits near the window's right side.
+    menu->popup(anchor->mapToGlobal(QPoint(anchor->width() - menu->sizeHint().width(), anchor->height() + 4)));
+}
+
+void ChatPanel::clearAdapter() {
+    if (m_activeAdapterId.isEmpty() || !m_modelLoaded || isBusy() || (m_toolMode && m_toolMode->hasActiveTask()) ||
+        !m_client || !m_client->isReady()) return;
+    loadWith(m_loadedRef, m_loadedEngine);
+}
+
+void ChatPanel::useAdapter(const QString &adapterId, const QString &name) {
+    // The model being talked to comes first: its own adapters load on it without a question.
+    AdapterDialogs::Loaded loaded;
+    if (const int row = m_modelLoaded ? modelRow(m_loadedRef) : -1; row >= 0) {
+        loaded.id = m_modelPicker->itemId(row);
+        loaded.gguf = m_loadedEngine == "llamacpp";
+        for (const auto &value : m_models)
+            if (value.toObject()["id"].toString() == loaded.id) loaded.repo = value.toObject()["ref"].toString();
+    }
+    tryAdapter(adapterId, name, loaded);
+}
+
+void ChatPanel::tryAdapter(const QString &adapterId, const QString &name) { tryAdapter(adapterId, name, {}); }
+
+void ChatPanel::tryAdapter(const QString &adapterId, const QString &name, const AdapterDialogs::Loaded &loaded) {
     if (isBusy() || (m_toolMode && m_toolMode->hasActiveTask()) || adapterId.isEmpty()) return;
     if (!m_client || !m_client->isReady()) {
         setStatus("Backend not connected.", "error");
@@ -787,7 +873,7 @@ void ChatPanel::tryAdapter(const QString &adapterId, const QString &name) {
     }
     AdapterDialogs::chooseModel(this, m_client, adapterId,
                                 [this, adapterId, name](const QString &model) { loadAdapter(adapterId, name, model); },
-                                [this](const QString &repo) { emit findModelRequested(repo); });
+                                [this](const QString &repo) { emit findModelRequested(repo); }, loaded);
 }
 
 void ChatPanel::loadAdapter(const QString &adapterId, const QString &name, const QString &model) {
@@ -1899,6 +1985,8 @@ void ChatPanel::setStatus(const QString &text, const QString &tone) {
 QString ChatPanel::settingsJson() const {
     QJsonObject obj;
     obj["engine"] = m_engineCombo->currentIndex();
+    obj["engineFresh"] = m_engineFresh;
+    obj["engineModel"] = m_engineModel;
     obj["maxTokens"] = m_maxTokensSpin->value();
     obj["temperature"] = m_tempSpin->value();
     if (!m_knowledge) obj["rag"] = m_ragCheck->isChecked();
@@ -1911,12 +1999,17 @@ void ChatPanel::applySettingsJson(const QString &json) {
     auto doc = QJsonDocument::fromJson(json.toUtf8(), &err);
     if (err.error != QJsonParseError::NoError || !doc.isObject()) return;
     auto o = doc.object();
-    if (o.contains("engine")) m_engineCombo->setCurrentIndex(o["engine"].toInt());
     if (o.contains("maxTokens")) m_maxTokensSpin->setValue(o["maxTokens"].toInt());
     if (o.contains("temperature")) m_tempSpin->setValue(o["temperature"].toDouble());
     if (!m_knowledge && o.contains("rag")) m_ragCheck->setChecked(o["rag"].toBool());
     if (o.contains("model")) {
         selectModelId(o["model"].toString());
+    }
+    if (o.contains("engine")) {
+        m_engineCombo->setCurrentIndex(o["engine"].toInt());
+        // Saved with the model it was used for. A choice nothing was loaded with yet still waits for the next load.
+        m_engineFresh = o["engineFresh"].toBool();
+        m_engineModel = o["engineModel"].toString(o["model"].toString());
     }
 }
 void ChatPanel::loadModel(const QString &id) {

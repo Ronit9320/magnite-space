@@ -111,12 +111,23 @@ bool askToFindModel(QWidget *parent, const QJsonObject &reply) {
 }  // namespace
 
 void AdapterDialogs::chooseModel(QWidget *parent, BackendClient *client, const QString &adapterId,
-                                 std::function<void(const QString &)> use, std::function<void(const QString &)> find) {
+                                 std::function<void(const QString &)> use, std::function<void(const QString &)> find,
+                                 const Loaded &loaded) {
     client->get("/adapters/" + QString::fromUtf8(QUrl::toPercentEncoding(adapterId)) + "/models",
-                [parent = QPointer<QWidget>(parent), use, find](int code, const QJsonDocument &document) {
+                [parent = QPointer<QWidget>(parent), use, find, loaded](int code, const QJsonDocument &document) {
         if (!parent) return;
         if (code != 200) { use({}); return; }   // loading it reports what is wrong
-        const auto reply = document.object();
+        auto reply = document.object();
+        if (!loaded.id.isEmpty()) {
+            if (!loaded.gguf && reply.value("original").toString() == "ready" &&
+                loaded.repo.compare(reply.value("base").toString(), Qt::CaseInsensitive) == 0) { use(kOriginal); return; }
+            for (const auto &value : reply.value("models").toArray()) {
+                const auto model = value.toObject();
+                if (!loaded.gguf || model.value("id").toString() != loaded.id) continue;
+                if (model.value("same_base").toBool()) { use(loaded.id); return; }
+                reply["selected"] = loaded.id;   // it fits, but the dialog warns that replies may be poor
+            }
+        }
         if (reply.value("models").toArray().isEmpty()) {
             const QString original = reply.value("original").toString();
             if (original == "ready" || original == "no_pytorch") { use(kOriginal); return; }   // the service says how to get PyTorch

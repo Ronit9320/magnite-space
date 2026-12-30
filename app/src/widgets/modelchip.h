@@ -21,10 +21,13 @@ public:
     // The menu a click opens in the current state, or null when a click asks for the picker.
     QMenu *menuForState();
 
+    // The engine chosen for the next load; its entry in the Engine menu is checked.
+    void setEngine(const QString &engine);
+
 signals:
     void pickRequested();
     void unloadRequested();
-    void adapterRequested();
+    void adapterRequested();                       // choose the loaded model's adapter
     void engineRequested(const QString &engine);   // "", "vllm", "llamacpp", "torch", "ollama"
 
 protected:
@@ -43,5 +46,7 @@ private:
     QLabel *m_chevron;
     QString m_nameText, m_engineText;
     QMenu *m_menu = nullptr;
+    QMenu *m_engines = nullptr;
+    QString m_chosenEngine;
     QString m_display;
 };

@@ -300,11 +300,20 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         models._get_registry()._store.upsert(record)
         self.assertEqual(self.sup._resolve_engine(None,record.id),('llamacpp',str(model_dir)))
         self.assertEqual(LlamaCppEngine(str(model_dir))._resolve_gguf_path(),str(model_dir/'model.gguf'))
+        # Chat turns an adapter off by loading the running model again: the path and engine /inference/status gave it.
+        self.assertEqual(self.sup._resolve_engine('llamacpp',str(model_dir)),('llamacpp',str(model_dir)))
+        self.assertEqual(self.sup._resolve_engine('torch',str(model_dir)),('torch',str(model_dir)))
         with patch.object(self.sup,'make_engine',return_value=FakeEngine('test')) as factory:
             response=await self.client.post('/inference/load',json={'model':record.id})
             self.assertEqual(response.status_code,200,response.text)
             factory.assert_called_once_with('llamacpp',str(model_dir))
+        self.sup.engine_override=1   # vLLM by default still leaves GGUF files to llama.cpp
+        self.assertEqual(self.sup._resolve_engine(None,record.id)[0],'llamacpp')
         (model_dir/'model.gguf').unlink()
+        self.assertEqual(self.sup._resolve_engine(None,record.id)[0],'vllm')
+        self.sup.engine_override=2   # and llama.cpp by default never blocks a Transformers model
+        self.assertEqual(self.sup._resolve_engine(None,record.id)[0],'torch')
+        self.sup.engine_override=0
         self.assertEqual(self.sup._resolve_engine(None,record.id)[0],'torch')
 
     async def test_linked_local_folder_uses_folder_engine(self):

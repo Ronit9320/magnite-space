@@ -12,6 +12,7 @@
 #include "widgets/button.h"
 #include "widgets/chathistorylist.h"
 #include "widgets/progressbar.h"
+#include "widgets/trainingchart.h"
 
 #include <QDir>
 #include <QFrame>
@@ -239,6 +240,11 @@ public:
             if (row["step"].isDouble() && row["loss"].isDouble()) m_points.append({row["step"].toDouble(), row["loss"].toDouble()});
             if (row["step"].isDouble() && row["eval_loss"].isDouble()) m_eval.append({row["step"].toDouble(), row["eval_loss"].toDouble()});
         }
+        // The same smoothing as Training's chart, so the card and the run never look different.
+        QList<double> losses;
+        for (const auto &point : m_points) losses << point.y();
+        const auto line = TrainingChart::smoothed(losses);
+        for (int i = 0; i < m_points.size(); ++i) m_points[i].setY(line[i]);
         setProperty("evalPoints", int(m_eval.size()));
         update();
     }

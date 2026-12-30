@@ -205,7 +205,7 @@ QListWidget#modelPickerList { background: transparent; border: none; outline: 0;
 QListWidget#modelPickerList::item { color: @textPrimary; padding: 6px 8px; border-radius: 6px; }
 QListWidget#modelPickerList::item:selected, QListWidget#modelPickerList::item:hover { background: @surfaceFillHover; color: @textPrimary; }
 QFrame#modelPickerRule { background: @divider; border: none; }
-QPushButton#modelPickerUnload { padding: 6px 8px; font-weight: 400; color: @textSecondary; }
+QPushButton#modelPickerUnload, QPushButton#modelPickerEngine { padding: 6px 8px; font-weight: 400; color: @textSecondary; }
 QPushButton[conversationIcon="true"] {
     background: transparent; border: none; padding: 0;
 }

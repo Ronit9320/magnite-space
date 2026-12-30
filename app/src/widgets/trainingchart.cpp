@@ -140,14 +140,16 @@ void TrainingChart::resizeEvent(QResizeEvent *event) {
 }
 
 QPair<double, double> TrainingChart::stepRange(const QList<Sample> &values) const {
-    // Polling retains only the most recent history: the axis starts at the first step still held. It ends at the
-    // run's planned last step, so a live run's line stops where it has got to and a dotted projection runs on (TR6).
+    // Polling retains only the most recent history: the axis starts at the first step still held. It ends a quarter
+    // beyond the latest step, at most at the planned last one, so a live run's line stops where it has got to and a
+    // dotted projection runs on (TR6), while the first few hundred steps of a long run are not squeezed into a sliver.
     if (values.isEmpty()) return {0, 1};
     const double first = values.first().step;
     double last = values.last().step;
     // Only when the held history starts near the run's beginning: a long run whose early steps were trimmed keeps the
     // measured window, or its curve would be squeezed into a sliver.
-    if (!m_comparison && m_totalSteps > last && first <= m_totalSteps * 0.05) last = m_totalSteps;
+    if (!m_comparison && m_totalSteps > last && first <= m_totalSteps * 0.05)
+        last = qMin<double>(m_totalSteps, last + qMax(1.0, std::ceil(last * 0.25)));
     return first == last ? qMakePair(qMax(0.0, first - 1), first + 1)
                          : qMakePair(first, last);
 }
@@ -182,6 +184,22 @@ QList<TrainingChart::Sample> TrainingChart::samples() const {
 }
 
 int TrainingChart::sampleCount() const { return samples().size(); }
+
+QList<double> TrainingChart::smoothed(const QList<double> &values) {
+    // An exponential average whose start is corrected for the values it has not seen yet, so one high first loss
+    // does not hold the whole early curve up.
+    const double keep = 1 - qMin(0.55, 2.0 / (values.size() / 20.0 + 1));
+    QList<double> result;
+    result.reserve(values.size());
+    double sum = 0, weight = 0;
+    for (const double value : values) {
+        sum = sum * keep + value;
+        weight = weight * keep + 1;
+        result.append(sum / weight);
+    }
+    return result;
+}
+
 QRectF TrainingChart::plotRect() const {
     QFont axisFont(Theme::monoFont()); axisFont.setPixelSize(11);
     const int left=qMax(42,QFontMetrics(axisFont).horizontalAdvance("-0.0e+00")+8);
@@ -253,14 +271,27 @@ void TrainingChart::paintEvent(QPaintEvent *) {
         // Training solid orange, validation dashed blue (TR6); in a comparison the second run is blue.
         const QColor color(key.startsWith("compare_") || (key == "eval_loss" && !m_comparison) ? Theme::comparisonSeries() : Theme::accentPrimary());
         p.setPen(QPen(color,2,key.endsWith("eval_loss") ? Qt::DashLine : Qt::SolidLine));
-        QPainterPath path;
-        bool first=true; double smoothed=0;
-        for (const auto &s : values) if (s.key == key) {
-            smoothed=first || !m_smoothed || key.endsWith("eval_loss") ? s.value : smoothed*0.45+s.value*0.55;
-            Sample shown{s.step,smoothed,s.key};
-            if (first) path.moveTo(point(shown)); else path.lineTo(point(shown));
-            first=false;
+        QList<Sample> measured;
+        for (const auto &s : values) if (s.key == key) measured << s;
+        const auto pathOf=[&point](const QList<Sample> &line) {
+            QPainterPath path;
+            for (int i=0; i<line.size(); ++i) { if (i) path.lineTo(point(line[i])); else path.moveTo(point(line[i])); }
+            return path;
+        };
+        // Validation has few points, and the learning rate is a schedule rather than a noisy measurement.
+        const bool smooth=m_smoothed && !key.endsWith("eval_loss") && !key.endsWith("learning_rate");
+        QList<Sample> shown=measured;
+        if (smooth) {
+            QList<double> raw; for (const auto &s : measured) raw << s.value;
+            const auto line=smoothed(raw);
+            for (int i=0; i<shown.size(); ++i) shown[i].value=line[i];
+            if (!m_comparison) {   // the measured values stay visible, faintly, behind the curve
+                QColor faint(color); faint.setAlphaF(0.3);
+                p.save(); p.setPen(QPen(faint,1)); p.drawPath(pathOf(measured)); p.restore();
+            }
         }
+        const QPainterPath path=pathOf(shown);
+        const bool first=shown.isEmpty();
         p.drawPath(path);
         if (key==m_metric && !path.isEmpty()) projectionStart=path.currentPosition();
         p.setBrush(color);
@@ -268,9 +299,9 @@ void TrainingChart::paintEvent(QPaintEvent *) {
         p.setBrush(Qt::NoBrush);
     }
     p.restore();
-    // The projection: a dotted line from the latest training loss to the planned last step, along the slope of the
+    // The projection: a dotted line from the latest training loss to the end of the axis, along the slope of the
     // last third of the measured samples (never rising: it shows where the run is heading, not a forecast of trouble).
-    if (m_metric=="loss" && !m_comparison && m_reveal>=1.0 && projectionStart.x()>=0 && m_totalSteps>latest && maxStep>=m_totalSteps) {
+    if (m_metric=="loss" && !m_comparison && m_reveal>=1.0 && projectionStart.x()>=0 && m_totalSteps>latest && maxStep>latest) {
         QList<Sample> recent;
         for (const auto &s : values) if (s.key==m_metric && s.step>=latest-(latest-minStep)/3) recent << s;
         double slope=0;
@@ -281,9 +312,9 @@ void TrainingChart::paintEvent(QPaintEvent *) {
             if (den>0) slope=qMin(0.0,num/den);
         }
         const double startValue=low+(area.bottom()-projectionStart.y())/area.height()*(high-low);
-        const double endValue=qMax(low,startValue+slope*(m_totalSteps-latest));
+        const double endValue=qMax(low,startValue+slope*(maxStep-latest));
         QColor dotted(Theme::textMuted()); p.setPen(QPen(dotted,1.5,Qt::DotLine));
-        p.drawLine(projectionStart,point({double(m_totalSteps),endValue,m_metric}));
+        p.drawLine(projectionStart,point({maxStep,endValue,m_metric}));
     }
     if (m_hoverX>=area.left() && m_hoverX<=area.right()) {
         QColor cursor(Theme::textMuted()); cursor.setAlphaF(0.65); p.setPen(QPen(cursor,1,Qt::DashLine));
