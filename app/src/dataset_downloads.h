@@ -13,7 +13,7 @@ class QTimer;
 // Hugging Face dataset downloads started from this app: Training's import dialog and the Model Hub's
 // Datasets view share one list. Each job is the backend's record ({id, repo, config, split, state,
 // bytes_done, bytes_total, rows_done, rows_target, dataset, error, error_kind, error_url}); running
-// ones are polled until they finish.
+// ones are polled until they finish. Finished ones are also kept, across launches, for Models › Downloads.
 class DatasetDownloads : public QObject {
     Q_OBJECT
 public:
@@ -29,6 +29,15 @@ public:
     QJsonObject job(const QString &id) const;
     int activeCount() const;
 
+    // Finished, failed and cancelled downloads, newest first, saved between launches: the job's record with
+    // `finished` (ISO date) and, when this app started it, `request` (what start() was given).
+    const QList<QJsonObject> &history() const { return m_history; }
+    void retry(const QString &job);              // starts a past download again
+    void removeFromHistory(const QString &job);
+    void clearHistory();
+    // Once per installation: Hugging Face datasets downloaded before this history was kept.
+    void importEarlier();
+
     static bool isActive(const QJsonObject &job);
     // "12.3 MB of 40 MB · 3,000 rows" style progress for a job.
     static QString progressText(const QJsonObject &job);
@@ -37,16 +46,19 @@ public:
     static QString errorText(int status, const QJsonDocument &doc);
 
 signals:
-    void changed();
+    void changed();                              // a job or the history
     void finished(const QJsonObject &dataset);   // the new dataset record
     void failed(const QString &repo, const QString &message);
 
 private:
     void poll();
     void update(const QJsonObject &job);
+    void remember(QJsonObject job);
+    void saveHistory();
 
     BackendClient *m_client = nullptr;
     QTimer *m_timer = nullptr;
     QList<QJsonObject> m_jobs;
+    QList<QJsonObject> m_history;
     int m_inFlight = 0;
 };

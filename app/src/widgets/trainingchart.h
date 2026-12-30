@@ -17,6 +17,11 @@ public:
     void setHistory(const QJsonArray &history, int totalSteps = 0);
     void setComparison(const QJsonArray &first, const QJsonArray &second, int totalSteps = 0);
     void setSmoothing(bool enabled);
+    // The displayed curve for measured values: an average over about a twentieth of them, so a run reads the
+    // same whether it has 300 steps or 3,000. Short histories are barely changed. Home's sparkline uses it too.
+    static QList<double> smoothed(const QList<double> &values);
+    // The last step on the axis: a little ahead of a live run, reaching the planned end as the run does.
+    double lastAxisStep() const { return stepRange(samples()).second; }
     // The value axis (low, high) the chart last painted; for the checks.
     QPair<double, double> valueAxis() const { return m_valueAxis; }
     int sampleCount() const;

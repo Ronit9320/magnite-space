@@ -1427,7 +1427,17 @@ int runChatHeaderChecks(const QString &captures) {
     }
     check(adapter && adapter->text()=="No adapter","the adapter chip says when no adapter is in use");
     if (adapter) adapter->click();
-    check(adapters==1,"the adapter chip opens the adapters");
+    pump(40);
+    {
+        auto *menu=chat.findChild<QMenu *>("chatAdapterMenu"); QStringList entries; QAction *manage=nullptr;
+        if (menu) for (auto *action : menu->actions()) { if (!action->isSeparator()) entries << action->text(); if (action->text()=="Manage adapters…") manage=action; }
+        check(adapters==0 && menu && menu->isVisible() && entries==QStringList{"No adapter","No adapters yet","Manage adapters…"},
+              "the adapter chip opens its menu in Chat, not the Library: "+entries.join(" | "));
+        if (manage) manage->trigger();
+        if (menu) menu->close();
+        pump(20);
+        check(adapters==1,"Manage adapters… goes to the Library");
+    }
 
     ChatTree tree; tree.addChild(ChatTree::kRoot,"user","Summarise the release notes");
     const QString id=store.create(); store.save(id,tree); pump(20);
@@ -1583,6 +1593,20 @@ int runUiCheck(const QString &captures) {
         const auto axis=chart.valueAxis();
         check(axis.first>0 && axis.second>=2.1 && axis.first<=1.3 && axis.second-axis.first<=2*(2.1-1.3),
               QString("the loss axis fits the data: %1 to %2 for losses 1.3 to 2.1").arg(axis.first).arg(axis.second));
+        {
+            // A long run that has just started: its first steps fill most of the plot instead of a sliver, and smoothing shows at once.
+            QJsonArray early; QList<double> noisy;
+            for (int i=1;i<=370;++i) { noisy << 3.0+4.0*std::exp(-i/8.0)+((i*7919)%13-6)*0.12; early.append(QJsonObject{{"step",i},{"loss",noisy.last()}}); }
+            TrainingChart started("loss"); started.resize(900,320); started.setSmoothing(true); started.setHistory(early,5000); started.show(); pump(700);
+            check(started.lastAxisStep()>370 && started.lastAxisStep()<=370*1.3,QString("the axis of a run at step 370 of 5000 ends just ahead of it: %1").arg(started.lastAxisStep()));
+            const auto line=TrainingChart::smoothed(noisy);
+            const auto roughness=[](const QList<double> &v) { double sum=0; for (int i=200;i<v.size();++i) sum+=qAbs(v[i]-v[i-1]); return sum; };
+            check(line.size()==noisy.size() && roughness(line)<roughness(noisy)*0.2,QString("the curve is smooth from the start: %1 of the measured noise").arg(roughness(line)/roughness(noisy)));
+            check(qAbs(line.last()-3.0)<0.3 && line[60]<3.6,"smoothing follows the loss down rather than hanging on to the first value");
+            if (!captures.isEmpty()) { QDir().mkpath(captures); started.grab().save(QDir(captures).filePath("training-early-run.png")); }
+            started.setHistory(early,400); check(started.lastAxisStep()==400,"the axis never passes the planned last step");
+            check(TrainingChart::smoothed({2.0,1.0}).last()<1.5 && TrainingChart::smoothed({}).isEmpty(),"a few values are barely smoothed");
+        }
         TrainingChart flat("loss"); flat.resize(600,300);
         QJsonArray level; for (int i=0;i<5;++i) level.append(QJsonObject{{"step",i+1},{"loss",1.0}});
         flat.setHistory(level,5); flat.show(); flat.grab();

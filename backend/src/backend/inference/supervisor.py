@@ -190,8 +190,12 @@ class InferenceSupervisor:
                 if requested and requested != "llamacpp":
                     raise ValueError("Local GGUF models require Auto or llama.cpp")
                 return "llamacpp", ref
-        if ref and os.path.isdir(ref) and not requested and not self.engine_override:
-            if gguf_file(Path(ref)) is not None:
+        if ref and os.path.isdir(ref) and not requested:
+            # The default engine in Settings is a preference: it never blocks a model only another engine can open.
+            has_gguf = gguf_file(Path(ref)) is not None
+            if self.engine_override == 1 and (not has_gguf or has_transformer_weights(Path(ref))):
+                return "vllm", ref
+            if has_gguf:
                 return "llamacpp", ref
             return ("vllm" if self.has_nvidia and self.vllm_ok else "torch"), ref
         if requested:

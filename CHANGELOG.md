@@ -29,6 +29,10 @@ GitHub address changed. Install it by hand once; the data format is the same.
 - Training, adapters and embeddings on NVIDIA cards in the Linux and Windows packages,
   as an optional download of about 3 GB. New training run and a one-time message offer
   it. Not tested on Windows with a real card yet.
+- Adapters are switched on and off from the chat header. Turning one off keeps the
+  model loaded.
+- The hardware card in the sidebar opens a System window: graphics card, processor,
+  memory, disk space and engine versions.
 
 ### Changed
 
@@ -64,6 +68,12 @@ GitHub address changed. Install it by hand once; the data format is the same.
   headings used to stay in the old theme.
 - Settings opens inside the main window, so no window manager adds a second title
   bar above it.
+- Dataset downloads are listed in Models → Downloads, while they run and afterwards.
+- The engine can be chosen in the model list before a model is loaded, and one chosen
+  for a GGUF model no longer blocks the next model. The default engine in Settings is
+  skipped for models it cannot open.
+- The loss chart of a long run is readable from its first steps: the axis follows the
+  run instead of reserving room for all of it, and the curve is smoothed throughout.
 
 ## v0.2-preview — magnite-spacev0.2
 

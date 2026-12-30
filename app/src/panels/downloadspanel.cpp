@@ -1,6 +1,7 @@
 #include "panels/downloadspanel.h"
 #include "textformat.h"
 
+#include "dataset_downloads.h"
 #include "download_manager.h"
 #include "modelfacts.h"
 #include "panels/modelcard.h"
@@ -25,6 +26,7 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <functional>
 
 namespace {
 using State = DownloadManager::State;
@@ -124,6 +126,20 @@ Button *rowButton(const QString &text, QWidget *parent, const QString &name = {}
     return button;
 }
 
+// The × that takes a row out of History.
+Button *removeButton(const QString &name, QWidget *parent, std::function<void()> remove) {
+    auto *button = rowButton({}, parent, "downloadRemove");
+    button->setProperty("themeIcon", "x");
+    button->setProperty("themeIconSize", 14);
+    button->setIcon(Theme::coloredIcon("x", QColor(Theme::textMuted()), 14));
+    button->setIconSize(QSize(14, 14));
+    button->setFlat(true);
+    button->setToolTip("Remove from history");
+    button->setAccessibleName(name);
+    QObject::connect(button, &QPushButton::clicked, parent, std::move(remove));
+    return button;
+}
+
 // DL6: "Llama-3.2-1B-Instruct · Q4_K_M": the repository's own name, the variant when one file was asked for.
 QString shortTitle(const QString &repo, const QString &file) {
     const QString name = repo.contains('/') ? repo.section('/', 1) : repo;
@@ -136,7 +152,8 @@ QString publisher(const QString &repo) { return repo.contains('/') ? repo.sectio
 // the time at the right of the text, then the actions. With no bar (`centred`) the time lines up with the actions;
 // over a bar it sits on the title's line.
 struct RowParts { QFrame *frame; QLabel *title; QLabel *sub; QLabel *time; QHBoxLayout *actions; QVBoxLayout *text; };
-RowParts downloadRow(QWidget *parent, bool first, const QString &repo, const QString &title, const QString &sub, const QString &time, bool centred) {
+RowParts downloadRow(QWidget *parent, bool first, const QString &repo, const QString &title, const QString &sub, const QString &time, bool centred,
+                     const QString &icon = QStringLiteral("box")) {
     RowParts parts{};
     parts.frame = row(parent, first);
     parts.frame->setProperty("repo", repo);
@@ -147,9 +164,9 @@ RowParts downloadRow(QWidget *parent, bool first, const QString &repo, const QSt
     tile->setObjectName("downloadTile");
     tile->setFixedSize(34, 34);
     tile->setAlignment(Qt::AlignCenter);
-    tile->setProperty("themeIcon", "box");
+    tile->setProperty("themeIcon", icon);
     tile->setProperty("themeIconSize", 16);
-    tile->setPixmap(Theme::coloredIcon("box", QColor(Theme::textSecondary()), 16).pixmap(16, 16));
+    tile->setPixmap(Theme::coloredIcon(icon, QColor(Theme::textSecondary()), 16).pixmap(16, 16));
     line->addWidget(tile, 0, Qt::AlignTop);
     parts.text = new QVBoxLayout;
     parts.text->setSpacing(3);
@@ -173,6 +190,20 @@ RowParts downloadRow(QWidget *parent, bool first, const QString &repo, const QSt
     line->addLayout(parts.actions);
     return parts;
 }
+
+// Datasets: "alpaca · train", then "Dataset · tatsu-lab · 3.1 MB of 24 MB".
+QString datasetTitle(const QJsonObject &job) {
+    const QString config = job.value("config").toString(), split = job.value("split").toString();
+    const QString part = config.isEmpty() || config == "default" ? split : config + " / " + split;
+    return shortTitle(job.value("repo").toString(), {}) + (part.isEmpty() ? QString() : " · " + part);
+}
+QString datasetSub(const QJsonObject &job, const QString &detail) {
+    QStringList parts{"Dataset"};
+    if (const QString who = publisher(job.value("repo").toString()); !who.isEmpty()) parts << who;
+    if (!detail.isEmpty()) parts << detail;
+    return parts.join(" · ");
+}
+QString datasetKey(const QJsonObject &job) { return "dataset:" + job.value("id").toString(); }
 }  // namespace
 
 DownloadsPanel::DownloadsPanel(DownloadManager *downloads, QWidget *parent)
@@ -195,7 +226,7 @@ DownloadsPanel::DownloadsPanel(DownloadManager *downloads, QWidget *parent)
     body = column;
 
     // DL4: with nothing in any group, one page-level empty state instead of empty cards.
-    m_empty = new EmptyState("download", "No downloads yet", "Models you download from Discover show their progress here.", body);
+    m_empty = new EmptyState("download", "No downloads yet", "Models and datasets you download from Discover show their progress here.", body);
     m_empty->setObjectName("downloadsEmpty");
     page->addWidget(m_empty);
     auto *browse = rowButton("Find models", body, {});
@@ -221,8 +252,10 @@ DownloadsPanel::DownloadsPanel(DownloadManager *downloads, QWidget *parent)
     m_clearHistory = rowButton("Clear history", this, {});
     connect(m_clearHistory, &QPushButton::clicked, this, [this] {
         if (Ui::confirmRemoval(this, "Clear download history?",
-                               "This removes the list of finished, failed and cancelled downloads.\n\nDownloaded models and partial files are not affected."))
+                               "This removes the list of finished, failed and cancelled downloads.\n\nDownloaded models, datasets and partial files are not affected.")) {
             m_downloads->clearHistory();
+            if (m_datasets) m_datasets->clearHistory();
+        }
     });
     page->addStretch();
 
@@ -271,6 +304,17 @@ DownloadsPanel::DownloadsPanel(DownloadManager *downloads, QWidget *parent)
     rebuild();
 }
 
+void DownloadsPanel::setDatasetDownloads(DatasetDownloads *datasets) {
+    if (m_datasets) disconnect(m_datasets, nullptr, this, nullptr);
+    m_datasets = datasets;
+    if (datasets)
+        connect(datasets, &DatasetDownloads::changed, this, [this] {
+            if (structure() != m_structure) rebuild();
+            else updateLive();
+        });
+    rebuild();
+}
+
 QWidget *DownloadsPanel::headerAction() const { return m_clearHistory; }
 
 void DownloadsPanel::useAsTab() {
@@ -283,6 +327,7 @@ void DownloadsPanel::useAsTab() {
 void DownloadsPanel::showEvent(QShowEvent *event) {
     BasePanel::showEvent(event);
     m_downloads->refreshPartials();
+    if (m_datasets) m_datasets->importEarlier();
 }
 
 QString DownloadsPanel::structure() const {
@@ -291,6 +336,14 @@ QString DownloadsPanel::structure() const {
     parts << "|";
     for (const auto &item : m_downloads->history())
         parts << item.repo + ":" + QString::number(int(item.state)) + ":" + item.finished.toString(Qt::ISODate);
+    if (m_datasets) {
+        parts << "|";
+        for (const auto &job : m_datasets->jobs())
+            if (DatasetDownloads::isActive(job)) parts << job.value("id").toString();
+        parts << "|";
+        for (const auto &job : m_datasets->history())
+            parts << job.value("id").toString() + ":" + job.value("finished").toString() + ":" + QString::number(job.value("tried").toInt());
+    }
     return parts.join(",");
 }
 
@@ -315,9 +368,10 @@ void DownloadsPanel::renderPending() {
     m_live.clear();
     const auto items = m_downloads->pending();
     const int queued = std::count_if(items.begin(), items.end(), [](const auto &item) { return item.state == State::Queued; });
-    QString summary = "Track, queue and manage model downloads.";
-    const int running = items.size() - queued;
-    if (!items.isEmpty())
+    QString summary = "Track, queue and manage downloads.";
+    const int datasets = m_datasets ? m_datasets->activeCount() : 0;
+    const int running = items.size() - queued + datasets;
+    if (running || queued)
         summary = (running ? QString("%1 downloading").arg(running) : QString()) +
                   (running && queued ? ", " : "") + (queued ? QString("%1 queued").arg(queued) : QString()) + ".";
     m_summary->setText(summary);
@@ -366,6 +420,35 @@ void DownloadsPanel::renderPending() {
         m_live.insert(item.repo, live);
         group->addWidget(parts.frame);
     }
+    if (!datasets) return;
+    for (const auto &job : m_datasets->jobs()) {
+        if (!DatasetDownloads::isActive(job)) continue;
+        const QString repo = job.value("repo").toString();
+        auto parts = downloadRow(m_pending->parentWidget(), firstRunning, repo, datasetTitle(job),
+                                 datasetSub(job, DatasetDownloads::progressText(job)), {}, false, "database");
+        firstRunning = false;
+        parts.frame->setProperty("dataset", true);
+        auto *cancel = rowButton("Cancel", parts.frame);
+        cancel->setAccessibleName("Cancel dataset download " + repo);
+        connect(cancel, &QPushButton::clicked, this, [this, cancel, id = job.value("id").toString()] {
+            cancel->setEnabled(false);
+            if (m_datasets) m_datasets->cancel(id);
+        });
+        parts.actions->addWidget(cancel);
+        auto *bar = new ProgressBar(parts.frame);
+        bar->setRange(0, 100);
+        bar->setTextVisible(false);
+        bar->setFixedHeight(4);
+        bar->setValue(DatasetDownloads::percent(job));
+        bar->setAccessibleName("Download progress for " + repo);
+        parts.text->addSpacing(4);
+        parts.text->addWidget(bar);
+        LiveRow live;
+        live.status = parts.sub;
+        live.bar = bar;
+        m_live.insert(datasetKey(job), live);
+        m_pending->addWidget(parts.frame);
+    }
 }
 
 void DownloadsPanel::updateLive() {
@@ -377,6 +460,13 @@ void DownloadsPanel::updateLive() {
         if (it->bar) it->bar->setValue(qBound(0, int(item.progress), 100));
         if (it->pill) it->pill->setText(DownloadManager::stateLabel(item.state));
         if (it->cancel) it->cancel->setEnabled(item.state != State::Cancelling);
+    }
+    if (!m_datasets) return;
+    for (const auto &job : m_datasets->jobs()) {
+        const auto it = m_live.constFind(datasetKey(job));
+        if (it == m_live.cend()) continue;
+        if (it->status) it->status->setText(datasetSub(job, DatasetDownloads::progressText(job)));
+        if (it->bar) it->bar->setValue(DatasetDownloads::percent(job));
     }
 }
 
@@ -417,10 +507,20 @@ void DownloadsPanel::renderHistory() {
     clear(m_history);
     QWidget *host = m_history->parentWidget();
     const auto &items = m_downloads->history();
-    m_clearHistory->setVisible(!items.isEmpty());
-    host->setVisible(!items.isEmpty());   // DL4
+    QList<QJsonObject> datasets = m_datasets ? m_datasets->history() : QList<QJsonObject>{};
+    const bool any = !items.isEmpty() || !datasets.isEmpty();
+    m_clearHistory->setVisible(any);
+    host->setVisible(any);   // DL4
     bool first = true;
+    // Both lists run newest first; the datasets that finished after `time` come before it.
+    const auto datasetsAfter = [&](const QDateTime &time) {
+        while (!datasets.isEmpty() && (!time.isValid() || QDateTime::fromString(datasets.first().value("finished").toString(), Qt::ISODate) >= time)) {
+            addDatasetHistory(datasets.takeFirst(), first);
+            first = false;
+        }
+    };
     for (const auto &item : items) {
+        if (item.finished.isValid()) datasetsAfter(item.finished);
         const bool done = item.state == State::Done;
         QStringList sub;
         if (!item.adapterBase.isEmpty()) sub << "Adapter for " + item.adapterBase.section('/', -1);
@@ -461,17 +561,49 @@ void DownloadsPanel::renderHistory() {
             connect(open, &QPushButton::clicked, this, [this, repo = item.repo] { emit openRepository(repo); });
             parts.actions->addWidget(open);
         }
-        auto *remove = rowButton({}, parts.frame, "downloadRemove");
-        remove->setProperty("themeIcon", "x");
-        remove->setProperty("themeIconSize", 14);
-        remove->setIcon(Theme::coloredIcon("x", QColor(Theme::textMuted()), 14));
-        remove->setIconSize(QSize(14, 14));
-        remove->setFlat(true);
-        remove->setToolTip("Remove from history");
-        remove->setAccessibleName("Remove " + item.repo + " from history");
-        connect(remove, &QPushButton::clicked, this, [this, repo = item.repo] { m_downloads->removeFromHistory(repo); });
-        parts.actions->addWidget(remove);
+        parts.actions->addWidget(removeButton("Remove " + item.repo + " from history", parts.frame,
+                                              [this, repo = item.repo] { m_downloads->removeFromHistory(repo); }));
         m_history->addWidget(parts.frame);
     }
+    datasetsAfter({});
     updateEmpty();
+}
+
+void DownloadsPanel::addDatasetHistory(const QJsonObject &job, bool first) {
+    const QString id = job.value("id").toString(), repo = job.value("repo").toString(), state = job.value("state").toString();
+    const bool done = state == "done";
+    const auto dataset = job.value("dataset").toObject();
+    const QString finished = when(QDateTime::fromString(job.value("finished").toString(), Qt::ISODate).toLocalTime());
+    auto parts = downloadRow(m_history->parentWidget(), first, repo, datasetTitle(job),
+                             datasetSub(job, done ? countOf(dataset.value("rows").toInt(), "row") : job.value("error").toString()),
+                             done ? finished : QString(), true, "database");
+    parts.frame->setProperty("dataset", true);
+    if (!done) {
+        parts.time->setText(DownloadManager::stateLabel(state == "cancelled" ? State::Cancelled : State::Failed));
+        parts.time->setObjectName("downloadErrorPill");
+        parts.time->setToolTip(finished);
+        parts.time->show();
+        const auto jobs = m_datasets->jobs();
+        const bool running = std::any_of(jobs.begin(), jobs.end(), [&job](const QJsonObject &other) {
+            return DatasetDownloads::isActive(other) && datasetTitle(other) == datasetTitle(job) && other.value("repo") == job.value("repo");
+        });
+        if (job.value("request").isObject() && !running) {
+            auto *retry = rowButton("Retry", parts.frame);
+            retry->setAccessibleName("Retry dataset download " + repo);
+            connect(retry, &QPushButton::clicked, this, [this, retry, id] {
+                retry->setEnabled(false);
+                if (m_datasets) m_datasets->retry(id);
+            });
+            parts.actions->addWidget(retry);
+        }
+    } else {
+        auto *open = rowButton("Open", parts.frame, {});
+        open->setAccessibleName("Open dataset " + repo);
+        open->setToolTip("The dataset in your Library");
+        connect(open, &QPushButton::clicked, this, [this, dataset] { emit openDataset(dataset.value("id").toString()); });
+        parts.actions->addWidget(open);
+    }
+    parts.actions->addWidget(removeButton("Remove dataset " + repo + " from history", parts.frame,
+                                          [this, id] { if (m_datasets) m_datasets->removeFromHistory(id); }));
+    m_history->addWidget(parts.frame);
 }

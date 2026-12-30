@@ -16,6 +16,7 @@
 #include "panels/modelspanel.h"
 #include "panels/modelhubpanel.h"
 #include "panels/downloadspanel.h"
+#include "dataset_downloads.h"
 #include "download_manager.h"
 #include "widgets/floatingpanel.h"
 #include "widgets/button.h"
@@ -37,6 +38,7 @@
 #include "panels/greeting.h"
 #include "widgets/chathistorylist.h"
 #include "widgets/sidebar.h"
+#include "widgets/systemdialog.h"
 #include "widgets/sidebarstate.h"
 #include "widgets/uikit.h"
 #include "widgets/namedialog.h"
@@ -275,7 +277,7 @@ void MainWindow::setupUi() {
     if (Features::blueprintsAndTools) workspaces.append({"Blueprints", "workflow", PanelBlueprints});
     m_sidebar = new Sidebar(workspaces, PanelChat);
     m_sidebar->profile()->setProfileName(Greeting::userName());
-    connect(m_sidebar, &Sidebar::hardwareRequested, this, [this] { openModels(ModelsTab::Discover); });
+    connect(m_sidebar, &Sidebar::hardwareRequested, this, &MainWindow::openSystem);
     auto *profile = m_sidebar->profile();
     connect(profile, &ProfileMenu::settingsRequested, this, [this] { switchPanel(PanelSettings); });
     connect(profile, &ProfileMenu::themeRequested, this, [this](const QString &mode) {
@@ -335,8 +337,10 @@ void MainWindow::setupUi() {
         m_backendClient->get("/training/telemetry", [self = QPointer<MainWindow>(this)](int status, const QJsonDocument &doc) {
             if (!self) return;
             self->m_telemetryPending = false;
-            self->m_sidebar->setHardware(status == 200 ? doc.object() : QJsonObject{});
-            self->m_homePanel->setTelemetry(status == 200 ? doc.object() : QJsonObject{});
+            self->m_telemetry = status == 200 ? doc.object() : QJsonObject{};
+            self->m_sidebar->setHardware(self->m_telemetry);
+            self->m_homePanel->setTelemetry(self->m_telemetry);
+            if (self->m_systemDialog) self->m_systemDialog->setTelemetry(self->m_telemetry);
         });
     });
     telemetry->start();
@@ -362,6 +366,7 @@ void MainWindow::setupUi() {
     m_trainingPanel = new TrainingPanel();
     // One list of Hugging Face dataset downloads: started from Training's import or the Hub's Datasets view.
     m_modelHubPanel->setDatasetDownloads(m_trainingPanel->datasetDownloads());
+    m_downloadsPanel->setDatasetDownloads(m_trainingPanel->datasetDownloads());
     connect(m_modelHubPanel, &ModelHubPanel::datasetsChanged, m_trainingPanel, &TrainingPanel::refreshOptions);
     connect(m_downloads, &DownloadManager::changed, this, &MainWindow::syncDownloadActivities);
     connect(m_trainingPanel, &TrainingPanel::activeJobProgress, this, [this](const QJsonObject &job) {
@@ -501,9 +506,14 @@ void MainWindow::setupUi() {
     connect(m_downloads, &DownloadManager::notice, this, [this](const QString &message, bool error) {
         showToast(message, error ? "error" : QString(), "Downloads", [this] { openModels(ModelsTab::Downloads); });
     });
-    connect(m_downloads, &DownloadManager::changed, this, [this] {
-        const int count = m_downloads->pendingCount();
-        m_modelsWorkspace->setDownloadCount(count);
+    const auto countDownloads = [this] {
+        m_modelsWorkspace->setDownloadCount(m_downloads->pendingCount() + m_trainingPanel->datasetDownloads()->activeCount());
+    };
+    connect(m_downloads, &DownloadManager::changed, this, countDownloads);
+    connect(m_trainingPanel->datasetDownloads(), &DatasetDownloads::changed, this, countDownloads);
+    connect(m_downloadsPanel, &DownloadsPanel::openDataset, this, [this](const QString &id) {
+        openModels(ModelsTab::Library);
+        m_libraryPanel->showSection("datasets", id);
     });
     connect(m_modelHubPanel, &ModelHubPanel::loadRequested, this, [this](const QString &id) {
         switchPanel(PanelChat);
@@ -706,8 +716,10 @@ void MainWindow::setupUi() {
     m_chatPanel->setModelPickerAnchor(m_modelChip);   // C3: with a model loaded the list drops from the chip
     connect(m_modelChip, &ModelChip::pickRequested, this, [this] { switchPanel(PanelChat); m_chatPanel->openModelPicker(); });
     connect(m_modelChip, &ModelChip::unloadRequested, m_chatPanel, &ChatPanel::unloadModel);
-    connect(m_modelChip, &ModelChip::adapterRequested, this, [this] { openModels(ModelsTab::Library, "adapters"); });
+    connect(m_modelChip, &ModelChip::adapterRequested, this, [this] { switchPanel(PanelChat); m_chatPanel->openAdapterMenu(m_modelChip); });
     connect(m_modelChip, &ModelChip::engineRequested, m_chatPanel, &ChatPanel::setEngineName);
+    connect(m_chatPanel, &ChatPanel::engineNameChanged, m_modelChip, &ModelChip::setEngine);
+    m_modelChip->setEngine(m_chatPanel->currentEngineName());
 #ifndef Q_OS_MACOS
     // A short divider sets the window controls apart from the model chip (macOS keeps its own frame).
     auto *controlsDivider = UiKit::hairline(Qt::Vertical, bar);
@@ -1338,6 +1350,21 @@ void MainWindow::onBackendStarted() {
             m_libraryPanel, &LibraryPanel::refresh, Qt::UniqueConnection);
     connect(m_libraryPanel, &LibraryPanel::adapterActivated,
             m_chatPanel, &ChatPanel::refreshEngineStatus, Qt::UniqueConnection);
+}
+
+void MainWindow::openSystem() {
+    if (!m_systemDialog) {
+        m_systemDialog = new SystemDialog(this);
+        connect(m_systemDialog, &SystemDialog::graphicsSettingsRequested, m_chatPanel, &ChatPanel::graphicsSettingsRequested);
+    }
+    m_systemDialog->setTelemetry(m_telemetry);
+    if (m_backendClient->isReady())
+        m_backendClient->get("/system/capabilities", [self = QPointer<MainWindow>(this)](int status, const QJsonDocument &doc) {
+            if (self && status == 200) self->m_systemDialog->setCapabilities(doc.object());
+        });
+    m_systemDialog->show();
+    m_systemDialog->raise();
+    m_systemDialog->activateWindow();
 }
 
 void MainWindow::syncDownloadActivities() {

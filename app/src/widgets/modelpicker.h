@@ -9,10 +9,11 @@
 
 class QFrame;
 class QLineEdit;
+class QLabel;
 class QListWidget;
 
 // The model choice under a composer: a quiet "Qwen3-0.6B ⌄" button whose list opens upward, with a
-// filter field, a ✓ on the loaded model and Unload at the bottom. Choosing a row asks to load it
+// filter field, a ✓ on the loaded model, the engine to load with, and Unload at the bottom. Choosing a row asks to load it
 // (chosen); a filter that matches nothing offers to load the typed text as a model ID.
 // There is no text field on the button itself, so no cursor is ever left blinking in it.
 class ModelPicker : public Button {
@@ -36,6 +37,12 @@ public:
     void setLoadedId(const QString &id) { m_loaded = id; }
     QString loadedId() const { return m_loaded; }
 
+    // The engines a model can be loaded with, as (name, id); "" is automatic. The title bar's chip lists them too.
+    static const QList<QPair<QString, QString>> &engines();
+    static QString engineLabel(const QString &id);
+    void setEngine(const QString &id);
+    QString engine() const { return m_engine; }
+
     // What the closed button says ("Qwen3-0.6B", "Loading Qwen3-0.6B…", "Choose a model").
     // An accent button marks loading a model as the next step.
     void setDisplay(const QString &text, bool accent);
@@ -49,6 +56,7 @@ public:
 signals:
     void chosen(const QString &id);
     void unloadRequested();
+    void engineChosen(const QString &id);
 
 protected:
     void changeEvent(QEvent *event) override;
@@ -69,5 +77,7 @@ private:
     QListWidget *m_list = nullptr;
     QFrame *m_unloadRule = nullptr;
     Button *m_unload = nullptr;
+    Button *m_engineRow = nullptr;
+    QString m_engine;
     QPointer<QWidget> m_anchor;
 };

@@ -3,6 +3,7 @@
 #include "textformat.h"
 #include "theme.h"
 #include "widgets/busydots.h"
+#include "widgets/modelpicker.h"
 
 #include <QEvent>
 #include <QHBoxLayout>
@@ -62,11 +63,13 @@ QMenu *ModelChip::menuForState() {
         m_menu->setObjectName("modelChipMenu");
         m_menu->addAction(tr("Switch model…"), this, &ModelChip::pickRequested);
         m_menu->addAction(tr("Adapter…"), this, &ModelChip::adapterRequested);
-        auto *engines = m_menu->addMenu(tr("Engine"));
-        const QList<QPair<QString, QString>> choices{{tr("Automatic"), ""}, {"vLLM", "vllm"}, {"llama.cpp", "llamacpp"},
-                                                     {"torch", "torch"}, {"Ollama", "ollama"}};
-        for (const auto &[label, id] : choices)
-            engines->addAction(label, this, [this, id = id] { emit engineRequested(id); });
+        m_engines = m_menu->addMenu(tr("Engine"));
+        for (const auto &[label, id] : ModelPicker::engines()) {
+            auto *action = m_engines->addAction(label, this, [this, id = id] { emit engineRequested(id); setEngine(m_chosenEngine); });
+            action->setCheckable(true);
+            action->setData(id);
+        }
+        setEngine(m_chosenEngine);
         m_menu->addSeparator();
         m_menu->addAction(tr("Unload"), this, &ModelChip::unloadRequested);
     }
@@ -74,6 +77,11 @@ QMenu *ModelChip::menuForState() {
     const bool idle = model == AppState::Model::Loaded;
     for (auto *action : m_menu->actions()) action->setEnabled(idle);
     return m_menu;
+}
+
+void ModelChip::setEngine(const QString &engine) {
+    m_chosenEngine = engine;
+    if (m_engines) for (auto *action : m_engines->actions()) action->setChecked(action->data().toString() == engine);
 }
 
 void ModelChip::sync() {

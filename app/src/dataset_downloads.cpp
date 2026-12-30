@@ -3,19 +3,28 @@
 #include "backend_client.h"
 #include "textformat.h"
 
+#include <QDateTime>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QLocale>
+#include <QPointer>
+#include <QSettings>
 #include <QTimer>
+#include <algorithm>
 
 namespace {
 QString size(double bytes) {
     return QLocale().formattedDataSize(qint64(bytes), 1, QLocale::DataSizeTraditionalFormat);
 }
+const QString kHistoryKey = QStringLiteral("downloads/datasets");
+constexpr int kHistoryKept = 100;
 }
 
 DatasetDownloads::DatasetDownloads(QObject *parent) : QObject(parent), m_timer(new QTimer(this)) {
     m_timer->setInterval(700);
     connect(m_timer, &QTimer::timeout, this, &DatasetDownloads::poll);
+    for (const auto &entry : QJsonDocument::fromJson(QSettings().value(kHistoryKey).toByteArray()).array())
+        if (!entry.toObject().value("repo").toString().isEmpty()) m_history << entry.toObject();
 }
 
 void DatasetDownloads::setBackendClient(BackendClient *client) { m_client = client; }
@@ -69,12 +78,14 @@ void DatasetDownloads::start(const QJsonObject &body, std::function<void(const Q
         if (done) done({}, "The backend is not ready yet.");
         return;
     }
-    m_client->post("/datasets/hub/pull", body, [this, done](int status, const QJsonDocument &doc) {
+    m_client->post("/datasets/hub/pull", body, [this, body, done](int status, const QJsonDocument &doc) {
         if (status != 202 || !doc.isObject()) {
             if (done) done({}, errorText(status, doc));
             return;
         }
-        m_jobs.prepend(doc.object());
+        auto job = doc.object();
+        job["request"] = body;
+        m_jobs.prepend(job);
         if (!m_timer->isActive()) m_timer->start();
         emit changed();
         if (done) done(doc.object().value("id").toString(), {});
@@ -122,7 +133,10 @@ void DatasetDownloads::update(const QJsonObject &job) {
     for (auto &known : m_jobs) {
         if (known.value("id").toString() != id) continue;
         const bool wasActive = isActive(known);
+        const auto request = known.value("request");   // the backend's record does not repeat it
         known = job;
+        if (request.isObject()) known["request"] = request;
+        if (wasActive && !isActive(known)) remember(known);
         emit changed();
         if (wasActive && !isActive(job)) {
             const auto state = job.value("state").toString();
@@ -131,4 +145,79 @@ void DatasetDownloads::update(const QJsonObject &job) {
         }
         return;
     }
+}
+
+void DatasetDownloads::remember(QJsonObject job) {
+    // Downloading the same split again replaces its row, as for models.
+    const auto same = [&job](const QJsonObject &entry) {
+        for (const char *key : {"repo", "config", "split"})
+            if (entry.value(QLatin1String(key)).toString() != job.value(QLatin1String(key)).toString()) return false;
+        return true;
+    };
+    m_history.erase(std::remove_if(m_history.begin(), m_history.end(), same), m_history.end());
+    job["finished"] = QDateTime::currentDateTime().toString(Qt::ISODate);
+    m_history.prepend(job);
+    while (m_history.size() > kHistoryKept) m_history.removeLast();
+    saveHistory();
+}
+
+void DatasetDownloads::saveHistory() {
+    QJsonArray entries;
+    for (const auto &entry : m_history) entries.append(entry);
+    QSettings().setValue(kHistoryKey, QJsonDocument(entries).toJson(QJsonDocument::Compact));
+}
+
+void DatasetDownloads::retry(const QString &id) {
+    for (const auto &entry : std::as_const(m_history)) {
+        if (entry.value("id").toString() != id) continue;
+        const auto request = entry.value("request").toObject();
+        if (request.isEmpty()) return;
+        start(request, [self = QPointer<DatasetDownloads>(this), id](const QString &, const QString &error) {
+            if (!self || error.isEmpty()) return;
+            for (auto &known : self->m_history) {   // it did not start: its row says why
+                if (known.value("id").toString() != id) continue;
+                known["error"] = error;
+                known["tried"] = known.value("tried").toInt() + 1;
+            }
+            self->saveHistory();
+            emit self->changed();
+        });
+        return;
+    }
+}
+
+void DatasetDownloads::removeFromHistory(const QString &id) {
+    const auto before = m_history.size();
+    m_history.erase(std::remove_if(m_history.begin(), m_history.end(),
+                                   [&id](const QJsonObject &entry) { return entry.value("id").toString() == id; }), m_history.end());
+    if (m_history.size() == before) return;
+    saveHistory();
+    emit changed();
+}
+
+void DatasetDownloads::clearHistory() {
+    m_history.clear();
+    saveHistory();
+    emit changed();
+}
+
+void DatasetDownloads::importEarlier() {
+    if (QSettings().contains(kHistoryKey) || !m_client || !m_client->isReady()) return;
+    m_client->get("/datasets", [self = QPointer<DatasetDownloads>(this)](int status, const QJsonDocument &doc) {
+        if (!self || status != 200 || !doc.isArray() || QSettings().contains(kHistoryKey)) return;
+        for (const auto &value : doc.array()) {
+            const auto dataset = value.toObject();
+            const auto source = dataset.value("source").toString();   // hf:<org>/<name>/<subset>/<split>
+            if (!source.startsWith("hf:")) continue;
+            self->m_history << QJsonObject{{"id", "dataset:" + dataset.value("id").toString()}, {"state", "done"},
+                                           {"repo", source.mid(3).section('/', 0, 1)}, {"config", source.section('/', 2, -2)},
+                                           {"split", source.section('/', -1)}, {"dataset", dataset},
+                                           {"finished", dataset.value("created_at")}};
+        }
+        std::stable_sort(self->m_history.begin(), self->m_history.end(), [](const QJsonObject &a, const QJsonObject &b) {
+            return a.value("finished").toString() > b.value("finished").toString();
+        });
+        self->saveHistory();
+        emit self->changed();
+    });
 }

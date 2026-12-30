@@ -58,6 +58,7 @@ class SearchPalette;
 
 class Button;
 class RuntimeSetup;
+class SystemDialog;
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
@@ -112,6 +113,7 @@ private:
     void dropBackendConnection();
     void offerGpuSetup();   // once, to people who used the app before runtime setup existed
     void notifyCompletion(const QString &kind, bool success, bool preview=false);
+    void openSystem();      // the sidebar's hardware card: this computer's details
     void openHubSignIn();   // Settings at the Hugging Face account
     // A short in-app notice in the window's corner; "error" tone reads in the error colour.
     void showToast(const QString &message, const QString &tone = {}, const QString &action = {},
@@ -189,6 +191,7 @@ private:
     SettingsWindow *m_settingsWindow=nullptr;
     ModelsWorkspace *m_modelsWorkspace = nullptr;
     QSystemTrayIcon *m_notificationTray=nullptr;
+    SystemDialog *m_systemDialog = nullptr;   // built on first use
 
     Sidebar *m_sidebar = nullptr;
     ModelChip *m_modelChip = nullptr;
@@ -205,6 +208,7 @@ private:
     void refreshRecents();   // training runs and Blueprint projects, among the chats
     AppStatusBar *m_statusBar = nullptr;
     bool m_telemetryPending = false;
+    QJsonObject m_telemetry;   // the latest reading
     QPointer<QWidget> m_panelFade;
     bool m_skipFade;
     bool m_selfTest;

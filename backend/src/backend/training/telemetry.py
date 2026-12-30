@@ -73,10 +73,21 @@ def _cpu() -> tuple[float | None, int | None]:
     return _cpu_last_value, count
 
 
+def _ram() -> tuple[int | None, int | None]:
+    """The computer's own memory, which the device reading leaves out when it describes a graphics card."""
+    try:
+        import psutil
+        memory = psutil.virtual_memory()
+        return max(0, int(memory.total) - int(memory.available)), int(memory.total)
+    except (ImportError, OSError, RuntimeError, AttributeError):
+        return None, None
+
+
 def device_telemetry() -> dict:
     cpu_percent, cpu_count = _cpu()
     data = _device_readings()
     data["cpu_percent"], data["cpu_count"] = cpu_percent, cpu_count
+    data["ram_used_bytes"], data["ram_total_bytes"] = _ram()
     return data
 
 
