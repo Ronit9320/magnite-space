@@ -9,7 +9,7 @@ from contextlib import aclosing, suppress
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import StreamingResponse, Response
+from fastapi.responses import JSONResponse, StreamingResponse, Response
 from pydantic import BaseModel, Field, field_validator
 
 from backend.inference.context import (drop_to_fit, fill_of, split_for_compaction, strip_thinking,
@@ -20,7 +20,7 @@ from backend.inference.schemas import (ChatMessage, ChatRequest, ChatRole, Compa
 from backend.inference.engines.base import EngineUnloaded
 from backend.inference.engines.llamacpp import GraphicsLoadError
 from backend.inference.engines.streaming import run_blocking
-from backend.inference.supervisor import TorchUnavailable, get_supervisor
+from backend.inference.supervisor import EngineUnavailable, InferenceBusy, TorchUnavailable, get_supervisor
 from backend.rag.context import EmbeddingsUnavailable, pack_context, retrieve_chunks
 from backend.request_work import request_work, watch_disconnect, ClientDisconnected
 
@@ -142,8 +142,14 @@ async def compact(req: CompactRequest, request: Request):
             covered = await run_blocking(drop_to_fit, engine.count_messages, req.messages, req.previous_summary,
                                          req.max_tokens, limit, req.target_fill)
             return CompactResult(summary=req.previous_summary, covered=covered, method="dropped")
+    except InferenceBusy as exc:
+        return _busy(exc)
     except RuntimeError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+def _busy(exc: InferenceBusy):
+    return JSONResponse(status_code=409, content={"code": "busy", "detail": str(exc)})
 
 
 @router.post("/adapter", response_model=InferenceStatus)
@@ -161,6 +167,8 @@ async def set_adapter(body: AdapterActivateRequest, request: Request):
         else:
             await request_work(request, lambda cancelled: sup.activate_adapter(
                 adapter_id, cancelled, body.model.strip()))
+    except InferenceBusy as exc:
+        return _busy(exc)
     except ClientDisconnected:
         return Response(status_code=499)
     except TorchUnavailable as exc:
@@ -210,6 +218,8 @@ async def load_model(body: LoadRequest, request: Request):
     try:
         await request_work(request, lambda cancelled:
                            get_supervisor().load_model(body.model.strip(), body.engine, cancelled))
+    except InferenceBusy as exc:
+        return _busy(exc)
     except GraphicsLoadError as exc:
         raise HTTPException(status_code=409, detail=str(exc), headers={"X-Magnite-Runtime": "graphics"}) from exc
     except ClientDisconnected:
@@ -218,8 +228,6 @@ async def load_model(body: LoadRequest, request: Request):
         raise HTTPException(status_code=409, detail=str(exc), headers={"X-Magnite-Runtime": "torch-ml"}) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except RuntimeError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
     return get_supervisor().status()
@@ -229,8 +237,8 @@ async def load_model(body: LoadRequest, request: Request):
 def unload_model():
     try:
         get_supervisor().unload()
-    except RuntimeError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except InferenceBusy as exc:
+        return _busy(exc)
     return {"status": "unloaded"}
 
 
@@ -284,7 +292,10 @@ async def _response(gen, stream, model, chat_response=True, request=None, citati
         with anyio.CancelScope(shield=True):
             await gen.aclose()
         return Response(status_code=499)
-    except (ValueError, RuntimeError) as exc:
+    except InferenceBusy as exc:
+        await gen.aclose()
+        return _busy(exc)
+    except (ValueError, EngineUnavailable, EngineUnloaded, EmbeddingsUnavailable) as exc:
         await gen.aclose()
         headers = {"X-Magnite-Runtime": "rag"} if isinstance(exc, EmbeddingsUnavailable) else None
         raise HTTPException(status_code=400, detail=str(exc), headers=headers) from exc

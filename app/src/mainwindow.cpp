@@ -1391,8 +1391,8 @@ void MainWindow::syncDownloadActivities() {
 }
 
 void MainWindow::onBackendDataDirInUse() {
-    const QString msg = "Magnite Space is already running. Another Magnite Space window is using your data folder; "
-                        "switch to it, or quit it and open Magnite Space again.";
+    const QString msg = "Magnite Space is already running. Switch to the other window or close it. "
+                        "If Magnite is running in a terminal, stop it to open the app.";
     m_backendClient->abortAll();
     m_backendClient->setBaseUrl(QString());
     m_backendClient->setAuthToken(QString());

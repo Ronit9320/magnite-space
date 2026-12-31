@@ -76,7 +76,7 @@ class LocalAccessTests(unittest.IsolatedAsyncioTestCase):
     async def test_desktop_shutdown_is_authenticated_and_unavailable_in_developer_mode(self):
         from unittest.mock import Mock
         shutdown = Mock()
-        app = local_access.LocalAccessMiddleware(_stub_app(), TOKEN, shutdown=shutdown)
+        app = local_access.LocalAccessMiddleware(_stub_app(), TOKEN, shutdown=shutdown, mode="desktop")
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
                                      base_url="http://127.0.0.1") as client:
             self.assertEqual((await client.post("/_desktop/shutdown")).status_code, 401)
@@ -114,10 +114,11 @@ class DataDirLockTests(unittest.TestCase):
 
 class BackendProcessTests(unittest.TestCase):
     def test_launched_backend_enforces_the_secret_and_the_lock(self):
-        with tempfile.TemporaryDirectory() as home, tempfile.TemporaryFile() as output:
+        with tempfile.TemporaryDirectory() as root, tempfile.TemporaryFile() as output:
+            home = os.path.join(root, "data")
             env = dict(os.environ, MAGNITE_API_TOKEN=TOKEN)
             port = 50000 + os.getpid() % 10000
-            backend = subprocess.Popen([sys.executable, "-m", "backend.main", "--port", str(port), "--home", home],
+            backend = subprocess.Popen([sys.executable, "-m", "backend.main", "--desktop", "--port", str(port), "--home", home],
                                        env=env, stdout=output, stderr=subprocess.STDOUT)
             try:
                 base = f"http://127.0.0.1:{port}"
@@ -125,7 +126,7 @@ class BackendProcessTests(unittest.TestCase):
                 ready = False
                 while not ready and time.monotonic() < deadline and backend.poll() is None:
                     try:
-                        ready = httpx.get(base + "/health", timeout=1).status_code == 200
+                        ready = httpx.get(base + "/health", timeout=1, headers={"Authorization": f"Bearer {TOKEN}"}).status_code == 200
                     except httpx.HTTPError:
                         time.sleep(0.3)
                 if not ready:   # say why: the backend's own output, not a refused connection

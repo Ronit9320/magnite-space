@@ -1,8 +1,8 @@
-"""Keep the local API to the app that launched it (ISSUE-011, docs/release/macos/adr/0009).
+"""Local access checks for desktop, service and legacy launches.
 
 127.0.0.1 is shared by every user account and reachable by web pages through DNS rebinding, so the
 network-facing server checks two things on every request: the Host names a loopback address, and the
-caller presents the per-launch secret the app passed in MAGNITE_API_TOKEN. A data-folder lock keeps two
+caller presents the per-launch secret for desktop or service mode. A data-folder lock keeps two
 backends from writing the same databases.
 """
 from __future__ import annotations
@@ -22,7 +22,6 @@ except ImportError:  # Windows uses a one-byte CRT lock.
 TOKEN_ENV = "MAGNITE_API_TOKEN"
 EXIT_DATA_DIR_IN_USE = 75          # EX_TEMPFAIL; the app reports "already running"
 _LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "[::1]"}
-_OPEN_PATHS = {"/health"}          # readiness probe; says only "ok"
 
 
 def _host_name(host: str) -> str:
@@ -35,7 +34,10 @@ def _host_name(host: str) -> str:
 class LocalAccessMiddleware:
     """Pure ASGI, so streaming responses and disconnect detection pass through untouched."""
 
-    def __init__(self, app, token: str | None, shutdown=None):
+    def __init__(self, app, token: str | None, shutdown=None, *, mode="standalone"):
+        if mode in ("desktop", "serve") and not token:
+            raise ValueError("A launch credential is required")
+        self._mode = mode
         self.app = app
         self._shutdown = shutdown
         self._expected = f"Bearer {token}".encode() if token else None
@@ -46,15 +48,22 @@ class LocalAccessMiddleware:
         headers = dict(scope.get("headers") or [])
         if _host_name(headers.get(b"host", b"").decode("latin-1")) not in _LOOPBACK_HOSTS:
             return await _reject(send, 400, b"Host not allowed")
-        if self._expected is not None and scope.get("path") not in _OPEN_PATHS:
+        legacy_probe = self._mode == "standalone" and scope["path"] == "/health"
+        if self._expected is not None and not legacy_probe:
             if not hmac.compare_digest(headers.get(b"authorization", b""), self._expected):
                 return await _reject(send, 401, b"Missing or invalid credentials")
             scope["magnite_authenticated"] = True
         if scope.get("path") == "/_desktop/shutdown" and scope.get("method") == "POST":
             if self._expected is None or self._shutdown is None:
                 return await _reject(send, 404, b"Not available")
+            if self._mode != "desktop":
+                return await _reject(send, 403, b"Only the desktop can use this shutdown path")
             self._shutdown()
             return await _reject(send, 200, b"Shutting down")
+        if scope["path"] == "/_terminal/stop" and scope["method"] == "POST":
+            if self._mode != "serve" or self._shutdown is None:
+                return await _reject(send, 403, b"Only a terminal service can be stopped here")
+            scope["magnite_stop"] = self._shutdown
         return await self.app(scope, receive, send)
 
 

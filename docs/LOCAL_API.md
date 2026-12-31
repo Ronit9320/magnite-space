@@ -18,11 +18,53 @@ See [cache discovery rules and paths](development/BACKEND_PROCESS.md#4-model-lib
 The examples contain deliberate placeholders for values from your own backend.
 Do not expose this service through port forwarding or a public proxy: it provides
 local-path and mutation operations. A backend started by hand, as above, has no
-credential check; one launched by the desktop app requires a per-launch secret
-(`MAGNITE_API_TOKEN`) on every request except `/health`, so these examples do not
-work against the app's own backend. Requests with a non-loopback `Host` are refused
-in both cases. Linux integration checks cover authenticated API access and updater coordination;
-macOS results for earlier builds are recorded separately.
+credential check by default. A legacy launch with `MAGNITE_API_TOKEN` checks
+the token except on `/health`. Legacy launches publish no discovery record.
+
+## Local service lifecycle
+
+Run `magnite-backend --serve --home /absolute/private/folder` in the foreground.
+The desktop passes `--desktop` and a launch credential. Both modes require
+`Authorization: Bearer <credential>` even on `GET /health`. Both check Host,
+bind one loopback socket and hold the same exclusive data lock. A second
+owner exits 75. Stop a running terminal service before opening the desktop.
+
+The data folder comes from `--home`, then `MAGNITE_HOME`, then `~/.magnite`
+on Linux/macOS or `%APPDATA%/Magnite` on Windows. After listening, the owner
+atomically publishes `run/backend.json` with `url`, `token`, `pid`, `version`
+and `mode` (desktop or serve). See [credential handling](../SECURITY.md).
+Clients must verify private ownership, permissions, a matching live process
+and the exact origin `http://127.0.0.1:<port>` before sending credentials.
+Disable proxies and redirects, probe authenticated `GET /inference/status`
+with a timeout and recheck the record for rotation. Never replay writes,
+scan ports, remove records or start a second service on discovery failure.
+
+- `POST /_terminal/stop` requires serve mode and an idle backend. Missing or
+  invalid credentials return 401, desktop mode returns 403 and active work
+  returns 409. On 200 shutdown is committed and update resume cannot reopen it.
+- `POST /_desktop/shutdown` is scoped to desktop mode. Closing the desktop
+  interrupts its training jobs. Serve skips the backend parent watcher.
+  Training and download workers still follow their backend.
+- Engine contention returns HTTP 409 with `code` equal to `busy` and a
+  readable `detail` before streaming. Runtime dependency errors retain
+  their separate `X-Magnite-Runtime` header.
+
+### Running over SSH
+
+Closing a viewer leaves the service alone. A foreground process can still
+receive SIGHUP or be terminated on logout. For long jobs, review the optional
+[user unit](../packaging/terminal/magnite.service.example), replace both paths
+with absolute paths and save it as `~/.config/systemd/user/magnite.service`.
+Run `systemctl --user daemon-reload` and `systemctl --user start magnite`.
+The unit rate-limits journal messages and never restarts a stopped backend.
+Check journal retention limits with the host administrator. Direct systemd
+stop sends a signal and can interrupt work. Prefer the authenticated idle stop.
+
+Check `loginctl show-user "$USER" -p Linger` or equivalent host supervision.
+Before relying on persistence, record the main PID and start time with
+`systemctl --user show magnite -p MainPID -p ActiveEnterTimestamp`, close
+all logins and compare after reconnecting. Verify the same job ID advances.
+A backend restart can interrupt jobs. No automatic resubmission occurs.
 
 ## Inference
 

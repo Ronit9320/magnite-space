@@ -105,7 +105,7 @@ void BackendManager::launchBackend() {
     if (QDir(bundleRuntime).exists()) runtimeDir = bundleRuntime;
 #endif
     const bool packaged = QDir(runtimeDir).exists();
-    QStringList args = {"-m", "backend.main", "--port", "0"};
+    QStringList args = {"-m", "backend.main", "--desktop", "--port", "0"};
     QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
     QSettings settings;
     const QString dataDir = settings.value("storage/dataDir").toString().trimmed();
@@ -286,8 +286,9 @@ void BackendManager::checkHealth() {
         }
     };
 
-    connect(socket, &QTcpSocket::connected, socket, [socket]() {
-        socket->write("GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
+    connect(socket, &QTcpSocket::connected, socket, [socket, token = m_apiToken.toUtf8()]() {
+        socket->write("GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer "
+                      + token + "\r\nConnection: close\r\n\r\n");
     });
     connect(socket, &QTcpSocket::readyRead, socket, [socket, response, settle]() {
         response->append(socket->readAll());

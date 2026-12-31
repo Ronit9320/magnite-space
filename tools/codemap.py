@@ -41,7 +41,7 @@ PATH_HELPERS = {
     "runPath": "/blueprints/runs/{}",
 }
 # Paths served by middleware (backend/maintenance.py) instead of a router.
-MIDDLEWARE_ROUTES = {("POST", "/updates/quiesce"), ("POST", "/updates/resume")}
+MIDDLEWARE_ROUTES = {("POST", "/_terminal/stop"), ("POST", "/updates/quiesce"), ("POST", "/updates/resume")}
 # Client call -> HTTP method, when it can be read off the call site.
 CALL_METHODS = {
     "get": "GET", "streamGet": "GET", "download": "GET",

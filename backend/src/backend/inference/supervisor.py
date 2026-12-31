@@ -52,6 +52,14 @@ def _context_size(value: str | None) -> int:
     return size if 512 <= size <= 1_048_576 else 0
 
 
+class EngineUnavailable(RuntimeError):
+    """No usable engine is currently loaded."""
+
+
+class InferenceBusy(RuntimeError):
+    """Another operation owns the inference engine."""
+
+
 class TorchUnavailable(RuntimeError):
     def __init__(self):
         super().__init__("Transformers and adapters require the ML runtime. "
@@ -423,9 +431,9 @@ class InferenceSupervisor:
         """The loaded engine, without taking the operation lock (read-only uses)."""
         engine = self._engine
         if engine is None:
-            raise RuntimeError("No inference engine loaded. Load a model first.")
+            raise EngineUnavailable("No inference engine loaded. Load a model first.")
         if reason := engine.failure():
-            raise RuntimeError(reason)
+            raise EngineUnavailable(reason)
         return engine
 
     def chat_stream(self, messages, **kwargs):
@@ -438,7 +446,7 @@ class InferenceSupervisor:
     def operation(self, *, wait_for=None):
         if wait_for is None:
             if not self._operation.acquire(blocking=False):
-                raise RuntimeError("Inference is busy. Stop generation or wait for model loading to finish.")
+                raise InferenceBusy("Inference is busy. Stop generation or wait for model loading to finish.")
         else:
             while not self._operation.acquire(timeout=0.1):
                 if wait_for.is_set():

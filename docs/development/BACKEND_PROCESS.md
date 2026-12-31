@@ -13,14 +13,14 @@ sequenceDiagram
     participant API as Uvicorn / FastAPI
     participant S as Stores and supervisor
     UI->>BM: startBackend() → start()
-    BM->>PY: .venv/bin/python -m backend.main --port 0
+    BM->>PY: .venv/bin/python -m backend.main --desktop --port 0
     PY->>PY: parse arguments, apply --home, parent supervision, consume token, lock data directory
-    PY->>PY: find_free_port()
-    PY-->>BM: stderr: starting on http://127.0.0.1:PORT
+    PY->>PY: bind loopback socket once
     PY->>API: uvicorn.Server(LocalAccessMiddleware(app), host=127.0.0.1)
     API->>S: server.startup()
     S-->>API: registry, training, adapters, RAG, supervisor ready
-    BM->>API: GET /health over QTcpSocket (retry; verify version)
+    PY-->>BM: publish endpoint and announce port on stderr
+    BM->>API: authenticated GET /health over QTcpSocket (retry; verify version)
     API-->>BM: 200
     BM-->>UI: started signal
     UI->>UI: onBackendStarted(): configure BackendClient and panels
@@ -40,13 +40,12 @@ sequenceDiagram
    the token from the environment, and acquires a data-directory lock (POSIX flock
    or Windows CRT byte lock). A second backend exits 75. Linux uses a best-effort
    parent-death signal; macOS polls its parent; the Windows desktop uses a Job Object.
-5. Port 0 means bind a temporary socket to obtain a free port, close it, print
-   the startup address on stderr, and start Uvicorn on that port. There is a
-   small bind race between those two socket operations; the printed line is
-   not itself a readiness guarantee.
+5. Port 0 selects an available loopback port. Uvicorn receives that same
+   socket. After listening, desktop and serve publish the private endpoint
+   and announce the URL on stderr. See [service lifecycle](../LOCAL_API.md#local-service-lifecycle).
 6. `server.startup()` performs the setup sequence below. Uvicorn serves requests
    after startup completes. `BackendManager` parses complete stderr lines and
-   retries `/health` using a raw `QTcpSocket`; HTTP 200 with a matching version
+   retries authenticated `/health` using a raw `QTcpSocket`; HTTP 200 with a matching version
    emits `started`. The client receives the per-launch Bearer credential.
 7. `MainWindow::onBackendStarted()` assigns the URL to `BackendClient` and gives
    that client to Models, Training, Knowledge/RAG, Adapters, and Chat panels.
@@ -375,8 +374,8 @@ Other environment inputs: `MAGNITE_ENGINE_OVERRIDE`, `MAGNITE_CONTEXT_SIZE`, `MA
 and ML library device/runtime variables. `MAGNITE_OLLAMA_URL` and Hub constants
 are read at import; restart after changing them. The service has local-path
 operations and binds loopback in the CLI path. The CLI access wrapper checks
-loopback Host values and requires the desktop launch token on all routes except
-`/health`; tokenless developer launches omit credential checks.
+loopback Host values and requires the desktop or service token on every route,
+including `/health`. Tokenless developer launches omit credential checks.
 
 ## 10. Shutdown and troubleshooting entry points
 

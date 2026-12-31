@@ -31,7 +31,7 @@ def backend(home, **settings):
         env = {**os.environ, 'MAGNITE_HOME': str(home), 'MAGNITE_API_TOKEN': token,
                'HF_HUB_OFFLINE': '1', 'TRANSFORMERS_OFFLINE': '1', **settings}
         flags = ['-I', '-B'] if sys.flags.isolated else []
-        process = subprocess.Popen([sys.executable, *flags, '-m', 'backend.main', '--port', '0'],
+        process = subprocess.Popen([sys.executable, *flags, '-m', 'backend.main', '--desktop', '--port', '0'],
                                    env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
         lines = queue.Queue()
         def collect():

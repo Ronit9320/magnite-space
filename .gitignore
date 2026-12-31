@@ -83,3 +83,7 @@ docs/superpowers/
 
 # Local test reports and probes
 docs/testing/
+
+# Private discovery record when MAGNITE_HOME is inside a checkout
+**/run/backend.json
+**/run/.backend-*.tmp
