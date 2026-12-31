@@ -19,6 +19,7 @@
 #include <QKeyEvent>
 #include <QTimer>
 #include <algorithm>
+#include <utility>
 #include <QDateTime>
 #include <QDesktopServices>
 #include <QFrame>
@@ -549,8 +550,9 @@ void DatasetHubView::renderResults(int from) {
     m_loadMore->setVisible(m_hasMore && count > 0);
 }
 
-void DatasetHubView::openDetails(const QString &repo) {
+void DatasetHubView::openDetails(const QString &repo, const QString &returnTo) {
     if (repo.isEmpty()) return;
+    m_returnTo = returnTo;
     if (!showingDetails()) m_selectedRepo = repo;
     m_detailRepo = repo;
     m_detailError.clear();
@@ -599,6 +601,7 @@ void DatasetHubView::backToList() {
         row->style()->polish(row);
         if (selected) row->setFocus(Qt::OtherFocusReason);
     }
+    if (!std::exchange(m_returnTo, QString()).isEmpty()) emit returnRequested();
 }
 
 void DatasetHubView::resizeEvent(QResizeEvent *event) {
@@ -623,7 +626,7 @@ void DatasetHubView::renderDetails() {
     m_page = nullptr;
     const auto &data = m_detail;
     const auto repo = m_detailRepo;
-    m_page = new HubDetailPage("Results", m_details);
+    m_page = new HubDetailPage(m_returnTo.isEmpty() ? QStringLiteral("Results") : m_returnTo, m_details);
     connect(m_page->backButton(), &QPushButton::clicked, this, &DatasetHubView::backToList);
     m_detailLayout->addWidget(m_page);
 
@@ -638,7 +641,7 @@ void DatasetHubView::renderDetails() {
         m_page->band()->addWidget(note);
         if (!m_detailError.isEmpty()) {
             auto *retry = new Button("Try again", m_page);
-            connect(retry, &QPushButton::clicked, this, [this, repo] { openDetails(repo); });
+            connect(retry, &QPushButton::clicked, this, [this, repo] { openDetails(repo, m_returnTo); });
             m_page->band()->addWidget(retry, 0, Qt::AlignHCenter);
         }
         delete m_page->findChild<QLabel *>("hubDetailTitle");
@@ -996,7 +999,7 @@ void DatasetHubView::refreshLocal() {
         QSet<QString> repos;
         for (const auto &value : doc.array()) {
             const auto source = value.toObject().value("source").toString();
-            if (source.startsWith("hf:")) repos.insert(source.mid(3).section('/', 0, 1).toLower());
+            if (const auto repo = DatasetDownloads::hubRepo(source); !repo.isEmpty()) repos.insert(repo.toLower());
         }
         if (repos == self->m_localRepos) return;
         self->m_localRepos = repos;

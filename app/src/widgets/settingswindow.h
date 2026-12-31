@@ -49,7 +49,7 @@ class SettingsWindow : public QDialog {
     void focusInside();
     void keepFocus(QWidget* now);
     QWidget* m_scrim;
-    QSize m_preferred{960, 720};   // the size it opens at when the workspace allows
+    QSize m_preferred{840, 620};   // the size it opens at when the workspace allows
     // While open, the workspace behind behaves as behind a modal window.
     QList<QPointer<QShortcut>> m_heldShortcuts;
     QPointer<QWidget> m_lastFocus;     // inside this dialog

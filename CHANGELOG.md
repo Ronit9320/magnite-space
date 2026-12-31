@@ -31,13 +31,18 @@ GitHub address changed. Install it by hand once; the data format is the same.
   it. Not tested on Windows with a real card yet.
 - Adapters are switched on and off from the chat header. Turning one off keeps the
   model loaded.
+- Names in the Library are links: a model or dataset from Hugging Face opens its page in
+  Discover, and a trained adapter opens its training run.
+- The storage card in the Library and Home's storage meter open Settings → Storage & privacy.
 - The hardware card in the sidebar opens a System window: graphics card, processor,
   memory, disk space and engine versions.
 
 ### Changed
 
-- Redesigned interface: title-bar search and model chip, Home, Models (Library,
-  Discover, Downloads), Training, Conversation and dialogs.
+- Redesigned interface: title-bar search and model chip, Home, Models (Library
+  and Discover), Training, Conversation and dialogs.
+- Downloads is a window instead of a tab: a button in Models opens what is downloading
+  and the download history, and shows how many are running.
 - Cards, badges, chips, tabs and buttons are set apart by their fill instead of
   an outline.
 - The model and the hardware readings are shown once each, in the title bar and
@@ -68,7 +73,8 @@ GitHub address changed. Install it by hand once; the data format is the same.
   headings used to stay in the old theme.
 - Settings opens inside the main window, so no window manager adds a second title
   bar above it.
-- Dataset downloads are listed in Models → Downloads, while they run and afterwards.
+- The search results open centred under the search field.
+- Dataset downloads are listed in Downloads, while they run and afterwards.
 - The engine can be chosen in the model list before a model is loaded, and one chosen
   for a GGUF model no longer blocks the next model. The default engine in Settings is
   skipped for models it cannot open.

@@ -2,7 +2,7 @@
 
 These instructions describe the current app. Use the [example inputs](../examples/README.md)
 for a small walkthrough; they are format demonstrations, not a useful training corpus.
-The sidebar opens Home, Chat, Models (Library, Discover and Downloads), Training and
+The sidebar opens Home, Chat, Models (Library and Discover), Training and
 Blueprints, with your recent work below. Knowledge (document retrieval) and Tool mode
 live in Chat, workflows live in Blueprints projects, and Settings opens
 in its own window. For Blueprints and Tool mode see
@@ -13,7 +13,7 @@ the [Blueprints guide](BLUEPRINTS.md).
 1. Open Model hub, search for a model, open it with View model, and choose a
    weight variant. The local setup panel estimates the memory it needs on this
    device. Select Download repository.
-2. Follow progress from the top-bar downloads indicator or Library → Downloads,
+2. Follow progress from the status bar or the **Downloads** button in Models,
    where interrupted downloads can be resumed. Finished models appear in
    Library → Models.
 3. Open a conversation, select the downloaded model and Load model. Auto picks

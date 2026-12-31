@@ -459,7 +459,7 @@ QWidget:focus { outline: 0; }
    Keyboard focus is drawn by KeyboardFocusRing (neutral on icon-only buttons). */
 
 /* Settings utility window; the workspace remains underneath. */
-QDialog#settingsWindow { background: @surfaceFill; border: 1px solid transparent; border-radius: 14px; }
+QDialog#settingsWindow, QDialog#downloadsWindow { background: @surfaceFill; border: 1px solid transparent; border-radius: 14px; }
 QWidget#settingsPanel { background: transparent; }
 /* Sidebar (search + grouped categories) on the raised surface; pages on the canvas with raised cards. */
 QWidget#settingsContent { background: @canvasBackground; border-top-right-radius: 13px; border-bottom-right-radius: 13px; }
@@ -670,9 +670,8 @@ QLabel#hubLocalPill { background: @insetBackground; border: 1px solid transparen
 /* Downloads workspace and download notices. */
 QLabel#downloadErrorPill { background: @insetBackground; border: 1px solid transparent; border-radius: 10px; padding: 2px 8px; font-size: 11px; font-weight: 500; color: @statusError; }
 QLabel#downloadActivePill { background: @insetBackground; border: 1px solid transparent; border-radius: 10px; padding: 2px 8px; font-size: 11px; font-weight: 500; color: @accentLabel; }
-QWidget#downloadsPanel { background: transparent; }
+QWidget#downloadsPanel { background: @canvasBackground; border-radius: 13px; }   /* cards on the canvas, as Settings' pages */
 /* Inside the Downloads window (a surface-filled popup), section cards sit on the canvas tone, as in Settings. */
-QWidget#downloadsPanel QFrame#hubSurface { background: @canvasBackground; }
 QFrame#downloadRow { background: transparent; border: none; border-top: 1px solid @divider; border-radius: 0; }
 QFrame#downloadRow[first="true"] { border-top: none; }
 /* Surface fill (not inset) so the inset progress track stays visible at 0%. */
@@ -1065,12 +1064,14 @@ QLabel#libraryListTitle { font-family: @headingFont; font-size: 16px; font-weigh
 QLabel#libraryListCount { font-size: 13px; color: @textMuted; }
 QLineEdit#librarySearch { min-height: 18px; max-height: 18px; padding: 4px 8px; font-size: 12px; }
 QLabel#libraryDetailTitle { font-family: @headingFont; font-size: 18px; font-weight: 600; color: @textPrimary; }
+QLabel#libraryDetailTitle[link="true"]:hover { color: @accentLabel; }
 QLabel#libraryDetailLine { font-size: 12px; color: @textMuted; }
 QLabel#libraryFactKey { font-size: 12px; color: @textMuted; }
 QLabel#libraryFactValue { font-size: 12px; color: @textPrimary; }
 QLabel#libraryNote { font-size: 12px; color: @textMuted; }
 QPushButton#libraryMore { padding: 0; min-width: 32px; max-width: 32px; min-height: 32px; max-height: 32px; }
 QFrame#libraryStorage { background: @surfaceFill; border: none; border-radius: 8px; }
+QFrame#libraryStorage:hover { background: @surfaceFillHover; }
 QLabel#libraryStorageTitle { font-size: 12px; color: @textPrimary; }
 QLabel#libraryStorageUse { font-size: 11px; color: @textMuted; }
 QLabel#libraryStorageFolder { font-family: @monoFont; font-size: 11px; color: @textMuted; }

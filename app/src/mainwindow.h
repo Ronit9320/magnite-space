@@ -88,9 +88,10 @@ private slots:
     void switchPanel(int index);
     void goBack();
     void goForward();
-    // Models › Library / Discover / Downloads. focusId: "adapters" (Library's adapters), a repository
+    // Models › Library / Discover. focusId: "adapters" (Library's adapters), a repository
     // to reveal in Discover, or empty.
     void openModels(ModelsTab tab, const QString &focusId = {});
+    void openDownloads();   // the Downloads window: what is downloading, and the history
     // Knowledge lives in Chat's drawer until Models › Library gains its Knowledge section.
     void openKnowledge();
     // The title-bar search: opens the palette (built on first use, over the window) and routes what is chosen.
@@ -114,6 +115,7 @@ private:
     void offerGpuSetup();   // once, to people who used the app before runtime setup existed
     void notifyCompletion(const QString &kind, bool success, bool preview=false);
     void openSystem();      // the sidebar's hardware card: this computer's details
+    void openStorageSettings(int tab = 0);   // Settings > Storage & privacy, at one of its tabs
     void openHubSignIn();   // Settings at the Hugging Face account
     // A short in-app notice in the window's corner; "error" tone reads in the error colour.
     void showToast(const QString &message, const QString &tone = {}, const QString &action = {},
@@ -189,6 +191,7 @@ private:
     std::unique_ptr<QTemporaryDir> m_chatTemp;   // verification runs keep their chats here, never in the real data folder
     SettingsPanel *m_settingsPanel;
     SettingsWindow *m_settingsWindow=nullptr;
+    SettingsWindow *m_downloadsWindow = nullptr;
     ModelsWorkspace *m_modelsWorkspace = nullptr;
     QSystemTrayIcon *m_notificationTray=nullptr;
     SystemDialog *m_systemDialog = nullptr;   // built on first use

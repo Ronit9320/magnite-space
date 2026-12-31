@@ -1,4 +1,6 @@
 #include "panels/modelsworkspace.h"
+#include "theme.h"
+#include "widgets/button.h"
 #include "widgets/tabwidget.h"
 #include "widgets/uikit.h"
 
@@ -7,18 +9,18 @@
 #include <QStackedWidget>
 #include <QVBoxLayout>
 
-ModelsWorkspace::ModelsWorkspace(QWidget *library, QWidget *discover, QWidget *downloads, QWidget *parent)
+ModelsWorkspace::ModelsWorkspace(QWidget *library, QWidget *discover, QWidget *parent)
     : QWidget(parent), m_tabs(new SegmentedTabBar(this)), m_pages(new QStackedWidget(this)), m_actions(new QStackedWidget(this)) {
     setObjectName("modelsWorkspace");
     m_tabs->setObjectName("modelsTabs");
     m_tabs->setExpanding(false);
     m_tabs->setDrawBase(false);
-    for (const char *label : {"Library", "Discover", "Downloads"}) m_tabs->addTab(tr(label));
+    for (const char *label : {"Library", "Discover"}) m_tabs->addTab(tr(label));
     m_tabs->setAccessibleName(tr("Models"));
-    for (auto *page : {library, discover, downloads}) m_pages->addWidget(page);
+    for (auto *page : {library, discover}) m_pages->addWidget(page);
     // One slot per tab; a tab without an action keeps an empty slot.
     m_actions->setObjectName("modelsHeaderActions");
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < m_tabs->count(); ++i) {
         auto *slot = new QWidget(m_actions);
         auto *slotLayout = new QHBoxLayout(slot);
         slotLayout->setContentsMargins(0, 0, 0, 0);
@@ -40,6 +42,12 @@ ModelsWorkspace::ModelsWorkspace(QWidget *library, QWidget *discover, QWidget *d
     bar->addWidget(m_tabs);
     bar->addStretch(1);
     bar->addWidget(m_actions);
+    m_downloads = new Button(header);
+    m_downloads->setObjectName("modelsDownloads");
+    m_downloads->setProperty("themeIcon", "download");
+    setDownloadCount(0);
+    connect(m_downloads, &QPushButton::clicked, this, &ModelsWorkspace::downloadsRequested);
+    bar->addWidget(m_downloads);
     root->addWidget(header);
     root->addWidget(UiKit::hairline(Qt::Horizontal, this));
     root->addWidget(m_pages, 1);
@@ -60,7 +68,13 @@ void ModelsWorkspace::setCurrentTab(ModelsTab tab) {
 }
 
 void ModelsWorkspace::setDownloadCount(int count) {
-    m_tabs->setTabBadge(int(ModelsTab::Downloads), count > 0 ? QString::number(count) : QString());
+    // The icon turns orange with the count, so a running download shows on either tab.
+    const bool active = count > 0;
+    m_downloads->setText(active ? tr("Downloads · %1").arg(count) : tr("Downloads"));
+    m_downloads->setAccessibleName(active ? tr("Downloads, %1 in progress").arg(count) : tr("Downloads"));
+    m_downloads->setToolTip(tr("Downloads in progress and download history"));
+    m_downloads->setProperty("themeIconTone", active ? QVariant("accent") : QVariant());
+    m_downloads->setIcon(Theme::coloredIcon("download", QColor(active ? Theme::accentPrimary() : Theme::textSecondary()), 16));
 }
 
 void ModelsWorkspace::setHeaderAction(ModelsTab tab, QWidget *action) {

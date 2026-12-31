@@ -44,6 +44,7 @@
 #include <QComboBox>
 #include <QAbstractItemView>
 #include <QApplication>
+#include <QKeyEvent>
 #include <QMouseEvent>
 #include <QWheelEvent>
 #include <QAbstractButton>
@@ -1930,7 +1931,6 @@ void datasetDownloadsPageChecks() {
     DatasetDownloads datasets;
     datasets.setBackendClient(&client);
     DownloadsPanel panel(&models);
-    panel.useAsTab();
     panel.setDatasetDownloads(&datasets);
     panel.resize(1000, 700);
     panel.show();
@@ -1943,7 +1943,7 @@ void datasetDownloadsPageChecks() {
         return titles;
     };
     const auto button = [&panel](const QString &name) -> QPushButton * {
-        for (auto *candidate : panel.findChildren<QPushButton *>()) if (candidate->accessibleName() == name && candidate->isVisibleTo(&panel)) return candidate;
+        for (auto *candidate : panel.findChildren<QPushButton *>()) if ((candidate->accessibleName() == name || candidate->text() == name) && candidate->isVisibleTo(&panel)) return candidate;
         return nullptr;
     };
     check(waitFor([&] { return rows(panel, "history") == QStringList{"earlier · train | Dataset · org · 60 rows"}; }),
@@ -1972,7 +1972,7 @@ void datasetDownloadsPageChecks() {
     check(later.history().size() == 2 && later.jobs().isEmpty(), "the history is there after a restart");
     if (auto *remove = button("Remove dataset org/earlier from history")) remove->click();
     pump(40);
-    check(rows(panel, "history").size() == 1 && panel.headerAction()->isVisibleTo(&panel), "a row can be removed, and Clear history shows for datasets alone");
+    check(rows(panel, "history").size() == 1 && button("Clear history"), "a row can be removed, and Clear history shows for datasets alone");
     datasets.clearHistory();
     pump(40);
     check(panel.findChild<QWidget *>("downloadsEmpty")->isVisibleTo(&panel), "with nothing left the page says so");
@@ -2013,6 +2013,84 @@ void systemDialogChecks() {
     for (auto *label : plain.findChildren<QLabel *>("hubValue")) if (label->isVisibleTo(&plain)) texts << label->text();
     check(texts == QStringList{"No supported graphics card detected", "Intel Core i7 · 8 threads"} && plain.value("vram").isEmpty() && plain.value("gpu").isEmpty() && plain.value("cpu") == "30%",
           "without a card it says so and never shows system memory as VRAM: " + texts.join(" | "));
+}
+
+void sendMouse(QWidget *widget, QEvent::Type type, const QPoint &at) {
+    const bool move = type == QEvent::MouseMove;
+    QMouseEvent event(type, at, widget->mapToGlobal(at), move ? Qt::NoButton : Qt::LeftButton,
+                      type == QEvent::MouseButtonPress ? Qt::LeftButton : Qt::NoButton, Qt::NoModifier);
+    QApplication::sendEvent(widget, &event);
+}
+void clickAt(QWidget *widget, const QPoint &at) {
+    sendMouse(widget, QEvent::MouseButtonPress, at);
+    sendMouse(widget, QEvent::MouseButtonRelease, at);
+}
+
+// A name in the Library opens the item's page: a model's or dataset's in Discover, an adapter's training run.
+void libraryLinkChecks() {
+    LibraryPanel library(new ModelsPanel);
+    library.resize(1100, 720);
+    library.show();
+    library.setSectionData("models", QJsonArray{model("huggingface:a--Smol", "Smol", "huggingface", "a/Smol", "/cache/models--a--Smol/snapshots/1"),
+                                                model("local:mine", "Mine", "local", "mine.gguf", "/m/mine.gguf")});
+    library.setSectionData("adapters", QJsonArray{
+        QJsonObject{{"id", "trained"}, {"name", "Trained"}, {"base_model", "a/Smol"}, {"path", "/x"}, {"training_job_id", "run-7"}},
+        QJsonObject{{"id", "hub-1"}, {"name", "FromHub"}, {"base_model", "a/Smol"}, {"path", "/y"}, {"meta", QJsonObject{{"hub", QJsonObject{{"repo", "a/FromHub"}}}}}},
+        QJsonObject{{"id", "zip"}, {"name", "Archive"}, {"base_model", "a/Smol"}, {"path", "/z"}}});
+    library.setSectionData("datasets", QJsonArray{
+        QJsonObject{{"id", "d1"}, {"name", "qa"}, {"rows", 10}, {"format", "parquet"}, {"source", "hf:org/qa/default/train"}},
+        QJsonObject{{"id", "d2"}, {"name", "films"}, {"rows", 10}, {"format", "parquet"}, {"source", "hf:imdb/plain_text/train"}},
+        QJsonObject{{"id", "d3"}, {"name", "notes"}, {"rows", 5}, {"format", "csv"}, {"source", "/home/me/notes.csv"}}});
+    QStringList opened;
+    QObject::connect(&library, &LibraryPanel::openModelRequested, &library, [&opened](const QString &repo) { opened << "model " + repo; });
+    QObject::connect(&library, &LibraryPanel::openDatasetRequested, &library, [&opened](const QString &repo) { opened << "dataset " + repo; });
+    QObject::connect(&library, &LibraryPanel::runDetailsRequested, &library, [&opened](const QString &run) { opened << "run " + run; });
+    auto *list = library.findChild<QTreeWidget *>("libraryList");
+    auto *title = library.findChild<QLabel *>("libraryDetailTitle");
+    if (!list || !title) { check(false, "Library has a list and a detail title"); return; }
+    // The names sit in the upper half of a row, 18px in; `dx` is measured from there.
+    const auto at = [list](const QString &name, int dx) {
+        const auto found = list->findItems(name, Qt::MatchExactly);
+        const QRect row = found.isEmpty() ? QRect() : list->visualItemRect(found.first());
+        return QPoint(row.left() + 18 + dx, row.center().y() - list->fontMetrics().height() / 2);
+    };
+    const auto click = [&](const QString &name, int dx) {
+        opened.clear();
+        clickAt(list->viewport(), at(name, dx));
+        pump(30);
+        return opened.join(", ");
+    };
+    library.showSection("models");
+    pump(60);
+    check(click("Smol", 6) == "model a/Smol", "a model's name opens its Discover page: " + opened.join(", "));
+    check(click("Smol", 200).isEmpty() && library.selectedId() == "huggingface:a--Smol", "a click beside the name only selects the model");
+    check(click("Mine", 6).isEmpty() && library.selectedId() == "local:mine", "an imported model has no page, so its name only selects it");
+    sendMouse(list->viewport(), QEvent::MouseMove, at("Smol", 6));
+    pump(30);
+    const bool hand = list->viewport()->cursor().shape() == Qt::PointingHandCursor;
+    capture(&library, "library-name-link");
+    sendMouse(list->viewport(), QEvent::MouseMove, at("Mine", 6));
+    pump(30);
+    check(hand && list->viewport()->cursor().shape() == Qt::ArrowCursor, "the pointer is a hand only over a name that opens something");
+    library.showSection("adapters");
+    pump(60);
+    check(click("Trained", 6) == "run run-7", "a trained adapter's name opens its run: " + opened.join(", "));
+    check(click("FromHub", 6) == "model a/FromHub", "a downloaded adapter's name opens its Discover page: " + opened.join(", "));
+    check(click("Archive", 6).isEmpty(), "an imported adapter has neither");
+    library.showSection("datasets");
+    pump(60);
+    check(click("qa", 4) == "dataset org/qa", "a dataset's name opens its Discover page: " + opened.join(", "));
+    check(click("films", 4) == "dataset imdb", "also one without an owner in its repository name: " + opened.join(", "));
+    opened.clear();
+    QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+    QApplication::sendEvent(list, &enter);
+    pump(30);
+    check(opened == QStringList{"dataset imdb"}, "Enter opens the selected item's page: " + opened.join(", "));
+    opened.clear();
+    clickAt(title, QPoint(4, 8));
+    pump(30);
+    check(opened == QStringList{"dataset imdb"} && title->cursor().shape() == Qt::PointingHandCursor, "so does the name in the detail pane: " + opened.join(", "));
+    check(click("notes", 4).isEmpty() && title->cursor().shape() == Qt::ArrowCursor, "an imported dataset has no page");
 }
 
 void adapterModelChecks() {
@@ -3026,6 +3104,7 @@ int runBehaviourChecks(const QString &only) {
     adapterTabChecks();
     adapterLibraryChecks();
     adapterModelChecks();
+    libraryLinkChecks();
     chatEngineChecks();
     chatAdapterMenuChecks();
     datasetDownloadsPageChecks();
