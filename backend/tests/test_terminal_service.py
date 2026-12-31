@@ -1,7 +1,9 @@
 """Exercise the advertised backend through real loopback requests in disposable homes."""
 import asyncio
+from contextlib import contextmanager, suppress
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -11,6 +13,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 import httpx
+import psutil
 
 from backend._version import RELEASE_VERSION
 from backend.local_access import LocalAccessMiddleware
@@ -25,24 +28,50 @@ class ServiceTests(unittest.TestCase):
         self.path = self.home / "run/backend.json"
         self.command = [sys.executable, "-m", "backend.main", "--home", str(self.home)]
 
-    def launch(self, mode):
-        log = tempfile.TemporaryFile()
-        self.addCleanup(log.close)
-        proc = subprocess.Popen([*self.command, "--" + mode], stdout=log, stderr=log,
-                                env=dict(os.environ, MAGNITE_API_TOKEN="desktop-test"))
-        def reap():
-            if proc.poll() is None:
-                proc.kill()
-            proc.wait(10)
-        self.addCleanup(reap)
-        deadline = time.monotonic() + 60
-        while time.monotonic() < deadline and proc.poll() is None:
-            if self.path.exists():
-                record = json.loads(self.path.read_text())
-                if record["pid"] == proc.pid:
-                    return proc, record, log
-            time.sleep(.05)
-        self.fail(f"{mode} failed to publish, exit {proc.poll()}")
+    @contextmanager
+    def launch(self, mode, *, timeout=60):
+        # On Windows the venv executable can be a redirector which waits for
+        # the real interpreter. Only accept a PID in this launch's process tree.
+        with tempfile.TemporaryFile() as log:
+            proc = subprocess.Popen([*self.command, "--" + mode], stdout=log, stderr=log,
+                                    env=dict(os.environ, MAGNITE_API_TOKEN="desktop-test"))
+            launcher = psutil.Process(proc.pid)
+            published = None
+            try:
+                deadline = time.monotonic() + timeout
+                while time.monotonic() < deadline and proc.poll() is None:
+                    if self.path.exists():
+                        record = json.loads(self.path.read_text())
+                        published = record["pid"]
+                        if published == proc.pid:
+                            owner = launcher
+                        else:
+                            owner = next((child for child in launcher.children(recursive=True)
+                                          if child.pid == published), None)
+                        if owner is not None:
+                            yield proc, owner, record, log
+                            return
+                    time.sleep(.05)
+                # Report startup milestones, never raw environment or credential data.
+                log.seek(0)
+                output = log.read().decode(errors="replace")
+                milestones = re.findall(
+                    r"^(?:INFO: +(?:Started server process \[\d+\]|Waiting for application startup\.|"
+                    r"Application startup complete\.)|Magnite Space backend starting on http://127\.0\.0\.1:\d+|"
+                    r"\[magnite\] data folder (?=.* is in use by another Magnite backend)|"
+                    r"[a-zA-Z]+Error:|ERROR: +Application startup failed)", output, re.MULTILINE)
+                summary = "\n".join(milestones[-10:]) or "no startup milestones"
+                self.fail(f"{mode} failed to publish, exit {proc.poll()}, launcher PID {proc.pid}, "
+                          f"record PID {published}, startup log: {summary}")
+            finally:
+                # Reap before the next subtest opens this home, even on timeout.
+                if proc.poll() is None:
+                    with suppress(psutil.NoSuchProcess):
+                        for child in reversed(launcher.children(recursive=True)):
+                            with suppress(psutil.NoSuchProcess):
+                                child.kill()
+                    proc.kill()
+                proc.wait(10)
 
     @unittest.skipUnless(os.name == "nt", "Windows ACLs")
     def test_python_temp_directory_is_a_safe_parent_but_not_a_private_endpoint(self):
@@ -64,8 +93,8 @@ class ServiceTests(unittest.TestCase):
 
     def test_authenticated_stop(self):
         for mode in ("desktop", "serve"):
-            with self.subTest(mode=mode):
-                proc, record, log = self.launch(mode)
+            with self.subTest(mode=mode), self.launch(mode) as (proc, owner, record, log):
+                self.assertEqual(record["pid"], owner.pid)
                 self.assertEqual(set(record), {"url", "token", "pid", "version", "mode"})
                 self.assertEqual(record["mode"], mode)
                 self.assertEqual(record["version"], RELEASE_VERSION)
@@ -137,7 +166,6 @@ main.main()
 
     @unittest.skipUnless(os.name == "posix", "POSIX reparenting")
     def test_parent_lifetime(self):
-        import psutil
         launcher = ("import subprocess, sys, time; "
                     "child = subprocess.Popen(sys.argv[1:]); print(child.pid, flush=True); time.sleep(120)")
         for mode in ("desktop", "standalone", "serve"):
@@ -181,23 +209,43 @@ main.main()
 
     @unittest.skipUnless(os.name == "posix", "POSIX graceful termination")
     def test_sigterm_cleans_up(self):
-        proc, _, _ = self.launch("serve")
-        proc.terminate()
-        proc.wait(20)
-        self.assertFalse(self.path.exists())
+        with self.launch("serve") as (proc, owner, _, _):
+            owner.terminate()
+            proc.wait(20)
+            self.assertFalse(self.path.exists())
 
     def test_crash_rotation(self):
-        proc, first, _ = self.launch("serve")
-        proc.kill()
-        proc.wait(10)
-        _, current, _ = self.launch("serve")
-        self.assertFalse(first["token"] == current["token"])
-        from backend import endpoint
-        endpoint.cleanup(self.path, first["pid"], first["token"])
-        self.assertTrue(self.path.exists())
-        with httpx.Client(base_url=current["url"], trust_env=False) as client:
-            self.assertEqual(client.get("/health", headers={
-                "Authorization": "Bearer " + first["token"]}).status_code, 401)
+        with self.launch("serve") as (proc, owner, first, _):
+            owner.kill()
+            proc.wait(10)
+        with self.launch("serve") as (_, _, current, _):
+            self.assertFalse(first["token"] == current["token"])
+            from backend import endpoint
+            endpoint.cleanup(self.path, first["pid"], first["token"])
+            self.assertTrue(self.path.exists())
+            with httpx.Client(base_url=current["url"], trust_env=False) as client:
+                self.assertEqual(client.get("/health", headers={
+                    "Authorization": "Bearer " + first["token"]}).status_code, 401)
+
+    def test_launch_failure_reports_startup_without_secrets(self):
+        self.command = [sys.executable, "-c", "print('RuntimeError: desktop-test'); raise SystemExit(75)"]
+        with self.assertRaisesRegex(AssertionError, "exit 75, .*record PID None, startup log: RuntimeError:") as error:
+            with self.launch("serve"):
+                self.fail("unexpected startup")
+        self.assertNotIn("desktop-test", str(error.exception))
+
+    def test_redirector_and_failed_launch_release_home(self):
+        # Reproduce the Windows venv process layout on every platform.
+        wrapper = "import subprocess,sys; sys.exit(subprocess.call(sys.argv[1:]))"
+        self.command = [sys.executable, "-c", wrapper, *self.command]
+        with self.launch("desktop") as (proc, owner, record, _):
+            self.assertNotEqual(proc.pid, owner.pid)
+            self.assertEqual(record["pid"], owner.pid)
+            # Leave without a shutdown request, as on a failed assertion.
+        with self.launch("serve") as (proc, owner, current, _):
+            self.assertNotEqual(record["pid"], current["pid"])
+            owner.kill()
+            proc.wait(10)
 
     @unittest.skipUnless(os.name == "posix", "POSIX permissions")
     def test_unsafe_publication(self):
