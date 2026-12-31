@@ -45,6 +45,14 @@ class ServiceTests(unittest.TestCase):
         self.fail(f"{mode} failed to publish, exit {proc.poll()}")
 
     @unittest.skipUnless(os.name == "nt", "Windows ACLs")
+    def test_python_temp_directory_is_a_safe_parent_but_not_a_private_endpoint(self):
+        from backend import endpoint_windows
+        # Python 3.12.4+ grants SYSTEM, Administrators and OWNER RIGHTS access.
+        endpoint_windows.check(self.home.parent, private=False, ancestor=True)
+        with self.assertRaises(PermissionError):
+            endpoint_windows.check(self.home.parent, private=True)
+
+    @unittest.skipUnless(os.name == "nt", "Windows ACLs")
     def test_new_windows_home_is_private_and_existing_home_is_preserved(self):
         from backend import endpoint, endpoint_windows
         with patch.object(endpoint_windows, "mkdir", wraps=endpoint_windows.mkdir) as create:

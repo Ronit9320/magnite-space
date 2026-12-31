@@ -101,6 +101,10 @@ def _check_acl(path, owner, acl, private, ancestor, inherit):
         trusted.add("S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464")
     if not acl or _sid_string(owner) not in (trusted if ancestor else {sid}):
         raise error
+    # CPython mkdir(0700) grants OWNER RIGHTS (OW) full control. It denotes
+    # the owner verified above, never an independent principal. Private
+    # discovery objects still require the literal user SID below.
+    trusted.add("S-1-3-4")
     # ACL header: revision, reserved, size, ACE count, reserved.
     count = w.WORD.from_address(acl.value + 4).value
     if private and count != 1:
