@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "magnite-terminal"
+version = "0.1.0"
+description = "Local terminal client for Magnite Space"
+requires-python = ">=3.10"
+dependencies = ["httpx>=0.25", "pydantic>=2,<3", "psutil>=6"]
+
+[project.scripts]
+magnite = "magnite_terminal.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+namespaces = false
