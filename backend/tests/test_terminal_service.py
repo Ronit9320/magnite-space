@@ -21,9 +21,9 @@ class ServiceTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.home = Path(tmp.name)
+        self.home = Path(tmp.name) / "data"
         self.path = self.home / "run/backend.json"
-        self.command = [sys.executable, "-m", "backend.main", "--home", tmp.name]
+        self.command = [sys.executable, "-m", "backend.main", "--home", str(self.home)]
 
     def launch(self, mode):
         log = tempfile.TemporaryFile()
@@ -43,6 +43,16 @@ class ServiceTests(unittest.TestCase):
                     return proc, record, log
             time.sleep(.05)
         self.fail(f"{mode} failed to publish, exit {proc.poll()}")
+
+    @unittest.skipUnless(os.name == "nt", "Windows ACLs")
+    def test_new_windows_home_is_private_and_existing_home_is_preserved(self):
+        from backend import endpoint, endpoint_windows
+        with patch.object(endpoint_windows, "mkdir", wraps=endpoint_windows.mkdir) as create:
+            endpoint.check_home(self.home)
+            create.assert_called_once_with(self.home, inherit=True)
+            endpoint.check_home(self.home)
+            self.assertEqual(create.call_count, 1)
+        endpoint_windows.check(self.home, private=True, inherit=True)
 
     def test_authenticated_stop(self):
         for mode in ("desktop", "serve"):
@@ -184,6 +194,7 @@ main.main()
     @unittest.skipUnless(os.name == "posix", "POSIX permissions")
     def test_unsafe_publication(self):
         from backend import endpoint
+        self.home.mkdir(mode=0o700)
         alias = self.home / "alias"
         alias.symlink_to(self.home)
         with self.assertRaises(OSError):

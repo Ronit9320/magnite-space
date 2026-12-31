@@ -114,7 +114,8 @@ class DataDirLockTests(unittest.TestCase):
 
 class BackendProcessTests(unittest.TestCase):
     def test_launched_backend_enforces_the_secret_and_the_lock(self):
-        with tempfile.TemporaryDirectory() as home, tempfile.TemporaryFile() as output:
+        with tempfile.TemporaryDirectory() as root, tempfile.TemporaryFile() as output:
+            home = os.path.join(root, "data")
             env = dict(os.environ, MAGNITE_API_TOKEN=TOKEN)
             port = 50000 + os.getpid() % 10000
             backend = subprocess.Popen([sys.executable, "-m", "backend.main", "--desktop", "--port", str(port), "--home", home],

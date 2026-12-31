@@ -57,7 +57,15 @@ def check_home(home: Path):
             _unsafe(ancestor)
         if info.st_mode & 0o022 and not info.st_mode & stat.S_ISVTX:
             _unsafe(ancestor)
-    home.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if os.name == "nt":
+        from backend import endpoint_windows
+        # Windows may inherit writable grants from Temp even for mode 0700.
+        # Never change the ACL of a pre-existing user directory.
+        if not home.exists():
+            home.parent.mkdir(parents=True, exist_ok=True)
+            endpoint_windows.mkdir(home, inherit=True)
+    else:
+        home.mkdir(mode=0o700, parents=True, exist_ok=True)
     _check(home, private=False)
 
 

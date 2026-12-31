@@ -143,6 +143,23 @@ jobs:
           echo "PY=$py" >> "$GITHUB_ENV"
           "$py" -m pip install --upgrade pip
           "$py" -m pip install -e backend
+      - name: Prepare private Windows test storage
+        if: matrix.os == 'windows'
+        run: |
+          "$PY" - <<'PY'
+          import os, secrets, tempfile
+          from pathlib import Path
+          from backend.endpoint import check_home
+
+          # Use a private parent so temporary homes and Qt's data directory
+          # never inherit broad write permissions from the runner's Temp ACL.
+          root = Path(tempfile.gettempdir()) / ("magnite-" + secrets.token_hex(12))
+          check_home(root)
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env:
+              for key in ("TEMP", "TMP", "TMPDIR"):
+                  print(f"{key}={root}", file=env)
+              print(f"MAGNITE_HOME={root / 'data'}", file=env)
+          PY
       - name: Install the Pi bridge packages
         run: npm ci --ignore-scripts --prefix backend/src/backend/tooling/pi
       - name: Lint Python (ruff; config in backend/pyproject.toml)

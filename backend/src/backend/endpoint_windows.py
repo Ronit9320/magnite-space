@@ -32,10 +32,11 @@ def _user_sid():
 
 
 @contextmanager
-def _attributes():
+def _attributes(*, inherit=False):
     sid = _user_sid()
     descriptor = w.LPVOID()
-    sddl = f"O:{sid}D:P(A;;FA;;;{sid})"
+    flags = "OICI" if inherit else ""  # propagate only from the data home
+    sddl = f"O:{sid}D:P(A;{flags};FA;;;{sid})"
     _require(_adv.ConvertStringSecurityDescriptorToSecurityDescriptorW(
         sddl, 1, c.byref(descriptor), None))
     try:
@@ -44,8 +45,8 @@ def _attributes():
         _kernel.LocalFree(descriptor)
 
 
-def mkdir(path):
-    with _attributes() as attrs:
+def mkdir(path, *, inherit=False):
+    with _attributes(inherit=inherit) as attrs:
         if not _kernel.CreateDirectoryW(str(path), attrs) and c.get_last_error() != 183:  # already exists
             raise c.WinError(c.get_last_error())
 
@@ -63,7 +64,7 @@ def create(path):
             raise
 
 
-def check(path, private, *, ancestor=False):
+def check(path, private, *, ancestor=False, inherit=False):
     """Check owner and actual access masks, including inherited grants on the home."""
     owner, acl, descriptor = w.LPVOID(), w.LPVOID(), w.LPVOID()
     # SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION
@@ -77,7 +78,7 @@ def check(path, private, *, ancestor=False):
             _require(_adv.GetSecurityDescriptorControl(descriptor, c.byref(control), c.byref(revision)))
             if not control.value & 0x1000:  # SE_DACL_PROTECTED
                 raise PermissionError(f"Endpoint inherits permissions at {path}. Choose a private local --home.")
-        _check_acl(path, owner, acl, private, ancestor)
+        _check_acl(path, owner, acl, private, ancestor, inherit)
     finally:
         _kernel.LocalFree(descriptor)
 
@@ -91,7 +92,7 @@ def _sid_string(ptr):
         _kernel.LocalFree(value)
 
 
-def _check_acl(path, owner, acl, private, ancestor):
+def _check_acl(path, owner, acl, private, ancestor, inherit):
     sid = _user_sid()
     error = PermissionError(f"Unsafe permissions on {path}. Choose a private local --home.")
     trusted = {sid, "S-1-5-18", "S-1-5-32-544"}  # user, SYSTEM, local administrators
@@ -115,7 +116,7 @@ def _check_acl(path, owner, acl, private, ancestor):
         mask = w.DWORD.from_address(ace.value + 4).value
         trustee = _sid_string(w.LPVOID(ace.value + 8))
         if private:
-            if trustee != sid or mask != 0x1F01FF or flags:
+            if trustee != sid or mask != 0x1F01FF or flags != (3 if inherit else 0):
                 raise error
         elif trustee not in trusted:
             # Ancestors may allow sibling creation, but must prevent replacement
