@@ -37,7 +37,7 @@ def system_info():
 
 
 @router.get("/gpu")
-def gpu_info():
+def gpu_info(diagnostics: bool = False):
     """The graphics card, and what GGUF models use when the switch is on.
 
     Only ``use_gpu`` follows the switch: the app combines the rest with its own, so no answer is ever out of date."""
@@ -47,7 +47,10 @@ def gpu_info():
     current = get_supervisor()
     listed = devices.llama_devices()
     cards = current.nvidia_inventory.read() if listed is None and sys.platform != "darwin" else []
-    return llama_libs.graphics_state(listed, cards, current.use_gpu)
+    state = llama_libs.graphics_state(listed, cards, current.use_gpu)
+    if diagnostics:
+        state["build"] = llama_libs.binding_build()
+    return state
 
 
 @router.get("/capabilities")

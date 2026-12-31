@@ -513,8 +513,8 @@ this card while its training page is visible, with one request in flight.
 
 ### Settings and local diagnostics
 
-These read-only endpoints use the desktop launch credential like other routes
-(except `/health`). They are also covered by update quiescing.
+Desktop and serve require the launch credential on all routes, including
+`/health`. System routes are also covered by update quiescing.
 
 - `GET /system/info`: backend version, OS/architecture, Python version, installed
   inference/training package versions and device telemetry. Missing packages and
@@ -529,6 +529,10 @@ These read-only endpoints use the desktop launch credential like other routes
 - `GET /system/gpu`: `card` (`name`, `vendor`, `total_bytes`) or `null`; `llama`, what GGUF
   models run on when `use_gpu` is on: `vulkan`, `cuda`, `metal` or `cpu`; `use_gpu`, the switch;
   `restart_needed`, when the service started with the card switched off; and `training`, reserved (`null`).
+  Add `?diagnostics=true` for an isolated, time-limited binding probe. It adds
+  `build.offload` (boolean or null), `build.backend` (name or null) and
+  `build.detail` (reason or null). These fields describe the selected binding.
+  Actual model offload requires independent observation. See [Magnite Terminal](TERMINAL.md).
 - `GET /system/storage`: resolved `data_directory` and Hugging Face `model_cache`,
   `workspace` and `models` objects (`bytes`, `complete`), `free_bytes` for the data
   volume, and `combined_locations`. Scans are bounded by time and entry count,

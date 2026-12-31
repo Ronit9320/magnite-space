@@ -7,7 +7,7 @@ name: Verify local app
 on:
   push:
     branches: [dev, master, 'release/**']
-    paths: ['app/**', 'backend/**', 'packaging/**', 'tools/**', 'docs/development/CODEMAP.md', '.github/workflows/**', 'LICENSE', 'THIRD_PARTY_NOTICES.md']
+    paths: ['app/**', 'backend/**', 'terminal/**', 'tests/terminal_integration/**', 'packaging/**', 'tools/**', 'docs/development/CODEMAP.md', '.github/workflows/**', 'LICENSE', 'THIRD_PARTY_NOTICES.md']
   pull_request:
     branches: [dev, master, 'release/**', 'feature/tui-cli']
   workflow_dispatch:
@@ -192,6 +192,12 @@ jobs:
       - name: Desktop and IPC selftest
         if: env.FULL == 'true'
         run: '"$APP" --selftest 2>&1 | tee "$LOGS/selftest.log"'
+      - name: Native terminal entry and discovery
+        if: matrix.os != 'linux'
+        run: |
+          "$PY" -m pip install ./terminal
+          "$PY" -m unittest discover -s terminal/tests -p test_terminal_entry.py -v
+          "$PY" -m unittest discover -s tests/terminal_integration -v
       - name: Report failure details in public annotations
         if: failure()
         run: python packaging/report_failure.py "$LOGS"
@@ -204,18 +210,73 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+  terminal-client:
+    name: Client only (Python ${{ matrix.python }})
+    needs: changes
+    if: needs.changes.outputs.relevant == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      matrix:
+        python: ['3.10', '3.12']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Build and test an isolated terminal wheel
+        run: |
+          python -m pip wheel --no-deps ./terminal -w "$RUNNER_TEMP/wheels"
+          python -m pip install ruff==0.16.3
+          python -m ruff check terminal tests/terminal_integration
+          cd "$RUNNER_TEMP"
+          unset PYTHONPATH
+          python -m venv client
+          source client/bin/activate
+          python -m pip install wheels/*.whl
+          python -I -c 'from importlib.util import find_spec; assert find_spec("backend") is None'
+          magnite --help
+          magnite version
+          python -m unittest discover -s "$GITHUB_WORKSPACE/terminal/tests" -v
+
+  terminal-paired:
+    name: Installed backend and terminal
+    needs: changes
+    if: needs.changes.outputs.relevant == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      HF_HUB_OFFLINE: '1'
+      CMAKE_BUILD_PARALLEL_LEVEL: '3'
+      CMAKE_ARGS: '-DGGML_NATIVE=OFF'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: backend/pyproject.toml
+      - name: Verify paired discovery, diagnostics and shutdown
+        run: |
+          python -m venv "$RUNNER_TEMP/paired"
+          source "$RUNNER_TEMP/paired/bin/activate"
+          python -m pip install ./backend ./terminal
+          cd "$RUNNER_TEMP"
+          unset PYTHONPATH
+          python -m unittest discover -s "$GITHUB_WORKSPACE/tests/terminal_integration" -v
+
   result:
     # The one check to require in branch rulesets: passes when every job above passed, or when
     # they were skipped because the PR changes nothing they test.
     name: verify-result
-    needs: [changes, checks]
+    needs: [changes, checks, terminal-client, terminal-paired]
     if: always()
     runs-on: ubuntu-24.04
     steps:
       - env:
           RELEVANT: ${{ needs.changes.outputs.relevant }}
           CHANGES: ${{ needs.changes.result }}
-          CHECKS: ${{ needs.checks.result }}
+          CHECKS: ${{ needs.checks.result }} ${{ needs.terminal-client.result }} ${{ needs.terminal-paired.result }}
         run: |
           env | grep -E '^(RELEVANT|CHANGES|CHECKS)=' | sort
           [[ "$CHANGES" == success ]] || exit 1
