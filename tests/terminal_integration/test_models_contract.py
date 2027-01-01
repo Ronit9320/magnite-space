@@ -9,12 +9,13 @@ import httpx
 from backend.inference.engines.llamacpp import LlamaCppEngine
 from backend.inference.supervisor import InferenceSupervisor
 from backend.models.registry import ModelRegistry
+from backend.models.schemas import ModelRecord
 from backend.models.store import ModelStore
 from backend.routes import models
 from backend.server import app
 from magnite_terminal.client import response_data
 from magnite_terminal.models import Models
-from magnite_terminal.output import Failure
+from magnite_terminal.output import Failure, sanitize
 
 
 class LocalAPI:
@@ -22,9 +23,13 @@ class LocalAPI:
         self.http = http
         self.calls = []
 
-    async def request(self, method, path, *, body=None):
+    display = staticmethod(sanitize)
+
+    async def request(self, method, path, *, body=None, exact=False):
         self.calls.append((method, path, body))
-        return response_data(await self.http.request(method, path, json=body))
+        return response_data(
+            await self.http.request(method, path, json=body), exact=exact
+        )
 
 
 class ModelContract(unittest.IsolatedAsyncioTestCase):
@@ -33,9 +38,8 @@ class ModelContract(unittest.IsolatedAsyncioTestCase):
             root = Path(tmp)
             path = root / "example.gguf"
             path.write_bytes(b"GGUF" + bytes(24))
-            registry = ModelRegistry(
-                ModelStore(str(root / "models.db")), str(root / "hub")
-            )
+            store = ModelStore(str(root / "models.db"))
+            registry = ModelRegistry(store, str(root / "hub"))
             with (
                 patch.object(models, "_registry", registry),
                 patch.object(registry, "_record_ollama_models"),
@@ -81,6 +85,41 @@ class ModelContract(unittest.IsolatedAsyncioTestCase):
                         )
                         self.assertEqual(stale.status_code, 409)
                         self.assertEqual(stale.json()["code"], "model_changed")
+                        await ops.unload()
+                        stale_target = await http.post(
+                            "/inference/load",
+                            json={**body, "expected_revision": "wrong"},
+                        )
+                        self.assertEqual(stale_target.status_code, 409)
+                        self.assertIsNone(supervisor.status().loaded_model)
+                        load.assert_called_once()
+
+                        # A variant switch can reuse the same Library ID and directory.
+                        for variant in ("q4.gguf", "q8.gguf"):
+                            (root / variant).write_bytes(path.read_bytes())
+                            store.upsert(
+                                ModelRecord(
+                                    id="huggingface:org--model",
+                                    name="Model",
+                                    ref="org/model",
+                                    source="huggingface",
+                                    path=str(root),
+                                    meta={"gguf_file": variant},
+                                )
+                            )
+                            if variant == "q8.gguf":
+                                with self.assertRaises(Failure) as changed:
+                                    await ops.load("org/model")
+                                self.assertEqual(
+                                    changed.exception.code, "switch_required"
+                                )
+                            await ops.load("org/model", switch=True)
+                            self.assertEqual(
+                                load.call_args.args[0].model_ref, str(root / variant)
+                            )
+                            self.assertEqual(
+                                supervisor.status().loaded_model, str(root)
+                            )
                         await ops.unload()
                         with patch.object(
                             registry,

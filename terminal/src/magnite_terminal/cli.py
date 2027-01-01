@@ -26,7 +26,7 @@ class Parser(argparse.ArgumentParser):
 
 
 def attached_command(groups, name, help_text, handler, *, read_only=True):
-    parser = groups.add_parser(name, help=help_text)
+    parser = groups.add_parser(name, help=help_text, allow_abbrev=False)
     parser.add_argument("--home", metavar="DIR")
     parser.add_argument("--json", action="store_true")
     parser.set_defaults(handler=handler, read_only=read_only)

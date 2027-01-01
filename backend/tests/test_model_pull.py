@@ -674,6 +674,12 @@ class VariantPullTests(PullFixture):
         local.unlink()
         self.assertTrue(self.registry.list_synced(source="local")[0].missing)
 
+    def test_deleted_selected_file_is_missing_even_with_other_weights(self):
+        self.pull("old.gguf")
+        (self.snapshot() / "old.gguf").unlink()
+        (self.snapshot() / "other.gguf").write_bytes(b"GGUF")
+        self.assertTrue(self.registry.list_synced(source="huggingface")[0].missing)
+
     def test_only_identical_pulls_share_a_job(self):
         with patch("backend.models.registry.threading.Thread"):
             job = self.registry.pull_hf("org/variants", "a.gguf")

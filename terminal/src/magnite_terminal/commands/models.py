@@ -82,5 +82,6 @@ async def run(args, client):
         data = await models.cancel(args.id)
     else:
         data = await models.progress(args.id)
+    data = client.display(data)
     emit(data, args.json, lines(action, data))
     return 0

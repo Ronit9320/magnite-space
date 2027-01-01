@@ -969,12 +969,15 @@ class ModelRegistry:
             except Exception:  # noqa: BLE001 -- ollama may just be offline
                 pass
         from backend.models.trainability import record_trainability
+        from backend.models.schemas import selection_revision
         records = []
         for record in self._store.list(source=source, q=q):
             trainable, reason = record_trainability(record)
             missing = record.source != "ollama" and not os.path.exists(record.path)
+            if variant := record.meta.get("gguf_file"):
+                missing = missing or not (Path(record.path) / variant).is_file()
             adapter_only = record.source != "ollama" and is_adapter_only(Path(record.path))
-            records.append(record.model_copy(update={"trainable": trainable, "trainable_reason": reason,
+            records.append(record.model_copy(update={"revision": selection_revision(record), "trainable": trainable, "trainable_reason": reason,
                                                      "missing": missing, "adapter_only": adapter_only}))
         return records
 

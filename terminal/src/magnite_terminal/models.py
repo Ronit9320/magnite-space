@@ -22,6 +22,7 @@ def selection(status):
         raise Failure(1, "unsupported", "Update the backend to support guarded model changes.")
     return {
         "loaded_model": status.get("loaded_model"),
+        "loaded_revision": status.get("loaded_revision"),
         "engine": (status.get("engine") or {}).get("name"),
         "active_adapter_id": status.get("active_adapter_id"),
     }
@@ -41,7 +42,7 @@ class Models:
         self.client = client
 
     async def list(self):
-        return await self.client.request("GET", "/models")
+        return await self.client.request("GET", "/models", exact=True)
 
     async def resolve(self, ref: str):
         local_reference(ref)
@@ -91,7 +92,7 @@ class Models:
                     require_consent(
                         replace,
                         confirm,
-                        f"Replace cached variants of {record['id']} with {file}?",
+                        self.client.display(f"Replace cached variants of {record['id']} with {file}?"),
                         "replace_required",
                         "--replace",
                     )
@@ -113,7 +114,7 @@ class Models:
         return {"id": model_id, "status": "removed"}
 
     async def _status(self):
-        return await self.client.request("GET", "/inference/status")
+        return await self.client.request("GET", "/inference/status", exact=True)
 
     async def load(self, ref: str, engine: str | None = None, *, switch=False, confirm=None):
         record = await self.resolve(ref)
@@ -121,19 +122,26 @@ class Models:
             raise Failure(2, "usage", "Only Ollama models can use the Ollama engine and vice versa.")
         before = selection(await self._status())
         target = identity(record)
+        revision = record.get("revision")
         if (
             before["loaded_model"] == target
+            and (
+                before["loaded_revision"] == revision
+                or (not before["loaded_revision"] and not record.get("meta", {}).get("gguf_file"))
+            )
             and not before["active_adapter_id"]
             and (not engine or before["engine"] == engine)
         ):
-            return await self._verified(target, engine)
+            return await self._verified(target, engine, before["loaded_revision"])
         if before["loaded_model"] or before["active_adapter_id"]:
             require_consent(
                 switch,
                 confirm,
-                f"Replace {before['loaded_model']} ({before['engine']}, adapter "
-                f"{before['active_adapter_id'] or 'none'}) with {record['id']} "
-                f"({engine or 'auto'}, no adapter)?",
+                self.client.display(
+                    f"Replace {before['loaded_model']} ({before['engine']}, adapter "
+                    f"{before['active_adapter_id'] or 'none'}) with {record['id']} "
+                    f"({engine or 'auto'}, no adapter)?"
+                ),
                 "switch_required",
                 "--switch",
             )
@@ -141,26 +149,28 @@ class Models:
         if (
             fresh["id"] != record["id"]
             or identity(fresh) != target
+            or fresh.get("revision") != revision
             or fresh.get("meta", {}).get("gguf_file") != record.get("meta", {}).get("gguf_file")
             or selection(await self._status()) != before
         ):
             raise Failure(6, "model_changed", "The Library or active selection changed. Check status.")
-        body = {"model": record["id"], "expected_selection": before}
+        body = {"model": record["id"], "expected_selection": before, "expected_revision": revision}
         if engine:
             body["engine"] = engine
         await self.client.request("POST", "/inference/load", body=body)
-        return await self._verified(target, engine)
+        return await self._verified(target, engine, revision)
 
     async def unload(self):
         before = selection(await self._status())
         await self.client.request("POST", "/inference/unload", body={"expected_selection": before})
         return await self._verified(None, None)
 
-    async def _verified(self, target, engine):
+    async def _verified(self, target, engine, revision=None):
         status = await self._status()
         actual = selection(status)
         if (
             actual["loaded_model"] != target
+            or actual["loaded_revision"] != revision
             or actual["active_adapter_id"]
             or (engine and actual["engine"] != engine)
         ):

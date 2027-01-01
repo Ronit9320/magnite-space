@@ -23,8 +23,9 @@ from backend.inference.engines.ollama import OllamaEngine, is_running as ollama_
 from backend.inference.engines.streaming import run_blocking
 from backend.inference.schemas import EngineInfo, ExpectedSelection, InferenceStatus
 from backend.gpu import devices
+from backend.models.schemas import selection_revision
 from backend.models.adapterfiles import ADAPTER_NOT_MODEL, is_adapter_only
-from backend.models.resolution import gguf_file, has_transformer_weights, resolve_base_offline
+from backend.models.resolution import gguf_file, has_transformer_weights, registered_model, resolve_base_offline
 
 logger = logging.getLogger(__name__)
 
@@ -182,16 +183,13 @@ class InferenceSupervisor:
             **options,
         )
 
-    def _resolve_engine(self, requested: str | None, model_ref: str | None = None) -> tuple[str, str]:
+    def _resolve_engine(self, requested: str | None, model_ref: str | None = None, *, record=None) -> tuple[str, str]:
         """Return (engine_name, model_ref). Picks sensible defaults."""
         ref = model_ref or self.model_ref
         if requested and requested not in ("torch", "llamacpp", "vllm", "ollama"):
             raise ValueError(f"Unsupported inference engine: {requested}")
         if ref and ref.startswith(("huggingface:", "ollama:", "local:")):
-            from backend.routes.models import _get_registry
-            record = _get_registry().get_model(ref)
-            if record is None:
-                raise ValueError(f"Model is no longer registered: {ref}")
+            record = record or registered_model(ref)
             if record.source == "ollama":
                 if requested and requested != "ollama":
                     raise ValueError("Ollama models must use Auto or the Ollama engine")
@@ -226,6 +224,7 @@ class InferenceSupervisor:
         return InferenceStatus(
             engine=active,
             loaded_model=self.model_ref if engine else None,
+            loaded_revision=getattr(engine, "loaded_revision", None),
             model_source="",
             backend_available=True,
             active_adapter=self.active_adapter.name if self.active_adapter else None,
@@ -237,28 +236,46 @@ class InferenceSupervisor:
             return
         current = self._snapshot()
         if (expected.loaded_model != (current[1] if current else None)
+                or expected.loaded_revision != (current[5] if current else None)
                 or expected.engine != (current[0] if current else None)
                 or expected.active_adapter_id != (self.active_adapter.id if self.active_adapter else None)):
             raise ModelChanged("The shared model, engine or adapter changed. Check status and try again.")
 
     def load_model(self, model_ref: str, engine_name: str | None = None, cancelled=None,
-                   expected: ExpectedSelection | None = None) -> None:
+                   expected: ExpectedSelection | None = None, expected_revision: str | None = None) -> None:
         with self.operation():
             self._check_selection(expected)
             if expected is not None and not model_ref.startswith(("local:", "huggingface:", "ollama:")):
                 raise ValueError("Guarded loads require a Library ID")
-            self._load_model(model_ref, engine_name, cancelled, offline=expected is not None)
+            self._load_model(model_ref, engine_name, cancelled, offline=expected is not None,
+                             expected_revision=expected_revision)
 
     def _load_model(self, model_ref: str, engine_name: str | None = None, cancelled=None,
-                    *, offline: bool = False) -> None:
+                    *, offline: bool = False, expected_revision: str | None = None) -> None:
         """Load (or swap) a model into the active engine. Clears any active adapter."""
-        ename, mref = self._resolve_engine(engine_name, model_ref)
+        record = None
+        revision = None
+        variant = None
+        if model_ref and model_ref.startswith(("local:", "huggingface:", "ollama:")):
+            record = registered_model(model_ref)
+            revision = selection_revision(record)
+            variant = record.meta.get("gguf_file")
+        if expected_revision is not None and revision != expected_revision:
+            raise ModelChanged("The target Library revision changed. Check the Library and try again.")
+        ename, mref = self._resolve_engine(engine_name, model_ref, record=record)
         if not mref:
             raise ValueError("No model selected for inference")
         if offline and ename != "ollama" and not os.path.isabs(mref):
             raise ValueError("Expected an absolute Library path")
         # Reject an unusable model before touching the one that works.
-        self._validate_ref(ename, mref)
+        weights = mref
+        if variant and ename == "llamacpp":
+            if Path(variant).is_absolute() or ".." in Path(variant).parts:
+                raise ValueError("Invalid registered GGUF variant")
+            weights = str(Path(mref) / variant)
+            if not os.path.isfile(weights):
+                raise ValueError("Registered GGUF variant is missing")
+        self._validate_ref(ename, weights)
         if ename == "torch" and not self.torch_peft_ok:
             raise TorchUnavailable()
         previous = self._snapshot()
@@ -267,7 +284,8 @@ class InferenceSupervisor:
 
         engine = None
         try:
-            engine = self.make_engine(ename, mref)
+            engine = self.make_engine(ename, weights)
+            engine.loaded_revision = revision
             if offline:
                 engine.offline_only = True
             engine.cancel_load = cancelled
@@ -307,18 +325,21 @@ class InferenceSupervisor:
                 raise ValueError(f"Not a GGUF model file (empty or damaged): {ref}")
 
     def _snapshot(self):
-        """What is loaded right now: (engine name, model ref, active adapter, its GGUF file), or None."""
+        """Retain the public model identity separately from a selected GGUF file for rollback."""
         if self._engine is None or self._engine.failure() is not None:
             return None
-        return (self._engine.name, self.model_ref, self.active_adapter, self._lora)
+        revision = getattr(self._engine, "loaded_revision", None)
+        weights = self._engine.model_ref if revision and self._engine.name == "llamacpp" else self.model_ref
+        return self._engine.name, self.model_ref, self.active_adapter, self._lora, weights, revision
 
     def _restore(self, previous, *, offline=False) -> None:
         """Best-effort reload of what was loaded before a failed swap; never raises."""
         if previous is None:
             return
-        name, ref, adapter, lora = previous
+        name, ref, adapter, lora, weights, revision = previous
         try:
-            engine = self._engine_for(name, ref, adapter, lora)
+            engine = self._engine_for(name, weights, adapter, lora)
+            engine.loaded_revision = revision
             if offline:
                 engine.offline_only = True
             engine.load()

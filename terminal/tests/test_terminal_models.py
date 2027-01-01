@@ -109,3 +109,26 @@ class ModelTests(ResourceCLI):
         self.status.update(loaded_model="tiny:latest", engine={"name": "ollama"})
         self.cli("load", "tiny:latest")
         self.assertTrue(all(method == "GET" for method, _, _ in self.calls))
+
+    def test_distinct_redacted_paths_do_not_reuse_or_corrupt_selection(self):
+        self.a["path"] = "/fixtures/hf_one.gguf"
+        self.status.update(loaded_model="/fixtures/hf_two.gguf", engine={"name": "llamacpp"})
+        self.cli("load", "A", exit=6)
+        self.responses["POST", "/inference/load"] = self.load
+        self.cli("load", "A", "--switch")
+
+    def test_variant_change_in_same_snapshot_requires_switch(self):
+        self.a.update(
+            source="huggingface",
+            id="huggingface:example--a",
+            path="/cache/snapshot",
+            meta={"gguf_file": "Q8.gguf"},
+            revision="new",
+        )
+        self.status.update(loaded_model=self.a["path"], engine={"name": "llamacpp"}, loaded_revision="old")
+        self.cli("load", "A", exit=6)
+
+    def test_no_abbreviated_consent(self):
+        self.responses["DELETE", "/models/local%3Aa"] = (204, None)
+        self.cli("remove", "local:a", "--y", exit=2)
+        self.assertFalse(any(m == "DELETE" for m, _, _ in self.calls))

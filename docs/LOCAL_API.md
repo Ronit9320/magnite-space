@@ -590,10 +590,13 @@ on disk. Load the returned `local:` ID using Auto or llama.cpp.
 `GET /inference/status` advertises `resource_guards: true` for clients that
 require guarded changes. On `POST /inference/load` or `POST /inference/unload`
 the optional `expected_selection` object must include `loaded_model`, `engine`
-(the engine name) and `active_adapter_id`, each nullable. A mismatch inside
-the operation lock returns 409 with code `model_changed`. Guarded loads require
-a registered Library ID and resolve weights offline. Existing unguarded
-requests retain their behavior.
+(the engine name) and `active_adapter_id`, each nullable. Echo `loaded_revision`
+from status in that object too. For load, pass the target record's opaque
+`revision` from `GET /models` as `expected_revision` alongside `model`. This
+identifies the Library path and GGUF variant, without hashing weight contents.
+A mismatch under the operation lock returns 409 with code `model_changed`
+before unloading. Guarded loads require a registered Library ID and resolve
+weights offline. Legacy callers can omit these guards.
 
 For a single GGUF variant, send `file` and `replace: false` on `POST /models/pull`
 to protect cached alternatives. A detected replacement returns 409. A late

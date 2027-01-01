@@ -187,6 +187,7 @@ class SelectionGuard(BaseModel):
 
 
 class LoadRequest(SelectionGuard):
+    expected_revision: str | None = None
     model: str = Field(min_length=1)
     engine: Literal["llamacpp", "vllm", "torch", "ollama"] | None = None
 
@@ -222,7 +223,7 @@ async def load_model(body: LoadRequest, request: Request):
     try:
         await request_work(request, lambda cancelled:
                            get_supervisor().load_model(body.model.strip(), body.engine, cancelled,
-                                                       body.expected_selection))
+                                                       body.expected_selection, body.expected_revision))
     except ModelChanged as exc:
         return JSONResponse(status_code=409, content={"code": "model_changed", "detail": str(exc)})
     except InferenceBusy as exc:
