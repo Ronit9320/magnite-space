@@ -139,3 +139,32 @@ engine. Update older services before using guarded loads, unloads or variants.
 Removal unregisters local files but deletes managed Hub weights or Ollama models.
 Use `--yes` in scripts. JSON mode never prompts. If a write loses its response,
 check the Library and status before deciding whether to repeat it.
+
+## Training datasets
+
+Inspect files on the backend host before registering them. Inspection reads
+up to 20 sample rows and returns up to three normalized examples. The service
+recognizes common JSONL chat, instruction, prompt/response and text records,
+CSV and plain text. A suggested mapping needs explicit column choices.
+
+```bash
+magnite datasets inspect support.csv
+magnite datasets inspect support.csv --prompt-column question --response-column answer
+magnite datasets import support.csv --prompt-column question --response-column answer --system-column system
+magnite datasets import data.txt --text-column text
+magnite datasets import conversations.jsonl --messages-column messages
+magnite datasets list --json
+magnite datasets info DATASET_ID
+magnite datasets remove DATASET_ID --yes
+```
+
+Choose one mapping per file. System is optional with prompt and response.
+For plain text use automatic detection or the column name `text`. Column names
+can contain up to 200 characters. Import inspects the same absolute path and
+mapping again before asking the backend to validate and store the dataset.
+An invalid or empty preview exits with 2. Skipped rows during inspection refer
+to the sample. The import receipt contains the final row and skipped counts.
+
+Info shows up to three registered rows and any preview warnings. Samples may
+contain private data, including in JSON output. Removal of a dataset in use
+exits with 6. Check the list after a lost import response to avoid duplicates.

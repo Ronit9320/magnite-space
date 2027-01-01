@@ -3,6 +3,7 @@
 from pathlib import Path
 
 from .client import Client, segment
+from .files import host_file
 from .output import Failure
 
 
@@ -65,7 +66,7 @@ class Models:
         return record
 
     async def import_gguf(self, path: Path):
-        return await self.client.request("POST", "/models/import", body={"path": str(path)})
+        return await self.client.request("POST", "/models/import", body={"path": str(host_file(path))})
 
     async def pull(self, ref: str, file: str | None = None, *, replace=False, confirm=None):
         local_reference(ref)

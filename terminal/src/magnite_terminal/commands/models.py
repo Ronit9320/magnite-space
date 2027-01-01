@@ -1,4 +1,4 @@
-from ..cli import attached_command, confirm, host_file, require_removal
+from ..cli import attached_command, confirm, require_removal
 from ..models import Models
 from ..output import emit
 
@@ -68,7 +68,7 @@ async def run(args, client):
     if action == "list":
         data = await models.list()
     elif action == "import":
-        data = await models.import_gguf(host_file(args.path))
+        data = await models.import_gguf(args.path)
     elif action == "pull":
         data = await models.pull(args.ref, args.file, replace=args.replace, confirm=ask)
     elif action == "remove":
