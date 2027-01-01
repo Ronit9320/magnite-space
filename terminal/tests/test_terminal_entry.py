@@ -1,4 +1,5 @@
 import contextlib
+import importlib
 import io
 import subprocess
 import sys
@@ -48,6 +49,8 @@ def register(subparsers):
             Path(folder, "servers.py").write_text(source)
             self.assertEqual(main(["servers", "list"]), 42)
             Path(folder, "other.py").write_text(source)
+            # Both writes can share a directory timestamp on Windows.
+            importlib.invalidate_caches()
             with contextlib.redirect_stderr(io.StringIO()) as errors:
                 self.assertEqual(main(["servers"]), 2)
                 self.assertIn("servers", errors.getvalue())
