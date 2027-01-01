@@ -91,6 +91,8 @@ public:
     bool pinChat(const QString &id, bool pinned);
     // False for an unknown chat, or the open chat while busy. Deleting the open chat leaves a blank one.
     bool deleteChat(const QString &id);
+    // Puts a chat away: it leaves Recents, Home and search, and waits in Settings → Chat → Archived chats.
+    bool archiveChat(const QString &id);
     // The picker's model (registry id and readable name), offered on Home when nothing is loaded.
     QString chosenModelId() const { return selectedModelId(); }
     QString chosenModelLabel() const;
@@ -180,6 +182,7 @@ private:
     void showMode(int mode);
     // The header title and its menu follow the open chat (and its pinned state).
     void refreshTitle();
+    void leaveSavedChat(const QString &status);
     void placeModeBar(QWidget *footer);
     void placeModelPicker(int mode);
     QVBoxLayout *addDrawer(const QString &title, const QString &name, QPushButton *toggle);

@@ -3,6 +3,8 @@
 #include "testing/blueprint_tests.h"
 #include "testing/toolmode_tests.h"
 #include "testing/attachment_tests.h"
+#include "testing/chatui_tests.h"
+#include "widgets/replyview.h"
 #include "testing/blueprint_editor_tests.h"
 #include "testing/modelhub_tests.h"
 #include "testing/behaviour_tests.h"
@@ -1444,8 +1446,8 @@ int runChatHeaderChecks(const QString &captures) {
     chat.openChat(id); pump(40);
     QStringList actions; QMenu *menu=title ? title->menu() : nullptr;
     if (menu) for (auto *a : menu->actions()) if (!a->isSeparator()) actions<<a->text();
-    check(title && title->isEnabled() && title->text()=="Summarise the release notes" && actions==QStringList{"Rename…","Pin","Delete…"},
-          "a saved chat's title opens Rename, Pin and Delete: "+actions.join(", "));
+    check(title && title->isEnabled() && title->text()=="Summarise the release notes" && actions==QStringList{"Rename…","Pin","Archive","Delete…"},
+          "a saved chat's title opens Rename, Pin, Archive and Delete: "+actions.join(", "));
     auto action=[&](const QString &text)->QAction * { if (menu) for (auto *a : menu->actions()) if (a->text()==text) return a; return nullptr; };
     if (auto *a=action("Rename…")) a->trigger();
     if (auto *a=action("Pin")) a->trigger();
@@ -1548,6 +1550,7 @@ int runUiCheck(const QString &captures) {
         }
         return runLiveBlueprintChecks(captures) ? 1 : 0;
     }
+    if (qEnvironmentVariableIsSet("MAGNITE_CHATUI_CHECK")) return runChatUiChecks(captures) ? 1 : 0;
     if (qEnvironmentVariableIsSet("MAGNITE_ATTACH_CHECK")) return runAttachmentChecks() ? 1 : 0;
     if (qEnvironmentVariableIsSet("MAGNITE_TOOLMODE_CHECK")) {
         const auto group = qEnvironmentVariable("MAGNITE_TOOLMODE_CHECK");
@@ -2672,6 +2675,7 @@ int runUiCheck(const QString &captures) {
         renamePanel.setChatStore(&store);
         ChatHistoryController renameController(&store, &renamePanel, &groupedHistory, &library);
         std::unique_ptr<QMenu> conversationOptions(groupedHistory.contextMenuFor(chatId));
+        conversationOptions->ensurePolished();
         check(conversationOptions->testAttribute(Qt::WA_TranslucentBackground) &&
               !conversationOptions->actions().first()->icon().isNull(), "Conversation options use the rounded menu with action icons");
         armDialog("Rename conversation", "Save", "Updated project chat");
@@ -4688,7 +4692,7 @@ int runUiCheck(const QString &captures) {
                   appState.loadedModel().engine=="torch" && appState.loadedModel().adapter=="Support assistant",
                   "chat reports the loaded model, engine and adapter to the app state: "+appState.loadedModel().name+" · "+
                   appState.loadedModel().engine+" · "+appState.loadedModel().adapter+" · "+QString::number(int(appState.model())));
-            check(ring->toolTip().startsWith("69% of context left") && ring->toolTip().contains("2,840 of 4,096 tokens left") && ring->toolTip().contains("1,000 used") && ring->toolTip().contains("256 reserved") && !bar->isVisible() && !banner->isVisible(),"default Ring shows how much context is left on hover; bar and banner stay hidden: "+ring->toolTip());
+            check(ring->accessibleDescription().startsWith("31% used, 2,840 tokens left, of 4,096") && ring->accessibleDescription().contains("This chat: 1,000") && ring->accessibleDescription().contains("Kept for the reply: 256") && !bar->isVisible() && !banner->isVisible(),"default Ring tells how much context is left; bar and banner stay hidden: "+ring->accessibleDescription());
             check(lastUsage().value("max_tokens").toInt()==256,"usage request carries the Response tokens reserve");
 
             fixture.usageUsed=3000; chat.refreshContextUsage();
@@ -4709,9 +4713,9 @@ int runUiCheck(const QString &captures) {
             fixture.usageUsed=1000; fixture.holdUsageOnce=true; before=requests();
             chat.refreshContextUsage(); waitUntil([&]{ return requests()==before+1; });
             fixture.usageUsed=2000; chat.refreshContextUsage();
-            check(waitUntil([&]{ return ring->toolTip().contains("2,000 used"); }),"the newer usage reply is shown");
+            check(waitUntil([&]{ return ring->accessibleDescription().contains("This chat: 2,000"); }),"the newer usage reply is shown");
             fixture.releaseHeldUsage(); pump(300);
-            check(ring->toolTip().contains("2,000 used"),"a late, older usage reply is ignored");
+            check(ring->accessibleDescription().contains("This chat: 2,000"),"a late, older usage reply is ignored");
 
             fixture.usageStatus=409; chat.refreshContextUsage();
             check(waitUntil([&]{ return !ring->isVisible(); }),"a backend that reports no model hides the meter");
@@ -5353,10 +5357,10 @@ int runUiCheck(const QString &captures) {
             fixture.chatReply="Key features:\n- **Multilingual Support**: many languages\n- **Strong Reasoning**: problem solving\n\n1. first step\n2. second step\n\n```\ncode line one\ncode line two\n```\nDone with `inline code`.\nPlain next line <b>not bold</b>";
             check(sendAndWait("markdown please"),"a reply with Markdown is received");
             {
-                auto *bubble=rows().last()->bubble(); auto *text=bubble->findChild<QLabel *>("chatBubbleText");
+                auto *bubble=rows().last()->bubble(); auto *text=bubble->findChild<ReplyView *>("chatBubbleText");
                 auto *mine=rows().at(rows().size()-2)->bubble()->findChild<QLabel *>("chatBubbleText");
-                check(text && text->textFormat()==Qt::MarkdownText && mine && mine->textFormat()==Qt::PlainText,"replies render Markdown while the user's message stays plain text");
-                check(text && text->heightForWidth(text->width())<=text->height()+1,"the Markdown reply is sized to its rendered height, nothing is clipped");
+                check(text && text->codeTexts()==QStringList{"code line one\ncode line two"} && mine && mine->textFormat()==Qt::PlainText,"replies render Markdown while the user's message stays plain text");
+                check(text && text->document()->size().height()<=text->height()+1,"the Markdown reply is sized to its rendered height, nothing is clipped");
                 if (!captures.isEmpty()) { QDir().mkpath(captures); chat.grab().save(QDir(captures).filePath("chat-markdown.png")); }
             }
             QMetaObject::invokeMethod(&chat,"onClearChat",Qt::DirectConnection); pump(100);
@@ -6681,8 +6685,8 @@ int runUiCheck(const QString &captures) {
         auto *recentsTitle=bar.findChild<QLabel *>("hubSectionTitle");
         auto *filter=bar.findChild<QPushButton *>("conversationSearchToggle");
         check(recentsTitle && recentsTitle->accessibleName()=="Recents" && recentsTitle->text()=="RECENTS" && recentsTitle->property("eyebrow").toBool() &&
-              filter && filter->toolTip()=="Filter recents" && !bar.findChild<QFrame *>("sidebarDivider"),
-              "S6: the list is headed by a small-caps RECENTS with a filter button and no divider above it");
+              filter && filter->toolTip()=="Search recents" && !bar.findChild<QFrame *>("sidebarDivider"),
+              "S6: the list is headed by a small-caps RECENTS with a search button and no divider above it");
     }
     {
         // The first-launch question.
@@ -6744,8 +6748,8 @@ int runUiCheck(const QString &captures) {
             check(opened==QStringList({"id3","id5"}) && deleted==QStringList({"id5"}),"history list: Enter opens the current row and Delete asks to delete it");
             {
                 QMenu *menu=list.contextMenuFor("id4"); QStringList names; for (auto *a : menu->actions()) names << a->text();
-                check(names==QStringList({"Pin","Rename","Delete"}),"history list: the row menu offers Pin, Rename and Delete");
-                menu->actions().at(1)->trigger(); menu->actions().at(2)->trigger();
+                check(names==QStringList({"Pin","Rename","Archive","Delete"}),"history list: the row menu offers Pin, Rename, Archive and Delete");
+                menu->actions().at(1)->trigger(); menu->actions().at(3)->trigger();
                 check(renamed==QStringList({"id4"}) && deleted==QStringList({"id5","id4"}),"history list: the menu actions ask to rename and delete that chat");
                 delete menu;
             }
@@ -6920,16 +6924,9 @@ int runUiCheck(const QString &captures) {
         }
         meter.setStyle(Style::Ring); meter.setUsage(1400,256,4096,true); pump();
         check(meter.ring()->isVisible() && !meter.bar()->isVisible() && !meter.banner()->isVisible(),"Ring style shows only the ring");
-        check(meter.remaining()==2440 && meter.ring()->toolTip().startsWith("60% of context left") && meter.ring()->toolTip().contains("2,440 of 4,096 tokens left") &&
-              meter.ring()->toolTip().contains("1,400 used") && meter.ring()->toolTip().contains("256 reserved"),"ring tooltip leads with the context left, then the exact numbers");
-        {
-            QHelpEvent hover(QEvent::ToolTip, meter.ring()->rect().center(), meter.ring()->mapToGlobal(meter.ring()->rect().center()));
-            QApplication::sendEvent(meter.ring(), &hover); pump(60);
-            check(QToolTip::isVisible() && QToolTip::text().contains("of context left"),"hovering the ring pops up the context left: "+QToolTip::text());
-            QToolTip::hideText();
-        }
+        check(meter.remaining()==2440 && meter.details().mid(0,5)==QStringList({"40% used","2,440 tokens left","of 4,096","This chat: 1,400","Kept for the reply: 256"}),"the ring's details give the exact numbers: "+meter.details().join(" | "));
         meter.setUsage(4000,256,4096,true);
-        check(meter.remaining()==0 && meter.ring()->toolTip().startsWith("0% of context left"),"a full window never reports negative room");
+        check(meter.remaining()==0 && meter.details().value(1)=="0 tokens left","a full window never reports negative room");
         meter.setUsage(1400,256,4096,true);
         meter.setStyle(Style::Bar); pump();
         check(!meter.ring()->isVisible() && meter.bar()->isVisible(),"Bar style shows only the bar");
@@ -7000,6 +6997,7 @@ int runUiCheck(const QString &captures) {
     client.abortAll(); pump();
     failures += runModelHubChecks(captures);
     failures += runAttachmentChecks();
+    failures += runChatUiChecks(captures);
     // Blueprints are not part of switched-off builds; dev builds keep covering them.
     if (Features::blueprintsAndTools) failures += runBlueprintChecks(captures) + runBlueprintEditorChecks(captures) + runToolModeChecks();
     else std::printf("[blueprints] SKIP: switched off in this build\n");

@@ -201,6 +201,7 @@ DownloadsPopover::DownloadsPopover(AppState *state, QWidget *parent)
     : QFrame(parent, Qt::Popup | Qt::FramelessWindowHint), m_state(state) {
     setObjectName("downloadsPopover");
     setAttribute(Qt::WA_StyledBackground, true);
+    setAttribute(Qt::WA_TranslucentBackground);   // rounded: nothing square behind the corners
     setFixedWidth(340);
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(14, 12, 14, 12);

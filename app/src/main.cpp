@@ -20,6 +20,7 @@
 #include <QFile>
 #include <QFrame>
 #include "widgets/confirmation.h"
+#include "widgets/popupstyle.h"
 #ifdef Q_OS_LINUX
 #include <fcntl.h>
 #include <sys/file.h>
@@ -36,6 +37,10 @@ public:
                   QStyleHintReturn *data) const override {
         if (hint == SH_ComboBox_PopupFrameStyle) return QFrame::NoFrame;
         return QProxyStyle::styleHint(hint, option, widget, data);
+    }
+    int pixelMetric(PixelMetric metric, const QStyleOption *option, const QWidget *widget) const override {
+        if (metric == PM_SubMenuOverlap) return PopupStyle::kSubmenuShift + 1;   // Qt counts from the row's last pixel
+        return QProxyStyle::pixelMetric(metric, option, widget);
     }
 };
 }  // namespace
@@ -109,6 +114,7 @@ int main(int argc, char *argv[]) {
     // set to DM Sans (falls back to the system font if DM Sans can't load).
     Theme::setupApplicationTheme();
     EdgeScrollBar::adoptAllScrollAreas();
+    PopupStyle::install();
     KeyboardFocusRing::install();
     SmoothWheel::install();
     QFont appFont = app.font();

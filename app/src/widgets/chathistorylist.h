@@ -68,7 +68,7 @@ public:
     void setBusy(bool busy);
     // Re-tints icons for the current light or dark theme.
     void refreshIcons();
-    // The Rename / Delete menu for one chat. The caller shows it (exec) and deletes it.
+    // The Pin / Rename / Archive / Delete menu for one chat. The caller shows it (exec) and deletes it.
     QMenu *contextMenuFor(const QString &id);
 
 signals:
@@ -78,6 +78,7 @@ signals:
     void itemOpenRequested(const QString &kind, const QString &id);
     void renameRequested(const QString &id);
     void pinRequested(const QString &id, bool pinned);
+    void archiveRequested(const QString &id);
     void deleteRequested(const QString &id);
     void openChanged();
 

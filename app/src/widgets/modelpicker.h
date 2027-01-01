@@ -68,6 +68,7 @@ private:
     void fillList();
     void choose();
     void place();
+    QPoint enginesPosition(class QMenu *menu) const;
 
     QList<QPair<QString, QString>> m_models;
     QString m_selected, m_loaded, m_display;

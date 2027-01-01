@@ -1,8 +1,8 @@
 #include "panels/chatbubble.h"
 
-#include "markdown_text.h"
 #include "theme.h"
 #include "trainingduration.h"
+#include "widgets/replyview.h"
 #include <QPushButton>
 #include <QSettings>
 
@@ -10,6 +10,7 @@
 #include <QEvent>
 #include <QLabel>
 #include <QTextDocument>
+#include <QTextDocumentFragment>
 #include <QTextOption>
 #include <QApplication>
 #include <QClipboard>
@@ -21,8 +22,9 @@ namespace {
     constexpr int kPadX = 14;
     constexpr int kPadY = 10;
     constexpr int kFrame = 1;
-    // Max label width inside the bubble, mirrors setMaximumWidth(680).
-    constexpr int kMaxInner = 680 - 2 * kPadX - 2 * kFrame;
+    // A message hugs its text up to this width; a reply takes the whole line, a little wider, for code and tables.
+    constexpr int kMaxUser = 680;
+    constexpr int kMaxReply = 780;
     constexpr int kMinInner = 16;
     // The thinking block: a 2px rule plus 10px of padding on its left (see QLabel#chatThinkingText).
     constexpr int kThinkIndent = 12;
@@ -42,31 +44,6 @@ namespace {
         return int(std::ceil(document.size().height()));
     }
 
-    // The same document the label builds for Markdown text, so the bubble is sized to what is drawn.
-    void fillMarkdown(QTextDocument &document, const QString &markdown, const QFont &font) {
-        document.setDocumentMargin(0);
-        document.setDefaultFont(font);
-        QTextOption option;
-        option.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
-        document.setDefaultTextOption(option);
-        document.setMarkdown(markdown);
-    }
-
-    int markdownHeight(const QString &markdown, const QFont &font, int width) {
-        QTextDocument document;
-        fillMarkdown(document, markdown, font);
-        document.setTextWidth(width);
-        return int(std::ceil(document.size().height()));
-    }
-
-    // Widest the rendered text gets when it may use `limit` pixels.
-    int markdownNaturalWidth(const QString &markdown, const QFont &font, int limit) {
-        QTextDocument document;
-        fillMarkdown(document, markdown, font);
-        document.setTextWidth(limit);
-        return int(std::ceil(document.idealWidth()));
-    }
-
     int widestLine(const QString &text, const QFontMetrics &metrics) {
         int widest = 0;
         for (const QString &line : text.split('\n')) widest = qMax(widest, metrics.horizontalAdvance(line));
@@ -83,29 +60,38 @@ ChatBubble::ChatBubble(Role role, const QString &text, QWidget *parent)
     setObjectName(role == User ? QStringLiteral("chatBubbleUser")
                                : QStringLiteral("chatBubbleAssistant"));
     setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
-    setMaximumWidth(680);
+    setMaximumWidth(role == User ? kMaxUser : kMaxReply);
 
-    m_content = new QLabel(this);
-    m_content->setObjectName(QStringLiteral("chatBubbleText"));
-    m_content->setWordWrap(true);
-    // Replies are Markdown; the user's own messages are shown exactly as typed.
-    m_content->setTextFormat(role == Assistant ? Qt::MarkdownText : Qt::PlainText);
+    // Replies are Markdown, laid out by ReplyView; the user's own messages are shown exactly as typed.
+    if (role == Assistant) {
+        m_reply = new ReplyView(this);
+        m_content = m_reply;
+        connect(m_reply, &ReplyView::restyled, this, &ChatBubble::remeasure);
+    } else {
+        m_message = new QLabel(this);
+        m_message->setObjectName(QStringLiteral("chatBubbleText"));
+        m_message->setWordWrap(true);
+        m_message->setTextFormat(Qt::PlainText);
+        m_message->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+        m_message->setAccessibleName("Your message");
+        m_message->setMargin(0);
+        m_content = m_message;
+    }
     if (parent) parent->installEventFilter(this);
-    m_content->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
-    m_content->setAccessibleName(role == User ? "Your message" : "Model response");
     m_content->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(m_content,&QWidget::customContextMenuRequested,this,[this](const QPoint &position) {
         // A transcript can be rebuilt while this menu is open, deleting the bubble. So the menu
         // runs no nested event loop, belongs to the window and carries its own copy of the text.
         auto *menu = new QMenu(window());
         menu->setAttribute(Qt::WA_DeleteOnClose);
+        if (const QString selected = m_reply ? m_reply->textCursor().selection().toPlainText() : m_message->selectedText(); !selected.isEmpty())
+            connect(menu->addAction("Copy selection"), &QAction::triggered, menu,
+                    [selected] { QApplication::clipboard()->setText(selected); });
         const QString message = m_parsed.answer.isEmpty() ? m_text : m_parsed.answer;
         connect(menu->addAction("Copy message"), &QAction::triggered, menu,
                 [message] { QApplication::clipboard()->setText(message); });
         menu->popup(m_content->mapToGlobal(position));
     });
-    m_content->setMargin(0);
-
     if (role == Assistant) {
         m_thinkToggle = new QPushButton(this);
         m_thinkToggle->setObjectName(QStringLiteral("thinkToggle"));
@@ -157,8 +143,8 @@ void ChatBubble::refresh() {
     m_showHeader = m_thinkToggle && (m_parsed.hasThinking || live);
 
     const QString cursor = m_cursor ? QStringLiteral("▍") : QString();
-    const QString answerShown = m_parsed.answer + (m_parsed.open ? QString() : cursor);
-    m_content->setText(m_role == Assistant ? MarkdownText::prepare(answerShown) : answerShown);
+    if (m_reply) m_reply->setReply(m_parsed.answer, m_cursor && !m_parsed.open);
+    else m_message->setText(m_text);
     if (m_thinkToggle) {
         m_thinkText->setText(m_parsed.thinking + (m_parsed.open ? cursor : QString()));
         m_thinkToggle->setVisible(m_showHeader);
@@ -176,7 +162,7 @@ void ChatBubble::refresh() {
 }
 
 QSize ChatBubble::layoutParts(bool apply) {
-    const QString answer = m_content->text();
+    const QString answer = m_parsed.answer + (m_cursor && !m_parsed.open ? QStringLiteral("▍") : QString());
     const QFontMetrics fm = m_content->fontMetrics();
     const bool expanded = m_showHeader && m_thinkExpanded && !m_thinkText->text().isEmpty();
     const bool showAnswer = !answer.isEmpty() || !m_showHeader;
@@ -188,10 +174,9 @@ QSize ChatBubble::layoutParts(bool apply) {
 
     const QWidget *reference = m_reference ? m_reference.data() : parentWidget();
     const int available = reference ? reference->width() - 48 : 680;
-    const int innerWidth = qBound(kMinInner, available - 2 * kPadX - 2 * kFrame, kMaxInner);
+    const int innerWidth = qBound(kMinInner, qMin(available, m_reply ? kMaxReply : kMaxUser) - 2 * kPadX - 2 * kFrame, kMaxReply);
 
-    const bool markdown = m_role == Assistant;
-    int naturalWidth = qMax(kMinInner, markdown ? markdownNaturalWidth(answer, m_content->font(), innerWidth) : widestLine(answer, fm));
+    int naturalWidth = qMax(kMinInner, m_reply ? innerWidth : widestLine(answer, fm));
     int headerWidth = 0;
     if (m_showHeader) {
         m_thinkToggle->ensurePolished();
@@ -219,7 +204,7 @@ QSize ChatBubble::layoutParts(bool apply) {
     int answerHeight = 0;
     if (showAnswer) {
         if (m_showHeader) y += kGapAboveAnswer;
-        answerHeight = markdown ? markdownHeight(answer, m_content->font(), wrapWidth) : documentHeight(answer, m_content->font(), wrapWidth);
+        answerHeight = m_reply ? m_reply->layoutFor(wrapWidth) : documentHeight(answer, m_content->font(), wrapWidth);
         if (apply) m_content->setGeometry(x, top + y, wrapWidth, answerHeight);
         y += answerHeight;
     }
@@ -247,6 +232,7 @@ void ChatBubble::setText(const QString &text) {
 }
 
 void ChatBubble::setCursorVisible(bool show) {
+    if (m_cursor == show) return;
     m_cursor = show;
     refresh();
 }

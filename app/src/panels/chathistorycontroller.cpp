@@ -64,6 +64,7 @@ ChatHistoryController::ChatHistoryController(ChatStore *store, ChatPanel *panel,
     connect(list, &ChatHistoryList::renameRequested, this, rename);
     connect(panel, &ChatPanel::renameRequested, this, rename);
     connect(list, &ChatHistoryList::pinRequested, this, [this](const QString &id, bool pinned) { m_panel->pinChat(id, pinned); });
+    connect(list, &ChatHistoryList::archiveRequested, this, [this](const QString &id) { m_panel->archiveChat(id); });
     connect(list, &ChatHistoryList::deleteRequested, this, remove);
     connect(panel, &ChatPanel::deleteRequested, this, remove);
     list->setBusy(panel->isBusy());

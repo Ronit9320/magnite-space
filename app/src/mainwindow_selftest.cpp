@@ -26,6 +26,7 @@
 #include "panels/ragpanel.h"
 #include "testing/ragparams_tests.h"
 #include "panels/chatpanel.h"
+#include "widgets/replyview.h"
 #include "panels/chatbubble.h"
 #include "widgets/attachmenttray.h"
 #include "panels/blueprintpanel.h"
@@ -1400,6 +1401,8 @@ QString visibleText(QWidget *root) {
     QStringList lines;
     for (auto *label : root->findChildren<QLabel *>())
         if (label->isVisible()) lines << label->text();
+    for (auto *reply : root->findChildren<ReplyView *>())
+        if (reply->isVisible()) lines << reply->toPlainText();
     return lines.join("\n");
 }
 

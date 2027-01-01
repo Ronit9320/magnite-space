@@ -1,4 +1,6 @@
 #include "panels/settingspanel.h"
+
+#include "panels/archivedchats.h"
 #include "panels/graphicscard.h"
 #include "backend_client.h"
 #include "hub_credentials.h"
@@ -509,6 +511,18 @@ void SettingsPanel::setupUi() {
         addCardHint(2, "Compacting summarizes older context for the model. Your original messages stay "
                        "visible in the chat.");
         card = addSection(2, "History");
+        m_archivedOpen = button("Open");
+        m_archivedOpen->setObjectName("archivedChatsOpen");
+        m_archivedOpen->setAccessibleName("Open archived chats");
+        m_archivedRow = addRow(card, 2, "Archived chats",
+                               "Chats you archived from Recents. Restore them or delete them here.", m_archivedOpen);
+        m_archivedCount = label("", "settingsValue");
+        m_archivedCount->setWordWrap(false);
+        qobject_cast<QHBoxLayout*>(m_archivedRow->layout())->insertWidget(1, m_archivedCount, 0, Qt::AlignVCenter);
+        connect(m_archivedOpen, &QPushButton::clicked, this, [this] {
+            if (!m_store || !m_chat) return;
+            ArchivedChatsDialog(m_store, m_chat, this).exec();
+        });
         auto* manage = button("Open");
         manage->setAccessibleName("Open Storage & privacy");
         addRow(card, 2, "Export or delete chats",
@@ -735,7 +749,7 @@ void SettingsPanel::setupUi() {
         m_deleteChats = button("Delete chats…", "destructiveBtn");
         m_deleteChats->setObjectName("deleteAllChats");
         addRow(card, 4, "Delete all chats",
-               "Permanently remove saved conversations. Other workspace data stays in place.",
+               "Permanently remove saved conversations, archived ones too. Other workspace data stays in place.",
                m_deleteChats);
         connect(m_deleteChats, &QPushButton::clicked, this, &SettingsPanel::deleteChats);
         addCardHint(4, "Local by default: inference and training run on this computer. Hub search, "
@@ -1247,8 +1261,9 @@ void SettingsPanel::setChatContext(ChatStore* store, ChatPanel* chat) {
     m_store = store;
     m_chat = chat;
     auto update = [this] {
-        m_chatCount->setText(QString::number(m_store->list().size()) + " saved conversations");
-        m_deleteChats->setEnabled(!m_chat->isBusy() && !m_store->list().isEmpty());
+        m_chatCount->setText(QString::number(m_store->count()) + " saved conversations");
+        m_deleteChats->setEnabled(!m_chat->isBusy() && m_store->count() > 0);
+        m_archivedCount->setText(QString::number(m_store->archived().size()));
     };
     connect(store, &ChatStore::changed, this, update);
     connect(chat, &ChatPanel::busyChanged, this, [update](bool) { update(); });
@@ -1305,7 +1320,7 @@ void SettingsPanel::refreshProfile() {
         m_statDetails[key]->setText(detail.isEmpty() ? " " : detail);
     };
     if (m_store)
-        set("conversations", count(m_store->list().size()), "Saved chats on this computer");
+        set("conversations", count(m_store->count()), "Saved chats on this computer");
     if (!m_client || !m_client->isReady()) {
         m_profileStatus->setText("Connect to the local service to count models, runs and documents.");
         return;
@@ -1737,15 +1752,15 @@ void SettingsPanel::deleteChats() {
         return;
     }
     if (!Ui::confirmRemoval(this, "Delete all chats?",
-                            QString("Permanently delete %1 saved conversations? This cannot be "
+                            QString("Permanently delete %1 saved conversations, archived ones included? This cannot be "
                                     "undone. Export your chats first if you want a copy. Models, "
                                     "documents and training runs stay in place.")
-                                .arg(m_store->list().size()),
+                                .arg(m_store->count()),
                             "Delete all chats"))
         return;
     if (m_chat->isBusy())
         return;
-    const auto chats = m_store->list();
+    const auto chats = m_store->list() + m_store->archived();
     int removed = 0;
     for (const auto& chat : chats) {
         if (!m_chat->deleteChat(chat.id)) {

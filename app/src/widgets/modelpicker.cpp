@@ -155,7 +155,9 @@ void ModelPicker::buildPopup() {
             action->setCheckable(true);
             action->setChecked(id == m_engine);
         }
-        menu->popup(m_engineRow->mapToGlobal(QPoint(0, m_engineRow->height() + 2)));
+        m_engineRow->setDown(true);   // the row stays lit while its list is open, like a menu's own submenu row
+        connect(menu, &QMenu::aboutToHide, m_engineRow, [this] { m_engineRow->setDown(false); });
+        menu->popup(enginesPosition(menu));
     });
     setEngine(m_engine);
     m_unloadRule = new QFrame(frame);
@@ -179,6 +181,23 @@ void ModelPicker::buildPopup() {
         hidePopup();
         emit unloadRequested();
     });
+}
+
+// Beside the list, its first engine level with the row that opened it. Near the bottom of the window it grows
+// upwards from the list's own bottom edge instead, and without room on the right it opens on the left.
+// The two always touch: a Wayland compositor closes a popup that does not touch its parent as soon as it opens.
+QPoint ModelPicker::enginesPosition(QMenu *menu) const {
+    menu->ensurePolished();
+    const QSize size = menu->sizeHint();
+    const QRect first = menu->actionGeometry(menu->actions().first());
+    const QRect list(m_popup->mapToGlobal(QPoint(0, 0)), m_popup->size());
+    const QRect row(m_engineRow->mapToGlobal(QPoint(0, 0)), m_engineRow->size());
+    const QRect room(window()->mapToGlobal(QPoint(0, 0)), window()->size());
+    int x = list.right() + 1;
+    if (x + size.width() > room.right() && list.left() - size.width() >= room.left()) x = list.left() - size.width();
+    int y = row.center().y() - first.center().y();
+    if (y + size.height() > room.bottom()) y = list.bottom() + 1 - size.height();
+    return {x, y};
 }
 
 void ModelPicker::fillList() {

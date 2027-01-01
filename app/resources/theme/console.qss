@@ -109,7 +109,7 @@ QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled, QDoubleSpinBox:disabl
 QTextEdit:disabled, QPlainTextEdit:disabled { background: transparent; color: @textMuted; }
 QComboBox::drop-down { subcontrol-origin: padding; subcontrol-position: top right; border: none; width: 30px; background: transparent; }
 QComboBox::down-arrow { image: none; }
-QComboBox QAbstractItemView { background: @surfaceFill; color: @textPrimary; border: 1px solid transparent; border-radius: 8px; padding: 4px; outline: 0; selection-background-color: @accentPrimary; selection-color: @accentText; }
+QComboBox QAbstractItemView { background: @surfaceFill; color: @textPrimary; border: 1px solid @popupBorder; border-radius: 8px; padding: 4px; outline: 0; selection-background-color: @accentPrimary; selection-color: @accentText; }
 QComboBox QAbstractItemView::item { min-height: 24px; padding: 6px 10px; border-radius: 4px; }
 QComboBox QAbstractItemView::item:hover { background: @surfaceFillHover; }
 QComboBox QAbstractItemView::item:selected { background: @surfaceFillHover; color: @textPrimary; }
@@ -131,7 +131,10 @@ QProgressBar { background: @insetBackground; border: none; text-align: center; m
 QProgressBar::chunk { background: @accentPrimary; border-radius: 4px; }
 QFrame#chatBubbleUser { background: @surfaceFillHover; border: 1px solid transparent; border-radius: 14px; }
 QFrame#chatBubbleAssistant { border-radius: 6px; background: transparent; border: none; }
-QLabel#chatBubbleText { color: @textPrimary; font-size: 14px; }
+QLabel#chatBubbleText { color: @textPrimary; font-size: 16px; }
+QTextBrowser#chatBubbleText { background: transparent; color: @textPrimary; border: none; border-radius: 0; padding: 0; font-size: 16px; }
+QPushButton#codeCopy { background: transparent; border: none; border-radius: 6px; padding: 4px 8px; min-height: 0; color: @textMuted; font-size: 12px; font-weight: 400; }
+QPushButton#codeCopy:hover, QPushButton#codeCopy:focus { background: @surfaceFillHover; color: @textPrimary; }
 QPushButton#thinkToggle { background: transparent; border: none; border-radius: 6px; padding: 0; min-height: 0; color: @textMuted; font-size: 13px; text-align: left; }
 QPushButton#thinkToggle:hover:enabled { color: @textPrimary; }
 QLabel#chatThinkingText { color: @textMuted; font-size: 13px; border: none; border-left: 2px solid @divider; padding-left: 10px; }
@@ -147,7 +150,7 @@ QStatusBar { background: @insetBackground; color: @textSecondary; font-size: 12p
 QToolTip {
     background: @surfaceFill;
     color: @textPrimary;
-    border: 1px solid transparent;
+    border: 1px solid @popupBorder;
     border-radius: 6px;
     padding: 3px 6px;
     font-family: @bodyFont;
@@ -200,12 +203,12 @@ QSpinBox::up-arrow, QDoubleSpinBox::up-arrow { image: none; }
 QSpinBox::down-arrow, QDoubleSpinBox::down-arrow { image: none; }
 /* The composer's model picker: a quiet label with a chevron (painted in the right padding) and an upward list. */
 QPushButton#conversationModelPicker { padding: 6px 30px 6px 12px; min-height: 20px; font-weight: 500; }
-QFrame#modelPickerPopup { background: @surfaceFill; border: 1px solid transparent; border-radius: 12px; }
+QFrame#modelPickerPopup { background: @surfaceFill; border: 1px solid @popupBorder; border-radius: 12px; }
 QListWidget#modelPickerList { background: transparent; border: none; outline: 0; padding: 0; }
 QListWidget#modelPickerList::item { color: @textPrimary; padding: 6px 8px; border-radius: 6px; }
 QListWidget#modelPickerList::item:selected, QListWidget#modelPickerList::item:hover { background: @surfaceFillHover; color: @textPrimary; }
 QFrame#modelPickerRule { background: @divider; border: none; }
-QPushButton#modelPickerUnload, QPushButton#modelPickerEngine { padding: 6px 8px; font-weight: 400; color: @textSecondary; }
+QPushButton#modelPickerUnload, QPushButton#modelPickerEngine { padding: 6px 8px 6px 30px; font-weight: 400; color: @textSecondary; }
 QPushButton[conversationIcon="true"] {
     background: transparent; border: none; padding: 0;
 }
@@ -284,7 +287,8 @@ QListWidget#historyList:focus { border: none; }
 QLabel#historyNotice { color: @statusWarning; font-size: 11px; padding: 4px 10px; }
 
 /* Quiet popover surfaces and full-size native keyboard targets. */
-QMenu { background: @surfaceFill; color: @textPrimary; border: 1px solid transparent; border-radius: 8px; padding: 4px; }
+/* Popups (menus, dropdown lists, tooltips) are outlined, or they melt into the panel they open over. */
+QMenu { background: @surfaceFill; color: @textPrimary; border: 1px solid @popupBorder; border-radius: 8px; padding: 4px; }
 QMenu::item { padding: 7px 14px; margin: 1px 2px; border-radius: 5px; }
 QMenu::item:selected { background: @surfaceFillHover; color: @textPrimary; }
 QMenu::item:disabled { color: @textMuted; }
@@ -1022,7 +1026,7 @@ QLabel#homeDevice { font-size: 11px; color: @textSecondary; }
 
 /* ── Search palette (title-bar search, open) ───────────────────────────── */
 QFrame#searchPalette { background: transparent; border: none; }
-QFrame#searchPaletteCard { background: @surfaceFill; border: 1px solid transparent; border-radius: 12px; }
+QFrame#searchPaletteCard { background: @surfaceFill; border: 1px solid @popupBorder; border-radius: 12px; }
 QWidget#searchPaletteInputRow, QWidget#searchPaletteKinds, QWidget#searchPaletteFooter, QWidget#searchPaletteResults, QScrollArea#searchPaletteScroll { background: transparent; }
 QWidget#searchPaletteKinds { border-bottom: 1px solid @divider; }
 QWidget#searchPaletteFooter { border-top: 1px solid @divider; }
@@ -1114,7 +1118,7 @@ QLabel#hubDetailMeta { color: @textSecondary; font-size: 13px; }
 QLabel#hubGlanceKey { color: @textMuted; font-size: 12px; }
 
 /* Status bar downloads popover (Task 5.3). */
-QFrame#downloadsPopover { background: @surfaceFill; border: 1px solid transparent; border-radius: 10px; }
+QFrame#downloadsPopover { background: @surfaceFill; border: 1px solid @popupBorder; border-radius: 10px; }
 QLabel#downloadsPopoverTitle { color: @textPrimary; font-size: 13px; font-weight: 500; }
 QLabel#downloadsPopoverName { color: @textPrimary; font-size: 12px; }
 QLabel#downloadsPopoverMeta { color: @textMuted; font-size: 11px; }
@@ -1153,6 +1157,12 @@ QMenu#profileMenu { border-radius: 10px; }
 /* Chat header (C1): the adapter chip leaves room for its chevron; the context ring is a quiet chip. */
 QPushButton#chatAdapterChip { padding-right: 26px; }
 QFrame#contextRing { background: @fieldFill; border-radius: 8px; }
+QFrame#contextRing:focus { background: @fieldFillHover; }
+/* Settings > Chat > Archived chats. */
+QWidget#archivedChats { background: transparent; }
+QLabel#archivedChatsEmpty { color: @textSecondary; font-size: 13px; }
+QFrame#archivedChatRow { background: transparent; border: none; border-top: 1px solid @divider; border-radius: 0; }
+QFrame#archivedChatRow[first="true"] { border-top: none; }
 QLabel#contextRingText { background: transparent; color: @textSecondary; font-size: 12px; }
 /* Chat composer row (C2). */
 QLabel#composerHint { background: transparent; color: @textMuted; font-size: 12px; }

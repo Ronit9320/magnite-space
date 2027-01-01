@@ -9,7 +9,7 @@
 #include <QUrl>
 #include <QVariant>
 
-// Model replies are Markdown (**bold**, lists, `code`). The bubble renders them with Qt's Markdown
+// Model replies are Markdown (**bold**, lists, `code`). ReplyView renders them with Qt's Markdown
 // support; prepare() adjusts the text first so it reads the way a chat reply should.
 namespace MarkdownText {
 
@@ -33,11 +33,6 @@ inline Fence fence(const QString &line) {
     return f;
 }
 
-inline bool isListItem(const QString &line) {
-    static const QRegularExpression item(QStringLiteral("^\\s*([-*+]|\\d+[.)])\\s"));
-    return item.match(line).hasMatch();
-}
-
 inline int runLength(const QString &line, int from) {
     int to = from;
     while (to < line.size() && line.at(to) == line.at(from)) ++to;
@@ -52,6 +47,13 @@ inline int codeEnd(const QString &line, int from, int run) {
         i += qMax(1, length);
     }
     return -1;
+}
+
+// Whether a line starts a block of its own (list item, heading, quote, rule, table row) instead of going on
+// with the sentence above it.
+inline bool startsBlock(const QString &line) {
+    static const QRegularExpression block(QStringLiteral("^\\s*([-*+]\\s|\\d+[.)]\\s|#{1,6}\\s|>|={2,}\\s*$|-{2,}\\s*$|[*_]{3,}\\s*$)"));
+    return line.contains(QLatin1Char('|')) || block.match(line).hasMatch();
 }
 
 // Raw HTML in a reply is shown as typed, not rendered: "\<" is a literal "<" in Markdown. An image becomes a
@@ -121,23 +123,37 @@ inline bool interpretsMarkup(const QString &markdown) {
 }
 } // namespace detail
 
+// Ends a line that a plain line break follows. Qt's reader gives each such line a paragraph of its own, as after
+// a blank line; ReplyView finds this mark and joins them again. (A kind of space, so "**Note:**" before it still
+// reads as bold.)
+inline constexpr QChar kLineBreak{0x200A};
+
 // - single newlines become line breaks (Markdown would join them into one line);
-// - a blank line between paragraphs keeps one line of space (Qt draws no paragraph gap);
+// - several blank lines count as one (the reply's layout spaces its paragraphs);
+// - two code blocks that touch are kept apart;
 // - raw HTML tags are shown literally, and images as links: a reply never opens a file or an address.
 // Code fences are left exactly as they are.
 inline QString prepare(const QString &text) {
     QStringList lines = text.split(QLatin1Char('\n'));
     QStringList out;
     detail::Fence open;
+    int closed = -1;   // the line in `out` that closed the last code block
     for (int i = 0; i < lines.size(); ++i) {
         const QString &line = lines.at(i);
         const detail::Fence mark = detail::fence(line);
         if (open.length) {
-            if (mark.bare && mark.mark == open.mark && mark.length >= open.length) open = {};
+            if (mark.bare && mark.mark == open.mark && mark.length >= open.length) {
+                open = {};
+                closed = int(out.size());
+            }
             out << line;
             continue;
         }
         if (mark.length) {
+            // Two code blocks with nothing between them would read as one: an empty paragraph parts them.
+            int before = int(out.size()) - 1;
+            while (before >= 0 && out.at(before).trimmed().isEmpty()) --before;
+            if (closed >= 0 && before == closed) out << QString() << QStringLiteral("&nbsp;") << QString();
             open = mark;
             out << line;
             continue;
@@ -147,9 +163,7 @@ inline QString prepare(const QString &text) {
             int next = i;
             while (next < lines.size() && lines.at(next).trimmed().isEmpty()) ++next;
             if (i > 0 && !lines.at(i - 1).trimmed().isEmpty() && next < lines.size()) {
-                const bool looseList = detail::isListItem(lines.at(i - 1)) && detail::isListItem(lines.at(next));
                 out << QString();
-                if (!looseList) out << QStringLiteral("&nbsp;") << QString();
                 i = next - 1;
             } else {
                 out << line;
@@ -157,9 +171,15 @@ inline QString prepare(const QString &text) {
             continue;
         }
         QString prepared = detail::neutralize(line);
-        if (i + 1 < lines.size() && !lines.at(i + 1).trimmed().isEmpty() && !detail::fence(lines.at(i + 1)).length &&
-            !prepared.endsWith(QLatin1String("  ")))
-            prepared += QLatin1String("  ");
+        if (i + 1 < lines.size() && !lines.at(i + 1).trimmed().isEmpty() && !detail::fence(lines.at(i + 1)).length) {
+            static const QRegularExpression heading(QStringLiteral("^\\s*#{1,6}\\s"));
+            const bool goesOn = !detail::startsBlock(lines.at(i + 1)) && !line.contains(QLatin1Char('|')) && !heading.match(line).hasMatch();
+            if (goesOn) {
+                while (prepared.endsWith(QLatin1Char(' '))) prepared.chop(1);
+                prepared += kLineBreak;
+            }
+            if (!prepared.endsWith(QLatin1String("  "))) prepared += QLatin1String("  ");
+        }
         out << prepared;
     }
     QString result = out.join(QLatin1Char('\n'));

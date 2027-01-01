@@ -64,8 +64,9 @@ The implementation in `app/src/theme.h`, `app/resources/theme/console.qss`, and
 consistent with it. The app runs on Fusion everywhere, and the top of `console.qss`
 is a base layer that makes every frame and scroll area borderless, so new widgets
 need no `setFrameShape(QFrame::NoFrame)`. Fields, buttons and cards have no outline;
-lines between regions use the `@divider` token (`Theme::divider()`), never
-`@surfaceBorder`. `--ui-check` fails on any frame still drawn by the platform style.
+only what floats above the page does (menus, dropdown lists, tooltips, popovers: `@popupBorder`,
+and `widgets/popupstyle.h` gives every such window its round corners). Lines between regions use the
+`@divider` token (`Theme::divider()`), never `@surfaceBorder`. `--ui-check` fails on any frame still drawn by the platform style.
 Boolean settings use the shared `ToggleSwitch` in
 `app/src/widgets/toggleswitch.h`; it preserves native checked-state and keyboard
 behavior while drawing the themed track and thumb. Use shared `Button`,
