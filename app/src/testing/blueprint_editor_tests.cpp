@@ -1456,6 +1456,46 @@ void checkInspector(BlueprintPreview &preview) {
     preview.deleteBlueprint("inspect-check");
 }
 
+// What a beginner types finds the node first, where Enter adds it.
+void checkNodeSearch() {
+    BackendClient offline;
+    BlueprintPreview live(offline, nullptr);
+    const auto results = [&](const QString &query) {
+        QStringList found;
+        for (const auto &[group, entries] : BlueprintLibraryDock::groups(live, query, {}))
+            for (const auto &entry : entries) found << entry.operation;
+        return found;
+    };
+    const QList<QPair<QString, QString>> wanted{
+        {"pdf", "search"}, {"search my documents", "search"}, {"find", "search"}, {"ask my pdf", "search"},
+        {"contract", "search"}, {"rag", "search"}, {"docs", "search"}, {"question", "input"}, {"user input", "input"},
+        {"ask a question", "input"}, {"text box", "input"}, {"if", "branch"}, {"condition", "branch"},
+        {"loop", "for-each"}, {"repeat", "for-each"}, {"for each", "for-each"}, {"ai", "generate"}, {"chat", "generate"},
+        {"llm", "generate"}, {"translate", "generate"}, {"translate to hindi", "generate"}, {"rewrite", "generate"},
+        {"think", "reason"}, {"show answer", "output"}, {"result", "output"}, {"folder", "read-files"},
+        {"read files", "read-files"}, {"save file", "write-file"}, {"math", "calculate"}, {"today", "now"},
+        {"website", "open"}, {"terminal", "run-command"}, {"fine tune", "train-lora"}, {"regex", "extract"},
+        {"average", "summarize"}, {"fixed text", "constant"}};
+    for (const auto &[query, operation] : wanted) {
+        const auto found = results(query);
+        check(found.value(0) == operation,
+              qUtf8Printable(QString("searching \"%1\" puts %2 first (%3)").arg(query, operation, found.mid(0, 3).join(", "))));
+    }
+    check(results("pdf").contains("read-files"), "pdf also finds Read files");
+    check(results("summarize").contains("generate"), "summarize also finds the model step");
+    check(!results("ai").contains("constant") && !results("ai").contains("compare"), "ai does not match inside other words");
+    check(results("zebra").isEmpty(), "a word no node knows finds nothing");
+    // Dropping a wire narrows the nodes; the best of those still comes first.
+    const auto some = BlueprintLibraryDock::groups(live, "pdf", {}, [](const BlueprintLibraryDock::Entry &entry) {
+        return entry.operation != "search";
+    });
+    check(!some.isEmpty() && some.first().second.first().operation == "read-files", "left-out nodes do not decide the order");
+    for (const auto &[group, entries] : BlueprintLibraryDock::groups(live, {}, {}))
+        for (const auto &entry : entries)
+            if (!entry.operation.isEmpty() && results(live.operation(entry.operation)["label"].toString()).value(0) != entry.operation)
+                check(false, qUtf8Printable("searching a node's own name finds it first: " + entry.operation));
+}
+
 void checkLibrary(BlueprintPreview &preview) {
     Theme::setDark(true);
     using Entry = BlueprintLibraryDock::Entry;
@@ -1501,8 +1541,9 @@ void checkLibrary(BlueprintPreview &preview) {
     check(ops["sources"].contains("input") && ops["sources"].contains("dataset-rows") && ops["transform"].contains("count"),
           "operations are grouped by family");
     const auto json = BlueprintLibraryDock::groups(preview, "parse text", {});
-    check(json.size() == 1 && json.first().second.size() == 1 && json.first().second.first().operation == "parse-json",
-          "search filters operations by label and detail");
+    check(!json.isEmpty() && json.first().second.first().operation == "parse-json",
+          "search ranks a match in the name above one in the description");
+    checkNodeSearch();
     const auto transforms = BlueprintLibraryDock::groups(preview, {}, "transform");
     check(transforms.size() == 1 && transforms.first().first == "transform", "a family chip shows only that family");
     const bool hadSaved = !preview.nodeLibrary().isEmpty();

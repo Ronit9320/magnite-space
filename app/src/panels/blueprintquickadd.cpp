@@ -248,16 +248,12 @@ void BlueprintQuickAdd::dismiss() {
 
 void BlueprintQuickAdd::refresh() {
     m_list->clear();
-    for (const auto &[group, entries] : BlueprintLibraryDock::groups(m_preview, m_search->text().trimmed(), {})) {
-        QList<BlueprintLibraryDock::Entry> shown;
-        for (const auto &entry : entries)
-            if (!m_filter || m_filter(entry)) shown.append(entry);
-        if (shown.isEmpty()) continue;
+    for (const auto &[group, entries] : BlueprintLibraryDock::groups(m_preview, m_search->text().trimmed(), {}, m_filter)) {
         auto *header = new QListWidgetItem(group == BlueprintLibraryDock::savedGroup
             ? QString(BlueprintLibraryDock::savedGroup) : BlueprintStyle::familyLabel(group), m_list);
         header->setFlags(Qt::NoItemFlags);
         header->setData(GroupRole, true);
-        for (const auto &entry : shown) {
+        for (const auto &entry : entries) {
             const auto spec = m_preview.operation(entry.operation.isEmpty()
                 ? BlueprintPreview::operationId(entry.savedNode) : entry.operation);
             const auto kind = spec["kind"].toString(entry.savedNode["kind"].toString());

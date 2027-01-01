@@ -1,5 +1,6 @@
 #include "panels/blueprintlibrarydock.h"
 
+#include "panels/blueprintdetails.h"
 #include "panels/blueprintpreview.h"
 #include "panels/hubdetailpage.h"
 #include "theme.h"
@@ -19,14 +20,44 @@
 #include <QListWidget>
 #include <QMimeData>
 #include <QMouseEvent>
+#include <QRegularExpression>
 #include <QScrollArea>
+#include <QSet>
 #include <QSignalBlocker>
 #include <QStackedWidget>
 #include <QVBoxLayout>
+#include <algorithm>
+#include <utility>
 #include <functional>
 
 namespace {
 const QStringList kExampleOperations{"selector", "extractor", "lookup", "pricing"};
+
+// Lower-case words, with a plural "s" taken off so "documents" and "document" are the same word.
+QStringList wordsOf(const QString &text) {
+    static const QRegularExpression separator("[^\\p{L}\\p{N}]+");
+    auto words = text.toLower().split(separator, Qt::SkipEmptyParts);
+    for (auto &word : words)
+        if (word.size() > 3 && word.endsWith('s') && !word.endsWith("ss")) word.chop(1);
+    return words;
+}
+
+// What a search asks for, without the words that say nothing about a node ("search my documents").
+QStringList queryWords(const QString &query) {
+    static const QSet<QString> filler{"a", "an", "the", "my", "me", "i", "to", "of", "for", "from", "with", "and",
+                                      "in", "on", "it", "is", "this", "that", "some", "please"};
+    const auto words = wordsOf(query);
+    QStringList asked;
+    for (const auto &word : words) if (!filler.contains(word)) asked << word;
+    return asked.isEmpty() ? words : asked;
+}
+
+// weight for the same word, half of it for a word that begins with what was typed, else 0.
+double wordScore(const QString &word, const QStringList &words, double weight) {
+    if (words.contains(word)) return weight;
+    for (const auto &candidate : words) if (candidate.startsWith(word)) return weight / 2;
+    return 0;
+}
 
 QLabel *text(const QString &value, const char *style, bool wrap = false) {
     auto *label = new QLabel(value);
@@ -114,33 +145,63 @@ BlueprintLibraryDock::Entry BlueprintLibraryDock::Entry::fromJson(const QByteArr
 }
 
 QList<QPair<QString, QList<BlueprintLibraryDock::Entry>>> BlueprintLibraryDock::groups(
-    const BlueprintPreview &preview, const QString &query, const QString &family) {
-    const auto matches = [&](const QString &label, const QString &detail) {
-        return query.isEmpty() || label.contains(query, Qt::CaseInsensitive) || detail.contains(query, Qt::CaseInsensitive);
+    const BlueprintPreview &preview, const QString &query, const QString &family,
+    const std::function<bool(const Entry &)> &accepts) {
+    struct Found { QString group; Entry entry; double score; int matched; };
+    const auto asked = queryWords(query);
+    QList<Found> found;
+    int most = 0;  // the most query words any node matches
+    const auto add = [&](const QString &group, const Entry &entry, const QString &label, const QString &detail,
+                         const QStringList &keywords) {
+        if (accepts && !accepts(entry)) return;
+        Found item{group, entry, 0, 0};
+        if (!asked.isEmpty()) {
+            const auto names = wordsOf(label), details = wordsOf(detail), everyday = wordsOf(keywords.join(' '));
+            for (const auto &word : asked) {
+                const double best = qMax(qMax(wordScore(word, names, 6), wordScore(word, everyday, 4)), wordScore(word, details, 1));
+                item.score += best;
+                item.matched += best > 0;
+            }
+            // The words together are a stronger sign than each alone: "user input", "fine tune".
+            const auto phrase = asked.join(' ');
+            for (const auto &keyword : keywords) if (wordsOf(keyword).join(' ') == phrase) { item.score += 3; break; }
+            const auto name = names.join(' ');
+            if (name.startsWith(phrase)) item.score += name == phrase ? 4 : 3;
+            if (!item.matched) return;
+            most = qMax(most, item.matched);
+        }
+        found.append(item);
     };
-    QHash<QString, QList<Entry>> byFamily;
+    const auto docs = BlueprintDetails::docs();
     for (const auto &value : preview.fixtures()["operations"].toArray()) {
         const auto spec = value.toObject();
         const auto id = spec["id"].toString();
         if (spec["legacyOnly"].toBool() || kExampleOperations.contains(id)) continue;
         const auto group = BlueprintStyle::nodeFamily(spec["kind"].toString());
         if (!family.isEmpty() && family != group) continue;
-        if (!matches(spec["label"].toString(), spec["detail"].toString())) continue;
-        byFamily[group].append({id, {}, {}, {}});
+        add(group, {id, {}, {}, {}}, spec["label"].toString(), spec["detail"].toString(),
+            docs[id].toObject()["keywords"].toVariant().toStringList());
     }
-    QList<QPair<QString, QList<Entry>>> result;
-    for (const auto &group : BlueprintStyle::families())
-        if (!byFamily.value(group).isEmpty()) result.append({group, byFamily.value(group)});
-    if (family.isEmpty() || family == savedGroup) {
-        QList<Entry> saved;
+    if (family.isEmpty() || family == savedGroup)
         for (const auto &value : preview.nodeLibrary()) {
             const auto entry = value.toObject();
             const auto node = entry["node"].toObject();
             const auto spec = preview.operation(BlueprintPreview::operationId(node));
-            if (!matches(entry["name"].toString(), spec["label"].toString())) continue;
-            saved.append({{}, node, entry["id"].toString(), entry["name"].toString()});
+            add(savedGroup, {{}, node, entry["id"].toString(), entry["name"].toString()}, entry["name"].toString(),
+                spec["label"].toString(), {});
         }
-        if (!saved.isEmpty()) result.append({savedGroup, saved});
+    // Every word has to match, unless no node matches them all ("translate Hindi" still finds the model).
+    found.removeIf([most](const Found &item) { return item.matched < most; });
+    std::stable_sort(found.begin(), found.end(), [](const Found &a, const Found &b) { return a.score > b.score; });
+
+    QStringList order;  // library order, or the order of each group's best match
+    if (asked.isEmpty()) order = BlueprintStyle::families() << savedGroup;
+    else for (const auto &item : std::as_const(found)) if (!order.contains(item.group)) order << item.group;
+    QList<QPair<QString, QList<Entry>>> result;
+    for (const auto &group : std::as_const(order)) {
+        QList<Entry> entries;
+        for (const auto &item : std::as_const(found)) if (item.group == group) entries.append(item.entry);
+        if (!entries.isEmpty()) result.append({group, entries});
     }
     return result;
 }

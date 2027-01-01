@@ -52,7 +52,8 @@ Every node, old and new, is built from the same six parts. A new node is "done" 
    One approval is one exact action (path, folder, command).
 6. **Editor mirror** (`app/src/panels/…`). A catalog entry in `BlueprintPreview` (title, one-line
    description, default ports, settings spec), inspector fields in `BlueprintNodeFields`, the API mapping
-   in `blueprintbackend.cpp`, a `node-docs.json` entry for the details window, a family and icon in
+   in `blueprintbackend.cpp`, a `node-docs.json` entry for the details window (with the everyday
+   `keywords` the node search matches), a family and icon in
    `BlueprintStyle`, and editor/live checks.
 
 ### Rules that make a node universal

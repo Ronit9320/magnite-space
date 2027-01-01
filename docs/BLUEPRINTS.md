@@ -83,7 +83,9 @@ the whole document”.
 ## Build and run a workflow
 
 1. Open **Add node** on the canvas, or pick a card from the node library on the
-   left (search it, or press `/`). **Saved** holds reusable copies of configured
+   left (search it, or press `/`). Everyday words work in the search: `pdf` finds
+   Search documents, `question` finds Read run input, `if` finds Branch and `loop`
+   finds For each item. **Saved** holds reusable copies of configured
    nodes; right-click a node and choose **Save to node library…** to add one.
    Click an output dot and then a matching input dot, or right-click
    a node and choose **Connect ports…**. Expand a node in **Workflow nodes** to see incoming

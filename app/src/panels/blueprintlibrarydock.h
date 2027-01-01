@@ -5,6 +5,7 @@
 #include <QList>
 #include <QPair>
 #include <QWidget>
+#include <functional>
 
 class BlueprintPreview;
 class QButtonGroup;
@@ -32,9 +33,12 @@ public:
     explicit BlueprintLibraryDock(BlueprintPreview &preview, QWidget *parent = nullptr);
 
     // Library entries grouped by family (BlueprintStyle::families() order, then Saved).
-    // Legacy and order-example operations are left out; empty groups are omitted.
+    // Legacy and order-example operations are left out; empty groups are omitted. A query matches whole words or
+    // their beginnings in a node's name, its description and its everyday keywords (node-docs.json), and puts the
+    // best match first: the first entry of the first group. accepts can leave entries out.
     static QList<QPair<QString, QList<Entry>>> groups(const BlueprintPreview &preview, const QString &query,
-                                                      const QString &family);
+                                                      const QString &family,
+                                                      const std::function<bool(const Entry &)> &accepts = {});
     // The row title an entry shows: the operation's label, or the saved node's name.
     static QString title(const BlueprintPreview &preview, const Entry &entry);
 
