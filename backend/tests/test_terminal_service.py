@@ -29,10 +29,11 @@ class ServiceTests(unittest.TestCase):
         self.command = [sys.executable, "-m", "backend.main", "--home", str(self.home)]
 
     @contextmanager
-    def launch(self, mode, *, timeout=60):
+    def launch(self, mode, *, timeout=60, discovery=True):
         # On Windows the venv executable can be a redirector which waits for
         # the real interpreter. Only accept a PID in this launch's process tree.
-        with tempfile.TemporaryFile() as log:
+        logfile = self.home.parent / "startup.log"
+        with logfile.open("w+b") as log:
             proc = subprocess.Popen([*self.command, "--" + mode], stdout=log, stderr=log,
                                     env=dict(os.environ, MAGNITE_API_TOKEN="desktop-test"))
             launcher = psutil.Process(proc.pid)
@@ -40,7 +41,13 @@ class ServiceTests(unittest.TestCase):
             try:
                 deadline = time.monotonic() + timeout
                 while time.monotonic() < deadline and proc.poll() is None:
-                    if self.path.exists():
+                    if not discovery:
+                        match = re.search(rb"backend starting on (http://127\.0\.0\.1:\d+)\s",
+                                          logfile.read_bytes())
+                        if match:
+                            yield proc, launcher, {"url": match[1].decode()}, log
+                            return
+                    elif self.path.exists():
                         record = json.loads(self.path.read_text())
                         published = record["pid"]
                         if published == proc.pid:
@@ -90,6 +97,58 @@ class ServiceTests(unittest.TestCase):
             endpoint.check_home(self.home)
             self.assertEqual(create.call_count, 1)
         endpoint_windows.check(self.home, private=True, inherit=True)
+
+    def assert_desktop_only(self):
+        with self.launch("desktop", discovery=False) as (proc, _, record, log):
+            self.assertFalse(self.path.exists())
+            with httpx.Client(base_url=record["url"], trust_env=False) as client:
+                self.assertEqual(client.get("/health").status_code, 401)
+                client.headers["Authorization"] = "Bearer desktop-test"
+                self.assertEqual(client.get("/health").status_code, 200)
+                self.assertEqual(client.post("/_desktop/shutdown").status_code, 200)
+            self.assertEqual(proc.wait(20), 0)
+            log.seek(0)
+            output = log.read()
+            self.assertFalse(b"desktop-test" in output)
+            self.assertIn(b"terminal discovery disabled", output)
+        result = subprocess.run([*self.command, "--serve"], capture_output=True, timeout=60)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(self.path.exists())
+
+    @unittest.skipUnless(os.name == "posix", "POSIX permissions")
+    def test_desktop_group_writable(self):
+        self.home.mkdir()
+        self.home.chmod(0o775)
+        self.assert_desktop_only()
+
+    @unittest.skipUnless(os.name == "posix", "POSIX links")
+    def test_desktop_link(self):
+        target = self.home.with_name("target")
+        target.mkdir(mode=0o700)
+        self.home.symlink_to(target)
+        self.assert_desktop_only()
+        self.home /= "child"
+        self.path = self.home / "run/backend.json"
+        self.command[-1] = str(self.home)
+        self.assert_desktop_only()
+
+    @unittest.skipUnless(os.name == "nt", "Windows inherited permissions")
+    def test_desktop_inherited_write_grant(self):
+        parent = self.home.parent / "volume"
+        parent.mkdir()
+        # Inherit a modify grant for an unrelated, synthetic account.
+        subprocess.run(["icacls", str(parent), "/grant",
+                        "*S-1-5-21-123456789-234567890-345678901-1234:(OI)(CI)(IO)M"], check=True)
+        self.home = parent / "existing"
+        self.home.mkdir()
+        self.path = self.home / "run/backend.json"
+        self.command[-1] = str(self.home)
+        self.assert_desktop_only()
+
+    def test_desktop_network_home(self):
+        self.command = [sys.executable, "-c", "from backend import endpoint, main; "
+                        "endpoint._network_home = lambda home: True; main.main()", "--home", str(self.home)]
+        self.assert_desktop_only()
 
     def test_authenticated_stop(self):
         for mode in ("desktop", "serve"):

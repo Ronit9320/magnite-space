@@ -8,31 +8,31 @@ import sys
 
 class Failure(Exception):
     def __init__(self, status, code, message):
-        super().__init__(message)
+        super().__init__(safe_text(message))
         self.status = status
         self.code = code
         self.local = None
 
 
+def display_text(value: str) -> str:
+    return re.sub(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]", "", value)
+
+
 def safe_text(value: str) -> str:
-    text = re.sub(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]", "", value)
+    text = display_text(value)
     return re.sub(r"(?i)\bBearer\s+\S+|\bhf_[a-z0-9_-]+", "[redacted]", text)
 
 
 def sanitize(value, *tokens):
     if isinstance(value, str):
-        value = safe_text(value)
+        value = display_text(value)
         for token in tokens:
             value = value.replace(token, "[redacted]")
         return value
     if isinstance(value, float) and not math.isfinite(value):
         raise ValueError
     if isinstance(value, dict):
-        return {
-            sanitize(k, *tokens): sanitize(v, *tokens)
-            for k, v in value.items()
-            if not re.search(r"(?i)token|authorization|password|secret|api[_-]?key", k)
-        }
+        return {sanitize(k, *tokens): sanitize(v, *tokens) for k, v in value.items()}
     if isinstance(value, list):
         return [sanitize(v, *tokens) for v in value]
     return value
@@ -43,7 +43,7 @@ def emit(data, as_json, lines):
         print(json.dumps({"version": 1, "data": data}, allow_nan=False))
     else:
         for label, value in lines:
-            print(safe_text(f"{label:<22} {value if value is not None else 'unknown'}"))
+            print(display_text(f"{label:<22} {value if value is not None else 'unknown'}"))
 
 
 def report(error, as_json):

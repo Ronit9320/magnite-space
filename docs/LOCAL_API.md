@@ -33,6 +33,10 @@ The data folder comes from `--home`, then `MAGNITE_HOME`, then `~/.magnite`
 on Linux/macOS or `%APPDATA%/Magnite` on Windows. After listening, the owner
 atomically publishes `run/backend.json` with `url`, `token`, `pid`, `version`
 and `mode` (desktop or serve). See [credential handling](../SECURITY.md).
+If the endpoint cannot be published safely, `--serve` fails. The desktop
+logs a warning and continues without discovery, using its authenticated
+launcher connection. Both modes still require the data directory lock.
+Clients ignore unknown record fields and strictly validate the required ones.
 Clients must verify private ownership, permissions, a matching live process
 and the exact origin `http://127.0.0.1:<port>` before sending credentials.
 Disable proxies and redirects, probe authenticated `GET /inference/status`
