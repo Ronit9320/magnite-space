@@ -469,11 +469,13 @@ void ConversationRunPanel::rebuildTranscript() {
                     return item["status"] == "completed" || item["outcome"] == "nonzero_exit" ||
                            item["outcome"] == "timed_out";
                 });
-                body->addWidget(wrapped(caption, "cardMeta"));
                 if (m_preview->live() && run["details"].toBool() && !ran)
                     body->addWidget(wrapped("No actions ran. Nothing on your computer was changed or checked "
                                             "for this reply.", "blueprintWarning"));
                 addChatBubble(body, ChatBubble::Assistant, run["result"].toString());
+                auto *author = wrapped(caption, "replyMeta");   // below the reply, in line with its text, as in Chat
+                author->setContentsMargins(15, 0, 0, 0);
+                body->addWidget(author);
             } else if (!run["result"].isUndefined()) {
                 body->addWidget(label("Result", "headingLabel"));
                 auto *text = wrapped(BlueprintPreview::jsonText(run["result"]), "blueprintCode");

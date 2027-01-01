@@ -40,7 +40,7 @@ public:
     void setResendable(bool resendable) { m_resendable = resendable; }
     // Reply rows only: whether the retry button is offered (it is shown, and usable, only on the latest reply).
     void setRetryAvailable(bool available);
-    // C6: "Qwen3-0.6B · 41 tok/s" at the right of a reply's actions.
+    // C6: "Qwen3-0.6B + my-adapter · 41 tok/s" under the reply, after its actions; long names are shortened in the middle.
     void setReplyMeta(const QString &text);
     // Turns only the version arrows on or off (they also stay off while an editor is open elsewhere).
     void setSwitcherEnabled(bool enabled);

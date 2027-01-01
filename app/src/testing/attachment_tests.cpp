@@ -98,7 +98,7 @@ struct AttachService : QTcpServer {
                     QByteArray body = "{}", type = "application/json";
                     int status = 200;
                     if (path == "/inference/status") {
-                        body = loaded ? R"({"engine":{"name":"torch","description":"Local · torch"},"loaded_model":"studio/sample-model"})"
+                        body = loaded ? R"({"engine":{"name":"torch","description":"Local · torch"},"loaded_model":"studio/sample-model","active_adapter_id":"a1","active_adapter":"my-tone"})"
                                       : R"({"engine":null,"loaded_model":null})";
                     } else if (path == "/inference/unload") {
                         loaded = false;
@@ -288,7 +288,9 @@ int runAttachmentChecks() {
     check(bubbleClean && rowChips(chat.get()) == 2, "the sent message shows two chips, not the file text");
     capture(chat.get(), "chat-sent-with-files");
 
-    // Saved chat round trip.
+    // Saved chat round trip, once the reply is finished.
+    check(waitUntil([&] { auto *meta = chat->findChild<QLabel *>("replyMeta"); return meta && meta->isVisibleTo(chat.get()); }),
+          "the finished reply names its model");
     chat->flushSave();
     const QString id = chat->currentChatId();
     auto reopened = std::make_unique<ChatPanel>();
@@ -299,6 +301,27 @@ int runAttachmentChecks() {
     check(!id.isEmpty() && reopened->openChat(id), "the chat with attachments is saved and reopens");
     pump(100);
     check(rowChips(reopened.get()) == 2, "a reopened chat still shows the attachment chips");
+
+    // Each reply keeps the name of what wrote it. Chats saved before that show none, also when opened right after one that has it.
+    const auto metas = [](QWidget *root) {
+        QStringList shown;
+        for (auto *label : root->findChildren<QLabel *>("replyMeta")) if (label->isVisibleTo(root)) shown << label->text();
+        return shown;
+    };
+    check(metas(reopened.get()).size() == 1 && metas(reopened.get()).first().startsWith("sample-model + my-tone"),
+          "a reopened chat names the model and adapter of its reply: " + metas(reopened.get()).join(" | "));
+    capture(reopened.get(), "chat-reopened-model");
+    if (const auto saved = store.load(id)) {
+        const auto author = saved->author(saved->lastOnPath());
+        check(author.model == "sample-model" && author.adapter == "my-tone" && !QJsonDocument(saved->messages().last()).toJson().contains("my-tone"),
+              "the chat file holds the names, and they are not sent to the model");
+    }
+    ChatTree before;
+    before.addChild(before.addChild(ChatTree::kRoot, "user", "old question"), "assistant", "old answer");
+    const QString oldId = store.create();
+    check(!before.toJson()["nodes"].toArray().last().toObject().contains("author") && store.save(oldId, before) && reopened->openChat(oldId), "a chat without model names opens");
+    pump(100);
+    check(metas(reopened.get()).isEmpty(), "and shows no model on its replies: " + metas(reopened.get()).join(" | "));
 
     // ChatTree: old files without the field open; a malformed field is rejected.
     ChatTree tree;

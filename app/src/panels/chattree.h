@@ -60,11 +60,21 @@ public:
     QJsonArray attachments(NodeId id) const { return valid(id) ? node(id).attachments : QJsonArray(); }
     void setAttachments(NodeId id, const QJsonArray &attachments) { if (valid(id)) node(id).attachments = attachments; }
 
+    // What wrote an assistant message: names as the app showed them then, so they stay readable once the model is
+    // gone. Empty for replies saved before this was recorded. Never sent to a model.
+    struct Author {
+        QString model, adapter;
+        int speed = 0;                     // tokens per second; 0 when it was not measured
+        bool operator==(const Author &) const = default;
+    };
+    Author author(NodeId id) const { return valid(id) ? node(id).author : Author(); }
+    void setAuthor(NodeId id, const Author &author) { if (valid(id)) node(id).author = author; }
+
     bool isEmpty() const;
     void clear();
 
     // The whole tree as plain JSON, every version included, ids preserved:
-    // {"nodes":[{id,parent,role,content,children,activeChild,notes,compaction,citations,attachments?}],"rootChildren":[…],"rootActive":id}.
+    // {"nodes":[{id,parent,role,content,children,activeChild,notes,compaction,citations,attachments?,author?}],"rootChildren":[…],"rootActive":id}.
     QJsonObject toJson() const;
     // nullopt unless the JSON is a complete, self-consistent tree (ids, parent/child links, reachability,
     // active children, roles, snapshots). Nothing half-valid is ever returned.
@@ -81,6 +91,7 @@ private:
         Compaction compaction;
         QJsonArray citations;
         QJsonArray attachments;
+        Author author;
     };
     bool valid(NodeId id) const { return id >= 1 && id <= m_nodes.size(); }
     Node &node(NodeId id) { return m_nodes[id - 1]; }
