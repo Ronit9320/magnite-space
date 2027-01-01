@@ -4,7 +4,7 @@ from pathlib import Path
 
 from .client import Client, segment
 from .files import host_file
-from .output import Failure
+from .output import Failure, safe_text
 
 
 def local_reference(ref):
@@ -35,6 +35,15 @@ def identity(record):
 def require_consent(allowed, confirm, message, code, flag):
     if not allowed and not (confirm and confirm(message)):
         raise Failure(6, code, f"{message} Confirm with {flag}.")
+
+
+def _pull_job(job: dict) -> dict:
+    """PullJob can carry worker diagnostics even on HTTP 200 or 202."""
+    result = job.copy()
+    for field in ("message", "error", "error_detail", "error_kind", "error_url"):
+        if isinstance(job.get(field), str):
+            result[field] = safe_text(job[field])
+    return result
 
 
 class Models:
@@ -98,13 +107,13 @@ class Models:
                     )
                     replace = True
             body.update(file=file, replace=replace)
-        return await self.client.request("POST", "/models/pull", body=body)
+        return _pull_job(await self.client.request("POST", "/models/pull", body=body))
 
     async def progress(self, job_id):
-        return await self.client.request("GET", f"/models/pull/{segment(job_id)}")
+        return _pull_job(await self.client.request("GET", f"/models/pull/{segment(job_id)}"))
 
     async def cancel(self, job_id):
-        return await self.client.request("POST", f"/models/pull/{segment(job_id)}/cancel")
+        return _pull_job(await self.client.request("POST", f"/models/pull/{segment(job_id)}/cancel"))
 
     async def remove(self, model_id):
         local_reference(model_id)

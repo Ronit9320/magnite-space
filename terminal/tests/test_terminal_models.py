@@ -1,5 +1,6 @@
 import httpx
 from resource_cli import ResourceCLI
+from test_terminal_client import invoke
 
 
 class ModelTests(ResourceCLI):
@@ -132,3 +133,52 @@ class ModelTests(ResourceCLI):
         self.responses["DELETE", "/models/local%3Aa"] = (204, None)
         self.cli("remove", "local:a", "--y", exit=2)
         self.assertFalse(any(m == "DELETE" for m, _, _ in self.calls))
+
+    def test_download_diagnostics_in_success_responses(self):
+        job = {
+            "id": "j",
+            "ref": "org/hf_models",
+            "source": "huggingface",
+            "status": "error",
+            "message": "Failed: Be\x1barer test_only hf_synthetic dummy-secret\x07",
+            "error": "Bearer test_only",
+            "error_detail": "hf_synthetic\x85 dummy-secret",
+            "error_kind": "token_rejected",
+            "error_url": "https://huggingface.co/help?token=hf_synthetic",
+            "metadata": {"max_tokens": 42, "message": "Bearer example"},
+        }
+        for action, arg, method, path, status in (
+            ("pull", job["ref"], "POST", "/models/pull", 202),
+            ("progress", "j", "GET", "/models/pull/j", 200),
+            ("cancel", "j", "POST", "/models/pull/j/cancel", 200),
+            ("cancel", "j", "POST", "/models/pull/j/cancel", 202),
+        ):
+            self.responses[method, path] = (status, job)
+            with self.subTest(action=action, status=status, format="json"):
+                data = self.cli(action, arg)
+                self.assertEqual(data["error"], "[redacted]")
+                self.assertEqual(data["error_detail"], "[redacted] [redacted]")
+                self.assertEqual(data["message"], "Failed: [redacted] [redacted] [redacted]")
+                self.assertEqual(data["error_url"], "https://huggingface.co/help?token=[redacted]")
+                for key in ("ref", "error_kind", "metadata"):
+                    self.assertEqual(data[key], job[key])
+            with self.subTest(action=action, status=status, format="text"):
+                code, out, err = invoke("models", action, arg)
+                self.assertEqual((code, err), (0, ""))
+                self.assertIn("Failed: [redacted] [redacted] [redacted]", out)
+                self.assertIn(job["ref"], out)
+                for secret in ("test_only", "hf_synthetic", "dummy-secret", "\x1b", "\x07"):
+                    self.assertNotIn(secret, out)
+
+    def test_download_http_failure(self):
+        self.responses["GET", "/models/pull/j"] = (
+            502,
+            {"detail": "Bearer test_only hf_synthetic dummy-secret\x1b"},
+        )
+        expected = "[redacted] [redacted] [redacted]"
+        self.assertEqual(self.cli("progress", "j", exit=1)["message"], expected)
+        self.assertEqual(invoke("models", "progress", "j"), (1, "", expected + "\n"))
+
+    def test_library_metadata_survives_display(self):
+        self.a.update(path="/data/hf_models/x.gguf", meta={"max_tokens": 42, "message": "Bearer example"})
+        self.assertEqual(self.cli("list"), [self.a])

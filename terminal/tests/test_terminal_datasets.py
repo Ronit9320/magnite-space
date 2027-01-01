@@ -87,3 +87,8 @@ class DatasetTests(ResourceCLI):
         self.responses["POST", "/datasets/ingest"] = lose
         self.cli("import", str(self.path), *self.flags, exit=4)
         self.assertEqual(sum(p == "/datasets/ingest" for _, p, _ in self.calls), 1)
+
+    def test_diagnostic_looking_sample_is_application_data(self):
+        samples = [{"text": "Bearer example hf_models"}]
+        self.preview.update(format="text", samples=samples, needs_mapping=False)
+        self.assertEqual(self.cli("inspect", str(self.path))["samples"], samples)
