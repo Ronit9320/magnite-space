@@ -318,6 +318,7 @@ and ui-check suites in `app/src/testing/`.
 | `backend.endpoint` | `test_terminal_service.py` |
 | `backend.endpoint_windows` | `test_terminal_service.py` |
 | `backend.gpu` | `test_capabilities.py`, `test_gpu_devices.py`, `test_gpu_llama_libs.py`, `test_gpu_routes.py` |
+| `backend.gpu.binding_probe` | — |
 | `backend.gpu.devices` | `test_capabilities.py`, `test_gpu_devices.py`, `test_gpu_llama_libs.py`, `test_gpu_routes.py` |
 | `backend.gpu.llama_libs` | `test_capabilities.py`, `test_gpu_devices.py`, `test_gpu_llama_libs.py`, `test_gpu_routes.py` |
 | `backend.gpu.probe_worker` | `test_gpu_llama_libs.py`, `test_gpu_routes.py` |

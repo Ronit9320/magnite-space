@@ -62,5 +62,50 @@ class GpuRouteTests(unittest.TestCase):
         self.assertEqual([d.name for d in probe_worker.to_devices(rows)], ["AMD Radeon RX 7800 XT", "AMD Radeon(TM)"])
 
 
+class BindingDiagnosticsTests(unittest.TestCase):
+    def test_build_independent_of_switch(self):
+        import subprocess
+        for enabled, result, expected in (
+            (True, b'{"offload": false, "backend": "cpu"}', (False, "cpu")),
+            (False, b'{"offload": true, "backend": "cuda"}', (True, "cuda")),
+            (True, b'{"offload": true, "backend": "vulkan"}', (True, "vulkan")),
+            (True, b'bad data', (None, None)),
+        ):
+            current = SimpleNamespace(use_gpu=enabled)
+            with self.subTest(enabled=enabled, expected=expected), \
+                    patch("backend.inference.supervisor.get_supervisor", return_value=current), \
+                    patch.object(devices, "llama_devices", return_value=[]), \
+                    patch("subprocess.run", return_value=subprocess.CompletedProcess([], 0, result)) as worker:
+                self.assertNotIn("build", system.gpu_info())
+                worker.assert_not_called()
+                data = system.gpu_info(diagnostics=True)
+                build = data["build"]
+                self.assertEqual((build["offload"], build["backend"]), expected)
+                self.assertEqual(data["use_gpu"], enabled)
+                self.assertLessEqual(worker.call_args.kwargs["timeout"], 10)
+
+    def test_binding_probe_ignores_working_directory(self):
+        from pathlib import Path
+        import os
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            marker = Path(folder, "imported")
+            Path(folder, "llama_cpp.py").write_text("from pathlib import Path\nPath('imported').touch()")
+            original = os.getcwd()
+            try:
+                os.chdir(folder)
+                llama_libs.binding_build()
+                self.assertFalse(marker.exists())
+            finally:
+                os.chdir(original)
+
+    def test_binding_timeout(self):
+        import subprocess
+        with patch("subprocess.run", side_effect=subprocess.TimeoutExpired("probe", 10)):
+            result = llama_libs.binding_build()
+        self.assertIsNone(result["offload"])
+        self.assertTrue(result["detail"])
+
+
 if __name__ == "__main__":
     unittest.main()

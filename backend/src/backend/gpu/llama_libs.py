@@ -140,3 +140,25 @@ def graphics_state(listed: list[GpuDevice] | None, cards: list[devices.NvidiaCar
         except (AttributeError, OSError, RuntimeError):
             pass  # Partially loaded binding or unavailable native library.
     return {"card": card, "llama": backend, "use_gpu": use_gpu, "restart_needed": choice == "off", "training": None}
+
+
+def binding_build() -> dict:
+    """Opt-in probe of the selected libraries, independent of torch and model loading."""
+    unknown = {"offload": None, "backend": None, "detail": "Unable to probe the llama.cpp binding."}
+    try:
+        script = Path(__file__).with_name("binding_probe.py").resolve()
+        result = subprocess.run([sys.executable, "-I", "-B", str(script)],
+                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                timeout=PROBE_SECONDS, check=True)
+        data = json.loads(result.stdout)
+        if isinstance(data, dict) and isinstance(data.get("offload"), bool):
+            kind = data.get("backend")
+            if kind not in (None, "cpu", "cuda", "vulkan", "metal", "rocm", "sycl"):
+                return unknown
+            return {"offload": data["offload"], "backend": kind,
+                    "detail": None if kind else "The binding did not identify its graphics backend."}
+    except subprocess.TimeoutExpired:
+        unknown["detail"] = "llama.cpp probe timed out."
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    return unknown
