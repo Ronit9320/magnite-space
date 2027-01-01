@@ -38,6 +38,8 @@ def response_data(response, *tokens):
     code, name = {404: (3, "not_found"), 409: (6, "busy"), 422: (2, "usage"), 400: (2, "usage")}.get(
         status, (1, "operation")
     )
+    if status == 409 and isinstance(data, dict) and data.get("code") == "model_changed":
+        name = "model_changed"
     detail = data.get("detail") if isinstance(data, dict) else None
     raise Failure(code, name, detail if isinstance(detail, str) else f"Backend returned HTTP {status}.")
 
@@ -79,15 +81,18 @@ class Client:
         self._check()
         token = self._record["token"]
         read = method == "GET"
+        long_request = path in ("/inference/load", "/inference/unload", "/datasets/ingest", "/datasets/inspect")
+        timeout = 900 if long_request else 4 if path == "/inference/status" else 15
         try:
             response = await asyncio.wait_for(
                 self._http.request(
                     method,
                     self._record["url"] + path,
                     json=body,
+                    timeout=httpx.Timeout(timeout, connect=2),
                     headers={"Authorization": "Bearer " + token},
                 ),
-                timeout=4 if path == "/inference/status" else 15,
+                timeout=timeout,
             )
         except (asyncio.TimeoutError, httpx.HTTPError):
             if read:

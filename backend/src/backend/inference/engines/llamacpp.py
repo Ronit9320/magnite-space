@@ -68,6 +68,9 @@ class LlamaCppEngine(BaseEngine):
                 raise ValueError("This model has no GGUF weights. Select the torch engine or a GGUF model.")
             return str(found)
 
+        if self.offline_only:
+            raise ValueError("Registered GGUF files are unavailable")
+
         # model_ref is an HF repo id; download a gguf file from it.
         from huggingface_hub import hf_hub_download, list_repo_files
 

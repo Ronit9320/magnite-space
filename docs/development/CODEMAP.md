@@ -335,8 +335,8 @@ and ui-check suites in `app/src/testing/`.
 | `backend.inference.engines.vllm` | `test_inference_engines.py`, `test_regressions.py`, `test_runtime_bundles.py` |
 | `backend.inference.engines.vllm_guard` | — |
 | `backend.inference.gguf` | `test_blueprint_gguf.py`, `test_gpu_devices.py`, `test_inference_engines.py` |
-| `backend.inference.schemas` | `test_context_window.py`, `test_inference_engines.py`, `test_rag_context_packing.py`, `test_regressions.py` |
-| `backend.inference.supervisor` | `test_adapter_files.py`, `test_capabilities.py`, `test_device_scan_routes.py`, `test_gpu_devices.py`, `test_gpu_llama_libs.py`, `test_gpu_routes.py`, `test_model_delete.py`, `test_regressions.py` |
+| `backend.inference.schemas` | `test_context_window.py`, `test_inference_engines.py`, `test_inference_requests.py`, `test_rag_context_packing.py`, `test_regressions.py` |
+| `backend.inference.supervisor` | `test_adapter_files.py`, `test_capabilities.py`, `test_device_scan_routes.py`, `test_gpu_devices.py`, `test_gpu_llama_libs.py`, `test_gpu_routes.py`, `test_inference_requests.py`, `test_model_delete.py`, `test_regressions.py` |
 | `backend.local_access` | `live_blueprint_support.py`, `test_blueprint_files.py`, `test_blueprint_workflows.py`, `test_blueprints.py`, `test_capabilities.py`, `test_local_access.py`, `test_runtime_bundles.py`, `test_runtime_packages.py`, `test_system_settings.py`, `test_terminal_service.py`, `test_tool_approvals.py` |
 | `backend.main` | `test_parent_watch.py`, `test_terminal_service.py` |
 | `backend.maintenance` | `test_local_access.py`, `test_system_settings.py`, `test_terminal_service.py`, `test_updates.py` |

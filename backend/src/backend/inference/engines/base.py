@@ -63,6 +63,7 @@ class BaseEngine(ABC):
 
     def __init__(self, model_ref: str):
         self.model_ref = model_ref
+        self.offline_only = False
         self._loaded = False
         # Why the last reply ended: "stop", "length" (it used up max_tokens), or None when unknown.
         self.finish_reason: str | None = None

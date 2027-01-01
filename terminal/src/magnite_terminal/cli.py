@@ -30,6 +30,21 @@ def attached_command(groups, name, help_text, handler, *, read_only=True):
     parser.add_argument("--home", metavar="DIR")
     parser.add_argument("--json", action="store_true")
     parser.set_defaults(handler=handler, read_only=read_only)
+    return parser
+
+
+def confirm(args, message):
+    from .output import safe_text
+
+    if args.json or not sys.stdin.isatty() or not sys.stderr.isatty():
+        return False
+    print(safe_text(message) + " [y/N] ", file=sys.stderr, end="", flush=True)
+    return sys.stdin.readline().strip().lower() in ("y", "yes")
+
+
+def require_removal(args, description):
+    if not args.yes and not confirm(args, f"Remove {description} {args.id}?"):
+        raise Failure(2, "confirmation_required", f"Confirm removal of {args.id} with --yes.")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -72,3 +87,17 @@ def main(argv: list[str] | None = None) -> int:
         return int(exc.code or 0)
     except KeyboardInterrupt:
         return 130
+
+
+def host_file(value):
+    from pathlib import Path
+
+    try:
+        path = Path(value).expanduser().resolve(strict=True)
+        if path.is_file():
+            return path
+    except PermissionError:
+        raise Failure(5, "permission", "Cannot access the requested file.") from None
+    except (OSError, RuntimeError, ValueError):
+        pass
+    raise Failure(3, "not_found", f"Expected an existing file: {value}")

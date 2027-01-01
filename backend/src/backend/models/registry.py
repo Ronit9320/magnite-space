@@ -211,6 +211,7 @@ class ModelRegistry:
         self._jobs: dict[str, PullJob] = {}
         self._controls: dict[str, _PullControl] = {}
         self._pull_lock = threading.Lock()
+        self._pull_keys: dict[str, tuple] = {}
         self._pull_command = pull_command or _default_pull_command
         self._retry_delays = tuple(retry_delays)
         self._stall_seconds = stall_seconds
@@ -247,17 +248,20 @@ class ModelRegistry:
         self._controls[job_id] = _PullControl()
         return job_id
 
-    def _start_pull(self, source: str, ref: str, target) -> str:
+    def _start_pull(self, source: str, ref: str, target, *, key=(), check=None) -> str:
         """Start a download thread. One download per source at a time: asking for the
         one already running returns it, and asking for another is refused."""
         with self._pull_lock:
             active = self._active_job(source)
             if active is not None:
-                if active.ref == ref:
+                if active.ref == ref and self._pull_keys.get(source) == key:
                     return active.id
                 raise RuntimeError(
                     f"Another download is in progress ({active.ref}). Wait for it or cancel it first.")
+            if check:
+                check()
             job_id = self._create_job(ref, source)
+            self._pull_keys[source] = key
         thread = threading.Thread(target=target, args=(ref, job_id), daemon=True)
         self._controls[job_id].thread = thread
         thread.start()
@@ -590,13 +594,27 @@ class ModelRegistry:
                 # A concurrent external download/deletion must not break the list.
                 logger.warning("Cannot inspect cached model %s: %s", repo.repo_id, exc)
 
-    def pull_hf(self, repo_id: str, file: Optional[str] = None) -> str:
+    def pull_hf(self, repo_id: str, file: Optional[str] = None, *, replace: bool = True) -> str:
         """Download a repository, or only one GGUF variant of it (`file`), which then
         replaces any other variant of that repository already downloaded."""
-        return self._start_pull("huggingface", repo_id,
-                                lambda ref, job_id: self._run_hf_pull(ref, job_id, file))
+        def check_replacement():
+            if file and not replace:
+                folder = "models--" + repo_id.replace("/", "--").replace("\\", "--")
+                snapshots = Path(self._hf_cache).expanduser() / folder / "snapshots"
+                for snapshot in snapshots.iterdir() if snapshots.is_dir() else ():
+                    self._protect_variants(snapshot, file)
 
-    def _run_hf_pull(self, repo_id: str, job_id: str, file: Optional[str] = None) -> None:
+        return self._start_pull("huggingface", repo_id,
+                                lambda ref, job_id: self._run_hf_pull(ref, job_id, file, replace),
+                                key=("model", file), check=check_replacement)
+
+    @staticmethod
+    def _protect_variants(snapshot: Path, keep: str) -> None:
+        if any(p != snapshot / keep and "mmproj" not in p.name.lower() for p in snapshot.rglob("*.gguf")):
+            raise RuntimeError("Another GGUF variant is present. Confirm with --replace.")
+
+    def _run_hf_pull(self, repo_id: str, job_id: str, file: Optional[str] = None,
+                     replace: bool = True) -> None:
         job, control = self._jobs[job_id], self._controls[job_id]
         identifier = model_id("huggingface", repo_id)
         transaction = CacheTransaction(self._hf_cache, repo_id)
@@ -646,7 +664,11 @@ class ModelRegistry:
                 if control.cancel.is_set():
                     raise _Cancelled()
                 if file:
-                    _drop_other_variants(path, file)
+                    if replace:
+                        _drop_other_variants(path, file)
+                    else:
+                        # Another cache client may have added weights since admission.
+                        self._protect_variants(Path(path), file)
                     rec.size_mb = self._inspect_hf(path)[1]
                 self._store.upsert(rec)
                 job.status = "done"
@@ -950,7 +972,7 @@ class ModelRegistry:
         records = []
         for record in self._store.list(source=source, q=q):
             trainable, reason = record_trainability(record)
-            missing = bool(record.meta.get("linked")) and not os.path.exists(record.path)
+            missing = record.source != "ollama" and not os.path.exists(record.path)
             adapter_only = record.source != "ollama" and is_adapter_only(Path(record.path))
             records.append(record.model_copy(update={"trainable": trainable, "trainable_reason": reason,
                                                      "missing": missing, "adapter_only": adapter_only}))

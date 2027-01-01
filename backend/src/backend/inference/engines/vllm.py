@@ -108,6 +108,8 @@ class VllmEngine(BaseEngine):
         from backend.runtime_packages import packages_dir
         from backend.runtime_bundles import vllm_path
         env = dict(os.environ)
+        if self.offline_only:
+            env["HF_HUB_OFFLINE"] = "1"
         if folder := vllm_path():
             env["PYTHONPATH"] = str(folder)
             env["PYTHONNOUSERSITE"] = "1"

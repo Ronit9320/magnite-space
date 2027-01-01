@@ -16,11 +16,11 @@ from backend.inference.context import (drop_to_fit, fill_of, split_for_compactio
                                        summarize_prompt, summary_message)
 from backend.inference.schemas import (ChatMessage, ChatRequest, ChatRole, CompactRequest, CompactResult,
                                        CompletionRequest, ContextUsage, ContextUsageRequest,
-                                       InferenceStatus)
+                                       ExpectedSelection, InferenceStatus)
 from backend.inference.engines.base import EngineUnloaded
 from backend.inference.engines.llamacpp import GraphicsLoadError
 from backend.inference.engines.streaming import run_blocking
-from backend.inference.supervisor import EngineUnavailable, InferenceBusy, TorchUnavailable, get_supervisor
+from backend.inference.supervisor import EngineUnavailable, InferenceBusy, ModelChanged, TorchUnavailable, get_supervisor
 from backend.rag.context import EmbeddingsUnavailable, pack_context, retrieve_chunks
 from backend.request_work import request_work, watch_disconnect, ClientDisconnected
 
@@ -182,7 +182,11 @@ async def set_adapter(body: AdapterActivateRequest, request: Request):
     return sup.status()
 
 
-class LoadRequest(BaseModel):
+class SelectionGuard(BaseModel):
+    expected_selection: ExpectedSelection | None = None
+
+
+class LoadRequest(SelectionGuard):
     model: str = Field(min_length=1)
     engine: Literal["llamacpp", "vllm", "torch", "ollama"] | None = None
 
@@ -217,7 +221,10 @@ def runtime_settings(body: RuntimeSettings):
 async def load_model(body: LoadRequest, request: Request):
     try:
         await request_work(request, lambda cancelled:
-                           get_supervisor().load_model(body.model.strip(), body.engine, cancelled))
+                           get_supervisor().load_model(body.model.strip(), body.engine, cancelled,
+                                                       body.expected_selection))
+    except ModelChanged as exc:
+        return JSONResponse(status_code=409, content={"code": "model_changed", "detail": str(exc)})
     except InferenceBusy as exc:
         return _busy(exc)
     except GraphicsLoadError as exc:
@@ -234,9 +241,11 @@ async def load_model(body: LoadRequest, request: Request):
 
 
 @router.post("/unload")
-def unload_model():
+def unload_model(body: SelectionGuard | None = None):
     try:
-        get_supervisor().unload()
+        get_supervisor().unload(body.expected_selection if body else None)
+    except ModelChanged as exc:
+        return JSONResponse(status_code=409, content={"code": "model_changed", "detail": str(exc)})
     except InferenceBusy as exc:
         return _busy(exc)
     return {"status": "unloaded"}

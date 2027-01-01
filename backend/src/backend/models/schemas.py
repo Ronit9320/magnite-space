@@ -52,6 +52,8 @@ class ImportModelRequest(BaseModel):
 
 
 class PullRequest(BaseModel):
+    replace: bool | None = Field(None, strict=True, description="False protects cached GGUF variants. "
+                                "Omit for legacy desktop replacement behavior.")
     ref: str = Field(description="HF repo id or Ollama model name")
     source: str = Field("huggingface", description="'huggingface' or 'ollama'")
     file: Optional[str] = Field(None, max_length=300, description=(

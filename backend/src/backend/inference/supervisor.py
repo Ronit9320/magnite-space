@@ -21,7 +21,7 @@ from backend.inference.engines.torch import TorchPeftEngine
 from backend.inference.engines.vllm import VllmEngine
 from backend.inference.engines.ollama import OllamaEngine, is_running as ollama_running
 from backend.inference.engines.streaming import run_blocking
-from backend.inference.schemas import EngineInfo, InferenceStatus
+from backend.inference.schemas import EngineInfo, ExpectedSelection, InferenceStatus
 from backend.gpu import devices
 from backend.models.adapterfiles import ADAPTER_NOT_MODEL, is_adapter_only
 from backend.models.resolution import gguf_file, has_transformer_weights, resolve_base_offline
@@ -54,6 +54,10 @@ def _context_size(value: str | None) -> int:
 
 class EngineUnavailable(RuntimeError):
     """No usable engine is currently loaded."""
+
+
+class ModelChanged(RuntimeError):
+    """The caller authorized a change to a different selection."""
 
 
 class InferenceBusy(RuntimeError):
@@ -228,15 +232,31 @@ class InferenceSupervisor:
             active_adapter_id=self.active_adapter.id if self.active_adapter else None,
         )
 
-    def load_model(self, model_ref: str, engine_name: str | None = None, cancelled=None) -> None:
-        with self.operation():
-            self._load_model(model_ref, engine_name, cancelled)
+    def _check_selection(self, expected: ExpectedSelection | None) -> None:
+        if expected is None:
+            return
+        current = self._snapshot()
+        if (expected.loaded_model != (current[1] if current else None)
+                or expected.engine != (current[0] if current else None)
+                or expected.active_adapter_id != (self.active_adapter.id if self.active_adapter else None)):
+            raise ModelChanged("The shared model, engine or adapter changed. Check status and try again.")
 
-    def _load_model(self, model_ref: str, engine_name: str | None = None, cancelled=None) -> None:
+    def load_model(self, model_ref: str, engine_name: str | None = None, cancelled=None,
+                   expected: ExpectedSelection | None = None) -> None:
+        with self.operation():
+            self._check_selection(expected)
+            if expected is not None and not model_ref.startswith(("local:", "huggingface:", "ollama:")):
+                raise ValueError("Guarded loads require a Library ID")
+            self._load_model(model_ref, engine_name, cancelled, offline=expected is not None)
+
+    def _load_model(self, model_ref: str, engine_name: str | None = None, cancelled=None,
+                    *, offline: bool = False) -> None:
         """Load (or swap) a model into the active engine. Clears any active adapter."""
         ename, mref = self._resolve_engine(engine_name, model_ref)
         if not mref:
             raise ValueError("No model selected for inference")
+        if offline and ename != "ollama" and not os.path.isabs(mref):
+            raise ValueError("Expected an absolute Library path")
         # Reject an unusable model before touching the one that works.
         self._validate_ref(ename, mref)
         if ename == "torch" and not self.torch_peft_ok:
@@ -248,6 +268,8 @@ class InferenceSupervisor:
         engine = None
         try:
             engine = self.make_engine(ename, mref)
+            if offline:
+                engine.offline_only = True
             engine.cancel_load = cancelled
             if cancelled is not None and cancelled.is_set():
                 raise RuntimeError("Model loading cancelled")
@@ -257,7 +279,7 @@ class InferenceSupervisor:
         except Exception:
             if engine is not None:
                 engine.unload()
-            self._restore(previous)
+            self._restore(previous, offline=offline)
             raise
         self._engine = engine
         self.model_ref = mref
@@ -290,13 +312,15 @@ class InferenceSupervisor:
             return None
         return (self._engine.name, self.model_ref, self.active_adapter, self._lora)
 
-    def _restore(self, previous) -> None:
+    def _restore(self, previous, *, offline=False) -> None:
         """Best-effort reload of what was loaded before a failed swap; never raises."""
         if previous is None:
             return
         name, ref, adapter, lora = previous
         try:
             engine = self._engine_for(name, ref, adapter, lora)
+            if offline:
+                engine.offline_only = True
             engine.load()
         except Exception as exc:  # noqa: BLE001
             logger.warning("Could not restore the previous model %s after a failed load: %s", ref, exc)
@@ -474,8 +498,9 @@ class InferenceSupervisor:
             if outcome is not None:
                 outcome["finish_reason"] = engine.finish_reason
 
-    def unload(self) -> None:
+    def unload(self, expected: ExpectedSelection | None = None) -> None:
         with self.operation():
+            self._check_selection(expected)
             self._unload()
 
     def _unload(self) -> None:

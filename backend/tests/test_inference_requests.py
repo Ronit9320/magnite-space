@@ -43,6 +43,22 @@ class Finding4LoadKeepsModel(unittest.TestCase):
             return engine
         return patch.object(self.sup, "make_engine", side_effect=make)
 
+    def test_guarded_mutations_require_current_selection_and_library_id(self):
+        from backend.inference.schemas import ExpectedSelection
+        from backend.inference.supervisor import ModelChanged
+
+        expected = ExpectedSelection(loaded_model="A", engine="torch", active_adapter_id="changed")
+        with self.assertRaises(ModelChanged):
+            self.sup.unload(expected)
+        with self.assertRaises(ModelChanged):
+            self.sup.load_model("local:a", expected=expected)
+        expected.active_adapter_id = None
+        with self.assertRaisesRegex(ValueError, "Library"):
+            self.sup.load_model("org/unknown", expected=expected)
+        self.assertTrue(self.old.loaded)
+        self.sup.unload(expected)
+        self.assertIsNone(self.sup.status().loaded_model)
+
     def test_missing_path_keeps_the_old_model(self):
         with self.assertRaisesRegex(ValueError, "not found"):
             self.sup.load_model("/nonexistent/x.gguf", "llamacpp")
