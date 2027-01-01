@@ -53,6 +53,9 @@ public:
     QJsonArray published() const { return m_published; }
     QJsonArray recentRuns() const;
     QJsonArray datasets() const { return m_datasets; }
+    // The Knowledge documents a search step can be limited to. Empty until documentsKnown().
+    QJsonArray documents() const { return m_documents; }
+    bool documentsKnown() const { return m_documentsKnown; }
     QString serviceError() const { return m_serviceError; }
     // Why the service last refused to list the projects, or empty.
     QString projectsError() const { return m_projectsError; }
@@ -169,6 +172,8 @@ private:
     quint64 m_projectsRequest = 0;
     QString m_projectsError;
     QJsonArray m_datasets;
+    QJsonArray m_documents;
+    bool m_documentsKnown = false;
     QString m_serviceError;
     quint64 m_session = 0;
     quint64 m_savedRequest = 0;

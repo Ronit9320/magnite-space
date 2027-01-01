@@ -288,6 +288,7 @@ BlueprintPanel::BlueprintPanel(BlueprintPreview *preview, QWidget *parent)
     connect(m_preview, &BlueprintPreview::optionsChanged, this, [this] {
         if (!m_graph.isEmpty()) {
             m_canvas->setGraph(m_graph);
+            refreshBar();
             refreshRunOptions();
         }
     });

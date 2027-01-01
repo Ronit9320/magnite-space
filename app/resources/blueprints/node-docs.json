@@ -152,7 +152,7 @@
   "search": {
     "about": "Finds passages in your Knowledge documents that match a query.",
     "example": {"inputLabel": "Query", "input": "refund policy", "outputLabel": "Context", "output": "Refunds are issued within 14 days…"},
-    "tips": ["Connect Context to a Model prompt.", "Use Results when you need scores and sources."],
+    "tips": ["Connect Context to a Model prompt.", "Use Results when you need scores and sources.", "Set Search in to Only these documents to keep other documents out of the results."],
     "ports": {"in.query": "What to look for.", "out.results": "Passages with scores and sources.", "out.context": "The passages as one block of text."}
   },
   "read-files": {

@@ -1112,6 +1112,14 @@ QStringList BlueprintPreview::issues(const QJsonObject &blueprint) const {
             result << name + " needs a base checkpoint to train.";
         if (kind == "lora" && node["adapter"].toString().isEmpty())
             result << name + " needs a trained adapter.";
+        if (live() && kind == "search" && node["documents"].isArray()) {
+            const auto chosen = node["documents"].toArray();
+            const bool gone = m_documentsKnown && std::any_of(chosen.cbegin(), chosen.cend(), [this](const QJsonValue &id) {
+                return findById(m_documents, id.toString()).isEmpty();
+            });
+            if (chosen.isEmpty()) result << name + " needs at least one document to search.";
+            else if (gone) result << name + " uses a document that is no longer in Knowledge. Choose its documents again.";
+        }
         if ((kind == "run-blueprint" || kind == "for-each") && node["blueprint"].toString().isEmpty())
             result << name + " needs a blueprint to run.";
         if (kind == "selector" || kind == "extractor") {

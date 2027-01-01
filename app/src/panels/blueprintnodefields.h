@@ -2,10 +2,12 @@
 
 #include <QJsonObject>
 #include <QList>
+#include <QStringList>
 #include <QWidget>
 
 class BlueprintPreview;
 class ComboBox;
+class DocumentList;
 class QCheckBox;
 class QLabel;
 class QLineEdit;
@@ -82,6 +84,14 @@ private:
     QPlainTextEdit *m_text = nullptr;
     // Workflow steps: the child blueprint, its loaded revision (an editor graph), and the item Input.
     void pickChild(bool announce);
+    // Search documents: every document, or only the chosen ones.
+    void addDocumentScope(QVBoxLayout *body, const QJsonObject &node);
+    void refreshDocuments();
+    void chooseDocuments();
+    ComboBox *m_scope = nullptr;
+    DocumentList *m_documents = nullptr;
+    QWidget *m_scopeRows = nullptr;
+    QStringList m_documentIds;
     void refreshItemInputs();
     ComboBox *m_onFailure = nullptr;
     ComboBox *m_retries = nullptr;

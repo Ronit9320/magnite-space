@@ -1,6 +1,7 @@
 #include "panels/blueprintnodefields.h"
 
 #include "panels/blueprintpreview.h"
+#include "panels/documentpicker.h"
 #include "widgets/button.h"
 #include "widgets/combobox.h"
 #include "widgets/surface.h"
@@ -19,6 +20,7 @@
 #include <QSignalBlocker>
 #include <QVBoxLayout>
 #include <algorithm>
+#include <utility>
 
 namespace {
 QLabel *caption(const QString &text, const char *style = "cardMeta") {
@@ -95,6 +97,7 @@ BlueprintNodeFields::BlueprintNodeFields(BlueprintPreview &preview, const QStrin
     if (m_preview.live()) {
         connect(&m_preview, &BlueprintPreview::optionsChanged, this, [this] {
             if (m_binding) refreshBindings(m_binding->currentData().toString());
+            refreshDocuments();
         });
         m_preview.refreshOptions();
     }
@@ -147,6 +150,9 @@ void BlueprintNodeFields::loadOptions() {
     m_wires.clear();
     m_childPick = nullptr;
     m_itemPick = nullptr;
+    m_scope = nullptr;
+    m_documents = nullptr;
+    m_scopeRows = nullptr;
     m_childGraph = {};
     ++m_childFetch;
     m_error->hide();
@@ -203,6 +209,8 @@ void BlueprintNodeFields::loadOptions() {
             watchLine(m_line);
         }
     }
+
+    if (code == "search" && m_preview.live()) addDocumentScope(body, sameOperation ? m_original : QJsonObject{});
 
     const bool workflow = code == "run-blueprint" || code == "for-each";
     if (workflow && m_preview.live()) {
@@ -425,6 +433,63 @@ void BlueprintNodeFields::loadOptions() {
     }
 }
 
+void BlueprintNodeFields::addDocumentScope(QVBoxLayout *body, const QJsonObject &node) {
+    m_documentIds.clear();
+    for (const auto &id : node["documents"].toArray()) m_documentIds << id.toString();
+    m_scope = new ComboBox;
+    m_scope->setObjectName("Search in");
+    m_scope->addItem("All documents", "all");
+    m_scope->addItem("Only these documents", "some");
+    m_scope->setCurrentIndex(node["documents"].isArray() ? 1 : 0);
+    Surface::field(body, "Search in", m_scope);
+    m_scopeRows = new QWidget;
+    auto *rows = new QVBoxLayout(m_scopeRows);
+    rows->setContentsMargins(0, 0, 0, 0);
+    rows->setSpacing(6);
+    m_documents = new DocumentList;
+    rows->addWidget(m_documents);
+    auto *choose = new Button("Choose documents…");
+    choose->setObjectName("chooseDocuments");
+    rows->addWidget(choose, 0, Qt::AlignLeft);
+    body->addWidget(m_scopeRows);
+    refreshDocuments();
+    connect(choose, &Button::clicked, this, &BlueprintNodeFields::chooseDocuments);
+    connect(m_documents, &DocumentList::removed, this, [this](const QString &id) {
+        m_documentIds.removeAll(id);
+        refreshDocuments();
+        emit edited();
+    });
+    connect(m_scope, &QComboBox::currentIndexChanged, this, [this] {
+        refreshDocuments();
+        emit edited();
+    });
+}
+
+void BlueprintNodeFields::refreshDocuments() {
+    if (!m_scope) return;
+    QList<DocumentList::Row> rows;
+    for (const auto &id : std::as_const(m_documentIds)) {
+        const auto document = findPort(m_preview.documents(), id);
+        if (!document.isEmpty()) rows.append({id, document["name"].toString(), document["kind"].toString().toUpper()});
+        else if (m_preview.documentsKnown()) rows.append({id, "Missing document", "No longer in Knowledge", true});
+        else rows.append({id, "Chosen document", "Reading Knowledge…"});
+    }
+    m_documents->setRows(rows);
+    m_scopeRows->setVisible(m_scope->currentData() == "some");
+}
+
+void BlueprintNodeFields::chooseDocuments() {
+    DocumentPickerDialog dialog(m_preview.documents(), m_documentIds,
+                                m_preview.documentsKnown() ? QString() : QString("The Knowledge documents could not be read."),
+                                window());
+    // The inspector can rebuild these fields while the dialog is open.
+    const QPointer<BlueprintNodeFields> self(this);
+    if (dialog.exec() != QDialog::Accepted || !self || !m_scope) return;
+    m_documentIds = dialog.chosen();
+    refreshDocuments();
+    emit edited();
+}
+
 QString BlueprintNodeFields::defaultName() const {
     const auto kind = m_kind->currentData().toString();
     return kind == "transform" || kind == "knowledge" ? m_operation->currentText() : m_kind->currentText();
@@ -548,6 +613,11 @@ QJsonObject BlueprintNodeFields::build(QString *error, QWidget **focus) const {
     for (const auto &[key, field] : m_settings) {
         if (auto *combo = qobject_cast<QComboBox *>(field)) node[key] = combo->currentData().toString();
         else if (auto *line = qobject_cast<QLineEdit *>(field)) node[key] = line->text().trimmed();
+    }
+    if (m_scope) {
+        // "Only these" with none chosen stays an empty list, which is an issue to fix, never a search of everything.
+        if (m_scope->currentData() == "all") node.remove("documents");
+        else node["documents"] = QJsonArray::fromStringList(m_documentIds);
     }
     if (m_binding) {
         const auto choice = m_binding->currentData().toString();

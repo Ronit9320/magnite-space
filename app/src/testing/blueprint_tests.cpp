@@ -12,6 +12,7 @@
 #include "panels/blueprintnewproject.h"
 #include "panels/blueprintpanel.h"
 #include "panels/blueprintui.h"
+#include "panels/documentpicker.h"
 #include "panels/blueprintpreview.h"
 #include "panels/blueprinttopbar.h"
 #include "panels/blueprintquickadd.h"
@@ -409,6 +410,7 @@ struct ProjectService : QTcpServer {
     QHash<QString, QJsonArray> nodes;    // a workflow's nodes, by its ID
     QJsonArray runs;                     // GET /blueprints/runs, and /runs/<id>
     QHash<QString, QJsonArray> approvals;  // GET /blueprints/runs/<id>/approvals
+    QJsonArray documents;                  // GET /rag/documents
     QJsonArray listing{
         QJsonObject{{"id", "home"}, {"name", "My workflows"}, {"builtin", "workflows"}, {"tint", "orange"},
                     {"folder", "/data/tool-workspace"}, {"folder_exists", true}, {"workflow_count", 2}},
@@ -445,6 +447,7 @@ struct ProjectService : QTcpServer {
                     QByteArray answer = reply(200, QJsonDocument(QJsonArray{}));
                     if (broken.contains(path)) answer = reply(500, QJsonDocument(QJsonObject{{"detail", "database disk image is malformed"}}));
                     else if (method == "GET" && path == "/blueprints") answer = reply(200, QJsonDocument(saved));
+                    else if (method == "GET" && path == "/rag/documents") answer = reply(200, QJsonDocument(documents));
                     else if (method == "GET" && path == "/blueprints/runs") {
                         QJsonArray listed;
                         for (const auto &value : runs)
@@ -938,6 +941,141 @@ int checkProjectCalls() {
 }
 
 // What Recents, Home, the status bar and the approval notice are told about projects and their runs.
+// A Search documents step limited to chosen documents keeps them, and its minimum score, through a save.
+int checkDocumentScope(const QString &captures) {
+    int failures = 0;
+    auto check = [&failures](bool condition, const char *message) {
+        failures += !condition;
+        fprintf(stderr, "[blueprints] %s %s\n", condition ? "ok:" : "FAIL:", message);
+        return condition;
+    };
+    const auto waitFor = [](const std::function<bool()> &done) {
+        QElapsedTimer timer;
+        timer.start();
+        while (!done() && timer.elapsed() < 3000) pump(20);
+        return done();
+    };
+    ProjectService service;
+    service.listen(QHostAddress::LocalHost, 0);
+    service.documents = QJsonArray{QJsonObject{{"id", "doc-1"}, {"name", "contract"}, {"kind", "pdf"}},
+                                   QJsonObject{{"id", "doc-2"}, {"name", "notes"}, {"kind", "md"}}};
+    BackendClient client;
+    client.setBaseUrl(QString("http://127.0.0.1:%1").arg(service.serverPort()));
+    BlueprintPreview live(client, nullptr);
+
+    auto search = live.makeNode("search", "find", 0, 0);
+    search["name"] = "Find";
+    const auto save = [&](const QJsonObject &node) {
+        QJsonObject saved;
+        service.bodies.remove("PUT /blueprints/scoped");
+        live.publish({{"id", "scoped"}, {"name", "Scoped"}, {"revision", 0}, {"dirty", true}, {"nodes", QJsonArray{node}},
+                      {"edges", QJsonArray{}}}, [&saved](const QJsonObject &reply, const QString &) { saved = reply; });
+        waitFor([&] { return !saved.isEmpty(); });
+        return saved["nodes"].toArray().first().toObject();
+    };
+    const auto sent = [&] {
+        return service.bodies.value("PUT /blueprints/scoped")["nodes"].toArray().first().toObject();
+    };
+    auto reopened = save(search);
+    check(!sent().isEmpty() && !sent().contains("documents") && !sent().contains("min_score") && !reopened.contains("documents"),
+          "a search of every document sends no document list");
+    search["documents"] = QJsonArray{"doc-2"};
+    search["min_score"] = 0.4;
+    reopened = save(search);
+    check(sent()["documents"].toArray() == QJsonArray{"doc-2"} && sent()["min_score"] == 0.4,
+          "a limited search sends its documents and minimum score");
+    check(reopened["documents"].toArray() == QJsonArray{"doc-2"} && reopened["min_score"] == 0.4,
+          "a limited search keeps its documents and minimum score when it is opened again");
+
+    const auto issuesWith = [&](const QJsonValue &documents) {
+        auto node = search;
+        if (documents.isUndefined()) node.remove("documents");
+        else node["documents"] = documents;
+        return live.issues({{"id", "scoped"}, {"nodes", QJsonArray{node}}, {"edges", QJsonArray{}}}).join('\n');
+    };
+    check(waitFor([&] { live.refreshOptions(); return live.documentsKnown(); }) && live.documents().size() == 2,
+          "the editor knows the Knowledge documents");
+    check(!issuesWith(QJsonValue::Undefined).contains("document") && !issuesWith(QJsonArray{"doc-1"}).contains("Knowledge"),
+          "a search of everything, or of documents that exist, has no document issue");
+    check(issuesWith(QJsonArray{}).contains("Find needs at least one document to search."),
+          "a limited search with nothing chosen is an issue");
+    check(issuesWith(QJsonArray{"doc-1", "doc-9"}).contains("Find uses a document that is no longer in Knowledge."),
+          "a limited search whose document was deleted asks for the documents again");
+
+    BlueprintNodeFields fields(live, "knowledge", search);
+    fields.resize(320, 600);
+    fields.show();
+    pump();
+    auto *scope = fields.findChild<QComboBox *>("Search in");
+    if (check(scope && scope->currentData() == "some" && visibleText(fields, "notes"),
+              "a limited search shows its documents by name")) {
+        int edits = 0;
+        QObject::connect(&fields, &BlueprintNodeFields::edited, [&] { ++edits; });
+        // Runs what the dialog's user does while exec() waits for it.
+        const auto pick = [&](const std::function<void(DocumentPickerDialog *)> &act) {
+            QTimer::singleShot(50, &fields, [&act] {
+                if (auto *dialog = qobject_cast<DocumentPickerDialog *>(QApplication::activeModalWidget())) act(dialog);
+            });
+            if (auto *choose = fields.findChild<QPushButton *>("chooseDocuments")) choose->click();
+        };
+        pick([&](DocumentPickerDialog *dialog) {
+            auto *list = dialog->findChild<QListWidget *>();
+            auto *filter = dialog->findChild<QLineEdit *>("documentPickerFilter");
+            auto *use = dialog->findChild<QPushButton *>("documentPickerAccept");
+            check(list && list->count() == 2 && dialog->chosen() == QStringList{"doc-2"}, "the picker starts with what is chosen");
+            if (!list || !filter || !use) { dialog->reject(); return; }
+            filter->setText("CONTRACT");
+            check(!list->item(0)->isHidden() && list->item(1)->isHidden() && dialog->chosen() == QStringList{"doc-2"},
+                  "finding a document in the picker keeps the ones already chosen");
+            list->clearSelection();
+            check(!use->isEnabled(), "the picker needs at least one document");
+            list->item(0)->setSelected(true);
+            use->click();
+        });
+        pump();
+        check(edits == 1 && fields.node()["documents"].toArray() == QJsonArray{"doc-1"} && visibleText(fields, "contract"),
+              "choosing another document changes the step once");
+        if (auto *remove = visibleNamed<QPushButton>(fields, "Remove contract")) remove->click();
+        pump();
+        check(edits == 2 && fields.node()["documents"].isArray() && fields.node()["documents"].toArray().isEmpty(),
+              "removing the last document leaves an empty choice, not a search of everything");
+        scope->setCurrentIndex(scope->findData("all"));
+        check(edits == 3 && !fields.node().contains("documents") && fields.node()["min_score"] == 0.4,
+              "All documents takes the limit away and keeps the minimum score");
+        scope->setCurrentIndex(scope->findData("some"));
+        check(fields.node()["documents"].isArray(), "Only these documents is kept even before one is chosen");
+    }
+    auto gone = search;
+    gone["documents"] = QJsonArray{"doc-9"};
+    BlueprintNodeFields stale(live, "knowledge", gone);
+    stale.show();
+    pump();
+    check(visibleText(stale, "No longer in Knowledge") && stale.node()["documents"].toArray() == QJsonArray{"doc-9"},
+          "a deleted document is shown as missing and stays until it is replaced");
+    if (!captures.isEmpty()) {
+        QDir().mkpath(captures);
+        for (const bool dark : {true, false}) {
+            Theme::setDark(dark);
+            auto both = search;
+            both["documents"] = QJsonArray{"doc-1", "doc-9"};
+            BlueprintNodeFields shown(live, "knowledge", both);
+            shown.setHelpShown(false);
+            shown.resize(300, 520);
+            shown.show();
+            DocumentPickerDialog picker(live.documents(), {"doc-1"});
+            picker.show();
+            pump(60);
+            const auto file = [&](const char *name) {
+                return QDir(captures).filePath(QString("blueprints-%1-%2.png").arg(name, dark ? "dark" : "light"));
+            };
+            shown.grab().save(file("search-documents"));
+            picker.grab().save(file("document-picker"));
+        }
+        Theme::setDark(true);
+    }
+    return failures;
+}
+
 int checkActivity() {
     int failures = 0;
     auto check = [&failures](bool condition, const QString &message) {
@@ -1082,6 +1220,7 @@ int runBlueprintChecks(const QString &captures) {
     int failures = 0;
     failures += checkProjectCalls();
     failures += checkActivity();
+    failures += checkDocumentScope(captures);
     failures += checkRunTabCalls();
     auto check = [&failures](bool condition, const char *message) {
         failures += !condition;

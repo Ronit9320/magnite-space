@@ -99,7 +99,8 @@ def search(query: str, top_k: int | None, min_score: float | None,
         known = {document.id for document in store.list_documents()}
         missing = [document for document in documents if document not in known]
         if missing:
-            raise ValueError(f"These documents are not in Knowledge: {', '.join(missing)}")
+            raise ValueError("This step searches only chosen documents, and some are no longer in Knowledge "
+                             f"({', '.join(missing)}). Choose its documents again.")
     config = store.get_config()
     query = shape_query(query)
     vector = embed_query(query, config.model, config.truncate_dim)

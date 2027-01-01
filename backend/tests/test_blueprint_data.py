@@ -277,8 +277,38 @@ class FilterAndKnowledgeTests(DataTestCase):
                 patch("backend.rag.embeddings.embed_query", return_value=[0.0]):
             knowledge.search("refunds", None, None, ["doc-2"])
             self.assertEqual(calls["document_ids"], ["doc-2"])
-            with self.assertRaisesRegex(ValueError, "doc-9"):
+            with self.assertRaisesRegex(ValueError, "no longer in Knowledge .*doc-9.*again"):
                 knowledge.search("refunds", None, None, ["doc-9"])
+
+    def test_a_limited_search_never_returns_another_documents_text(self):
+        """Through the real store, where the other document matches the query better in both search legs."""
+        import shutil
+        import tempfile
+        from unittest.mock import patch
+
+        import numpy as np
+
+        from backend.blueprints import knowledge
+        from backend.rag.store import RagStore
+
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
+        store = RagStore(folder)
+        store.update_config({"model": "m"})
+        near, far = np.array([[1.0, 0.0]], dtype=np.float32), np.array([[0.0, 1.0]], dtype=np.float32)
+        store.add_document("other", "pdf", "", "m", ["The end date is 31 March 2027."], near, 1.0, 64, 8)
+        contract = store.add_document("contract", "pdf", "", "m", ["Payment is due in 30 days."], far, 1.0, 64, 8)
+        with patch("backend.rag.store.get_rag_store", return_value=store), \
+                patch("backend.rag.embeddings.is_available", return_value=True), \
+                patch("backend.rag.embeddings.embed_query", return_value=near[0]):
+            everything, _ = knowledge.search("end date", 5, None)
+            self.assertIn("other", {row["document"] for row in everything})
+            limited, context = knowledge.search("end date", 5, None, [contract.id])
+            self.assertEqual({row["document"] for row in limited}, {"contract"})
+            self.assertNotIn("31 March", context)
+            store.delete_document(contract.id)
+            with self.assertRaisesRegex(ValueError, "no longer in Knowledge"):
+                knowledge.search("end date", 5, None, [contract.id])
 
 
 class ReviewFixTests(DataTestCase):

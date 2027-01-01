@@ -281,6 +281,9 @@ QJsonObject apiNode(const QJsonObject &node) {
         bool number = false;
         const int count = node["setting"].toString().trimmed().toInt(&number);
         if (number) body["top_k"] = count;
+        if (node["min_score"].isDouble()) body["min_score"] = node["min_score"];
+        // An empty list is sent as it is: the service refuses it, where leaving it out would search everything.
+        if (node["documents"].isArray()) body["documents"] = node["documents"];
     } else if (op == "template") {
         body["parameters"] = QJsonObject{{"template", node["setting"].toString()}};
     } else if (op == "compare") {
@@ -374,8 +377,11 @@ QJsonObject editorNode(const QJsonObject &node, const QJsonObject &layout, int i
         const auto sort = node["parameters"].toObject();
         result["setting"] = sort["field"].toString() + (sort["descending"].toBool() ? " desc" : "");
     }
-    if (node["kind"] == "knowledge")
+    if (node["kind"] == "knowledge") {
         result["setting"] = node["top_k"].isDouble() ? QString::number(node["top_k"].toInt()) : QString{};
+        if (node["min_score"].isDouble()) result["min_score"] = node["min_score"];
+        if (node["documents"].isArray()) result["documents"] = node["documents"];
+    }
     if (node["operation"] == "compare") result["setting"] = node["parameters"].toObject()["operator"];
     if (node["operation"] == "validate")
         result["setting"] = BlueprintPreview::jsonText(node["parameters"].toObject()["schema"]);
@@ -1097,6 +1103,13 @@ void BlueprintPreview::refreshOptions() {
         if (status != 200) return;
         if (m_datasets == doc.array()) return;
         m_datasets = doc.array();
+        emit optionsChanged();
+    });
+    request("GET", "/rag/documents", {}, [this](int status, const QJsonDocument &doc) {
+        if (status != 200 || !doc.isArray()) return;
+        if (m_documentsKnown && m_documents == doc.array()) return;
+        m_documentsKnown = true;
+        m_documents = doc.array();
         emit optionsChanged();
     });
     request("GET", "/adapters", {}, [this](int status, const QJsonDocument &doc) {

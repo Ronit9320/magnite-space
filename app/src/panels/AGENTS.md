@@ -13,6 +13,7 @@ panels, hands them the shared `BackendClient`, and wires the signals between the
 | Shared Blueprint state (saved graphs, runs, node library, fixtures) | `blueprintpreview.h/.cpp` |
 | The same class's HTTP half: runs, approvals, events, checkpoints | `blueprintbackend.cpp` (implements `BlueprintPreview`) |
 | Inspector and node settings | `blueprintinspector.*`, `blueprintnodefields.*`, `blueprintbindingfields.*`, `blueprintnodedialog.*` |
+| Choosing Knowledge documents (Search documents, New project) | `documentpicker.*` |
 | Top bar, quick-add, library dock, details | `blueprinttopbar.*`, `blueprintquickadd.*`, `blueprintlibrarydock.*`, `blueprintdetails.*` |
 | What Recents, Home, the status bar and the approval notice show about projects and runs | `blueprintactivity.*` (`BlueprintActivity`) |
 | Triggers and evaluations | `blueprintautomation.*` |

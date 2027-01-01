@@ -80,6 +80,10 @@ notice with **Review** opens it.
    support. Older workflows can still contain an **Adapter** node wired to the
    model's **LoRA adapter** input; it keeps working, but new workflows choose the
    adapter in the binding.
+   A **Search documents** node looks through everything in Knowledge. To search only
+   some of it, set **Search in** to **Only these documents** and pick them with
+   **Choose documents…**. If one is later removed from Knowledge, the node asks you to
+   choose again; it never falls back to searching everything.
 3. The check beside the tabs reads **Ready to run** or the number of issues;
    select it to step through missing bindings, incompatible adapters, token
    budgets and runtime requirements. Choose **Publish** to save the graph as a
