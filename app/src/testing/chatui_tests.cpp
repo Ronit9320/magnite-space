@@ -141,7 +141,7 @@ void replyChecks() {
     QStringList parts;
     for (QTextBlock block = address.findChild<ReplyView *>()->document()->begin(); block.isValid(); block = block.next())
         if (!block.text().isEmpty()) parts << block.text();
-    const QString newline(QChar(QChar::LineSeparator));
+    const QString newline = QChar(QChar::LineSeparator);
     check(parts == QStringList({"To:" + newline + "12 Mill Lane" + newline + "Leeds", "first" + newline + "goes on", "second", "a", "b", "1", "2"}),
           "single line breaks stay inside their paragraph or list item: " + parts.join(" / "));
 
