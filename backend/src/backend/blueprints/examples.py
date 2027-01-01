@@ -21,6 +21,9 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_MODEL = "huggingface:Qwen--Qwen3-0.6B"
 
+ASK_PROMPT = ("Answer the question using only the passages. If the passages do not contain the answer, reply: "
+              "I could not find that in your documents. Reply in plain text only. Do not return JSON.")
+
 S = {"type": "string"}
 I = {"type": "integer"}
 N = {"type": "number"}
@@ -496,8 +499,25 @@ _BUILDS = {
     "c-learn": lambda model, saved: learn_from_corrections(model),
 }
 
-# Project templates: the bundled examples copied into a new project with their sample files.
+def ask_documents(model, documents):
+    """One question in, one answer out, from the chosen Knowledge documents only."""
+    return graph("Ask my documents", [
+        n("question", "input", "input", "Question", outputs={"value": S}),
+        n("passages", "knowledge", "search", "Search documents", {"query": S}, {"results": ROWS, "context": S},
+          documents=documents),
+        n("reply", "model", "generate", "Write the answer", {"question": S, "passages": S}, {"answer": S},
+          binding={"model_id": model}, response="text", max_tokens=512, system_prompt=ASK_PROMPT),
+        output("answer", "Answer", S),
+    ], [
+        e("question", "passages", in_port="query"), e("question", "reply", in_port="question"),
+        e("passages", "reply", out_port="context", in_port="passages"), e("reply", "answer", out_port="answer"),
+    ])
+
+
+# Project templates: the bundled examples copied into a new project with their sample files. "ask" is not an
+# example: it is built from the documents and the model chosen for the project (its "needs").
 TEMPLATES = {
+    "ask": {"name": "Ask my documents", "keys": ["ask"], "needs": ["documents", "model_id"]},
     "a": {"name": "Summarize one file", "keys": ["a-summarize"], "samples": ("documents/",)},
     "b": {"name": "Literature table", "keys": ["b-paper", "b-table"], "samples": ("papers/",)},
     "c": {"name": "Support inbox triage", "keys": ["c-triage", "c-answer", "c-rules", "c-process", "c-morning",
@@ -525,6 +545,23 @@ def _seed(store, registry, workspace: Path) -> list[str]:
         store.put_cases(revisions["c-triage"]["id"], json.dumps({"cases": TRIAGE_CASES}))
     write_samples(workspace)
     return saved_now
+
+
+def check_choices(resolver, documents: list[str], model_id: str) -> None:
+    """The "ask" template's documents are in Knowledge and its model can write text; else a ValueError."""
+    from backend.models.trainability import EMBEDDING_REASON, path_trainability
+    from backend.rag import store as knowledge
+
+    library = knowledge.get_rag_store()
+    known = {document.id for document in library.list_documents()} if library is not None else set()
+    if not known.issuperset(documents):
+        raise ValueError("A chosen document is no longer in Knowledge. Choose the documents again.")
+    if path_trainability(resolver.model(model_id).path)[1] == EMBEDDING_REASON:
+        raise ValueError("That model makes search vectors and cannot write text. Choose another model.")
+
+
+def create_ask_documents(store, model_id: str, documents: list[str], project_id: str) -> list[str]:
+    return [store.save(Blueprint.model_validate(ask_documents(model_id, documents)), project_id=project_id).id]
 
 
 def create_from_template(store, registry, template: str, project_id: str, folder: Path) -> list[str]:

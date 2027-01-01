@@ -2,7 +2,10 @@
 
 #include "panels/blueprintlauncher.h"
 #include "panels/blueprintpreview.h"
+#include "panels/documentpicker.h"
 #include "theme.h"
+#include "widgets/busydots.h"
+#include "widgets/progressbar.h"
 
 #include <QButtonGroup>
 #include <QComboBox>
@@ -13,11 +16,16 @@
 #include <QJsonArray>
 #include <QLabel>
 #include <QLineEdit>
+#include <QNetworkReply>
 #include <QPainter>
 #include <QPlainTextEdit>
 #include <QPointer>
+#include <QScrollArea>
 #include <QTextCursor>
+#include <QTimer>
 #include <QToolButton>
+#include <algorithm>
+#include <utility>
 
 namespace {
 
@@ -122,8 +130,10 @@ BlueprintNewProjectDialog::BlueprintNewProjectDialog(BlueprintPreview *preview, 
         cursor.setPosition(qMax(extra, at), QTextCursor::KeepAnchor);
         cursor.removeSelectedText();
     });
-    form->addWidget(fieldLabel("Description", m_description, this));
+    auto *descriptionLabel = fieldLabel("Description", m_description, this);
+    form->addWidget(descriptionLabel);
     form->addWidget(m_description);
+    m_extras = {descriptionLabel, m_description};
 
     if (m_projectId.isEmpty()) addFolderAndTemplate(form, templateId);
 
@@ -142,6 +152,47 @@ BlueprintNewProjectDialog::BlueprintNewProjectDialog(BlueprintPreview *preview, 
     tintLabel->setObjectName("cardMeta");
     form->addWidget(tintLabel);
     form->addLayout(tintRow);
+    m_extras << tintLabel;
+    for (auto *swatch : m_tints->buttons()) m_extras << swatch;
+
+    if (m_projectId.isEmpty()) {
+        m_progress = new QWidget(this);
+        auto *progress = new QVBoxLayout(m_progress);
+        progress->setContentsMargins(0, 0, 0, 0);
+        progress->setSpacing(6);
+        auto *line = new QHBoxLayout;
+        line->setSpacing(8);
+        m_progressDots = new BusyDots(16, m_progress);
+        line->addWidget(m_progressDots);
+        m_progressText = new QLabel(m_progress);
+        m_progressText->setObjectName("projectProgress");
+        m_progressText->setTextFormat(Qt::PlainText);
+        m_progressText->setWordWrap(true);
+        line->addWidget(m_progressText, 1);
+        progress->addLayout(line);
+        m_progressBar = new ProgressBar(m_progress);
+        m_progressBar->setTextVisible(false);
+        m_progressBar->hide();
+        progress->addWidget(m_progressBar);
+        auto *note = new QLabel("If you cancel, documents already added stay in Knowledge.", m_progress);
+        note->setObjectName("hubMeta");
+        note->setWordWrap(true);
+        progress->addWidget(note);
+        m_progress->hide();
+        form->addWidget(m_progress);
+        m_activity = new QTimer(this);
+        m_activity->setInterval(500);
+        connect(m_activity, &QTimer::timeout, this, [this] {
+            m_preview->knowledgeActivity([self = QPointer(this)](const QJsonObject &activity, const QString &error) {
+                if (!self || !self->m_reply || !error.isEmpty() || !activity["active"].toBool()) return;
+                const int total = activity["total"].toInt(), count = activity["done"].toInt();
+                self->m_progressBar->setVisible(total > 0);
+                if (total <= 0) return;
+                self->m_progressBar->setRange(0, total);
+                self->m_progressBar->setValue(qMin(count, total));
+            });
+        });
+    }
 
     m_formError = errorLabel("projectFormError", this);
     form->addWidget(m_formError);
@@ -199,6 +250,7 @@ void BlueprintNewProjectDialog::addFolderAndTemplate(QVBoxLayout *form, const QS
     m_template->addItem("None", QString());
     form->addWidget(fieldLabel("Template", m_template, this));
     form->addWidget(m_template);
+    addDocumentChoices(form);
 
     connect(m_folder, &QLineEdit::textEdited, this, [this] { m_folderEdited = true; });
     connect(m_folder, &QLineEdit::textChanged, this, [this] {
@@ -218,14 +270,168 @@ void BlueprintNewProjectDialog::addFolderAndTemplate(QVBoxLayout *form, const QS
         for (const auto &value : reply["items"].toArray()) {
             const auto item = value.toObject();
             self->m_template->addItem(item["name"].toString(), item["id"].toString());
+            self->m_template->setItemData(self->m_template->count() - 1, item["needs"].toArray().contains("documents"),
+                                          Qt::UserRole + 1);
         }
         const int chosen = self->m_template->findData(templateId);
         if (!templateId.isEmpty() && chosen >= 0) self->m_template->setCurrentIndex(chosen);
     });
 }
 
+// The documents and the model of a template that needs them, hidden for the others.
+void BlueprintNewProjectDialog::addDocumentChoices(QVBoxLayout *form) {
+    m_choices = new QWidget(this);
+    auto *choices = new QVBoxLayout(m_choices);
+    choices->setContentsMargins(0, 0, 0, 0);
+    choices->setSpacing(8);
+    auto *title = new QLabel("Documents to ask about", m_choices);
+    title->setObjectName("cardMeta");
+    choices->addWidget(title);
+    auto *scroll = new QScrollArea(m_choices);
+    scroll->setObjectName("projectDocuments");
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setWidgetResizable(true);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    auto *holder = new QWidget;
+    auto *held = new QVBoxLayout(holder);
+    held->setContentsMargins(0, 0, 0, 0);
+    m_documentList = new DocumentList(holder);
+    held->addWidget(m_documentList);
+    held->addStretch(1);
+    scroll->setWidget(holder);
+    choices->addWidget(scroll);
+    auto *buttons = new QHBoxLayout;
+    buttons->setSpacing(8);
+    auto *add = new Button("Add PDF…", m_choices);
+    add->setObjectName("projectAddPdf");
+    auto *choose = new Button("Choose from Knowledge…", m_choices);
+    choose->setObjectName("projectChooseDocuments");
+    for (auto *button : {add, choose}) {
+        button->setAutoDefault(false);
+        buttons->addWidget(button);
+    }
+    buttons->addStretch(1);
+    choices->addLayout(buttons);
+
+    m_model = new QComboBox(m_choices);
+    m_model->setObjectName("projectModel");
+    choices->addWidget(fieldLabel("Model that answers", m_model, m_choices));
+    choices->addWidget(m_model);
+    m_modelNote = new QLabel(m_choices);
+    m_modelNote->setObjectName("hubMeta");
+    m_modelNote->setWordWrap(true);
+    choices->addWidget(m_modelNote);
+    form->addWidget(m_choices);
+
+    connect(add, &QPushButton::clicked, this, [this] {
+        addFiles(QFileDialog::getOpenFileNames(this, "Add documents", QDir::homePath(),
+                                               "PDF files (*.pdf);;Documents (*.pdf *.txt *.md *.html)"));
+    });
+    connect(choose, &QPushButton::clicked, this, &BlueprintNewProjectDialog::chooseDocuments);
+    connect(m_documentList, &DocumentList::removed, this, [this](const QString &key) {
+        m_documents.removeIf([&key](const Document &document) { return key == (document.id.isEmpty() ? document.path : document.id); });
+        m_formError->hide();
+        refreshDocuments();
+    });
+    connect(m_model, &QComboBox::currentIndexChanged, this, &BlueprintNewProjectDialog::updateAccept);
+    connect(m_template, &QComboBox::currentIndexChanged, this, &BlueprintNewProjectDialog::showChoices);
+    connect(m_preview, &BlueprintPreview::optionsChanged, this, &BlueprintNewProjectDialog::refreshModels);
+    m_choices->hide();
+    refreshModels();
+    refreshDocuments();
+    if (m_preview->live()) m_preview->refreshOptions();
+}
+
+bool BlueprintNewProjectDialog::asks() const { return m_template && m_template->currentData(Qt::UserRole + 1).toBool(); }
+
+void BlueprintNewProjectDialog::showChoices() {
+    m_choices->setVisible(asks());
+    // Room for what the template needs: the description and tint can be set later with Edit project.
+    for (auto *extra : std::as_const(m_extras)) extra->setVisible(!asks());
+    if (m_formError) m_formError->hide();
+    updateAccept();
+    fit();
+}
+
+// As tall as its fields, at the width it has: adjustSize() stops at two thirds of the screen and squashes them.
+void BlueprintNewProjectDialog::fit() {
+    if (!isVisible()) return;
+    layout()->activate();
+    const int wanted = layout()->hasHeightForWidth() ? layout()->totalHeightForWidth(width()) : sizeHint().height();
+    resize(width(), wanted);
+}
+
+void BlueprintNewProjectDialog::refreshModels() {
+    const auto before = m_model->currentData().toString();
+    {
+        const QSignalBlocker blocker(m_model);
+        m_model->clear();
+        for (const auto &value : m_preview->fixtures()["models"].toArray()) {
+            const auto model = value.toObject();
+            if (!model["generates"].toBool(true)) continue;   // a Knowledge embedding model
+            m_model->addItem(model["name"].toString() + (model["format"] == "gguf" ? " · GGUF" : ""), model["id"].toString());
+        }
+        const bool any = m_model->count() > 0;
+        // One model is the answer; with several, which one is the person's choice.
+        if (m_model->count() != 1) m_model->insertItem(0, any ? "Choose a model" : "No models yet", QString());
+        m_model->setEnabled(any);
+        m_model->setCurrentIndex(qMax(0, m_model->findData(before)));
+        m_modelNote->setText(any ? "Larger models answer better and need more memory."
+                                 : "Download a model in Models first.");
+    }
+    updateAccept();
+}
+
+void BlueprintNewProjectDialog::refreshDocuments() {
+    QList<DocumentList::Row> rows;
+    for (const auto &document : std::as_const(m_documents)) {
+        const bool added = !document.id.isEmpty();
+        rows.append({added ? document.id : document.path, document.name,
+                     !document.problem.isEmpty() ? document.problem : added ? "In Knowledge" : "Added when you click Create",
+                     !document.problem.isEmpty()});
+    }
+    m_documentList->setRows(rows);
+    // The list grows with its rows up to a few, then scrolls.
+    if (auto *scroll = m_choices->findChild<QScrollArea *>("projectDocuments")) {
+        scroll->setVisible(!rows.isEmpty());
+        m_documentList->layout()->activate();
+        scroll->setFixedHeight(qMin(m_documentList->sizeHint().height(), 176));
+    }
+    updateAccept();
+    fit();
+}
+
+void BlueprintNewProjectDialog::addFiles(const QStringList &paths) {
+    for (const auto &path : paths) {
+        const bool listed = std::any_of(m_documents.cbegin(), m_documents.cend(),
+                                        [&path](const Document &document) { return document.path == path; });
+        if (!listed) m_documents.append({{}, path, QFileInfo(path).fileName(), {}});
+    }
+    refreshDocuments();
+}
+
+void BlueprintNewProjectDialog::chooseDocuments() {
+    QStringList chosen;
+    for (const auto &document : std::as_const(m_documents))
+        if (!document.id.isEmpty()) chosen << document.id;
+    DocumentPickerDialog dialog(m_preview->documents(), chosen,
+                                m_preview->documentsKnown() ? QString() : QString("The Knowledge documents could not be read."),
+                                this);
+    if (dialog.exec() != QDialog::Accepted) return;
+    m_documents.removeIf([](const Document &document) { return !document.id.isEmpty(); });
+    const auto picked = dialog.chosen();
+    for (const auto &value : m_preview->documents()) {
+        const auto document = value.toObject();
+        if (picked.contains(document["id"].toString()))
+            m_documents.append({document["id"].toString(), document["path"].toString(), document["name"].toString(), {}});
+    }
+    refreshDocuments();
+}
+
 void BlueprintNewProjectDialog::updateAccept() {
-    acceptButton()->setEnabled(!m_pending && !m_name->text().trimmed().isEmpty()
+    const bool chosen = !asks() || (!m_documents.isEmpty() && m_documents.size() <= DocumentPickerDialog::kLimit
+                                    && !m_model->currentData().toString().isEmpty());
+    acceptButton()->setEnabled(!m_pending && chosen && !m_name->text().trimmed().isEmpty()
                                && (!m_folder || !m_folder->text().trimmed().isEmpty()));
 }
 
@@ -235,6 +441,13 @@ QJsonObject BlueprintNewProjectDialog::body() const {
     if (m_folderEdited) body["folder"] = expanded(m_folder->text());   // else the service picks a free one
     const auto chosen = m_template ? m_template->currentData().toString() : QString();
     if (!chosen.isEmpty()) body["template"] = chosen;
+    if (asks()) {
+        QJsonArray documents;
+        for (const auto &document : m_documents)
+            if (!document.id.isEmpty() && !documents.contains(document.id)) documents.append(document.id);
+        body["documents"] = documents;
+        body["model_id"] = m_model->currentData().toString();
+    }
     return body;
 }
 
@@ -245,12 +458,77 @@ void BlueprintNewProjectDialog::submit() {
     m_nameError->hide();
     if (m_folderError) m_folderError->hide();
     m_formError->hide();
+    if (!asks()) { create(); return; }
+    for (auto &document : m_documents) document.problem.clear();
+    refreshDocuments();
+    setAdding(true);
+    addNextFile();
+}
+
+void BlueprintNewProjectDialog::setAdding(bool adding) {
+    m_choices->setEnabled(!adding);
+    m_template->setEnabled(!adding);
+    m_progress->setVisible(adding);
+    m_progressBar->hide();
+    m_progressDots->setRunning(adding);
+    if (adding) m_activity->start();
+    else m_activity->stop();
+    fit();
+}
+
+// Adds the files that are not in Knowledge yet, one at a time, then makes the project.
+void BlueprintNewProjectDialog::addNextFile() {
+    const auto next = std::find_if(m_documents.begin(), m_documents.end(), [](const Document &document) {
+        return document.id.isEmpty() && document.problem.isEmpty();
+    });
+    if (next == m_documents.end()) {
+        setAdding(false);
+        const auto failed = std::count_if(m_documents.cbegin(), m_documents.cend(),
+                                          [](const Document &document) { return !document.problem.isEmpty(); });
+        if (!failed) { create(); return; }
+        m_pending = false;
+        refreshDocuments();
+        m_formError->setText(QString("The project was not created. Remove the %1 that could not be added, or click Create to try again.")
+                                 .arg(failed == 1 ? "document" : "documents"));
+        m_formError->show();
+        fit();
+        return;
+    }
+    const auto path = next->path;
+    m_progressBar->hide();
+    m_progressText->setText(QString("Adding %1 to Knowledge. The first time can take a few minutes.").arg(next->name));
+    m_reply = m_preview->addDocument(path, [self = QPointer(this), path](int status, const QJsonObject &added, const QString &error) {
+        if (!self || self->m_closed) return;
+        self->m_reply = nullptr;
+        for (auto &document : self->m_documents) {
+            if (document.path != path || !document.id.isEmpty()) continue;
+            if (error.isEmpty()) document.id = added["id"].toString();
+            else document.problem = error;
+        }
+        // No service or no Knowledge support: the other files would fail the same way.
+        if (status == 0 || status == 503)
+            for (auto &document : self->m_documents)
+                if (document.id.isEmpty() && document.problem.isEmpty()) document.problem = "Not added";
+        self->refreshDocuments();
+        self->addNextFile();
+    });
+}
+
+// Closing stops the file being added; the service stores nothing of it.
+void BlueprintNewProjectDialog::done(int result) {
+    m_closed = true;
+    if (m_activity) m_activity->stop();
+    if (m_reply) m_reply->abort();
+    Ui::LibraryDialog::done(result);
+}
+
+void BlueprintNewProjectDialog::create() {
     const auto finished = [self = QPointer(this)](const QJsonObject &project, const QString &error) {
         if (!self) return;
         self->m_pending = false;
         self->updateAccept();
         if (!error.isEmpty()) { self->showError(error); return; }
-        if (self->m_projectId.isEmpty()) emit self->created(project);
+        if (self->m_projectId.isEmpty()) emit self->created(project, self->asks());
         self->accept();
     };
     if (m_projectId.isEmpty()) m_preview->createProject(body(), finished);

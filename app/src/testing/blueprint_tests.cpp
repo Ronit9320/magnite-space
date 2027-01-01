@@ -411,6 +411,8 @@ struct ProjectService : QTcpServer {
     QJsonArray runs;                     // GET /blueprints/runs, and /runs/<id>
     QHash<QString, QJsonArray> approvals;  // GET /blueprints/runs/<id>/approvals
     QJsonArray documents;                  // GET /rag/documents
+    QJsonArray models;                     // GET /blueprints/checkpoints
+    QStringList added;                     // file names sent to POST /rag/documents
     QJsonArray listing{
         QJsonObject{{"id", "home"}, {"name", "My workflows"}, {"builtin", "workflows"}, {"tint", "orange"},
                     {"folder", "/data/tool-workspace"}, {"folder_exists", true}, {"workflow_count", 2}},
@@ -448,6 +450,22 @@ struct ProjectService : QTcpServer {
                     if (broken.contains(path)) answer = reply(500, QJsonDocument(QJsonObject{{"detail", "database disk image is malformed"}}));
                     else if (method == "GET" && path == "/blueprints") answer = reply(200, QJsonDocument(saved));
                     else if (method == "GET" && path == "/rag/documents") answer = reply(200, QJsonDocument(documents));
+                    else if (method == "GET" && path == "/blueprints/checkpoints") answer = reply(200, QJsonDocument(models));
+                    else if (method == "GET" && path == "/rag/activity")
+                        answer = reply(200, QJsonDocument(QJsonObject{{"active", true}, {"kind", "ingest"}, {"total", 10}, {"done", 4}}));
+                    else if (method == "POST" && path == "/rag/documents") {
+                        const auto name = body["path"].toString().section('/', -1);
+                        added << name;
+                        if (name.startsWith("slow")) return;  // never answers: the client has to cancel
+                        if (name.startsWith("scan"))
+                            answer = reply(400, QJsonDocument(QJsonObject{{"detail", "Document contains no usable text."}}));
+                        else if (name.startsWith("offline"))
+                            answer = reply(503, QJsonDocument(QJsonObject{{"detail", "Embeddings unavailable."}}));
+                        else {
+                            documents.append(QJsonObject{{"id", "id-" + name}, {"name", name}, {"kind", "pdf"}});
+                            answer = reply(201, QJsonDocument(documents.last().toObject()));
+                        }
+                    }
                     else if (method == "GET" && path == "/blueprints/runs") {
                         QJsonArray listed;
                         for (const auto &value : runs)
@@ -472,7 +490,9 @@ struct ProjectService : QTcpServer {
                             {"created_at", "2026-12-21T10:00:00.000Z"}}));
                     else if (method == "GET" && path == "/blueprints/projects") answer = reply(200, QJsonDocument(listing));
                     else if (method == "GET" && path == "/blueprints/projects/templates")
-                        answer = reply(200, QJsonDocument(QJsonArray{QJsonObject{{"id", "a"}, {"name", "Summarize one file"}, {"workflows", 1}},
+                        answer = reply(200, QJsonDocument(QJsonArray{QJsonObject{{"id", "ask"}, {"name", "Ask my documents"}, {"workflows", 1},
+                                                                                 {"needs", QJsonArray{"documents", "model_id"}}},
+                                                                     QJsonObject{{"id", "a"}, {"name", "Summarize one file"}, {"workflows", 1}},
                                                                      QJsonObject{{"id", "b"}, {"name", "Literature table"}, {"workflows", 2}},
                                                                      QJsonObject{{"id", "c"}, {"name", "Support inbox triage"}, {"workflows", 6}}}));
                     else if (method == "POST" && path == "/blueprints/projects/import" && body["path"].toString().contains("broken"))
@@ -489,7 +509,14 @@ struct ProjectService : QTcpServer {
                     else if (method == "POST" && path == "/blueprints/projects") {
                         auto created = body;
                         created["id"] = "created";
-                        created["workflows"] = QJsonArray{};
+                        created["workflows"] = body["template"] == "ask"
+                            ? QJsonArray{QJsonObject{{"id", "wf-ask"}, {"name", "Ask my documents"}, {"revision", 1}}} : QJsonArray{};
+                        if (body["template"] == "ask") {
+                            listing.append(created);
+                            auto workflow = created["workflows"].toArray().first().toObject();
+                            workflow["project_id"] = "created";
+                            saved.append(workflow);
+                        }
                         answer = reply(201, QJsonDocument(created));
                     }
                     else if (method == "POST" && path == "/blueprints/examples") answer = reply(200, QJsonDocument(QJsonObject{}));
@@ -1076,6 +1103,131 @@ int checkDocumentScope(const QString &captures) {
     return failures;
 }
 
+// New project from Ask my documents: files are added to Knowledge on Create, one that fails stops the project
+// and says why, and the finished project opens where the question is typed.
+int checkAskDocuments(const QString &captures) {
+    int failures = 0;
+    auto check = [&failures](bool condition, const char *message) {
+        failures += !condition;
+        fprintf(stderr, "[blueprints] %s %s\n", condition ? "ok:" : "FAIL:", message);
+        return condition;
+    };
+    const auto waitFor = [](const std::function<bool()> &done) {
+        QElapsedTimer timer;
+        timer.start();
+        while (!done() && timer.elapsed() < 3000) pump(20);
+        return done();
+    };
+    ProjectService service;
+    service.listen(QHostAddress::LocalHost, 0);
+    service.documents = QJsonArray{QJsonObject{{"id", "doc-1"}, {"name", "handbook"}, {"kind", "pdf"}}};
+    service.models = QJsonArray{QJsonObject{{"id", "m-big"}, {"name", "Qwen3-0.6B"}, {"generates", true}},
+                                QJsonObject{{"id", "m-small"}, {"name", "SmolLM2-135M"}, {"generates", true}},
+                                QJsonObject{{"id", "m-search"}, {"name", "MiniLM"}, {"generates", false}}};
+    service.nodes = {{"wf-ask", QJsonArray{QJsonObject{{"id", "question"}, {"kind", "input"}, {"name", "Question"},
+        {"input_type", "json"}, {"inputs", QJsonObject{}}, {"outputs", QJsonObject{{"value", QJsonObject{{"type", "string"}}}}}}}}};
+    BackendClient client;
+    client.setBaseUrl(QString("http://127.0.0.1:%1").arg(service.serverPort()));
+    BlueprintPreview live(client, nullptr);
+    live.refreshProjects();
+    BlueprintPanel panel(&live);
+    panel.resize(1060, 760);
+    panel.show();
+    pump(60);
+    const auto open = [&]() -> BlueprintNewProjectDialog * {
+        QMetaObject::invokeMethod(panel.findChild<BlueprintLauncher *>(), "newProjectRequested", Q_ARG(QString, "ask"));
+        BlueprintNewProjectDialog *found = nullptr;
+        waitFor([&] {
+            for (auto *dialog : panel.findChildren<BlueprintNewProjectDialog *>())
+                if (dialog->isVisible()) found = dialog;
+            auto *model = found ? found->findChild<QComboBox *>("projectModel") : nullptr;
+            return model && model->isVisible() && model->isEnabled();
+        });
+        return found;
+    };
+    const auto made = [&] { return service.bodies.contains("POST /blueprints/projects"); };
+
+    auto *dialog = open();
+    if (!check(dialog != nullptr, "New project from Ask my documents asks for documents and a model")) return failures;
+    auto *name = dialog->findChild<QLineEdit *>("projectNameField");
+    auto *templates = dialog->findChild<QComboBox *>("projectTemplate");
+    auto *model = dialog->findChild<QComboBox *>("projectModel");
+    auto *create = dialog->findChild<QPushButton *>("projectCreate");
+    auto *error = dialog->findChild<QLabel *>("projectFormError");
+    if (!check(name && templates && model && create && error, "the dialog has its document and model fields")) return failures;
+    QStringList models;
+    for (int i = 0; i < model->count(); ++i) models << model->itemText(i);
+    check(models == QStringList{"Choose a model", "Qwen3-0.6B", "SmolLM2-135M"},
+          qUtf8Printable("the model is chosen by the person, and search models are left out: " + models.join(", ")));
+    name->setText("Contracts");
+    dialog->addFiles({"/files/contract.pdf", "/files/scan.pdf", "/files/contract.pdf"});
+    pump();
+    check(!create->isEnabled() && service.added.isEmpty() && visibleText(*dialog, "contract.pdf"),
+          "picking files adds nothing yet, and Create waits for a model");
+    model->setCurrentIndex(model->findData("m-big"));
+    check(create->isEnabled(), "Create is ready with a name, documents and a model");
+    templates->setCurrentIndex(templates->findData("a"));
+    pump();
+    check(!model->isVisible() && !dialog->body().contains("documents") && !dialog->body().contains("model_id"),
+          "another template asks for neither, and sends neither");
+    templates->setCurrentIndex(templates->findData("ask"));
+    pump();
+
+    create->click();
+    check(waitFor([&] { return error->isVisible(); }) && !made() && dialog->isVisible()
+              && service.added == QStringList{"contract.pdf", "scan.pdf"} && visibleText(*dialog, "no usable text")
+              && error->text().startsWith("The project was not created."),
+          "a file that cannot be read says why, and no project is made");
+    if (!captures.isEmpty()) {
+        QDir().mkpath(captures);
+        for (const bool dark : {true, false}) {
+            Theme::setDark(dark);
+            pump(80);
+            dialog->grab().save(QDir(captures).filePath(QString("blueprints-ask-documents-%1.png").arg(dark ? "dark" : "light")));
+        }
+        Theme::setDark(true);
+    }
+    if (auto *remove = visibleNamed<QPushButton>(*dialog, "Remove scan.pdf")) remove->click();
+    pump();
+    service.added.clear();
+    QPointer<BlueprintNewProjectDialog> first(dialog);
+    create->click();
+    check(waitFor([&] { return made(); }) && service.added.isEmpty()
+              && service.bodies.value("POST /blueprints/projects")["documents"].toArray() == QJsonArray{"id-contract.pdf"}
+              && service.bodies.value("POST /blueprints/projects")["model_id"] == "m-big",
+          "without that file the project is made, and the file already added is not sent again");
+    auto *input = panel.findChild<QPlainTextEdit *>("workflowInput");
+    check(waitFor([&] { return input && input->isVisible() && live.currentProject() == "created"; })
+              && service.targets.contains("GET /blueprints/wf-ask"),
+          "the new project opens where the question is typed");
+    waitFor([&] { return !first || !first->isVisible(); });
+
+    service.bodies.clear();
+    service.added.clear();
+    dialog = open();
+    if (!check(dialog != nullptr, "the dialog opens again")) return failures;
+    dialog->findChild<QLineEdit *>("projectNameField")->setText("More");
+    dialog->findChild<QComboBox *>("projectModel")->setCurrentIndex(1);
+    dialog->addFiles({"/files/offline.pdf", "/files/b.pdf"});
+    dialog->findChild<QPushButton *>("projectCreate")->click();
+    check(waitFor([&] { return visibleText(*dialog, "Embeddings unavailable."); }) && !made()
+              && service.added == QStringList{"offline.pdf"} && visibleText(*dialog, "Not added"),
+          "without Knowledge support the first file says so and the rest are not tried");
+    for (const char *file : {"Remove offline.pdf", "Remove b.pdf"})
+        if (auto *remove = visibleNamed<QPushButton>(*dialog, file)) { remove->click(); pump(); }
+    dialog->addFiles({"/files/slow.pdf"});
+    service.added.clear();
+    dialog->findChild<QPushButton *>("projectCreate")->click();
+    check(waitFor([&] { return service.added == QStringList{"slow.pdf"} && visibleText(*dialog, "Adding slow.pdf"); })
+              && visibleText(*dialog, "stay in Knowledge"),
+          "adding a file shows which one, and what cancelling keeps");
+    QPointer<BlueprintNewProjectDialog> closing(dialog);
+    dialog->reject();
+    pump(200);
+    check((!closing || !closing->isVisible()) && !made(), "Cancel stops the file being added and makes no project");
+    return failures;
+}
+
 int checkActivity() {
     int failures = 0;
     auto check = [&failures](bool condition, const QString &message) {
@@ -1221,6 +1373,7 @@ int runBlueprintChecks(const QString &captures) {
     failures += checkProjectCalls();
     failures += checkActivity();
     failures += checkDocumentScope(captures);
+    failures += checkAskDocuments(captures);
     failures += checkRunTabCalls();
     auto check = [&failures](bool condition, const char *message) {
         failures += !condition;

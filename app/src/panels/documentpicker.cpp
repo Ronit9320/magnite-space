@@ -84,6 +84,7 @@ void DocumentList::setRows(const QList<Row> &rows) {
         connect(remove, &QPushButton::clicked, this, [this, id = row.id] { emit removed(id); });
         line->addWidget(remove, 0, Qt::AlignVCenter);
         m_rows->addWidget(chip);
+        chip->show();  // now, so the list's size hint counts it
     }
     setVisible(!rows.isEmpty());
 }

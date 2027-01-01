@@ -483,7 +483,21 @@ class ProjectCreate(Contract):
     description: ProjectDescription = ""
     tint: Tint = "orange"
     folder: ProjectFolder | None = None
-    template: Literal["a", "b", "c"] | None = None
+    template: Literal["ask", "a", "b", "c"] | None = None
+    # What the "ask" template searches and answers with.
+    documents: Annotated[list[RegistryId], Field(min_length=1, max_length=64)] | None = None
+    model_id: RegistryId | None = None
+
+    @model_validator(mode="after")
+    def template_choices(self):
+        if self.template == "ask":
+            if not self.documents:
+                raise ValueError("Choose at least one document")
+            if self.model_id is None:
+                raise ValueError("Choose a model")
+        elif self.documents is not None or self.model_id is not None:
+            raise ValueError("Only the Ask my documents template takes documents and a model")
+        return self
 
 
 class ProjectPatch(Contract):

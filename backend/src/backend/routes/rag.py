@@ -8,7 +8,7 @@ import time
 import numpy as np
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import Response
+from fastapi.responses import JSONResponse, Response
 from pydantic import ValidationError
 from backend.request_work import request_work, ClientDisconnected
 
@@ -129,8 +129,17 @@ def list_documents():
 async def ingest_document(body: RagIngestRequest, request: Request):
     try:
         return await request_work(request, lambda cancelled: _ingest_document(body, cancelled))
+    except _AlreadyStored as known:
+        return JSONResponse(known.document.model_dump(mode="json"), status_code=200)
     except ClientDisconnected:
         return Response(status_code=499)
+
+
+class _AlreadyStored(Exception):
+    """Knowledge already has this text, and the caller asked for that document instead of a refusal."""
+
+    def __init__(self, document: RagDocument):
+        self.document = document
 
 
 MAX_REFITS = 3
@@ -265,9 +274,11 @@ def _ingest_document(body: RagIngestRequest, cancelled=None):
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 
 
-def _refuse_duplicate(store, chunks: list) -> None:
+def _refuse_duplicate(store, chunks: list, reuse: bool) -> None:
     existing = store.find_duplicate(chunks)
     if existing is not None:
+        if reuse:
+            raise _AlreadyStored(existing)
         raise HTTPException(status_code=409, detail=f"This document is already in Knowledge as '{existing.name}'.")
 
 
@@ -324,8 +335,9 @@ def _ingest_locked(store, body: RagIngestRequest, cancelled, progress):
             except ValueError as exc:
                 raise HTTPException(status_code=422, detail=str(exc)) from exc
             if not chunks:
-                raise HTTPException(status_code=400, detail="Document contains no usable text")
-            _refuse_duplicate(store, chunks)           # before any embedding work
+                scan = " It may be a scan: pages saved as pictures cannot be read." if kind == "pdf" else ""
+                raise HTTPException(status_code=400, detail="Document contains no usable text." + scan)
+            _refuse_duplicate(store, chunks, body.reuse_existing)           # before any embedding work
             try:
                 vectors = _embed_all(chunks, cfg, token_limit if attempt < MAX_REFITS else None,
                                      chunk_size, chunk_overlap, cancelled, progress, meter)
@@ -349,7 +361,7 @@ def _ingest_locked(store, body: RagIngestRequest, cancelled, progress):
                                "were not embedded. Lower the chunk size.", over, len(counts), token_limit)
         if cancelled is not None and cancelled.is_set():
             raise IngestCancelled("before registration")
-        _refuse_duplicate(store, chunks)               # the final chunking (after any refit) may match too
+        _refuse_duplicate(store, chunks, body.reuse_existing)           # the final chunking (after any refit) may match too
         progress.set_phase("saving")
         rec = store.add_document(
             name=body.name.strip() or os.path.splitext(os.path.basename(path))[0],
@@ -369,7 +381,7 @@ def _ingest_locked(store, body: RagIngestRequest, cancelled, progress):
             store.delete_document(rec.id)
             raise IngestCancelled("during saving")
         meter.commit()
-    except (IngestCancelled, HTTPException):
+    except (IngestCancelled, HTTPException, _AlreadyStored):
         raise
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc

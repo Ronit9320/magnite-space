@@ -11,6 +11,7 @@ import sqlite3
 import stat
 import tempfile
 import time
+from types import SimpleNamespace
 import unittest
 import zipfile
 from unittest.mock import patch
@@ -22,7 +23,8 @@ from backend.database import connection
 from backend.routes.blueprints import blueprint_runner
 from test_blueprint_triggers import inbox_graph
 from test_blueprint_workflows import WorkflowTestCase
-from test_blueprints import blueprint, edge, node
+import test_blueprints
+from test_blueprints import MODEL_ID, blueprint, edge, node
 
 STRING = {"type": "string"}
 
@@ -877,9 +879,85 @@ class ProjectExampleTests(ProjectApiTestCase):
         response = self.client.get("/blueprints/projects/templates")
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json(), [
-            {"id": "a", "name": "Summarize one file", "workflows": 1},
-            {"id": "b", "name": "Literature table", "workflows": 2},
-            {"id": "c", "name": "Support inbox triage", "workflows": 6}])
+            {"id": "ask", "name": "Ask my documents", "workflows": 1, "needs": ["documents", "model_id"]},
+            {"id": "a", "name": "Summarize one file", "workflows": 1, "needs": []},
+            {"id": "b", "name": "Literature table", "workflows": 2, "needs": []},
+            {"id": "c", "name": "Support inbox triage", "workflows": 6, "needs": []}])
+
+    def register_model(self):
+        return test_blueprints.BlueprintApiTests.register_model(self)
+
+    def knowledge(self, *documents):
+        store = SimpleNamespace(list_documents=lambda: [SimpleNamespace(id=item) for item in documents])
+        return patch("backend.rag.store.get_rag_store", return_value=store)
+
+    def refused(self, **fields):
+        before = set(self.listing())
+        folder = self.home / "refused"
+        response = self.client.post("/blueprints/projects",
+                                    json={"name": "Contracts", "folder": str(folder), "template": "ask", **fields})
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertEqual(set(self.listing()), before)
+        self.assertFalse(folder.exists())
+        return response.text
+
+    def test_ask_my_documents_is_ready_to_run(self):
+        self.register_model()
+        with self.knowledge("doc-1", "doc-2"):
+            created = self.create("Contracts", template="ask", documents=["doc-2"], model_id=MODEL_ID)
+        self.assertEqual([w["name"] for w in created["workflows"]], ["Ask my documents"])
+        saved = self.client.get(f"/blueprints/{created['workflows'][0]['id']}").json()
+        nodes = {item["id"]: item for item in saved["blueprint"]["nodes"]}
+        self.assertEqual([item["kind"] for item in nodes.values()], ["input", "knowledge", "model", "output"])
+        self.assertEqual(nodes["passages"]["documents"], ["doc-2"])
+        self.assertEqual(nodes["reply"]["binding"]["model_id"], MODEL_ID)
+        wires = {(e["source"]["node"], e["target"]["node"], e["target"]["port"]) for e in saved["blueprint"]["edges"]}
+        self.assertEqual(wires, {("question", "passages", "query"), ("question", "reply", "question"),
+                                 ("passages", "reply", "passages"), ("reply", "answer", "value")})
+        passages = ([{"document": "contract", "document_id": "doc-2", "chunk": 0, "text": "It ends in May.",
+                      "score": 0.8}], "[1] contract: It ends in May.")
+        seen = {}
+
+        class Session:
+            def generate(self, item, inputs, bindings, stop, feedback=()):
+                seen.update(inputs)
+                return {"answer": "In May."}
+
+            def close(self):
+                pass
+
+        with patch("backend.blueprints.execute.search", return_value=passages) as search, \
+                patch("backend.blueprints.runner.BlueprintSession", Session), \
+                patch("backend.blueprints.runner.check_runtime", return_value={}):
+            started = self.client.post(f"/blueprints/{saved['id']}/runs", json={
+                "mode": "local", "revision": 1, "inputs": {"question": "When does it end?"}})
+            self.assertEqual(started.status_code, 202, started.text)
+            run, _ = test_blueprints.BlueprintApiTests.terminal(self, f"/blueprints/runs/{started.json()['id']}")
+        self.assertEqual(run["results"], {"answer": "In May."}, run.get("error"))
+        self.assertEqual(search.call_args.args, ("When does it end?", None, None, ["doc-2"]))
+        self.assertEqual(seen, {"question": "When does it end?", "passages": "[1] contract: It ends in May."})
+
+    def test_ask_my_documents_checks_its_choices_before_making_anything(self):
+        self.register_model()
+        with self.knowledge("doc-1"):
+            self.assertIn("document", self.refused(model_id=MODEL_ID))
+            self.assertIn("model", self.refused(documents=["doc-1"]))
+            self.refused(documents=[], model_id=MODEL_ID)
+            self.assertIn("no longer in Knowledge", self.refused(documents=["doc-1", "gone"], model_id=MODEL_ID))
+            self.assertIn("not registered", self.refused(documents=["doc-1"], model_id="huggingface:none"))
+            self.refused(template="a", documents=["doc-1"])
+            (self.home / "model-snapshot" / "modules.json").write_text("[]", encoding="utf-8")
+            self.assertIn("cannot write text", self.refused(documents=["doc-1"], model_id=MODEL_ID))
+
+    def test_checkpoints_say_which_can_write_text(self):
+        def listed():
+            # The machine's own Hugging Face cache is listed too.
+            return next(m["generates"] for m in self.client.get("/blueprints/checkpoints").json() if m["id"] == MODEL_ID)
+
+        weights = self.register_model()
+        self.assertIs(listed(), True)
+        (weights / "modules.json").write_text("[]", encoding="utf-8")
+        self.assertIs(listed(), False)
 
     def test_template_c_copies_six_linked_workflows_and_samples(self):
         self.client.post("/blueprints/examples")

@@ -1128,6 +1128,20 @@ void BlueprintPreview::refreshOptions() {
     });
 }
 
+QNetworkReply *BlueprintPreview::addDocument(
+    const QString &path, std::function<void(int status, const QJsonObject &document, const QString &error)> done) {
+    if (!connected()) { done(0, {}, "The local service is not connected."); return nullptr; }
+    return m_backend->post("/rag/documents", {{"path", path}, {"reuse_existing", true}},
+        [self = QPointer(this), done = std::move(done)](int status, const QJsonDocument &doc) {
+            if (!self) return;
+            const bool added = status == 200 || status == 201;
+            if (added) self->refreshOptions();
+            done(status, added ? doc.object() : QJsonObject{}, added ? QString{} : errorText(status, doc));
+        });
+}
+
+void BlueprintPreview::knowledgeActivity(Result done) { api("GET", "/rag/activity", {}, std::move(done)); }
+
 void BlueprintPreview::checkpoint(const QString &model, Result done) {
     request("GET", "/blueprints/checkpoints/" + segment(model), {}, [done](int status, const QJsonDocument &doc) {
         done(doc.object(), status == 200 ? QString{} : errorText(status, doc));
@@ -1288,6 +1302,12 @@ void BlueprintPreview::projectCall(const QString &method, const QString &path, c
             while (at < m_projects.size() && m_projects.at(at).toObject()["id"] != id) ++at;
             if (!id.isEmpty() && at < m_projects.size()) m_projects.replace(at, reply);
             else if (!id.isEmpty()) m_projects.append(reply);
+            // Its workflows too, so one opened now is known to be in this project.
+            for (const auto &value : reply["workflows"].toArray()) {
+                auto workflow = value.toObject();
+                workflow["project_id"] = id;
+                if (findById(m_published, workflow["id"].toString()).isEmpty()) upsert(m_published, workflow);
+            }
             refreshProjects();
             refreshSaved();
         }
@@ -1422,7 +1442,9 @@ void BlueprintPreview::importProject(const QString &zipPath, Result done) {
 
 void BlueprintPreview::templates(Result done) {
     if (live()) { api("GET", "/blueprints/projects/templates", {}, done); return; }
-    done({{"items", QJsonArray{QJsonObject{{"id", "a"}, {"name", "Summarize one file"}, {"workflows", 1}},
+    done({{"items", QJsonArray{QJsonObject{{"id", "ask"}, {"name", "Ask my documents"}, {"workflows", 1},
+                                           {"needs", QJsonArray{"documents", "model_id"}}},
+                               QJsonObject{{"id", "a"}, {"name", "Summarize one file"}, {"workflows", 1}},
                                QJsonObject{{"id", "b"}, {"name", "Literature table"}, {"workflows", 2}},
                                QJsonObject{{"id", "c"}, {"name", "Support inbox triage"}, {"workflows", 6}}}}}, {});
 }

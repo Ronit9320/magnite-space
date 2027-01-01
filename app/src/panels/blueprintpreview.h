@@ -10,6 +10,7 @@
 class BackendClient;
 class QComboBox;
 class QJsonDocument;
+class QNetworkReply;
 class QTimer;
 
 // Shared Blueprint state for the editor and chat. The fixture constructor is for design checks.
@@ -64,6 +65,12 @@ public:
     void api(const QString &method, const QString &path, const QJsonObject &body, Result done);
     void refreshOptions();
     void checkpoint(const QString &model, Result done);
+    // Adds a file to Knowledge, or finds it there already. status is the HTTP status (0: no answer). The reply
+    // can be aborted to cancel; null when there is no service.
+    QNetworkReply *addDocument(const QString &path,
+                               std::function<void(int status, const QJsonObject &document, const QString &error)> done);
+    // What Knowledge is doing now (GET /rag/activity), while a document is being added.
+    void knowledgeActivity(Result done);
     void getBlueprint(const QString &id, bool publishedOnly, Result done, qint64 revision = 0);
     void publish(const QJsonObject &graph, Result done);
     void removeBlueprint(const QString &id, Result done);

@@ -100,7 +100,8 @@ class GgufCheckpointRouteTests(unittest.TestCase):
             write(Path(folder) / "tiny.gguf", 10)
             routes = self.routes(Path(folder), "{% if enable_thinking %}<think>{% endif %}")
             self.assertEqual(routes.blueprint_checkpoints(),
-                             [{"id": "local:tiny", "name": "Tiny", "thinking": True, "format": "gguf"}])
+                             [{"id": "local:tiny", "name": "Tiny", "thinking": True, "format": "gguf",
+                               "generates": True}])
 
     def test_checkpoint_detail_for_gguf_has_no_adapters(self):
         with tempfile.TemporaryDirectory() as folder:

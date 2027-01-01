@@ -64,6 +64,22 @@ runs is active, and in search (Ctrl+K, or ⌘K on a Mac). The status bar names a
 while it runs. When a run needs your approval and you are elsewhere in the app, a
 notice with **Review** opens it.
 
+## Ask a question about your PDFs
+
+1. Choose **New project** and set **Template** to **Ask my documents** (or start from
+   **Templates**).
+2. Click **Add PDF…**, or **Choose from Knowledge…** for documents already there.
+3. Choose the model that answers. Larger models answer better and need more memory.
+4. Click **Create**. New files are added to Knowledge first, which needs Knowledge and PDF
+   support (Settings → Runtime). If a file cannot be read, nothing is created and the file
+   says why. A scanned PDF has no text to read.
+5. The project opens on its **Run** tab. Type a question and choose **Start run**.
+
+The answer comes only from the documents you chose. To change them later, select the
+**Search documents** node and use **Choose documents…**. The search finds the passages
+closest to the question, so it suits questions with an answer in the text, not “summarize
+the whole document”.
+
 ## Build and run a workflow
 
 1. Open **Add node** on the canvas, or pick a card from the node library on the

@@ -326,9 +326,13 @@ void BlueprintPanel::enterProject(const QString &id) {
 void BlueprintPanel::newProject(const QString &templateId) {
     auto *dialog = new BlueprintNewProjectDialog(m_preview, templateId, this);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
-    connect(dialog, &BlueprintNewProjectDialog::created, this, [this](const QJsonObject &project) {
+    connect(dialog, &BlueprintNewProjectDialog::created, this, [this](const QJsonObject &project, bool asks) {
         m_launcher->refresh();
         openProject(project["id"].toString());
+        // A project made to ask questions opens where the question goes.
+        const auto workflows = project["workflows"].toArray();
+        if (asks && workflows.size() == 1)
+            openBlueprint(workflows.first().toObject()["id"].toString(), BlueprintTopBar::View::Run);
     });
     dialog->open();
 }

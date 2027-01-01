@@ -58,6 +58,7 @@ class RagIngestRequest(BaseModel):
     name: str = Field(default="", description="Display name; default from filename")
     chunk_size: Optional[int] = Field(default=None, ge=64, le=4096, description="Chunk size in words")
     chunk_overlap: Optional[int] = Field(default=None, ge=0, le=1024, description="Chunk overlap in words")
+    reuse_existing: bool = Field(default=False, description="Return the stored document (200) when Knowledge already has this text, instead of a 409")
 
 
 class RagQueryRequest(BaseModel):

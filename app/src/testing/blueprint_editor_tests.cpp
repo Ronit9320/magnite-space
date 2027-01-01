@@ -2665,8 +2665,8 @@ void checkNewProject(BlueprintPreview &preview, const QString &captures) {
     check(name->maxLength() == 80, "a project name holds at most 80 characters");
     QStringList choices;
     for (int i = 0; i < templates->count(); ++i) choices << templates->itemText(i);
-    check(choices.size() == 4 && choices.first() == "None" && templates->currentIndex() == 0,
-          qUtf8Printable("the template list is None and the three examples, None chosen: " + choices.join(", ")));
+    check(choices.size() == 5 && choices.first() == "None" && choices.at(1) == "Ask my documents" && templates->currentIndex() == 0,
+          qUtf8Printable("the template list is None, Ask my documents and the three examples, None chosen: " + choices.join(", ")));
     check(DialogChrome::problem(form, form->findChild<QLabel *>("hubDialogTitle"), submit).isEmpty(),
           qUtf8Printable("the New project dialog has the small title and both dividers: "
                          + DialogChrome::problem(form, form->findChild<QLabel *>("hubDialogTitle"), submit)));

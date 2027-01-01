@@ -10,6 +10,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import httpx
 import numpy as np
 from fastapi import HTTPException
 
@@ -17,6 +18,7 @@ from backend.rag import embeddings
 from backend.rag.chunking import decode_text_bytes, extract_text
 from backend.rag.store import RagStore
 from backend.routes import rag
+from backend.server import app
 
 from test_rag_large_ingest import IngestTestCase, words
 from pathlib import Path
@@ -101,6 +103,15 @@ class FileIngestTests(IngestTestCase):
         self.assertEqual(ctx.exception.status_code, 413)
 
 
+    async def test_a_pdf_without_text_says_it_may_be_a_scan(self):
+        path = self.write("scan.pdf", b"%PDF-1.4")
+        with patch.object(rag, "extract_text", return_value="  "):
+            with self.assertRaises(HTTPException) as ctx:
+                await self.ingest_path(path)
+        self.assertEqual(ctx.exception.status_code, 400)
+        self.assertIn("scan", ctx.exception.detail)
+
+
 class DuplicateTests(IngestTestCase):
     async def test_the_same_document_twice_is_a_409_naming_the_original(self):
         first = await asyncio.to_thread(rag._ingest_document, self.request(64 * 10, name="policy.txt"))
@@ -112,6 +123,22 @@ class DuplicateTests(IngestTestCase):
         self.assertIn("policy.txt", ctx.exception.detail)
         self.assertEqual(len(self.calls), calls_before)            # rejected before any embedding work
         self.assertEqual(self.store.count_chunks(), first.chunks)
+
+    async def test_a_known_document_can_be_reused_instead_of_refused(self):
+        first = await asyncio.to_thread(rag._ingest_document, self.request(64 * 10, name="policy.txt"))
+        calls_before = len(self.calls)
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1") as client:
+            async def send(size, name, **fields):
+                body = {"name": name, "content": words(size), "chunk_size": 64, "chunk_overlap": 0, **fields}
+                return await client.post("/rag/documents", json=body)
+            self.assertEqual((await send(64 * 10, "copy.txt")).status_code, 409)
+            reused = await send(64 * 10, "copy.txt", reuse_existing=True)
+            self.assertEqual((reused.status_code, reused.json()["id"], reused.json()["name"]), (200, first.id, "policy.txt"))
+            self.assertEqual(len(self.calls), calls_before)            # nothing was embedded again
+            added = await send(64 * 3, "other.txt", reuse_existing=True)
+            self.assertEqual((added.status_code, added.json()["name"]), (201, "other.txt"))
+        self.assertEqual(len(self.store.list_documents()), 2)
 
     async def test_a_different_document_is_accepted(self):
         await asyncio.to_thread(rag._ingest_document, self.request(64 * 10, name="a.txt"))

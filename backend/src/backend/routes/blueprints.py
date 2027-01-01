@@ -40,6 +40,7 @@ from backend.blueprints.connections import Unchanged as RepinUnchanged, connecti
 from backend.blueprints.evaluate import EvalCases, EvaluationReport, EvaluationStart, check_cases
 from backend.blueprints.triggers import ProjectFolderMissing, Trigger, TriggerSettings, resolve as resolve_trigger
 from backend.blueprints.training import NodeAdapterRequest, NodeTrainingRequest, start_node_training
+from backend.models.trainability import EMBEDDING_REASON, path_trainability
 from backend.paths import app_home
 from backend.routes.adapters import _get_store
 from backend.routes.models import _get_registry
@@ -223,7 +224,9 @@ def blueprint_checkpoints():
                 continue  # llama.cpp is missing or the file is unreadable: it cannot run here.
         else:
             thinking = _template_thinks(record.path)
-        models.append({"id": record.id, "name": record.name, "thinking": thinking, "format": model.format})
+        # A Knowledge embedding model is a local checkpoint too, but it cannot write text.
+        models.append({"id": record.id, "name": record.name, "thinking": thinking, "format": model.format,
+                       "generates": path_trainability(model.path)[1] != EMBEDDING_REASON})
     return models
 
 
@@ -434,6 +437,11 @@ def create_project(body: ProjectCreate):
     store = runner.store
     if _name_taken(body.name):
         raise HTTPException(409, detail=_NAME_EXISTS)
+    if body.template == "ask":
+        try:
+            examples.check_choices(runner.resolver, body.documents, body.model_id)
+        except ValueError as exc:
+            raise HTTPException(422, detail=str(exc)) from exc
     if body.folder is not None:
         folder = _usable_folder(body.folder)
     else:
@@ -445,7 +453,9 @@ def create_project(body: ProjectCreate):
     created = []
     try:
         _prepare(folder, project_id, body.name)
-        if body.template is not None:
+        if body.template == "ask":
+            created = examples.create_ask_documents(store, body.model_id, body.documents, project_id)
+        elif body.template is not None:
             created = examples.create_from_template(store, runner.resolver.models, body.template, project_id, folder)
     except BaseException as exc:
         for blueprint_id in created:
@@ -461,7 +471,8 @@ def create_project(body: ProjectCreate):
 
 @router.get("/projects/templates")
 def project_templates():
-    return [{"id": key, "name": spec["name"], "workflows": len(spec["keys"])}
+    """needs: the ProjectCreate fields a template cannot be created without."""
+    return [{"id": key, "name": spec["name"], "workflows": len(spec["keys"]), "needs": spec.get("needs", [])}
             for key, spec in examples.TEMPLATES.items()]
 
 
