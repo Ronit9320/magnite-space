@@ -5182,11 +5182,13 @@ int runUiCheck(const QString &captures) {
                 // C6: the model and its speed, right-aligned in the reply's action row.
                 auto *meta=row->findChild<QLabel *>("replyMeta");
                 const auto actionsBox=row->findChild<QWidget *>("replyActions");
-                check(ChatPanel::replyMetaText("Qwen3-0.6B",42,1.0)=="Qwen3-0.6B · 41 tok/s" && ChatPanel::replyMetaText("Qwen3-0.6B",1,0)=="Qwen3-0.6B",
+                check(ChatPanel::replySpeed(42,1.0)==41 && ChatPanel::replySpeed(1,0)==0 && ChatPanel::replyMetaText({"Qwen3-0.6B",{},41})=="Qwen3-0.6B · 41 tok/s" &&
+                      ChatPanel::replyMetaText({"Qwen3-0.6B","my-tone",0})=="Qwen3-0.6B + my-tone" && ChatPanel::replyMetaText({}).isEmpty(),
                       "C6: the reply's speed counts the streamed pieces after the first over the time they took");
                 check(meta && meta->isVisibleTo(row) && meta->text().startsWith("Sample local model") && actionsBox &&
-                      meta->mapTo(actionsBox,QPoint(meta->width(),0)).x()>=actionsBox->width()-4,
-                      "C6: a reply names its model and speed at the right of its actions: "+(meta?meta->text():QString()));
+                      meta->mapTo(row,QPoint(0,0)).y()>=row->bubble()->geometry().bottom()-12 &&
+                      meta->mapTo(row,QPoint(0,0)).x()>=b->mapTo(row,QPoint(b->width(),0)).x() && meta->mapTo(row,QPoint(0,0)).x()<=row->bubble()->x()+110,
+                      "C6: a reply names its model and speed below it, at the left beside its actions: "+(meta?meta->text():QString()));
                 if (!captures.isEmpty()) { QDir().mkpath(captures); chat.grab().save(QDir(captures).filePath("chat-reply-actions.png")); }
             }
             input->setPlainText("retry draft"); pump(20);
@@ -5443,6 +5445,10 @@ int runUiCheck(const QString &captures) {
                 check(savedTexts(id1)==QStringList({"history one"}) && history.list().at(0).title=="history one","history: a reply still streaming is not saved");
                 stopButton->click(); pump(400);
                 check(savedTexts(id1)==QStringList({"history one","reply A"}),"history: Stop keeps the partial reply and saves it");
+                {
+                    const auto t=history.load(id1);
+                    check(t && !t->author(t->lastOnPath()).model.isEmpty(),"history: a stopped reply also records its model");
+                }
                 releaseChat();
 
                 // Every kind of change is saved.

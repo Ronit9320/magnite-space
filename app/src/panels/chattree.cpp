@@ -120,6 +120,12 @@ QJsonObject ChatTree::toJson() const {
                           {"compaction", QJsonObject{{"summary", n.compaction.summary}, {"covered", n.compaction.covered}}}};
         // Only messages with files carry the field, so chats without any stay byte-for-byte as before.
         if (!n.attachments.isEmpty()) entry["attachments"] = n.attachments;
+        if (!n.author.model.isEmpty()) {
+            QJsonObject author{{"model", n.author.model}};
+            if (!n.author.adapter.isEmpty()) author["adapter"] = n.author.adapter;
+            if (n.author.speed > 0) author["speed"] = n.author.speed;
+            entry["author"] = author;
+        }
         nodes.append(entry);
     }
     return QJsonObject{{"nodes", nodes}, {"rootChildren", ids(m_rootChildren)}, {"rootActive", m_rootActive}, {"knowledge", m_knowledge}};
@@ -183,6 +189,9 @@ std::optional<ChatTree> ChatTree::fromJson(const QJsonObject &json) {
                 if (!Attachments::fromJson(item)) return std::nullopt;
             n.attachments = o.value("attachments").toArray();
         }
+        // Optional and only ever shown, so a missing or odd value never keeps a chat from opening.
+        const QJsonObject author = o.value("author").toObject();
+        n.author = Author{author.value("model").toString(), author.value("adapter").toString(), author.value("speed").toInt()};
         n.activeChild = active;
         n.compaction = Compaction{compaction.toObject().value("summary").toString(), covered};
     }

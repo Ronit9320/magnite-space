@@ -530,8 +530,23 @@ QJsonObject runSummary(const QJsonObject &raw) {
     return record;
 }
 
-// A Workflow step's child steps for the trace: name, status, duration and error, with their own children.
-QJsonArray childSteps(const QJsonArray &raw, const QJsonObject &child) {
+// "Qwen3-0.6B + my-adapter": what a step's text was written by, from what the run (or the child workflow)
+// was bound to when it was queued; empty for steps that use no model.
+QString stepModel(const QJsonObject &snapshot, const QJsonObject &node, const QJsonArray &adapters) {
+    const auto id = node["id"].toString();
+    const auto bindings = snapshot["bindings"].toObject();
+    auto reference = bindings["models"].toObject()[id].toObject()["ref"].toString();
+    if (reference.isEmpty() && node["operation"] == "agent")   // these use the model loaded in Chat
+        reference = snapshot["tool_model"].toObject()["model"].toString();
+    if (reference.isEmpty()) return {};
+    const auto adapter = bindings["adapters"].toObject()[id].toObject()["id"].toString();
+    const auto model = BlueprintPreview::modelLabel(reference);
+    // An adapter deleted since has no name left.
+    return adapter.isEmpty() ? model : model + " + " + findById(adapters, adapter)["name"].toString("an adapter");
+}
+
+// A Workflow step's child steps for the trace: name, model, status, duration and error, with their own children.
+QJsonArray childSteps(const QJsonArray &raw, const QJsonObject &child, const QJsonArray &adapters) {
     const auto nodes = child["blueprint"].toObject()["nodes"].toArray();
     const auto grandchildren = child["children"].toObject();
     QJsonArray result;
@@ -541,19 +556,20 @@ QJsonArray childSteps(const QJsonArray &raw, const QJsonObject &child) {
         const auto node = findById(nodes, id);
         QJsonObject entry{{"id", id}, {"name", node["name"].toString(titleCase(id))}, {"kind", node["kind"]},
                           {"operation", node["operation"]}, {"status", step["status"]},
-                          {"inputs", step["inputs"]}, {"output", step["outputs"]}};
+                          {"inputs", step["inputs"]}, {"output", step["outputs"]},
+                          {"usedModel", stepModel(child, node, adapters)}};
         if (step["duration_ms"].isDouble()) entry["duration"] = qRound64(step["duration_ms"].toDouble());
         if (step["error"].isObject()) entry["error"] = step["error"].toObject()["message"];
         if (step["diverted"].isObject()) entry["diverted"] = step["diverted"].toObject()["message"];
         if (step["attempts"].isArray()) entry["attempts"] = step["attempts"].toArray().size();
         if (step["children"].isArray())
-            entry["children"] = childSteps(step["children"].toArray(), grandchildren[id].toObject());
+            entry["children"] = childSteps(step["children"].toArray(), grandchildren[id].toObject(), adapters);
         result.append(entry);
     }
     return result;
 }
 
-QJsonObject displayRun(const QJsonObject &raw, const QJsonArray &approvals) {
+QJsonObject displayRun(const QJsonObject &raw, const QJsonArray &approvals, const QJsonArray &adapters) {
     auto record = runSummary(raw);
     const auto snapshot = raw["snapshot"].toObject();
     const auto graph = snapshot["blueprint"].toObject();
@@ -639,7 +655,9 @@ QJsonObject displayRun(const QJsonObject &raw, const QJsonArray &approvals) {
     for (const auto &value : raw["steps"].toArray()) {
         const auto step = value.toObject();
         const auto id = step["node_id"].toString();
-        auto entry = editorNode(findById(nodes, id), {}, 0);
+        const auto node = findById(nodes, id);
+        auto entry = editorNode(node, {}, 0);
+        entry["usedModel"] = stepModel(snapshot, node, adapters);
         const auto status = paused.contains(id) ? QString("waiting") : step["status"].toString();
         if (status == "running" || status == "waiting" || status == "failed") cursor = steps.size();
         entry["status"] = status;
@@ -649,7 +667,7 @@ QJsonObject displayRun(const QJsonObject &raw, const QJsonArray &approvals) {
         if (step["error"].isObject()) entry["error"] = issuesText(QJsonArray{step["error"]}, {{id, QString{}}});
         if (step["children"].isArray())
             entry["children"] = childSteps(step["children"].toArray(),
-                                           raw["snapshot"].toObject()["children"].toObject()[id].toObject());
+                                           snapshot["children"].toObject()[id].toObject(), adapters);
         if (step["items"].isArray()) entry["items"] = step["items"];
         if (step["attempts"].isArray()) entry["attempts"] = step["attempts"].toArray().size();
         if (step["diverted"].isObject()) entry["diverted"] = step["diverted"].toObject()["message"];
@@ -1008,16 +1026,16 @@ void BlueprintPreview::loadRun(const QString &id, Result done) {
             // Tool, Files and Train steps ask for approvals; a Workflow step's children can too.
             static const QStringList asking{"tool", "files", "training", "workflow"};
             if (!asking.contains(value.toObject()["kind"].toString()) || raw["mode"] != "local") continue;
-            request("GET", runPath(id) + "/approvals", {}, [raw, finish](int status, const QJsonDocument &doc) {
+            request("GET", runPath(id) + "/approvals", {}, [this, raw, finish](int status, const QJsonDocument &doc) {
                 if (status != 200) {
                     finish({}, errorText(status, doc));
                     return;
                 }
-                finish(displayRun(raw, doc.array()), {});
+                finish(displayRun(raw, doc.array(), m_fixtures["adapters"].toArray()), {});
             });
             return;
         }
-        finish(displayRun(raw, {}), {});
+        finish(displayRun(raw, {}, m_fixtures["adapters"].toArray()), {});
     });
 }
 

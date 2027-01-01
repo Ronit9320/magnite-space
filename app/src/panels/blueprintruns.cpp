@@ -875,6 +875,11 @@ void BlueprintPanel::refreshRun() {
             auto *error = wrapped(step["error"].toString(), "blueprintStepError");
             cardLayout->addWidget(error);
         }
+        if (const auto model = step["usedModel"].toString(); !model.isEmpty() && status != "skipped" && status != "pending") {
+            auto *line = wrapped("Model · " + model, "cardMeta");
+            line->setContentsMargins(12, 0, 12, 6);
+            cardLayout->addWidget(line);
+        }
         // How the step ended, when it was not simply passed or failed.
         QString note;
         if (step["diverted"].isString()) note = "Took the failure path · " + step["diverted"].toString();

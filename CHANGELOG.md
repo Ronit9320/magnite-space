@@ -31,6 +31,9 @@ GitHub address changed. Install it by hand once; the data format is the same.
   it. Not tested on Windows with a real card yet.
 - Adapters are switched on and off from the chat header. Turning one off keeps the
   model loaded.
+- Each reply in a chat keeps the name of the model and adapter that wrote it, and shows it
+  when the chat is opened again. Chats from earlier versions have no names to show. Steps of
+  a Blueprint run name their model too.
 - Names in the Library are links: a model or dataset from Hugging Face opens its page in
   Discover, and a trained adapter opens its training run.
 - The storage card in the Library and Home's storage meter open Settings → Storage & privacy.

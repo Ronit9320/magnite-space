@@ -407,6 +407,12 @@ void aReplyWithoutActionsIsFlagged(const Check &check) {
                       label->text().startsWith("No actions ran");
         check(warned != ran, ran ? "a reply after an action carries no warning"
                                  : "a reply without any action carries a warning");
+        auto *author = panel.findChild<QLabel *>("replyMeta");
+        int replyEnds = -1;
+        for (auto *bubble : panel.findChildren<ChatBubble *>())
+            if (bubble->role() == ChatBubble::Assistant) replyEnds = bubble->mapTo(&panel, QPoint(0, bubble->height())).y();
+        check(author && author->isVisible() && author->text() == "fixture" && replyEnds > 0 && author->mapTo(&panel, QPoint()).y() >= replyEnds,
+              "the model is named below the reply");
         if (const auto folder = qEnvironmentVariable("MAGNITE_TOOLMODE_CAPTURE"); !ran && !folder.isEmpty())
             panel.grab().save(folder + "/no-actions.png");
     }
