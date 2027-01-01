@@ -976,6 +976,41 @@ int checkActivity() {
                                              {"fingerprint", "f1"}, {"action", action}}};
     BackendClient client;
     client.setBaseUrl(QString("http://127.0.0.1:%1").arg(service.serverPort()));
+    {
+        // A finished run names the model of each step that used one, from what it was bound to.
+        const auto node = [](const QString &id, const QString &kind, const QString &operation) {
+            return QJsonObject{{"id", id}, {"name", id}, {"kind", kind}, {"operation", operation}, {"inputs", QJsonObject{}}, {"outputs", QJsonObject{}}};
+        };
+        const auto step = [](const QString &id, const QString &status) {
+            return QJsonObject{{"node_id", id}, {"status", status}, {"inputs", QJsonObject{}}, {"outputs", QJsonObject{}}};
+        };
+        const auto bound = [](const QString &id, const QString &ref) { return QJsonObject{{"models", QJsonObject{{id, QJsonObject{{"id", "m"}, {"ref", ref}}}}}}; };
+        auto raw = run("models", "wf-a", "Read invoices", "passed", 5);
+        auto bindings = bound("write", "Qwen/Qwen3-0.6B");
+        bindings["adapters"] = QJsonObject{{"write", QJsonObject{{"id", "gone"}}}};
+        auto inner = step("nested", "passed");
+        auto nested = step("child", "passed");
+        nested["children"] = QJsonArray{inner};
+        raw["snapshot"] = QJsonObject{
+            {"blueprint", QJsonObject{{"name", "Read invoices"}, {"nodes", QJsonArray{node("write", "model", "generate"), node("act", "tool", "agent"),
+                                                                                      node("join", "transform", "template"), node("child", "workflow", "workflow")}}}},
+            {"bindings", bindings}, {"tool_model", QJsonObject{{"engine", "torch"}, {"model", "/m/Qwen3-4B-Q4_K_M.gguf"}}},
+            {"children", QJsonObject{{"child", QJsonObject{{"blueprint", QJsonObject{{"nodes", QJsonArray{node("nested", "model", "generate")}}}},
+                                                           {"bindings", bound("nested", "org/Smol")}}}}}};
+        raw["steps"] = QJsonArray{step("write", "passed"), step("act", "passed"), step("join", "passed"), nested};
+        const auto listed = service.runs;
+        service.runs = QJsonArray{raw};
+        BlueprintPreview preview(client, nullptr);
+        preview.loadRun("models");
+        QStringList used;
+        waitFor([&] { return preview.run("models")["steps"].toArray().size() == 4; });
+        for (const auto &value : preview.run("models")["steps"].toArray()) {
+            used << value.toObject()["usedModel"].toString();
+            for (const auto &child : value.toObject()["children"].toArray()) used << child.toObject()["usedModel"].toString();
+        }
+        check(used == QStringList{"Qwen3-0.6B + an adapter", "Qwen3-4B-Q4_K_M", "", "", "Smol"}, "a run's steps name the model they used: " + used.join(" | "));
+        service.runs = listed;
+    }
     BlueprintPreview live(client, nullptr);
     AppState state;
     BlueprintActivity activity(&live, &state);

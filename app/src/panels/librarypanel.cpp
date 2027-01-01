@@ -1,6 +1,7 @@
 #include "panels/librarypanel.h"
 
 #include "backend_client.h"
+#include "dataset_downloads.h"
 #include "linkedlabel.h"
 #include "panels/adapterdialogs.h"
 #include "panels/devicefilesview.h"
@@ -14,11 +15,13 @@
 #include "widgets/uikit.h"
 #include "widgets/busydots.h"
 #include "widgets/button.h"
+#include "widgets/clicksurface.h"
 #include "widgets/confirmation.h"
 #include "widgets/edgescrollbar.h"
 #include "widgets/librarydialog.h"
 
 #include <algorithm>
+#include <utility>
 #include <QDateTime>
 #include <QDesktopServices>
 #include <QEvent>
@@ -30,6 +33,8 @@
 #include <QMenu>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QMouseEvent>
+#include <QPersistentModelIndex>
 #include <QJsonDocument>
 #include <QLabel>
 #include <QLineEdit>
@@ -50,6 +55,7 @@ namespace {
 constexpr int kIdRole = Qt::UserRole;
 constexpr int kLineRole = Qt::UserRole + 1;
 constexpr int kToneRole = Qt::UserRole + 2;
+constexpr int kLinkRole = Qt::UserRole + 3;    // item list: the name opens a page
 constexpr int kNameRole = Qt::UserRole + 1;    // section list: the section's name
 constexpr int kCountRole = Qt::UserRole + 2;   // section list: how many items it has
 constexpr int kDetailWidth = 288;
@@ -118,10 +124,23 @@ public:
     }
 };
 
-// Item list: the name over its second line in the first column, a toned dot before the status.
+// Item list: the name over its second line in the first column, a toned dot before the status. A name
+// that opens a page is underlined under the pointer.
 class ItemDelegate : public QStyledItemDelegate {
 public:
     using QStyledItemDelegate::QStyledItemDelegate;
+    // The item whose name is at this point of the list's viewport, when that name opens a page.
+    static QModelIndex linkAt(const QTreeWidget *list, const QPoint &at) {
+        const QModelIndex index = list->indexAt(at);
+        if (index.column() != 0 || !index.data(kLinkRole).toBool()) return {};
+        return nameRect(list->visualRect(index), list->fontMetrics(), index).contains(at) ? index : QModelIndex();
+    }
+    // Returns whether the underlined name changed.
+    bool setHovered(const QModelIndex &index) {
+        if (m_hovered == index) return false;
+        m_hovered = index;
+        return true;
+    }
     QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &index) const override {
         return {QStyledItemDelegate::sizeHint(option, index).width(), option.fontMetrics.height() * 2 + 20};
     }
@@ -138,11 +157,16 @@ public:
         if (index.column() == 0) {
             const int line = metrics.height();
             const QString second = index.data(kLineRole).toString();
-            // A name with no second line sits in the middle, level with the other columns.
-            const int top = second.isEmpty() ? area.center().y() - line / 2 : area.center().y() - line - 1;
+            const int top = nameRect(opt.rect, metrics, index).top();
+            if (m_hovered == index) {
+                QFont underlined(opt.font);
+                underlined.setUnderline(true);
+                painter->setFont(underlined);
+            }
             painter->setPen(QColor(Theme::textPrimary()));
             painter->drawText(QRect(area.left(), top, area.width(), line), Qt::AlignLeft | Qt::AlignVCenter,
                               metrics.elidedText(value, Qt::ElideRight, area.width()));
+            painter->setFont(opt.font);
             painter->setPen(QColor(Theme::textMuted()));
             painter->drawText(QRect(area.left(), top + line + 2, area.width(), line), Qt::AlignLeft | Qt::AlignVCenter,
                               metrics.elidedText(second, Qt::ElideRight, area.width()));
@@ -162,6 +186,18 @@ public:
         }
         painter->restore();
     }
+
+private:
+    // Where a cell of the first column draws its name.
+    static QRect nameRect(const QRect &cell, const QFontMetrics &metrics, const QModelIndex &index) {
+        const QRect area = cell.adjusted(18, 0, -8, 0);
+        const int line = metrics.height();
+        // A name with no second line sits in the middle, level with the other columns.
+        const bool alone = index.data(kLineRole).toString().isEmpty();
+        const int top = alone ? area.center().y() - line / 2 : area.center().y() - line - 1;
+        return {area.left(), top, qMin(area.width(), metrics.horizontalAdvance(index.data().toString())), line};
+    }
+    QPersistentModelIndex m_hovered;
 };
 
 const QHash<QString, QString> kLeftoverKinds = {
@@ -193,6 +229,8 @@ public:
     using QLineEdit::QLineEdit;
     QSize sizeHint() const override { return {200, QLineEdit::sizeHint().height()}; }
 };
+
+QString pageHint(bool run) { return run ? QString("Open its training run") : QString("Open its page in Discover"); }
 
 QString capitalized(const QString &value) { return value.isEmpty() ? value : value.left(1).toUpper() + value.mid(1); }
 }  // namespace
@@ -268,6 +306,7 @@ LibraryPanel::LibraryPanel(ModelsPanel *models, QWidget *parent)
     m_storageFolder->hide();
     storage->addWidget(m_storageFolder);
     m_storageCard->hide();
+    ClickSurface::install(m_storageCard, [this] { emit storageSettingsRequested(); });
     sideLayout->addWidget(m_storageCard);
     root->addWidget(side);
     root->addWidget(UiKit::hairline(Qt::Vertical, this));
@@ -330,6 +369,8 @@ LibraryPanel::LibraryPanel(ModelsPanel *models, QWidget *parent)
     m_list->headerItem()->setTextAlignment(4, Qt::AlignRight | Qt::AlignVCenter);
     EdgeScrollBar::attach(m_list);
     m_list->installEventFilter(this);
+    m_list->viewport()->setMouseTracking(true);
+    m_list->viewport()->installEventFilter(this);
     centre->addWidget(m_list, 1);
     m_empty = text({}, "hubMeta", centreWidget);
     m_empty->setObjectName("libraryEmpty");
@@ -353,6 +394,7 @@ LibraryPanel::LibraryPanel(ModelsPanel *models, QWidget *parent)
     detail->setContentsMargins(18, 16, 18, 16);
     detail->setSpacing(8);
     m_detailName = text({}, "libraryDetailTitle", m_detail);
+    ClickSurface::install(m_detailName, [this] { openPage(); });   // does nothing for a plain name
     m_detailLine = text({}, "libraryDetailLine", m_detail);
     detail->addWidget(m_detailName);
     detail->addWidget(m_detailLine);
@@ -436,9 +478,7 @@ LibraryPanel::LibraryPanel(ModelsPanel *models, QWidget *parent)
     connect(m_findBase, &QAction::triggered, this, [this] {
         if (const Row *row = selectedRow()) emit openModelRequested(row->data.value("base_model").toString());
     });
-    connect(m_discoverLink, &QAction::triggered, this, [this] {
-        if (const Row *row = selectedRow()) emit openModelRequested(row->data.value("ref").toString());
-    });
+    connect(m_discoverLink, &QAction::triggered, this, &LibraryPanel::openPage);
     connect(m_pin, &QAction::triggered, this, [this] {
         if (const Row *row = selectedRow(); row && !row->key.isEmpty()) togglePinned(row->key);
     });
@@ -560,7 +600,7 @@ void LibraryPanel::setStorage(const QJsonObject &values) {
     m_storageFolder->setToolTip(folder);
     m_storageFolder->setVisible(!folder.isEmpty());
     m_storageCard->setVisible(!usage.isEmpty() || !folder.isEmpty());
-    m_storageCard->setToolTip(folder);
+    m_storageCard->setToolTip(folder.isEmpty() ? QString("Open storage settings") : "Open storage settings\n" + folder);
 }
 
 void LibraryPanel::showSection(const QString &section, const QString &id) {
@@ -697,6 +737,10 @@ LibraryPanel::Row LibraryPanel::modelRow(const QJsonObject &model) const {
              : !trainable ? model.value("trainable_reason").toString("Can't be trained into an adapter.")
              : linked ? "Linked in place; deleting it here only removes the link." : QString();
     row.removable = true;
+    if (hubRepo) {
+        row.page = Page::Model;
+        row.pageId = ref;
+    }
     return row;
 }
 
@@ -733,7 +777,15 @@ LibraryPanel::Row LibraryPanel::adapterRow(const QJsonObject &adapter) const {
     if (rank > 0) row.chips << QString("r%1").arg(rank);
     if (adapter.value("size_mb").toDouble() > 0) row.chips << row.c4;
     row.primary = active ? "Deactivate" : "Activate";
-    row.secondary = adapter.value("training_job_id").toString().isEmpty() ? QString() : "View run";
+    const QString run = adapter.value("training_job_id").toString();
+    row.secondary = run.isEmpty() ? QString() : "View run";
+    if (!run.isEmpty()) {
+        row.page = Page::Run;
+        row.pageId = run;
+    } else if (!hubRepo.isEmpty()) {
+        row.page = Page::Model;
+        row.pageId = hubRepo;
+    }
     row.facts << qMakePair(QString("Base model"), base.isEmpty() ? QString("—") : base);
     if (const QString made = hub.value("config_base").toString(); !made.isEmpty() && made.compare(base, Qt::CaseInsensitive) != 0)
         row.facts << qMakePair(QString("Made with"), made);
@@ -756,7 +808,13 @@ LibraryPanel::Row LibraryPanel::datasetRow(const QJsonObject &dataset) const {
     row.name = dataset.value("name").toString(row.id);
     const QString source = dataset.value("source").toString();
     row.path = Linked::datasetPath(dataset);
+    const QString hubRepo = DatasetDownloads::hubRepo(source);
+    if (!hubRepo.isEmpty()) {
+        row.page = Page::Dataset;
+        row.pageId = hubRepo;
+    }
     row.line = Linked::isLinked(dataset) ? "Linked from " + Linked::shortPath(Linked::folderOf(dataset))
+             : !hubRepo.isEmpty() ? "From Hugging Face · " + hubRepo
              : source.isEmpty() || source == "upload" ? QString("Imported") : Linked::shortPath(source);
     row.c2 = dataset.value("format").toString().toUpper();
     const int rows = dataset.value("rows").toInt();
@@ -895,6 +953,8 @@ void LibraryPanel::renderList() {
             QStringList tip{row.name};
             if (!row.line.isEmpty()) tip << row.line;
             if (row.id != row.name && !row.id.contains(':')) tip << row.id;
+            item->setData(0, kLinkRole, row.page != Page::None);
+            if (row.page != Page::None) tip << pageHint(row.page == Page::Run);
             item->setToolTip(0, tip.join("\n"));
             for (int column = 1; column < 5; ++column) item->setToolTip(column, item->text(column));
             if (row.id == wanted) current = item;
@@ -936,6 +996,12 @@ void LibraryPanel::renderDetail() {
     m_detailRule->setVisible(row != nullptr);
     if (!row) return;
     m_detailName->setText(breakable(row->name));
+    const bool link = row->page != Page::None;
+    m_detailName->setCursor(link ? Qt::PointingHandCursor : Qt::ArrowCursor);
+    m_detailName->setToolTip(link ? pageHint(row->page == Page::Run) : QString());
+    m_detailName->setProperty("link", link);
+    m_detailName->style()->unpolish(m_detailName);
+    m_detailName->style()->polish(m_detailName);
     m_detailLine->setText(breakable(row->line));
     m_detailLine->setVisible(!row->line.isEmpty());
     while (auto *item = m_chips->takeAt(0)) {
@@ -963,8 +1029,7 @@ void LibraryPanel::renderDetail() {
     m_secondary->setText(folderAction ? QString() : row->secondary);
     m_secondary->setVisible(!row->secondary.isEmpty() && !folderAction);
     // The ⋯ menu: only the entries that apply to this item.
-    const QString ref = row->data.value("ref").toString();
-    m_discoverLink->setVisible(m_section == "models" && row->data.value("source").toString() == "huggingface" && ref.count('/') == 1);
+    m_discoverLink->setVisible(row->page == Page::Model || row->page == Page::Dataset);
     m_showFolder->setVisible(fileExists(row->path) && m_section != "knowledge");
     m_findBase->setVisible(m_section == "adapters" && (meta.value("linked").toBool() || meta.contains("hub")) && meta.contains("base_available") &&
                            !meta.value("base_available").toBool() && !row->data.value("base_model").toString().isEmpty());
@@ -1049,6 +1114,18 @@ void LibraryPanel::act(const QString &action) {
         } else if (group == "needs" && action == "Set up…") {
             emit datasetSetupRequested(row.path);
         }
+    }
+}
+
+void LibraryPanel::openPage() {
+    const Row *row = selectedRow();
+    if (!row) return;
+    const QString id = row->pageId;
+    switch (row->page) {
+    case Page::Model: emit openModelRequested(id); break;
+    case Page::Dataset: emit openDatasetRequested(id); break;
+    case Page::Run: emit runDetailsRequested(id); break;
+    case Page::None: break;
     }
 }
 
@@ -1301,6 +1378,33 @@ void LibraryPanel::fitSections() {
 }
 
 bool LibraryPanel::eventFilter(QObject *watched, QEvent *event) {
+    if (watched == m_list->viewport()) {
+        // A name is a link: underlined under the pointer, opened by a click that starts and ends on it.
+        // The press still selects the row, so openPage() acts on the item that was clicked.
+        const auto type = event->type();
+        auto *delegate = static_cast<ItemDelegate *>(m_list->itemDelegate());
+        const bool pointer = type == QEvent::MouseMove || type == QEvent::MouseButtonPress || type == QEvent::MouseButtonRelease;
+        if (pointer || type == QEvent::Leave) {
+            const QModelIndex link = pointer ? ItemDelegate::linkAt(m_list, static_cast<QMouseEvent *>(event)->position().toPoint()) : QModelIndex();
+            if (delegate->setHovered(link)) {
+                m_list->viewport()->setCursor(link.isValid() ? Qt::PointingHandCursor : Qt::ArrowCursor);
+                m_list->viewport()->update();
+            }
+            const bool left = (type == QEvent::MouseButtonPress || type == QEvent::MouseButtonRelease) &&
+                              static_cast<QMouseEvent *>(event)->button() == Qt::LeftButton;
+            const QString id = link.data(kIdRole).toString();
+            if (left && type == QEvent::MouseButtonPress) m_pressedLink = id;
+            else if (left && !id.isEmpty() && std::exchange(m_pressedLink, QString()) == id && id == selectedId())
+                QMetaObject::invokeMethod(this, &LibraryPanel::openPage, Qt::QueuedConnection);   // after the list has had the release
+        }
+    }
+    if (watched == m_list && event->type() == QEvent::KeyPress) {
+        const int key = static_cast<QKeyEvent *>(event)->key();
+        if (key == Qt::Key_Return || key == Qt::Key_Enter) {
+            openPage();
+            return true;
+        }
+    }
     if ((watched == m_list || watched == m_title->parentWidget()) && event->type() == QEvent::Resize) fitColumns();
     return BasePanel::eventFilter(watched, event);
 }

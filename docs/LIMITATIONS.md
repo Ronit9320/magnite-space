@@ -84,7 +84,7 @@ and [the release checklist](../RELEASE_CHECKLIST.md) for remaining acceptance wo
   (the packages) by up to about half in one test.
 - Cancellation is cooperative. Download progress and independent job
   management need further work. A download can be cancelled (partial files are removed)
-  or resumed from Library → Downloads, but the backend does not keep model-pull job history
+  or resumed from Models → Downloads, but the backend does not keep model-pull job history
   across restarts.
   RAG ingest and reindex report progress (`GET /rag/activity`) and stop within one
   embedding batch; the Knowledge panel shows that progress with a Cancel button.

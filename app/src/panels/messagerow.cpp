@@ -148,8 +148,9 @@ MessageRow::MessageRow(ChatBubble::Role role, ChatTree::NodeId node, const QStri
     if (m_actionsRow) {
         static_cast<QHBoxLayout *>(m_actionsRow->layout())->addSpacing(6);
         m_actionsRow->layout()->addWidget(m_switcher);
+        static_cast<QHBoxLayout *>(m_actionsRow->layout())->addSpacing(6);
+        m_actionsRow->layout()->addWidget(m_replyMeta);   // C6: the model and its speed, right under the reply's text
         static_cast<QHBoxLayout *>(m_actionsRow->layout())->addStretch(1);
-        m_actionsRow->layout()->addWidget(m_replyMeta);   // C6: the model and its speed, at the right
     } else {
         column->addWidget(m_switcher, 0, Qt::AlignRight);
     }
@@ -334,7 +335,9 @@ void MessageRow::setAttachments(const QList<Attachment> &items) {
 
 void MessageRow::setReplyMeta(const QString &text) {
     if (!m_replyMeta) return;
-    m_replyMeta->setText(text);
-    m_replyMeta->setToolTip(QStringLiteral("The model that wrote this reply and how fast it streamed"));
+    m_replyMeta->ensurePolished();
+    m_replyMeta->setTextFormat(Qt::PlainText);   // names come from files and repositories
+    m_replyMeta->setText(m_replyMeta->fontMetrics().elidedText(text, Qt::ElideMiddle, 420));
+    m_replyMeta->setToolTip(QStringLiteral("<qt>The model that wrote this reply: %1</qt>").arg(text.toHtmlEscaped()));
     m_replyMeta->setVisible(!text.isEmpty());
 }

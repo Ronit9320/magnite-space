@@ -108,7 +108,7 @@ QHash<QString, ChatStore::IndexEntry> ChatStore::loadIndex() const {
         entry.summary = ChatSummary{it.key(), o.value("title").toString(), o.value("customTitle").toBool(),
                                     QDateTime::fromMSecsSinceEpoch(static_cast<qint64>(o.value("created").toDouble()), QTimeZone::utc()),
                                     QDateTime::fromMSecsSinceEpoch(static_cast<qint64>(o.value("updated").toDouble()), QTimeZone::utc()),
-                                    o.value("pinned").toBool()};
+                                    o.value("pinned").toBool(), o.value("archived").toBool()};
         entries.insert(it.key(), entry);
     }
     return entries;
@@ -122,6 +122,7 @@ void ChatStore::saveIndex(const QHash<QString, IndexEntry> &entries) const {
             o.insert("title", it->summary.title);
             o.insert("customTitle", it->summary.customTitle);
             o.insert("pinned", it->summary.pinned);
+            o.insert("archived", it->summary.archived);
             o.insert("created", static_cast<double>(it->summary.created.toMSecsSinceEpoch()));
             o.insert("updated", static_cast<double>(it->summary.updated.toMSecsSinceEpoch()));
         }
@@ -171,7 +172,7 @@ std::optional<ChatStore::Parsed> ChatStore::read(const QString &id) const {
     if (!tree) return std::nullopt;
     Parsed parsed;
     parsed.summary = ChatSummary{id, o.value("title").toString(), o.value("customTitle").toBool(), created, updated,
-                                 o.value("pinned").toBool()};
+                                 o.value("pinned").toBool(), o.value("archived").toBool()};
     parsed.tree = std::move(*tree);
     return parsed;
 }
@@ -188,16 +189,26 @@ QDateTime ChatStore::nextStamp() const {
     return now;
 }
 
-bool ChatStore::write(const QJsonObject &file, const QString &id) {
+QList<ChatSummary> ChatStore::pick(bool archived) const {
+    QList<ChatSummary> rows;
+    for (const ChatSummary &row : m_chats)
+        if (row.archived == archived) rows.append(row);
+    return rows;
+}
+
+bool ChatStore::write(const ChatSummary &s, const ChatTree &tree) {
     if (!QDir().mkpath(m_dir)) {
         m_lastError = "Could not create the chats folder " + m_dir;
         return false;
     }
-    QSaveFile out(pathFor(id));   // writes a temporary file and renames it over the target on commit
+    QSaveFile out(pathFor(s.id));   // writes a temporary file and renames it over the target on commit
     if (!out.open(QIODevice::WriteOnly)) {
         m_lastError = out.errorString();
         return false;
     }
+    QJsonObject file{{"version", kFileVersion}, {"id", s.id}, {"title", s.title}, {"customTitle", s.customTitle},
+                     {"pinned", s.pinned}, {"created", stamp(s.created)}, {"updated", stamp(s.updated)}, {"tree", tree.toJson()}};
+    if (s.archived) file.insert("archived", true);
     out.write(QJsonDocument(file).toJson(QJsonDocument::Indented));
     if (!out.commit()) {
         m_lastError = out.errorString();
@@ -228,44 +239,38 @@ bool ChatStore::save(const QString &id, const ChatTree &tree) {
     if (!summary.customTitle) summary.title = titleFor(tree);
     summary.updated = nextStamp();
     if (!summary.created.isValid()) summary.created = summary.updated;
-    const QJsonObject file{{"version", kFileVersion}, {"id", id}, {"title", summary.title}, {"customTitle", summary.customTitle},
-                           {"pinned", summary.pinned}, {"created", stamp(summary.created)}, {"updated", stamp(summary.updated)}, {"tree", tree.toJson()}};
-    if (!write(file, id)) return false;
+    if (!write(summary, tree)) return false;
     upsert(summary);
     emit changed();
     return true;
 }
 
-bool ChatStore::rename(const QString &id, const QString &title) {
+bool ChatStore::amend(const QString &id, const std::function<void(ChatSummary &)> &change) {
     m_lastError.clear();
-    const QString clean = title.trimmed();
-    if (!validId(id) || clean.isEmpty()) return false;
     auto parsed = read(id);
     if (!parsed) return false;
-    parsed->summary.title = clean;
-    parsed->summary.customTitle = true;
-    const ChatSummary &s = parsed->summary;   // renaming is not conversation activity: the order stays as it is
-    const QJsonObject file{{"version", kFileVersion}, {"id", id}, {"title", s.title}, {"customTitle", true},
-                           {"pinned", s.pinned}, {"created", stamp(s.created)}, {"updated", stamp(s.updated)}, {"tree", parsed->tree.toJson()}};
-    if (!write(file, id)) return false;
-    upsert(s);
+    change(parsed->summary);   // not conversation activity: the order stays as it is
+    if (!write(parsed->summary, parsed->tree)) return false;
+    upsert(parsed->summary);
     emit changed();
     return true;
 }
 
+bool ChatStore::rename(const QString &id, const QString &title) {
+    const QString clean = title.trimmed();
+    if (clean.isEmpty()) return false;
+    return amend(id, [&clean](ChatSummary &chat) { chat.title = clean; chat.customTitle = true; });
+}
+
 bool ChatStore::setPinned(const QString &id, bool pinned) {
-    m_lastError.clear();
-    if (!validId(id)) return false;
-    auto parsed = read(id);
-    if (!parsed) return false;
-    parsed->summary.pinned = pinned;
-    const ChatSummary &s = parsed->summary;
-    const QJsonObject file{{"version", kFileVersion}, {"id", id}, {"title", s.title}, {"customTitle", s.customTitle},
-                           {"pinned", pinned}, {"created", stamp(s.created)}, {"updated", stamp(s.updated)}, {"tree", parsed->tree.toJson()}};
-    if (!write(file, id)) return false;
-    upsert(s);
-    emit changed();
-    return true;
+    return amend(id, [pinned](ChatSummary &chat) { chat.pinned = pinned; });
+}
+
+bool ChatStore::setArchived(const QString &id, bool archived) {
+    return amend(id, [archived](ChatSummary &chat) {
+        chat.archived = archived;
+        if (archived) chat.pinned = false;
+    });
 }
 
 bool ChatStore::remove(const QString &id) {
@@ -303,6 +308,7 @@ QList<SearchItem> ChatStore::searchItems() const {
     QSet<QString> live;
     const QDateTime now = QDateTime::currentDateTime();
     for (const ChatSummary &chat : m_chats) {
+        if (chat.archived) continue;
         live.insert(chat.id);
         auto cached = m_searchText.constFind(chat.id);
         QString text;

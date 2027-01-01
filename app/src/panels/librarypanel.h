@@ -67,6 +67,8 @@ public:
 signals:
     void organizationChanged();                       // the stored record changed (pins, activity)
     void openModelRequested(const QString &repo);     // a model's or base model's Discover page
+    void openDatasetRequested(const QString &repo);   // a Hugging Face dataset's Discover page
+    void storageSettingsRequested();                  // the storage card was clicked
     void runDetailsRequested(const QString &jobId);
     void chatRequested(const QString &modelId);       // New chat with this model (loading it first)
     void unloadRequested();
@@ -83,6 +85,9 @@ protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
+    // What a click on an item's name opens: its page in Discover, or the training run that made it.
+    // Items with neither (an imported file, say) have a plain name.
+    enum class Page { None, Model, Dataset, Run };
     struct Row {
         QString id, key;          // key: the stored pin key ("model:<id>")
         QString name, line, c2, c3, c4, status, tone;   // tone: ok | warn | error | ""
@@ -91,6 +96,8 @@ private:
         QList<QPair<QString, QString>> facts;
         QString note, path;
         bool removable = false;
+        Page page = Page::None;
+        QString pageId;           // the repository, or the run
         QJsonObject data;
     };
     QList<Row> rowsFor(const QString &section) const;
@@ -105,6 +112,7 @@ private:
     void fitColumns();
     void layoutActions();
     void act(const QString &action);
+    void openPage();              // the selected item's page
     void setStatus(const QString &text, const QString &tone = {});
     void save();
     void refreshStorage();
@@ -161,6 +169,7 @@ private:
     QHash<QString, QString> m_reveal;
     QHash<QString, QString> m_selected;
     QHash<QString, QString> m_previews;     // dataset id -> first rows text
+    QString m_pressedLink;                  // the item whose name the mouse went down on
     QString m_loadedModel;
     QString m_activeAdapter;
     QString m_embeddingModel;

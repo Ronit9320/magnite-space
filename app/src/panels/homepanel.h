@@ -74,6 +74,7 @@ signals:
     void openChatRequested(const QString &id);
     void openRunRequested(const QString &id);
     void openDownloadsRequested();
+    void storageSettingsRequested();   // the Model storage meter was clicked
     void openBlueprintRunRequested(const QString &id);
     // Load this model; an empty id asks for the model picker.
     void loadModelRequested(const QString &id);

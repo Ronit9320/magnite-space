@@ -498,7 +498,9 @@ void addTraceRow(QVBoxLayout *layout, const QString &name, const QString &status
 void addChildSteps(QVBoxLayout *layout, const QJsonArray &steps, int depth) {
     for (const auto &value : steps) {
         const auto step = value.toObject();
-        addTraceRow(layout, step["name"].toString(), step["status"].toString(), step["duration"].toInteger(-1),
+        const auto status = step["status"].toString(), model = step["usedModel"].toString();
+        const bool used = !model.isEmpty() && status != "skipped" && status != "pending";
+        addTraceRow(layout, step["name"].toString() + (used ? " · " + model : QString()), status, step["duration"].toInteger(-1),
                     step["error"].toString(), depth);
         addChildSteps(layout, step["children"].toArray(), depth + 1);
     }

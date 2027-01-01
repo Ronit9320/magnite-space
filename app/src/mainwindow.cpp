@@ -249,6 +249,7 @@ void MainWindow::setSelfTestMode(bool enabled) {
 
 MainWindow::~MainWindow() {
     m_settingsWindow->hide();
+    m_downloadsWindow->hide();
     m_docsPanel->flushPosition();
     m_chatPanel->flushSave();   // before anything is torn down: the last change must reach disk
     // Settle replies while the panels referenced by their callbacks still exist.
@@ -313,7 +314,7 @@ void MainWindow::setupUi() {
         startBackend();
     });
     connect(m_statusBar, &AppStatusBar::itemActivated, this, [this](const QString &kind, const QString &id) {
-        if (kind == "download") openModels(ModelsTab::Downloads);
+        if (kind == "download") openDownloads();
         else if (kind == "training") {
             // A run's activity opens that run; the bare item opens the workspace.
             if (id.startsWith("training:")) openTrainingRun(id.mid(9)); else switchPanel(PanelTraining);
@@ -442,7 +443,7 @@ void MainWindow::setupUi() {
     });
     connect(m_homePanel, &HomePanel::newRunRequested, this, [this] { switchPanel(PanelTraining); m_trainingPanel->openNewRun(); });
     connect(m_homePanel, &HomePanel::findModelRequested, this, [this] { openModels(ModelsTab::Discover); });
-    connect(m_homePanel, &HomePanel::openDownloadsRequested, this, [this] { openModels(ModelsTab::Downloads); });
+    connect(m_homePanel, &HomePanel::openDownloadsRequested, this, &MainWindow::openDownloads);
     connect(m_homePanel, &HomePanel::newBlueprintProjectRequested, this, [this] {
         switchPanel(PanelBlueprints);
         if (m_blueprintPanel) m_blueprintPanel->newProject();
@@ -457,10 +458,10 @@ void MainWindow::setupUi() {
     });
     m_stack->addWidget(m_homePanel);
     m_stack->addWidget(m_chatPanel);
-    m_downloadsPanel->useAsTab();
-    m_modelsWorkspace = new ModelsWorkspace(m_libraryPanel, m_modelHubPanel, m_downloadsPanel);
+    m_modelsWorkspace = new ModelsWorkspace(m_libraryPanel, m_modelHubPanel);
     m_modelsWorkspace->setHeaderAction(ModelsTab::Library, m_libraryPanel->headerAction());
-    m_modelsWorkspace->setHeaderAction(ModelsTab::Downloads, m_downloadsPanel->headerAction());
+    connect(m_modelsWorkspace, &ModelsWorkspace::downloadsRequested, this, &MainWindow::openDownloads);
+    m_downloadsWindow = new SettingsWindow(m_downloadsPanel, "Downloads", "downloadsWindow", this);
     m_stack->addWidget(m_modelsWorkspace);
     m_stack->addWidget(m_trainingPanel);
     if (m_blueprintPanel) m_stack->addWidget(m_blueprintPanel);
@@ -475,7 +476,7 @@ void MainWindow::setupUi() {
         openModels(ModelsTab::Library, "adapters");
         m_libraryPanel->showSection("adapters", id);
     });
-    connect(m_modelHubPanel, &ModelHubPanel::downloadsRequested, this, [this] { openModels(ModelsTab::Downloads); });
+    connect(m_modelHubPanel, &ModelHubPanel::downloadsRequested, this, &MainWindow::openDownloads);
     connect(m_downloads, &DownloadManager::finished, this, [this](const QString &repo, bool success, const QString &message) {
         const auto *item = m_downloads->find(repo);
         const bool cancelled = item && item->state == DownloadManager::State::Cancelled;
@@ -489,7 +490,7 @@ void MainWindow::setupUi() {
             });
         } else if (cancelled) {
             showToast(QString("Download of %1 cancelled.").arg(name), "error", "Downloads",
-                      [this] { openModels(ModelsTab::Downloads); });
+                      [this] { openDownloads(); });
         } else {
             // The backend's message says what went wrong and what to do; the action does it.
             const auto fix = item ? DownloadManager::failureAction(*item) : DownloadManager::FailureAction{};
@@ -504,7 +505,7 @@ void MainWindow::setupUi() {
     });
     connect(m_downloadsPanel, &DownloadsPanel::signInRequested, this, [this] { openHubSignIn(); });
     connect(m_downloads, &DownloadManager::notice, this, [this](const QString &message, bool error) {
-        showToast(message, error ? "error" : QString(), "Downloads", [this] { openModels(ModelsTab::Downloads); });
+        showToast(message, error ? "error" : QString(), "Downloads", [this] { openDownloads(); });
     });
     const auto countDownloads = [this] {
         m_modelsWorkspace->setDownloadCount(m_downloads->pendingCount() + m_trainingPanel->datasetDownloads()->activeCount());
@@ -570,6 +571,12 @@ void MainWindow::setupUi() {
         openModels(ModelsTab::Discover);
         m_modelHubPanel->revealRepositoryFrom(repo, "Library");
     });
+    connect(m_libraryPanel, &LibraryPanel::openDatasetRequested, this, [this](const QString &repo) {
+        openModels(ModelsTab::Discover);
+        m_modelHubPanel->revealDatasetFrom(repo, "Library");
+    });
+    connect(m_libraryPanel, &LibraryPanel::storageSettingsRequested, this, [this] { openStorageSettings(); });
+    connect(m_homePanel, &HomePanel::storageSettingsRequested, this, [this] { openStorageSettings(); });
     connect(m_modelHubPanel, &ModelHubPanel::returnRequested, this, [this] { openModels(ModelsTab::Library); });
     connect(m_modelHubPanel, &ModelHubPanel::modelsChanged, m_chatPanel, &ChatPanel::refreshModels);
     connect(m_modelHubPanel, &ModelHubPanel::modelsChanged, m_trainingPanel, &TrainingPanel::refreshOptions);
@@ -578,7 +585,7 @@ void MainWindow::setupUi() {
         // Article links name workspaces by their old keys; Model hub and Library now live in Models.
         if (workspace == "hub") openModels(ModelsTab::Discover);
         else if (workspace == "library") openModels(ModelsTab::Library);
-        else if (workspace == "downloads") openModels(ModelsTab::Downloads);
+        else if (workspace == "downloads") openDownloads();
         else if (workspace == "training") switchPanel(PanelTraining);
         else if (workspace == "blueprints" && Features::blueprintsAndTools) switchPanel(PanelBlueprints);
         else if (workspace == "chat") switchPanel(PanelChat);
@@ -592,7 +599,7 @@ void MainWindow::setupUi() {
     m_settingsPanel->setChatContext(m_chatStore,m_chatPanel);
     m_settingsPanel->setRuntimeLogs([this]{return m_backend->recentLogs();});
     const auto openGraphics = [this] {
-        m_settingsWindow->openSettings();
+        switchPanel(PanelSettings);
         m_settingsPanel->showGraphicsCard();
     };
     connect(m_chatPanel, &ChatPanel::graphicsSettingsRequested, this, openGraphics);
@@ -858,6 +865,7 @@ void MainWindow::setUpBlueprints() {
 void MainWindow::switchPanel(int index) {
     if (m_startupPage) return;
     if (index == PanelBlueprints && !m_blueprintPanel) index = PanelChat;
+    if (m_downloadsWindow->isVisible()) m_downloadsWindow->reject();
     if(index==PanelSettings) {
         m_sidebar->setCurrentPanel(m_stack->currentIndex());
         m_settingsWindow->openSettings();return;
@@ -907,6 +915,12 @@ void MainWindow::openModels(ModelsTab tab, const QString &focusId) {
     if (tab == ModelsTab::Library && LibraryPanel::sectionKeys().contains(focusId)) m_libraryPanel->showSection(focusId);
     switchPanel(PanelModels);
     if (tab == ModelsTab::Discover && !focusId.isEmpty()) m_modelHubPanel->revealRepository(focusId);
+}
+
+void MainWindow::openDownloads() {
+    if (m_startupPage) return;
+    if (m_settingsWindow->isVisible()) m_settingsWindow->reject();
+    m_downloadsWindow->openWindow();
 }
 
 void MainWindow::openTrainingRun(const QString &id) {
@@ -1175,14 +1189,14 @@ void MainWindow::captureScreenshots(const QString &dir) {
 }
 
 void MainWindow::captureNextPanel(int index) {
-    // After the panels, Models' other two tabs: models-discover.png and models-downloads.png.
+    // After the panels, Models' other tab and the Downloads window: models-discover.png and models-downloads.png.
     if (index >= PanelCount + 2) {
         fprintf(stderr, "[screenshot] done\n");
         QCoreApplication::exit(0);
         return;
     }
     if (index == PanelCount) openModels(ModelsTab::Discover);
-    else if (index == PanelCount + 1) openModels(ModelsTab::Downloads);
+    else if (index == PanelCount + 1) openDownloads();
     else if (index == PanelModels) openModels(ModelsTab::Library);
     else switchPanel(index);
     // MAGNITE_SCREENSHOT_SETTINGS_CATEGORY picks which Settings page is captured.
@@ -1255,7 +1269,7 @@ void MainWindow::dropBackendConnection() {
 void MainWindow::offerGpuSetup() {
     // Never over the welcome screen or another dialog; the next report or launch asks instead.
     if (verificationRun() || m_startupPage || !Greeting::nameAsked() || QApplication::activeModalWidget() ||
-        m_settingsWindow->isVisible() ||
+        m_settingsWindow->isVisible() || m_downloadsWindow->isVisible() ||
         !m_backendClient->isReady() || !GpuSetupDialog::shouldAsk(QSettings(), m_runtimeReport)) return;
     QSettings().setValue("gpu/setupOffered", true);
     const auto report = m_runtimeReport;
@@ -1427,10 +1441,9 @@ void MainWindow::onBackendError(QProcess::ProcessError error) {
 
 void MainWindow::showToast(const QString &message, const QString &tone, const QString &action,
                            std::function<void()> onAction) {
-    // With Models › Downloads open the outcome is already in front of the user, in its list.
+    // With Downloads open the outcome is already in front of the user, in its list.
     const bool error = tone == "error", attention = tone == "attention";
-    if (!attention && m_stack->currentIndex() == PanelModels && m_modelsWorkspace->currentTab() == ModelsTab::Downloads &&
-        m_workspacePages->currentWidget() == m_stack && isActiveWindow()) return;
+    if (!attention && m_downloadsWindow->isVisible() && isActiveWindow()) return;
     // Settings > Notifications can turn off completion toasts; problems, and work waiting for an answer, always show.
     if (!error && !attention && !QSettings().value("notifications/inApp", true).toBool()) return;
     if (!m_toast) {
@@ -1489,11 +1502,13 @@ void MainWindow::showToast(const QString &message, const QString &tone, const QS
     m_toastTimer->start(error || attention ? 12000 : 6000);
 }
 
-void MainWindow::openHubSignIn() {
-    m_settingsPanel->selectCategory(4);   // Storage & privacy → Account & privacy holds the Hugging Face account
-    m_settingsPanel->selectStorageTab(2);
-    m_settingsWindow->openSettings();
+void MainWindow::openStorageSettings(int tab) {
+    m_settingsPanel->selectCategory(4);   // Storage & privacy
+    m_settingsPanel->selectStorageTab(tab);
+    switchPanel(PanelSettings);
 }
+
+void MainWindow::openHubSignIn() { openStorageSettings(2); }   // Account & privacy holds the Hugging Face account
 
 void MainWindow::placeToast() {
     if (!m_toast || !centralWidget()) return;

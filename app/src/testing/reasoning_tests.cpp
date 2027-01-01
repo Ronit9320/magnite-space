@@ -69,12 +69,12 @@ int runReasoningCheck() {
           "history: a reply with no answer is kept rather than sent empty");
 
     check(MarkdownText::prepare("one line") == "one line", "markdown: a single line is untouched");
-    check(MarkdownText::prepare("a\nb") == "a  \nb", "markdown: a single newline becomes a line break");
-    check(MarkdownText::prepare("a  \nb") == "a  \nb", "markdown: a line already ending in a break is not doubled");
-    check(MarkdownText::prepare("a\n\nb") == "a\n\n&nbsp;\n\nb", "markdown: a blank line between paragraphs keeps a line of space");
-    check(MarkdownText::prepare("a\n\n\n\nb") == "a\n\n&nbsp;\n\nb", "markdown: several blank lines count as one gap");
+    check(MarkdownText::prepare("a\nb") == QString("a") + MarkdownText::kLineBreak + "  \nb", "markdown: a single newline becomes a marked line break");
+    check(MarkdownText::prepare("a  \nb") == QString("a") + MarkdownText::kLineBreak + "  \nb", "markdown: a line already ending in a break is not doubled");
+    check(MarkdownText::prepare("a\n\nb") == "a\n\nb", "markdown: a blank line between paragraphs is kept");
+    check(MarkdownText::prepare("a\n\n\n\nb") == "a\n\nb", "markdown: several blank lines count as one gap");
     check(MarkdownText::prepare("- x\n\n- y") == "- x\n\n- y", "markdown: a blank line inside a list does not split the list");
-    check(MarkdownText::prepare("- x\n\nNext") == "- x\n\n&nbsp;\n\nNext", "markdown: a paragraph after a list is set apart");
+    check(MarkdownText::prepare("- x\n\nNext") == "- x\n\nNext", "markdown: a paragraph after a list is set apart");
     check(MarkdownText::prepare("```\nx\n\ny\n```\nz") == "```\nx\n\ny\n```\nz", "markdown: code fences stay exactly as written");
     check(MarkdownText::prepare("a <b>x</b>") == "a \\<b>x\\</b>", "markdown: raw HTML tags are escaped so they show literally");
     check(MarkdownText::prepare("use `a<b` here") == "use `a<b` here", "markdown: inline code is left alone");

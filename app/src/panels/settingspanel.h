@@ -155,6 +155,9 @@ class SettingsPanel : public BasePanel {
     QGraphicsOpacityEffect* m_pageEffect = nullptr;
     BackendClient* m_client = nullptr;
     ChatStore* m_store = nullptr;
+    QWidget* m_archivedRow = nullptr;
+    QLabel* m_archivedCount = nullptr;
+    QPushButton* m_archivedOpen = nullptr;
     ChatPanel* m_chat = nullptr;
     UpdateManager* m_updater = nullptr;
     QJsonObject m_info;

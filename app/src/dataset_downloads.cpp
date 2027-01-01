@@ -208,9 +208,10 @@ void DatasetDownloads::importEarlier() {
         for (const auto &value : doc.array()) {
             const auto dataset = value.toObject();
             const auto source = dataset.value("source").toString();   // hf:<org>/<name>/<subset>/<split>
-            if (!source.startsWith("hf:")) continue;
+            const auto repo = hubRepo(source);
+            if (repo.isEmpty()) continue;
             self->m_history << QJsonObject{{"id", "dataset:" + dataset.value("id").toString()}, {"state", "done"},
-                                           {"repo", source.mid(3).section('/', 0, 1)}, {"config", source.section('/', 2, -2)},
+                                           {"repo", repo}, {"config", source.section('/', -2, -2)},
                                            {"split", source.section('/', -1)}, {"dataset", dataset},
                                            {"finished", dataset.value("created_at")}};
         }

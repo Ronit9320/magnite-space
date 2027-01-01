@@ -140,6 +140,7 @@ std::vector<Token> tokens() {
         {"@surfaceFillHover",     Theme::surfaceFillHover()},
         {"@surfaceFillActive",    Theme::surfaceFillActive()},
         {"@surfaceBorder",        Theme::surfaceBorder()},
+        {"@popupBorder",          Theme::popupBorder()},
         {"@controlBorder",        Theme::controlBorder()},
         {"@divider",              Theme::divider()},
         {"@fieldFillHover",       Theme::fieldFillHover()},
@@ -504,6 +505,13 @@ int Theme::selfCheck() {
         // Cards, badges, chips and buttons are set apart by their fill. One-sided dividers and focus rings are the only lines.
         check("qss draws no box outlines at rest",
               !tpl.contains(QRegularExpression("border(-color)?:[^;]*@(divider|controlBorder|badgeBorder)")));
+        // What floats above the page is the exception: without an outline it melts into the panel under it.
+        QStringList outlined;
+        for (const QString &rule : QString(tpl).remove(QRegularExpression("/\\*.*?\\*/", QRegularExpression::DotMatchesEverythingOption)).split(QLatin1Char('}')))
+            if (rule.contains(QStringLiteral("@popupBorder"))) outlined << rule.section(QLatin1Char('{'), 0, 0).trimmed();
+        outlined.sort();
+        check("qss outlines popups, and only popups",
+              outlined == QStringList({"QComboBox QAbstractItemView", "QFrame#downloadsPopover", "QFrame#modelPickerPopup", "QFrame#searchPaletteCard", "QMenu", "QToolTip"}));
         check("divider token valid", QColor(Theme::divider()).isValid() && Theme::divider() != Theme::surfaceFill());
     }
 
@@ -548,7 +556,7 @@ int Theme::selfCheck() {
         "file-up", "file-down", "send", "circle-stop", "chevron-up", "chevron-down",
         "pencil", "chevron-left", "chevron-right", "copy", "check", "expand", "shrink", "brain", "user", "info",
         "x", "file-text", "arrow-up", "bookmark", "panel-left", "chart-line", "workflow", "chevrons-up-down",
-        "list-filter", "keyboard", "circle-help", "sparkles", "plug", "paperclip"};
+        "list-filter", "keyboard", "circle-help", "sparkles", "plug", "paperclip", "archive"};
     for (const char *name : kIcons) {
         const QString hit = QStringLiteral(":/icons/%1.svg").arg(QString::fromLatin1(name));
         const QString svg = loadText(hit);
@@ -666,6 +674,9 @@ int Theme::selfCheck() {
         for(const auto &ink:{textPrimary(),textSecondary(),textMuted(),statusSuccess(),statusError(),statusWarning(),accentLabel(),comparisonSeries()})
             for(const auto &surface:{canvasBackground(),surfaceFill()}) readable &= contrast(ink,surface)>=4.5;
         check(dark ? "dark text contrast >= 4.5" : "light text contrast >= 4.5",readable);
+        bool codeReads=true;
+        for(const auto &ink:{syntaxKeyword(),syntaxFunction(),syntaxString(),syntaxNumber(),syntaxComment()}) codeReads &= contrast(ink,surfaceFill())>=4.5;
+        check(dark ? "dark code colours read on the code card" : "light code colours read on the code card",codeReads);
         check("primary button text contrast >= 4.5",contrast(accentText(),accentPrimary())>=4.5);
         // Destructive actions are red, not the orange accent, and readable at rest, on hover and pressed.
         const auto hueGap=[](const QString &a,const QString &b) { const int d=qAbs(QColor(a).hslHue()-QColor(b).hslHue()); return qMin(d,360-d); };

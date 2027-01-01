@@ -38,6 +38,8 @@ public:
     // Once per installation: Hugging Face datasets downloaded before this history was kept.
     void importEarlier();
 
+    // The repository in a downloaded dataset's stored source, "hf:<repository>/<subset>/<split>"; "" for any other source.
+    static QString hubRepo(const QString &source) { return source.startsWith("hf:") ? source.mid(3).section('/', 0, -3) : QString(); }
     static bool isActive(const QJsonObject &job);
     // "12.3 MB of 40 MB · 3,000 rows" style progress for a job.
     static QString progressText(const QJsonObject &job);

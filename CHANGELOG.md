@@ -31,13 +31,29 @@ GitHub address changed. Install it by hand once; the data format is the same.
   it. Not tested on Windows with a real card yet.
 - Adapters are switched on and off from the chat header. Turning one off keeps the
   model loaded.
+- Each reply in a chat keeps the name of the model and adapter that wrote it, and shows it
+  when the chat is opened again. Chats from earlier versions have no names to show. Steps of
+  a Blueprint run name their model too.
+- Names in the Library are links: a model or dataset from Hugging Face opens its page in
+  Discover, and a trained adapter opens its training run.
+- The storage card in the Library and Home's storage meter open Settings → Storage & privacy.
+- Archive a chat from its menu in Recents or its title. It leaves Recents, Home and
+  search; Settings → Chat → Archived chats restores or deletes it.
+- Hovering the context ring opens it into a card: what the chat uses, what is kept for
+  the reply and what is free.
 - The hardware card in the sidebar opens a System window: graphics card, processor,
   memory, disk space and engine versions.
 
 ### Changed
 
-- Redesigned interface: title-bar search and model chip, Home, Models (Library,
-  Discover, Downloads), Training, Conversation and dialogs.
+- Redesigned interface: title-bar search and model chip, Home, Models (Library
+  and Discover), Training, Conversation and dialogs.
+- Replies are set for reading: larger text, real headings, spaced paragraphs and lists,
+  tables, quotes, and code in cards with its language, colours and a Copy button. Web
+  links open in the browser when clicked.
+- Menus, dropdown lists and tooltips have round corners and a light outline.
+- Downloads is a window instead of a tab: a button in Models opens what is downloading
+  and the download history, and shows how many are running.
 - Cards, badges, chips, tabs and buttons are set apart by their fill instead of
   an outline.
 - The model and the hardware readings are shown once each, in the title bar and
@@ -51,6 +67,8 @@ GitHub address changed. Install it by hand once; the data format is the same.
 
 ### Fixed
 
+- The engine list opened over the model list, and submenus sat too low and overlapped
+  their menu on Wayland.
 - A workflow that runs another workflow with an Open, command or approval step.
 - One triggered run waiting for approval no longer holds up the others.
 - Listing a folder with a broken link, and importing a damaged, encrypted or
@@ -68,7 +86,8 @@ GitHub address changed. Install it by hand once; the data format is the same.
   headings used to stay in the old theme.
 - Settings opens inside the main window, so no window manager adds a second title
   bar above it.
-- Dataset downloads are listed in Models → Downloads, while they run and afterwards.
+- The search results open centred under the search field.
+- Dataset downloads are listed in Downloads, while they run and afterwards.
 - The engine can be chosen in the model list before a model is loaded, and one chosen
   for a GGUF model no longer blocks the next model. The default engine in Settings is
   skipped for models it cannot open.

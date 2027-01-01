@@ -3,6 +3,8 @@
 #include "testing/blueprint_tests.h"
 #include "testing/toolmode_tests.h"
 #include "testing/attachment_tests.h"
+#include "testing/chatui_tests.h"
+#include "widgets/replyview.h"
 #include "testing/blueprint_editor_tests.h"
 #include "testing/modelhub_tests.h"
 #include "testing/behaviour_tests.h"
@@ -1218,10 +1220,10 @@ int runSearchPaletteChecks(const QString &captures) {
     check(palette.isVisible() && opened==1 && input && input->hasFocus() && card && card->width()>=640 && palette.geometry().right()<window.width() &&
           QRect(input->mapTo(&window,QPoint(0,0)),input->size()).intersects(QRect(fieldAt,field->size())),
           "Ctrl K opens the search with the caret in the title-bar field and a results card at least 640 px wide");
-    // SP3: the field has the accent focus outline while open, as every field being typed in; the card hangs just below the field, lined up with it.
-    check(field->isOpen() && field->property("activeOutline").toBool() && cardAt.x()==fieldAt.x() &&
+    // SP3: the field has the accent focus outline while open, as every field being typed in; the card hangs just below the field, centred on it.
+    check(field->isOpen() && field->property("activeOutline").toBool() && card && qAbs(2*cardAt.x()+card->width()-2*fieldAt.x()-field->width())<=2 &&
           cardAt.y()-(fieldAt.y()+field->height())>=0 && cardAt.y()-(fieldAt.y()+field->height())<=4,
-          QString("SP3: the field is outlined in orange and the card drops below it at its left edge (card %1,%2; field %3,%4 + %5)")
+          QString("SP3: the field is outlined in orange and the card drops below it, centred on it (card %1,%2; field %3,%4 + %5)")
               .arg(cardAt.x()).arg(cardAt.y()).arg(fieldAt.x()).arg(fieldAt.y()).arg(field->height()));
     check(palette.shownHits().isEmpty() && palette.findChild<QLabel *>("searchPaletteEmpty")->isVisible(),
           "an empty search shows a hint and no rows");
@@ -1444,8 +1446,8 @@ int runChatHeaderChecks(const QString &captures) {
     chat.openChat(id); pump(40);
     QStringList actions; QMenu *menu=title ? title->menu() : nullptr;
     if (menu) for (auto *a : menu->actions()) if (!a->isSeparator()) actions<<a->text();
-    check(title && title->isEnabled() && title->text()=="Summarise the release notes" && actions==QStringList{"Rename…","Pin","Delete…"},
-          "a saved chat's title opens Rename, Pin and Delete: "+actions.join(", "));
+    check(title && title->isEnabled() && title->text()=="Summarise the release notes" && actions==QStringList{"Rename…","Pin","Archive","Delete…"},
+          "a saved chat's title opens Rename, Pin, Archive and Delete: "+actions.join(", "));
     auto action=[&](const QString &text)->QAction * { if (menu) for (auto *a : menu->actions()) if (a->text()==text) return a; return nullptr; };
     if (auto *a=action("Rename…")) a->trigger();
     if (auto *a=action("Pin")) a->trigger();
@@ -1548,6 +1550,7 @@ int runUiCheck(const QString &captures) {
         }
         return runLiveBlueprintChecks(captures) ? 1 : 0;
     }
+    if (qEnvironmentVariableIsSet("MAGNITE_CHATUI_CHECK")) return runChatUiChecks(captures) ? 1 : 0;
     if (qEnvironmentVariableIsSet("MAGNITE_ATTACH_CHECK")) return runAttachmentChecks() ? 1 : 0;
     if (qEnvironmentVariableIsSet("MAGNITE_TOOLMODE_CHECK")) {
         const auto group = qEnvironmentVariable("MAGNITE_TOOLMODE_CHECK");
@@ -1877,7 +1880,7 @@ int runUiCheck(const QString &captures) {
             QJsonObject{{"repo","org/done-model"},{"state","done"},{"bytes_total",6.4e8},{"progress",100},{"finished","2026-12-18T09:12:00"}}}).toJson(QJsonDocument::Compact));
         DownloadManager manager;   // no local service: what is enqueued waits in the queue
         manager.enqueue("org/first"); manager.enqueue("org/second"); manager.enqueue("org/third");
-        DownloadsPanel downloads(&manager); downloads.useAsTab(); downloads.resize(1000,760); downloads.show(); pump(80);
+        DownloadsPanel downloads(&manager); downloads.resize(1000,760); downloads.show(); pump(80);
         auto groups=[&downloads] {
             QStringList names;
             for (auto *frame : downloads.findChildren<QFrame *>("hubSurface"))
@@ -1905,7 +1908,12 @@ int runUiCheck(const QString &captures) {
             }
             check(cards,"each group is a card with a small-caps heading and a divider under it (DL1)");
             bool subtitle=false; for (auto *label : downloads.findChildren<QLabel *>("panelSubtitle")) subtitle|=label->isVisibleTo(&downloads);
-            check(!subtitle,"no subtitle or large heading over the groups (DL2)");
+            auto *heading=downloads.findChild<QLabel *>("hubDialogTitle"); auto *close=downloads.findChild<QPushButton *>("settingsClose");
+            QPushButton *clearHistory=nullptr; for (auto *button : downloads.findChildren<QPushButton *>()) if (button->text()=="Clear history") clearHistory=button;
+            const auto middle=[&downloads](QWidget *w) { return w?w->mapTo(&downloads,w->rect().center()).y():-99; };
+            check(heading && heading->text()=="Downloads" && close && close->isVisible() && clearHistory && clearHistory->isVisible() &&
+                  qAbs(middle(heading)-middle(close))<=2 && qAbs(middle(clearHistory)-middle(close))<=2 && !subtitle,
+                  "the window's header is one row: Downloads, Clear history and close, with no subtitle (DL2, DL5)");
             QFrame *queuedRow=nullptr, *failedRow=nullptr, *doneRow=nullptr;
             for (auto *row : downloads.findChildren<QFrame *>("downloadRow")) if (row->isVisibleTo(&downloads)) {
                 const QString repo=row->property("repo").toString();
@@ -1927,7 +1935,7 @@ int runUiCheck(const QString &captures) {
         }
         {   // DL4: nothing anywhere is one page-level empty state, no empty cards.
             DownloadManager none; none.clearHistory();
-            DownloadsPanel empty(&none); empty.useAsTab(); empty.resize(1000,760); empty.show(); pump(60);
+            DownloadsPanel empty(&none); empty.resize(1000,760); empty.show(); pump(60);
             int cards=0; for (auto *frame : empty.findChildren<QFrame *>("hubSurface")) cards+=frame->isVisibleTo(&empty);
             auto *state=empty.findChild<QWidget *>("downloadsEmpty");
             check(cards==0 && state && state->isVisibleTo(&empty),"with no downloads Downloads shows one empty state and no empty groups (DL4)");
@@ -1963,54 +1971,55 @@ int runUiCheck(const QString &captures) {
     failures+=runSearchPaletteChecks(captures);
     failures+=runChatHeaderChecks(captures);
     {
-        // Models: one workspace, three tabs over the existing Library, Model hub and Downloads pages.
-        auto *library=new QLabel("library"), *discover=new QLabel("discover"), *downloads=new QLabel("downloads");
-        ModelsWorkspace models(library,discover,downloads); models.resize(900,600); models.show(); pump(20);
+        // Models: one workspace, two tabs over the Library and Model hub pages, and a Downloads button.
+        auto *library=new QLabel("library"), *discover=new QLabel("discover");
+        ModelsWorkspace models(library,discover); models.resize(900,600); models.show(); pump(20);
         auto *tabs=models.findChild<QTabBar *>("modelsTabs");
         QStringList labels; for (int i=0;tabs && i<tabs->count();++i) labels<<tabs->tabText(i);
-        check(tabs && labels==QStringList{"Library","Discover","Downloads"} && models.currentTab()==ModelsTab::Library && library->isVisible(),
-              "Models has Library, Discover and Downloads tabs and opens on Library: "+labels.join(", "));
+        check(tabs && labels==QStringList{"Library","Discover"} && models.currentTab()==ModelsTab::Library && library->isVisible(),
+              "Models has Library and Discover tabs and opens on Library: "+labels.join(", "));
         models.setCurrentTab(ModelsTab::Discover); pump(20);
         const bool discoverShown=models.currentTab()==ModelsTab::Discover && discover->isVisible() && tabs->currentIndex()==1;
-        tabs->setCurrentIndex(2); pump(20);
-        check(discoverShown && models.currentTab()==ModelsTab::Downloads && downloads->isVisible(),"Models tabs switch by code and by the tab bar");
-        auto *segmented=qobject_cast<SegmentedTabBar *>(tabs);
-        models.setDownloadCount(2); pump(20);
-        const QString badge=segmented?segmented->tabBadge(2):QString(); const int wideTab=tabs->tabRect(2).width();
-        bool orange=false;
-        {   // M2: the count is an orange pill inside the tab.
-            const QImage image=tabs->grab().toImage(); const qreal dpr=image.devicePixelRatio();
-            const QRect tab=tabs->tabRect(2); const QColor accent(Theme::accentPrimary());
-            for (int y=int(tab.top()*dpr);y<int(tab.bottom()*dpr);++y) for (int x=int(tab.left()*dpr);x<int(tab.right()*dpr);++x) {
+        tabs->setCurrentIndex(0); pump(20);
+        check(discoverShown && models.currentTab()==ModelsTab::Library && library->isVisible(),"Models tabs switch by code and by the tab bar");
+        auto *downloads=models.findChild<Button *>("modelsDownloads");
+        if (!downloads) { check(false,"the Models header has a Downloads button"); return failures; }
+        int asked=0; QObject::connect(&models,&ModelsWorkspace::downloadsRequested,&models,[&asked] { ++asked; });
+        downloads->click();
+        check(asked==1 && downloads->isVisible() && downloads->text()=="Downloads" && withoutOutline(downloads),"the Models header has a quiet Downloads button");
+        const auto orange=[downloads] {
+            const QImage image=downloads->grab().toImage(); const QColor accent(Theme::accentPrimary());
+            for (int y=0;y<image.height();++y) for (int x=0;x<image.width();++x) {
                 const QColor c=image.pixelColor(x,y);
-                orange|=qAbs(c.red()-accent.red())<12 && qAbs(c.green()-accent.green())<12 && qAbs(c.blue()-accent.blue())<12;
+                if (qAbs(c.red()-accent.red())<12 && qAbs(c.green()-accent.green())<12 && qAbs(c.blue()-accent.blue())<12) return true;
             }
-        }
+            return false;
+        };
+        const bool quiet=!orange();
+        models.setDownloadCount(2); pump(20);
+        const bool counted=downloads->text().endsWith("2") && downloads->textFits() && orange();
         models.setDownloadCount(0); pump(20);
-        check(badge=="2" && tabs->tabText(2)=="Downloads" && segmented->tabBadge(2).isEmpty() && tabs->tabRect(2).width()<wideTab && orange,
-              QString("the Downloads tab shows an orange count while downloads run, and none at 0 (M2): badge %1, width %2 -> %3, orange %4")
-                  .arg(badge).arg(wideTab).arg(tabs->tabRect(2).width()).arg(orange));
+        check(quiet && counted && downloads->text()=="Downloads" && !orange(),"it shows a count and an orange icon while downloads run, and neither at 0 (M2)");
         // M1: one header row: "Models", the switch, the open tab's action on the right, a divider under it.
         auto *title=models.findChild<QLabel *>("modelsTitle");
         auto *header=models.findChild<QWidget *>("modelsHeader");
-        auto *import=new QPushButton("Import…"); auto *clear=new QPushButton("Clear history");
-        models.setHeaderAction(ModelsTab::Library,import); models.setHeaderAction(ModelsTab::Downloads,clear);
+        auto *import=new QPushButton("Import…");
+        models.setHeaderAction(ModelsTab::Library,import);
         models.setCurrentTab(ModelsTab::Library); pump(20);
         const auto centreY=[&](QWidget *w) { return w->mapTo(&models,w->rect().center()).y(); };
-        const bool oneRow=title && header && title->text()=="Models" && qAbs(centreY(title)-centreY(tabs))<=2 && qAbs(centreY(import)-centreY(tabs))<=2 &&
+        const bool oneRow=title && header && title->text()=="Models" && qAbs(centreY(title)-centreY(tabs))<=2 && qAbs(centreY(import)-centreY(tabs))<=2 && qAbs(centreY(downloads)-centreY(tabs))<=2 &&
+                          import->mapTo(&models,QPoint(import->width(),0)).x()<downloads->mapTo(&models,QPoint(0,0)).x() &&
                           title->geometry().right()<tabs->geometry().left() && import->mapTo(&models,QPoint(0,0)).x()>tabs->mapTo(&models,QPoint(tabs->width(),0)).x()+100;
-        const bool libraryAction=import->isVisible() && !clear->isVisible();
+        const bool libraryAction=import->isVisible();
         models.setCurrentTab(ModelsTab::Discover); pump(20);
-        const bool discoverNone=!import->isVisible() && !clear->isVisible();
-        models.setCurrentTab(ModelsTab::Downloads); pump(20);
-        const bool downloadsAction=clear->isVisible() && !import->isVisible();
+        const bool discoverNone=!import->isVisible() && downloads->isVisible();
         bool rule=false;
         for (auto *line : models.findChildren<QFrame *>("hairline"))
             rule|=line->isVisible() && line->width()>=models.width()-1 && qAbs(line->mapTo(&models,QPoint(0,0)).y()-(header?header->geometry().bottom()+1:-9))<=1;
-        check(oneRow && libraryAction && discoverNone && downloadsAction && rule,
-              QString("[row %1 library %2 discover %3 downloads %4 rule %5] ").arg(oneRow).arg(libraryAction).arg(discoverNone).arg(downloadsAction).arg(rule) +
-              "Models has one header row: title, switch, the tab's own action at the right (Library Import…, Downloads Clear history, none on Discover), and a divider under it (M1, DL5)");
-        check(withoutOutline(tabs),"the Library | Discover | Downloads switch has no outline");
+        check(oneRow && libraryAction && discoverNone && rule,
+              QString("[row %1 library %2 discover %3 rule %4] ").arg(oneRow).arg(libraryAction).arg(discoverNone).arg(rule) +
+              "Models has one header row: title, switch, the tab's own action (Library Import…, none on Discover) and Downloads at the right, and a divider under it (M1)");
+        check(withoutOutline(tabs),"the Library | Discover switch has no outline");
         if (!captures.isEmpty()) { QDir().mkpath(captures); models.grab().save(QDir(captures).filePath("models-header.png")); }
     }
     check(TrainingTime::duration(0)=="0s" && TrainingTime::duration(59)=="59s" &&
@@ -2229,6 +2238,14 @@ int runUiCheck(const QString &captures) {
                   QFontInfo(folder->font()).family() == QFontInfo(QFont(Theme::monoFont())).family(),
                   "storage is a card pinned at the bottom of the sections with a bar, \"" + expectedUse + "\" and a mono ~/.magnite (L4): " +
                   (use ? use->text() : QString()) + " | " + (folder ? folder->text() : QString()));
+            int storageAsked = 0;
+            QObject::connect(&library, &LibraryPanel::storageSettingsRequested, &library, [&storageAsked] { ++storageAsked; });
+            for (const auto type : {QEvent::MouseButtonPress, QEvent::MouseButtonRelease}) {
+                const QPointF at(4, 4);
+                QMouseEvent click(type, at, use->mapToGlobal(at), Qt::LeftButton, type == QEvent::MouseButtonPress ? Qt::LeftButton : Qt::NoButton, Qt::NoModifier);
+                QApplication::sendEvent(use, &click);
+            }
+            check(storageAsked == 1 && storage->cursor().shape() == Qt::PointingHandCursor, "a click anywhere on the storage card asks for the storage settings");
             QStringList headers;
             for (int column = 0; list && column < 5; ++column) headers << list->headerItem()->text(column);
             check(headers == QStringList{"Model", "Format", "Size", "Last used", "Status"},
@@ -2658,6 +2675,7 @@ int runUiCheck(const QString &captures) {
         renamePanel.setChatStore(&store);
         ChatHistoryController renameController(&store, &renamePanel, &groupedHistory, &library);
         std::unique_ptr<QMenu> conversationOptions(groupedHistory.contextMenuFor(chatId));
+        conversationOptions->ensurePolished();
         check(conversationOptions->testAttribute(Qt::WA_TranslucentBackground) &&
               !conversationOptions->actions().first()->icon().isNull(), "Conversation options use the rounded menu with action icons");
         armDialog("Rename conversation", "Save", "Updated project chat");
@@ -4674,7 +4692,7 @@ int runUiCheck(const QString &captures) {
                   appState.loadedModel().engine=="torch" && appState.loadedModel().adapter=="Support assistant",
                   "chat reports the loaded model, engine and adapter to the app state: "+appState.loadedModel().name+" · "+
                   appState.loadedModel().engine+" · "+appState.loadedModel().adapter+" · "+QString::number(int(appState.model())));
-            check(ring->toolTip().startsWith("69% of context left") && ring->toolTip().contains("2,840 of 4,096 tokens left") && ring->toolTip().contains("1,000 used") && ring->toolTip().contains("256 reserved") && !bar->isVisible() && !banner->isVisible(),"default Ring shows how much context is left on hover; bar and banner stay hidden: "+ring->toolTip());
+            check(ring->accessibleDescription().startsWith("31% used, 2,840 tokens left, of 4,096") && ring->accessibleDescription().contains("This chat: 1,000") && ring->accessibleDescription().contains("Kept for the reply: 256") && !bar->isVisible() && !banner->isVisible(),"default Ring tells how much context is left; bar and banner stay hidden: "+ring->accessibleDescription());
             check(lastUsage().value("max_tokens").toInt()==256,"usage request carries the Response tokens reserve");
 
             fixture.usageUsed=3000; chat.refreshContextUsage();
@@ -4695,9 +4713,9 @@ int runUiCheck(const QString &captures) {
             fixture.usageUsed=1000; fixture.holdUsageOnce=true; before=requests();
             chat.refreshContextUsage(); waitUntil([&]{ return requests()==before+1; });
             fixture.usageUsed=2000; chat.refreshContextUsage();
-            check(waitUntil([&]{ return ring->toolTip().contains("2,000 used"); }),"the newer usage reply is shown");
+            check(waitUntil([&]{ return ring->accessibleDescription().contains("This chat: 2,000"); }),"the newer usage reply is shown");
             fixture.releaseHeldUsage(); pump(300);
-            check(ring->toolTip().contains("2,000 used"),"a late, older usage reply is ignored");
+            check(ring->accessibleDescription().contains("This chat: 2,000"),"a late, older usage reply is ignored");
 
             fixture.usageStatus=409; chat.refreshContextUsage();
             check(waitUntil([&]{ return !ring->isVisible(); }),"a backend that reports no model hides the meter");
@@ -5168,11 +5186,13 @@ int runUiCheck(const QString &captures) {
                 // C6: the model and its speed, right-aligned in the reply's action row.
                 auto *meta=row->findChild<QLabel *>("replyMeta");
                 const auto actionsBox=row->findChild<QWidget *>("replyActions");
-                check(ChatPanel::replyMetaText("Qwen3-0.6B",42,1.0)=="Qwen3-0.6B · 41 tok/s" && ChatPanel::replyMetaText("Qwen3-0.6B",1,0)=="Qwen3-0.6B",
+                check(ChatPanel::replySpeed(42,1.0)==41 && ChatPanel::replySpeed(1,0)==0 && ChatPanel::replyMetaText({"Qwen3-0.6B",{},41})=="Qwen3-0.6B · 41 tok/s" &&
+                      ChatPanel::replyMetaText({"Qwen3-0.6B","my-tone",0})=="Qwen3-0.6B + my-tone" && ChatPanel::replyMetaText({}).isEmpty(),
                       "C6: the reply's speed counts the streamed pieces after the first over the time they took");
                 check(meta && meta->isVisibleTo(row) && meta->text().startsWith("Sample local model") && actionsBox &&
-                      meta->mapTo(actionsBox,QPoint(meta->width(),0)).x()>=actionsBox->width()-4,
-                      "C6: a reply names its model and speed at the right of its actions: "+(meta?meta->text():QString()));
+                      meta->mapTo(row,QPoint(0,0)).y()>=row->bubble()->geometry().bottom()-12 &&
+                      meta->mapTo(row,QPoint(0,0)).x()>=b->mapTo(row,QPoint(b->width(),0)).x() && meta->mapTo(row,QPoint(0,0)).x()<=row->bubble()->x()+110,
+                      "C6: a reply names its model and speed below it, at the left beside its actions: "+(meta?meta->text():QString()));
                 if (!captures.isEmpty()) { QDir().mkpath(captures); chat.grab().save(QDir(captures).filePath("chat-reply-actions.png")); }
             }
             input->setPlainText("retry draft"); pump(20);
@@ -5337,10 +5357,10 @@ int runUiCheck(const QString &captures) {
             fixture.chatReply="Key features:\n- **Multilingual Support**: many languages\n- **Strong Reasoning**: problem solving\n\n1. first step\n2. second step\n\n```\ncode line one\ncode line two\n```\nDone with `inline code`.\nPlain next line <b>not bold</b>";
             check(sendAndWait("markdown please"),"a reply with Markdown is received");
             {
-                auto *bubble=rows().last()->bubble(); auto *text=bubble->findChild<QLabel *>("chatBubbleText");
+                auto *bubble=rows().last()->bubble(); auto *text=bubble->findChild<ReplyView *>("chatBubbleText");
                 auto *mine=rows().at(rows().size()-2)->bubble()->findChild<QLabel *>("chatBubbleText");
-                check(text && text->textFormat()==Qt::MarkdownText && mine && mine->textFormat()==Qt::PlainText,"replies render Markdown while the user's message stays plain text");
-                check(text && text->heightForWidth(text->width())<=text->height()+1,"the Markdown reply is sized to its rendered height, nothing is clipped");
+                check(text && text->codeTexts()==QStringList{"code line one\ncode line two"} && mine && mine->textFormat()==Qt::PlainText,"replies render Markdown while the user's message stays plain text");
+                check(text && text->document()->size().height()<=text->height()+1,"the Markdown reply is sized to its rendered height, nothing is clipped");
                 if (!captures.isEmpty()) { QDir().mkpath(captures); chat.grab().save(QDir(captures).filePath("chat-markdown.png")); }
             }
             QMetaObject::invokeMethod(&chat,"onClearChat",Qt::DirectConnection); pump(100);
@@ -5429,6 +5449,10 @@ int runUiCheck(const QString &captures) {
                 check(savedTexts(id1)==QStringList({"history one"}) && history.list().at(0).title=="history one","history: a reply still streaming is not saved");
                 stopButton->click(); pump(400);
                 check(savedTexts(id1)==QStringList({"history one","reply A"}),"history: Stop keeps the partial reply and saves it");
+                {
+                    const auto t=history.load(id1);
+                    check(t && !t->author(t->lastOnPath()).model.isEmpty(),"history: a stopped reply also records its model");
+                }
                 releaseChat();
 
                 // Every kind of change is saved.
@@ -6661,8 +6685,8 @@ int runUiCheck(const QString &captures) {
         auto *recentsTitle=bar.findChild<QLabel *>("hubSectionTitle");
         auto *filter=bar.findChild<QPushButton *>("conversationSearchToggle");
         check(recentsTitle && recentsTitle->accessibleName()=="Recents" && recentsTitle->text()=="RECENTS" && recentsTitle->property("eyebrow").toBool() &&
-              filter && filter->toolTip()=="Filter recents" && !bar.findChild<QFrame *>("sidebarDivider"),
-              "S6: the list is headed by a small-caps RECENTS with a filter button and no divider above it");
+              filter && filter->toolTip()=="Search recents" && !bar.findChild<QFrame *>("sidebarDivider"),
+              "S6: the list is headed by a small-caps RECENTS with a search button and no divider above it");
     }
     {
         // The first-launch question.
@@ -6724,8 +6748,8 @@ int runUiCheck(const QString &captures) {
             check(opened==QStringList({"id3","id5"}) && deleted==QStringList({"id5"}),"history list: Enter opens the current row and Delete asks to delete it");
             {
                 QMenu *menu=list.contextMenuFor("id4"); QStringList names; for (auto *a : menu->actions()) names << a->text();
-                check(names==QStringList({"Pin","Rename","Delete"}),"history list: the row menu offers Pin, Rename and Delete");
-                menu->actions().at(1)->trigger(); menu->actions().at(2)->trigger();
+                check(names==QStringList({"Pin","Rename","Archive","Delete"}),"history list: the row menu offers Pin, Rename, Archive and Delete");
+                menu->actions().at(1)->trigger(); menu->actions().at(3)->trigger();
                 check(renamed==QStringList({"id4"}) && deleted==QStringList({"id5","id4"}),"history list: the menu actions ask to rename and delete that chat");
                 delete menu;
             }
@@ -6900,16 +6924,9 @@ int runUiCheck(const QString &captures) {
         }
         meter.setStyle(Style::Ring); meter.setUsage(1400,256,4096,true); pump();
         check(meter.ring()->isVisible() && !meter.bar()->isVisible() && !meter.banner()->isVisible(),"Ring style shows only the ring");
-        check(meter.remaining()==2440 && meter.ring()->toolTip().startsWith("60% of context left") && meter.ring()->toolTip().contains("2,440 of 4,096 tokens left") &&
-              meter.ring()->toolTip().contains("1,400 used") && meter.ring()->toolTip().contains("256 reserved"),"ring tooltip leads with the context left, then the exact numbers");
-        {
-            QHelpEvent hover(QEvent::ToolTip, meter.ring()->rect().center(), meter.ring()->mapToGlobal(meter.ring()->rect().center()));
-            QApplication::sendEvent(meter.ring(), &hover); pump(60);
-            check(QToolTip::isVisible() && QToolTip::text().contains("of context left"),"hovering the ring pops up the context left: "+QToolTip::text());
-            QToolTip::hideText();
-        }
+        check(meter.remaining()==2440 && meter.details().mid(0,5)==QStringList({"40% used","2,440 tokens left","of 4,096","This chat: 1,400","Kept for the reply: 256"}),"the ring's details give the exact numbers: "+meter.details().join(" | "));
         meter.setUsage(4000,256,4096,true);
-        check(meter.remaining()==0 && meter.ring()->toolTip().startsWith("0% of context left"),"a full window never reports negative room");
+        check(meter.remaining()==0 && meter.details().value(1)=="0 tokens left","a full window never reports negative room");
         meter.setUsage(1400,256,4096,true);
         meter.setStyle(Style::Bar); pump();
         check(!meter.ring()->isVisible() && meter.bar()->isVisible(),"Bar style shows only the bar");
@@ -6980,6 +6997,7 @@ int runUiCheck(const QString &captures) {
     client.abortAll(); pump();
     failures += runModelHubChecks(captures);
     failures += runAttachmentChecks();
+    failures += runChatUiChecks(captures);
     // Blueprints are not part of switched-off builds; dev builds keep covering them.
     if (Features::blueprintsAndTools) failures += runBlueprintChecks(captures) + runBlueprintEditorChecks(captures) + runToolModeChecks();
     else std::printf("[blueprints] SKIP: switched off in this build\n");

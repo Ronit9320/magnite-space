@@ -131,7 +131,7 @@ SearchPalette::SearchPalette(SearchIndex *index, QWidget *anchor)
     hide();
 
     // SP3: the input sits inside the title-bar field (which turns its outline orange while this is open); the
-    // results card drops just below the field, lined up with its left edge.
+    // results card drops just below the field, centred on it.
     auto *outer = new QVBoxLayout(this);
     outer->setContentsMargins(0, 0, 0, 0);
     outer->setSpacing(kCardGap);
@@ -159,7 +159,10 @@ SearchPalette::SearchPalette(SearchIndex *index, QWidget *anchor)
     inputLayout->addWidget(m_input, 1);
     inputLayout->addWidget(UiKit::keycap(tr("Ctrl K"), inputRow), 0, Qt::AlignVCenter);
     inputRow->setFixedHeight(32);
-    outer->addWidget(inputRow, 0, Qt::AlignLeft);
+    m_inputLine = new QHBoxLayout;
+    m_inputLine->addWidget(inputRow);
+    m_inputLine->addStretch(1);
+    outer->addLayout(m_inputLine);
     outer->addWidget(m_card, 1);
 
     auto *chips = new QWidget(this);
@@ -264,14 +267,15 @@ void SearchPalette::refresh() { if (isVisible()) render(); }
 void SearchPalette::place() {
     QWidget *window = parentWidget();
     if (!window) return;
-    // The input row covers the field exactly; the card starts kCardGap below it, at the field's left edge, and is at least
+    // The input row covers the field exactly; the card starts kCardGap below it, centred on the field, and is at least
     // kWidth wide (kept inside the window).
     const QSize fieldSize = m_anchor ? m_anchor->size() : QSize(kWidth, 32);
-    QPoint at = m_anchor ? m_anchor->mapTo(window, QPoint(0, 0)) : QPoint(8, 0);
+    const QPoint field = m_anchor ? m_anchor->mapTo(window, QPoint(0, 0)) : QPoint(8, 0);
     const int width = qMin(qMax(kWidth, fieldSize.width()), window->width() - 16);
     setFixedWidth(width);
-    at.setX(qBound(8, at.x(), qMax(8, window->width() - width - 8)));
-    at.setY(qMax(0, at.y()));
+    const int centred = field.x() + (fieldSize.width() - width) / 2;
+    const QPoint at(qBound(8, centred, qMax(8, window->width() - width - 8)), qMax(0, field.y()));
+    m_inputLine->setContentsMargins(qMax(0, field.x() - at.x()), 0, 0, 0);
     auto *inputRow = findChild<QWidget *>("searchPaletteInputRow");
     inputRow->setFixedSize(qMin(fieldSize.width(), width), fieldSize.height());
     // Heights are added up from the parts (sizeHint of freshly built rows is not settled yet).

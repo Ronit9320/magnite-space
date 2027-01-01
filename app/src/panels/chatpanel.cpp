@@ -705,6 +705,7 @@ void ChatPanel::applyEngineStatus(const QJsonObject &status) {
     m_modelLoaded = !engine.isEmpty();
     m_loadedEngine = engine["name"].toString();
     m_activeAdapterId = m_modelLoaded ? status["active_adapter_id"].toString() : QString();
+    m_activeAdapterName = m_modelLoaded ? status["active_adapter"].toString() : QString();
     m_enginePill->setText("engine: " + (m_modelLoaded ? engine["description"].toString() : QStringLiteral("none")));
     const auto loadedModel = m_modelLoaded ? status["loaded_model"].toString() : QString();
     if (!loadedModel.isEmpty() && loadedModel != m_loadedRef) selectModelId(loadedModel);
@@ -988,7 +989,7 @@ MessageRow *ChatPanel::makeRow(ChatBubble::Role role, ChatTree::NodeId node, con
     connect(row, &MessageRow::editCancelled, this, [this]() { updateActions(); });
     if (role == ChatBubble::User) row->setAttachments(Attachments::fromJsonArray(m_tree.attachments(node)));
     addCitations(row, m_tree.citations(node));
-    if (m_replyMeta.contains(node)) row->setReplyMeta(m_replyMeta.value(node));
+    row->setReplyMeta(replyMetaText(m_tree.author(node)));
     return row;
 }
 
@@ -1079,8 +1080,11 @@ bool ChatPanel::commitReply() {
         if (retryCompaction) m_tree.setCompaction(reply, *retryCompaction);
     }
     m_tree.setCitations(reply, m_pendingSources);
+    m_streamAuthor.speed = replySpeed(m_streamPieces, m_streamClock.isValid() ? m_streamClock.elapsed() / 1000.0 : 0);
+    m_tree.setAuthor(reply, m_streamAuthor);
     if (row) {
         row->setNode(reply);
+        row->setReplyMeta(replyMetaText(m_streamAuthor));
         addCitations(row, m_pendingSources);
     }
     markDirty();
@@ -1266,6 +1270,7 @@ void ChatPanel::startSend(const PendingSend &send) {
     m_pendingResponse.clear();
     m_pendingSources = {};
     m_streamFailed = false;
+    m_streamAuthor = m_modelLoaded ? ChatTree::Author{modelLabel(m_loadedRef), m_activeAdapterName, 0} : ChatTree::Author{};
     const quint64 requestId = ++m_requestId;
     m_streaming = true;
     updateActions();
@@ -1316,7 +1321,6 @@ void ChatPanel::startSend(const PendingSend &send) {
                 updateStreamingBubble(m_pendingResponse, false);
                 const auto reply = Reasoning::parse(m_pendingResponse);
                 const bool committed = commitReply();
-                if (committed) noteReplySpeed();
                 const bool retryFailed = !committed && m_streamKind == PendingSend::Retry;
                 m_streamBubble = nullptr;
                 m_streaming = false;
@@ -1680,22 +1684,15 @@ void ChatPanel::showMode(int mode) {
 }
 
 // One row of mode buttons follows the visible mode, sitting right under that mode's composer.
-QString ChatPanel::replyMetaText(const QString &model, int pieces, double seconds) {
-    QString meta = model;
-    if (pieces > 1 && seconds >= 0.05)
-        meta += (meta.isEmpty() ? QString() : QStringLiteral(" · ")) + QString("%1 tok/s").arg(qRound((pieces - 1) / seconds));
+QString ChatPanel::replyMetaText(const ChatTree::Author &author) {
+    if (author.model.isEmpty()) return {};   // saved before replies recorded their model
+    QString meta = author.model;
+    if (!author.adapter.isEmpty()) meta += QStringLiteral(" + ") + author.adapter;
+    if (author.speed > 0) meta += QString(" · %1 tok/s").arg(author.speed);
     return meta;
 }
 
-void ChatPanel::noteReplySpeed() {
-    const ChatTree::NodeId node = m_tree.lastOnPath();
-    if (node == ChatTree::kRoot || m_tree.role(node) != "assistant") return;
-    const double seconds = m_streamPieces > 1 && m_streamClock.isValid() ? m_streamClock.elapsed() / 1000.0 : 0;
-    const QString meta = replyMetaText(m_modelLoaded ? modelLabel(m_loadedRef) : QString(), m_streamPieces, seconds);
-    if (meta.isEmpty()) return;
-    m_replyMeta.insert(node, meta);   // this session only; chat files do not record it
-    if (auto *row = rowForNode(node)) row->setReplyMeta(meta);
-}
+int ChatPanel::replySpeed(int pieces, double seconds) { return pieces > 1 && seconds >= 0.05 ? qRound((pieces - 1) / seconds) : 0; }
 
 void ChatPanel::setSendState(bool responding) {
     m_sendButton->setAccessibleName(responding ? "Responding…" : "Send");
@@ -1829,16 +1826,35 @@ bool ChatPanel::deleteChat(const QString &id) {
     };
     if (id != m_chatId || m_chatId.isEmpty()) return removeOrReport(id);
     if (isBusy() || !removeOrReport(id)) return false;
+    leaveSavedChat("Conversation deleted.");
+    return true;
+}
+
+bool ChatPanel::archiveChat(const QString &id) {
+    if (!m_store) return false;
+    const bool open = !id.isEmpty() && id == m_chatId;
+    if (open && (isBusy() || !flushSave())) return false;
+    if (!m_store->setArchived(id, true)) {
+        setStatus("Could not archive that chat" + (m_store->lastError().isEmpty() ? QString(".") : ": " + m_store->lastError()), "warn");
+        return false;
+    }
+    const QString done = "Chat archived. Find it in Settings → Chat → Archived chats.";
+    if (open) leaveSavedChat(done);
+    else setStatus(done);
+    return true;
+}
+
+// The open chat is gone from the lists: show an empty conversation in its place.
+void ChatPanel::leaveSavedChat(const QString &status) {
     m_saveDirty = false;
     m_saveTimer->stop();
     m_chatId.clear();
     resetConversation();
     restoreKnowledge();
-    setStatus("Conversation deleted.");
+    setStatus(status);
     refreshContextUsage();
     refreshTitle();
     emit currentChatChanged(QString());
-    return true;
 }
 
 QJsonArray ChatPanel::effectiveMessages(int pathCount) const {
@@ -2036,6 +2052,7 @@ void ChatPanel::refreshTitle() {
     const QString id = m_chatId;
     m_titleMenu->addAction("Rename…", this, [this, id] { emit renameRequested(id); });
     m_titleMenu->addAction(pinned ? "Unpin" : "Pin", this, [this, id, pinned] { pinChat(id, !pinned); refreshTitle(); });
+    m_titleMenu->addAction("Archive", this, [this, id] { archiveChat(id); });
     m_titleMenu->addAction("Delete…", this, [this, id] { emit deleteRequested(id); });
 }
 
