@@ -17,6 +17,7 @@
 #include "panels/basepanel.h"
 #include "panels/modelspanel.h"
 #include "panels/modelhubpanel.h"
+#include "panels/datasethubview.h"
 #include "panels/downloadspanel.h"
 #include "download_manager.h"
 #include "widgets/floatingpanel.h"
@@ -118,8 +119,10 @@ void MainWindow::runSelfTest() {
                 checkC(m_stack->currentIndex() == PanelModels && m_modelsWorkspace->currentTab() == ModelsTab::Discover,
                        "Home's Find a model opens Models › Discover");
                 emit home->openDownloadsRequested();
-                checkC(m_stack->currentIndex() == PanelModels && m_modelsWorkspace->currentTab() == ModelsTab::Downloads,
-                       "Home's download card opens Models › Downloads");
+                checkC(m_downloadsWindow->isVisible() && m_downloadsPanel->isVisible() && m_stack->currentIndex() == PanelModels,
+                       "Home's download card opens the Downloads window over the workspace");
+                emit home->storageSettingsRequested();
+                checkC(m_settingsWindow->isVisible() && !m_downloadsWindow->isVisible(), "Home's storage meter opens Settings in place of Downloads");
                 emit home->newRunRequested();
                 auto *runDialog = m_trainingPanel->findChild<QDialog *>("trainingNewRun");
                 checkC(m_stack->currentIndex() == PanelTraining && runDialog && runDialog->isVisible(),
@@ -267,12 +270,13 @@ void MainWindow::runSelfTest() {
                 openBlueprintRun("selftest-run");
                 checkC(m_toast && !m_toast->isVisible(), "opening that run closes its notice");
                 m_blueprintPanel->showLibrary();   // drops the made-up run before the service answers "not found"
-                openModels(ModelsTab::Downloads);
+                openDownloads();
                 activateWindow();
                 for (listing.restart(); !isActiveWindow() && listing.elapsed() < 3000;) QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
                 emit m_blueprintActivity->approvalNeeded("selftest-run", "Invoice sorter");
-                checkC(isActiveWindow() && m_toast && m_toast->isVisible(), "the notice also shows over Models › Downloads");
+                checkC(isActiveWindow() && m_toast && m_toast->isVisible(), "the notice also shows over Downloads");
                 if (m_toast) m_toast->hide();
+                m_downloadsWindow->reject();
                 m_blueprintPanel->showLibrary();
             }
         }
@@ -333,7 +337,7 @@ void MainWindow::runSelfTest() {
         }
 
         {
-            // SP3 in the real window: the open palette's card hangs just below the title-bar field, at its left edge,
+            // SP3 in the real window: the open palette's card hangs just below the title-bar field, centred on it,
             // and the field's outline turns orange; Esc puts it back.
             auto *field = qobject_cast<SearchField *>(findChild<QWidget *>("globalSearch"));
             if (field) emit field->activated();
@@ -341,8 +345,8 @@ void MainWindow::runSelfTest() {
             auto *card = m_searchPalette ? m_searchPalette->findChild<QFrame *>("searchPaletteCard") : nullptr;
             const QPoint fieldAt = field ? field->mapTo(this, QPoint(0, 0)) : QPoint(), cardAt = card ? card->mapTo(this, QPoint(0, 0)) : QPoint(-1, -1);
             const int gap = field ? cardAt.y() - (fieldAt.y() + field->height()) : -1;
-            checkC(field && card && card->isVisible() && field->isOpen() && cardAt.x() == fieldAt.x() && gap >= 0 && gap <= 4,
-                   qUtf8Printable(QString("SP3: in the window the search card drops below the field at its left edge (card %1,%2; field %3,%4)")
+            checkC(field && card && card->isVisible() && field->isOpen() && qAbs(2 * cardAt.x() + card->width() - 2 * fieldAt.x() - field->width()) <= 2 && gap >= 0 && gap <= 4,
+                   qUtf8Printable(QString("SP3: in the window the search card drops below the field, centred on it (card %1,%2; field %3,%4)")
                                       .arg(cardAt.x()).arg(cardAt.y()).arg(fieldAt.x()).arg(fieldAt.y())));
             if (m_searchPalette) m_searchPalette->close();
             checkC(field && !field->isOpen(), "SP3: closing the search clears the field's focus outline");
@@ -437,13 +441,25 @@ void MainWindow::runSelfTest() {
         checkC((m_blueprintPanel != nullptr) == Features::blueprintsAndTools, "Blueprints exist only when the build profile enables them");
         checkC(m_stack->count() == PanelCount-1, "six workspace slots (Home, Chat, Models, Training, Blueprints, Docs) plus the Settings window");
         {
-            // Models hosts Library, Discover and Downloads; a finished download's Open goes to Discover.
-            openModels(ModelsTab::Downloads);
-            const bool downloadsTab = m_stack->currentIndex() == PanelModels && m_modelsWorkspace->currentTab() == ModelsTab::Downloads;
+            // Models hosts Library and Discover; Downloads is a window that any move to a workspace closes.
+            emit m_modelsWorkspace->downloadsRequested();
+            const bool downloadsOpen = m_downloadsWindow->isVisible();
+            auto *focused = qobject_cast<QPushButton *>(focusWidget());
+            checkC(m_downloadsWindow->isAncestorOf(focusWidget()) && !(focused && focused->text() == "Clear history"),
+                   "Downloads takes the focus when it opens, but not on Clear history");
+            switchPanel(PanelChat);
+            checkC(downloadsOpen && !m_downloadsWindow->isVisible(), "Models' Downloads button opens the Downloads window, and moving on closes it");
+            // A Library name opens the dataset's page in Discover, and Back returns to the Library.
+            emit m_libraryPanel->openDatasetRequested("selftest/dataset");
+            const bool datasetPage = m_stack->currentIndex() == PanelModels && m_modelsWorkspace->currentTab() == ModelsTab::Discover &&
+                                     m_modelHubPanel->datasetView()->showingDetails();
+            m_modelHubPanel->datasetView()->backToList();
+            checkC(datasetPage && m_modelsWorkspace->currentTab() == ModelsTab::Library, "a Library dataset opens in Discover, and Back returns to the Library");
+            m_modelHubPanel->showModels();
             switchPanel(PanelChat);
             emit m_downloads->finished("selftest/finished-model", true, QString());
             if (m_toastCallback) m_toastCallback();
-            checkC(downloadsTab && m_stack->currentIndex() == PanelModels && m_modelsWorkspace->currentTab() == ModelsTab::Discover,
+            checkC(m_stack->currentIndex() == PanelModels && m_modelsWorkspace->currentTab() == ModelsTab::Discover,
                    "a finished download's Open goes to Models › Discover");
             QStringList nav; for (auto *b : m_sidebar->findChildren<QPushButton *>("navBtn")) nav << b->property("label").toString();
             const QStringList expected = Features::blueprintsAndTools ? QStringList{"Home", "Chat", "Models", "Training", "Blueprints"}

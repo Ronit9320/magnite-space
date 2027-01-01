@@ -7,6 +7,7 @@
 #include "panels/greeting.h"
 #include "textformat.h"
 #include "theme.h"
+#include "widgets/clicksurface.h"
 #include "widgets/uikit.h"
 #include "widgets/busydots.h"
 #include "widgets/button.h"
@@ -522,6 +523,8 @@ HomePanel::HomePanel(BackendClient *client, AppState *state, QWidget *parent)
     m_vramRow = meterRow("VRAM", &m_vramText, &m_vramBar, m_machine);
     machine->addWidget(m_vramRow);
     m_storageRow = meterRow("Model storage", &m_storageText, &m_storageBar, m_machine);
+    m_storageRow->setToolTip("Open storage settings");
+    ClickSurface::install(m_storageRow, [this] { emit storageSettingsRequested(); });
     machine->addWidget(m_storageRow);
     m_folderRow = new QFrame(m_machine);
     m_folderRow->setObjectName("homeFolderRow");

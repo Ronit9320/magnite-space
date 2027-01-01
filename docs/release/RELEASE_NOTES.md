@@ -70,7 +70,8 @@ opens your existing data, and later updates work from inside the app again.
   Blueprints, a Recents list that mixes chats, training runs and projects, and a
   search palette (Ctrl K) that finds chats, models, adapters, runs, blueprints and
   commands. Home shows what you were last doing and what this machine is running.
-- **Models in one place.** Library, Discover and Downloads are tabs of Models.
+- **Models in one place.** Library and Discover are tabs of Models, and
+  Downloads opens from a button beside them.
   The Library holds models, adapters, datasets and knowledge; Discover finds
   models and datasets on Hugging Face, with download sizes and per-file GGUF
   downloads, and you can import datasets and scan folders other tools downloaded to.

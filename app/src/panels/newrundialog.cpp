@@ -1,6 +1,7 @@
 #include "panels/newrundialog.h"
 
 #include "backend_client.h"
+#include "dataset_downloads.h"
 #include "linkedlabel.h"
 #include "panels/trainingpanel.h"
 #include "widgets/tabwidget.h"
@@ -502,7 +503,7 @@ void NewRunDialog::requestDatasetPreview() {
                 const auto source = record["source"].toString();
                 QStringList facts;
                 if (kb > 0) facts << QLocale().formattedDataSize(qint64(kb * 1024), 1, QLocale::DataSizeTraditionalFormat);
-                if (source.startsWith("hf:")) facts << "from Hugging Face " + source.mid(3).section('/', 0, 1);
+                if (const auto repo = DatasetDownloads::hubRepo(source); !repo.isEmpty()) facts << "from Hugging Face " + repo;
                 if (Linked::isLinked(record)) facts << Linked::label(record);
                 if (!facts.isEmpty()) summary.replace(summary.indexOf('\n') < 0 ? summary.size() : summary.indexOf('\n'), 0, " · " + facts.join(" · "));
                 break;

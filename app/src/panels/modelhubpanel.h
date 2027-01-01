@@ -71,6 +71,8 @@ public slots:
     void refreshLocalState();
     // The Datasets view instead of models; with a repository, its download dialog too.
     void showDatasets(const QString &repo = {});
+    // A dataset's page, opened from another workspace; Back returns there (returnRequested).
+    void revealDatasetFrom(const QString &repo, const QString &returnTo);
     void showModels();
 
 protected:

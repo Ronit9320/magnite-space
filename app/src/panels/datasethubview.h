@@ -33,12 +33,14 @@ public:
     // Loads popular datasets and the local list the first time the view is shown.
     void activate();
     void openDownload(const QString &repo);   // the import dialog on a Hub repository
-    void openDetails(const QString &repo);    // the dataset's page
+    // The dataset's page. returnTo names the workspace that asked for it ("Library"), which Back returns to.
+    void openDetails(const QString &repo, const QString &returnTo = {});
     void backToList();
     bool showingDetails() const;
 
 signals:
     void datasetsChanged();
+    void returnRequested();   // Back on a page opened with returnTo
     void pageChanged();   // the list or a dataset's page is shown: the hub scrolls to the top
 
 protected:
@@ -83,6 +85,7 @@ private:
     QHash<QString, QJsonObject> m_detailCache;
     QString m_query;
     QString m_detailRepo;
+    QString m_returnTo;
     QJsonObject m_detail;
     QString m_detailError;
     bool m_detailLoading = false;

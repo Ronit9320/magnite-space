@@ -249,6 +249,7 @@ ModelHubPanel::ModelHubPanel(QWidget *parent)
     m_datasetView = new DatasetHubView(m_pages);
     m_pages->addWidget(scrollPage(padded(m_datasetView, m_pages, 12, 0), m_pages));   // rows and dividers run edge to edge
     connect(m_datasetView, &DatasetHubView::datasetsChanged, this, &ModelHubPanel::datasetsChanged);
+    connect(m_datasetView, &DatasetHubView::returnRequested, this, &ModelHubPanel::returnRequested);
     connect(m_datasetView, &DatasetHubView::pageChanged, this, [this] {
         // A dataset's page, like a model's, starts right under the Models header (MD1, DS3).
         const bool page = m_pages->currentIndex() == 1 || (m_pages->currentIndex() == 2 && m_datasetView->showingDetails());
@@ -496,6 +497,11 @@ void ModelHubPanel::showDatasets(const QString &repo) {
     m_pages->setCurrentIndex(2);
     m_datasetView->activate();
     if (!repo.isEmpty()) m_datasetView->openDownload(repo);
+}
+
+void ModelHubPanel::revealDatasetFrom(const QString &repo, const QString &returnTo) {
+    showDatasets();
+    m_datasetView->openDetails(repo, returnTo);
 }
 
 void ModelHubPanel::showModels() { m_pages->setCurrentIndex(m_modelsPage); }

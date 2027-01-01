@@ -5,6 +5,7 @@
 #include <QPointer>
 
 class QButtonGroup;
+class QHBoxLayout;
 class QLabel;
 class QLineEdit;
 class QPushButton;
@@ -12,7 +13,7 @@ class QScrollArea;
 class QVBoxLayout;
 
 // The title bar's search, open: its input inside the search field, the results card (at least 640 px wide) just
-// below it. A kind filter
+// below it, centred on the field. A kind filter
 // (Tab / Shift Tab), results grouped by kind with the match emphasised, footer hints.
 // Up/Down move, Enter opens, Esc closes and gives focus back to where it was.
 class SearchPalette : public QFrame {
@@ -46,6 +47,7 @@ private:
     QPointer<QWidget> m_anchor;
     QPointer<QWidget> m_returnFocus;
     SearchIndex *m_index;
+    QHBoxLayout *m_inputLine;   // holds the input over the field; its left margin is how far the card sticks out
     QLineEdit *m_input;
     QButtonGroup *m_kinds;
     QFrame *m_card;

@@ -209,6 +209,7 @@ QString datasetKey(const QJsonObject &job) { return "dataset:" + job.value("id")
 DownloadsPanel::DownloadsPanel(DownloadManager *downloads, QWidget *parent)
     : BasePanel("Downloads", parent, true), m_downloads(downloads) {
     setObjectName("downloadsPanel");
+    setAttribute(Qt::WA_StyledBackground);
     // DL1: a centred column (at most 760px) of group cards.
     auto *body = new QWidget(this);
     auto *centre = new QHBoxLayout(body);
@@ -259,28 +260,19 @@ DownloadsPanel::DownloadsPanel(DownloadManager *downloads, QWidget *parent)
     });
     page->addStretch();
 
-    // Window header, as in Settings: title and summary, a close button, and a drag region.
+    // Window header, as in Settings: the title, Clear history (only while there is some) and a close button.
     auto *heading = new QHBoxLayout;
-    heading->setContentsMargins(34, 26, 24, 0);
-    auto *copy = new QVBoxLayout;
-    copy->setSpacing(8);
-    auto *title = label("Downloads", "settingsTitle", this);
-    m_title = title;
+    heading->setContentsMargins(34, 20, 24, 0);
+    auto *title = label("Downloads", "hubDialogTitle", this);
     title->setTextInteractionFlags(Qt::NoTextInteraction);
-    title->setProperty("windowDragRegion", true);
-    copy->addWidget(title);
-    m_summary = label({}, "panelSubtitle", this);
-    m_summary->setProperty("windowDragRegion", true);
-    copy->addWidget(m_summary);
-    heading->addLayout(copy, 1);
-    heading->addWidget(m_clearHistory, 0, Qt::AlignTop);   // the Models header takes it in the app (headerAction())
+    heading->addWidget(title, 1);
+    heading->addWidget(m_clearHistory);
     auto *close = new Button("×", this);
-    m_close = close;
     close->setObjectName("settingsClose");
     close->setAccessibleName("Close downloads");
     close->setFixedSize(30, 30);
     connect(close, &QPushButton::clicked, this, &DownloadsPanel::closeRequested);
-    heading->addWidget(close, 0, Qt::AlignTop);
+    heading->addWidget(close);
     contentLayout()->addLayout(heading);
     contentLayout()->addSpacing(20);
 
@@ -295,6 +287,9 @@ DownloadsPanel::DownloadsPanel(DownloadManager *downloads, QWidget *parent)
     scrollRow->setContentsMargins(34, 0, 14, 0);
     scrollRow->addWidget(scroll, 1);
     contentLayout()->addLayout(scrollRow, 1);
+    // The list takes focus first when the window opens (arrow keys scroll it), never Clear history.
+    setTabOrder(scroll, m_clearHistory);
+    setTabOrder(m_clearHistory, close);
 
     connect(m_downloads, &DownloadManager::changed, this, [this] {
         if (structure() != m_structure) rebuild();
@@ -313,15 +308,6 @@ void DownloadsPanel::setDatasetDownloads(DatasetDownloads *datasets) {
             else updateLive();
         });
     rebuild();
-}
-
-QWidget *DownloadsPanel::headerAction() const { return m_clearHistory; }
-
-void DownloadsPanel::useAsTab() {
-    // In Models › Downloads the tab names the page and nothing closes it.
-    m_title->hide();
-    m_close->hide();
-    m_summary->hide();   // DL2: no subtitle; the Models header names the page
 }
 
 void DownloadsPanel::showEvent(QShowEvent *event) {
@@ -368,13 +354,8 @@ void DownloadsPanel::renderPending() {
     m_live.clear();
     const auto items = m_downloads->pending();
     const int queued = std::count_if(items.begin(), items.end(), [](const auto &item) { return item.state == State::Queued; });
-    QString summary = "Track, queue and manage downloads.";
     const int datasets = m_datasets ? m_datasets->activeCount() : 0;
     const int running = items.size() - queued + datasets;
-    if (running || queued)
-        summary = (running ? QString("%1 downloading").arg(running) : QString()) +
-                  (running && queued ? ", " : "") + (queued ? QString("%1 queued").arg(queued) : QString()) + ".";
-    m_summary->setText(summary);
     m_queuedCard->setVisible(queued > 0);
     m_pending->parentWidget()->setVisible(running > 0);   // DL4: an empty group is hidden
     bool firstRunning = true, firstQueued = true;
