@@ -3,6 +3,7 @@
 #include <QObject>
 #include <QPointer>
 #include <QString>
+#include <QStringList>
 #include <QVariant>
 
 class QWidget;
@@ -33,7 +34,7 @@ QString compactTokens(int tokens);
 
 }  // namespace ContextMeterLogic
 
-// Shows how full the model's context is. The three visual pieces live in different
+// Shows how full the model's context is; hovering the ring opens a card with the numbers. The three visual pieces live in different
 // places of the chat layout, so the meter owns them as separate widgets and the
 // panel places them: ring() beside Send, bar() under the composer, banner() above it.
 // Only the pieces the chosen style needs are visible, and only once usage is known.
@@ -66,13 +67,25 @@ public:
     // Empty below 70%; "Reduce Response tokens" when the reserve alone fills the window.
     QString warningText() const;
 
+    // What the card shown on hovering the ring says, line by line.
+    QStringList details() const;
+    QWidget *detailsCard() const { return m_card; }   // null until it first opens
+
 signals:
     void newChatRequested();
 
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override;
+
 private:
     void refresh();
+    void openDetails();
+    void refreshCard();
+    QString note() const;
 
     QPointer<QWidget> m_ring;
+    QPointer<QWidget> m_card;
+    class QTimer *m_hover = nullptr;
     QWidget *m_dial = nullptr;
     QLabel *m_ringText = nullptr;
     QPointer<QWidget> m_bar;

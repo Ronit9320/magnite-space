@@ -1826,16 +1826,35 @@ bool ChatPanel::deleteChat(const QString &id) {
     };
     if (id != m_chatId || m_chatId.isEmpty()) return removeOrReport(id);
     if (isBusy() || !removeOrReport(id)) return false;
+    leaveSavedChat("Conversation deleted.");
+    return true;
+}
+
+bool ChatPanel::archiveChat(const QString &id) {
+    if (!m_store) return false;
+    const bool open = !id.isEmpty() && id == m_chatId;
+    if (open && (isBusy() || !flushSave())) return false;
+    if (!m_store->setArchived(id, true)) {
+        setStatus("Could not archive that chat" + (m_store->lastError().isEmpty() ? QString(".") : ": " + m_store->lastError()), "warn");
+        return false;
+    }
+    const QString done = "Chat archived. Find it in Settings → Chat → Archived chats.";
+    if (open) leaveSavedChat(done);
+    else setStatus(done);
+    return true;
+}
+
+// The open chat is gone from the lists: show an empty conversation in its place.
+void ChatPanel::leaveSavedChat(const QString &status) {
     m_saveDirty = false;
     m_saveTimer->stop();
     m_chatId.clear();
     resetConversation();
     restoreKnowledge();
-    setStatus("Conversation deleted.");
+    setStatus(status);
     refreshContextUsage();
     refreshTitle();
     emit currentChatChanged(QString());
-    return true;
 }
 
 QJsonArray ChatPanel::effectiveMessages(int pathCount) const {
@@ -2033,6 +2052,7 @@ void ChatPanel::refreshTitle() {
     const QString id = m_chatId;
     m_titleMenu->addAction("Rename…", this, [this, id] { emit renameRequested(id); });
     m_titleMenu->addAction(pinned ? "Unpin" : "Pin", this, [this, id, pinned] { pinChat(id, !pinned); refreshTitle(); });
+    m_titleMenu->addAction("Archive", this, [this, id] { archiveChat(id); });
     m_titleMenu->addAction("Delete…", this, [this, id] { emit deleteRequested(id); });
 }
 

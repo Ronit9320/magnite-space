@@ -3,6 +3,7 @@
 #include "panels/blueprintpanel.h"
 #include "panels/blueprintpreview.h"
 #include "widgets/blueprintview.h"
+#include "widgets/replyview.h"
 
 #include <QApplication>
 #include <QDialog>
@@ -52,6 +53,8 @@ inline QPushButton *visibleButton(QWidget &parent, const QString &text) {
 inline bool visibleText(QWidget &parent, const QString &fragment) {
     for (const auto *label : parent.findChildren<QLabel *>())
         if (label->isVisible() && label->text().contains(fragment)) return true;
+    for (const auto *reply : parent.findChildren<ReplyView *>())
+        if (reply->isVisible() && reply->toPlainText().contains(fragment)) return true;
     return false;
 }
 

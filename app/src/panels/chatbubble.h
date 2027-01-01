@@ -11,6 +11,7 @@
 
 class QLabel;
 class QPushButton;
+class ReplyView;
 
 // A single chat bubble — user (right-aligned, surface-fill-hover) or assistant
 // (left-aligned, no fill). The streaming cursor is toggled externally via setCursorVisible().
@@ -66,6 +67,8 @@ private:
 
     Role m_role;
     QString m_text;
-    QLabel *m_content;
+    QWidget *m_content;               // one of the two below: what the answer or message is shown in
+    ReplyView *m_reply = nullptr;     // assistant bubbles
+    QLabel *m_message = nullptr;      // user bubbles
     QPointer<QWidget> m_reference;
 };

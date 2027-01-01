@@ -81,6 +81,7 @@
         <file alias="icons/pencil.svg">resources/icons/pencil.svg</file>
         <file alias="icons/copy.svg">resources/icons/copy.svg</file>
         <file alias="icons/moon.svg">resources/icons/moon.svg</file>
+        <file alias="icons/archive.svg">resources/icons/archive.svg</file>
         <file alias="icons/pin.svg">resources/icons/pin.svg</file>
         <file alias="icons/pin-off.svg">resources/icons/pin-off.svg</file>
         <file alias="icons/sun.svg">resources/icons/sun.svg</file>

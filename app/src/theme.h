@@ -50,6 +50,8 @@ inline QString surfaceBorder()       { return isDark() ? QStringLiteral("#36363C
 // Fields and buttons have no outline: their fill sets them apart, and focus draws an accent ring.
 inline QString fieldFill()           { return isDark() ? QStringLiteral("#1A1A1D") : QStringLiteral("#E8E6DB"); }
 inline QString fieldFillHover()      { return isDark() ? QStringLiteral("#222225") : QStringLiteral("#DEDCD0"); }
+// The outline of what floats above the page (menus, dropdown lists, tooltips, popovers), and nothing else.
+inline QString popupBorder()         { return surfaceBorder(); }
 // Scroll handles and other drawn strokes that must reach 3:1 against their fill (WCAG 1.4.11).
 inline QString controlBorder()       { return isDark() ? QStringLiteral("#63636B") : QStringLiteral("#878C7C"); }
 
@@ -67,6 +69,12 @@ inline QString textMuted()     { return isDark() ? QStringLiteral("#888F9A") : Q
 inline QString statusSuccess() { return isDark() ? QStringLiteral("#8ED5AD") : QStringLiteral("#276749"); }
 inline QString statusWarning() { return isDark() ? QStringLiteral("#E8C478") : QStringLiteral("#855C14"); }
 inline QString statusError()   { return isDark() ? QStringLiteral("#FF9E82") : QStringLiteral("#B13D24"); }
+// Code in replies, on surfaceFill.
+inline QString syntaxKeyword()  { return isDark() ? QStringLiteral("#C3A6FF") : QStringLiteral("#6B47B8"); }
+inline QString syntaxFunction() { return isDark() ? QStringLiteral("#85B9F4") : QStringLiteral("#245B92"); }
+inline QString syntaxString()   { return statusSuccess(); }
+inline QString syntaxNumber()   { return statusWarning(); }
+inline QString syntaxComment()  { return textMuted(); }
 inline QString comparisonSeries() { return isDark() ? QStringLiteral("#85B9F4") : QStringLiteral("#245B92"); }
 
 // ---- Blueprints editor: wire (port type) colours, node family colours, floating panels ----

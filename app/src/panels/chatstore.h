@@ -10,6 +10,7 @@
 #include <QString>
 #include <QStringList>
 
+#include <functional>
 #include <optional>
 
 // One row of the saved-chats list.
@@ -20,6 +21,7 @@ struct ChatSummary {
     QDateTime created;
     QDateTime updated;
     bool pinned = false;        // shown under "Pinned" in the sidebar; absent in older chat files, which read as false
+    bool archived = false;      // out of every list but Settings' archived chats; absent in older files too
 };
 
 class ChatStore : public QObject {
@@ -31,13 +33,17 @@ public:
     static QString defaultDir();
 
     // Newest activity first. Built once from the folder, then kept up to date in memory.
-    QList<ChatSummary> list() const { return m_chats; }
+    QList<ChatSummary> list() const { return pick(false); }       // the chats in use, without the archived ones
+    QList<ChatSummary> archived() const { return pick(true); }
+    int count() const { return int(m_chats.size()); }             // both
     QString create();                                          // a fresh valid id; writes nothing
     bool save(const QString &id, const ChatTree &tree);        // atomic; false + lastError() on failure
     std::optional<ChatTree> load(const QString &id) const;     // nullopt for anything missing, unreadable, too new or inconsistent
     bool rename(const QString &id, const QString &title);
     // Pins or unpins a chat. Like renaming it is not conversation activity: the order stays as it is.
     bool setPinned(const QString &id, bool pinned);
+    // Archives a chat (and unpins it) or brings it back to where it was.
+    bool setArchived(const QString &id, bool archived);
     bool remove(const QString &id);
     QString directory() const { return m_dir; }
     bool exportAll(QJsonObject *result, QString *error) const;
@@ -72,7 +78,10 @@ private:
     void saveIndex(const QHash<QString, IndexEntry> &entries) const;
     QString pathFor(const QString &id) const;
     std::optional<Parsed> read(const QString &id) const;
-    bool write(const QJsonObject &file, const QString &id);
+    bool write(const ChatSummary &summary, const ChatTree &tree);
+    // Rewrites a saved chat with its details changed; its place in the order stays.
+    bool amend(const QString &id, const std::function<void(ChatSummary &)> &change);
+    QList<ChatSummary> pick(bool archived) const;
     void upsert(const ChatSummary &summary);
     QDateTime nextStamp() const;
 

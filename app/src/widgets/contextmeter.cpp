@@ -1,13 +1,17 @@
 #include "widgets/contextmeter.h"
 
 #include "theme.h"
+#include "widgets/motion.h"
 
+#include <QEvent>
+#include <QFocusEvent>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLocale>
 #include <QPainter>
 #include <QPushButton>
+#include <QTimer>
 #include "widgets/button.h"
 #include <QtGlobal>
 
@@ -117,6 +121,123 @@ private:
     Level m_level = Level::Ok;
 };
 
+// The ring, opened up: on hover the chip grows into a card with a large dial and what fills the context.
+// It is drawn inside the window rather than as a popup, so it takes no focus and cannot be misplaced, and it
+// lets the mouse through: leaving the chip is what closes it.
+class ContextCard : public QWidget {
+public:
+    struct Row { QString name, value; QColor mark; };
+    struct Content {
+        double used = 0, reserved = 0;   // of the whole context, 0..1
+        QColor color;
+        QString percent, left, limit, note;
+        QList<Row> rows;
+    };
+
+    explicit ContextCard(QWidget *ring) : QWidget(ring->window()), m_ring(ring), m_growth(this, [this](qreal) { place(); }) {
+        setObjectName("contextCard");
+        setAttribute(Qt::WA_TransparentForMouseEvents);
+        setFocusPolicy(Qt::NoFocus);
+        hide();
+    }
+    void setContent(const Content &content) { m_content = content; if (isVisible()) place(); }
+    const Content &content() const { return m_content; }
+    void open() {
+        if (parentWidget() != m_ring->window()) setParent(m_ring->window());
+        m_closing = false;
+        if (!isVisible()) m_growth.snap(0);
+        show();
+        raise();
+        m_growth.to(1, true, Theme::motionStandardMs());
+    }
+    void close() {
+        m_closing = true;
+        m_growth.to(0, isVisible(), Theme::motionFastMs());
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        const qreal t = m_growth.value();
+        p.setPen(QColor(Theme::popupBorder()));
+        p.setBrush(QColor(Theme::surfaceFill()));
+        p.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 8, 8);   // the chip's own corners
+
+        // The dial grows from the chip's small ring to the large one.
+        const auto mix = [t](qreal from, qreal to) { return from + (to - from) * t; };
+        const QRectF dial(mix(10, kPad), mix((m_chip.height() - 18) / 2.0, kPad), mix(18, kDial), mix(18, kDial));
+        const qreal stroke = mix(3, 7);
+        const QRectF arc = dial.adjusted(stroke / 2, stroke / 2, -stroke / 2, -stroke / 2);
+        p.setBrush(Qt::NoBrush);
+        p.setPen(QPen(QColor(Theme::meterTrack()), stroke, Qt::SolidLine, Qt::FlatCap));
+        p.drawEllipse(arc);
+        const int used = qRound(qBound(0.0, m_content.used, 1.0) * 360 * 16);
+        const int reserved = qRound(qBound(0.0, m_content.reserved, 1.0 - qBound(0.0, m_content.used, 1.0)) * 360 * 16);
+        p.setPen(QPen(reserveColor(m_content.color), stroke, Qt::SolidLine, Qt::FlatCap));
+        p.drawArc(arc, 90 * 16 - used, -reserved);
+        p.setPen(QPen(m_content.color, stroke, Qt::SolidLine, Qt::FlatCap));
+        p.drawArc(arc, 90 * 16, -used);
+
+        // The words come in once there is room for them.
+        p.setOpacity(qBound(0.0, (t - 0.45) / 0.55, 1.0));
+        if (t <= 0.45) return;
+        const auto text = [&p, this](const QRectF &box, const QString &words, const QColor &ink, int px, int weight, Qt::Alignment align) {
+            QFont face(font());
+            face.setPixelSize(px);
+            face.setWeight(QFont::Weight(weight));
+            p.setFont(face);
+            p.setPen(ink);
+            p.drawText(box, int(align | Qt::AlignVCenter), words);
+        };
+        const QColor strong(Theme::textPrimary()), quiet(Theme::textMuted()), body(Theme::textSecondary());
+        text(dial, m_content.percent, strong, 16, QFont::Medium, Qt::AlignHCenter);
+        const qreal beside = kPad + kDial + 16, right = kWidth - kPad;
+        text({beside, kPad + 14.0, right - beside, 24}, m_content.left, strong, 16, QFont::Medium, Qt::AlignLeft);
+        text({beside, kPad + 38.0, right - beside, 20}, m_content.limit, quiet, 12, QFont::Normal, Qt::AlignLeft);
+        qreal y = kPad + kDial + 14;
+        for (const Row &row : m_content.rows) {
+            p.setPen(Qt::NoPen);
+            p.setBrush(row.mark);
+            p.drawRoundedRect(QRectF(kPad, y + kRow / 2.0 - 4, 8, 8), 2, 2);
+            text({kPad + 16.0, y, right - kPad - 16.0, qreal(kRow)}, row.name, body, 13, QFont::Normal, Qt::AlignLeft);
+            text({qreal(kPad), y, right - kPad, qreal(kRow)}, row.value, strong, 13, QFont::Medium, Qt::AlignRight);
+            y += kRow;
+        }
+        if (m_content.note.isEmpty()) return;
+        p.setPen(QColor(Theme::divider()));
+        p.drawLine(QPointF(kPad, y + 8.5), QPointF(right, y + 8.5));
+        text({qreal(kPad), y + 14, right - kPad, 20}, m_content.note, quiet, 12, QFont::Normal, Qt::AlignLeft);
+    }
+
+private:
+    static constexpr int kWidth = 292, kPad = 16, kDial = 76, kRow = 24;
+
+public:
+    static QColor reserveColor(QColor color) { color.setAlphaF(0.4f); return color; }
+
+private:
+    // Between the chip's own box and the full card, its top right corner staying on the chip's.
+    void place() {
+        if (m_closing && m_growth.value() <= 0.001) { hide(); return; }
+        if (!m_ring) return;
+        m_chip = QRect(m_ring->mapTo(m_ring->window(), QPoint(0, 0)), m_ring->size());
+        const int height = kPad + kDial + 14 + kRow * int(m_content.rows.size()) + (m_content.note.isEmpty() ? 12 : 44);
+        int x = qMin(m_chip.right() + 1, parentWidget()->width() - 8) - kWidth;
+        const QRect full(qMax(8, x), m_chip.top(), kWidth, height);
+        const qreal t = m_growth.value();
+        const auto mix = [t](int from, int to) { return qRound(from + (to - from) * t); };
+        setGeometry(mix(m_chip.x(), full.x()), full.y(), mix(m_chip.width(), full.width()), mix(m_chip.height(), full.height()));
+        update();
+    }
+
+    QPointer<QWidget> m_ring;
+    QRect m_chip;
+    Content m_content;
+    bool m_closing = false;
+    MotionValue m_growth;
+};
+
 class BannerFrame : public QFrame {
 public:
     using QFrame::QFrame;
@@ -149,6 +270,13 @@ ContextMeter::ContextMeter(QObject *parent) : QObject(parent) {
     m_ringText->setObjectName("contextRingText");
     ringLayout->addWidget(m_ringText);
     m_ring = ring;
+    ring->setFocusPolicy(Qt::TabFocus);   // the details are there for the keyboard too
+    ring->setAccessibleName(tr("Context used"));
+    ring->installEventFilter(this);
+    m_hover = new QTimer(this);   // passing over the chip on the way elsewhere does not open it
+    m_hover->setSingleShot(true);
+    m_hover->setInterval(120);
+    connect(m_hover, &QTimer::timeout, this, &ContextMeter::openDetails);
 
     m_bar = new QWidget;
     m_bar->setObjectName("contextBar");
@@ -183,6 +311,71 @@ ContextMeter::~ContextMeter() {
     // Pieces placed in a layout belong to their parent now; delete only the ones never placed.
     for (const QPointer<QWidget> &widget : {m_ring, m_bar, m_banner})
         if (widget && !widget->parentWidget()) delete widget;
+}
+
+bool ContextMeter::eventFilter(QObject *watched, QEvent *event) {
+    if (watched == m_ring) {
+        switch (event->type()) {
+        case QEvent::Enter: m_hover->start(); break;
+        case QEvent::FocusIn: {   // reached with Tab; a window that merely opens with it focused shows nothing
+            const auto reason = static_cast<QFocusEvent *>(event)->reason();
+            if (reason == Qt::TabFocusReason || reason == Qt::BacktabFocusReason) openDetails();
+            break;
+        }
+        case QEvent::Leave:
+            m_hover->stop();
+            [[fallthrough]];
+        case QEvent::FocusOut:
+        case QEvent::Hide:
+            if (event->type() == QEvent::FocusOut && m_ring->underMouse()) break;
+            m_hover->stop();
+            if (m_card) static_cast<ContextCard *>(m_card.data())->close();
+            break;
+        default: break;
+        }
+    }
+    return QObject::eventFilter(watched, event);
+}
+
+void ContextMeter::openDetails() {
+    if (!m_ring || !m_hasUsage || !m_ring->isVisible()) return;
+    if (!m_card) m_card = new ContextCard(m_ring);
+    refreshCard();
+    static_cast<ContextCard *>(m_card.data())->open();
+}
+
+QStringList ContextMeter::details() const {
+    if (!m_hasUsage) return {};
+    const QLocale english(QLocale::English);
+    const QString about = m_exact ? QString() : QStringLiteral("~");
+    return {about + QString::number(qMin(999, qRound(fill() * 100))) + "% used", about + english.toString(remaining()) + " tokens left",
+            "of " + english.toString(m_limit), "This chat: " + about + english.toString(m_used),
+            "Kept for the reply: " + english.toString(m_reserved), note()};
+}
+
+QString ContextMeter::note() const {
+    if (const QString warning = m_reserved >= m_limit ? warningText() : QString(); !warning.isEmpty()) return warning + ".";
+    if (m_autoCompact > 0) return tr("Older messages are summarized at %1%.").arg(m_autoCompact);
+    return m_exact ? QString() : tr("Estimated until the model counts it.");
+}
+
+void ContextMeter::refreshCard() {
+    if (!m_card || !m_hasUsage) return;
+    const QLocale english(QLocale::English);
+    const QString about = m_exact ? QString() : QStringLiteral("~");
+    ContextCard::Content content;
+    content.used = double(m_used) / m_limit;
+    content.reserved = double(m_reserved) / m_limit;
+    content.color = levelColor(level());
+    const QStringList lines = details();
+    content.percent = lines.at(0).section(QLatin1Char(' '), 0, 0);
+    content.left = lines.at(1);
+    content.limit = lines.at(2);
+    content.rows = {{tr("This chat"), about + english.toString(m_used), content.color},
+                    {tr("Kept for the reply"), english.toString(m_reserved), ContextCard::reserveColor(content.color)},
+                    {tr("Free"), about + english.toString(remaining()), QColor(Theme::meterTrack())}};
+    content.note = note();
+    static_cast<ContextCard *>(m_card.data())->setContent(content);
 }
 
 QWidget *ContextMeter::ring() const { return m_ring; }
@@ -253,18 +446,14 @@ void ContextMeter::refresh() {
         m_ringText->setText((m_exact ? QString() : QStringLiteral("~")) + ContextMeterLogic::compactTokens(m_used) + " / " +
                             ContextMeterLogic::compactTokens(m_limit));
         if (auto *track = m_bar->findChild<QWidget *>("contextBarTrack")) static_cast<FillWidget *>(track)->setFill(f, lv);
-        // Hovering answers "how much room is left?" first; what is used and reserved follows.
-        const QString estimate = m_exact ? QString() : QStringLiteral("~");
-        const QLocale english(QLocale::English);
-        m_ring->setToolTip(QString("%1%2% of context left\n%1%3 of %4 tokens left\n%1%5 used · %6 reserved for the reply")
-                               .arg(estimate, QString::number(qMax(0, 100 - qRound(f * 100))),
-                                    english.toString(remaining()), english.toString(m_limit),
-                                    english.toString(m_used), english.toString(m_reserved)));
+        m_ring->setAccessibleDescription(details().join(", "));
+        refreshCard();
         m_barText->setText(ContextMeterLogic::usageText(m_used, m_reserved, m_limit, m_exact) +
                            QString(" · %1 reserved for reply").arg(QLocale(QLocale::English).toString(m_reserved)));
         m_bannerText->setText(warningText());
     } else {
-        m_ring->setToolTip(QString());
+        m_ring->setAccessibleDescription(QString());
+        if (m_card) m_card->hide();
         m_ringText->clear();
         m_barText->clear();
         m_bannerText->clear();

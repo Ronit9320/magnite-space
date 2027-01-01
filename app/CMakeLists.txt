@@ -81,6 +81,7 @@ set(MAGNITE_SOURCES
     src/mainwindow_selftest.cpp
     src/mainwindow_film.cpp
     src/reasoning.h
+    src/codecolors.h
     src/systemappearance.cpp
     src/theme.cpp
     src/trainingduration.h
@@ -147,6 +148,12 @@ set(MAGNITE_SOURCES
     src/widgets/modelchip.h
     src/widgets/searchfield.cpp
     src/widgets/searchfield.h
+    src/widgets/popupstyle.cpp
+    src/widgets/popupstyle.h
+    src/widgets/replyview.cpp
+    src/widgets/replyview.h
+    src/panels/archivedchats.cpp
+    src/panels/archivedchats.h
     src/widgets/searchpalette.cpp
     src/widgets/searchpalette.h
 
@@ -290,6 +297,8 @@ set(MAGNITE_SOURCES
 
     # Built-in verification (--ui-check, --selftest, ...; see src/testing/AGENTS.md)
     src/testing/attachment_tests.cpp
+    src/testing/chatui_tests.cpp
+    src/testing/chatui_tests.h
     src/testing/attachment_tests.h
     src/testing/blueprint_editor_tests.cpp
     src/testing/blueprint_editor_tests.h

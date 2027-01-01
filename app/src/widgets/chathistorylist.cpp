@@ -257,7 +257,7 @@ ChatHistoryList::ChatHistoryList(QWidget *parent)
 
 void ChatHistoryList::refreshIcons() {
     if (m_searchToggle)
-        m_searchToggle->setIcon(Theme::coloredIcon("list-filter", QColor(Theme::textSecondary()), 16));
+        m_searchToggle->setIcon(Theme::coloredIcon("search", QColor(Theme::textSecondary()), 16));
     m_new->setIcon(Theme::coloredIcon("plus", QColor(m_new->isEnabled() ? Theme::accentLabel() : Theme::textMuted()), 14));
     if (m_search) {   // the Conversations rows draw their own icons in the current theme
         if (m_list) m_list->viewport()->update();
@@ -311,8 +311,8 @@ void ChatHistoryList::useConversationWorkspace() {
     m_searchToggle->setCheckable(true);
     m_searchToggle->setFixedSize(30, 30);
     m_searchToggle->setIconSize(QSize(16, 16));
-    m_searchToggle->setAccessibleName("Filter recents");
-    m_searchToggle->setToolTip("Filter recents");
+    m_searchToggle->setAccessibleName("Search recents");
+    m_searchToggle->setToolTip("Search recents");
     header->addWidget(m_searchToggle);
     box->insertLayout(0, header);
     // The sidebar's own New chat button leads the menu (S1), so Recents has no New conversation row.
@@ -340,8 +340,8 @@ void ChatHistoryList::useConversationWorkspace() {
     connect(m_ageTimer, &QTimer::timeout, this, [this] { if (m_list->isVisible()) m_list->viewport()->update(); });
     m_ageTimer->start();
     m_search = new QLineEdit(this);
-    m_search->setPlaceholderText("Filter recents");
-    m_search->setAccessibleName("Filter recents");
+    m_search->setPlaceholderText("Search recents");
+    m_search->setAccessibleName("Search recents");
     m_search->setClearButtonEnabled(true);
     m_search->hide();
     m_search->installEventFilter(this);
@@ -555,8 +555,6 @@ void ChatHistoryList::requestDelete(const QString &id) {
 QMenu *ChatHistoryList::contextMenuFor(const QString &id) {
     auto *menu = new QMenu(this);
     menu->setObjectName("conversationOptions");
-    menu->setWindowFlag(Qt::FramelessWindowHint);
-    menu->setAttribute(Qt::WA_TranslucentBackground);
     menu->setAccessibleName("Conversation options");
     const bool allowed = !(m_busy && id == m_openId);   // the open chat's own actions wait for the busy work to end
     const bool isPinned = std::any_of(m_chats.cbegin(), m_chats.cend(), [&id](const ChatSummary &c) { return c.id == id && c.pinned; });
@@ -566,6 +564,9 @@ QMenu *ChatHistoryList::contextMenuFor(const QString &id) {
     QAction *rename = menu->addAction(Theme::coloredIcon("pencil", QColor(Theme::textSecondary()), 16), "Rename");
     rename->setEnabled(allowed);
     connect(rename, &QAction::triggered, this, [this, id]() { emit renameRequested(id); });
+    QAction *archive = menu->addAction(Theme::coloredIcon("archive", QColor(Theme::textSecondary()), 16), "Archive");
+    archive->setEnabled(allowed);
+    connect(archive, &QAction::triggered, this, [this, id]() { emit archiveRequested(id); });
     QAction *remove = menu->addAction(Theme::coloredIcon("trash", QColor(Theme::statusError()), 16), "Delete");
     remove->setEnabled(allowed);
     connect(remove, &QAction::triggered, this, [this, id]() { emit deleteRequested(id); });
