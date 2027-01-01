@@ -50,7 +50,8 @@ void BlueprintScene::setGraph(const QJsonObject &graph) {
 QJsonObject BlueprintScene::graph() const { return m_graph; }
 
 QStringList BlueprintScene::warningLines(const BlueprintPreview &preview, const QJsonObject &graph,
-                                         const QJsonObject &node, const QStringList &issues) {
+                                         const QJsonObject &node, const QStringList &issues,
+                                         const QList<BlueprintPreview::Warning> &warnings) {
     const auto edges = graph["edges"].toArray();
     QStringList lines;
     for (const auto &value : node["in"].toArray()) {
@@ -64,10 +65,14 @@ QStringList BlueprintScene::warningLines(const BlueprintPreview &preview, const 
     if (!name.isEmpty())
         for (const auto &issue : issues)
             if (issue.startsWith(name + " ")) lines << issue;
+    for (const auto &warning : warnings)
+        if (warning.node == node["id"].toString()) lines << warning.text;
     return lines;
 }
 
 void BlueprintScene::refreshWarnings() {
     const auto issues = m_preview.issues(m_graph);
-    for (auto *item : m_order) item->setWarning(warningLines(m_preview, m_graph, item->node(), issues).join('\n'));
+    const auto warnings = BlueprintPreview::warnings(m_graph);
+    for (auto *item : m_order)
+        item->setWarning(warningLines(m_preview, m_graph, item->node(), issues, warnings).join('\n'));
 }

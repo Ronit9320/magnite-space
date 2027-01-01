@@ -109,6 +109,7 @@ private:
     // The bar floats over the canvas in Build (and fullscreen) and sits above the page otherwise.
     void placeBar();
     void checkValidation(int issue);
+    void showNode(const QString &id);  // selects a node on the canvas and shows its settings
     void showRunMenu(const QPoint &globalPosition);
     // With a node selected, a canvas narrower than 240px between the panels closes the library.
     void applyCompactRule();

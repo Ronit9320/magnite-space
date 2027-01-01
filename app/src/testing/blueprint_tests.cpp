@@ -967,7 +967,6 @@ int checkProjectCalls() {
     return failures;
 }
 
-// What Recents, Home, the status bar and the approval notice are told about projects and their runs.
 // A Search documents step limited to chosen documents keeps them, and its minimum score, through a save.
 int checkDocumentScope(const QString &captures) {
     int failures = 0;
@@ -1103,6 +1102,104 @@ int checkDocumentScope(const QString &captures) {
     return failures;
 }
 
+// Wiring that runs but does not do what was meant gets a warning; everyday wiring gets none.
+int checkWarnings() {
+    int failures = 0;
+    auto check = [&failures](bool condition, const char *message) {
+        failures += !condition;
+        fprintf(stderr, "[blueprints] %s %s\n", condition ? "ok:" : "FAIL:", message);
+        return condition;
+    };
+    BackendClient offline;
+    BlueprintPreview live(offline, nullptr);
+    // nodes: "id operation" or "id input file"; wires: "from.out to.in".
+    const auto graph = [&](const QStringList &nodes, const QStringList &wires) {
+        QJsonArray made, edges;
+        for (const auto &entry : nodes) {
+            const auto words = entry.split(' ');
+            auto node = live.makeNode(words.at(1), words.at(0), int(made.size()) * 260, 0);
+            node["name"] = words.at(0);
+            if (words.size() > 2) node["input_type"] = words.at(2);
+            made.append(node);
+        }
+        for (const auto &entry : wires) {
+            const auto ends = entry.split(' ');
+            const auto from = ends.at(0).split('.'), to = ends.at(1).split('.');
+            edges.append(QJsonObject{{"from", from.at(0)}, {"out", from.at(1)}, {"to", to.at(0)}, {"in", to.at(1)}});
+        }
+        return QJsonObject{{"id", "warned"}, {"name", "Warned"}, {"nodes", made}, {"edges", edges}};
+    };
+    const auto told = [&](const QStringList &nodes, const QStringList &wires) {
+        QStringList lines;
+        for (const auto &warning : BlueprintPreview::warnings(graph(nodes, wires)))
+            lines << warning.node + ": " + warning.text.section('.', 0, 0);
+        return lines.join(" | ");
+    };
+    const QString location = "pdf: This passes the file's location, not its contents";
+    const QString folder = "read: Read files needs a folder";
+    const QString question = "reply: The model sees the passages but not the question";
+
+    check(told({"pdf input file", "reply generate"}, {"pdf.value reply.value"}) == location, "a file into a model warns");
+    check(told({"pdf input folder", "reply reason"}, {"pdf.value reply.value"}) == location, "a folder into a reasoning model warns");
+    check(told({"pdf input file", "find search"}, {"pdf.value find.query"}) == location, "a file as the search query warns");
+    check(told({"pdf input file", "shown output"}, {"pdf.value shown.value"}) == location, "a file into an output warns");
+    check(told({"pdf input file", "ask template", "reply generate", "shown output"},
+               {"pdf.value ask.name", "ask.value reply.value", "ask.value shown.value"}) == location,
+          "a file that reaches a model through a text template warns once");
+    check(told({"pdf input file", "read read-files"}, {"pdf.value read.folder"}) == folder, "a file into Read files warns");
+    check(told({"q input", "find search", "reply generate"}, {"q.value find.query", "find.context reply.value"}) == question,
+          "a model with the passages but not the question warns");
+    check(told({"q input", "find search", "ask template", "reply generate"},
+               {"q.value find.query", "find.context ask.name", "ask.value reply.value"}) == question,
+          "passages that arrive through a text template still need the question");
+
+    check(told({"q input", "find search", "reply generate"},
+               {"q.value find.query", "find.context reply.value", "q.value reply.question"}).isEmpty(),
+          "a model with the passages and the question has no warning");
+    check(told({"q input", "find search", "ask template", "reply generate"},
+               {"q.value find.query", "find.context ask.name", "q.value ask.question", "ask.value reply.value"}).isEmpty(),
+          "the question can arrive through a text template");
+    check(told({"topic constant", "find search", "reply generate"}, {"topic.value find.query", "find.context reply.value"}).isEmpty(),
+          "a search for fixed text has no question to connect");
+    check(told({"q input", "better generate", "find search", "reply generate"},
+               {"q.value better.value", "better.value find.query", "find.context reply.value", "q.value reply.question"}).isEmpty(),
+          "a question reworded for the search counts when the original is connected");
+    check(told({"q input", "find search", "draft generate", "reply generate"},
+               {"q.value find.query", "find.context draft.value", "q.value draft.question", "draft.value reply.value"}).isEmpty(),
+          "a second model that reads only the first answer has no warning");
+    check(told({"q input", "find search", "why field", "reply generate"},
+               {"q.value find.query", "find.failed why.value", "why.value reply.value"}).isEmpty(),
+          "a search's failure details are not passages");
+    check(told({"pdf input folder", "read read-files", "one pick", "reply generate"},
+               {"pdf.value read.folder", "read.files one.value", "one.value reply.value"}).isEmpty(),
+          "a folder read by Read files has no warning");
+    check(told({"q input json", "reply generate", "shown output"}, {"q.value reply.value", "reply.value shown.value"}).isEmpty(),
+          "typed text into a model has no warning");
+    check(told({"q input", "find search", "ask template", "again template", "reply generate"},
+               {"q.value find.query", "find.context ask.name", "ask.value again.name", "again.value ask.more", "again.value reply.value"})
+              == question, "a loop in an unfinished graph is followed once");
+
+    // On screen: the bar says it can run, and the node says why it may not do what was meant.
+    const auto bad = graph({"pdf input file", "reply generate", "shown output"}, {"pdf.value reply.value", "reply.value shown.value"});
+    BlueprintScene scene(live);
+    scene.setGraph(bad);
+    check(scene.node("pdf") && scene.node("pdf")->warning().contains("location") && !scene.node("shown")->warning().contains("location"),
+          "the warning is marked on the file input's node");
+    BlueprintTopBar bar;
+    bar.resize(1200, 60);
+    bar.show();
+    auto *validation = bar.findChild<QPushButton *>("blueprintValidation");
+    bar.setValidation({}, {"pdf: one"});
+    check(validation && validation->accessibleName() == "Ready to run, 1 warning" && validation->toolTip() == "pdf: one",
+          "one warning leaves the workflow ready to run");
+    bar.setValidation({"reply needs a local checkpoint."}, {"pdf: one", "reply: two"});
+    check(validation && validation->accessibleName() == "1 issue" && validation->toolTip().contains("reply: two"),
+          "issues come before warnings in the bar");
+    bar.setValidation({}, {});
+    check(validation && validation->accessibleName() == "Ready to run", "no warnings reads as before");
+    return failures;
+}
+
 // New project from Ask my documents: files are added to Knowledge on Create, one that fails stops the project
 // and says why, and the finished project opens where the question is typed.
 int checkAskDocuments(const QString &captures) {
@@ -1228,6 +1325,7 @@ int checkAskDocuments(const QString &captures) {
     return failures;
 }
 
+// What Recents, Home, the status bar and the approval notice are told about projects and their runs.
 int checkActivity() {
     int failures = 0;
     auto check = [&failures](bool condition, const QString &message) {
@@ -1374,6 +1472,7 @@ int runBlueprintChecks(const QString &captures) {
     failures += checkActivity();
     failures += checkDocumentScope(captures);
     failures += checkAskDocuments(captures);
+    failures += checkWarnings();
     failures += checkRunTabCalls();
     auto check = [&failures](bool condition, const char *message) {
         failures += !condition;
@@ -2507,6 +2606,17 @@ int runLiveBlueprintChecks(const QString &captures) {
                 }
                 return examples.size() >= 9;
             }, 15000), "the nine bundled examples (A, B and C) are listed when the app connects");
+            QStringList warned;
+            int wired = 0, answered = 0;
+            for (auto it = examples.cbegin(); it != examples.cend(); ++it)
+                session.getBlueprint(it.value(), true, [&, name = it.key()](const auto &graph, const auto &) {
+                    ++answered;
+                    wired += !graph["edges"].toArray().isEmpty();
+                    for (const auto &warning : BlueprintPreview::warnings(graph)) warned << name + ": " + warning.node;
+                });
+            until([&] { return answered == examples.size(); }, 10000);
+            check(wired == examples.size() && warned.isEmpty(),
+                  qUtf8Printable("the bundled examples show no warnings " + warned.join(", ")));
             QJsonObject morning;
             bool loaded = false;
             session.getBlueprint(examples.value("Example C · Morning inbox"), true, [&](const auto &graph, const auto &) {

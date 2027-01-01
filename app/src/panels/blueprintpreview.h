@@ -118,6 +118,12 @@ public:
                                                    const QString &itemInput);
     static QJsonObject inputContracts(const QJsonObject &graph, const QString &target);
     QStringList issues(const QJsonObject &blueprint) const;
+    // Wiring that runs but probably does not do what was meant. Unlike issues(), warnings never stop a run.
+    struct Warning {
+        QString node;  // the id of the node to look at
+        QString text;
+    };
+    static QList<Warning> warnings(const QJsonObject &blueprint);
     QString connectionError(const QJsonObject &blueprint, const QJsonObject &edge) const;
     bool choosesType(const QJsonObject &node, const QString &side, const QString &portId) const;
     QJsonObject withPortType(const QJsonObject &node, const QString &side, const QString &portId, const QString &type) const;

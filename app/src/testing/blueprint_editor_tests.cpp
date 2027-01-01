@@ -855,6 +855,47 @@ QStringList menuTexts(QPushButton *button) {
     return texts;
 }
 
+// A warning leaves the workflow ready to run: the bar counts it, a click goes to the node, and the node says why.
+void checkWarningBar(BlueprintPreview &preview, const QString &captures) {
+    Theme::setDark(true);
+    auto file = preview.makeNode("input", "contract", 0, 0);
+    file["name"] = "Contract";
+    file["input_type"] = "file";
+    auto output = preview.makeNode("output", "shown", 300, 0);
+    output["name"] = "Shown";
+    auto graph = QJsonObject{{"id", BlueprintPreview::id()}, {"name", "File straight through"}, {"revision", 1},
+                             {"nodes", QJsonArray{file, output}}, {"edges", QJsonArray{}}};
+    graph = preview.connectGraph(graph, {{"from", "contract"}, {"out", file["out"].toArray().first().toObject()["id"]},
+                                         {"to", "shown"}, {"in", output["in"].toArray().first().toObject()["id"]}});
+    preview.saveBlueprint(graph);
+    BlueprintPanel panel(&preview);
+    openHome(panel, preview);
+    panel.resize(1120, 720);
+    panel.show();
+    pump();
+    openFromLibrary(panel, "File straight through");
+    pump(100);
+    auto *view = panel.findChild<BlueprintView *>();
+    auto *bar = panel.findChild<QWidget *>("blueprintTopBar");
+    auto *validation = bar ? bar->findChild<QPushButton *>("blueprintValidation") : nullptr;
+    check(validation && validation->accessibleName() == "Ready to run, 1 warning" && validation->toolTip().startsWith("Contract: "),
+          "the bar counts a warning and still says ready to run");
+    if (validation) validation->click();
+    pump(320);
+    check(view && view->selection() == "contract" && visibleText(panel, "the file's location, not its contents"),
+          "clicking the warning selects the node, and its settings explain it");
+    if (!captures.isEmpty())
+        for (const bool dark : {true, false}) {
+            Theme::setDark(dark);
+            pump(60);
+            panel.grab().save(QDir(captures).filePath(QString("blueprints-warning-%1.png").arg(dark ? "dark" : "light")));
+        }
+    Theme::setDark(true);
+    QString error;
+    const auto run = preview.start(preview.blueprint(graph["id"].toString()), "contract.pdf", {}, {}, {}, &error);
+    check(!run.isEmpty() && error.isEmpty(), qUtf8Printable("a warning never stops a run " + error));
+}
+
 void checkShell(BlueprintPreview &preview, const QString &captures) {
     Theme::setDark(true);  // the captures are of the dark editor
     BlueprintPanel panel(&preview);
@@ -3345,6 +3386,7 @@ int runBlueprintEditorChecks(const QString &captures) {
     checkReviewFixes(preview);
     checkWorkspaceFixes(preview, captures);
     checkModelInspectorFit(preview, captures);
+    checkWarningBar(preview, captures);
     Theme::setDark(original);
     fprintf(stderr, "[blueprint-editor] %s (%d failures)\n", g_failures ? "FAIL" : "PASS", g_failures);
     return g_failures;

@@ -1235,6 +1235,13 @@ void BlueprintPanel::setupEditor() {
     connect(m_canvas, &BlueprintView::canvasMenuRequested, this, quickAddAt);
 }
 
+void BlueprintPanel::showNode(const QString &id) {
+    showView(BlueprintTopBar::View::Build);
+    m_selected = id;
+    m_canvas->revealNode(id);
+    refreshInspector();
+}
+
 void BlueprintPanel::checkValidation(int issue) {
     const auto issues = m_preview->issues(m_graph);
     if (issue >= 0 && issue < issues.size()) {
@@ -1253,10 +1260,12 @@ void BlueprintPanel::checkValidation(int issue) {
             Ui::showNotice(this, "Workflow validation", issues.join('\n'));
             return;
         }
-        showView(BlueprintTopBar::View::Build);
-        m_selected = found;
-        m_canvas->revealNode(found);
-        refreshInspector();
+        showNode(found);
+        return;
+    }
+    const auto warnings = BlueprintPreview::warnings(m_graph);
+    if (!warnings.isEmpty()) {
+        showNode(warnings.first().node);
         return;
     }
     // No issues: the live service checks bindings and the device; fixtures are ready as they are.
@@ -1324,7 +1333,7 @@ void BlueprintPanel::refreshEditor(bool fit) {
     for (const auto &value : nodes) {
         const auto node = value.toObject();
         warnings.insert(node["id"].toString(),
-                        BlueprintScene::warningLines(*m_preview, m_graph, node, issues).join('\n'));
+                        BlueprintScene::warningLines(*m_preview, m_graph, node, issues, {}).join('\n'));
     }
     m_libraryDock->setGraph(m_graph, warnings);
     refreshInspector();
@@ -1346,7 +1355,10 @@ void BlueprintPanel::refreshBar() {
                         dirty || !revision, !live);
     m_bar->setActions(live && dirty, live && dirty && revision);
     m_bar->setConnected(!live || m_preview->connected());
-    m_bar->setValidation(m_preview->issues(m_graph));
+    QStringList warnings;
+    for (const auto &warning : BlueprintPreview::warnings(m_graph))
+        warnings << findById(m_graph["nodes"].toArray(), warning.node)["name"].toString() + ": " + warning.text;
+    m_bar->setValidation(m_preview->issues(m_graph), warnings);
     m_bar->setEditable(true);
     m_bar->setRunEnabled(true);
 }

@@ -104,7 +104,11 @@ the whole document”.
    choose again; it never falls back to searching everything.
 3. The check beside the tabs reads **Ready to run** or the number of issues;
    select it to step through missing bindings, incompatible adapters, token
-   budgets and runtime requirements. Choose **Publish** to save the graph as a
+   budgets and runtime requirements. **Ready to run, 1 warning** means the workflow
+   can run but may not do what you meant: a file or folder Input passes only its
+   location to a model, a search or an Output; **Read files** is given a file instead of
+   a folder; or a model gets the passages of a search without the question. Select it to
+   go to the node, which explains what to change. Choose **Publish** to save the graph as a
    new revision in the local library. Revisions record the graph and the
    selected binding IDs, and earlier ones are kept. To train an adapter for a
    published Model or Reasoning node, right-click it, choose **Train adapter…**

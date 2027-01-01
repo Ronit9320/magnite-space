@@ -1,5 +1,6 @@
 #pragma once
 
+#include "panels/blueprintpreview.h"
 #include "widgets/blueprintitems.h"
 
 #include <QGraphicsScene>
@@ -20,9 +21,9 @@ public:
     QList<NodeItem *> nodes() const;
     QList<WireItem *> wires() const;
     static QRectF nodeRect(const QJsonObject &node);
-    // The warning lines a node shows: unconnected inputs, then the graph's issues that name it.
-    static QStringList warningLines(const BlueprintPreview &preview, const QJsonObject &graph,
-                                    const QJsonObject &node, const QStringList &issues);
+    // The warning lines a node shows: unconnected inputs, the graph's issues that name it, then its warnings.
+    static QStringList warningLines(const BlueprintPreview &preview, const QJsonObject &graph, const QJsonObject &node,
+                                    const QStringList &issues, const QList<BlueprintPreview::Warning> &warnings);
 
 private:
     void refreshWarnings();

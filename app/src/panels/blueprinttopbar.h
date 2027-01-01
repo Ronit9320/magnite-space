@@ -23,8 +23,8 @@ public:
     void setView(View view);  // selects a segment without emitting viewChanged
     View view() const { return m_view; }
     void setBlueprint(const QString &name, const QString &revisionText, bool draft, bool fixture);
-    // "Ready to run", or the issue count; the list is the button's tooltip.
-    void setValidation(const QStringList &issues);
+    // "Ready to run", with the number of warnings, or the issue count; the lists are the button's tooltip.
+    void setValidation(const QStringList &issues, const QStringList &warnings);
     void setActions(bool canPublish, bool canReload);
     // Publish and Reload need the local service.
     void setConnected(bool connected);
@@ -41,7 +41,7 @@ public:
 signals:
     void backClicked();
     void viewChanged(BlueprintTopBar::View view);
-    // index is the first issue, or -1 when there are none (the panel then checks readiness).
+    // index is the first issue, or -1 when there are none (the panel then shows a warning or checks readiness).
     void issueClicked(int index);
     void publishClicked();
     void reloadClicked();
@@ -87,6 +87,7 @@ private:
     Button *m_runMenu;
     QString m_validationText;
     int m_issues = 0;
+    int m_warnings = 0;
     bool m_canReload = false;
     bool m_editable = true;
     bool m_fullscreenAvailable = true;

@@ -153,7 +153,7 @@ BlueprintTopBar::BlueprintTopBar(QWidget *parent) : FloatingPanel(parent), m_row
     m_row->addWidget(m_run);
     m_row->addWidget(m_runMenu);
     refreshIcons();
-    setValidation({});
+    setValidation({}, {});
 
     connect(m_back, &QAbstractButton::clicked, this, &BlueprintTopBar::backClicked);
     connect(m_segments, &QButtonGroup::idClicked, this, [this](int id) {
@@ -189,12 +189,14 @@ void BlueprintTopBar::setBlueprint(const QString &name, const QString &revisionT
     fit();
 }
 
-void BlueprintTopBar::setValidation(const QStringList &issues) {
+void BlueprintTopBar::setValidation(const QStringList &issues, const QStringList &warnings) {
     m_issues = int(issues.size());
-    m_validationText = issues.isEmpty() ? QString("Ready to run") : countOf(issues.size(), "issue");
+    m_warnings = int(warnings.size());
+    m_validationText = !issues.isEmpty() ? countOf(issues.size(), "issue")
+        : warnings.isEmpty() ? QString("Ready to run") : "Ready to run, " + countOf(warnings.size(), "warning");
     m_validation->setAccessibleName(m_validationText);
-    m_validation->setToolTip(issues.isEmpty() ? QString("The workflow has compatible bindings and connected inputs.")
-                                              : issues.join('\n'));
+    m_validation->setToolTip(issues.isEmpty() && warnings.isEmpty()
+        ? QString("The workflow has compatible bindings and connected inputs.") : (issues + warnings).join('\n'));
     refreshIcons();
     fit();
 }
@@ -266,7 +268,7 @@ void BlueprintTopBar::showMoreMenu() {
 void BlueprintTopBar::refreshIcons() {
     const QColor secondary(Theme::textSecondary());
     m_fullscreen->setIcon(Theme::coloredIcon(m_fullscreen->property("themeIcon").toString(), secondary, 16));
-    m_validation->setIcon(statusDot(QColor(m_issues ? Theme::statusWarning() : Theme::statusSuccess())));
+    m_validation->setIcon(statusDot(QColor(m_issues || m_warnings ? Theme::statusWarning() : Theme::statusSuccess())));
     const QColor ink(Theme::accentText());
     m_run->setIcon(Theme::coloredIcon("play", ink, 14));
     m_runMenu->setIcon(Theme::coloredIcon("chevron-down", ink, 14));

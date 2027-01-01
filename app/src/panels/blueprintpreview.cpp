@@ -1155,6 +1155,92 @@ QStringList BlueprintPreview::issues(const QJsonObject &blueprint) const {
     return result;
 }
 
+QList<BlueprintPreview::Warning> BlueprintPreview::warnings(const QJsonObject &blueprint) {
+    const auto nodes = blueprint["nodes"].toArray();
+    QHash<QString, QString> operations, kinds;
+    for (const auto &value : nodes) {
+        const auto node = value.toObject();
+        operations[node["id"].toString()] = operationId(node);
+        kinds[node["id"].toString()] = node["kind"].toString();
+    }
+    QMultiHash<QString, QJsonObject> into, outOf;
+    for (const auto &value : blueprint["edges"].toArray()) {
+        const auto edge = value.toObject();
+        into.insert(edge["to"].toString(), edge);
+        outOf.insert(edge["from"].toString(), edge);
+    }
+    const auto isModel = [&](const QString &id) { return operations[id] == "generate" || operations[id] == "reason"; };
+    // Every node whose value reaches `start`, which is left out; follow(edge) says which wires to go back along.
+    const auto upstream = [&](const QString &start, const std::function<bool(const QJsonObject &)> &follow) {
+        QSet<QString> seen;
+        QStringList next{start};
+        while (!next.isEmpty())
+            for (const auto &edge : into.values(next.takeLast())) {
+                const auto from = edge["from"].toString();
+                if (seen.contains(from) || !follow(edge)) continue;
+                seen.insert(from);
+                next << from;
+            }
+        return seen;
+    };
+
+    QList<Warning> result;
+    for (const auto &value : nodes) {
+        const auto node = value.toObject();
+        const auto id = node["id"].toString();
+        const auto type = node["input_type"].toString();
+        if (operations[id] == "input" && (type == "file" || type == "folder")) {
+            // Follow the location through the steps that only put it into a text or pass it on.
+            static const QSet<QString> passes{"template", "merge", "branch", "pass", "format"};
+            QSet<QString> seen{id};
+            QStringList next{id};
+            bool usedAsText = false;
+            while (!next.isEmpty() && !usedAsText)
+                for (const auto &edge : outOf.values(next.takeLast())) {
+                    const auto to = edge["to"].toString();
+                    const auto operation = operations[to];
+                    usedAsText |= isModel(to) || operation == "output" || (operation == "search" && edge["in"] == "query");
+                    if (!passes.contains(operation) || seen.contains(to)) continue;
+                    seen.insert(to);
+                    next << to;
+                }
+            if (usedAsText)
+                result.append({id, "This passes the file's location, not its contents. To ask about a PDF, choose it in "
+                                   "Search documents. To read a folder, use Read files."});
+        }
+        if (operations[id] == "read-files") {
+            for (const auto &edge : into.values(id)) {
+                const auto source = findById(nodes, edge["from"].toString());
+                if (edge["in"] == "folder" && operationId(source) == "input" && source["input_type"] == "file") {
+                    result.append({id, "Read files needs a folder."});
+                    break;
+                }
+            }
+        }
+        if (isModel(id)) {
+            // The passages this model reads: searches that reach it without going through another model or blueprint.
+            const auto read = upstream(id, [&](const QJsonObject &edge) {
+                const auto to = edge["to"].toString(), from = edge["from"].toString();
+                if (to != id && kinds[to] != "transform" && kinds[to] != "flow") return false;
+                return operations[from] != "search" || edge["out"] != "failed";
+            });
+            for (const auto &search : read) {
+                if (operations[search] != "search") continue;
+                // What was searched for, and whether any of it reaches the model other than as passages.
+                auto asked = upstream(search, [&](const QJsonObject &edge) {
+                    return edge["to"] != search || edge["in"] == "query";
+                });
+                asked.removeIf([&](const QString &from) { return operations[from] == "constant" || operations[from] == "now"; });
+                const auto known = upstream(id, [&](const QJsonObject &edge) { return edge["from"] != search; });
+                if (asked.isEmpty() || known.intersects(asked)) continue;
+                result.append({id, "The model sees the passages but not the question. Connect the question too."});
+                break;
+            }
+        }
+    }
+    return result;
+}
+
 QString BlueprintPreview::start(const QJsonObject &blueprint, const QString &input, const QString &target,
                                 const QString &scenario, const QString &source, QString *error) {
     auto fail = [error](const QString &message) {

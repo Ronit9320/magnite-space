@@ -195,7 +195,8 @@ void BlueprintInspector::rebuild() {
     body->addLayout(header);
     body->addSpacing(6);
 
-    const auto warnings = BlueprintScene::warningLines(m_preview, m_graph, m_node, m_preview.issues(m_graph));
+    const auto warnings = BlueprintScene::warningLines(m_preview, m_graph, m_node, m_preview.issues(m_graph),
+                                                       BlueprintPreview::warnings(m_graph));
     if (!warnings.isEmpty()) {
         auto *warning = text(warnings.join('\n'), "blueprintWarning");
         warning->setAccessibleName("Node warnings");

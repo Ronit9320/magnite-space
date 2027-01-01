@@ -23,7 +23,8 @@ panels, hands them the shared `BackendClient`, and wires the signals between the
 | Tool mode (in Chat) | `conversationrunpanel.cpp` (`ConversationRunPanel`, declared in `blueprintpanel.h`) |
 
 `BlueprintPreview` is declared in one header and implemented in two `.cpp` files. Look in both
-before you add a method.
+before you add a method. `issues()` lists what stops a run; `warnings()` lists wiring that runs but
+probably does not do what was meant, and must never stop one.
 
 Backend counterpart: `backend/src/backend/blueprints/` (see its `AGENTS.md`) and
 `routes/blueprints.py`. Node kinds and their settings are listed in
