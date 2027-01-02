@@ -42,6 +42,7 @@ public:
     static constexpr int kRecentKindRole = Qt::UserRole + 7; // "chat", "run" or "blueprint": the row's kind icon
     static constexpr int kLiveRole = Qt::UserRole + 8;      // a run still training
     static constexpr int kMetaRole = Qt::UserRole + 9;      // shown instead of the age (a live run's percent)
+    static constexpr int kShownRole = Qt::UserRole + 10;    // the row of what the workspace on screen shows
     static constexpr int kWorkspaceRowHeight = 28;
     static constexpr int kWorkspaceSectionHeight = 34;   // a section label sits low, with air above it
     enum RowKind { ChatRow = 0, SectionRow = 1, ProjectRow = 2 };
@@ -54,7 +55,11 @@ public:
     void useConversationWorkspace();
     void setProjectLookup(std::function<QStringList(const QString &)> lookup);
 
-    // Replaces the rows. The open chat is highlighted; the scroll position is kept.
+    // What the workspace on screen shows, which is the only row that reads as selected: the open chat (kind
+    // "chat", no id), one run or Blueprint project, or nothing (an empty kind).
+    void setShown(const QString &kind, const QString &id = {});
+    QString shownKind() const { return m_shownKind; }
+    // Replaces the rows. The shown row is highlighted; the scroll position is kept.
     void setChats(const QList<ChatSummary> &chats, const QString &openId);
     // True while a saved chat is open; false on a new, not yet saved conversation.
     bool hasOpenChat() const { return !m_openId.isEmpty(); }
@@ -87,7 +92,7 @@ protected:
 
 private:
     QString idOf(int row) const;
-    void highlightOpen();
+    void highlightShown();
     void requestOpen(const QString &id);
     void requestDelete(const QString &id);
     bool isSection(int row) const;
@@ -108,6 +113,7 @@ private:
     QLabel *m_notice = nullptr;
     QTimer *m_ageTimer = nullptr;   // repaints the ages once a minute
     QString m_openId;
+    QString m_shownKind = QStringLiteral("chat"), m_shownId;
     QSet<QString> m_collapsed;   // section keys the user folded: "pinned", "projects", "recents", "project:<name>"
     bool m_busy = false;
 };

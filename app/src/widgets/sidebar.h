@@ -17,6 +17,7 @@ class QPushButton;
 class QSpacerItem;
 class QVariantAnimation;
 class QVBoxLayout;
+class PanelResizer;
 
 // The left menu: workspace buttons, Recents (the saved chats), the hardware meter and
 // the profile menu. It only asks (signals); the main window switches panels.
@@ -40,6 +41,7 @@ public:
     void refreshIcons();
 
     bool isCollapsed() const { return m_state.collapsed(); }
+    int expandedWidth() const { return m_state.expandedWidth(); }
     // Applies the state (sliding when animate is true); does not store it. A change is announced.
     void setCollapsed(bool collapsed, bool animate = false);
     // The user's toggle (button or Ctrl+B): flips, slides unless motion is off, and stores the choice.
@@ -62,6 +64,7 @@ public:
 signals:
     void panelRequested(int panel);
     void collapsedChanged(bool collapsed);
+    void expandedWidthChanged(int width);
     void newChatRequested();
     void hardwareRequested();
 
@@ -104,6 +107,7 @@ private:
     ProgressBar *m_hardwareMeter = nullptr;
     ProgressBar *m_gpuMeter = nullptr;
     QVariantAnimation *m_slide = nullptr;
+    PanelResizer *m_resizer = nullptr;
     bool m_animated = true;
     bool m_busy = false;
 };

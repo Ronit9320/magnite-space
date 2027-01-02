@@ -38,6 +38,7 @@ class WorkflowInputsForm;
 class BlueprintExplorer;
 class BlueprintLauncher;
 class QTabBar;
+class WorkflowTabs;
 
 class BlueprintPanel : public QWidget {
     Q_OBJECT
@@ -49,6 +50,8 @@ public:
     // The project launcher: every project, its details and the templates.
     void showProjects();
     void openProject(const QString &id);
+    // The project whose pages are on screen; empty on the launcher.
+    QString shownProject() const;
     // The New project dialog; the project it makes opens (Home's "New blueprint project" and the launcher).
     void newProject(const QString &templateId = {});
     // The page that names a new Blueprint (the library's Create new).
@@ -60,6 +63,9 @@ public:
     bool showingRunTab() const;
     // This run's steps and approvals are on screen: on the Run tab, or followed on the canvas.
     bool showsRun(const QString &id) const;
+
+signals:
+    void shownProjectChanged();
 
 protected:
     void changeEvent(QEvent *event) override;
@@ -185,7 +191,7 @@ private:
     // The open project around the editor: breadcrumb and workflow tabs above it, the explorer beside it.
     QWidget *m_projectBar = nullptr;
     Button *m_projectCrumb = nullptr;
-    QTabBar *m_workflowTabs = nullptr;
+    WorkflowTabs *m_workflowTabs = nullptr;
     BlueprintExplorer *m_explorer = nullptr;
     QWidget *m_explorerColumn = nullptr;
     Button *m_explorerToggle = nullptr;
@@ -272,6 +278,8 @@ public:
     void activate();
     void modelChanged(bool changing);
     bool hasActiveTask() const;
+    // Across the whole page, or a centred column (as in Chat).
+    void setFullWidth(bool full);
     // Empty row right under the composer; the chat panel puts its mode buttons there.
     QWidget *composerFooter() const { return m_composerFooter; }
     // The chat panel's model picker joins this composer's action row, just before Stop and Send.
@@ -294,6 +302,8 @@ private:
     BlueprintPreview *m_preview;
     QPlainTextEdit *m_input;
     AttachmentTray *m_attachments = nullptr;   // the "+" and chips of a task's files
+    QWidget *m_column = nullptr;
+    bool m_fullWidth = false;
     QScrollArea *m_scroll;
     QVBoxLayout *m_messages;
     QLabel *m_error;

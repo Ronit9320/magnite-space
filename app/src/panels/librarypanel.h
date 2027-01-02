@@ -143,7 +143,7 @@ private:
     QTreeWidget *m_list;
     QLabel *m_empty;
     QWidget *m_detail;
-    QWidget *m_detailScroll;
+    QWidget *m_detailScroll = nullptr;
     QLabel *m_detailName;
     QLabel *m_detailLine;
     QHBoxLayout *m_chips;

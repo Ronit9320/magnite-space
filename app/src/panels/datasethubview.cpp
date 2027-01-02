@@ -7,6 +7,7 @@
 #include "panels/hubui.h"
 #include "textformat.h"
 #include "theme.h"
+#include "widgets/panelresizer.h"
 #include "widgets/uikit.h"
 #include "widgets/button.h"
 #include "widgets/clicksurface.h"
@@ -613,8 +614,10 @@ void DatasetHubView::updateColumns() {
     if (!m_detailColumns || !m_rail) return;
     const bool narrow = width() < NarrowPage;
     m_detailColumns->setDirection(narrow ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
+    m_rail->setMinimumWidth(292);
     m_rail->setMaximumWidth(narrow ? QWIDGETSIZE_MAX : 380);
     m_rail->setSizePolicy(narrow ? QSizePolicy::Preferred : QSizePolicy::Fixed, QSizePolicy::Preferred);
+    if (m_railResizer) m_railResizer->setActive(!narrow);   // a dragged width holds while it sits beside the page
 }
 
 void DatasetHubView::renderDetails() {
@@ -803,6 +806,8 @@ void DatasetHubView::renderDetails() {
     rail->addWidget(glance->parentWidget());
     rail->addStretch();
     m_detailColumns->addWidget(m_rail, 0, Qt::AlignTop);
+    m_railResizer = new PanelResizer(m_rail, Qt::LeftEdge, "datasetDetail", {0, 292, 520, 420});
+    m_railResizer->onChanged([this](int) { if (m_railResizer && !m_railResizer->chosen()) updateColumns(); });
     overview->addLayout(m_detailColumns);
     overview->addStretch();
 

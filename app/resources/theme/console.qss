@@ -874,9 +874,6 @@ QLabel#projectGraphEmpty { background: @insetBackground; border: none; border-ra
 QWidget#projectBar { background: transparent; }
 QLabel#projectCrumbSeparator { font-size: 14px; color: @textMuted; }
 QPushButton#projectCrumb { font-family: @headingFont; font-size: 14px; font-weight: 600; color: @textPrimary; }
-QTabBar#projectWorkflowTabs::tab { font-size: 13px; padding: 6px 10px 6px 14px; margin-right: 4px; border-radius: 6px; min-width: 0; }
-QTabBar#projectWorkflowTabs::tab:selected { background: @surfaceFill; color: @textPrimary; }
-QTabBar#projectWorkflowTabs::tab:hover:!selected { background: @surfaceFillHover; }
 QWidget#projectExplorer QListWidget { background: transparent; border: none; outline: 0; font-size: 13px; color: @textSecondary; }
 QWidget#projectExplorer QListWidget::item { padding: 6px 8px; border-radius: 6px; }
 QWidget#projectExplorer QListWidget::item:hover { background: @surfaceFillHover; }
@@ -1168,7 +1165,7 @@ QLabel#contextRingText { background: transparent; color: @textSecondary; font-si
 QLabel#composerHint { background: transparent; color: @textMuted; font-size: 12px; }
 QWidget#chatModeSlot { background: transparent; }
 /* The round send keeps its 32px square through re-polishes (content box plus the 1px border). */
-QPushButton#primaryBtn[roundSend="true"] { padding: 0; min-height: 30px; max-height: 30px; min-width: 30px; max-width: 30px; }
+QPushButton#chatStop, QPushButton#primaryBtn[roundSend="true"] { padding: 0; min-height: 30px; max-height: 30px; min-width: 30px; max-width: 30px; }
 QLabel#replyMeta { background: transparent; color: @textMuted; font-size: 12px; }
 /* The chat's Knowledge pane (K2–K5). */
 QFrame#knowledgeUseCard { background: @fieldFill; border: none; border-radius: 10px; }

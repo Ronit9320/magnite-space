@@ -16,8 +16,15 @@ class ReplyView : public QTextBrowser {
 public:
     explicit ReplyView(QWidget *parent = nullptr);
 
-    // `cursor` draws the typing mark at the end while the reply is being written.
-    void setReply(const QString &text, bool cursor = false);
+    void setReply(const QString &text);
+    // The newest words of a reply still being written, from its end backwards, and how far each has come in
+    // (0 to 1). Colour only: the layout stays as it is.
+    struct Faded { int length; qreal shown; };
+    void fadeEnd(const QList<Faded> &spans);
+    // The space between two parts of one reply, as it is when they are laid out together.
+    static int gap(const ReplyView &above, const ReplyView &below);
+    // The height up to where that space starts, in fractions of a pixel, once it is laid out.
+    qreal flowHeight() const;
     // Lays the reply out at this width and returns the height it needs.
     int layoutFor(int width);
     // The text of each code card, top to bottom (what its Copy button copies).
@@ -48,7 +55,7 @@ private:
     void takeListMarkers();
 
     QString m_reply;
-    bool m_cursor = false;
+    bool m_faded = false;
     bool m_building = false;
     int m_width = 0;
     QList<CodeCard> m_cards;

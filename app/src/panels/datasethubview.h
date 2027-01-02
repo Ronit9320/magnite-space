@@ -7,6 +7,7 @@
 #include <QSet>
 #include <QWidget>
 
+class PanelResizer;
 class BackendClient;
 class DatasetDownloads;
 class EmptyState;
@@ -63,6 +64,7 @@ private:
     QVBoxLayout *m_detailLayout = nullptr;
     QBoxLayout *m_detailColumns = nullptr;   // tabs beside the side panel, or above it when narrow
     QWidget *m_rail = nullptr;
+    QPointer<PanelResizer> m_railResizer;
     TabWidget *m_tabs = nullptr;
     QWidget *m_discover = nullptr;
     QLineEdit *m_search = nullptr;

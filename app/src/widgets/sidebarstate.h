@@ -21,7 +21,10 @@ public:
     // Flips the state and returns the new collapsed value.
     bool toggle();
 
-    int width() const { return m_collapsed ? kCollapsedWidth : kExpandedWidth; }
+    int width() const { return m_collapsed ? kCollapsedWidth : m_expandedWidth; }
+    // The open menu's width: as designed until its edge is dragged.
+    int expandedWidth() const { return m_expandedWidth; }
+    void setExpandedWidth(int width) { m_expandedWidth = width; }
     // The wordmark, the small tags and the text on the nav buttons.
     bool showLabels() const { return !m_collapsed; }
     // The saved chats list: only while expanded and Playground is the open workspace.
@@ -32,4 +35,5 @@ public:
 
 private:
     bool m_collapsed;
+    int m_expandedWidth = kExpandedWidth;
 };

@@ -696,11 +696,12 @@ void MainWindow::setupUi() {
     barLayout->addWidget(brand);
     // Expanded, the cluster ends where the sidebar does, so Back sits over the workspace's edge.
     auto fitBrand = [this, brand, barLayout] {
-        const int width = SidebarState::kExpandedWidth - barLayout->contentsMargins().left() - barLayout->spacing() + 4;
+        const int width = m_sidebar->expandedWidth() - barLayout->contentsMargins().left() - barLayout->spacing() + 4;
         if (m_sidebar->isCollapsed()) { brand->setMinimumWidth(0); brand->setMaximumWidth(QWIDGETSIZE_MAX); }
         else brand->setFixedWidth(width);
     };
     connect(m_sidebar, &Sidebar::collapsedChanged, this, fitBrand);
+    connect(m_sidebar, &Sidebar::expandedWidthChanged, this, fitBrand);
     fitBrand();
     for (const auto &[name, icon, tip] : {std::tuple{"navBack", "chevron-left", "Back"},
                                           std::tuple{"navForward", "chevron-right", "Forward"}}) {
@@ -750,6 +751,9 @@ void MainWindow::setupUi() {
         if (kind=="run") openTrainingRun(id);
         else if (kind=="blueprint") openBlueprintProject(id);
     });
+    connect(m_trainingPanel,&TrainingPanel::shownRunChanged,this,&MainWindow::syncRecentsShown);
+    connect(m_chatPanel,&ChatPanel::modeChanged,this,&MainWindow::syncRecentsShown);
+    if (m_blueprintPanel) connect(m_blueprintPanel,&BlueprintPanel::shownProjectChanged,this,&MainWindow::syncRecentsShown);
     connect(m_trainingPanel,&TrainingPanel::runsChanged,this,[this] {
         const auto runs = m_trainingPanel->recentRuns();
         refreshRecents();
@@ -849,6 +853,7 @@ void MainWindow::setupUi() {
     m_stack->setCurrentIndex(PanelHome);
     m_panelHistory.visit(PanelHome);
     m_sidebar->setCurrentPanel(m_stack->currentIndex());
+    syncRecentsShown();
 }
 
 void MainWindow::setUpBlueprints() {
@@ -892,6 +897,7 @@ void MainWindow::switchPanel(int index) {
     syncNavButtons();
     m_sidebar->setVisible(!(index==PanelDocs && m_docsPanel->focusMode()));
     m_sidebar->setCurrentPanel(index);
+    syncRecentsShown();
     startPanelFade(outgoing);
     savePanelSettings();
 }
@@ -901,6 +907,17 @@ void MainWindow::refreshHome() {
     m_homePanel->setLastModel(m_chatPanel->chosenModelId(), m_chatPanel->chosenModelLabel());
     m_homePanel->setRecentActivity(m_libraryPanel->recentActivity(30));
     if (m_blueprintActivity) m_homePanel->setBlueprintRuns(m_blueprintActivity->runs());
+}
+
+void MainWindow::syncRecentsShown() {
+    switch (m_stack->currentIndex()) {
+    case PanelChat: m_history->setShown(m_chatPanel->showsToolMode() ? QString() : QStringLiteral("chat")); break;
+    case PanelTraining: m_history->setShown(QStringLiteral("run"), m_trainingPanel->shownRun()); break;
+    case PanelBlueprints:
+        m_history->setShown(QStringLiteral("blueprint"), m_blueprintPanel ? m_blueprintPanel->shownProject() : QString());
+        break;
+    default: m_history->setShown({}); break;
+    }
 }
 
 void MainWindow::refreshRecents() {

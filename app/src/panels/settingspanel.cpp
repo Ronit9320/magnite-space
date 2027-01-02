@@ -483,7 +483,14 @@ void SettingsPanel::setupUi() {
 
     // ── Chat ────────────────────────────────────────────────────────────────
     {
-        auto* card = addSection(2, "Composer");
+        auto* card = addSection(2, "Layout");
+        m_chatWidth = new ComboBox;
+        m_chatWidth->setObjectName("chatWidthCombo");
+        m_chatWidth->addItem("Centered", "centered");
+        m_chatWidth->addItem("Full width", "full");
+        m_chatWidth->setMinimumWidth(170);
+        addRow(card, 2, "Chat width", "A centered column, or the whole width of the window.", m_chatWidth);
+        card = addSection(2, "Composer");
         m_sendKey = new ComboBox;
         m_sendKey->setObjectName("sendKeyCombo");
         m_sendKey->addItem("Enter to send", "enter");
@@ -972,7 +979,7 @@ void SettingsPanel::setupUi() {
     });
     m_pageMotion->snap(1);
     loadFromSettings();
-    for (auto* combo : {m_theme, m_scale, m_sendKey, m_meterStyle, m_autoCompact, m_engineOverride, m_contextSize})
+    for (auto* combo : {m_theme, m_scale, m_chatWidth, m_sendKey, m_meterStyle, m_autoCompact, m_engineOverride, m_contextSize})
         connect(combo, qOverload<int>(&QComboBox::currentIndexChanged), this,
                 [this] { saveImmediate(); });
     for (auto* control : {m_grid, m_reducedMotion, m_startMaximized, m_trainingNotice, m_downloadNotice,
@@ -1107,6 +1114,7 @@ void SettingsPanel::loadFromSettings() {
     m_theme->setCurrentIndex(qMax(
         0, m_theme->findData(s.value("appearance/themeMode", Theme::isDark() ? "dark" : "light"))));
     m_scale->setCurrentIndex(qBound(0, s.value("appearance/interfaceSize", 1).toInt(), 2));
+    m_chatWidth->setCurrentIndex(s.value("chat/width").toString() == "full" ? 1 : 0);
     m_sendKey->setCurrentIndex(s.value("chat/sendKey", "enter") == "modified" ? 1 : 0);
     const auto style = ContextMeterLogic::styleKey(
         ContextMeterLogic::parseStyle(s.value("chat/meterStyle").toString()));
@@ -1132,6 +1140,7 @@ void SettingsPanel::saveImmediate() {
     s.setValue("appearance/studio3Ambient", m_grid->isChecked());
     s.setValue("appearance/studio3ReducedMotion", m_reducedMotion->isChecked());
     s.setValue("appearance/startMaximized", m_startMaximized->isChecked());
+    s.setValue("chat/width", m_chatWidth->currentData());
     s.setValue("chat/sendKey", m_sendKey->currentData());
     s.setValue("chat/meterStyle", m_meterStyle->currentData());
     s.setValue("chat/autoCompactPercent", m_autoCompact->currentData());
@@ -1700,7 +1709,7 @@ void SettingsPanel::resetPreferences() {
     QSettings s;
     for (const auto& key :
          {"appearance/themeMode", "appearance/interfaceSize", "appearance/studio3Ambient",
-          "appearance/studio3ReducedMotion", "appearance/startMaximized", "chat/sendKey", "chat/meterStyle",
+          "appearance/studio3ReducedMotion", "appearance/startMaximized", "chat/width", "chat/sendKey", "chat/meterStyle",
           "chat/autoCompactPercent", "notifications/training", "notifications/downloads",
           "notifications/sound", "notifications/inApp", "chat/confirmDelete", "engine/override",
           "engine/contextSize", "engine/useGpu", "gpu/setupOffered",

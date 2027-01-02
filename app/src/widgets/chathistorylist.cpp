@@ -64,8 +64,11 @@ public:
         painter->save();
         painter->setRenderHint(QPainter::Antialiasing);
         const int kind = index.data(ChatHistoryList::kKindRole).toInt();
-        const bool hover = option.state & QStyle::State_MouseOver;
-        const bool selected = option.state & QStyle::State_Selected;
+        // Only the row of what is on screen reads as selected. The list's own current row, which a press, a
+        // right click or the arrow keys move, is at most as strong as a hover.
+        const bool selected = index.data(ChatHistoryList::kShownRole).toBool();
+        const bool pointed = option.state & QStyle::State_MouseOver;
+        const bool hover = pointed || (option.state & QStyle::State_Selected);
         const QString text = index.data(Qt::DisplayRole).toString();
         const QRect row = option.rect;
         QFont small = option.font;
@@ -133,7 +136,7 @@ public:
         const QString recentKind = index.data(ChatHistoryList::kRecentKindRole).toString();
         const bool chat = recentKind.isEmpty() || recentKind == QStringLiteral("chat");
         const QString meta = index.data(ChatHistoryList::kMetaRole).toString();
-        if (hover && chat) {
+        if (pointed && chat) {
             const QRect more = moreRect(row, nested);
             icon("ellipsis", QColor(Theme::textSecondary()), 14)
                 .paint(painter, QRect(more.center().x() - 6, more.center().y() - 6, 14, 14));
@@ -244,11 +247,11 @@ ChatHistoryList::ChatHistoryList(QWidget *parent)
         const QString kind = item->data(kRecentKindRole).toString();
         if (!kind.isEmpty() && kind != QStringLiteral("chat")) {
             emit itemOpenRequested(kind, item->data(Qt::UserRole).toString());
-            highlightOpen();
+            highlightShown();
             return;
         }
         requestOpen(item->data(Qt::UserRole).toString());
-        highlightOpen();   // a refused or failed open must not leave another row looking opened
+        highlightShown();   // a refused or failed open must not leave another row looking opened
     });
     connect(m_list, &QListWidget::customContextMenuRequested, this, [this](const QPoint &pos) { showMenuAt(pos); });
     refreshIcons();
@@ -494,7 +497,7 @@ void ChatHistoryList::rebuild() {
             }
         }
     }
-    highlightOpen();
+    highlightShown();
     updateHeights();
     m_list->doItemsLayout();   // brings the scroll range up to date so the old position can be restored
     m_list->verticalScrollBar()->setValue(scroll);
@@ -533,14 +536,26 @@ void ChatHistoryList::setBusy(bool busy) {
     refreshIcons();
 }
 
-void ChatHistoryList::highlightOpen() {
+void ChatHistoryList::setShown(const QString &kind, const QString &id) {
+    if (kind == m_shownKind && id == m_shownId) return;
+    m_shownKind = kind;
+    m_shownId = id;
+    highlightShown();
+}
+
+void ChatHistoryList::highlightShown() {
+    const bool chat = m_shownKind == QStringLiteral("chat");
+    const QString id = chat ? m_openId : m_shownId;
+    int shown = -1;
     for (int row = 0; row < m_list->count(); ++row) {
-        if (!m_openId.isEmpty() && idOf(row) == m_openId) {
-            m_list->setCurrentRow(row);
-            return;
-        }
+        auto *item = m_list->item(row);
+        const QString kind = item->data(kRecentKindRole).toString();
+        const bool match = shown < 0 && !id.isEmpty() && !m_shownKind.isEmpty() && idOf(row) == id &&
+                           (kind == m_shownKind || (chat && kind.isEmpty()));
+        if (match) shown = row;
+        if (item->data(kShownRole).toBool() != match) item->setData(kShownRole, match);
     }
-    m_list->setCurrentRow(-1);
+    m_list->setCurrentRow(shown);
 }
 
 void ChatHistoryList::requestOpen(const QString &id) {
@@ -587,6 +602,7 @@ void ChatHistoryList::showMenuFor(const QString &id, const QPoint &globalPos) {
     if (id.isEmpty()) return;
     QMenu *menu = contextMenuFor(id);
     menu->setAttribute(Qt::WA_DeleteOnClose);
+    connect(menu, &QMenu::aboutToHide, this, &ChatHistoryList::highlightShown);   // the right click moved the current row
     menu->popup(globalPos);
 }
 
@@ -606,6 +622,10 @@ bool ChatHistoryList::eventFilter(QObject *watched, QEvent *event) {
             }
         }
     }
+    // A press moves the current row; one let go elsewhere, or focus leaving after the arrow keys, puts it back.
+    if ((watched == m_list->viewport() && event->type() == QEvent::MouseButtonRelease) ||
+        (watched == m_list && event->type() == QEvent::FocusOut && static_cast<QFocusEvent *>(event)->reason() != Qt::PopupFocusReason))
+        QTimer::singleShot(0, this, &ChatHistoryList::highlightShown);
     if (watched == m_search && event->type() == QEvent::KeyPress &&
         static_cast<QKeyEvent *>(event)->key() == Qt::Key_Escape) {
         m_searchToggle->setChecked(false);

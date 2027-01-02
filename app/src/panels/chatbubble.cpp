@@ -2,7 +2,10 @@
 
 #include "theme.h"
 #include "trainingduration.h"
+#include "widgets/livereply.h"
+#include "widgets/motion.h"
 #include "widgets/replyview.h"
+#include <QPainter>
 #include <QPushButton>
 #include <QSettings>
 
@@ -10,6 +13,7 @@
 #include <QEvent>
 #include <QLabel>
 #include <QTextDocument>
+#include <QTimer>
 #include <QTextDocumentFragment>
 #include <QTextOption>
 #include <QApplication>
@@ -51,6 +55,41 @@ namespace {
     }
 }
 
+// The reply's place before its first word: a dot that breathes.
+class PulseDot : public QWidget {
+public:
+    static constexpr int kSize = 16;
+    explicit PulseDot(QWidget *parent) : QWidget(parent) {
+        setObjectName(QStringLiteral("replyPulse"));
+        setAttribute(Qt::WA_TransparentForMouseEvents);
+        setFixedSize(kSize, kSize);
+        m_clock.start();
+        m_timer.setInterval(33);
+        connect(&m_timer, &QTimer::timeout, this, [this] { update(); });
+        hide();
+    }
+
+protected:
+    void showEvent(QShowEvent *) override { if (!MotionValue::reduced()) m_timer.start(); }
+    void hideEvent(QHideEvent *) override { m_timer.stop(); }
+    void paintEvent(QPaintEvent *) override {
+        const qreal wave = m_timer.isActive() ? 0.5 - 0.5 * std::cos(m_clock.elapsed() / 1200.0 * 2 * 3.14159265) : 1;
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(Qt::NoPen);
+        painter.setOpacity(0.45 + 0.55 * wave);
+        painter.setBrush(QColor(Theme::accentPrimary()));
+        const qreal radius = 3.6 + 1.6 * wave;
+        painter.drawEllipse(QPointF(kSize / 2.0, kSize / 2.0), radius, radius);
+    }
+
+private:
+    QTimer m_timer;
+    QElapsedTimer m_clock;
+};
+
+ChatBubble::~ChatBubble() = default;
+
 ChatBubble::ChatBubble(Role role, const QString &text, QWidget *parent)
     : QFrame(parent)
     , m_role(role)
@@ -60,7 +99,6 @@ ChatBubble::ChatBubble(Role role, const QString &text, QWidget *parent)
     setObjectName(role == User ? QStringLiteral("chatBubbleUser")
                                : QStringLiteral("chatBubbleAssistant"));
     setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
-    setMaximumWidth(role == User ? kMaxUser : kMaxReply);
 
     // Replies are Markdown, laid out by ReplyView; the user's own messages are shown exactly as typed.
     if (role == Assistant) {
@@ -133,20 +171,21 @@ QString ChatBubble::thinkingHeader() const {
 void ChatBubble::refresh() {
     if (m_role == Assistant) {
         m_parsed = Reasoning::parse(m_text);
+        m_shown = m_live && m_shownLength < m_text.size() ? Reasoning::parse(m_text.left(m_shownLength)) : m_parsed;
     } else {
-        m_parsed = Reasoning::Parsed();
-        m_parsed.answer = m_text;
+        m_parsed = m_shown = Reasoning::Parsed();
+        m_parsed.answer = m_shown.answer = m_text;
     }
     if (m_clock.isValid() && m_thinkMs < 0 && m_parsed.hasThinking && !m_parsed.open) m_thinkMs = m_clock.elapsed();
 
     const bool live = m_streaming && m_parsed.open;
     m_showHeader = m_thinkToggle && (m_parsed.hasThinking || live);
 
-    const QString cursor = m_cursor ? QStringLiteral("▍") : QString();
-    if (m_reply) m_reply->setReply(m_parsed.answer, m_cursor && !m_parsed.open);
+    if (m_live) m_live->setReply(m_shown.answer, !MotionValue::reduced());
+    else if (m_reply) m_reply->setReply(m_shown.answer);
     else m_message->setText(m_text);
     if (m_thinkToggle) {
-        m_thinkText->setText(m_parsed.thinking + (m_parsed.open ? cursor : QString()));
+        m_thinkText->setText(m_shown.thinking);
         m_thinkToggle->setVisible(m_showHeader);
         if (m_showHeader) {
             m_thinkToggle->setText(thinkingHeader());
@@ -161,20 +200,31 @@ void ChatBubble::refresh() {
     remeasure();
 }
 
+int ChatBubble::innerLimit() const {
+    const QWidget *reference = m_reference ? m_reference.data() : parentWidget();
+    const int available = reference ? reference->width() - 48 : 680;
+    // Settings › Chat › Chat width: across the whole window, or a column that is easy to read.
+    const bool wide = reference && reference->property("fullWidth").toBool();
+    const int most = m_reply ? (wide ? available : kMaxReply) : (wide ? qMax(kMaxUser, available * 7 / 10) : kMaxUser);
+    return qMax(kMinInner, qMin(available, most) - 2 * kPadX - 2 * kFrame);
+}
+
 QSize ChatBubble::layoutParts(bool apply) {
-    const QString answer = m_parsed.answer + (m_cursor && !m_parsed.open ? QStringLiteral("▍") : QString());
+    const QString answer = m_shown.answer;
     const QFontMetrics fm = m_content->fontMetrics();
     const bool expanded = m_showHeader && m_thinkExpanded && !m_thinkText->text().isEmpty();
-    const bool showAnswer = !answer.isEmpty() || !m_showHeader;
+    // Until the first word of the answer a streaming reply has the dot in its place.
+    const bool waiting = m_dot && m_live && m_streaming && answer.isEmpty() && !(expanded && m_shown.open);
+    const bool showAnswer = !answer.isEmpty() || !m_showHeader || waiting;
+    if (apply && m_dot) m_dot->setVisible(waiting);
 
     if (!m_showHeader && answer.isEmpty()) {
+        if (apply && waiting) m_dot->move(kPadX + kFrame - 3, kPadY + kFrame + (fm.height() - PulseDot::kSize) / 2);
         if (apply) m_content->setGeometry(kPadX + kFrame, kPadY + kFrame, kMinInner, fm.height());
         return QSize(kPadX * 2 + kFrame * 2 + kMinInner, fm.height() + kPadY * 2 + kFrame * 2);
     }
 
-    const QWidget *reference = m_reference ? m_reference.data() : parentWidget();
-    const int available = reference ? reference->width() - 48 : 680;
-    const int innerWidth = qBound(kMinInner, qMin(available, m_reply ? kMaxReply : kMaxUser) - 2 * kPadX - 2 * kFrame, kMaxReply);
+    const int innerWidth = innerLimit();
 
     int naturalWidth = qMax(kMinInner, m_reply ? innerWidth : widestLine(answer, fm));
     int headerWidth = 0;
@@ -204,11 +254,22 @@ QSize ChatBubble::layoutParts(bool apply) {
     int answerHeight = 0;
     if (showAnswer) {
         if (m_showHeader) y += kGapAboveAnswer;
-        answerHeight = m_reply ? m_reply->layoutFor(wrapWidth) : documentHeight(answer, m_content->font(), wrapWidth);
-        if (apply) m_content->setGeometry(x, top + y, wrapWidth, answerHeight);
+        if (waiting) {
+            answerHeight = fm.height();
+            if (apply) m_dot->move(x - 3, top + y + (answerHeight - PulseDot::kSize) / 2);
+        } else if (m_live) {
+            answerHeight = m_live->layoutFor(wrapWidth);
+            if (apply) m_live->setGeometry(x, top + y, wrapWidth, answerHeight);
+        } else {
+            answerHeight = m_reply ? m_reply->layoutFor(wrapWidth) : documentHeight(answer, m_content->font(), wrapWidth);
+            if (apply) m_content->setGeometry(x, top + y, wrapWidth, answerHeight);
+        }
         y += answerHeight;
     }
-    if (apply) m_content->setVisible(showAnswer);
+    if (apply) {
+        if (m_live) m_live->setVisible(showAnswer && !waiting);
+        m_content->setVisible(showAnswer && !m_live);
+    }
     return QSize(wrapWidth + 2 * kPadX + 2 * kFrame, y + 2 * kPadY + 2 * kFrame);
 }
 
@@ -227,20 +288,80 @@ void ChatBubble::setWidthReference(QWidget *reference) {
 }
 
 void ChatBubble::setText(const QString &text) {
+    if (m_live && !text.startsWith(QStringView(m_text).left(m_shownLength))) m_shownLength = 0;
     m_text = text;
-    refresh();
-}
-
-void ChatBubble::setCursorVisible(bool show) {
-    if (m_cursor == show) return;
-    m_cursor = show;
+    if (m_live && !MotionValue::reduced()) {
+        const auto parsed = Reasoning::parse(m_text);
+        // The words wait for the next frame; the thinking header does not.
+        if (parsed.open != m_parsed.open || parsed.hasThinking != m_parsed.hasThinking) refresh();
+        else m_parsed = parsed;
+        if (!m_frame->isActive()) {
+            m_sinceFrame.restart();
+            m_frame->start(0);
+        }
+        return;
+    }
+    m_shownLength = m_text.size();
     refresh();
 }
 
 void ChatBubble::setStreaming(bool streaming) {
     if (m_streaming == streaming) return;
     m_streaming = streaming;
+    if (streaming && m_reply && !m_live) {
+        m_live = new LiveReply(this);
+        m_shownLength = m_text.size();
+        m_pace = std::make_unique<ReplyPace>();
+        if (!m_dot) m_dot = new PulseDot(this);
+        if (!m_frame) {
+            m_frame = new QTimer(this);
+            m_frame->setSingleShot(true);
+            m_frame->setTimerType(Qt::PreciseTimer);
+            connect(m_frame, &QTimer::timeout, this, &ChatBubble::frame);
+        }
+    } else if (!streaming && m_live && ((m_shownLength >= m_text.size() && !m_frame->isActive()) || MotionValue::reduced())) {
+        endLive();
+        return;
+    }
     refresh();
+}
+
+void ChatBubble::showAll() {
+    if (m_live && !m_streaming) endLive();
+}
+
+// The finished reply as one document, so its text can be selected across. It takes exactly the same room.
+void ChatBubble::endLive() {
+    if (m_frame) m_frame->stop();
+    m_shownLength = m_text.size();
+    if (m_live) m_live->hide();
+    m_live->deleteLater();
+    m_live = nullptr;
+    m_pace.reset();
+    refresh();
+    emit grew();
+}
+
+void ChatBubble::frame() {
+    if (!m_live) return;
+    QElapsedTimer cost;
+    cost.start();
+    const double ms = qMax<qint64>(1, m_sinceFrame.restart());
+    const qsizetype waiting = m_text.size() - m_shownLength;
+    qsizetype step = isVisible() ? m_pace->next(ms, int(waiting), !m_streaming) : waiting;   // off screen nobody watches
+    if (step > 0) {
+        m_shownLength += step;
+        if (m_shownLength < m_text.size() && m_text.at(m_shownLength).isLowSurrogate()) ++m_shownLength;
+        refresh();
+        emit grew();
+    } else if (waiting == 0 && !m_live->advanceFade()) {
+        if (!m_streaming) endLive();
+        return;   // nothing moves until more text comes
+    } else if (waiting > 0) {
+        m_live->advanceFade();
+    }
+    // At most half of the time goes into drawing, on a slow computer too.
+    m_frame->start(qBound(1, 16 - int(cost.elapsed()), 16) + qMax(0, int(cost.elapsed()) * 2 - 16));
 }
 
 void ChatBubble::setThinkingExpanded(bool expanded) {

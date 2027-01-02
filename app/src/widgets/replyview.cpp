@@ -95,11 +95,57 @@ ReplyView::ReplyView(QWidget *parent) : QTextBrowser(parent) {
 
 QVariant ReplyView::loadResource(int, const QUrl &) { return QByteArray(); }
 
-void ReplyView::setReply(const QString &text, bool cursor) {
-    if (text == m_reply && cursor == m_cursor && !document()->isEmpty()) return;
+void ReplyView::setReply(const QString &text) {
+    if (text == m_reply && !document()->isEmpty()) return;
     m_reply = text;
-    m_cursor = cursor;
+    m_faded = false;
     build();
+}
+
+void ReplyView::fadeEnd(const QList<Faded> &spans) {
+    if (spans.isEmpty() && !m_faded) return;
+    m_faded = !spans.isEmpty();
+    int end = document()->characterCount() - 1, first = end;
+    for (const Faded &span : spans) first -= span.length;
+    QTextBlock block = document()->findBlock(qMax(0, first));
+    if (block.previous().isValid()) block = block.previous();   // the block the fade has just left is put back
+    for (; block.isValid(); block = block.next()) {
+        if (isCode(block)) continue;   // it has its own colours, and its card is there already
+        QList<QTextLayout::FormatRange> ranges;
+        int to = end;
+        for (const Faded &span : spans) {
+            const int from = to - span.length;
+            for (auto it = block.begin(); !it.atEnd(); ++it) {
+                const QTextFragment part = it.fragment();
+                const int start = qMax(from, part.position()), stop = qMin(to, part.position() + part.length());
+                if (start >= stop) continue;
+                QTextLayout::FormatRange range;
+                range.start = start - block.position();
+                range.length = stop - start;
+                QColor ink = part.charFormat().hasProperty(QTextFormat::ForegroundBrush) ? part.charFormat().foreground().color()
+                                                                                         : QColor(Theme::textPrimary());
+                ink.setAlphaF(float(qBound(0.0, span.shown, 1.0)));
+                range.format.setForeground(ink);
+                ranges.append(range);
+            }
+            to = from;
+        }
+        if (!ranges.isEmpty() || !block.layout()->formats().isEmpty()) block.layout()->setFormats(ranges);
+    }
+    viewport()->update();
+}
+
+qreal ReplyView::flowHeight() const {
+    return document()->documentLayout()->documentSize().height() + (isCode(document()->lastBlock()) ? kCodePadY : 0);
+}
+
+int ReplyView::gap(const ReplyView &above, const ReplyView &below) {
+    const QTextBlock last = above.document()->lastBlock(), first = below.document()->firstBlock();
+    if (isCode(first)) return isCode(last) ? kCodeGap + kParagraphGap : above.m_rules.contains(last.blockNumber()) ? kRuleGap : kParagraphGap;
+    if (isCode(last)) return kCodeGap;
+    const int under = last.blockFormat().headingLevel() > 0 ? kHeadingBelow : above.m_rules.contains(last.blockNumber()) ? kRuleGap : kParagraphGap;
+    const int over = first.blockFormat().headingLevel() > 0 ? kHeadingAbove : below.m_rules.contains(first.blockNumber()) ? kRuleGap : 0;
+    return qMax(under, over);
 }
 
 void ReplyView::build() {
@@ -107,11 +153,6 @@ void ReplyView::build() {
     ensurePolished();
     document()->setDefaultFont(font());
     document()->setMarkdown(MarkdownText::prepare(m_reply));
-    if (m_cursor) {
-        QTextCursor end(document());
-        end.movePosition(QTextCursor::End);
-        end.insertText(QStringLiteral("▍"));
-    }
     QPalette colors = palette();
     colors.setColor(QPalette::Text, QColor(Theme::textPrimary()));
     colors.setColor(QPalette::Link, QColor(Theme::accentLabel()));
@@ -291,6 +332,10 @@ void ReplyView::styleBlocks() {
         }
     }
     cursor.endEditBlock();
+    // Qt leaves out the first block's top margin; a code card that opens the reply needs it for its header.
+    QTextFrameFormat page = document()->rootFrame()->frameFormat();
+    page.setTopMargin(isCode(document()->begin()) ? kCodeHeader + kCodePadY : 0);
+    document()->rootFrame()->setFrameFormat(page);
 }
 
 void ReplyView::styleTables() {

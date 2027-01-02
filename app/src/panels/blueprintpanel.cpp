@@ -4,6 +4,8 @@
 #include "panels/blueprintnewproject.h"
 #include "panels/blueprintui.h"
 #include "panels/hubdetailpage.h"
+#include "widgets/panelresizer.h"
+#include "widgets/workflowtabs.h"
 #include "widgets/uikit.h"
 
 #include "attachments.h"
@@ -121,6 +123,7 @@ BlueprintPanel::BlueprintPanel(BlueprintPreview *preview, QWidget *parent)
         if (m_pages->currentWidget() == m_workspace || m_pages->currentWidget() == m_library) root->setContentsMargins(0, 0, 0, 0);
         else root->setContentsMargins(20, 17, 20, 14);
         sizePages();
+        emit shownProjectChanged();
     });
     QTimer::singleShot(0, this, sizePages);
     auto *workspace = new QVBoxLayout(m_workspace);
@@ -141,7 +144,8 @@ BlueprintPanel::BlueprintPanel(BlueprintPreview *preview, QWidget *parent)
     crumbs->setSpacing(6);
     m_explorerToggle = iconAction("panel-left", "Hide project files");
     m_explorerToggle->setObjectName("projectExplorerToggle");
-    m_explorerToggle->setFixedSize(28, 28);
+    m_explorerToggle->setFixedSize(30, 30);
+    m_explorerToggle->setProperty("conversationIcon", true);
     crumbs->addWidget(m_explorerToggle);
     connect(m_explorerToggle, &Button::clicked, this, [this] {
         m_explorerChosen = m_explorerColumn->isHidden();
@@ -159,15 +163,10 @@ BlueprintPanel::BlueprintPanel(BlueprintPreview *preview, QWidget *parent)
     m_projectCrumb->setFlat(true);
     m_projectCrumb->setToolTip("This project's workflows");
     crumbs->addWidget(m_projectCrumb);
-    m_workflowTabs = new QTabBar;
+    m_workflowTabs = new WorkflowTabs;
     m_workflowTabs->setObjectName("projectWorkflowTabs");
-    m_workflowTabs->setTabsClosable(true);
-    m_workflowTabs->setExpanding(false);
-    m_workflowTabs->setDocumentMode(true);
-    m_workflowTabs->setElideMode(Qt::ElideRight);
-    m_workflowTabs->setUsesScrollButtons(true);
-    m_workflowTabs->setDrawBase(false);
-    crumbs->addWidget(m_workflowTabs, 1);
+    crumbs->addSpacing(8);
+    crumbs->addWidget(m_workflowTabs, 1, Qt::AlignVCenter);
     m_projectBar->hide();
     workspace->addWidget(m_projectBar);
     m_barSlot = new QVBoxLayout;
@@ -184,12 +183,12 @@ BlueprintPanel::BlueprintPanel(BlueprintPreview *preview, QWidget *parent)
     column->setContentsMargins(0, 0, 0, 0);
     column->setSpacing(0);
     m_explorer = new BlueprintExplorer(m_preview);
-    m_explorer->setFixedWidth(220);
     column->addWidget(m_explorer);
     column->addWidget(UiKit::hairline(Qt::Vertical, m_explorerColumn));
     m_explorerColumn->hide();
     body->addWidget(m_explorerColumn);
     body->addWidget(m_views, 1);
+    new PanelResizer(m_explorerColumn, Qt::RightEdge, "blueprintFiles", {221, 180, 420, 480});
     workspace->addLayout(body, 1);
     connect(projectsCrumb, &Button::clicked, this, [this] {
         if (m_fullscreenDialog) m_fullscreenDialog->reject();
@@ -320,6 +319,11 @@ void BlueprintPanel::enterProject(const QString &id) {
         while (m_workflowTabs->count()) m_workflowTabs->removeTab(0);
     }
     m_preview->setCurrentProject(id);
+    emit shownProjectChanged();
+}
+
+QString BlueprintPanel::shownProject() const {
+    return m_pages->currentWidget() == m_launcherPage ? QString() : m_preview->currentProject();
 }
 
 void BlueprintPanel::newProject(const QString &templateId) {
@@ -384,7 +388,8 @@ void BlueprintPanel::addWorkflowTab() {
     auto *close = new Button(m_workflowTabs);
     close->setObjectName("projectTabClose");
     close->setFlat(true);
-    close->setFixedSize(18, 18);
+    close->setFixedSize(WorkflowTabs::kCloseSize, WorkflowTabs::kCloseSize);
+    close->setProperty("conversationIcon", true);   // no text padding, so it keeps its square size
     close->setIconSize(QSize(12, 12));
     close->setProperty("themeIcon", "window-close");
     close->setIcon(Theme::coloredIcon("window-close", QColor(Theme::textSecondary()), 12));
@@ -394,7 +399,7 @@ void BlueprintPanel::addWorkflowTab() {
         for (int i = 0; i < m_workflowTabs->count(); ++i)
             if (m_workflowTabs->tabButton(i, QTabBar::RightSide) == close) { closeWorkflowTab(i); return; }
     });
-    m_workflowTabs->setTabButton(at, QTabBar::RightSide, close);
+    m_workflowTabs->setCloseButton(at, close);
 }
 
 void BlueprintPanel::addMoveActions(QMenu *menu, const QString &blueprintId) {
@@ -1094,12 +1099,18 @@ void BlueprintPanel::setupEditor() {
     m_libraryPanel = new FloatingPanel;
     m_libraryPanel->setObjectName("blueprintLibraryDock");
     m_libraryPanel->setAccessibleName("Node library");
-    m_libraryPanel->setFixedWidth(248 + 2 * shadow);
     auto *libraryLayout = new QVBoxLayout(m_libraryPanel);
     libraryLayout->setContentsMargins(4, 4, 0, 0);
     m_libraryDock = new BlueprintLibraryDock(*m_preview);
     libraryLayout->addWidget(m_libraryDock, 1);
     m_canvas->addOverlay(m_libraryPanel, OverlayEdge::Left);
+    const auto resizable = [this, shadow](QWidget *panel, Qt::Edge edge, const QString &key, int normal, int least, int most) {
+        auto *resizer = new PanelResizer(panel, edge, key, {normal + 2 * shadow, least + 2 * shadow, most + 2 * shadow, 300});
+        resizer->setInset(shadow);
+        resizer->onChanged([this](int) { m_canvas->overlayResized(); });
+        m_canvas->overlayResized();
+    };
+    resizable(m_libraryPanel, Qt::RightEdge, "blueprintLibrary", 248, 220, 420);
     connect(m_canvas, &BlueprintView::libraryToggled, m_libraryPanel, &QWidget::setVisible);
     m_canvas->setLibraryShown(true);
     connect(m_libraryDock, &BlueprintLibraryDock::addRequested, this,
@@ -1123,7 +1134,6 @@ void BlueprintPanel::setupEditor() {
     m_inspectorPanel = new FloatingPanel;
     m_inspectorPanel->setObjectName("blueprintInspector");
     m_inspectorPanel->setAccessibleName("Node inspector");
-    m_inspectorPanel->setFixedWidth(BlueprintInspector::panelWidth + 2 * shadow);
     m_inspectorPanel->setProperty("slideIn", true);
     auto *inspectorLayout = new QVBoxLayout(m_inspectorPanel);
     inspectorLayout->setContentsMargins(4, 4, 0, 0);
@@ -1178,6 +1188,7 @@ void BlueprintPanel::setupEditor() {
         showEntryDetails(entry, m_libraryPanel->geometry());
     });
     m_canvas->addOverlay(m_inspectorPanel, OverlayEdge::Right);
+    resizable(m_inspectorPanel, Qt::LeftEdge, "blueprintInspector", BlueprintInspector::panelWidth, 320, 620);
     m_inspectorPanel->hide();
 
     // The dock's Add node opens the node picker until quick-add replaces it.

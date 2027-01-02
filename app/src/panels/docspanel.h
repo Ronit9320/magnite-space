@@ -80,6 +80,7 @@ class DocsPanel : public BasePanel {
     void updateResponsive();
     void scheduleRefresh();
     int mainWidth() const;
+    int navigationWidth() const;
     QString layoutClass() const;
     DocsCard *articleCard(const DocsArticle &article, bool libraryCard = false);
     QPushButton *action(const QString &text, const std::function<void()> &callback,
@@ -107,6 +108,7 @@ class DocsPanel : public BasePanel {
     QLineEdit *m_search = nullptr;
     QLabel *m_status = nullptr;
     QPushButton *m_backToTop = nullptr;
+    class PanelResizer *m_navigationResizer = nullptr;
     MotionValue *m_topMotion = nullptr;
     QPushButton *m_menu = nullptr, *m_back = nullptr, *m_forward = nullptr, *m_savedButton = nullptr;
     QTimer *m_saveTimer = nullptr, *m_resizeTimer = nullptr;

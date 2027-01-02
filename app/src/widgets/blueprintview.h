@@ -44,6 +44,8 @@ public:
     void addOverlay(QWidget *widget, OverlayEdge edge, int margin = 12);
     // Takes a widget out of the overlay layout; it stays parented to the view until reparented.
     void removeOverlay(QWidget *widget);
+    // Places them again after one changed its own size.
+    void overlayResized() { placeOverlays(); }
     // The viewport minus the visible Left and Right overlays.
     QRect freeArea() const;
     // The viewport below the top bar and above the bottom dock, across its full width (for menus).

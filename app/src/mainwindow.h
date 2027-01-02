@@ -208,6 +208,7 @@ private:
     void syncNavButtons();
     // What Home shows from other panels: the chat picker's model, the last Blueprint run, library activity.
     void refreshHome();
+    void syncRecentsShown();   // Recents marks what the open workspace shows
     void refreshRecents();   // training runs and Blueprint projects, among the chats
     AppStatusBar *m_statusBar = nullptr;
     bool m_telemetryPending = false;

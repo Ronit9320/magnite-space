@@ -34,7 +34,8 @@ QString compactTokens(int tokens);
 
 }  // namespace ContextMeterLogic
 
-// Shows how full the model's context is; hovering the ring opens a card with the numbers. The three visual pieces live in different
+// Shows how full the model's context is; hovering the ring opens a card with the numbers, which stays while
+// the pointer is on either. The three visual pieces live in different
 // places of the chat layout, so the meter owns them as separate widgets and the
 // panel places them: ring() beside Send, bar() under the composer, banner() above it.
 // Only the pieces the chosen style needs are visible, and only once usage is known.
@@ -85,7 +86,7 @@ private:
 
     QPointer<QWidget> m_ring;
     QPointer<QWidget> m_card;
-    class QTimer *m_hover = nullptr;
+    class QTimer *m_hover = nullptr, *m_leave = nullptr;
     QWidget *m_dial = nullptr;
     QLabel *m_ringText = nullptr;
     QPointer<QWidget> m_bar;

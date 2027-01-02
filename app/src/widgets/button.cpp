@@ -129,6 +129,7 @@ void Button::paintEvent(QPaintEvent *) {
     // No outline: the fill sets the button apart. "activeOutline" is a field being typed in (the title bar's open search).
     QColor border(property("activeOutline").toBool() ? QColor(Theme::accentLabel()) : QColor(Qt::transparent));
     QColor ink(primary?Theme::accentText():danger?Theme::dangerText():property("accentInk").toBool()?Theme::accentLabel():Theme::textPrimary());
+    if (property("floating").toBool()) { base=QColor(Theme::surfaceFill()); border=QColor(Theme::popupBorder()); }   // over the page's own text
     if (ghost) base.setAlpha(0);
     // "sidebarCard": light mode's field fill is almost the sidebar's own tone, so a card there lifts to the paper white.
     if (property("sidebarCard").toBool() && !Theme::isDark()) base=QColor(Theme::surfaceFill());
@@ -149,7 +150,8 @@ void Button::paintEvent(QPaintEvent *) {
     const QRectF bounds=QRectF(rect()).adjusted(1,1,-1,-1);
     painter.setBrush(fill);
     painter.setPen(card ? QPen(Qt::NoPen) : QPen(border, 1));
-    painter.drawRoundedRect(bounds,Theme::cornerRadiusSmall(),Theme::cornerRadiusSmall());
+    const qreal radius=property("roundSend").toBool() ? bounds.height()/2.0 : Theme::cornerRadiusSmall();   // a round button
+    painter.drawRoundedRect(bounds,radius,radius);
     // Apply the native stylesheet content box before laying out the label.
     // Calling CE_PushButtonLabel with the full widget rect bypasses QSS padding.
     const QRect content=labelRect();

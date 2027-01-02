@@ -1,6 +1,7 @@
 #include "testing/chatui_tests.h"
 
 #include "codecolors.h"
+#include "markdown_text.h"
 #include "panels/archivedchats.h"
 #include "panels/chatbubble.h"
 #include "panels/chathistorycontroller.h"
@@ -11,10 +12,13 @@
 #include "widgets/chathistorylist.h"
 #include "widgets/combobox.h"
 #include "widgets/contextmeter.h"
+#include "widgets/livereply.h"
 #include "widgets/modelpicker.h"
 #include "widgets/motion.h"
+#include "widgets/panelresizer.h"
 #include "widgets/popupstyle.h"
 #include "widgets/replyview.h"
+#include "widgets/sidebar.h"
 
 #include <QAbstractItemView>
 #include <QAbstractTextDocumentLayout>
@@ -24,7 +28,9 @@
 #include <QElapsedTimer>
 #include <QEnterEvent>
 #include <QLabel>
+#include <QListWidget>
 #include <QMenu>
+#include <QMouseEvent>
 #include <QPushButton>
 #include <QScrollBar>
 #include <QScreen>
@@ -148,18 +154,26 @@ void replyChecks() {
     // Two code blocks that touch stay two cards, and so does one still being written.
     ChatBubble pair(ChatBubble::Assistant, "```bash\nls\n```\n\n```bash\npwd\n```", &host);
     check(pair.findChild<ReplyView *>()->codeTexts() == QStringList({"ls", "pwd"}), "two code blocks in a row are two cards");
+    {   // A reply that opens with code has room for the card's header.
+        ReplyView first(&host);
+        first.setReply("```py\na\n```");
+        check(first.layoutFor(700) >= 36 + 14 + 18 + 14, "a reply that starts with code shows the whole card");
+    }
     ChatBubble growing(ChatBubble::Assistant, "", &host);
-    growing.setCursorVisible(true);
+    growing.hide();
+    growing.setStreaming(true);
     int last = 0;
     bool grows = true;
     const QString whole = QString::fromUtf8(kReply);
     for (int at = 40; at < whole.size(); at += 60) {
         growing.setText(whole.left(at));
+        pump(4);   // out of sight, all of it is laid out on the next frame
         grows &= growing.height() >= last - 60;   // closing a fence or a table may give a little back
         last = growing.height();
     }
-    growing.setCursorVisible(false);
     growing.setText(whole);
+    growing.setStreaming(false);
+    check(waitUntil([&] { return growing.settled(); }), "a finished reply settles");
     check(grows && growing.height() == bubble.height(), "a streamed reply ends the same as one opened from a file");
 
     // A long unbroken line of code wraps inside its card.
@@ -382,7 +396,20 @@ void contextChecks() {
         check(MotionValue::reduced() || start < 292, "starting from the chip");
         const QPoint chipCorner = meter.ring()->mapTo(&window, QPoint(meter.ring()->width(), 0));
         check(card->geometry().topRight() + QPoint(1, 0) == chipCorner && window.rect().contains(card->geometry()), "the card opens from the chip and stays inside the window");
-        check(card->testAttribute(Qt::WA_TransparentForMouseEvents) && card->parentWidget() == &window, "it is part of the window and never takes the mouse");
+        check(card->parentWidget() == &window && card->focusPolicy() == Qt::NoFocus, "it is part of the window and takes no focus");
+        {   // The card covers the chip, so the pointer goes from one to the other, and may then wander over the card.
+            const QPointF inside = card->rect().center();
+            QEnterEvent onCard(inside, inside, card->mapToGlobal(inside));
+            leave();
+            QApplication::sendEvent(card, &onCard);
+            pump(700);
+            check(card->isVisible() && card->width() == 292, "the card stays open while the pointer is on it");
+            QEvent offCard(QEvent::Leave);
+            QApplication::sendEvent(card, &offCard);
+            check(waitUntil([&] { return !card->isVisible(); }), "leaving the card closes it");
+            enter();
+            check(waitUntil([&] { return card->isVisible() && card->width() == 292; }), "and the chip opens it again");
+        }
         check(meter.details().mid(0, 5) == QStringList({"42% used", "4,768 tokens left", "of 8,192", "This chat: 2,400", "Kept for the reply: 1,024"}) &&
               meter.ring()->accessibleDescription().startsWith("42% used, 4,768 tokens left"), "it says what is used, kept and left: " + meter.details().join(" | "));
         pump(200);
@@ -400,6 +427,269 @@ void contextChecks() {
         check(!card->isVisible(), "no count, no card");
     }
 }
+
+QString shownText(ChatBubble &bubble) {
+    QString text;
+    if (auto *live = bubble.findChild<LiveReply *>(); live && !bubble.settled())
+        for (auto *view : live->views()) text += view->document()->toPlainText() + "\n";
+    else text = bubble.findChild<ReplyView *>("chatBubbleText", Qt::FindDirectChildrenOnly)->document()->toPlainText();
+    return text.trimmed();
+}
+
+void streamChecks() {
+    {   // The pace: bursts come out evenly, nothing is lost, and the end comes soon after the last text.
+        ReplyPace pace;
+        int waiting = 0, shown = 0, most = 0, still = 0;
+        for (int frame = 0; frame < 240; ++frame) {
+            if (frame % 12 == 0) waiting += 36;   // 36 characters every 200 ms
+            const int step = pace.next(16.7, waiting, false);
+            waiting -= step;
+            shown += step;
+            if (frame > 60) { most = qMax(most, step); still += step == 0; }
+        }
+        check(most <= 8 && still == 0, QString("text that arrives in bursts is shown evenly (at most %1 characters a frame, %2 empty frames)").arg(most).arg(still));
+        int frames = 0;
+        while (waiting > 0 && frames < 200) { const int step = pace.next(16.7, waiting, true); waiting -= step; shown += step; ++frames; }
+        check(shown == 20 * 36 && frames < 40, QString("the rest is on screen soon after the last of it arrived (%1 frames)").arg(frames));
+    }
+    {   // Cut off anywhere, a reply shows no half-written Markdown.
+        const QList<QPair<QString, QString>> cases{
+            {"Use **bold te", "Use **bold te**"}, {"Use **", "Use "}, {"Run `pip inst", "Run `pip inst`"}, {"Run `", "Run "},
+            {"See [the docs](https://ex", "See the docs"}, {"See [the do", "See the do"}, {"x[1", "x[1"}, {"One\n-", "One\n"}, {"One\n2.", "One\n"},
+            {"One\n\n##", "One\n\n"}, {"One\n```py", "One\n"}, {"```py\na = 1\n``", "```py\na = 1\n"}, {"```py\na = `b", "```py\na = `b"},
+            {"2 * 3 * 4", "2 * 3 * 4"}, {"**Done.** Next", "**Done.** Next"}, {"One\n\n---\n", "One\n\n---\n"}};
+        QStringList wrong;
+        for (const auto &[text, expected] : cases)
+            if (const QString got = MarkdownText::whileWriting(text); got != expected) wrong << text + " -> " + got;
+        check(wrong.isEmpty(), "half-written Markdown is closed or held back: " + wrong.join(" | "));
+    }
+    check(LiveReply::settledUpTo("One\n\nTwo") == 5 && LiveReply::settledUpTo("One\n\n- a\n\n- b") == 0 && LiveReply::settledUpTo("- a\n\nTwo") == 5 &&
+          LiveReply::settledUpTo("```\na\n\nb") == 0 && LiveReply::settledUpTo("One\n\n1") == 0 && LiveReply::settledUpTo("a | b\n\nTwo") == 0,
+          "a paragraph is finished only when nothing that follows can join it");
+
+    QWidget host;
+    host.resize(860, 1400);
+    host.show();
+    pump();
+    const QString whole = QString::fromUtf8(kReply);
+    {   // Written in parts, a reply is laid out exactly as it is in one piece, wherever it is cut.
+        QStringList jumps;
+        for (const QString &text : QStringList{whole, "One\n\n```py\na\n```\n\n```py\nb\n```\n\nTwo", "# A\n\n```py\na\n```\n\n## B\n\nText\n\n---\n\n## C\n\nEnd",
+                                               "- a\n- b\n\nAfter\n\n> quote\n\nEnd\n\n1. one\n2. two\n\n### Last\n\nx"}) {
+            LiveReply live(&host);
+            for (int at = 7; at < text.size() + 7; at += 7) {
+                live.setReply(text.left(at), false);
+                live.layoutFor(700);
+            }
+            ReplyView once(&host);
+            once.setReply(text);
+            const int parted = live.layoutFor(700), joined = once.layoutFor(700);
+            if (qAbs(parted - joined) > 1 || live.parts() < 2) jumps << QString("%1 vs %2 in %3 parts: %4").arg(parted).arg(joined).arg(live.parts()).arg(text.left(24));
+        }
+        check(jumps.isEmpty(), "a reply does not move when it is finished: " + jumps.join(" | "));
+    }
+    const bool still = MotionValue::reduced();
+    QSettings().setValue("appearance/studio3ReducedMotion", false);
+    {
+        ChatBubble bubble(ChatBubble::Assistant, "", &host);
+        bubble.show();
+        bubble.setStreaming(true);
+        pump();
+        auto *dot = bubble.findChild<QWidget *>("replyPulse");
+        check(dot && dot->isVisible(), "a dot marks the place of a reply that has no words yet");
+        capture(&host, "chat-stream-waiting");
+        bubble.setText(whole.left(420));
+        check(bubble.text() == whole.left(420) && shownText(bubble).size() < 200, "a burst is known at once but not thrown on screen at once");
+        int frames = 0, previous = 0, leap = 0;
+        QObject::connect(&bubble, &ChatBubble::grew, &host, [&] {
+            const int size = int(shownText(bubble).size());
+            leap = qMax(leap, size - previous);
+            previous = size;
+            ++frames;
+        });
+        check(waitUntil([&] { return shownText(bubble).size() > 40; }) && !dot->isVisible(), "the first words take the dot's place");
+        capture(&host, "chat-stream-writing");
+        pump(700);
+        check(frames >= 8 && leap < 100, QString("the words come in over many small frames (%1 frames, at most %2 characters)").arg(frames).arg(leap));
+        bubble.setText(whole);
+        bubble.setStreaming(false);
+        check(bubble.text() == whole && !bubble.settled(), "the end of the reply still comes in");
+        const int room = [&] { waitUntil([&] { return bubble.settled(); }); return bubble.height(); }();
+        ChatBubble opened(ChatBubble::Assistant, whole, &host);
+        check(bubble.settled() && room == opened.height() && shownText(bubble) == shownText(opened), "and ends as the finished reply");
+
+        ChatBubble stopped(ChatBubble::Assistant, "", &host);
+        stopped.show();
+        stopped.setStreaming(true);
+        stopped.setText(whole);
+        stopped.setStreaming(false);
+        stopped.showAll();
+        check(stopped.settled() && shownText(stopped) == shownText(opened), "Stop shows what was received at once");
+    }
+    {   // A long reply costs no more per frame than a short one.
+        ChatBubble bubble(ChatBubble::Assistant, "", &host);
+        QString text;
+        while (text.size() < 24000) text += whole + "\n\n";
+        LiveReply live(&host);
+        live.setReply(text, false);
+        live.layoutFor(700);
+        QElapsedTimer clock;
+        clock.start();
+        for (int i = 1; i <= 20; ++i) { live.setReply(text + QString("word ").repeated(i), true); live.layoutFor(700); }
+        const double each = clock.nsecsElapsed() / 20e6;
+        check(each < 12, QString("a frame of a %1-character reply takes %2 ms").arg(text.size()).arg(each, 0, 'f', 1));
+    }
+    QSettings().setValue("appearance/studio3ReducedMotion", true);
+    {
+        ChatBubble bubble(ChatBubble::Assistant, "", &host);
+        bubble.show();
+        bubble.setStreaming(true);
+        bubble.setText("All of it");
+        check(shownText(bubble) == "All of it", "with reduced motion text is shown as it arrives");
+        bubble.setStreaming(false);
+        check(bubble.settled(), "and the reply is done at once");
+    }
+    QSettings().setValue("appearance/studio3ReducedMotion", still);
+
+    {   // Settings › Chat › Chat width
+        ChatPanel chat;
+        chat.resize(1500, 800);
+        chat.show();
+        pump(60);
+        auto *composer = chat.findChild<QWidget *>("chatComposer");
+        const int centred = composer->width();
+        QFrame *rule = nullptr;
+        for (auto *line : chat.findChildren<QFrame *>("hairline")) if (line->property("chatHeaderRule").toBool()) rule = line;
+        check(rule && rule->mapTo(&chat, QPoint()).x() == 0 && rule->width() == chat.width(), "the divider under the chat header runs edge to edge");
+        SettingsPanel settings;
+        auto *width = settings.findChild<QComboBox *>("chatWidthCombo");
+        check(width && width->currentData() == "centered" && centred < 860, "chats are a centred column unless told otherwise");
+        if (width) width->setCurrentIndex(1);
+        chat.reloadContextSettings();
+        pump(60);
+        check(QSettings().value("chat/width") == "full" && composer->width() > 1380, QString("full width uses the whole window (%1 wide)").arg(composer->width()));
+        QWidget wide;
+        wide.resize(1400, 400);
+        wide.setProperty("fullWidth", true);
+        ChatBubble reply(ChatBubble::Assistant, whole, &wide);
+        check(reply.width() > 1300, "and so do the replies");
+        capture(&chat, "chat-full-width");
+        if (width) width->setCurrentIndex(0);
+        chat.reloadContextSettings();
+        pump(60);
+        check(composer->width() == centred, "Centered brings the column back");
+        QSettings().remove("chat/width");
+        auto *stop = chat.findChild<QPushButton *>("chatStop"), *send = chat.findChild<QPushButton *>("primaryBtn");
+        check(stop && send && stop->isHidden() && !send->isHidden(), "Send is in place while there is nothing to stop");
+        if (stop && send) {
+            stop->setEnabled(true);
+            check(!stop->isHidden() && send->isHidden() && stop->accessibleName() == "Stop", "Stop takes its place while there is");
+            stop->setEnabled(false);
+        }
+    }
+    host.hide();
+}
+
+void resizerChecks() {
+    QSettings().remove("panels/test");
+    const auto make = [](QWidget &window, QWidget *&panel, QWidget *&rest) {
+        window.resize(1000, 400);
+        auto *row = new QHBoxLayout(&window);
+        row->setContentsMargins(0, 0, 0, 0);
+        row->setSpacing(0);
+        rest = new QWidget;
+        panel = new QWidget;
+        row->addWidget(rest, 1);
+        row->addWidget(panel);
+        auto *resizer = new PanelResizer(panel, Qt::LeftEdge, "test", {260, 200, 600, 420});
+        window.show();
+        pump();
+        return resizer;
+    };
+    const auto drag = [](QWidget *handle, int by) {
+        const QPointF at(3, 50), from = handle->mapToGlobal(at);
+        QMouseEvent press(QEvent::MouseButtonPress, at, from, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(handle, &press);
+        QMouseEvent move(QEvent::MouseMove, at, from + QPointF(by, 0), Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(handle, &move);
+        QMouseEvent release(QEvent::MouseButtonRelease, at, from + QPointF(by, 0), Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(handle, &release);
+        pump();
+    };
+    QWidget *panel = nullptr, *rest = nullptr;
+    {
+        QWidget window;
+        PanelResizer *handle = make(window, panel, rest);
+        check(panel->width() == 260 && handle->isVisible() && handle->cursor().shape() == Qt::SplitHCursor && qAbs(handle->geometry().center().x() - panel->x()) < 5,
+              "a side panel opens at its designed width with a handle on its edge");
+        drag(handle, -100);
+        check(panel->width() == 360 && rest->width() == 640 && qAbs(handle->geometry().center().x() - panel->x()) < 5, "dragging the edge widens it and the handle goes along");
+        drag(handle, 400);
+        check(panel->width() == 200, "it never gets narrower than it can be");
+        drag(handle, -900);
+        check(panel->width() == 580 && rest->width() == 420, "nor so wide that the page beside it is squeezed");
+        window.resize(800, 400);
+        pump();
+        check(panel->width() == 380, "a smaller window takes the room back");
+        window.resize(1000, 400);
+        pump();
+        check(panel->width() == 580, "and a larger one returns it");
+        panel->hide();
+        pump();
+        check(handle->isHidden(), "a hidden panel has no handle");
+    }
+    {
+        QWidget window;
+        PanelResizer *handle = make(window, panel, rest);
+        check(panel->width() == 580, "the width is remembered");
+        const QPointF at(3, 50);
+        QMouseEvent twice(QEvent::MouseButtonDblClick, at, handle->mapToGlobal(at), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(handle, &twice);
+        pump();
+        check(panel->width() == 260 && !QSettings().contains("panels/test"), "a double click goes back to the designed width");
+    }
+}
+
+void recentsChecks() {
+    const QDateTime now = QDateTime::currentDateTimeUtc();
+    ChatHistoryList list;
+    list.useConversationWorkspace();
+    list.resize(220, 400);
+    list.setChats({{"a", "Alpha", false, now, now, false}, {"b", "Beta", false, now.addSecs(-60), now.addSecs(-60), false}}, "a");
+    list.setExtraItems({{"r", "run", "Run", {}, false, now.addSecs(-120)}, {"p", "blueprint", "Project", {}, false, now.addSecs(-180)}});
+    list.show();
+    pump();
+    auto *rows = list.findChild<QListWidget *>("historyList");
+    const auto shown = [rows] {
+        QStringList names;
+        for (int i = 0; i < rows->count(); ++i) if (rows->item(i)->data(ChatHistoryList::kShownRole).toBool()) names << rows->item(i)->text();
+        return names.join(",");
+    };
+    check(shown() == "Alpha", "Recents marks the open chat while Chat is on screen: " + shown());
+    list.setShown({});
+    check(shown().isEmpty() && rows->currentRow() == -1, "and no chat while another workspace is");
+    list.setShown("run", "r");
+    check(shown() == "Run", "Training marks its run: " + shown());
+    list.setShown("blueprint", "p");
+    check(shown() == "Project", "Blueprints marks its project: " + shown());
+    list.setChats({{"a", "Alpha", false, now, now, false}}, "a");
+    check(shown() == "Project", "a list that changes keeps the mark: " + shown());
+    const QPointF on = rows->visualItemRect(rows->item(0)).center(), away(10, 390);
+    QMouseEvent press(QEvent::MouseButtonPress, on, rows->viewport()->mapToGlobal(on), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(rows->viewport(), &press);
+    check(shown() == "Project", "pressing another row does not mark it");
+    QMouseEvent release(QEvent::MouseButtonRelease, away, rows->viewport()->mapToGlobal(away), Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+    QApplication::sendEvent(rows->viewport(), &release);
+    pump();
+    check(rows->currentItem() && rows->currentItem()->text() == "Project", "and letting go elsewhere leaves nothing behind");
+
+    Sidebar bar({{"Home", "house", 0}, {"Chat", "message-circle", 1}}, 1);
+    bar.setCurrentPanel(0);
+    for (auto *button : bar.findChildren<QPushButton *>("navBtn")) button->click();   // nobody switches the workspace
+    bool right = true;
+    for (auto *button : bar.findChildren<QPushButton *>("navBtn")) right &= button->isChecked() == (button->property("panel").toInt() == 0);
+    check(right, "a menu button lights up only when its workspace is on screen");
+}
 }
 
 int runChatUiChecks(const QString &captures) {
@@ -410,6 +700,9 @@ int runChatUiChecks(const QString &captures) {
     popupChecks();
     archiveChecks();
     contextChecks();
+    streamChecks();
+    resizerChecks();
+    recentsChecks();
     Theme::setDark(dark);
     std::fprintf(stderr, "[ui-check] chat ui: %d failure(s)\n", failures);
     return failures;

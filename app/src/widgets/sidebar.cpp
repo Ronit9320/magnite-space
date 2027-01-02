@@ -1,3 +1,4 @@
+#include "widgets/panelresizer.h"
 #include "widgets/sidebar.h"
 #include "widgets/shortcuts.h"
 
@@ -142,7 +143,15 @@ Sidebar::Sidebar(const QList<NavItem> &workspaces, int chatPanel, QWidget *paren
     connect(m_slide, &QVariantAnimation::finished, this, [this]() {
         applyPresentation();   // an expanding sidebar shows its text only once it is wide enough
         setFixedWidth(m_state.width());
+        m_resizer->setActive(!m_state.collapsed());
     });
+    m_resizer = new PanelResizer(this, Qt::RightEdge, QStringLiteral("sidebar"), {SidebarState::kExpandedWidth, 190, 380, 620});
+    m_state.setExpandedWidth(m_resizer->panelWidth());
+    m_resizer->onChanged([this](int width) {
+        m_state.setExpandedWidth(width);
+        emit expandedWidthChanged(width);
+    });
+    m_resizer->setActive(!m_state.collapsed());
     applyToggle();
     applyPresentation();
     setFixedWidth(m_state.width());   // a stored collapsed choice shows from the very first paint
@@ -156,7 +165,10 @@ QPushButton *Sidebar::makeNavButton(const NavItem &item) {
     button->setProperty("navicon", item.icon);
     button->setProperty("panel", item.panel);
     button->setProperty("label", item.label);
-    connect(button, &QPushButton::clicked, this, [this, item]() { emit panelRequested(item.panel); });
+    connect(button, &QPushButton::clicked, this, [this, item]() {
+        emit panelRequested(item.panel);
+        setCurrentPanel(m_current);   // the click flipped the button itself; what is on screen decides
+    });
     button->setFixedHeight(kExpandedNavHeight);
     {   // S4: a count at the right edge (Models 6), with a green dot while something runs (Training ● 1).
         auto *row = new QHBoxLayout(button);
@@ -219,11 +231,13 @@ void Sidebar::setCollapsed(bool collapsed, bool animate) {
     if (collapsed && m_history && focused && m_history->isAncestorOf(focused))
         if (m_chatButton) m_chatButton->setFocus();
     m_state.setCollapsed(collapsed);
+    m_resizer->setActive(false);   // it has its width back once the menu is open and still
     applyToggle();
     if (!animate) {
         m_slide->stop();
         applyPresentation();
         setFixedWidth(m_state.width());
+        m_resizer->setActive(!collapsed);
     } else {
         if (collapsed) applyPresentation();   // a collapsing sidebar drops its text at the start of the slide
         slideTo(m_state.width(), true);
@@ -249,6 +263,7 @@ void Sidebar::slideTo(int width, bool animate) {
     if (!animate || width == this->width()) {
         setFixedWidth(width);
         applyPresentation();   // no slide will run, so nothing else will finish the change
+        m_resizer->setActive(!m_state.collapsed());
         return;
     }
     m_slide->setStartValue(this->width());

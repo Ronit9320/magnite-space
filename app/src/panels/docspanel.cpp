@@ -1,5 +1,6 @@
 #include "panels/docspanel.h"
 #include "theme.h"
+#include "widgets/panelresizer.h"
 #include "widgets/button.h"
 #include "widgets/combobox.h"
 #include "widgets/docscontentview.h"
@@ -216,7 +217,8 @@ void DocsPanel::setupUi() {
     m_navigation = new QWidget(m_shell);
     m_navigation->setObjectName("docsNavigation");
     m_navigation->setAttribute(Qt::WA_StyledBackground);
-    m_navigation->setFixedWidth(222);
+    m_navigationResizer = new PanelResizer(m_navigation, Qt::RightEdge, "docsNavigation", {222, 190, 380, 480});
+    m_navigationResizer->onChanged([this](int) { if (m_ready) m_resizeTimer->start(); });
     m_navigationBody = new QVBoxLayout(m_navigation);
     m_navigationBody->setContentsMargins(16, 23, 16, 17);
     m_navigationBody->setSpacing(5);
@@ -261,8 +263,9 @@ void DocsPanel::setupUi() {
         });
     }
 }
+int DocsPanel::navigationWidth() const { return m_navigationResizer ? m_navigationResizer->panelWidth() : 222; }
 QString DocsPanel::currentArticleId() const { return m_route.kind == "article" ? m_route.id : QString(); }
-int DocsPanel::mainWidth() const { return qMax(200, width() - ((!m_compact && !m_focus) ? 222 : 0)); }
+int DocsPanel::mainWidth() const { return qMax(200, width() - ((!m_compact && !m_focus) ? navigationWidth() : 0)); }
 QString DocsPanel::layoutClass() const {
     const int width = mainWidth();
     return QString("%1/%2/%3/%4")
@@ -988,7 +991,6 @@ void DocsPanel::renderReader(QVBoxLayout *body) {
     if (mainWidth() >= 860) {
         m_toc = new QWidget;
         m_toc->setObjectName("docsContents");
-        m_toc->setFixedWidth(190);
         auto *contents = new QVBoxLayout(m_toc);
         contents->setContentsMargins(12, 32, 18, 16);
         contents->setSpacing(8);
@@ -1018,6 +1020,7 @@ void DocsPanel::renderReader(QVBoxLayout *body) {
         contents->addWidget(text("Local reference.\nSources below.", "docsHint"));
         contents->addStretch();
         m_shellLayout->addWidget(m_toc);
+        new PanelResizer(m_toc, Qt::LeftEdge, "docsContents", {190, 160, 340, 480});
     } else {
         auto *toc = frame("docsInlineContents");
         auto *contents = new QVBoxLayout(toc);
@@ -1616,14 +1619,16 @@ void DocsPanel::updateResponsive() {
     m_shellLayout->removeWidget(m_navigation);
     if (!m_compact && !m_focus) {
         m_shellLayout->insertWidget(0, m_navigation);
-        m_navigation->setFixedWidth(222);
+        m_navigationResizer->setActive(true);
         m_navigation->show();
-    } else
+    } else {
+        m_navigationResizer->setActive(false);   // over the page, it is a drawer of the same width
         m_navigation->setVisible(m_navOpen);
+    }
     m_menu->setVisible(m_compact && !m_focus);
     if (m_navOpen) {
         m_scrim->setGeometry(m_shell->rect());
-        m_navigation->setGeometry(0, 0, 222, m_shell->height());
+        m_navigation->setGeometry(0, 0, m_navigation->minimumWidth(), m_shell->height());
     }
     m_shellLayout->activate();   // hand the reading area the sidebar's width now, before the page is laid out
 }
