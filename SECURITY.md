@@ -34,10 +34,12 @@ Treat the **entire** `MAGNITE_HOME/run/backend.json` record as a secret.
 It contains the current bearer, separate from Hub credentials and server API
 keys. Other processes under your account can read it and exercise API access.
 Use a dedicated account and a private local home. Avoid shared or network
-storage. Known network mounts are rejected because local permissions and
+storage. Discovery rejects known network mounts because local permissions and
 locking cannot be guaranteed. On POSIX the run directory requires 0700 and
 files require 0600. Windows uses an explicit user-only DACL. Unsafe paths
-prevent publication. Never copy `run/` into backups, exports, support bundles,
+prevent publication. The desktop can continue without terminal access if it
+can still acquire the lock. This does not make shared storage safe for
+private data. The foreground service requires publication. Never copy `run/` into backups, exports, support bundles,
 settings, logs, crash reports or source control. Redact the whole record.
 
 A normal exit removes the owner's record. After a crash it may remain until

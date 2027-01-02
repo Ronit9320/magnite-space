@@ -145,8 +145,17 @@ def main():
         token = local_access.take_token()
 
     home = Path(app_home()).absolute()
-    if mode != "standalone":
-        endpoint.check_home(home)
+    advertise = mode != "standalone"
+    if advertise:
+        try:
+            endpoint.check_home(home)
+        except OSError:
+            if mode != "desktop":
+                raise
+            # Keep a rejected link rejected even if its resolved target is safe.
+            advertise = False
+            print("[magnite] terminal discovery disabled: cannot verify a private data folder.",
+                  file=sys.stderr)
         home = home.resolve()
         os.environ["MAGNITE_HOME"] = str(home)
     try:
@@ -168,11 +177,17 @@ def main():
 
         def ready():
             nonlocal published
-            if mode != "standalone":
-                published = endpoint.publish(home, {
-                    "url": url, "pid": os.getpid(), "token": token,
-                    "version": RELEASE_VERSION, "mode": mode,
-                })
+            if advertise:
+                try:
+                    published = endpoint.publish(home, {
+                        "url": url, "pid": os.getpid(), "token": token,
+                        "version": RELEASE_VERSION, "mode": mode,
+                    })
+                except OSError:
+                    if mode != "desktop":
+                        raise
+                    print("[magnite] terminal discovery disabled: cannot publish a private endpoint.",
+                          file=sys.stderr)
             print(f"Magnite Space backend starting on {url}", file=sys.stderr)
 
         def cleanup():

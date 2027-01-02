@@ -18,9 +18,15 @@ Bare `magnite` prints help. The groups `servers`, `connect`, `tools`, `mcp` and
 
 Run the client on the same machine and under the same account as Magnite.
 For SSH, connect to the compute host and run the commands in its shell.
-An open desktop already provides a service. To start one explicitly on a
-headless host, put the installed `magnite-backend` on PATH and run this in
-a separate shell.
+An open desktop allows attachment when it can publish a private endpoint.
+If it logs “terminal discovery disabled”, close it and use a private local
+data folder without symlinks for terminal access. Desktop authentication
+and the single-owner lock still apply.
+
+On a headless host, install the backend in the same environment as the CLI
+or put `magnite-backend` on PATH. Both `serve` and `doctor` check the Python
+environment’s scripts directory first, so `.venv/bin/magnite serve` works
+without activation. To start a service, run this in a separate shell.
 
 ```bash
 magnite serve --home /absolute/private/folder
@@ -56,7 +62,7 @@ a service owns the same home requires stopping the service first.
 | `stop` | Request shutdown of an idle serve owner once. Desktop shutdown stays with the app |
 
 When disconnected, doctor reports the client Python and version, whether the
-launcher is on PATH, and the connection problem. Backend hardware and ML
+launcher is available, and the connection problem. Backend hardware and ML
 state are unknown. Missing optional probes appear in `errors` on a connected
 report. Missing training extras are valid on an inference-only host.
 Doctor makes no Hub account request, installation, model download or switch.
@@ -83,7 +89,7 @@ are retained subject to redaction.
 | 0 | Successful command or accepted shutdown |
 | 1 | Operation failed. Check runtime requirements with doctor |
 | 2 | Invalid arguments or unavailable command. See help |
-| 3 | Missing resource or backend executable. Check PATH for serve |
+| 3 | Missing resource or backend executable. Check the installation and PATH |
 | 4 | Missing, stale or unreachable owner. Open Magnite or start magnite serve for this data folder |
 | 5 | Unsafe discovery path, denied credentials or attempted desktop stop. Check the account, home and ownership |
 | 6 | Busy or conflicting operation. Wait for active work to finish |

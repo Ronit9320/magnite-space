@@ -24,7 +24,11 @@ def invoke(*args):
 
 class OfflineTests(unittest.TestCase):
     def test_implicit_working_directory_is_not_a_launcher(self):
-        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, PATH="."):
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.dict(os.environ, PATH="."),
+            patch("sysconfig.get_path", return_value=str(Path(tmp) / "empty")),
+        ):
             previous = os.getcwd()
             try:
                 os.chdir(tmp)
@@ -34,6 +38,12 @@ class OfflineTests(unittest.TestCase):
                 self.assertFalse(error["local"]["backend_executable"])
             finally:
                 os.chdir(previous)
+
+    def test_launcher_requires_exact_executable(self):
+        from magnite_terminal.service import backend_executable
+
+        with patch("shutil.which", side_effect=lambda path: path + ".cmd"):
+            self.assertIsNone(backend_executable())
 
     def test_version_json(self):
         code, out, err = invoke("version", "--json")
@@ -138,6 +148,7 @@ class EndpointTests(unittest.TestCase):
             self.assertEqual(code, 0, err)
             data = json.loads(out)["data"]
             self.assertEqual(data["mode"], mode)
+            self.assertNotIn("\x1b", data["loaded_model"])
             self.assertEqual(data["location"], self.status["location"])
             self.assertEqual(self.calls.count(("GET", "/inference/status")), 1)
         code, out, err = self.cli("doctor", "--json")
@@ -147,6 +158,27 @@ class EndpointTests(unittest.TestCase):
         text = self.cli("status")[1]
         self.assertNotIn("\x1b", text)
         self.assertIn("lab", text)
+
+    def test_future_record_fields(self):
+        self.publish(extension={"future": "metadata"})
+        code, out, err = self.cli("status", "--json")
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("metadata", out)
+        self.publish(pid=str(os.getpid()))
+        self.assertEqual(self.cli("status")[0], 5)
+
+    def test_real_values_and_diagnostic_secrets(self):
+        path = "/data/hf_models/x.gguf"
+        self.status.update(loaded_model=path, engine={"max_tokens": 42, "text": "Bearer example",
+                                                      SECRET: [SECRET]})
+        data = json.loads(self.cli("status", "--json")[1])["data"]
+        self.assertEqual(data["loaded_model"], path)
+        self.assertEqual(data["engine"], {"max_tokens": 42, "text": "Bearer example",
+                                         "[redacted]": ["[redacted]"]})
+        self.assertIn(path, self.cli("status")[1])
+        self.responses["/training/telemetry"] = (500, {"detail": "Bearer sensitive hf_private"})
+        message = json.loads(self.cli("status", "--json")[1])["data"]["errors"]["device"]
+        self.assertEqual(message, "[redacted] [redacted]")
 
     def test_no_post_replay(self):
         self.responses["/_terminal/stop"] = (0, None)

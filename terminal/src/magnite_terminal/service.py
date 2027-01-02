@@ -6,6 +6,7 @@ import re
 import shutil
 import stat
 import sys
+import sysconfig
 from pathlib import Path
 from typing import Literal
 
@@ -27,10 +28,10 @@ def home_path(explicit=None) -> Path:
 def backend_executable():
     # Never let Windows prepend the working directory or select a batch file.
     name = "magnite-backend.exe" if os.name == "nt" else "magnite-backend"
-    for entry in os.get_exec_path():
-        folder = Path(entry)
-        if folder.is_absolute() and (executable := shutil.which(str(folder / name))):
-            return executable
+    for entry in (sysconfig.get_path("scripts"), *os.get_exec_path()):
+        candidate = Path(entry) / name
+        if candidate.is_absolute() and shutil.which(str(candidate)) == str(candidate):
+            return str(candidate)
     return None
 
 
@@ -51,7 +52,7 @@ def launch(home=None) -> None:
 
 
 class Record(BaseModel):
-    model_config = ConfigDict(strict=True, extra="forbid", hide_input_in_errors=True)
+    model_config = ConfigDict(strict=True, extra="ignore", hide_input_in_errors=True)
     pid: int = Field(gt=0, le=2147483647)
     mode: Literal["desktop", "serve"]
     token: str = Field(pattern=r"^[!-~]+$", repr=False)

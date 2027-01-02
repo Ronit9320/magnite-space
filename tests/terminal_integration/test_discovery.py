@@ -99,10 +99,11 @@ class DiscoveryTests(unittest.TestCase):
         ]
 
     def test_serve(self):
+        self.env["PATH"] = ""
         proc = self.start("serve")
         self.assertEqual(self.command("status")["mode"], "serve")
         doctor = self.command("doctor")
-        self.assertFalse(doctor["local"]["backend_executable"])
+        self.assertTrue(doctor["local"]["backend_executable"])
         self.assertEqual(doctor["health"]["status"], "ok")
         self.assertIn("offload", doctor["gpu"]["build"])
         self.assertIn("llama.cpp", doctor["info"]["engines"])
