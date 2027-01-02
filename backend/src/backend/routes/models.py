@@ -191,6 +191,8 @@ def pull_model(body: PullRequest):
     try:
         if body.source == "ollama":
             job_id = reg.pull_ollama(body.ref)
+        elif body.file is not None and body.replace is not None:
+            job_id = reg.pull_hf(body.ref, file=body.file, replace=body.replace)
         elif body.file is not None:
             job_id = reg.pull_hf(body.ref, file=body.file)
         else:

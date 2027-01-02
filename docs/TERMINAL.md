@@ -113,3 +113,64 @@ use `attached_command` with an async handler taking arguments and client.
 Set `read_only=False` for any command that can mutate state. Registration
 runs in sorted module order, rejects duplicates and replaces reservations
 automatically. Keep service and optional UI work out of module initialization.
+
+## Models and downloads
+
+Use the same data folder as the desktop or service. Put `--home DIR` and
+`--json` after the subcommand. Run `magnite models list` to find a Library ID.
+
+```bash
+magnite models import ~/weights/example.gguf
+magnite models pull org/model
+magnite models pull org/model-GGUF --file sub/model-Q4.gguf
+magnite models progress PULL_ID --json
+magnite models cancel PULL_ID
+magnite models load LIBRARY_ID --engine llamacpp
+magnite models load OTHER_ID --switch
+magnite models unload
+magnite models remove LIBRARY_ID --yes
+```
+
+Only pull downloads weights. A pull starts a Hugging Face job and prints
+its ID. Poll that ID while the backend is running. Cancellation can still
+be cleaning up when the command returns. Interrupting a viewer leaves the
+job running. Choosing a different GGUF file can delete other cached variants.
+Use `--replace` to allow this in scripts. Check the job status for errors.
+
+Load accepts a Library ID first, then a unique exact name or reference.
+Use automatic engine selection or specify `llamacpp`, `torch`, `vllm` or
+`ollama`. Switching the shared engine or clearing an active adapter needs
+confirmation. Use `--switch` in scripts. Unload explicitly frees the shared
+engine. Update older services before using guarded loads, unloads or variants.
+Removal unregisters local files but deletes managed Hub weights or Ollama models.
+Use `--yes` in scripts. JSON mode never prompts. If a write loses its response,
+check the Library and status before deciding whether to repeat it.
+
+## Training datasets
+
+Inspect files on the backend host before registering them. Inspection reads
+up to 20 sample rows and returns up to three normalized examples. The service
+recognizes common JSONL chat, instruction, prompt/response and text records,
+CSV and plain text. A suggested mapping needs explicit column choices.
+
+```bash
+magnite datasets inspect support.csv
+magnite datasets inspect support.csv --prompt-column question --response-column answer
+magnite datasets import support.csv --prompt-column question --response-column answer --system-column system
+magnite datasets import data.txt --text-column text
+magnite datasets import conversations.jsonl --messages-column messages
+magnite datasets list --json
+magnite datasets info DATASET_ID
+magnite datasets remove DATASET_ID --yes
+```
+
+Choose one mapping per file. System is optional with prompt and response.
+For plain text use automatic detection or the column name `text`. Column names
+can contain up to 200 characters. Import inspects the same absolute path and
+mapping again before asking the backend to validate and store the dataset.
+An invalid or empty preview exits with 2. Skipped rows during inspection refer
+to the sample. The import receipt contains the final row and skipped counts.
+
+Info shows up to three registered rows and any preview warnings. Samples may
+contain private data, including in JSON output. Removal of a dataset in use
+exits with 6. Check the list after a lost import response to avoid duplicates.

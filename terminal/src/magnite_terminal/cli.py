@@ -26,10 +26,25 @@ class Parser(argparse.ArgumentParser):
 
 
 def attached_command(groups, name, help_text, handler, *, read_only=True):
-    parser = groups.add_parser(name, help=help_text)
+    parser = groups.add_parser(name, help=help_text, allow_abbrev=False)
     parser.add_argument("--home", metavar="DIR")
     parser.add_argument("--json", action="store_true")
     parser.set_defaults(handler=handler, read_only=read_only)
+    return parser
+
+
+def confirm(args, message):
+    from .output import safe_text
+
+    if args.json or not sys.stdin.isatty() or not sys.stderr.isatty():
+        return False
+    print(safe_text(message) + " [y/N] ", file=sys.stderr, end="", flush=True)
+    return sys.stdin.readline().strip().lower() in ("y", "yes")
+
+
+def require_removal(args, description):
+    if not args.yes and not confirm(args, f"Remove {description} {args.id}?"):
+        raise Failure(2, "confirmation_required", f"Confirm removal of {args.id} with --yes.")
 
 
 def main(argv: list[str] | None = None) -> int:

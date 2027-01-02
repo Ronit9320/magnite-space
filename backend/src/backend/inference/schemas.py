@@ -52,7 +52,16 @@ class EngineInfo(BaseModel):
     detail: str = ""
 
 
+class ExpectedSelection(BaseModel):
+    loaded_revision: str | None = None
+    loaded_model: str | None
+    engine: str | None
+    active_adapter_id: str | None
+
+
 class InferenceStatus(BaseModel):
+    resource_guards: bool = True
+    loaded_revision: str | None = None
     engine: Optional[EngineInfo]
     loaded_model: Optional[str] = None
     model_source: str = ""

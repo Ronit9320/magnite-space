@@ -15,7 +15,7 @@ def segment(value: str) -> str:
     return quote(value, safe="")
 
 
-def response_data(response, *tokens):
+def response_data(response, *tokens, exact=False):
     status = response.status_code
     if status == 204:
         return None
@@ -28,16 +28,21 @@ def response_data(response, *tokens):
     if status == 409 and "X-Magnite-Runtime" in response.headers:
         raise Failure(1, "runtime_required", "Required runtime unavailable. Run magnite doctor.")
     try:
-        data = sanitize(response.json(), *tokens)
+        raw = response.json()
+        data = sanitize(raw, *tokens)
     except (ValueError, RecursionError):
         if response.is_success:
             raise Failure(1, "invalid_response", "Invalid backend response.") from None
         data = None
     if response.is_success:
-        return data
+        # Matching and echoing model identities requires the original strings.
+        # Only the operations layer opts in. Errors always use the redacted copy.
+        return raw if exact else data
     code, name = {404: (3, "not_found"), 409: (6, "busy"), 422: (2, "usage"), 400: (2, "usage")}.get(
         status, (1, "operation")
     )
+    if status == 409 and isinstance(data, dict) and data.get("code") == "model_changed":
+        name = "model_changed"
     detail = data.get("detail") if isinstance(data, dict) else None
     raise Failure(code, name, detail if isinstance(detail, str) else f"Backend returned HTTP {status}.")
 
@@ -73,21 +78,27 @@ class Client:
         if discover(self.home) != self._record:
             raise Failure(4, "rotated", "Backend owner changed. Run the command again.")
 
-    async def request(self, method: str, path: str, *, body: dict | None = None) -> object:
+    def display(self, value):
+        return sanitize(value, *self._tokens)
+
+    async def request(self, method: str, path: str, *, body: dict | None = None, exact=False) -> object:
         if not path.startswith("/") or path.startswith("//") or "\\" in path or "#" in path:
             raise Failure(2, "usage", "Expected a local API path.")
         self._check()
         token = self._record["token"]
         read = method == "GET"
+        long_request = path in ("/inference/load", "/inference/unload", "/datasets/ingest", "/datasets/inspect")
+        timeout = 900 if long_request else 4 if path == "/inference/status" else 15
         try:
             response = await asyncio.wait_for(
                 self._http.request(
                     method,
                     self._record["url"] + path,
                     json=body,
+                    timeout=httpx.Timeout(timeout, connect=2),
                     headers={"Authorization": "Bearer " + token},
                 ),
-                timeout=4 if path == "/inference/status" else 15,
+                timeout=timeout,
             )
         except (asyncio.TimeoutError, httpx.HTTPError):
             if read:
@@ -98,7 +109,7 @@ class Client:
             ) from None
         if read:
             self._check()
-        return response_data(response, *self._tokens)
+        return response_data(response, *self._tokens, exact=exact)
 
 
 async def attached(args):

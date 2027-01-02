@@ -661,6 +661,33 @@ class VariantPullTests(PullFixture):
         record = self.store.get(model_id("huggingface", "org/variants"))
         self.assertEqual(record.meta.get("gguf_file"), "m-Q4_K_M.gguf")
 
+    def test_guarded_variant_and_missing_files(self):
+        self.pull("old.gguf")
+        with self.assertRaisesRegex(RuntimeError, "replace"):
+            self.registry.pull_hf("org/variants", "new.gguf", replace=False)
+        self.assertTrue((self.snapshot() / "old.gguf").exists())
+        self.finished(self.registry.pull_hf("org/variants", "new.gguf", replace=True))
+        self.assertFalse((self.snapshot() / "old.gguf").exists())
+        local = self.root / "import.gguf"
+        local.write_bytes(b"GGUF" + bytes(20))
+        self.registry.import_gguf(str(local))
+        local.unlink()
+        self.assertTrue(self.registry.list_synced(source="local")[0].missing)
+
+    def test_deleted_selected_file_is_missing_even_with_other_weights(self):
+        self.pull("old.gguf")
+        (self.snapshot() / "old.gguf").unlink()
+        (self.snapshot() / "other.gguf").write_bytes(b"GGUF")
+        self.assertTrue(self.registry.list_synced(source="huggingface")[0].missing)
+
+    def test_only_identical_pulls_share_a_job(self):
+        with patch("backend.models.registry.threading.Thread"):
+            job = self.registry.pull_hf("org/variants", "a.gguf")
+            self.assertEqual(self.registry.pull_hf("org/variants", "a.gguf"), job)
+            with self.assertRaises(RuntimeError):
+                self.registry.pull_hf("org/variants", "b.gguf")
+            self.registry._jobs[job].status = "cancelled"
+
     def test_a_second_variant_replaces_the_first(self):
         from backend.models.resolution import gguf_file
         self.pull("m-Q8_0.gguf")

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 from typing import Optional
 
 from pydantic import BaseModel, Field
@@ -17,12 +18,19 @@ class ModelRecord(BaseModel):
     size_mb: float = 0.0
     license: str = ""
     meta: dict = Field(default_factory=dict)
+    revision: str = Field("", description="Opaque selection identity supplied by the Library list")
     downloaded_at: str = ""
     status: str = "ready"
     trainable: bool = Field(default=True, description="Can be LoRA fine-tuned (computed, not stored)")
     trainable_reason: str = Field(default="", description="Why not, when trainable is false")
     missing: bool = Field(default=False, description="A linked model's files are gone (computed, not stored)")
     adapter_only: bool = Field(default=False, description="An adapter, not a model (computed, not stored)")
+
+
+def selection_revision(record: ModelRecord) -> str:
+    """Bind a Library selection to the exact snapshot and requested variant."""
+    identity = (record.id, record.ref, record.path, record.meta.get("gguf_file", ""))
+    return hashlib.sha256(repr(identity).encode()).hexdigest()
 
 
 class HubSearchResult(BaseModel):
@@ -52,6 +60,8 @@ class ImportModelRequest(BaseModel):
 
 
 class PullRequest(BaseModel):
+    replace: bool | None = Field(None, strict=True, description="False protects cached GGUF variants. "
+                                "Omit for legacy desktop replacement behavior.")
     ref: str = Field(description="HF repo id or Ollama model name")
     source: str = Field("huggingface", description="'huggingface' or 'ollama'")
     file: Optional[str] = Field(None, max_length=300, description=(

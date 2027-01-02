@@ -588,3 +588,22 @@ on disk. Load the returned `local:` ID using Auto or llama.cpp.
   one Workflow step at another child revision or blueprint and saves a new revision of `{id}`. The step's
   ports follow the child, edges to removed ports are dropped, and the result must validate (422 otherwise);
   a child that calls `{id}` is refused. A For each step keeps its item Input, or takes the child's only Input.
+
+### Guarded Library operations
+
+`GET /inference/status` advertises `resource_guards: true` for clients that
+require guarded changes. On `POST /inference/load` or `POST /inference/unload`
+the optional `expected_selection` object must include `loaded_model`, `engine`
+(the engine name) and `active_adapter_id`, each nullable. Echo `loaded_revision`
+from status in that object too. For load, pass the target record's opaque
+`revision` from `GET /models` as `expected_revision` alongside `model`. This
+identifies the Library path and GGUF variant, without hashing weight contents.
+A mismatch under the operation lock returns 409 with code `model_changed`
+before unloading. Guarded loads require a registered Library ID and resolve
+weights offline. Legacy callers can omit these guards.
+
+For a single GGUF variant, send `file` and `replace: false` on `POST /models/pull`
+to protect cached alternatives. A detected replacement returns 409. A late
+cache conflict fails the job without deleting competing weights. True or
+omitted retains desktop replacement behavior. Only matching active requests
+for the same repository and file share a model download ID.
