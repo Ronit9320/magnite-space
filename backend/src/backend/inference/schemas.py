@@ -53,6 +53,7 @@ class EngineInfo(BaseModel):
 
 
 class ExpectedSelection(BaseModel):
+    active_adapter_revision: str | None = None
     loaded_revision: str | None = None
     loaded_model: str | None
     engine: str | None
@@ -60,7 +61,10 @@ class ExpectedSelection(BaseModel):
 
 
 class InferenceStatus(BaseModel):
+    active_adapter_revision: str | None = None
     resource_guards: bool = True
+    adapter_guards: bool = True
+    training_guards: bool = True
     loaded_revision: str | None = None
     engine: Optional[EngineInfo]
     loaded_model: Optional[str] = None

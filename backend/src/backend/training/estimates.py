@@ -69,7 +69,7 @@ def local_config(ref: str) -> dict:
     return config
 
 
-def estimate(cfg: TrainingConfig, rows: int, jobs=()) -> dict:
+def estimate(cfg: TrainingConfig, rows: int, jobs=(), *, guarded_path: str | None = None) -> dict:
     result = {"memory": memory_budget(), "memory_low_bytes": None, "memory_high_bytes": None,
               "adapter_bytes": None, "duration_low_seconds": None, "duration_high_seconds": None,
               "steps": None, "assumptions": "Advisory architecture budget; allocator, kernels and padding can change actual use."}
@@ -77,7 +77,7 @@ def estimate(cfg: TrainingConfig, rows: int, jobs=()) -> dict:
         train_rows = rows - (max(1, math.ceil(rows*cfg.validation_split)) if cfg.validation_split else 0)
         result["steps"] = cfg.max_steps or math.ceil(max(1, train_rows)/cfg.batch_size)*cfg.epochs
     try:
-        config = local_config(cfg.base_model)
+        config = local_config(guarded_path or cfg.base_model)
         kind = config.get("model_type", "")
         if kind not in ("llama", "mistral", "qwen2", "qwen3", "gemma", "gemma2", "gpt2"):
             raise ValueError("Resource budgeting is unavailable for this model architecture")

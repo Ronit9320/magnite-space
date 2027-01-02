@@ -349,6 +349,8 @@ def train_lora(cfg: TrainingConfig, dataset_path: str, adapter_dir_root: str, jo
             raise _Cancelled()
 
         local = {}
+        if cfg.expected_revision:
+            local = {"local_files_only": True, "trust_remote_code": False}
         if cfg.blueprint_node is not None:
             from backend.blueprints.runtime import tokenizer_fingerprint
             from pathlib import Path
@@ -362,7 +364,7 @@ def train_lora(cfg: TrainingConfig, dataset_path: str, adapter_dir_root: str, jo
 
         load_kwargs = _build_model_kwargs(cfg, torch, BitsAndBytesConfig)
         model = AutoModelForCausalLM.from_pretrained(
-            base, **load_kwargs, **({"use_safetensors": True, **local} if local else {}))
+            base, **load_kwargs, **({"use_safetensors": True, **local} if cfg.blueprint_node is not None else local))
         architecture = ""
         try:
             archs = getattr(model.config, "architectures", None) or []

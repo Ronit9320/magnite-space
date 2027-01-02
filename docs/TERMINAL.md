@@ -174,3 +174,82 @@ to the sample. The import receipt contains the final row and skipped counts.
 Info shows up to three registered rows and any preview warnings. Samples may
 contain private data, including in JSON output. Removal of a dataset in use
 exits with 6. Check the list after a lost import response to avoid duplicates.
+
+## Training from a saved experiment
+
+Copy [the example](examples/terminal-training.yaml), choose a registered
+Transformers base from `magnite models list` and replace the dataset ID with
+one from `magnite datasets list`. Keep the file on the host. It references
+this Library and contains neither weights nor dataset rows. Rebind the IDs
+when moving it to another installation.
+
+```bash
+magnite train --config support.yaml --dry-run
+magnite train --config support.yaml --json
+magnite jobs list
+magnite jobs status JOB_ID
+magnite jobs watch JOB_ID --jsonl
+magnite jobs cancel JOB_ID
+```
+
+Version 1 requires `version: 1`, `base_model`, `dataset_id` and `options`.
+Use a single UTF-8 YAML document up to 64 KiB. Use unique string keys,
+scalar options and no aliases or explicit tags. Use `options: {}` for the
+service defaults. The example chooses all linear layers and 10% validation
+instead of the defaults of q_proj,v_proj and no validation. Learning rates
+such as 2e-4 are accepted. Choose none, 4bit or 8bit for quantization.
+Quantized training requires support on the backend.
+
+Dry-run checks local resources and estimates the budget without submitting.
+The estimate is advisory. A chat model shares memory with training. Use
+`magnite models unload` yourself if appropriate. Submission checks the inputs
+again and returns the job ID and initial warnings. A changed Library target
+invalidates submission. Revisions identify a path and variant and cannot
+detect edits to weights in place.
+
+Closing the desktop ends its jobs. For long runs use a supervised
+`magnite serve` and verify that the supervisor survives logout. Ctrl-C in
+watch detaches without cancelling. Run watch again with the same ID to
+reconnect. A backend restart may leave an interrupted run in error.
+Cancellation can take time and a finished run can win a race with cancel.
+
+If submission loses its response, check jobs list and status for the time,
+base, dataset and name before deciding whether to submit again. Possible
+matches are suggestions. The CLI never repeats the submission automatically.
+
+Watch stays attached to one backend owner and stops if it changes.
+Watch emits changed snapshots about once a second. Each JSONL line is a
+version 1 data envelope. History is bounded to 1,000 entries and some steps
+lack metrics. Watch exits 0 for done, 1 for error or cancellation, 3 for a
+missing job, 4 for connection loss and 130 for interruption. A successful
+status lookup exits 0 even when the job failed. Errors go to stderr.
+
+## Adapters
+
+Use the adapter ID from a completed job or the adapter list.
+
+```bash
+magnite adapters list
+magnite adapters info ADAPTER_ID
+magnite adapters activate ADAPTER_ID
+magnite adapters activate ADAPTER_ID --model GGUF_LIBRARY_ID --switch
+magnite adapters clear
+magnite adapters export ADAPTER_ID --out support.zip
+magnite adapters import support.zip
+magnite adapters remove ADAPTER_ID --yes
+```
+
+Info lists compatible GGUF targets. Without a model, standard PEFT adapters
+use their original local base even when the desktop remembers another choice.
+A native GGUF adapter requires an explicit model. With a compatible GGUF
+target, the backend converts standard adapters locally as needed. Activation
+may replace the shared model. Use `--switch` in scripts to permit this.
+Clear unloads the active adapter engine and leaves a plain model alone.
+Clear before removal. Removal deletes managed adapter files or forgets a
+linked folder. Only confirm removal of the intended ID.
+
+Magnite ZIP import and export support standard adapters. Native GGUF
+adapters cannot be exported as ZIPs. Paths are on the host running the CLI.
+Export checks the downloaded ZIP and requires a new destination on a file
+system supporting hard links. Import rejects invalid weights and duplicate
+IDs. Treat archives as private data and import only from trusted sources.

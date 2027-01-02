@@ -335,3 +335,28 @@ class HttpDisconnectTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LocalAdapterTests(unittest.TestCase):
+    def test_offline_adapter_accepts_registered_bin_without_changing_blueprints(self):
+        torch, transformers, peft = MagicMock(), MagicMock(), MagicMock()
+        with patch.dict("sys.modules", torch=torch, transformers=transformers, peft=peft):
+            engine = TorchPeftEngine("/registered", "/adapter", offline_only=True)
+            engine.load()
+            options = transformers.AutoModelForCausalLM.from_pretrained.call_args.kwargs
+            self.assertTrue(options["local_files_only"])
+            self.assertNotIn("use_safetensors", options)
+            self.assertTrue(peft.PeftModel.from_pretrained.call_args.kwargs["local_files_only"])
+            TorchPeftEngine("/blueprint", offline_only=True).load()
+            self.assertTrue(transformers.AutoModelForCausalLM.from_pretrained.call_args.kwargs["use_safetensors"])
+
+    def test_restore_registered_desktop_bin_offline(self):
+        sup = fixtures.supervisor()
+        sup.model_ref = "/registered"
+        sup._engine = TorchPeftEngine(sup.model_ref)
+        sup._engine.loaded_revision = "registered"
+        previous = sup._snapshot()
+        with patch.object(TorchPeftEngine, "load"):
+            sup._restore(previous, offline=True)
+        self.assertTrue(sup._engine.offline_only)
+        self.assertFalse(sup._engine.safetensors_only)

@@ -67,6 +67,8 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if getattr(args, "unavailable", False):
             parser.error(f"{args.command} is unavailable in this build")
+        if hasattr(args, "prepare"):
+            args.prepare(args)
         if hasattr(args, "read_only"):
             from .client import attached
 
@@ -78,7 +80,7 @@ def main(argv: list[str] | None = None) -> int:
 
             exc.local = local_checks()
             exc.args = (f"{exc} Backend hardware and ML state unknown.",)
-        return report(exc, "--json" in argv)
+        return report(exc, "--json" in argv or "--jsonl" in argv)
     except argparse.ArgumentError as exc:
         parser.print_usage(sys.stderr)
         print(exc, file=sys.stderr)

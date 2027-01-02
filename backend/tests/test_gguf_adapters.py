@@ -439,6 +439,29 @@ class StandardService(ServiceFixture):
         self.add_model("Phi", arch="gpt2", ref="more/Base-GGUF")   # the right name, but no supported family
         self.assertEqual(self.offered(), ["local:Mine"])
 
+    def test_original_identity_and_guarded_conversion(self):
+        from backend.models.schemas import selection_revision
+        self.add_standard(base="huggingface:org--Base", meta={"model": self.model.id})
+        self.sup.torch_peft_ok = True
+        folder = self.original()
+        choices = self.choices("std")
+        self.assertEqual(choices["original_path"], str(folder))
+        self.sup.unload()
+        empty = dict(loaded_model=None, engine=None, active_adapter_id=None)
+        reply = self.use("std", model="original", expected_revision="wrong", expected_selection=empty)
+        self.assertEqual(reply.status_code, 409)
+        with patch("backend.inference.supervisor.TorchPeftEngine.load"):
+            reply = self.use("std", model="original", expected_revision=choices["original_revision"],
+                             expected_selection=empty)
+            self.assertEqual(reply.status_code, 200, reply.text)
+            self.assertEqual(reply.json()["loaded_model"], str(folder))
+            self.assertTrue(self.sup._engine.offline_only)
+        self.sup.unload()
+        reply = self.use("std", model=self.model.id, expected_revision=selection_revision(self.model),
+                         expected_selection=empty)
+        self.assertEqual(reply.status_code, 200, reply.text)
+        self.assertEqual(reply.json()["loaded_revision"], selection_revision(self.model))
+
     def test_the_original_model_is_reported(self):
         self.add_standard(base="huggingface:org--Base")
         self.assertEqual(self.choices("std")["original"], "no_weights")
@@ -772,3 +795,67 @@ class RealLlama(Folder):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GuardedAdapters(ServiceFixture):
+    def current(self):
+        return dict(loaded_model=self.sup.model_ref, engine=self.sup._engine.name,
+                    loaded_revision=getattr(self.sup._engine, "loaded_revision", None),
+                    active_adapter_id=self.sup.active_adapter.id if self.sup.active_adapter else None)
+
+    def test_stale_activate_clear_and_remove(self):
+        from backend.models.schemas import selection_revision
+        old = self.current()
+        stale = self.use(model=self.model.id, expected_selection=old, expected_revision="stale")
+        self.assertEqual(stale.status_code, 409)
+        self.assertIs(self.sup._engine, self.working)
+        rev = selection_revision(self.model)
+        reply = self.use(model=self.model.id, expected_selection=old, expected_revision=rev)
+        self.assertEqual(reply.status_code, 200, reply.text)
+        self.assertEqual(reply.json()["loaded_revision"], rev)
+        for adapter in ("", "lora"):
+            response = self.use(adapter, model=self.model.id, expected_selection=old, expected_revision=rev)
+            self.assertEqual(response.json()["code"], "model_changed")
+        self.assertEqual(self.client.delete("/adapters/lora?require_inactive=true").status_code, 409)
+        self.assertEqual(self.sup.active_adapter.id, "lora")
+        self.assertEqual(self.use("", expected_selection=self.current()).status_code, 200)
+        self.assertIsNone(self.sup._engine)
+
+    def test_exact_variant_for_fit_and_load(self):
+        from backend.models.schemas import selection_revision
+        other = self.add_model("Other")
+        folder = Path(other.path).parent
+        with open(other.path, "ab") as stream:
+            stream.write(b"extra")
+        rec = self.model.model_copy(update={"path": str(folder), "meta": {"gguf_file": "Other.gguf"}})
+        self.models.upsert(rec)
+        reply = self.use(model=rec.id, expected_selection=self.current(), expected_revision=selection_revision(rec))
+        self.assertEqual(reply.status_code, 200, reply.text)
+        self.assertEqual(self.built[-1].model_ref, other.path)
+        self.assertEqual(reply.json()["loaded_model"], str(folder))
+        Path(other.path).unlink()
+        self.assertNotIn(rec.id, [m["id"] for m in self.choices()["models"]])
+        self.assertGreaterEqual(self.use(model=rec.id).status_code, 400)
+
+    def test_reimported_adapter_is_not_the_confirmed_copy(self):
+        from backend.models.schemas import selection_revision
+        previous = self.choices()["adapter_revision"]
+        replacement = self.add_adapter("second")
+        self.store.upsert(replacement.model_copy(update={"id": "lora"}))
+        reply = self.use("lora", model=self.model.id, expected_revision=selection_revision(self.model),
+                         expected_selection=self.current(), expected_adapter_revision=previous)
+        self.assertEqual(reply.status_code, 409, reply.text)
+        self.assertIs(self.sup._engine, self.working)
+
+    def test_live_revision_does_not_follow_the_library(self):
+        first = self.choices()["adapter_revision"]
+        reply = self.use(model=self.model.id)
+        self.assertEqual(reply.json()["active_adapter_revision"], first)
+        replacement = self.add_adapter("second")
+        self.store.upsert(replacement.model_copy(update={"id": "lora"}))
+        new = self.choices()["adapter_revision"]
+        self.assertNotEqual(first, new)
+        self.assertEqual(self.sup.status().active_adapter_revision, first)
+        stale = dict(self.current(), active_adapter_revision=new)
+        self.assertEqual(self.use("", expected_selection=stale).status_code, 409)
+        self.assertEqual(self.sup.active_adapter.id, "lora")

@@ -607,3 +607,30 @@ to protect cached alternatives. A detected replacement returns 409. A late
 cache conflict fails the job without deleting competing weights. True or
 omitted retains desktop replacement behavior. Only matching active requests
 for the same repository and file share a model download ID.
+
+### Guarded terminal training and adapter operations
+
+Authenticated `GET /inference/status` advertises `training_guards` and
+`adapter_guards` separately from the load/unload `resource_guards` flag.
+Existing clients can omit these optional request fields.
+
+- For `POST /training/estimate` and `POST /training/start`, send the same
+  flat settings, registered `base_model` ID and `expected_revision` from
+  the Library. The guarded path requires local training weights. The queue
+  rechecks the revision before dispatch and reports an error if the base
+  changed while waiting. The revision is transient. HTTP 202 start warnings
+  are specific to the receipt.
+- For `POST /inference/adapter`, send `expected_selection` as for a guarded
+  unload, including `active_adapter_revision` from status. This identifies the
+  loaded copy even if the Library now has a new one. On activation also send
+  `model` and `expected_revision`. For a
+  GGUF target use its Library ID and revision. For standard adapters on
+  their training base send the literal `original`. The adapter models route
+  supplies `original_path` and `original_revision` for verification. Include
+  its `adapter_revision` as `expected_adapter_revision` to reject an adapter
+  reimported under the same ID at a different installation path. An empty
+  `adapter_id` clears the adapter and unloads the engine.
+- Stale selections return HTTP 409 with code `model_changed`. Check status
+  again before making a new choice. Busy and runtime-required responses
+  remain distinct. `DELETE /adapters/{id}?require_inactive=true` refuses
+  deletion of the active adapter with HTTP 409.
