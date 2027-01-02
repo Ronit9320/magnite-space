@@ -22,6 +22,7 @@ approvals with `../tooling/`.
 | Schedules and watched folders | `triggers.py` |
 | Labeled cases and evaluation reports | `evaluate.py` |
 | Plans: plain steps and the compiler that turns them into a blueprint | `plan.py` |
+| A person's words → a plan: one model call, one per step, or keyword rules (trial only, no route) | `draft.py`; scored by `backend/tests/live_text_to_blueprint.py` |
 | Bundled examples A, B and C, project templates | `examples.py` (sample files are written to the data folder's `tool-workspace/examples/`) |
 
 - Design docs: `docs/development/blueprints/` (`NODE_ARCHITECTURE.md`). User docs: `docs/BLUEPRINTS.md`, `docs/WORKFLOWS.md`.

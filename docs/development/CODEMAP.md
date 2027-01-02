@@ -289,25 +289,26 @@ and ui-check suites in `app/src/testing/`.
 | `backend.adapters.store` | `live_training_visualisation.py`, `test_datasets.py`, `test_device_scan_routes.py`, `test_gguf_adapters.py`, `test_hub_adapters.py`, `test_inference_requests.py`, `test_linked_models.py`, `test_regressions.py`, `test_startup_and_shutdown.py`, `test_training_worker.py` |
 | `backend.adapters.validation` | — |
 | `backend.attachments` | `test_attachments.py` |
-| `backend.blueprints` | `test_blueprint_actions.py`, `test_blueprint_data.py`, `test_blueprint_evaluate.py`, `test_blueprint_gguf.py`, `test_blueprint_projects.py`, `test_blueprint_workflows.py`, `test_rag_retrieval_quality.py` |
+| `backend.blueprints` | `live_text_to_blueprint.py`, `test_blueprint_actions.py`, `test_blueprint_data.py`, `test_blueprint_evaluate.py`, `test_blueprint_gguf.py`, `test_blueprint_projects.py`, `test_blueprint_workflows.py`, `test_rag_retrieval_quality.py` |
 | `backend.blueprints.bindings` | `test_blueprint_gguf.py` |
 | `backend.blueprints.children` | `test_blueprint_workflows.py` |
 | `backend.blueprints.commands` | `test_blueprint_actions.py` |
 | `backend.blueprints.connections` | — |
-| `backend.blueprints.constrain` | `test_blueprint_constrain.py` |
+| `backend.blueprints.constrain` | `test_blueprint_constrain.py`, `test_blueprint_draft.py` |
 | `backend.blueprints.data` | `test_blueprint_data.py` |
+| `backend.blueprints.draft` | `test_blueprint_draft.py` |
 | `backend.blueprints.evaluate` | — |
 | `backend.blueprints.examples` | `test_blueprint_examples.py`, `test_blueprint_plan.py` |
-| `backend.blueprints.execute` | `test_blueprint_workflows.py` |
+| `backend.blueprints.execute` | `live_text_to_blueprint.py`, `test_blueprint_workflows.py` |
 | `backend.blueprints.files` | `test_blueprint_files.py` |
 | `backend.blueprints.graph` | `test_blueprint_examples.py`, `test_blueprint_gguf.py`, `test_blueprint_plan.py` |
 | `backend.blueprints.knowledge` | `test_blueprint_data.py`, `test_blueprints.py`, `test_rag_retrieval_quality.py` |
 | `backend.blueprints.order` | `live_blueprint_benchmark.py`, `order_blueprint_fixture.py` |
-| `backend.blueprints.plan` | `test_blueprint_plan.py` |
+| `backend.blueprints.plan` | `live_text_to_blueprint.py`, `test_blueprint_draft.py`, `test_blueprint_plan.py` |
 | `backend.blueprints.projects` | `test_blueprint_projects.py` |
 | `backend.blueprints.runner` | `test_blueprints.py`, `test_tool_approvals.py` |
-| `backend.blueprints.runtime` | `test_blueprint_gguf.py` |
-| `backend.blueprints.schemas` | `test_blueprint_constrain.py`, `test_blueprint_data.py`, `test_blueprint_examples.py`, `test_blueprint_flow.py`, `test_blueprint_gguf.py`, `test_blueprint_plan.py`, `test_blueprint_projects.py`, `test_blueprint_workflows.py`, `test_blueprints.py` |
+| `backend.blueprints.runtime` | `live_text_to_blueprint.py`, `test_blueprint_gguf.py` |
+| `backend.blueprints.schemas` | `live_text_to_blueprint.py`, `test_blueprint_constrain.py`, `test_blueprint_data.py`, `test_blueprint_draft.py`, `test_blueprint_examples.py`, `test_blueprint_flow.py`, `test_blueprint_gguf.py`, `test_blueprint_plan.py`, `test_blueprint_projects.py`, `test_blueprint_workflows.py`, `test_blueprints.py` |
 | `backend.blueprints.store` | `test_blueprint_projects.py`, `test_blueprints.py`, `test_tool_approvals.py`, `test_usage_stats.py` |
 | `backend.blueprints.training` | `test_blueprints.py` |
 | `backend.blueprints.triggers` | `test_blueprint_triggers.py` |
@@ -348,16 +349,16 @@ and ui-check suites in `app/src/testing/`.
 | `backend.models.store` | `test_adapter_files.py`, `test_cache_discovery.py`, `test_device_scan_leftovers.py`, `test_device_scan_routes.py`, `test_gguf_adapters.py`, `test_hub_adapters.py`, `test_hub_metadata.py`, `test_linked_models.py`, `test_model_delete.py`, `test_model_pull.py`, `test_model_search.py`, `test_model_sizes.py`, `test_partial_downloads.py`, `test_regressions.py`, `test_startup_and_shutdown.py`, `test_trainability.py` |
 | `backend.models.trainability` | — |
 | `backend.paths` | — |
-| `backend.rag` | `test_gpu_devices.py`, `test_rag_context_packing.py`, `test_rag_embedder.py`, `test_rag_embedder_lifecycle.py`, `test_rag_hybrid_search.py`, `test_rag_ingest_input.py`, `test_rag_keyword.py`, `test_rag_keyword_sync.py`, `test_rag_large_ingest.py`, `test_rag_low_fixes.py`, `test_rag_memguard.py`, `test_rag_reindex.py`, `test_rag_retrieval_quality.py`, `test_rag_search_index.py`, `test_rag_speed_hint.py`, `test_rag_ui_contract.py`, `test_regressions.py` |
+| `backend.rag` | `live_text_to_blueprint.py`, `test_gpu_devices.py`, `test_rag_context_packing.py`, `test_rag_embedder.py`, `test_rag_embedder_lifecycle.py`, `test_rag_hybrid_search.py`, `test_rag_ingest_input.py`, `test_rag_keyword.py`, `test_rag_keyword_sync.py`, `test_rag_large_ingest.py`, `test_rag_low_fixes.py`, `test_rag_memguard.py`, `test_rag_reindex.py`, `test_rag_retrieval_quality.py`, `test_rag_search_index.py`, `test_rag_speed_hint.py`, `test_rag_ui_contract.py`, `test_regressions.py` |
 | `backend.rag.activity` | `test_rag_large_ingest.py` |
 | `backend.rag.batching` | `test_rag_cancel_save.py`, `test_rag_large_ingest.py`, `test_rag_low_fixes.py`, `test_rag_reindex.py` |
 | `backend.rag.chunking` | `test_rag_chunking.py`, `test_rag_html_extract.py`, `test_rag_ingest_input.py`, `test_rag_low_fixes.py`, `test_rag_speed_hint.py`, `test_regressions.py` |
 | `backend.rag.context` | `test_rag_context_packing.py`, `test_rag_large_ingest.py`, `test_rag_low_fixes.py`, `test_rag_retrieval_quality.py` |
-| `backend.rag.embeddings` | `test_gpu_devices.py`, `test_rag_embedder.py`, `test_rag_embedder_lifecycle.py`, `test_rag_hybrid_search.py`, `test_rag_ingest_input.py`, `test_rag_large_ingest.py`, `test_rag_low_fixes.py`, `test_rag_reindex.py`, `test_rag_speed_hint.py`, `test_rag_ui_contract.py` |
+| `backend.rag.embeddings` | `live_text_to_blueprint.py`, `test_gpu_devices.py`, `test_rag_embedder.py`, `test_rag_embedder_lifecycle.py`, `test_rag_hybrid_search.py`, `test_rag_ingest_input.py`, `test_rag_large_ingest.py`, `test_rag_low_fixes.py`, `test_rag_reindex.py`, `test_rag_speed_hint.py`, `test_rag_ui_contract.py` |
 | `backend.rag.keyword` | `test_rag_hybrid_search.py`, `test_rag_keyword.py`, `test_rag_keyword_sync.py`, `test_rag_retrieval_quality.py` |
-| `backend.rag.memguard` | `test_rag_embedder.py`, `test_rag_embedder_lifecycle.py`, `test_rag_hybrid_search.py`, `test_rag_large_ingest.py`, `test_rag_memguard.py`, `test_rag_reindex.py`, `test_rag_speed_hint.py`, `test_rag_ui_contract.py` |
-| `backend.rag.schemas` | `test_rag_chunking.py`, `test_rag_context_packing.py`, `test_rag_embedder.py`, `test_rag_embedder_lifecycle.py`, `test_rag_hybrid_search.py`, `test_rag_large_ingest.py`, `test_rag_retrieval_quality.py`, `test_regressions.py` |
-| `backend.rag.store` | `test_blueprint_data.py`, `test_rag_cancel_save.py`, `test_rag_context_packing.py`, `test_rag_embedder.py`, `test_rag_embedder_lifecycle.py`, `test_rag_hybrid_scale.py`, `test_rag_hybrid_search.py`, `test_rag_index_incremental.py`, `test_rag_ingest_input.py`, `test_rag_keyword_sync.py`, `test_rag_low_fixes.py`, `test_rag_reindex.py`, `test_rag_retrieval_quality.py`, `test_rag_search_index.py`, `test_rag_store_resilience.py`, `test_startup_and_shutdown.py` |
+| `backend.rag.memguard` | `live_text_to_blueprint.py`, `test_rag_embedder.py`, `test_rag_embedder_lifecycle.py`, `test_rag_hybrid_search.py`, `test_rag_large_ingest.py`, `test_rag_memguard.py`, `test_rag_reindex.py`, `test_rag_speed_hint.py`, `test_rag_ui_contract.py` |
+| `backend.rag.schemas` | `live_text_to_blueprint.py`, `test_rag_chunking.py`, `test_rag_context_packing.py`, `test_rag_embedder.py`, `test_rag_embedder_lifecycle.py`, `test_rag_hybrid_search.py`, `test_rag_large_ingest.py`, `test_rag_retrieval_quality.py`, `test_regressions.py` |
+| `backend.rag.store` | `live_text_to_blueprint.py`, `test_blueprint_data.py`, `test_rag_cancel_save.py`, `test_rag_context_packing.py`, `test_rag_embedder.py`, `test_rag_embedder_lifecycle.py`, `test_rag_hybrid_scale.py`, `test_rag_hybrid_search.py`, `test_rag_index_incremental.py`, `test_rag_ingest_input.py`, `test_rag_keyword_sync.py`, `test_rag_low_fixes.py`, `test_rag_reindex.py`, `test_rag_retrieval_quality.py`, `test_rag_search_index.py`, `test_rag_store_resilience.py`, `test_startup_and_shutdown.py` |
 | `backend.request_limits` | `test_request_limits.py` |
 | `backend.request_work` | `test_regressions.py` |
 | `backend.routes` | `test_adapter_archives.py`, `test_attachments.py`, `test_blueprint_gguf.py`, `test_blueprint_projects.py`, `test_cache_discovery.py`, `test_capabilities.py`, `test_dataset_mapping.py`, `test_dataset_preview.py`, `test_device_scan_routes.py`, `test_gguf_adapters.py`, `test_gpu_llama_libs.py`, `test_gpu_routes.py`, `test_hub_adapters.py`, `test_hub_datasets.py`, `test_hub_metadata.py`, `test_inference_requests.py`, `test_linked_models.py`, `test_model_delete.py`, `test_model_pull.py`, `test_model_search.py`, `test_model_sizes.py`, `test_partial_downloads.py`, `test_quantization_support.py`, `test_rag_cancel_save.py`, `test_rag_context_packing.py`, `test_rag_embedder.py`, `test_rag_embedder_lifecycle.py`, `test_rag_hybrid_search.py`, `test_rag_ingest_input.py`, `test_rag_large_ingest.py`, `test_rag_low_fixes.py`, `test_rag_reindex.py`, `test_rag_speed_hint.py`, `test_rag_store_resilience.py`, `test_rag_ui_contract.py`, `test_regressions.py`, `test_request_limits.py`, `test_runtime_bundles.py`, `test_runtime_packages.py`, `test_system_settings.py`, `test_trainability.py`, `test_training_estimates.py`, `test_training_persistence.py`, `test_training_worker.py`, `test_usage_stats.py` |
