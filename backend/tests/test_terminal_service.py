@@ -134,13 +134,18 @@ class ServiceTests(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "nt", "Windows inherited permissions")
     def test_desktop_inherited_write_grant(self):
+        from backend import endpoint_windows
+
         parent = self.home.parent / "volume"
         parent.mkdir()
-        # Inherit a modify grant for an unrelated, synthetic account.
-        subprocess.run(["icacls", str(parent), "/grant",
-                        "*S-1-5-21-123456789-234567890-345678901-1234:(OI)(CI)(IO)M"], check=True)
+        # LOCAL SERVICE resolves on Windows runners regardless of language.
+        # Grant only add-file access to child directories in this disposable tree.
+        subprocess.run(["icacls", str(parent), "/grant", "*S-1-5-19:(CI)(IO)(WD)"], check=True)
+        endpoint_windows.check(parent, private=False, ancestor=True)
         self.home = parent / "existing"
         self.home.mkdir()
+        with self.assertRaises(PermissionError):
+            endpoint_windows.check(self.home, private=False)
         self.path = self.home / "run/backend.json"
         self.command[-1] = str(self.home)
         self.assert_desktop_only()
