@@ -83,6 +83,7 @@ class Adapters:
             raise Failure(1, "unsupported", "Missing target identity.")
         expected = {
             "active_adapter_id": adapter_id,
+            "active_adapter_revision": adapter_revision,
             "loaded_model": path,
             "loaded_revision": revision,
             "engine": engine,

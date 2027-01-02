@@ -621,7 +621,9 @@ Existing clients can omit these optional request fields.
   changed while waiting. The revision is transient. HTTP 202 start warnings
   are specific to the receipt.
 - For `POST /inference/adapter`, send `expected_selection` as for a guarded
-  unload. On activation also send `model` and `expected_revision`. For a
+  unload, including `active_adapter_revision` from status. This identifies the
+  loaded copy even if the Library now has a new one. On activation also send
+  `model` and `expected_revision`. For a
   GGUF target use its Library ID and revision. For standard adapters on
   their training base send the literal `original`. The adapter models route
   supplies `original_path` and `original_revision` for verification. Include

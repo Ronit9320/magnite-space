@@ -846,3 +846,16 @@ class GuardedAdapters(ServiceFixture):
                          expected_selection=self.current(), expected_adapter_revision=previous)
         self.assertEqual(reply.status_code, 409, reply.text)
         self.assertIs(self.sup._engine, self.working)
+
+    def test_live_revision_does_not_follow_the_library(self):
+        first = self.choices()["adapter_revision"]
+        reply = self.use(model=self.model.id)
+        self.assertEqual(reply.json()["active_adapter_revision"], first)
+        replacement = self.add_adapter("second")
+        self.store.upsert(replacement.model_copy(update={"id": "lora"}))
+        new = self.choices()["adapter_revision"]
+        self.assertNotEqual(first, new)
+        self.assertEqual(self.sup.status().active_adapter_revision, first)
+        stale = dict(self.current(), active_adapter_revision=new)
+        self.assertEqual(self.use("", expected_selection=stale).status_code, 409)
+        self.assertEqual(self.sup.active_adapter.id, "lora")

@@ -25,6 +25,7 @@ def selection(status):
         "loaded_revision": status.get("loaded_revision"),
         "engine": (status.get("engine") or {}).get("name"),
         "active_adapter_id": status.get("active_adapter_id"),
+        "active_adapter_revision": status.get("active_adapter_revision"),
     }
 
 

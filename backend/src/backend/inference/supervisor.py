@@ -230,6 +230,7 @@ class InferenceSupervisor:
             backend_available=True,
             active_adapter=self.active_adapter.name if self.active_adapter else None,
             active_adapter_id=self.active_adapter.id if self.active_adapter else None,
+            active_adapter_revision=adapter_revision(self.active_adapter) if self.active_adapter else None,
         )
 
     def _check_selection(self, expected: ExpectedSelection | None) -> None:
@@ -239,6 +240,8 @@ class InferenceSupervisor:
         if (expected.loaded_model != (current[1] if current else None)
                 or expected.loaded_revision != (current[5] if current else None)
                 or expected.engine != (current[0] if current else None)
+                or ("active_adapter_revision" in expected.model_fields_set and expected.active_adapter_revision
+                    != (adapter_revision(self.active_adapter) if self.active_adapter else None))
                 or expected.active_adapter_id != (self.active_adapter.id if self.active_adapter else None)):
             raise ModelChanged("The shared model, engine or adapter changed. Check status and try again.")
 

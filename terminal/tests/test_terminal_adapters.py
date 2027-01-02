@@ -47,13 +47,18 @@ class AdaptersTests(ResourceCLI):
             if body["adapter_id"]:
                 self.status.update(
                     active_adapter_id=body["adapter_id"],
+                    active_adapter_revision=self.options["adapter_revision"],
                     engine={"name": "torch" if original else "llamacpp"},
                     loaded_revision="orig" if original else "r",
                     loaded_model="/hf_two" if original else "/hf_one",
                 )
             else:
                 self.status.update(
-                    active_adapter_id=None, loaded_revision=None, engine=None, loaded_model=None
+                    active_adapter_id=None,
+                    active_adapter_revision=None,
+                    loaded_revision=None,
+                    engine=None,
+                    loaded_model=None,
                 )
             return httpx.Response(200, json=self.status)
 
@@ -165,3 +170,13 @@ class AdaptersTests(ResourceCLI):
         self.responses["GET", PATH] = lambda _: httpx.Response(404, stream=Missing())
         self.cli("export", "p", "--out", str(self.dest), exit=3)
         self.assertEqual(list(self.dest.parent.iterdir()), [])
+
+    def test_replaced_copy_requires_consent_even_on_the_same_base(self):
+        self.cli("activate", "p")
+        self.options["adapter_revision"] = "adapter-v2"
+        self.cli("activate", "p", exit=6)
+        self.cli("activate", "p", "--switch")
+        posts = [b for _, p, b in self.calls if p == ACT[1]]
+        self.assertEqual(len(posts), 2)
+        self.assertEqual(posts[-1]["expected_selection"]["active_adapter_revision"], "adapter-v1")
+        self.assertEqual(posts[-1]["expected_adapter_revision"], "adapter-v2")
