@@ -966,6 +966,7 @@ QLabel#blueprintStatusMark[tone="err"] { background: @errorSurface; }
 QLabel#blueprintStatusMark[tone="warn"] { background: @warningSurface; }
 QFrame#blueprintStepCard { background: @fieldFill; border: none; border-radius: 10px; }
 QFrame#blueprintCodeBlock { background: @insetBackground; border: none; border-radius: 8px; }
+QLabel#blueprintResultText { font-size: 13px; color: @textPrimary; }
 QLabel#blueprintCodeCaption { font-size: 11px; font-weight: 500; color: @textMuted; }
 QLabel#blueprintMetaChip { font-size: 12px; color: @textSecondary; background: @fieldFill; border-radius: 9px; padding: 2px 9px; }
 QLabel#blueprintRunId { font-family: @monoFont; font-size: 11px; color: @textMuted; }

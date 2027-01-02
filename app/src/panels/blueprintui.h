@@ -53,5 +53,8 @@ void addWorkflowTrace(QVBoxLayout *details, const QJsonObject &step);
 QString inputHint(const QJsonObject &contracts, bool nodeOnly);
 QJsonObject collectInput(const QJsonObject &contracts, const QString &text, QString *error);
 void fillCode(QVBoxLayout *layout, const QString &title, const QJsonValue &value);
+// What a run returned: one block per output under its name, text as it reads and other values as JSON.
+// A node test returns ports, which stay JSON.
+void fillResult(QVBoxLayout *layout, const QJsonObject &run);
 
 }  // namespace BlueprintUi

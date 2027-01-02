@@ -73,7 +73,8 @@ notice with **Review** opens it.
 4. Click **Create**. New files are added to Knowledge first, which needs Knowledge and PDF
    support (Settings → Runtime). If a file cannot be read, nothing is created and the file
    says why. A scanned PDF has no text to read.
-5. The project opens on its **Run** tab. Type a question and choose **Start run**.
+5. The project opens on its **Run** tab. Type a question and choose **Start run**. The
+   reply appears under **Answer**.
 
 The answer comes only from the documents you chose. To change them later, select the
 **Search documents** node and use **Choose documents…**. The search finds the passages
@@ -127,7 +128,8 @@ the whole document”.
 5. **Working folder** on the Run tab shows where the run's Files and Tool steps
    work: the project's folder. **Change…** uses another folder until you
    choose **Use project folder** or open another workflow. Progress, approvals and
-   results appear on the same tab.
+   results appear on the same tab. Each Output is shown under its name: text as it
+   reads, and tables and other structured values as JSON.
 
 A Dataset node can supply inline JSON rows or use a dataset registered in
 Training. Set the row schema on the Dataset's output port.

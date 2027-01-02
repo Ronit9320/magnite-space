@@ -560,19 +560,45 @@ QJsonObject collectInput(const QJsonObject &contracts, const QString &text, QStr
     return input;
 }
 
-// A caption over a dark inset block of monospaced JSON.
-void fillCode(QVBoxLayout *layout, const QString &title, const QJsonValue &value) {
+namespace {
+// A caption over a dark inset block holding one selectable text.
+void fillBlock(QVBoxLayout *layout, const QString &title, QLabel *content) {
     auto *block = new QFrame;
     block->setObjectName("blueprintCodeBlock");
     auto *inner = new QVBoxLayout(block);
     inner->setContentsMargins(10, 8, 10, 10);
     inner->setSpacing(4);
     inner->addWidget(label(title, "blueprintCodeCaption"));
-    auto *code = wrapped(BlueprintPreview::jsonText(value), "blueprintCode");
-    code->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
-    inner->addWidget(code);
+    content->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+    inner->addWidget(content);
     inner->addStretch();
     layout->addWidget(block, 1);
+}
+}  // namespace
+
+void fillCode(QVBoxLayout *layout, const QString &title, const QJsonValue &value) {
+    fillBlock(layout, title, wrapped(BlueprintPreview::jsonText(value), "blueprintCode"));
+}
+
+void fillResult(QVBoxLayout *layout, const QJsonObject &run) {
+    const auto results = run["result"].toObject();
+    if (results.isEmpty() || !run["target"].toString().isEmpty()) {
+        fillCode(layout, "Result", run["result"]);
+        return;
+    }
+    const auto add = [&](const QString &name, const QJsonValue &value) {
+        if (!value.isString()) fillCode(layout, name, value);
+        else if (value.toString().trimmed().isEmpty()) fillBlock(layout, name, wrapped("Empty text", "cardMeta"));
+        else fillBlock(layout, name, wrapped(value.toString(), "blueprintResultText"));
+    };
+    // In the order the steps ran; results are keyed by the Output's id.
+    auto left = results;
+    for (const auto &value : run["steps"].toArray()) {
+        const auto step = value.toObject();
+        const auto id = step["id"].toString();
+        if (left.contains(id)) add(step["name"].toString(id), left.take(id));
+    }
+    for (auto it = left.constBegin(); it != left.constEnd(); ++it) add(it.key(), it.value());
 }
 
 }  // namespace BlueprintUi

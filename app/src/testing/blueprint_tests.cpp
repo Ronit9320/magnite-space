@@ -1203,6 +1203,65 @@ int checkWarnings() {
     return failures;
 }
 
+// A run's result reads as the workflow's outputs, not as the JSON that carries them.
+int checkRunResult(const QString &captures) {
+    int failures = 0;
+    auto check = [&failures](bool condition, const char *message) {
+        failures += !condition;
+        fprintf(stderr, "[blueprints] %s %s\n", condition ? "ok:" : "FAIL:", message);
+        return condition;
+    };
+    const auto step = [](const char *id, const char *name) { return QJsonObject{{"id", id}, {"kind", "output"}, {"name", name}}; };
+    // The text of every visible label, top to bottom.
+    const auto shown = [&](const QJsonObject &run, const QString &capture = {}) {
+        QWidget page;
+        page.setObjectName("blueprintRunDetails");
+        auto *layout = new QVBoxLayout(&page);
+        BlueprintUi::fillResult(layout, run);
+        page.resize(560, 320);
+        page.show();
+        pump(40);
+        if (!captures.isEmpty() && !capture.isEmpty())
+            for (const bool dark : {true, false}) {
+                Theme::setDark(dark);
+                pump(60);
+                page.grab().save(QDir(captures).filePath(QString("blueprints-%1-%2.png").arg(capture, dark ? "dark" : "light")));
+            }
+        Theme::setDark(true);
+        QStringList lines;
+        for (const auto *label : page.findChildren<QLabel *>()) if (label->isVisible()) lines << label->text();
+        return lines;
+    };
+    const QString reply = "The rent is \"1,450\" dollars.\nIt is due on the 5th.";
+    check(shown({{"result", QJsonObject{{"answer", reply}}}, {"steps", QJsonArray{step("answer", "Answer")}}}, "run-answer")
+              == QStringList{"Answer", reply},
+          "one text output is shown as its text, under its name");
+    const auto several = shown({{"result", QJsonObject{{"a", QJsonArray{1, 2}}, {"b", "Summary text"}, {"c", 42}, {"d", true}}},
+                                {"steps", QJsonArray{step("b", "Summary"), step("a", "Rows"), step("c", "Count"), step("d", "Done")}}},
+                               "run-results");
+    check(several == QStringList{"Summary", "Summary text", "Rows", BlueprintPreview::jsonText(QJsonArray{1, 2}), "Count", "42", "Done", "true"},
+          qUtf8Printable("several outputs are shown one by one, in the workflow's order: " + several.join(" | ")));
+    check(shown({{"result", QJsonObject{{"answer", "<b>bold</b> & [link](x)"}}}, {"steps", QJsonArray{step("answer", "Answer")}}}).contains("<b>bold</b> & [link](x)"),
+          "text is shown as it is, never as markup");
+    bool plain = true;
+    {
+        QWidget page;
+        auto *layout = new QVBoxLayout(&page);
+        BlueprintUi::fillResult(layout, {{"result", QJsonObject{{"answer", "<b>x</b>"}}}, {"steps", QJsonArray{step("answer", "<i>A</i>")}}});
+        for (const auto *label : page.findChildren<QLabel *>()) plain &= label->textFormat() == Qt::PlainText;
+    }
+    check(plain, "an output's name and text cannot carry formatting");
+    check(shown({{"result", QJsonObject{{"answer", ""}}}, {"steps", QJsonArray{step("answer", "Answer")}}}) == QStringList{"Answer", "Empty text"},
+          "an empty answer says so");
+    check(shown({{"result", QJsonObject{{"old", "kept"}}}, {"steps", QJsonArray{}}}) == QStringList{"old", "kept"},
+          "an output whose step is not known is still shown");
+    const QJsonObject ports{{"find", QJsonObject{{"context", "text"}, {"results", QJsonArray{}}}}};
+    check(shown({{"target", "find"}, {"result", ports}, {"steps", QJsonArray{step("find", "Find")}}}) == QStringList{"Result", BlueprintPreview::jsonText(ports)},
+          "a node test still shows its ports");
+    check(shown({{"result", QJsonObject{}}, {"steps", QJsonArray{}}}).value(0) == "Result", "a run that returned nothing still has its result box");
+    return failures;
+}
+
 // New project from Ask my documents: files are added to Knowledge on Create, one that fails stops the project
 // and says why, and the finished project opens where the question is typed.
 int checkAskDocuments(const QString &captures) {
@@ -1499,6 +1558,7 @@ int runBlueprintChecks(const QString &captures) {
     failures += checkDocumentScope(captures);
     failures += checkAskDocuments(captures);
     failures += checkWarnings();
+    failures += checkRunResult(captures);
     failures += checkRunTabCalls();
     auto check = [&failures](bool condition, const char *message) {
         failures += !condition;
@@ -3535,7 +3595,10 @@ int runAskDocumentsCheck(const QString &captures) {
         const auto run = ask(question);
         const auto said = answer(run);
         check(said.contains(expected), QString("\"%1\" is answered: %2").arg(question, said));
-        check(until([&panel, shown = QString(expected)] { return visibleText(panel, shown); }, 5000), "the answer is shown on the Run tab");
+        check(until([&panel, said] {
+                  for (const auto *label : panel.findChildren<QLabel *>()) if (label->isVisible() && label->text() == said) return true;
+                  return false;
+              }, 5000), "the answer is shown on the Run tab as plain text");
     }
     capture(panel, "ask-live-answer");
     const auto other = ask("What is the budget for the office party?");

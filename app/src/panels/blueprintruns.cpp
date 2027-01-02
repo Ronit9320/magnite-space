@@ -810,15 +810,17 @@ void BlueprintPanel::refreshRun() {
         auto *comparison = new QHBoxLayout;
         auto *current = new QVBoxLayout;
         auto *baseline = new QVBoxLayout;
-        fillCode(current, "Current · " + elapsed, run["result"]);
-        fillCode(baseline, "Comparison · " + BlueprintPreview::duration(
-            m_baseline["ended"].toInteger() - m_baseline["created"].toInteger()), m_baseline["result"]);
+        current->addWidget(label("Current · " + elapsed, "blueprintCodeCaption"));
+        fillResult(current, run);
+        baseline->addWidget(label("Comparison · " + BlueprintPreview::duration(
+            m_baseline["ended"].toInteger() - m_baseline["created"].toInteger()), "blueprintCodeCaption"));
+        fillResult(baseline, m_baseline);
         comparison->addLayout(current, 1);
         comparison->addLayout(baseline, 1);
         m_trace->addLayout(comparison);
     } else if (m_preview->live() && state == "passed" && run["details"].toBool()) {
         auto *result = new QVBoxLayout;
-        fillCode(result, "Result", run["result"]);
+        fillResult(result, run);
         m_trace->addLayout(result);
     }
     if (compare && m_comparison) {
