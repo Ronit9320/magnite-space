@@ -297,16 +297,17 @@ and ui-check suites in `app/src/testing/`.
 | `backend.blueprints.constrain` | `test_blueprint_constrain.py` |
 | `backend.blueprints.data` | `test_blueprint_data.py` |
 | `backend.blueprints.evaluate` | — |
-| `backend.blueprints.examples` | `test_blueprint_examples.py` |
+| `backend.blueprints.examples` | `test_blueprint_examples.py`, `test_blueprint_plan.py` |
 | `backend.blueprints.execute` | `test_blueprint_workflows.py` |
 | `backend.blueprints.files` | `test_blueprint_files.py` |
-| `backend.blueprints.graph` | `test_blueprint_examples.py`, `test_blueprint_gguf.py` |
+| `backend.blueprints.graph` | `test_blueprint_examples.py`, `test_blueprint_gguf.py`, `test_blueprint_plan.py` |
 | `backend.blueprints.knowledge` | `test_blueprint_data.py`, `test_blueprints.py`, `test_rag_retrieval_quality.py` |
 | `backend.blueprints.order` | `live_blueprint_benchmark.py`, `order_blueprint_fixture.py` |
+| `backend.blueprints.plan` | `test_blueprint_plan.py` |
 | `backend.blueprints.projects` | `test_blueprint_projects.py` |
 | `backend.blueprints.runner` | `test_blueprints.py`, `test_tool_approvals.py` |
 | `backend.blueprints.runtime` | `test_blueprint_gguf.py` |
-| `backend.blueprints.schemas` | `test_blueprint_constrain.py`, `test_blueprint_data.py`, `test_blueprint_examples.py`, `test_blueprint_flow.py`, `test_blueprint_gguf.py`, `test_blueprint_projects.py`, `test_blueprint_workflows.py`, `test_blueprints.py` |
+| `backend.blueprints.schemas` | `test_blueprint_constrain.py`, `test_blueprint_data.py`, `test_blueprint_examples.py`, `test_blueprint_flow.py`, `test_blueprint_gguf.py`, `test_blueprint_plan.py`, `test_blueprint_projects.py`, `test_blueprint_workflows.py`, `test_blueprints.py` |
 | `backend.blueprints.store` | `test_blueprint_projects.py`, `test_blueprints.py`, `test_tool_approvals.py`, `test_usage_stats.py` |
 | `backend.blueprints.training` | `test_blueprints.py` |
 | `backend.blueprints.triggers` | `test_blueprint_triggers.py` |
