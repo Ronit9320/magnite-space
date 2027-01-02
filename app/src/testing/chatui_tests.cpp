@@ -157,7 +157,10 @@ void replyChecks() {
     {   // A reply that opens with code has room for the card's header.
         ReplyView first(&host);
         first.setReply("```py\na\n```");
-        check(first.layoutFor(700) >= 36 + 14 + 18 + 14, "a reply that starts with code shows the whole card");
+        const int height = first.layoutFor(700);
+        const QRectF code = first.document()->documentLayout()->blockBoundingRect(first.document()->begin());
+        check(code.top() >= 36 + 14 && height >= int(code.bottom()) + 14,
+              QString("a reply that starts with code shows the whole card (code at %1 to %2 of %3)").arg(code.top()).arg(code.bottom()).arg(height));
     }
     ChatBubble growing(ChatBubble::Assistant, "", &host);
     growing.hide();

@@ -2811,10 +2811,13 @@ void checkOpenProject(BlueprintPreview &preview, const QString &captures) {
             if (handle) {
                 const int by = library ? 60 : -60;
                 const QPointF at(3, 40), from = handle->mapToGlobal(at);
+                // One at a time: in Qt 6.8 a new mouse event moves the ones that already exist.
                 QMouseEvent press(QEvent::MouseButtonPress, at, from, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+                QApplication::sendEvent(handle, &press);
                 QMouseEvent move(QEvent::MouseMove, at, from + QPointF(by, 0), Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+                QApplication::sendEvent(handle, &move);
                 QMouseEvent release(QEvent::MouseButtonRelease, at, from + QPointF(by, 0), Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
-                for (auto *event : {&press, &move, &release}) QApplication::sendEvent(handle, event);
+                QApplication::sendEvent(handle, &release);
                 pump(80);
             }
             const QRect after = floating ? floating->geometry() : QRect();
