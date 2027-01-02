@@ -265,8 +265,10 @@ void BlueprintNewProjectDialog::addFolderAndTemplate(QVBoxLayout *form, const QS
         m_folder->setText(shown(chosen));
     });
 
+    m_templatePending = !templateId.isEmpty();
     m_preview->templates([self = QPointer(this), templateId](const QJsonObject &reply, const QString &) {
         if (!self) return;
+        self->m_templatePending = false;
         for (const auto &value : reply["items"].toArray()) {
             const auto item = value.toObject();
             self->m_template->addItem(item["name"].toString(), item["id"].toString());
@@ -274,7 +276,15 @@ void BlueprintNewProjectDialog::addFolderAndTemplate(QVBoxLayout *form, const QS
                                           Qt::UserRole + 1);
         }
         const int chosen = self->m_template->findData(templateId);
-        if (!templateId.isEmpty() && chosen >= 0) self->m_template->setCurrentIndex(chosen);
+        if (!templateId.isEmpty() && chosen >= 0) {
+            self->m_template->setCurrentIndex(chosen);
+        } else if (!templateId.isEmpty() && self->m_formError) {
+            self->m_formError->setText("The template could not be loaded. Close this window and try again, "
+                                       "or click Create for an empty project.");
+            self->m_formError->show();
+            self->fit();
+        }
+        self->updateAccept();
     });
 }
 
@@ -431,7 +441,7 @@ void BlueprintNewProjectDialog::chooseDocuments() {
 void BlueprintNewProjectDialog::updateAccept() {
     const bool chosen = !asks() || (!m_documents.isEmpty() && m_documents.size() <= DocumentPickerDialog::kLimit
                                     && !m_model->currentData().toString().isEmpty());
-    acceptButton()->setEnabled(!m_pending && chosen && !m_name->text().trimmed().isEmpty()
+    acceptButton()->setEnabled(!m_pending && !m_templatePending && chosen && !m_name->text().trimmed().isEmpty()
                                && (!m_folder || !m_folder->text().trimmed().isEmpty()));
 }
 

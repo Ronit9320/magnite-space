@@ -335,8 +335,7 @@ def _ingest_locked(store, body: RagIngestRequest, cancelled, progress):
             except ValueError as exc:
                 raise HTTPException(status_code=422, detail=str(exc)) from exc
             if not chunks:
-                scan = " It may be a scan: pages saved as pictures cannot be read." if kind == "pdf" else ""
-                raise HTTPException(status_code=400, detail="Document contains no usable text." + scan)
+                raise HTTPException(status_code=400, detail="Document contains no usable text")
             _refuse_duplicate(store, chunks, body.reuse_existing)           # before any embedding work
             try:
                 vectors = _embed_all(chunks, cfg, token_limit if attempt < MAX_REFITS else None,

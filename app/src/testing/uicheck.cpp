@@ -1550,6 +1550,13 @@ int runUiCheck(const QString &captures) {
         }
         return runLiveBlueprintChecks(captures) ? 1 : 0;
     }
+    if (qEnvironmentVariableIsSet("MAGNITE_BLUEPRINTS_ASK_CHECK")) {
+        if (!Features::blueprintsAndTools) {
+            std::printf("[ask-documents] SKIP: Blueprints and Tool mode are switched off in this build\n");
+            return 0;
+        }
+        return runAskDocumentsCheck(captures) ? 1 : 0;
+    }
     if (qEnvironmentVariableIsSet("MAGNITE_CHATUI_CHECK")) return runChatUiChecks(captures) ? 1 : 0;
     if (qEnvironmentVariableIsSet("MAGNITE_ATTACH_CHECK")) return runAttachmentChecks() ? 1 : 0;
     if (qEnvironmentVariableIsSet("MAGNITE_TOOLMODE_CHECK")) {

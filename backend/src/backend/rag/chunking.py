@@ -207,8 +207,8 @@ def _extract_pdf(path: str) -> str:
         pages = [page.extract_text() or "" for page in reader.pages]
     except Exception as exc:
         raise ValueError(f"Cannot extract PDF (corrupt, encrypted, or unsupported): {exc}") from exc
-    if not any(pages):
-        raise ValueError(f"No text extracted from PDF: {path}")
+    if not any(page.strip() for page in pages):
+        raise ValueError("No text extracted from this PDF. It may be a scan: pages saved as pictures cannot be read.")
     return "\n\n".join(pages)
 
 

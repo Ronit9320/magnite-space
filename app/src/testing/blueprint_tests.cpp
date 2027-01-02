@@ -36,6 +36,7 @@
 #include <QGraphicsView>
 #include <QEventLoop>
 #include <QFile>
+#include <QImage>
 #include <QLabel>
 #include <QLineEdit>
 #include <QInputDialog>
@@ -43,6 +44,8 @@
 #include <QKeyEvent>
 #include <QMenu>
 #include <QMouseEvent>
+#include <QPainter>
+#include <QPdfWriter>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScreen>
@@ -458,7 +461,7 @@ struct ProjectService : QTcpServer {
                         added << name;
                         if (name.startsWith("slow")) return;  // never answers: the client has to cancel
                         if (name.startsWith("scan"))
-                            answer = reply(400, QJsonDocument(QJsonObject{{"detail", "Document contains no usable text."}}));
+                            answer = reply(400, QJsonDocument(QJsonObject{{"detail", "No text extracted from this PDF. It may be a scan: pages saved as pictures cannot be read."}}));
                         else if (name.startsWith("offline"))
                             answer = reply(503, QJsonDocument(QJsonObject{{"detail", "Embeddings unavailable."}}));
                         else {
@@ -1244,6 +1247,29 @@ int checkAskDocuments(const QString &captures) {
     };
     const auto made = [&] { return service.bodies.contains("POST /blueprints/projects"); };
 
+    {
+        // Until the chosen template has arrived, Create would make an empty project instead.
+        BlueprintNewProjectDialog early(&live, "ask");
+        early.show();
+        early.findChild<QLineEdit *>("projectNameField")->setText("Early");
+        auto *create = early.findChild<QPushButton *>("projectCreate");
+        auto *templates = early.findChild<QComboBox *>("projectTemplate");
+        check(!create->isEnabled(), "Create waits for the template the project was started from");
+        waitFor([&] { return templates->currentData() == "ask"; });
+        templates->setCurrentIndex(0);
+        check(create->isEnabled(), "once it is there, another choice can be made");
+        early.reject();
+        service.broken.insert("/blueprints/projects/templates");
+        BlueprintNewProjectDialog lost(&live, "ask");
+        lost.show();
+        lost.findChild<QLineEdit *>("projectNameField")->setText("Lost");
+        check(waitFor([&] { return visibleText(lost, "The template could not be loaded."); }),
+              "a template that cannot be loaded is not silently left out");
+        check(lost.findChild<QPushButton *>("projectCreate")->isEnabled(), "an empty project can still be made after that");
+        lost.reject();
+        service.broken.clear();
+    }
+
     auto *dialog = open();
     if (!check(dialog != nullptr, "New project from Ask my documents asks for documents and a model")) return failures;
     auto *name = dialog->findChild<QLineEdit *>("projectNameField");
@@ -1272,7 +1298,7 @@ int checkAskDocuments(const QString &captures) {
 
     create->click();
     check(waitFor([&] { return error->isVisible(); }) && !made() && dialog->isVisible()
-              && service.added == QStringList{"contract.pdf", "scan.pdf"} && visibleText(*dialog, "no usable text")
+              && service.added == QStringList{"contract.pdf", "scan.pdf"} && visibleText(*dialog, "It may be a scan")
               && error->text().startsWith("The project was not created."),
           "a file that cannot be read says why, and no project is made");
     if (!captures.isEmpty()) {
@@ -3349,5 +3375,183 @@ int runLiveBlueprintChecks(const QString &captures) {
     client.setBaseUrl({});
     manager.stop();
     fprintf(stderr, "[blueprints-live] %s (%d failures)\n", failures ? "FAIL" : "PASS", failures);
+    return failures;
+}
+
+// The whole path a person takes, with nothing stood in for: a PDF added in Knowledge, New project from Ask my
+// documents (a scan refused, then a lease), questions typed on the Run tab and answers read from it. Needs the
+// Knowledge runtime and a downloaded model (MAGNITE_ASK_CHECK_MODEL, Qwen3-0.6B unless set). MAGNITE_ASK_CHECK_FILES
+// names a folder with lease.pdf, office-party.pdf and scanned-notice.pdf to use in place of generated ones.
+int runAskDocumentsCheck(const QString &captures) {
+    int failures = 0;
+    auto check = [&failures](bool condition, const QString &message) {
+        failures += !condition;
+        fprintf(stderr, "[ask-documents] %s %s\n", condition ? "ok:" : "FAIL:", qUtf8Printable(message));
+        return condition;
+    };
+    const auto until = [](const std::function<bool()> &condition, int timeout) {
+        QElapsedTimer timer;
+        timer.start();
+        while (!condition() && timer.elapsed() < timeout) pump(50);
+        return condition();
+    };
+    QTemporaryDir home, work;
+    if (!check(home.isValid() && work.isValid(), "created a clean data folder")) return failures;
+    qputenv("MAGNITE_HOME", home.path().toUtf8());
+    const auto capture = [&](QWidget &widget, const QString &name) {
+        if (captures.isEmpty()) return;
+        QDir().mkpath(captures);
+        pump(80);
+        widget.grab().save(QDir(captures).filePath(name + ".png"));
+    };
+
+    QString folder = qEnvironmentVariable("MAGNITE_ASK_CHECK_FILES");
+    if (folder.isEmpty()) {
+        folder = work.path();
+        const auto write = [](QPdfWriter &pdf, const QString &text) {
+            QPainter painter(&pdf);
+            painter.setFont(QFont("Helvetica", 12));
+            painter.drawText(QRect(0, 0, pdf.width(), pdf.height()), Qt::TextWordWrap, text);
+        };
+        // The files are complete once the writers go out of scope, at the end of this block.
+        QPdfWriter lease(folder + "/lease.pdf"), party(folder + "/office-party.pdf"), scan(folder + "/scanned-notice.pdf");
+        write(lease, "Lease agreement.\n\nThe tenant is Maya Rao. The landlord is Peter Lind.\n\nThe monthly rent is 1,450 "
+                     "dollars, due on the 5th of each month.\n\nThe lease ends on 31 March 2028.\n\nPets are not allowed.");
+        write(party, "Office party plan.\n\nThe party is at the Blue Lantern.\n\nThe budget for the party is 900 dollars.");
+        QImage page(600, 800, QImage::Format_RGB32);
+        page.fill(Qt::white);
+        QPainter(&page).drawText(60, 80, "The lift will be closed on 9 May.");
+        QPainter(&scan).drawImage(QRect(0, 0, scan.width(), scan.height()), page);
+    }
+
+    BackendManager manager;
+    manager.setAutoRestart(false);
+    BackendClient client;
+    QObject::connect(&manager, &BackendManager::started, &client, [&] {
+        client.setAuthToken(manager.apiToken());
+        client.setBaseUrl(manager.baseUrl());
+    });
+    BlueprintPreview session(client, nullptr);
+    BlueprintPanel panel(&session);
+    Theme::setDark(true);
+    panel.resize(1280, 800);
+    panel.show();
+    manager.start();
+    if (!check(until([&] { return client.isReady() && session.connected(); }, 60000), "the app is connected to its backend")) {
+        fprintf(stderr, "%s\n", qUtf8Printable(manager.recentLogs()));
+        return failures;
+    }
+
+    // Another document is in Knowledge before the project is made.
+    QString party, partyError;
+    bool added = false;
+    session.addDocument(folder + "/office-party.pdf", [&](int, const QJsonObject &document, const QString &error) {
+        party = document["id"].toString();
+        partyError = error;
+        added = true;
+    });
+    if (!check(until([&] { return added; }, 180000) && !party.isEmpty(), "another PDF is in Knowledge " + partyError)) return failures;
+
+    QMetaObject::invokeMethod(panel.findChild<BlueprintLauncher *>(), "newProjectRequested", Q_ARG(QString, "ask"));
+    const auto reference = qEnvironmentVariable("MAGNITE_ASK_CHECK_MODEL", "huggingface:Qwen--Qwen3-0.6B");
+    QPointer<BlueprintNewProjectDialog> dialog;   // closes and goes once the project is made
+    QComboBox *model = nullptr;
+    const bool ready = until([&] {
+        for (auto *found : panel.findChildren<BlueprintNewProjectDialog *>()) if (found->isVisible()) dialog = found;
+        model = dialog ? dialog->findChild<QComboBox *>("projectModel") : nullptr;
+        return model && model->isVisible() && model->findData(reference) >= 0;
+    }, 20000);
+    if (!check(ready, "New project offers the model " + reference)) return failures;
+    auto *name = dialog->findChild<QLineEdit *>("projectNameField");
+    auto *where = dialog->findChild<QLineEdit *>("projectFolderField");
+    auto *create = dialog->findChild<QPushButton *>("projectCreate");
+    auto *refusal = dialog->findChild<QLabel *>("projectFormError");
+    if (!check(name && where && create && refusal, "the New project fields are there")) return failures;
+    const auto place = work.path() + "/projects/lease";   // never the person's own ~/Magnite
+    name->setText("Lease");
+    where->setText(place);
+    emit where->textEdited(place);
+    model->setCurrentIndex(model->findData(reference));
+    dialog->addFiles({folder + "/scanned-notice.pdf", folder + "/lease.pdf"});
+    create->click();
+    until([&] { return !dialog || !dialog->isVisible() || refusal->isVisible(); }, 180000);
+    if (!check(dialog && dialog->isVisible() && visibleText(*dialog, "It may be a scan") && !QFileInfo::exists(place),
+               "a scanned PDF is refused with the reason, and no project is made")) return failures;
+    capture(*dialog, "ask-live-scan-refused");
+    if (auto *remove = visibleNamed<QPushButton>(*dialog, "Remove scanned-notice.pdf")) remove->click();
+    pump();
+    create->click();
+    auto *input = panel.findChild<QPlainTextEdit *>("workflowInput");
+    auto *start = panel.findChild<QPushButton *>("blueprintStartRun");
+    if (!check(until([&] { return QFileInfo::exists(place) && input && start && input->isVisible(); }, 60000),
+               "without the scan the project is made and opens where the question is typed")) {
+        if (dialog) fprintf(stderr, "%s\n", qUtf8Printable(refusal->text()));
+        return failures;
+    }
+
+    QString workflow;
+    for (const auto &value : session.published())
+        if (value.toObject()["name"] == "Ask my documents") workflow = value.toObject()["id"].toString();
+    if (!check(!workflow.isEmpty(), "the project's workflow is in the library")) return failures;
+    // Loading needs a free stretch of memory; on a small computer a refusal is normal, so it is tried again.
+    const auto ask = [&](const QString &question) {
+        QJsonObject run;
+        for (int attempt = 0; attempt < 15; ++attempt) {
+            if (attempt) pump(3000);
+            QSet<QString> before;
+            for (const auto &known : session.runs(workflow)) before << known.toObject()["id"].toString();
+            input->setPlainText(question);
+            if (!until([&] { return start->isEnabled(); }, 10000)) break;
+            start->click();
+            QString id, refused;
+            until([&] {
+                for (const auto &value : session.runs(workflow))
+                    if (!before.contains(value.toObject()["id"].toString())) id = value.toObject()["id"].toString();
+                for (const auto *label : panel.findChildren<QLabel *>("blueprintError"))
+                    if (label->isVisible() && !label->text().isEmpty()) refused = label->text();
+                return !id.isEmpty() || !refused.isEmpty();
+            }, 20000);
+            if (!id.isEmpty())
+                until([&] {  // the result follows the status a moment later
+                    const auto now = session.run(id);
+                    return now["details"].toBool() && QStringList{"passed", "failed", "cancelled"}.contains(now["status"].toString())
+                        && (now["status"] != "passed" || !now["result"].toObject().isEmpty());
+                }, 120000);
+            run = session.run(id);
+            const auto told = refused + QString::fromUtf8(QJsonDocument(run).toJson(QJsonDocument::Compact));
+            if (run["status"] == "passed" || !told.contains("is needed to load")) {
+                if (run["status"] != "passed") fprintf(stderr, "[ask-documents] %s\n", qUtf8Printable(told.left(1500)));
+                break;
+            }
+            fprintf(stderr, "[ask-documents] not enough free memory yet, trying again\n");
+        }
+        return run;
+    };
+    const auto answer = [](const QJsonObject &run) {
+        return run["result"].toObject()["answer"].toString();
+    };
+    struct Asked { const char *question; const char *expected; };
+    for (const auto &[question, expected] : {Asked{"When does the lease end?", "31 March 2028"}, Asked{"How much is the rent?", "1,450"}}) {
+        const auto run = ask(question);
+        const auto said = answer(run);
+        check(said.contains(expected), QString("\"%1\" is answered: %2").arg(question, said));
+        check(until([&panel, shown = QString(expected)] { return visibleText(panel, shown); }, 5000), "the answer is shown on the Run tab");
+    }
+    capture(panel, "ask-live-answer");
+    const auto other = ask("What is the budget for the office party?");
+    const auto all = QString::fromUtf8(QJsonDocument(other).toJson(QJsonDocument::Compact));
+    check(other["status"] == "passed" && !answer(other).isEmpty() && !answer(other).contains("900") && !all.contains("Blue Lantern"),
+          "a question about the other PDF finds nothing from it: " + answer(other));
+
+    // Opened again from the service, the search still names only the lease.
+    QJsonObject reopened;
+    session.getBlueprint(workflow, true, [&](const auto &graph, const auto &) { reopened = graph; });
+    until([&] { return !reopened.isEmpty(); }, 10000);
+    QJsonArray documents;
+    for (const auto &node : reopened["nodes"].toArray())
+        if (node.toObject()["operation"] == "search") documents = node.toObject()["documents"].toArray();
+    check(documents.size() == 1 && documents.first() != party && BlueprintPreview::warnings(reopened).isEmpty(),
+          "opened again, the search is still limited to the lease, with no warnings");
+    fprintf(stderr, "[ask-documents] %s (%d failures)\n", failures ? "FAIL" : "PASS", failures);
     return failures;
 }

@@ -85,4 +85,5 @@ private:
     bool m_closed = false;
     bool m_folderEdited = false;
     bool m_pending = false;
+    bool m_templatePending = false;   // the template the dialog was opened for has not arrived
 };

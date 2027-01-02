@@ -4,6 +4,8 @@ Break report 2026-11-20: F9 (unreadable text indexed silently), F10 (binary and 
 F11 (no size limit on files), F12 (the same document twice).
 """
 import asyncio
+import contextlib
+import io
 import os
 import shutil
 import tempfile
@@ -104,12 +106,22 @@ class FileIngestTests(IngestTestCase):
 
 
     async def test_a_pdf_without_text_says_it_may_be_a_scan(self):
-        path = self.write("scan.pdf", b"%PDF-1.4")
-        with patch.object(rag, "extract_text", return_value="  "):
-            with self.assertRaises(HTTPException) as ctx:
-                await self.ingest_path(path)
-        self.assertEqual(ctx.exception.status_code, 400)
-        self.assertIn("scan", ctx.exception.detail)
+        from pypdf import PdfWriter
+
+        writer = PdfWriter()
+        writer.add_blank_page(width=612, height=792)     # as a scan reads: a page, and no text on it
+        scan = io.BytesIO()
+        writer.write(scan)
+        path = self.write("scan.pdf", scan.getvalue())
+        for extracted in (None, " \n "):                  # some scanners leave only spaces
+            with self.subTest(extracted=extracted), contextlib.ExitStack() as stack:
+                if extracted is not None:
+                    stack.enter_context(patch("pypdf.PageObject.extract_text", return_value=extracted))
+                with self.assertRaises(HTTPException) as ctx:
+                    await self.ingest_path(path)
+                self.assertEqual(ctx.exception.status_code, 400)
+                self.assertIn("It may be a scan", ctx.exception.detail)
+                self.assertNotIn(path, ctx.exception.detail)
 
 
 class DuplicateTests(IngestTestCase):
