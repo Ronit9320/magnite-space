@@ -14,7 +14,7 @@ from typing import Optional
 from backend.adapters.convert import converted_copy, prune_copies
 from backend.adapters.gguf_fit import misfit, read_tensors
 from backend.adapters.gguf_models import ORIGINAL, base_repo, gguf_model_file, standard_misfit, standard_tensors
-from backend.adapters.schemas import AdapterRecord, gguf_path, is_gguf
+from backend.adapters.schemas import AdapterRecord, adapter_revision, gguf_path, is_gguf
 from backend.adapters.store import AdapterStore
 from backend.inference.engines.base import BaseEngine
 from backend.inference.engines.llamacpp import DEFAULT_CONTEXT, LlamaCppEngine
@@ -331,18 +331,22 @@ class InferenceSupervisor:
             return None
         revision = getattr(self._engine, "loaded_revision", None)
         weights = self._engine.model_ref if revision and self._engine.name == "llamacpp" else self.model_ref
-        return self._engine.name, self.model_ref, self.active_adapter, self._lora, weights, revision
+        offline = getattr(self._engine, "offline_only", False)
+        safe_only = offline and getattr(self._engine, "safetensors_only", False)
+        return self._engine.name, self.model_ref, self.active_adapter, self._lora, weights, revision, offline, safe_only
 
     def _restore(self, previous, *, offline=False) -> None:
         """Best-effort reload of what was loaded before a failed swap; never raises."""
         if previous is None:
             return
-        name, ref, adapter, lora, weights, revision = previous
+        name, ref, adapter, lora, weights, revision, was_offline, safe_only = previous
         try:
             engine = self._engine_for(name, weights, adapter, lora)
             engine.loaded_revision = revision
-            if offline:
+            if offline or was_offline:
                 engine.offline_only = True
+                if name == "torch":
+                    engine.safetensors_only = safe_only
             engine.load()
         except Exception as exc:  # noqa: BLE001
             logger.warning("Could not restore the previous model %s after a failed load: %s", ref, exc)
@@ -350,14 +354,16 @@ class InferenceSupervisor:
         self._engine, self.model_ref, self.active_adapter, self._lora = engine, ref, adapter, lora
 
     def activate_adapter(self, adapter_id: str, cancelled=None, model: str = "",
-                         expected: ExpectedSelection | None = None, expected_revision: str | None = None) -> AdapterRecord:
+                         expected: ExpectedSelection | None = None, expected_revision: str | None = None,
+                         expected_adapter_revision: str | None = None) -> AdapterRecord:
         with self.operation():
             self._check_selection(expected)
             if expected is not None and (not expected_revision or not model):
                 raise ValueError("Guarded activation requires an explicit target and revision")
-            return self._activate_adapter(adapter_id, cancelled, model, expected_revision)
+            return self._activate_adapter(adapter_id, cancelled, model, expected_revision, expected_adapter_revision)
 
-    def _activate_adapter(self, adapter_id: str, cancelled=None, model: str = "", expected_revision=None) -> AdapterRecord:
+    def _activate_adapter(self, adapter_id: str, cancelled=None, model: str = "",
+                          expected_revision=None, expected_adapter_revision=None) -> AdapterRecord:
         """Activate an adapter for inference, restarting the engine.
 
         A PEFT adapter is loaded on top of its base model via transformers + PEFT (the 'torch' engine), or, as a
@@ -370,6 +376,8 @@ class InferenceSupervisor:
         rec = self._adapter_store.get(adapter_id)
         if rec is None:
             raise ValueError(f"Unknown adapter '{adapter_id}'")
+        if expected_adapter_revision is not None and adapter_revision(rec) != expected_adapter_revision:
+            raise ModelChanged("The selected adapter changed.")
         if rec.status != "ready" or not rec.path or not os.path.isdir(rec.path):
             raise ValueError(
                 f"Adapter '{rec.name}' cannot be used (missing files on disk)"

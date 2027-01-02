@@ -44,7 +44,10 @@ class ConfigTests(unittest.TestCase):
             "name: !custom a",
             "name: &a x\n  target_modules: *a",
             "rank: 1\n---\na: b",
-            *["learning_rate: " + s for s in ("true", "NaN", "2e", "0", "1e309", ".nan", "1.1")],
+            *[
+                "learning_rate: " + s
+                for s in ("true", "NaN", "2e", "0", "1e309", "0x1", "0b1", "1_", "0:0.1", ".nan", "1.1")
+            ],
         ]:
             with self.subTest(field=field), self.assertRaises(ValueError):
                 self.read(self.header + "  " + field)

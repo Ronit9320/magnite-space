@@ -836,3 +836,13 @@ class GuardedAdapters(ServiceFixture):
         Path(other.path).unlink()
         self.assertNotIn(rec.id, [m["id"] for m in self.choices()["models"]])
         self.assertGreaterEqual(self.use(model=rec.id).status_code, 400)
+
+    def test_reimported_adapter_is_not_the_confirmed_copy(self):
+        from backend.models.schemas import selection_revision
+        previous = self.choices()["adapter_revision"]
+        replacement = self.add_adapter("second")
+        self.store.upsert(replacement.model_copy(update={"id": "lora"}))
+        reply = self.use("lora", model=self.model.id, expected_revision=selection_revision(self.model),
+                         expected_selection=self.current(), expected_adapter_revision=previous)
+        self.assertEqual(reply.status_code, 409, reply.text)
+        self.assertIs(self.sup._engine, self.working)

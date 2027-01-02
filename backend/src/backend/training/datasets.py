@@ -365,6 +365,8 @@ class DatasetStore:
         return out_path
 
     def _flag(self, rec: DatasetRecord) -> DatasetRecord:
+        if not self.is_linked(rec) and not os.path.isfile(rec.path):
+            return rec.model_copy(update={"missing": True})
         if self.is_linked(rec):
             try:
                 self._linked_files(rec)

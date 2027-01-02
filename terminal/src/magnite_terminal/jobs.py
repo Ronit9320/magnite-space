@@ -20,22 +20,27 @@ class TrainingJob(BaseModel):
 
 
 def diagnostics(value):
-    if isinstance(value, dict):
-        return {
-            k: safe_text(v)
-            if k
-            in ("message", "error", "detail", "error_detail", "error_kind", "error_url", "warning", "reason")
-            and isinstance(v, str)
-            else [safe_text(s) for s in v]
-            if k == "warnings" and isinstance(v, list) and all(isinstance(s, str) for s in v)
-            else diagnostics(v)
-            if k == "history"
-            else v
-            for k, v in value.items()
-        }
-    if isinstance(value, list):
-        return [diagnostics(v) for v in value]
-    return value
+    """Redact worker diagnostics without rewriting names or configuration."""
+    if not isinstance(value, dict):
+        return value
+    result = value.copy()
+    for field in (
+        "message",
+        "error",
+        "detail",
+        "error_detail",
+        "error_kind",
+        "error_url",
+        "warning",
+        "reason",
+    ):
+        if isinstance(value.get(field), str):
+            result[field] = safe_text(value[field])
+    if isinstance(value.get("warnings"), list):
+        result["warnings"] = [safe_text(w) if isinstance(w, str) else w for w in value["warnings"]]
+    if isinstance(value.get("history"), list):
+        result["history"] = [diagnostics(entry) for entry in value["history"]]
+    return result
 
 
 def snapshot(data, expected=None):

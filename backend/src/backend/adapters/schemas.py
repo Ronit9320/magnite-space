@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import json
 from pathlib import Path, PurePosixPath
 
 from pydantic import BaseModel, Field
@@ -33,3 +35,9 @@ def is_gguf(rec: AdapterRecord) -> bool:
 
 def gguf_path(rec: AdapterRecord) -> Path:
     return Path(rec.path) / PurePosixPath(str(rec.meta.get("file") or "")).name
+
+
+def adapter_revision(rec: AdapterRecord) -> str:
+    """Identify an installed copy independently of its remembered inference target."""
+    identity = rec.model_dump(exclude={"meta": {"model"}, "missing": True})
+    return hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()

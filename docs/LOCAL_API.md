@@ -624,7 +624,9 @@ Existing clients can omit these optional request fields.
   unload. On activation also send `model` and `expected_revision`. For a
   GGUF target use its Library ID and revision. For standard adapters on
   their training base send the literal `original`. The adapter models route
-  supplies `original_path` and `original_revision` for verification. An empty
+  supplies `original_path` and `original_revision` for verification. Include
+  its `adapter_revision` as `expected_adapter_revision` to reject an adapter
+  reimported under the same ID at a different installation path. An empty
   `adapter_id` clears the adapter and unloads the engine.
 - Stale selections return HTTP 409 with code `model_changed`. Check status
   again before making a new choice. Busy and runtime-required responses

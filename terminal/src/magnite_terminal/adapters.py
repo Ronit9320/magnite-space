@@ -44,6 +44,7 @@ class Adapters:
         if rec.get("missing") or rec.get("status") != "ready":
             raise Failure(3, "unavailable", "Adapter weights unavailable.")
         targets = rec["targets"]
+        adapter_revision = targets.get("adapter_revision")
         choices = [m["id"] for m in targets["models"]]
         if model is not None:
             base = await Models(self.client).resolve(model)
@@ -51,7 +52,7 @@ class Adapters:
                 raise Failure(
                     2, "incompatible", self.client.display(targets.get("reason") or "Incompatible GGUF base.")
                 )
-            return base["id"], base["path"], base.get("revision"), "llamacpp"
+            return base["id"], base["path"], base.get("revision"), "llamacpp", adapter_revision
         if rec.get("meta", {}).get("format") == "gguf":
             raise Failure(
                 2,
@@ -64,15 +65,21 @@ class Adapters:
             raise Failure(
                 3, "not_found", "Original weights unavailable. Check adapters info for GGUF choices."
             )
-        return "original", targets.get("original_path"), targets.get("original_revision"), "torch"
+        return (
+            "original",
+            targets.get("original_path"),
+            targets.get("original_revision"),
+            "torch",
+            adapter_revision,
+        )
 
     async def activate(self, adapter_id, model=None, *, switch=False, confirm=None):
         if not adapter_id.strip() or adapter_id != adapter_id.strip():
             raise Failure(2, "usage", "Expected an adapter ID.")
         before = await self._selection()
         target = await self._target(adapter_id, model)
-        chosen, path, revision, engine = target
-        if not path or not revision:
+        chosen, path, revision, engine, adapter_revision = target
+        if not path or not revision or not adapter_revision:
             raise Failure(1, "unsupported", "Missing target identity.")
         expected = {
             "active_adapter_id": adapter_id,
@@ -101,6 +108,7 @@ class Adapters:
                     "model": chosen,
                     "expected_selection": before,
                     "expected_revision": revision,
+                    "expected_adapter_revision": adapter_revision,
                 },
             )
         return await self._verify(expected)

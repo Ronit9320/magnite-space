@@ -32,6 +32,7 @@ MAX_METER_CHARS = 1_000_000
 
 
 class AdapterActivateRequest(BaseModel):
+    expected_adapter_revision: str | None = None
     expected_selection: ExpectedSelection | None = None
     expected_revision: str | None = None
     adapter_id: str = ""
@@ -168,7 +169,8 @@ async def set_adapter(body: AdapterActivateRequest, request: Request):
             await request_work(request, lambda cancelled: sup.deactivate_adapter(body.expected_selection))
         else:
             await request_work(request, lambda cancelled: sup.activate_adapter(
-                adapter_id, cancelled, body.model.strip(), body.expected_selection, body.expected_revision))
+                adapter_id, cancelled, body.model.strip(), body.expected_selection, body.expected_revision,
+                body.expected_adapter_revision))
     except ModelChanged as exc:
         return JSONResponse(status_code=409, content={"code": "model_changed", "detail": str(exc)})
     except InferenceBusy as exc:

@@ -47,6 +47,7 @@ class TorchPeftEngine(BaseEngine):
         self._model = None
         self._tokenizer = None
         self.offline_only = offline_only
+        self.safetensors_only = not adapter_path
         self._blueprint_adapter: tuple[str, str] | None = None
 
     @staticmethod
@@ -76,9 +77,10 @@ class TorchPeftEngine(BaseEngine):
             self.model_ref,
             torch_dtype=dtype,
             low_cpu_mem_usage=True,
-            **({"use_safetensors": True, **local} if self.offline_only else {}),
+            **({"use_safetensors": True, **local} if self.offline_only and self.safetensors_only else local),
         ).to(device)
-        peft = PeftModel.from_pretrained(model, self.adapter_path) if self.adapter_path else model
+        adapter_options = {"local_files_only": True} if self.offline_only else {}
+        peft = PeftModel.from_pretrained(model, self.adapter_path, **adapter_options) if self.adapter_path else model
         peft.eval()
 
         self._model = peft

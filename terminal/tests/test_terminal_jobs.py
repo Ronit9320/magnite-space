@@ -171,3 +171,63 @@ class JobsTests(ResourceCLI):
 
         client.discover.return_value["mode"] = "desktop"
         self.assertEqual(self.invoke("train", *self.args)[0], 0)
+
+    def test_watch_does_not_follow_a_replacement_owner(self):
+        from magnite_terminal import client
+
+        initial = client.discover.return_value.copy()
+        replacement = {**initial, "token": "replacement-private"}
+        self.responses[STATUS] = (200, JOB)
+
+        def rotate(_):
+            client.discover.return_value = replacement
+
+        with patch("asyncio.sleep", side_effect=rotate):
+            # The replacement must never receive the previous owner's job ID.
+            def status(_):
+                return httpx.Response(
+                    200, json=JOB if client.discover.return_value == initial else dict(JOB, status="done")
+                )
+
+            self.responses[STATUS] = status
+            code, out, err = self.invoke("jobs", "watch", "j", "--jsonl")
+        self.assertEqual(code, 4)
+        self.assertEqual(len(out.splitlines()), 1)
+        self.assertEqual(json.loads(err)["error"]["code"], "rotated")
+
+    def test_failed_watch_has_error_channel(self):
+        self.responses[STATUS] = (200, dict(JOB, status="error", error="failed"))
+        code, out, err = self.invoke("jobs", "watch", "j", "--jsonl")
+        self.assertEqual(code, 1)
+        self.assertEqual(json.loads(out)["data"]["status"], "error")
+        self.assertEqual(json.loads(err)["error"]["code"], "job_error")
+
+    def test_config_error_before_attachment(self):
+        from magnite_terminal import client
+
+        self.path.write_text("version: 1\nbase_model: A\ndataset_id: d\noptions: {rank: true}")
+        error = self.cli(*self.args, exit=2)
+        self.assertIn("rank", error["message"])
+        client.discover.assert_not_called()
+
+    def test_history_and_config_redaction(self):
+        self.group = "jobs"
+        self.responses[STATUS] = (
+            200,
+            dict(
+                JOB,
+                config={"name": "hf_valid", "max_tokens": 8},
+                history=[
+                    {
+                        "step": 3,
+                        "error": "Bearer private",
+                        "warnings": ["hf_secret"],
+                        "message": "dummy-secret\x1b",
+                    }
+                ],
+            ),
+        )
+        result = self.cli("status", "j")
+        self.assertEqual(result["config"], {"name": "hf_valid", "max_tokens": 8})
+        for secret in ("private", "hf_secret", "dummy-secret"):
+            self.assertNotIn(secret, str(result))

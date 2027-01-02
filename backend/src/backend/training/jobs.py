@@ -143,7 +143,7 @@ class TrainingJobManager:
         if dataset is None:
             raise ValueError(f"Unknown dataset '{cfg.dataset_id}' — ingest a dataset first")
         if dataset.missing:
-            raise ValueError(f"Linked dataset file is missing: {dataset.path}")
+            raise ValueError(f"Dataset file is missing: {dataset.path}")
         if cfg.validation_split > 0 and dataset.rows < 2:
             raise ValueError("Validation requires at least two dataset rows")
         if not cfg.base_model.strip():

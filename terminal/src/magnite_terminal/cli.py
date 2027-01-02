@@ -67,6 +67,8 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if getattr(args, "unavailable", False):
             parser.error(f"{args.command} is unavailable in this build")
+        if hasattr(args, "prepare"):
+            args.prepare(args)
         if hasattr(args, "read_only"):
             from .client import attached
 

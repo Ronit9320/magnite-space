@@ -34,7 +34,7 @@ def response_data(response, *tokens, exact=False):
     try:
         raw = response.json()
         data = sanitize(raw, *tokens)
-    except (ValueError, RecursionError):
+    except (ValueError, RecursionError, httpx.ResponseNotRead):
         if response.is_success:
             raise Failure(1, "invalid_response", "Invalid backend response.") from None
         data = None
@@ -169,7 +169,7 @@ class Client:
             raise Failure(2, "destination", "Output already exists.") from None
         except PermissionError:
             raise Failure(5, "permission", "Cannot write export.") from None
-        except (OSError, zipfile.BadZipFile, RuntimeError, EOFError, zlib.error):
+        except (OSError, ValueError, zipfile.BadZipFile, RuntimeError, EOFError, zlib.error):
             raise Failure(1, "invalid_archive", "Cannot save a verified adapter archive.") from None
 
 

@@ -217,6 +217,7 @@ If submission loses its response, check jobs list and status for the time,
 base, dataset and name before deciding whether to submit again. Possible
 matches are suggestions. The CLI never repeats the submission automatically.
 
+Watch stays attached to one backend owner and stops if it changes.
 Watch emits changed snapshots about once a second. Each JSONL line is a
 version 1 data envelope. History is bounded to 1,000 entries and some steps
 lack metrics. Watch exits 0 for done, 1 for error or cancellation, 3 for a

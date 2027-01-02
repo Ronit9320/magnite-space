@@ -29,6 +29,7 @@ class AdaptersTests(ResourceCLI):
         }
         self.options = {
             "original": "ready",
+            "adapter_revision": "adapter-v1",
             "original_path": "/hf_two",
             "original_revision": "orig",
             "models": [{"id": "local:b", "name": "B"}],
@@ -82,6 +83,7 @@ class AdaptersTests(ResourceCLI):
         self.assertEqual([b["model"] for b in posts], ["original", "local:b", "local:b"])
         self.assertEqual(posts[1]["expected_selection"]["loaded_model"], "/hf_two")
         self.assertEqual(posts[2]["expected_revision"], "r")
+        self.assertEqual(posts[0]["expected_adapter_revision"], "adapter-v1")
         self.cli("remove", "p", "--yes", exit=6)
         self.cli("clear")
         self.cli("clear")
@@ -128,6 +130,10 @@ class AdaptersTests(ResourceCLI):
         self.export(data, extra=1)
         self.export(data, extra=-1)
         self.export(b"not zip")
+        damaged = io.BytesIO()
+        with zipfile.ZipFile(damaged, "w") as archive:
+            archive.writestr("é", b"x")
+        self.export(damaged.getvalue().replace("é".encode(), b"\xff\xff"))
         self.export(data.replace(b"weights", b"changed", 1))
         with patch("zipfile.ZipFile.testzip", side_effect=KeyboardInterrupt):
             from magnite_terminal.cli import main
@@ -149,3 +155,13 @@ class AdaptersTests(ResourceCLI):
         self.assertEqual(self.calls[-1][-1], {"path": str(self.dest.resolve())})
         self.responses[key] = (409, {"detail": "duplicate"})
         self.cli("import", str(self.dest), exit=6)
+
+    def test_unbuffered_missing_export(self):
+        class Missing(httpx.AsyncByteStream):
+            async def __aiter__(self):
+                yield b'{"detail":"Gone"}'
+
+        self.responses[EXPORT] = (200, {"download_path": PATH, "size_bytes": 1, "id": "p"})
+        self.responses["GET", PATH] = lambda _: httpx.Response(404, stream=Missing())
+        self.cli("export", "p", "--out", str(self.dest), exit=3)
+        self.assertEqual(list(self.dest.parent.iterdir()), [])

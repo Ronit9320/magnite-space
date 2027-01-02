@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field
 
 from .files import exclusive_output
 
@@ -31,15 +31,6 @@ class Options(Strict):
     warmup_ratio: float = Field(0.03, ge=0, le=1)
     max_length: int = Field(512, ge=8, le=8192)
     seed: int = Field(42, ge=0, le=2**32 - 1)
-
-    @field_validator("learning_rate", mode="before")
-    @classmethod
-    def decimal(cls, v):
-        if isinstance(v, str) and re.fullmatch(
-            r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?", v
-        ):
-            return float(v)
-        return v
 
 
 class TrainingConfig(Options):
@@ -77,10 +68,17 @@ class Loader(yaml.SafeLoader):
 
     def construct_mapping(self, node, deep=False):
         seen = set()
-        for key, _ in node.value:
+        for key, value in node.value:
             if key.tag != "tag:yaml.org,2002:str" or key.value in seen:
                 raise ValueError("Expected unique string keys")
             seen.add(key.value)
+            # Check the spelling before PyYAML interprets hex, sexagesimal or separators.
+            if key.value == "learning_rate":
+                if not isinstance(value, yaml.ScalarNode) or not re.fullmatch(
+                    r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?", value.value
+                ):
+                    raise ValueError("Expected decimal learning rate")
+                value.tag = "tag:yaml.org,2002:float"
         return super().construct_mapping(node, deep)
 
 

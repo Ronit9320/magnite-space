@@ -70,6 +70,8 @@ def _training_setup() -> None:
 
 @training_router.post("/start", response_model=TrainingJob, status_code=202)
 def start_training(cfg: TrainingConfig):
+    if cfg.expected_revision:
+        _available_dataset(cfg.dataset_id)
     try:
         job = _get_manager().start(cfg)
     except TrainingTargetChanged as exc:
@@ -95,20 +97,28 @@ def _start_warnings() -> list[str]:
     return []
 
 
+def _available_dataset(dataset_id: str) -> DatasetRecord:
+    dataset = _get_datasets().get(dataset_id)
+    if dataset is None or dataset.missing:
+        raise HTTPException(status_code=404, detail="Registered dataset unavailable")
+    return dataset
+
+
 @training_router.post("/estimate")
 def training_estimate(cfg: TrainingConfig):
+    base = None
     if cfg.expected_revision is not None:
         try:
-            guarded_base(cfg)
+            base = guarded_base(cfg)
         except TrainingTargetChanged as exc:
             return JSONResponse(status_code=409, content={"code": "model_changed", "detail": str(exc)})
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
     from backend.training.estimates import estimate
-    dataset = _get_datasets().get(cfg.dataset_id)
+    dataset = _available_dataset(cfg.dataset_id) if cfg.expected_revision else _get_datasets().get(cfg.dataset_id)
     if dataset is None:
         raise HTTPException(status_code=400, detail="Select an imported dataset")
-    return estimate(cfg, dataset.rows, _get_manager().list())
+    return estimate(cfg, dataset.rows, _get_manager().list(), guarded_path=base)
 
 
 @training_router.get("/telemetry")

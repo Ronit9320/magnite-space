@@ -9,7 +9,11 @@ def register(groups):
     actions = groups.add_parser("jobs", help="Monitor training").add_subparsers(dest="action", required=True)
     for action in ("list", "status", "watch", "cancel"):
         parser = attached_command(
-            actions, action, action.capitalize() + " training jobs", run, read_only=action != "cancel"
+            actions,
+            action,
+            action.capitalize() + " training jobs",
+            run,
+            read_only=action in ("list", "status"),
         )
         if action != "list":
             parser.add_argument("id")
@@ -46,7 +50,9 @@ async def run(args, client):
             data = job.model_dump()
             emit(data, args.jsonl, lines(data))
             sys.stdout.flush()
-        return 0 if job.status == "done" else 1
+        if job.status != "done":
+            raise Failure(1, "job_" + job.status, data.get("error") or f"Training {job.status}.")
+        return 0
     if args.action == "list":
         data = await jobs.list()
         emit(data, args.json, ((j["id"], f"{j['status']}  {j.get('name', '')}") for j in data))
