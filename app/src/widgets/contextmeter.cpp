@@ -122,8 +122,8 @@ private:
 };
 
 // The ring, opened up: on hover the chip grows into a card with a large dial and what fills the context.
-// It is drawn inside the window rather than as a popup, so it takes no focus and cannot be misplaced, and it
-// lets the mouse through: leaving the chip is what closes it.
+// It is drawn inside the window rather than as a popup, so it takes no focus and cannot be misplaced. It stays
+// open while the pointer is on the chip or anywhere on the card.
 class ContextCard : public QWidget {
 public:
     struct Row { QString name, value; QColor mark; };
@@ -136,7 +136,6 @@ public:
 
     explicit ContextCard(QWidget *ring) : QWidget(ring->window()), m_ring(ring), m_growth(this, [this](qreal) { place(); }) {
         setObjectName("contextCard");
-        setAttribute(Qt::WA_TransparentForMouseEvents);
         setFocusPolicy(Qt::NoFocus);
         hide();
     }
@@ -277,6 +276,15 @@ ContextMeter::ContextMeter(QObject *parent) : QObject(parent) {
     m_hover->setSingleShot(true);
     m_hover->setInterval(120);
     connect(m_hover, &QTimer::timeout, this, &ContextMeter::openDetails);
+    // The card opens over the chip, so the pointer changes hands between them; only when it is on neither for
+    // a moment does the card close.
+    m_leave = new QTimer(this);
+    m_leave->setSingleShot(true);
+    m_leave->setInterval(180);
+    connect(m_leave, &QTimer::timeout, this, [this] {
+        if (!m_card || (m_ring && m_ring->underMouse()) || m_card->underMouse()) return;
+        static_cast<ContextCard *>(m_card.data())->close();
+    });
 
     m_bar = new QWidget;
     m_bar->setObjectName("contextBar");
@@ -314,20 +322,27 @@ ContextMeter::~ContextMeter() {
 }
 
 bool ContextMeter::eventFilter(QObject *watched, QEvent *event) {
-    if (watched == m_ring) {
+    if (m_card && watched == m_card) {
+        if (event->type() == QEvent::Enter) {
+            m_leave->stop();
+            openDetails();   // it may have been on its way out
+        } else if (event->type() == QEvent::Leave) {
+            m_leave->start();
+        }
+    } else if (watched == m_ring) {
         switch (event->type()) {
-        case QEvent::Enter: m_hover->start(); break;
+        case QEvent::Enter: m_leave->stop(); m_hover->start(); break;
         case QEvent::FocusIn: {   // reached with Tab; a window that merely opens with it focused shows nothing
             const auto reason = static_cast<QFocusEvent *>(event)->reason();
             if (reason == Qt::TabFocusReason || reason == Qt::BacktabFocusReason) openDetails();
             break;
         }
         case QEvent::Leave:
-            m_hover->stop();
-            [[fallthrough]];
         case QEvent::FocusOut:
+            m_hover->stop();
+            m_leave->start();
+            break;
         case QEvent::Hide:
-            if (event->type() == QEvent::FocusOut && m_ring->underMouse()) break;
             m_hover->stop();
             if (m_card) static_cast<ContextCard *>(m_card.data())->close();
             break;
@@ -339,7 +354,10 @@ bool ContextMeter::eventFilter(QObject *watched, QEvent *event) {
 
 void ContextMeter::openDetails() {
     if (!m_ring || !m_hasUsage || !m_ring->isVisible()) return;
-    if (!m_card) m_card = new ContextCard(m_ring);
+    if (!m_card) {
+        m_card = new ContextCard(m_ring);
+        m_card->installEventFilter(this);
+    }
     refreshCard();
     static_cast<ContextCard *>(m_card.data())->open();
 }

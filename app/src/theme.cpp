@@ -104,7 +104,8 @@ QString tintSvg(const QString &svg, const QColor &color) {
     // Guard: some Lucide builds emit currentcolor lowercase.
     out.replace("stroke='currentColor'", "stroke='" + hex + "'");
     out.replace("stroke=\"currentcolor\"", "stroke=\"" + hex + "\"");
-    // Any fill an icon happens to carry is hardcoded; leave untouched.
+    out.replace("fill=\"currentColor\"", "fill=\"" + hex + "\"");   // a solid shape in the icon's own colour
+    // Any other fill an icon happens to carry is hardcoded; leave untouched.
     out.replace("#F1EFE7", hex);
     return out;
 }

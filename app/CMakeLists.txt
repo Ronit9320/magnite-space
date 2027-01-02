@@ -148,6 +148,12 @@ set(MAGNITE_SOURCES
     src/widgets/modelchip.h
     src/widgets/searchfield.cpp
     src/widgets/searchfield.h
+    src/widgets/livereply.cpp
+    src/widgets/livereply.h
+    src/widgets/workflowtabs.cpp
+    src/widgets/workflowtabs.h
+    src/widgets/panelresizer.cpp
+    src/widgets/panelresizer.h
     src/widgets/popupstyle.cpp
     src/widgets/popupstyle.h
     src/widgets/replyview.cpp

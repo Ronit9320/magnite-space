@@ -1,3 +1,4 @@
+#include "widgets/panelresizer.h"
 #include "widgets/settingswindow.h"
 #include "linkedlabel.h"
 #include "textformat.h"
@@ -370,7 +371,7 @@ void TrainingPanel::setupUi() {
     body->addWidget(m_center,1);
     m_inspectorScroll=new QScrollArea(m_body); m_inspectorScroll->setObjectName("trainingInspectorScroll");
     m_inspectorScroll->setWidgetResizable(true); m_inspectorScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    m_inspectorScroll->setFixedWidth(260);
+    new PanelResizer(m_inspectorScroll,Qt::LeftEdge,"trainingInspector",{260,230,460,420});
     m_inspectorScroll->setWidget(buildInspector());
     body->addWidget(m_inspectorScroll);
     root->addWidget(m_body,1);
@@ -789,6 +790,13 @@ void TrainingPanel::showComparison(bool open) {
     m_compareAction->setProperty("active",open);
     if (open && !wasOpen && m_compareA->currentIndex()<=0) followDisplayedRunInComparison();
     if (open) updateComparison();
+    noteShownRun();
+}
+
+QString TrainingPanel::shownRun() const { return m_center && m_center->currentIndex()==1 ? QString() : m_displayedJob["id"].toString(); }
+
+void TrainingPanel::noteShownRun() {
+    if (const QString run=shownRun(); run!=m_lastShownRun) { m_lastShownRun=run; emit shownRunChanged(); }
 }
 
 void TrainingPanel::updatePageState() {
@@ -808,7 +816,8 @@ void TrainingPanel::updatePageState() {
 void TrainingPanel::updateResponsiveLayout() {
     if (!m_runsColumn || !m_inspector) return;
     const bool wide=width()>=1060;
-    m_runsColumn->setFixedWidth(wide?280:220);
+    if (!m_runsResizer) m_runsResizer=new PanelResizer(m_runsColumn,Qt::RightEdge,"trainingRuns",{280,190,460,420});
+    m_runsResizer->setNormal(wide?280:220);
     if (wide==m_wideLayout && (wide ? m_inspectorScroll->widget()==m_inspector : m_runLayout->indexOf(m_inspector)>=0)) return;
     m_wideLayout=wide;
     if (wide) {
@@ -824,7 +833,7 @@ void TrainingPanel::updateResponsiveLayout() {
 }
 
 void TrainingPanel::clearRunView() {
-    m_displayedJob={};
+    m_displayedJob={}; noteShownRun();
     m_runName->setText({}); m_runMeta->clear(); m_runMeta->setToolTip({}); UiKit::setBadge(m_badge,{},"muted"); m_badge->hide();
     m_timeLabel->setText("Time left"); m_lossTitle->setText(TrainingFormat::lossLabel("running"));
     for (auto *note : m_statNotes) note->clear();
@@ -1441,7 +1450,7 @@ void TrainingPanel::displayJob(const QJsonObject &job) {
 
 void TrainingPanel::renderJob(const QJsonObject &job) {
     const bool sameJob=!m_displayedJob.isEmpty() && m_displayedJob.value("id")==job["id"];
-    m_displayedJob=job; recordJobEvents(job);
+    m_displayedJob=job; recordJobEvents(job); noteShownRun();
     const auto precision=job["config"].toObject()["quantization"].toString("none");
     const auto config=job["config"].toObject();
     {

@@ -105,6 +105,7 @@ MessageRow::MessageRow(ChatBubble::Role role, ChatTree::NodeId node, const QStri
     }
     column->addWidget(m_lineHost);
     if (m_actionsRow) {
+        connect(m_bubble, &ChatBubble::grew, this, [this] { if (m_bubble->settled()) updateActionsRow(); });
         column->addWidget(m_actionsRow);
         m_actionsRow->hide();
     }
@@ -263,7 +264,8 @@ void MessageRow::updateCopyButton() {
 
 void MessageRow::updateActionsRow() {
     if (!m_actionsRow) return;
-    m_actionsRow->setVisible(!m_copyButton->isHidden() || !m_retryButton->isHidden() || !m_switcher->isHidden());
+    // Not under a reply whose last words are still coming in: it would be pushed down by them.
+    m_actionsRow->setVisible(m_bubble->settled() && (!m_copyButton->isHidden() || !m_retryButton->isHidden() || !m_switcher->isHidden()));
 }
 
 void MessageRow::copyReply() {

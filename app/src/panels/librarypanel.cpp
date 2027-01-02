@@ -8,6 +8,7 @@
 #include "panels/modelcard.h"
 #include "panels/modelspanel.h"
 #include "modelfacts.h"
+#include "widgets/panelresizer.h"
 #include "widgets/chathistorylist.h"
 #include "widgets/progressbar.h"
 #include "textformat.h"
@@ -260,7 +261,7 @@ LibraryPanel::LibraryPanel(ModelsPanel *models, QWidget *parent)
     // Left: the sections, and the storage card pinned at the bottom.
     auto *side = new QWidget(this);
     side->setObjectName("librarySide");
-    side->setFixedWidth(184);
+    new PanelResizer(side, Qt::RightEdge, "librarySections", {184, 160, 300, 380});
     auto *sideLayout = new QVBoxLayout(side);
     sideLayout->setContentsMargins(10, 10, 10, 12);
     sideLayout->setSpacing(8);
@@ -387,7 +388,8 @@ LibraryPanel::LibraryPanel(ModelsPanel *models, QWidget *parent)
     detailScroll->setFrameShape(QFrame::NoFrame);
     detailScroll->setWidgetResizable(true);
     detailScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    detailScroll->setFixedWidth(kDetailWidth);
+    auto *detailResizer = new PanelResizer(detailScroll, Qt::LeftEdge, "libraryDetail", {kDetailWidth, 260, 520, 380});
+    detailResizer->onChanged([this](int) { layoutActions(); });
     m_detail = new QWidget;
     m_detail->setObjectName("libraryDetail");
     auto *detail = new QVBoxLayout(m_detail);
@@ -1413,7 +1415,7 @@ void LibraryPanel::layoutActions() {
     // One row (wide main action, second action, ⋯) when it fits the pane; otherwise the main action
     // gets its own row and the others go under it.
     if (!m_actions) return;
-    const int room = kDetailWidth - 36;
+    const int room = (m_detailScroll ? m_detailScroll->minimumWidth() : kDetailWidth) - 36;
     const int need = m_primary->sizeHint().width() + (m_secondary->isHidden() ? 0 : m_secondary->sizeHint().width() + 8) +
                      (m_more->isHidden() ? 0 : 32 + 8);
     const bool wrap = need > room;

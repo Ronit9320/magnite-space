@@ -4,6 +4,7 @@
 #include "testing/toolmode_tests.h"
 #include "testing/attachment_tests.h"
 #include "testing/chatui_tests.h"
+#include "widgets/motion.h"
 #include "widgets/replyview.h"
 #include "testing/blueprint_editor_tests.h"
 #include "testing/modelhub_tests.h"
@@ -4765,7 +4766,7 @@ int runUiCheck(const QString &captures) {
         QMetaObject::invokeMethod(&chat,"onClearChat",Qt::DirectConnection);
         chat.show(); pump();
         auto *input=chat.findChild<QPlainTextEdit *>("chatInput"); auto *statusLine=chat.findChild<QLabel *>("statusLabel");
-        auto *sendButton=chat.findChild<QPushButton *>("primaryBtn"); auto *stopButton=button(&chat,"Stop"); auto *ring=chat.findChild<QWidget *>("contextRing");
+        auto *sendButton=chat.findChild<QPushButton *>("primaryBtn"); auto *stopButton=chat.findChild<QPushButton *>("chatStop"); auto *ring=chat.findChild<QWidget *>("contextRing");
         auto *tokensSpin=chat.findChild<QSpinBox *>();
         check(input && statusLine && sendButton && stopButton && ring && tokensSpin,"compaction checks can find the chat controls");
         if (input && statusLine && sendButton && stopButton && ring && tokensSpin) {
@@ -4777,6 +4778,7 @@ int runUiCheck(const QString &captures) {
                 const int n=fixture.chatRequests.size();
                 input->setPlainText(text); pump(20); sendButton->click();
                 const bool sent=waitUntil([&]{ return fixture.chatRequests.size()>n && sendButton->accessibleName()=="Send"; });
+                waitUntil([&]{ bool settled=true; for (auto *bubble : chat.findChildren<ChatBubble *>()) settled&=bubble->settled(); return settled; });   // the last words come in
                 pump(150); return sent;
             };
             auto json=[](const QStringList &list) { return QJsonDocument::fromJson(list.value(list.size()-1).toUtf8()).object(); };
@@ -5362,6 +5364,40 @@ int runUiCheck(const QString &captures) {
                 check(text && text->codeTexts()==QStringList{"code line one\ncode line two"} && mine && mine->textFormat()==Qt::PlainText,"replies render Markdown while the user's message stays plain text");
                 check(text && text->document()->size().height()<=text->height()+1,"the Markdown reply is sized to its rendered height, nothing is clipped");
                 if (!captures.isEmpty()) { QDir().mkpath(captures); chat.grab().save(QDir(captures).filePath("chat-markdown.png")); }
+            }
+            {   // A reply that arrives in pieces: the view goes along with it until the reader scrolls up.
+                const QList<MessageRow *> before=rows();
+                fixture.chatReply="Once."; fixture.holdChat=true; fixture.chatSocket.clear();
+                input->setPlainText("a long story"); pump(20); sendButton->click();
+                check(waitUntil([&]{ return fixture.chatSocket && sendButton->accessibleName()=="Responding…"; }) && stopButton->isVisible() && !sendButton->isVisible(),"Stop takes Send's place while a reply is written");
+                check(rows().mid(0,before.size())==before,"sending leaves the messages above as they are");
+                auto *bubble=rows().last()->bubble();
+                auto *scroll=qobject_cast<QScrollArea *>(rows().last()->parentWidget()->parentWidget()->parentWidget());
+                auto *bar=scroll ? scroll->verticalScrollBar() : nullptr; auto *jump=chat.findChild<QPushButton *>("chatJumpToEnd");
+                check(bar && jump && jump->isHidden(),"the transcript and its button are found");
+                if (bar && jump && fixture.chatSocket) {
+                    const auto say=[&](const QString &text) { fixture.chatSocket->write("data: "+QJsonDocument(QJsonObject{{"delta",text}}).toJson(QJsonDocument::Compact)+"\n\n"); fixture.chatSocket->flush(); };
+                    const QString paragraph="\n\nThe keeper climbed the stairs again that night, one hand on the cold rail, and counted the boats as they came home.";
+                    int leap=0, last=bar->value(); bool behind=false; double slowest=0;
+                    const auto watch=QObject::connect(bar,&QScrollBar::valueChanged,&chat,[&](int value){ leap=qMax(leap,value-last); behind|=value<last; last=value; });
+                    for (int i=0;i<14;++i) { say(paragraph); QElapsedTimer step; for (int k=0;k<6;++k) { step.start(); QApplication::processEvents(QEventLoop::AllEvents,20); slowest=qMax(slowest,step.nsecsElapsed()/1e6); pump(12); } }
+                    check(waitUntil([&]{ return bar->value()==bar->maximum() && bar->maximum()>200; }) && !behind,"the view goes along with a reply as it grows");
+                    check(MotionValue::reduced() || leap<90,QString("in small steps (at most %1 px, slowest turn %2 ms)").arg(leap).arg(slowest,0,'f',1));
+                    bar->triggerAction(QAbstractSlider::SliderPageStepSub); pump(60);
+                    const int reading=bar->value(); QObject::disconnect(watch);
+                    for (int i=0;i<4;++i) { say(paragraph); pump(80); }
+                    check(bar->value()==reading,"it stays where the reader scrolled to");
+                    check(jump->isVisible(),"a button leads back to the end");
+                    if (!captures.isEmpty()) chat.grab().save(QDir(captures).filePath("chat-stream-scrolled-up.png"));
+                    jump->click();
+                    check(waitUntil([&]{ return bar->value()==bar->maximum(); }) && jump->isHidden(),"and it does");
+                    say(paragraph); pump(300);
+                    check(waitUntil([&]{ return bar->value()==bar->maximum(); }),"and the view goes along again");
+                    fixture.chatSocket->write("data: {\"done\":true}\n\n"); fixture.chatSocket->disconnectFromHost();
+                    check(waitUntil([&]{ return bubble->settled() && sendButton->isVisible(); }) && bubble->text().count("keeper")==19,"the finished reply has all of the text and Send is back");
+                    check(waitUntil([&]{ return bar->value()==bar->maximum(); }),"with its end in view");
+                }
+                fixture.holdChat=false; fixture.chatSocket.clear();
             }
             QMetaObject::invokeMethod(&chat,"onClearChat",Qt::DirectConnection); pump(100);
             input->clear();

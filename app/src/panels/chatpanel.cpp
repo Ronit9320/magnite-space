@@ -1,4 +1,6 @@
 #include "appstate.h"
+#include "widgets/motion.h"
+#include "widgets/panelresizer.h"
 #include "widgets/spinbox.h"
 #include <QPlainTextEdit>
 #include <QTime>
@@ -35,6 +37,8 @@
 #include "widgets/shortcuts.h"
 #include <QStyle>
 #include <QHash>
+#include <cmath>
+#include <utility>
 #include "widgets/toggleswitch.h"
 #include "widgets/combobox.h"
 #include "widgets/modelpicker.h"
@@ -153,8 +157,6 @@ ChatPanel::ChatPanel(QWidget *parent)
     , m_statusLabel(nullptr)
     , m_streamBubble(nullptr)
     , m_streaming(false)
-    , m_cursorTimer(nullptr)
-    , m_cursorVisible(false)
 {
     setupUi();
     showBlankChat();
@@ -201,7 +203,7 @@ void ChatPanel::setupUi() {
     auto *chatColumn = new QWidget(this);
     chatColumn->setObjectName("chatColumn");
     m_column = new QVBoxLayout(chatColumn);
-    m_column->setContentsMargins(32, 18, 32, 20);
+    m_column->setContentsMargins(0, 18, 0, 20);   // the divider runs edge to edge; what is above and below it is inset
     m_column->setSpacing(8);
     m_shell->addWidget(chatColumn, 1);
 
@@ -212,7 +214,7 @@ void ChatPanel::setupUi() {
     m_modelToolbar->setFixedHeight(kHeaderHeight);
     auto *toolbar = new QHBoxLayout(m_modelToolbar);
     m_headerLayout = toolbar;
-    toolbar->setContentsMargins(0, 0, 0, 0);
+    toolbar->setContentsMargins(kGutter, 0, kGutter, 0);
     toolbar->setSpacing(6);
     m_titleButton = new TitleButton(m_modelToolbar);
     m_titleButton->setObjectName("chatTitleMenu");
@@ -268,18 +270,22 @@ void ChatPanel::setupUi() {
     auto *headerRule = UiKit::hairline(Qt::Horizontal, this);
     headerRule->setProperty("chatHeaderRule", true);
     m_column->addWidget(headerRule);
+    auto *inset = new QVBoxLayout;
+    inset->setContentsMargins(kGutter, 0, kGutter, 0);
+    inset->setSpacing(8);
+    m_column->addLayout(inset, 1);
     m_toolModelStatus = new QLabel(this);
     m_toolModelStatus->setObjectName("cardMeta");
     m_toolModelStatus->setTextFormat(Qt::PlainText);
     m_toolModelStatus->setWordWrap(true);
     m_toolModelStatus->hide();
-    m_column->addWidget(m_toolModelStatus);
+    inset->addWidget(m_toolModelStatus);
     m_chatAdapter = new QLabel(this);
     m_chatAdapter->setObjectName("cardMeta");
     m_chatAdapter->setTextFormat(Qt::PlainText);
     m_chatAdapter->setWordWrap(true);
     m_chatAdapter->hide();
-    m_column->addWidget(m_chatAdapter);
+    inset->addWidget(m_chatAdapter);
 
     connect(m_settingsToggle, &QPushButton::toggled, this, [this](bool open) {
         if (open) m_knowledgeToggle->setChecked(false);
@@ -290,7 +296,7 @@ void ChatPanel::setupUi() {
 
     m_workspace = new QHBoxLayout;
     m_workspace->setSpacing(12);
-    m_column->addLayout(m_workspace, 1);
+    inset->addLayout(m_workspace, 1);
     m_chatContents = new QStackedWidget(this);
     auto *regularChat = new QWidget;
     auto *layout = new QVBoxLayout(regularChat);
@@ -342,7 +348,7 @@ void ChatPanel::setupUi() {
     // A readable, centered conversation column, without a permanent inspector.
     auto *centerRow = new QHBoxLayout();
     auto *column = new QWidget(this);
-    column->setMaximumWidth(840);
+    m_conversationColumn = column;
     auto *conversation = new QVBoxLayout(column);
     conversation->setContentsMargins(12, 0, 12, 0);
     conversation->setSpacing(12);
@@ -355,8 +361,23 @@ void ChatPanel::setupUi() {
     m_chatScroll->setFrameShape(QFrame::NoFrame);
     m_chatScroll->viewport()->setAutoFillBackground(false);
     m_chatScroll->setMinimumHeight(180);
+    // New text is followed until the reader scrolls up, and again once they are back at the end.
     connect(m_chatScroll->verticalScrollBar(),&QScrollBar::valueChanged,this,[this](int value) {
-        m_followOutput = value >= m_chatScroll->verticalScrollBar()->maximum()-24;
+        if (m_ownScroll) return;
+        const bool up = value < std::exchange(m_lastScroll, value);
+        m_followOutput = value >= m_chatScroll->verticalScrollBar()->maximum() - (up ? 1 : 24);
+        if (!m_followOutput) m_glide->stop();
+        updateJumpButton();
+    });
+    connect(m_chatScroll->verticalScrollBar(), &QScrollBar::rangeChanged, this, [this] { updateJumpButton(); });
+    m_glide = new QTimer(this);
+    m_glide->setInterval(16);
+    m_glide->setTimerType(Qt::PreciseTimer);
+    connect(m_glide, &QTimer::timeout, this, [this] {
+        const auto *bar = m_chatScroll->verticalScrollBar();
+        const int left = bar->maximum() - bar->value();
+        if (left > 0) scrollTo(bar->value() + qMax(1, int(std::ceil(left * 0.2))));
+        else if (!m_streamBubble || m_streamBubble->settled()) m_glide->stop();
     });
     m_chatHost = new QWidget(this);
     m_chatLayout = new QVBoxLayout(m_chatHost);
@@ -427,6 +448,22 @@ void ChatPanel::setupUi() {
     m_chatScroll->setWidget(m_chatHost);
     conversation->addWidget(m_chatScroll, 1);
     EdgeScrollBar::attach(m_chatScroll);
+    m_jump = new Button(column);
+    m_jump->setObjectName("chatJumpToEnd");
+    m_jump->setProperty("themeIcon", "arrow-down");
+    m_jump->setIcon(Theme::coloredIcon("arrow-down", QColor(Theme::textSecondary()), 16));
+    m_jump->setIconSize(QSize(16, 16));
+    m_jump->setFixedSize(34, 34);
+    m_jump->setProperty("roundSend", true);
+    m_jump->setProperty("floating", true);
+    m_jump->setCursor(Qt::PointingHandCursor);
+    m_jump->setAccessibleName("Go to the latest message");
+    m_jump->setToolTip("Go to the latest message");
+    m_jump->hide();
+    connect(m_jump, &QPushButton::clicked, this, [this] {
+        scrollToBottom(true);
+        m_jump->hide();
+    });
 
     auto *composer = Surface::card(this);
     composer->parentWidget()->setObjectName("chatComposer");
@@ -486,15 +523,25 @@ void ChatPanel::setupUi() {
     actions->addStretch();
     m_meter = new ContextMeter(this);
     m_headerLayout->insertWidget(m_headerLayout->indexOf(m_settingsToggle), m_meter->ring());
-    m_stopButton = new Button("Stop", this);
+    // Stop takes Send's place while there is something to stop.
+    m_stopButton = new Button(this);
+    m_stopButton->setObjectName("chatStop");
+    m_stopButton->setAccessibleName("Stop");
+    m_stopButton->setToolTip("Stop");
+    m_stopButton->setProperty("roundSend", true);
+    m_stopButton->setProperty("themeIcon", "square-filled");
+    m_stopButton->setProperty("themeIconTone", "primary");
+    m_stopButton->setIcon(Theme::coloredIcon("square-filled", QColor(Theme::textPrimary()), 14));
+    m_stopButton->setIconSize(QSize(14, 14));
+    m_stopButton->setFixedSize(32, 32);
     m_stopButton->setEnabled(false);
     m_stopButton->hide();   // only shown while there is something to stop (see eventFilter)
     m_stopButton->installEventFilter(this);
-    actions->addWidget(m_stopButton);
     // C2: a quiet hint, then a round accent send button. Its accessible name says Send or Responding….
     auto *composerHint = new QLabel("Shift+Enter for a new line", this);
     composerHint->setObjectName("composerHint");
     actions->addWidget(composerHint);
+    actions->addWidget(m_stopButton);
     m_sendButton = new Button(this);
     m_sendButton->setObjectName("primaryBtn");
     m_sendButton->setProperty("roundSend", true);
@@ -526,18 +573,6 @@ void ChatPanel::setupUi() {
     m_saveTimer->setSingleShot(true);
     m_saveTimer->setInterval(150);
     connect(m_saveTimer, &QTimer::timeout, this, &ChatPanel::flushSave);
-    m_cursorTimer = new QTimer(this);
-    m_cursorTimer->setInterval(500);
-    connect(m_cursorTimer, &QTimer::timeout, this, [this]() {
-        if (QSettings().value("appearance/studio3ReducedMotion",false).toBool()) {
-            m_cursorTimer->stop();
-            m_cursorVisible = false;
-            if (m_streamBubble) m_streamBubble->setCursorVisible(false);
-            return;
-        }
-        m_cursorVisible = !m_cursorVisible;
-        if (m_streamBubble) m_streamBubble->setCursorVisible(m_cursorVisible);
-    });
     connect(m_input,&QPlainTextEdit::textChanged,this,&ChatPanel::updateActions);
     m_usageTimer = new QTimer(this);
     m_usageTimer->setSingleShot(true);
@@ -607,8 +642,12 @@ void ChatPanel::selectModelId(const QString &id) {
 }
 
 bool ChatPanel::eventFilter(QObject *watched, QEvent *event) {
-    if (watched == m_stopButton && event->type() == QEvent::EnabledChange)
+    if (watched == m_stopButton && event->type() == QEvent::EnabledChange) {
+        const bool focused = m_stopButton->hasFocus();
         m_stopButton->setVisible(m_stopButton->isEnabled());
+        m_sendButton->setVisible(!m_stopButton->isEnabled());
+        if (focused) m_input->setFocus();
+    }
     if (watched == m_input && (event->type() == QEvent::FocusIn || event->type() == QEvent::FocusOut)) {
         auto *composer = m_input->parentWidget();
         composer->setProperty("focused",event->type() == QEvent::FocusIn);
@@ -1195,10 +1234,14 @@ void ChatPanel::addContextDivider(const QString &text) {
     ensureTrailingStretch();
 }
 
-void ChatPanel::renderTranscript(int pathCount, const QStringList &trailingNotes) {
+void ChatPanel::renderTranscript(int pathCount, const QStringList &trailingNotes, bool keepRows) {
+    // With keepRows, messages already on screen stay as they are (a new one is only added under them).
+    QHash<ChatTree::NodeId, MessageRow *> kept;
     // Remove everything but the welcome panel. Detach first so findChildren() never sees stale widgets.
     while (QLayoutItem *item = m_chatLayout->takeAt(0)) {
-        if (QWidget *w = item->widget(); w && w != m_welcome) {
+        if (auto *row = qobject_cast<MessageRow *>(item->widget()); keepRows && row && row->node() != ChatTree::kRoot && row->bubble()->settled()) {
+            kept.insert(row->node(), row);
+        } else if (QWidget *w = item->widget(); w && w != m_welcome) {
             w->hide();
             w->setParent(nullptr);
             w->deleteLater();
@@ -1218,7 +1261,13 @@ void ChatPanel::renderTranscript(int pathCount, const QStringList &trailingNotes
         const ChatTree::NodeId id = path.at(i);
         for (const QString &note : m_tree.notes(id)) addContextDivider(note);
         const auto role = m_tree.role(id) == "user" ? ChatBubble::User : ChatBubble::Assistant;
-        m_chatLayout->addWidget(makeRow(role, id, m_tree.content(id)));
+        MessageRow *row = kept.take(id);
+        m_chatLayout->addWidget(row ? row : makeRow(role, id, m_tree.content(id)));
+    }
+    for (MessageRow *row : std::as_const(kept)) {
+        row->hide();
+        row->setParent(nullptr);
+        row->deleteLater();
     }
     for (const QString &note : trailingNotes) addContextDivider(note);
     ensureTrailingStretch();
@@ -1259,13 +1308,15 @@ void ChatPanel::startSend(const PendingSend &send) {
         m_pendingNotes.clear();
         markDirty();
         // Draw the conversation, then an empty reply row that is streamed into below.
-        renderTranscript();
+        renderTranscript(-1, {}, send.kind == PendingSend::NewMessage);
     }
     m_streamRow = makeRow(ChatBubble::Assistant, ChatTree::kRoot, QString());
     m_chatLayout->addWidget(m_streamRow);
     m_streamBubble = m_streamRow->bubble();
+    connect(m_streamBubble, &ChatBubble::grew, this, &ChatPanel::followReply);
+    m_streamBubble->setStreaming(true);   // the dot shows until the first word
     ensureTrailingStretch();
-    scrollToBottom();
+    followReply();
 
     m_pendingResponse.clear();
     m_pendingSources = {};
@@ -1274,14 +1325,12 @@ void ChatPanel::startSend(const PendingSend &send) {
     const quint64 requestId = ++m_requestId;
     m_streaming = true;
     updateActions();
-    m_cursorVisible = false;
     m_activity->setActivity(StudioCanvas::Chat);
     m_activity->setMotionEnabled(!QSettings().value("appearance/studio3ReducedMotion",false).toBool());
     m_activity->show();
     setSendState(true);
     m_streamPieces = 0;
     m_streamClock.invalidate();
-    if (!QSettings().value("appearance/studio3ReducedMotion",false).toBool()) m_cursorTimer->start();
     m_sendButton->setEnabled(false);
     m_stopButton->setEnabled(true);
 
@@ -1326,8 +1375,6 @@ void ChatPanel::startSend(const PendingSend &send) {
                 m_streaming = false;
                 m_activity->hide();
                 setSendState(false);
-                m_cursorTimer->stop();
-                m_cursorVisible = false;
                 updateActions();
                 m_stopButton->setEnabled(false);
                 if (retryFailed) setStatus(m_streamHadReply ? "Retry failed; kept the previous reply." : "No reply received.", "warn");
@@ -1360,8 +1407,6 @@ void ChatPanel::startSend(const PendingSend &send) {
                 m_streaming = false;
                 m_activity->hide();
                 setSendState(false);
-                m_cursorTimer->stop();
-                m_cursorVisible = false;
                 updateActions();
                 m_stopButton->setEnabled(false);
                 refreshContextUsage();
@@ -1378,13 +1423,12 @@ void ChatPanel::onStop() {
     ++m_requestId;
     m_client->abortStream();
     updateStreamingBubble(m_pendingResponse, false);
+    if (m_streamBubble) m_streamBubble->showAll();
     commitReply();   // keeps any text so far; for a retry with none, puts the previous reply back
     m_streamBubble = nullptr;
     m_streaming = false;
     m_activity->hide();
     setSendState(false);
-    m_cursorTimer->stop();
-    m_cursorVisible = false;
     updateActions();
     m_stopButton->setEnabled(false);
     setStatus("Generation stopped.");
@@ -1447,8 +1491,6 @@ void ChatPanel::resetConversation(bool showBlank) {
     m_streaming = false;
     m_activity->hide();
     setSendState(false);
-    m_cursorTimer->stop();
-    m_cursorVisible = false;
     m_streamBubble = nullptr;
     m_pendingResponse.clear();
     m_pendingSources = {};
@@ -1475,22 +1517,29 @@ QVBoxLayout *ChatPanel::addDrawer(const QString &title, const QString &name, QPu
     drawer->setObjectName(name);
     drawer->setProperty("conversationDrawer", true);
     drawer->setProperty("leftDivider", true);   // K1: a full-height divider on its left
-    drawer->setFixedWidth(316);
-    auto *body = new QVBoxLayout(drawer);
-    // The top margin matches the chat column's, so the pane's title sits in line with the chat's title.
-    body->setContentsMargins(20, 18, 16, 18);
+    auto *outer = new QVBoxLayout(drawer);
+    // The top margin and spacing match the chat column's, so the pane's title sits in line with the chat's title
+    // and the two dividers read as one.
+    outer->setContentsMargins(0, 18, 0, 18);
+    outer->setSpacing(8);
     // The header row is as tall as the chat's, so the two titles line up (K1).
     auto *headerRow = new QWidget(drawer);
     headerRow->setFixedHeight(kHeaderHeight);
     auto *header = new QHBoxLayout(headerRow);
-    header->setContentsMargins(0, 0, 0, 0);
+    header->setContentsMargins(kDrawerLeft, 0, kDrawerRight, 0);
     auto *label = new QLabel(title, drawer);
     label->setObjectName("hubSectionTitle");
     header->addWidget(label, 1);
     auto *close = toolbarIcon(drawer, "Close " + title, "window-close");
     header->addWidget(close);
-    body->addWidget(headerRow);
+    outer->addWidget(headerRow);
+    outer->addWidget(UiKit::hairline(Qt::Horizontal, drawer));
+    auto *body = new QVBoxLayout;
+    body->setContentsMargins(kDrawerLeft, 4, kDrawerRight, 0);
+    outer->addLayout(body, 1);
     m_shell->addWidget(drawer);
+    auto *resizer = new PanelResizer(drawer, Qt::LeftEdge, name, {kDrawerWidth, kDrawerWidth - 36, 620, 420});
+    if (name == QLatin1String("conversationKnowledge")) m_knowledgeResizer = resizer;
     drawer->hide();
     connect(toggle, &QPushButton::toggled, drawer, &QWidget::setVisible);
     connect(close, &QPushButton::clicked, this, [toggle] {
@@ -1562,16 +1611,15 @@ void ChatPanel::setKnowledgePanel(RagPanel *panel) {
 
 void ChatPanel::fitKnowledgeDrawer() {
     if (!m_knowledgeDrawer || !m_knowledge) return;
-    constexpr int kDrawerWidth = 316;   // the designed width at the default interface size
-    const QMargins margins = m_knowledgeDrawer->layout()->contentsMargins();
     // The panel scrolls its own content, so its minimum hides what that content needs: ask the content.
     int panelNeeds = m_knowledge->minimumSizeHint().width();
     if (auto *inner = m_knowledge->findChild<QScrollArea *>("cardScroll"); inner && inner->widget()) {
         const QMargins panelMargins = m_knowledge->layout() ? m_knowledge->layout()->contentsMargins() : QMargins();
         panelNeeds = qMax(panelNeeds, inner->widget()->minimumSizeHint().width() + panelMargins.left() + panelMargins.right());
     }
-    const int needed = panelNeeds + margins.left() + margins.right();
-    m_knowledgeDrawer->setFixedWidth(qMax(kDrawerWidth, needed));
+    const int needed = panelNeeds + kDrawerLeft + kDrawerRight;
+    m_knowledgeResizer->setLeast(qMax(kDrawerWidth - 36, needed));
+    m_knowledgeResizer->setNormal(qMax(kDrawerWidth, needed));
 }
 
 void ChatPanel::changeEvent(QEvent *event) {
@@ -1660,6 +1708,7 @@ void ChatPanel::restoreKnowledge() {
 
 void ChatPanel::setRunPanels(ConversationRunPanel *tool) {
     m_toolMode = tool;
+    tool->setFullWidth(m_chatHost->property("fullWidth").toBool());
     m_chatContents->addWidget(tool);
     placeModeBar(m_chatModeSlot);
     connect(m_modes, &QButtonGroup::idClicked, this, [this](int mode) { showMode(mode); });
@@ -1679,9 +1728,15 @@ void ChatPanel::showMode(int mode) {
     // The title and adapter belong to the chat; Tool mode keeps the model settings.
     m_adapterChip->setVisible(mode == 0);
     refreshTitle();
-    if (mode == 1) m_toolMode->activate();
-    else m_input->setFocus();
+    if (mode == 1) {
+        m_toolMode->activate();
+    } else {
+        m_input->setFocus();
+    }
+    emit modeChanged();
 }
+
+bool ChatPanel::showsToolMode() const { return m_chatContents->currentIndex() == 1; }
 
 // One row of mode buttons follows the visible mode, sitting right under that mode's composer.
 QString ChatPanel::replyMetaText(const ChatTree::Author &author) {
@@ -1723,7 +1778,7 @@ void ChatPanel::placeModelPicker(int mode) {
     if (m_modelPicker->parentWidget() && m_modelPicker->parentWidget()->layout())
         m_modelPicker->parentWidget()->layout()->removeWidget(m_modelPicker);
     m_modelPicker->setParent(m_stopButton->parentWidget());
-    m_chatActions->insertWidget(m_chatActions->indexOf(m_stopButton), m_modelPicker);
+    m_chatActions->insertWidget(m_chatActions->indexOf(m_stopButton) - 1, m_modelPicker);   // before the hint
     m_modelPicker->show();
 }
 
@@ -1876,12 +1931,21 @@ void ChatPanel::reloadContextSettings() {
         const auto send=settings.value("chat/sendKey","enter").toString()=="modified"?Shortcuts::modifiedSend():QKeySequence(Qt::Key_Enter);
         label->setText(Shortcuts::label(send)+" to send · "+Shortcuts::label(Shortcuts::newLine())+" for a new line");
     }
+    setFullWidth(settings.value("chat/width").toString() == QLatin1String("full"));
     m_meter->setStyle(parseStyle(settings.value("chat/meterStyle").toString()));
     m_autoCompactPercent = parseAutoCompact(settings.value("chat/autoCompactPercent"));
     m_meter->setAutoCompact(m_autoCompactPercent);
     applyMeterWarning();
     // A new name in Settings changes the greeting of a blank chat straight away.
     if (m_emptyConversation && m_tree.isEmpty() && Greeting::userName() != m_greetingName) showBlankChat();
+}
+
+void ChatPanel::setFullWidth(bool full) {
+    if (m_toolMode) m_toolMode->setFullWidth(full);
+    m_conversationColumn->setMaximumWidth(full ? QWIDGETSIZE_MAX : 840);
+    if (m_chatHost->property("fullWidth").toBool() == full) return;
+    m_chatHost->setProperty("fullWidth", full);
+    for (auto *bubble : m_chatHost->findChildren<ChatBubble *>()) bubble->setWidthReference(m_chatHost);   // measures again
 }
 
 void ChatPanel::refreshContextUsage() {
@@ -1932,24 +1996,47 @@ void ChatPanel::applyMeterWarning() {
     m_shownWarning = warning;
 }
 
-void ChatPanel::updateStreamingBubble(const QString &text, bool showCursor) {
+void ChatPanel::updateStreamingBubble(const QString &text, bool streaming) {
     if (!m_streamBubble) return;
-    m_streamBubble->setStreaming(showCursor);   // before the text, so an unclosed <think> reads "Thinking…" only while it streams
+    m_streamBubble->setStreaming(streaming);   // before the text, so an unclosed <think> reads "Thinking…" only while it streams
     m_streamBubble->setText(text);
-    m_streamBubble->setCursorVisible(showCursor && !QSettings().value("appearance/studio3ReducedMotion",false).toBool());
-    const bool follow = m_followOutput;
+    followReply();
+}
+
+// The transcript takes a streaming reply's new height at once, and the view glides down with it.
+void ChatPanel::followReply() {
     m_chatLayout->invalidate();
     m_chatLayout->activate();
     m_chatHost->updateGeometry();
-    if (follow) scrollToBottom();
+    if (m_followOutput) scrollToBottom(true);
 }
 
-void ChatPanel::scrollToBottom() {
-    QTimer::singleShot(0,this,[this]() {
-        auto *bar = m_chatScroll->verticalScrollBar();
-        bar->setValue(bar->maximum());
-        m_followOutput = true;
-    });
+void ChatPanel::scrollToBottom(bool smooth) {
+    m_followOutput = true;
+    if (smooth && !MotionValue::reduced() && isVisible()) {
+        if (!m_glide->isActive()) m_glide->start();
+        return;
+    }
+    m_glide->stop();
+    QTimer::singleShot(0, this, [this] { scrollTo(m_chatScroll->verticalScrollBar()->maximum()); });
+}
+
+void ChatPanel::scrollTo(int value) {
+    m_ownScroll = true;   // not the reader's doing
+    m_chatScroll->verticalScrollBar()->setValue(value);
+    m_ownScroll = false;
+    m_lastScroll = m_chatScroll->verticalScrollBar()->value();
+    updateJumpButton();
+}
+
+void ChatPanel::updateJumpButton() {
+    if (!m_jump) return;   // still being set up
+    const auto *bar = m_chatScroll->verticalScrollBar();
+    m_jump->setVisible(!m_followOutput && bar->maximum() - bar->value() > 80 && m_welcome->isHidden());
+    if (m_jump->isHidden()) return;
+    const QRect area(m_chatScroll->mapTo(m_jump->parentWidget(), QPoint(0, 0)), m_chatScroll->size());
+    m_jump->move(area.center().x() - m_jump->width() / 2, area.bottom() - m_jump->height() - 10);
+    m_jump->raise();
 }
 
 void ChatPanel::updateActions() {

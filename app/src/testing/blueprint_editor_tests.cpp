@@ -20,6 +20,7 @@
 #include "testing/dialogchrome.h"
 #include "testing/textfit.h"
 #include "theme.h"
+#include "widgets/workflowtabs.h"
 #include "widgets/blueprintminimap.h"
 #include "widgets/blueprintscene.h"
 #include "widgets/blueprintstyle.h"
@@ -2785,10 +2786,49 @@ void checkOpenProject(BlueprintPreview &preview, const QString &captures) {
     pump(120);
     check(tabs->count() == 2 && tabs->tabText(tabs->currentIndex()) == "Rename files",
           "choosing a workflow in the explorer opens it in a second tab");
+    {   // Each close button sits inside its own tab, in the middle of its height, clear of the name and the edge.
+        auto *strip = static_cast<WorkflowTabs *>(tabs);
+        bool inside = true;
+        for (int i = 0; i < tabs->count(); ++i) {
+            const QRect card = strip->card(i), close = tabs->tabButton(i, QTabBar::RightSide)->geometry();
+            inside &= card.height() == WorkflowTabs::kHeight && card.adjusted(0, 4, -4, -4).contains(close) && qAbs(close.center().y() - card.center().y()) <= 1 &&
+                      close.left() - card.left() > tabs->fontMetrics().horizontalAdvance(tabs->tabText(i));
+        }
+        check(inside, "workflow tabs hold their close buttons, before and after another is chosen");
+    }
     tabs->setCurrentIndex(0);
     pump(80);
     check(visibleText(panel, "Sort invoices") && tabs->tabText(tabs->currentIndex()) == "Sort invoices",
           "a workflow tab switches the canvas back");
+    if (auto *view = panel.findChild<BlueprintView *>()) {   // the floating panels are resized by their inner edge
+        for (const QString key : {"blueprintLibrary", "blueprintInspector"}) {
+            const bool library = key == "blueprintLibrary";
+            auto *floating = view->findChild<QWidget *>(library ? "blueprintLibraryDock" : "blueprintInspector");
+            QWidget *handle = nullptr;
+            for (auto *candidate : view->findChildren<QWidget *>("panelResizer")) if (candidate->property("panelKey") == key) handle = candidate;
+            if (!library) { view->setLibraryShown(false); emit view->nodeSelected(view->graphScene()->nodes().constFirst()->id()); pump(600); }
+            const QRect before = floating ? floating->geometry() : QRect();
+            if (handle) {
+                const int by = library ? 60 : -60;
+                const QPointF at(3, 40), from = handle->mapToGlobal(at);
+                // One at a time: in Qt 6.8 a new mouse event moves the ones that already exist.
+                QMouseEvent press(QEvent::MouseButtonPress, at, from, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+                QApplication::sendEvent(handle, &press);
+                QMouseEvent move(QEvent::MouseMove, at, from + QPointF(by, 0), Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+                QApplication::sendEvent(handle, &move);
+                QMouseEvent release(QEvent::MouseButtonRelease, at, from + QPointF(by, 0), Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+                QApplication::sendEvent(handle, &release);
+                pump(80);
+            }
+            const QRect after = floating ? floating->geometry() : QRect();
+            check(handle && handle->isVisible() && after.width() == before.width() + 60 && (library ? after.left() == before.left() : after.right() == before.right()),
+                  qUtf8Printable(QString("%1 is widened from its inner edge (%2+%3 to %4+%5)").arg(key).arg(before.x()).arg(before.width()).arg(after.x()).arg(after.width())));
+            QSettings().remove("panels/" + key);
+        }
+        emit view->nodeSelected(QString());
+        view->setLibraryShown(true);
+        pump(80);
+    }
     if (!captures.isEmpty()) {
         QDir().mkpath(captures);
         for (const bool dark : {true, false}) {

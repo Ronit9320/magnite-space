@@ -37,6 +37,11 @@ GitHub address changed. Install it by hand once; the data format is the same.
 - Names in the Library are links: a model or dataset from Hugging Face opens its page in
   Discover, and a trained adapter opens its training run.
 - The storage card in the Library and Home's storage meter open Settings → Storage & privacy.
+- Side panels can be resized by dragging their edge, and keep their width: the sidebar,
+  Training's runs and details, Chat's settings and Knowledge, Library, Docs, model and
+  dataset pages, and the Blueprints panels. Double-click the edge for the normal width.
+- Settings → Chat → Chat width: a centered column or the whole window.
+- A button in Chat that goes back to the latest message after scrolling up.
 - Archive a chat from its menu in Recents or its title. It leaves Recents, Home and
   search; Settings → Chat → Archived chats restores or deletes it.
 - Hovering the context ring opens it into a card: what the chat uses, what is kept for
@@ -48,6 +53,9 @@ GitHub address changed. Install it by hand once; the data format is the same.
 
 - Redesigned interface: title-bar search and model chip, Home, Models (Library
   and Discover), Training, Conversation and dialogs.
+- Replies are written smoothly: words come in at an even pace and fade in, finished
+  paragraphs stay put, half-written formatting no longer flickers, and the view glides
+  along until you scroll up. Stop takes the place of Send while a reply is written.
 - Replies are set for reading: larger text, real headings, spaced paragraphs and lists,
   tables, quotes, and code in cards with its language, colours and a Copy button. Web
   links open in the browser when clicked.
@@ -67,6 +75,11 @@ GitHub address changed. Install it by hand once; the data format is the same.
 
 ### Fixed
 
+- Recents kept a chat highlighted while another workspace was open. It now marks what is
+  on screen: the chat, the training run or the Blueprints project.
+- The context card closed when the pointer moved onto it.
+- The close button of a workflow tab in Blueprints sat on the tab's edge.
+- A reply that began with a code block had the top of its card cut off.
 - The engine list opened over the model list, and submenus sat too low and overlapped
   their menu on Wayland.
 - A workflow that runs another workflow with an Open, command or approval step.

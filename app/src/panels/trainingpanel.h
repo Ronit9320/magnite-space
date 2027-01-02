@@ -75,6 +75,8 @@ public:
     QString requestedRunId() const { return m_requestedRun; }
     // Runs for the sidebar's Recents: live ones, then recent ones (kind "run").
     QList<RecentItem> recentRuns() const;
+    // The run on screen; empty with none, and in Compare.
+    QString shownRun() const;
     QString computeText(const QString &key) const;
     int litUtilizationSegments() const;
 
@@ -90,6 +92,8 @@ signals:
     void activeJobEnded(const QString &jobId);
     // The run list changed (Recents follows it through recentRuns()).
     void runsChanged();
+    // Another run (or none, as in Compare) is on screen.
+    void shownRunChanged();
 
 public slots:
     // Re-syncs the base-model and dataset lists from the backend.
@@ -198,6 +202,9 @@ private:
     bool m_rawMode = false;
     bool m_wideLayout = true;
     QString m_lastRecents;
+    QString m_lastShownRun;
+    class PanelResizer *m_runsResizer=nullptr;
+    void noteShownRun();
 
     // Page
     QWidget *m_header = nullptr;

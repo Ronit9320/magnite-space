@@ -117,6 +117,7 @@ class SettingsPanel : public BasePanel {
     QLineEdit* m_profileName = nullptr;
     QComboBox* m_meterStyle = nullptr;
     QComboBox* m_autoCompact = nullptr;
+    QComboBox* m_chatWidth = nullptr;
     QComboBox* m_theme = nullptr;
     QComboBox* m_scale = nullptr;
     QComboBox* m_sendKey = nullptr;

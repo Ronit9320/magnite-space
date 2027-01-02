@@ -503,6 +503,17 @@ void MainWindow::runSelfTest() {
             switchPanel(PanelHome);
             emit m_history->itemOpenRequested("run", "selftest-run-f");
             checkC(opensRun("selftest-run-f"), "a run in Recents opens that run");
+            // Recents marks only what the open workspace shows.
+            checkC(m_history->shownKind() == "run", "on Training, Recents marks the run, not a chat");
+            switchPanel(PanelChat);
+            checkC(m_history->shownKind() == "chat", "on Chat, Recents marks the open chat");
+            switchPanel(PanelModels);
+            checkC(m_history->shownKind().isEmpty(), "on Models, Recents marks nothing");
+            if (m_blueprintPanel) {
+                switchPanel(PanelBlueprints);
+                checkC(m_history->shownKind() == "blueprint", "on Blueprints, Recents marks the project, not a chat");
+            }
+            switchPanel(PanelTraining);
             switchPanel(PanelSettings);
             checkC(m_settingsWindow->isVisible() && m_stack->currentIndex() == PanelTraining, "Settings opens over the run without leaving Training");
         }

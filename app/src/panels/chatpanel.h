@@ -140,7 +140,10 @@ public slots:
     // Ask the backend how full the context is (history + typed draft + reserved reply).
     void refreshContextUsage();
 
+    bool showsToolMode() const;
+
 signals:
+    void modeChanged();        // between Chat and Tool mode
     void graphicsSettingsRequested();
     void currentChatChanged(const QString &id);   // "" when a blank chat is shown
     void busyChanged(bool busy);
@@ -200,8 +203,12 @@ private:
     // Call after any change to the tree: the first change of a new chat saves at once, later ones shortly after.
     void markDirty();
     void setStatus(const QString &text, const QString &tone = QString());
-    void updateStreamingBubble(const QString &text, bool showCursor);
-    void scrollToBottom();
+    void updateStreamingBubble(const QString &text, bool streaming);
+    void scrollToBottom(bool smooth = false);
+    void scrollTo(int value);
+    void followReply();
+    void updateJumpButton();
+    void setFullWidth(bool full);   // Settings › Chat › Chat width
     void updateActions();
     void ensureTrailingStretch();
     // What is sent to the model: the compaction summary (if any) plus the uncompacted messages,
@@ -229,7 +236,7 @@ private:
     void addContextDivider(const QString &text);
     // Draws the first `pathCount` messages of the active path (-1 = all) as rows, each preceded by
     // its notes (compaction dividers), then `trailingNotes`. The streaming reply row is added by the caller.
-    void renderTranscript(int pathCount = -1, const QStringList &trailingNotes = QStringList());
+    void renderTranscript(int pathCount = -1, const QStringList &trailingNotes = QStringList(), bool keepRows = false);
 
     QPointer<AppState> m_appState;
     BackendClient *m_client;
@@ -246,6 +253,7 @@ private:
     QPushButton *m_knowledgeToggle = nullptr;
     QPushButton *m_composerKnowledge = nullptr;   // the icon under the composer that flips m_ragCheck
     QWidget *m_knowledgeDrawer = nullptr;
+    class PanelResizer *m_knowledgeResizer = nullptr;
     void fitKnowledgeDrawer();   // wide enough for its content at the current interface size
     bool m_drawerFitPending = false;
     QHBoxLayout *m_workspace = nullptr;
@@ -277,6 +285,8 @@ private:
     QPlainTextEdit *m_input;
     AttachmentTray *m_attachments = nullptr;
     QWidget *m_chatModeSlot = nullptr;
+    static constexpr int kGutter = 32;         // beside the header and the conversation
+    static constexpr int kDrawerWidth = 316, kDrawerLeft = 20, kDrawerRight = 16;   // as designed, at the default interface size
     static constexpr int kHeaderHeight = 36;   // the chat header and the drawers' headers
     QHBoxLayout *m_shell = nullptr;    // the chat column, then the drawers at full height
     QVBoxLayout *m_column = nullptr;   // header, divider and conversation, with the page padding   // the Chat | Tool switch's place in the composer row
@@ -294,7 +304,12 @@ private:
     enum class ModelOperation { Idle, Loading, Unloading };
     ModelOperation m_modelOperation = ModelOperation::Idle;
     quint64 m_engineStatusRequest = 0;
-    bool m_followOutput = true;
+    bool m_followOutput = true;     // the view goes along with new text
+    bool m_ownScroll = false;
+    int m_lastScroll = 0;
+    QTimer *m_glide = nullptr;
+    QPushButton *m_jump = nullptr;       // over the transcript while its end is out of sight
+    QWidget *m_conversationColumn = nullptr;
     QPushButton *m_stopButton;
     QLabel *m_statusLabel;
     StudioCanvas *m_activity = nullptr;
@@ -346,6 +361,4 @@ private:
     bool m_streaming;
     bool m_streamFailed = false;
     quint64 m_requestId = 0;
-    QTimer *m_cursorTimer;
-    bool m_cursorVisible;
 };

@@ -50,6 +50,8 @@
 
         <!-- Lucide-style line icons (provenance tracked in THIRD_PARTY_NOTICES.md), stroke="currentColor", tinted by Theme::coloredIcon -->
         <file alias="icons/arrow-up.svg">resources/icons/arrow-up.svg</file>
+        <file alias="icons/arrow-down.svg">resources/icons/arrow-down.svg</file>
+        <file alias="icons/square-filled.svg">resources/icons/square-filled.svg</file>
         <file alias="icons/bookmark.svg">resources/icons/bookmark.svg</file>
         <file alias="icons/box.svg">resources/icons/box.svg</file>
         <file alias="icons/house.svg">resources/icons/house.svg</file>

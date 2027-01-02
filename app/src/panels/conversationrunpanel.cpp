@@ -147,6 +147,7 @@ ConversationRunPanel::ConversationRunPanel(BlueprintPreview *preview, QWidget *p
     outer->setContentsMargins(0, 0, 0, 0);
     auto *column = new QWidget(this);
     column->setMaximumWidth(840);
+    m_column = column;
     outer->addStretch();
     outer->addWidget(column, 1);
     outer->addStretch();
@@ -262,6 +263,13 @@ bool ConversationRunPanel::eventFilter(QObject *watched, QEvent *event) {
         }
     }
     return QWidget::eventFilter(watched, event);
+}
+
+void ConversationRunPanel::setFullWidth(bool full) {
+    m_column->setMaximumWidth(full ? QWIDGETSIZE_MAX : 840);
+    if (m_fullWidth == full) return;
+    m_fullWidth = full;
+    rebuildTranscript();
 }
 
 void ConversationRunPanel::activate() {
@@ -425,6 +433,7 @@ void ConversationRunPanel::rebuildTranscript() {
     const auto *focus = QApplication::focusWidget();
     const auto focusedApproval = focus ? focus->property("approvalFocus").toString() : QString{};
     clear(m_messages);
+    m_messages->parentWidget()->setProperty("fullWidth", m_fullWidth);   // the bubbles measure against it
     QJsonArray runs;
     for (const auto &id : std::as_const(m_taskRuns)) {
         const auto run = m_preview->run(id);

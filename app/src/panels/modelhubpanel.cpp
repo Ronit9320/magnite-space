@@ -1,3 +1,4 @@
+#include "widgets/panelresizer.h"
 #include "widgets/uikit.h"
 #include "widgets/confirmation.h"
 #include "panels/modelhubpanel.h"
@@ -1375,6 +1376,7 @@ void ModelHubPanel::renderDetails() {
     railLayout->addWidget(source->parentWidget());
     railLayout->addStretch();
     overviewColumns->addWidget(rail, 0, Qt::AlignTop);
+    new PanelResizer(rail, Qt::LeftEdge, "modelDetail", {0, 292, 520, 420});
     overview->addLayout(overviewColumns);
     overview->addStretch();
 

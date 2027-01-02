@@ -4,6 +4,7 @@
 #include "panels/blueprintpreview.h"
 #include "panels/blueprintui.h"
 #include "panels/hubdetailpage.h"
+#include "widgets/panelresizer.h"
 #include "widgets/busydots.h"
 #include "widgets/confirmation.h"
 #include "textformat.h"
@@ -217,7 +218,6 @@ BlueprintLauncher::BlueprintLauncher(BlueprintPreview *preview, QWidget *parent)
 
     m_detail = new QWidget;
     m_detail->setObjectName("projectDetail");
-    m_detail->setFixedWidth(340);
     auto *detail = new QVBoxLayout(m_detail);
     detail->setContentsMargins(18, 16, 0, 12);
     detail->setSpacing(8);
@@ -271,6 +271,9 @@ BlueprintLauncher::BlueprintLauncher(BlueprintPreview *preview, QWidget *parent)
     buttons->addWidget(m_more);
     detail->addLayout(buttons);
     split->addWidget(m_detail);
+    (new PanelResizer(m_detail, Qt::LeftEdge, "blueprintProject", {340, 290, 560, 480}))->onChanged([this](int) {
+        QTimer::singleShot(0, this, &BlueprintLauncher::fitGraph);
+    });
     m_pages->addWidget(projects);
 
     // Templates: each bundled example that can start a project.

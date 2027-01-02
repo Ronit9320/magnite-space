@@ -192,4 +192,60 @@ inline QString prepare(const QString &text) {
     return result;
 }
 
+// The same reply cut off in the middle: what would flicker until its other half arrives is left out or closed.
+// "**bold te" reads as bold from the start, a link shows its text before its address is there, and a line that so
+// far holds only a list, heading or fence mark waits.
+inline QString whileWriting(QString text) {
+    detail::Fence open;
+    qsizetype last = 0;   // where the line still being written starts
+    for (qsizetype at = 0; at < text.size();) {
+        qsizetype end = text.indexOf(QLatin1Char('\n'), at);
+        const bool whole = end >= 0;
+        if (!whole) end = text.size();
+        const QString line = text.mid(at, end - at);
+        const detail::Fence mark = detail::fence(line);
+        if (open.length) {
+            if (mark.bare && mark.mark == open.mark && mark.length >= open.length) open = {};
+        } else if (mark.length) {
+            if (!whole) return text.left(at);   // its language is still coming
+            open = mark;
+        }
+        at = end + 1;
+        if (whole) last = at;
+    }
+    if (open.length) {
+        static const QRegularExpression closing(QStringLiteral("^\\s*[`~]{1,2}$"));
+        return closing.match(text.mid(last)).hasMatch() ? text.left(last) : text;
+    }
+    static const QRegularExpression onlyMark(QStringLiteral("^\\s*([-*+=_>]+|#{1,6}|\\d{1,3}[.)]?|[`~]{1,2})\\s*$"));
+    if (last < text.size() && onlyMark.match(text.mid(last)).hasMatch()) return text.left(last);
+
+    QString tail = text.mid(last);
+    static const QRegularExpression link(QStringLiteral("(?<![\\w\\]])\\[([^\\[\\]\\n]*)(\\]\\([^()\\n]*|\\])?$"));
+    bool bold = false;
+    int code = 0;   // the length of the backtick run that is still open
+    for (int i = 0; i < tail.size();) {
+        const QChar c = tail.at(i);
+        if (c == QLatin1Char('\\') && !code) { i += 2; continue; }
+        const int run = c == QLatin1Char('`') || c == QLatin1Char('*') ? detail::runLength(tail, i) : 1;
+        if (c == QLatin1Char('`')) {
+            if (i + run == tail.size() && run != code) { tail.chop(run); break; }   // may still grow
+            if (!code) code = detail::codeEnd(tail, i + run, run) < 0 ? run : 0;
+            if (!code) { i = detail::codeEnd(tail, i + run, run); continue; }
+        } else if (c == QLatin1Char('*') && !code) {
+            if (i + run == tail.size() && !(bold && run == 2)) { tail.chop(run); break; }
+            if (run == 2) bold = !bold;
+        }
+        i += run;
+    }
+    if (!code)
+        if (const auto match = link.match(tail); match.hasMatch()) tail = tail.left(match.capturedStart()) + (match.captured(1).size() > 1 ? match.captured(1) : QString());
+    if (code || bold) {
+        while (!tail.isEmpty() && tail.back().isSpace()) tail.chop(1);
+        if (code) tail += QString(code, QLatin1Char('`'));
+        if (bold) tail += QLatin1String("**");
+    }
+    return text.left(last) + tail;
+}
+
 } // namespace MarkdownText

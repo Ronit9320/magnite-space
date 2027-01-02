@@ -15,6 +15,7 @@
 #include "panels/blueprintnodedialog.h"
 #include "panels/chatbubble.h"
 #include "theme.h"
+#include "widgets/panelresizer.h"
 #include "widgets/blueprintscene.h"
 #include "widgets/blueprintstyle.h"
 #include "widgets/blueprintview.h"
@@ -97,8 +98,8 @@ QWidget *BlueprintPanel::setupRun() {
     layout->addWidget(m_traceScroll, 1);
     QVBoxLayout *setup;
     m_runSetup = scroller(&setup);
-    m_runSetup->setFixedWidth(306);
     layout->addWidget(m_runSetup);
+    new PanelResizer(m_runSetup, Qt::LeftEdge, "blueprintRunSetup", {306, 280, 560, 400});
     auto *card = Surface::card(m_runSetup, "Run setup");
     card->parentWidget()->setObjectName("blueprintRunSetup");
     card->setContentsMargins(16, 14, 16, 16);
