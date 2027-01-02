@@ -78,7 +78,7 @@ def main(argv: list[str] | None = None) -> int:
 
             exc.local = local_checks()
             exc.args = (f"{exc} Backend hardware and ML state unknown.",)
-        return report(exc, "--json" in argv)
+        return report(exc, "--json" in argv or "--jsonl" in argv)
     except argparse.ArgumentError as exc:
         parser.print_usage(sys.stderr)
         print(exc, file=sys.stderr)

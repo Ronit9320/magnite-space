@@ -993,3 +993,23 @@ class TrainingOutputTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GuardedTraining(unittest.TestCase):
+    def test_queued_revision_checked_at_dispatch(self):
+        from backend.models.schemas import ModelRecord, selection_revision
+        from backend.training.runner import run_training_isolated
+        with tempfile.TemporaryDirectory() as tmp:
+            record = ModelRecord(id="local:a", ref="a", name="a", source="local", path=tmp)
+            cfg = TrainingConfig(base_model=record.id, dataset_id="d", expected_revision=selection_revision(record))
+            job = TrainingJob(id="j", name="trial", status="queued", base_model=record.id, dataset_id="d")
+            record.path = str(Path(tmp)/"replacement")
+            Path(record.path).mkdir()
+            with patch("backend.routes.models._get_registry") as registry, \
+                    patch("backend.training.runner.require_ml_installed"), \
+                    patch("backend.training.runner._supervise") as supervise:
+                registry.return_value.get_model.return_value = record
+                run_training_isolated(job, cfg, "data", tmp, None, threading.Event())
+                supervise.assert_not_called()
+                self.assertEqual(job.status, "error")
+                self.assertIn("changed", job.error)

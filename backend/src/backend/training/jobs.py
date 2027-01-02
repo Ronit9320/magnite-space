@@ -134,6 +134,11 @@ class TrainingJobManager:
         self._worker.join(timeout=2)
 
     def _validate(self, cfg: TrainingConfig) -> None:
+        if cfg.expected_revision is not None:
+            from backend.models.trainability import guarded_base
+            from backend.training.trainer import require_ml_installed
+            guarded_base(cfg)
+            require_ml_installed()
         dataset = self._datasets.get(cfg.dataset_id)
         if dataset is None:
             raise ValueError(f"Unknown dataset '{cfg.dataset_id}' — ingest a dataset first")

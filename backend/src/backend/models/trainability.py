@@ -82,3 +82,28 @@ def base_model_problem(ref: str) -> str:
     except Exception:  # noqa: BLE001 -- an unreadable registry or cache must not block a start
         return ""
     return ""
+
+
+class TrainingTargetChanged(ValueError):
+    pass
+
+
+def guarded_base(cfg) -> str:
+    """Resolve once from the checked record, never from a bare Hub reference."""
+    from backend.models.adapterfiles import is_adapter_only
+    from backend.models.schemas import selection_revision
+    from backend.routes.models import _get_registry
+
+    if not cfg.base_model.startswith(("local:", "huggingface:")):
+        raise ValueError("Training requires a registered Library model")
+    record = _get_registry().get_model(cfg.base_model)
+    if record is None or record.id != cfg.base_model or selection_revision(record) != cfg.expected_revision:
+        raise TrainingTargetChanged("The registered training model changed. Check the Library.")
+    path = Path(record.path)
+    if (record.status != "ready" or not path.is_absolute() or record.meta.get("gguf_file")
+            or not has_transformer_weights(path) or is_adapter_only(path)):
+        raise ValueError("Registered training weights are unavailable")
+    trainable, reason = record_trainability(record)
+    if not trainable:
+        raise ValueError(reason)
+    return record.path

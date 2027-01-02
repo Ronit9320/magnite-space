@@ -112,7 +112,12 @@ def exclusive_output(path: Path):
 
 def save_experiment(path: Path, cfg: TrainingConfig) -> None:
     data = cfg.model_dump()
-    doc = dict(version=1, base_model=data.pop("base_model"), dataset_id=data.pop("dataset_id"), options=data)
+    doc = {
+        "version": 1,
+        "base_model": data.pop("base_model"),
+        "dataset_id": data.pop("dataset_id"),
+        "options": data,
+    }
     encoded = yaml.safe_dump(doc, sort_keys=False, allow_unicode=True).encode()
     if len(encoded) > LIMIT:
         raise ValueError("Experiment exceeds 64 KiB")

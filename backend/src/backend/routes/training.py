@@ -5,6 +5,8 @@ import shutil
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query
+from fastapi.responses import JSONResponse
+from backend.models.trainability import TrainingTargetChanged, guarded_base
 
 from backend.inference.supervisor import get_supervisor
 from backend.paths import app_home
@@ -70,6 +72,8 @@ def _training_setup() -> None:
 def start_training(cfg: TrainingConfig):
     try:
         job = _get_manager().start(cfg)
+    except TrainingTargetChanged as exc:
+        return JSONResponse(status_code=409, content={"code": "model_changed", "detail": str(exc)})
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except RuntimeError as exc:
@@ -93,6 +97,13 @@ def _start_warnings() -> list[str]:
 
 @training_router.post("/estimate")
 def training_estimate(cfg: TrainingConfig):
+    if cfg.expected_revision is not None:
+        try:
+            guarded_base(cfg)
+        except TrainingTargetChanged as exc:
+            return JSONResponse(status_code=409, content={"code": "model_changed", "detail": str(exc)})
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
     from backend.training.estimates import estimate
     dataset = _get_datasets().get(cfg.dataset_id)
     if dataset is None:

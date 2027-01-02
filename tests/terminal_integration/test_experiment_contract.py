@@ -1,6 +1,7 @@
 import unittest
-from backend.training.schemas import TrainingOptions, TrainingConfig
-from magnite_terminal.experiment import Options, Experiment
+
+from backend.training.schemas import TrainingConfig, TrainingOptions
+from magnite_terminal.experiment import Experiment, Options
 
 
 class ExperimentContract(unittest.TestCase):

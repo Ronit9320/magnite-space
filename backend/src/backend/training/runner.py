@@ -122,10 +122,14 @@ def run_training_isolated(job: TrainingJob, cfg: TrainingConfig, dataset_path: s
     spec_path = ""
     try:
         require_ml_installed()
-        base = _trainer._resolve_base(cfg.base_model)   # needs the model registry, which only this process has
+        from backend.models.trainability import guarded_base
+        base = guarded_base(cfg) if cfg.expected_revision else _trainer._resolve_base(cfg.base_model)
+        wire = cfg.model_dump()
+        if cfg.expected_revision:
+            wire["expected_revision"] = cfg.expected_revision
         handle, spec_path = tempfile.mkstemp(prefix="magnite-train-", suffix=".json")
         with os.fdopen(handle, "w", encoding="utf-8") as spec_file:
-            json.dump({"cfg": cfg.model_dump(), "dataset_path": dataset_path,
+            json.dump({"cfg": wire, "dataset_path": dataset_path,
                        "adapter_dir_root": adapter_dir_root, "job_id": job.id, "base": base}, spec_file)
         _supervise(job, cfg, spec_path, adapter_dir_root, adapter_store, cancel_event)
     except Exception as exc:  # noqa: BLE001

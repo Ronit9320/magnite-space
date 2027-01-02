@@ -65,6 +65,7 @@ class BlueprintTrainingOrigin(BaseModel):
 
 
 class TrainingConfig(TrainingOptions):
+    expected_revision: str | None = Field(None, min_length=1, exclude=True)
     base_model: str = Field(description="Registered model id, HF repo id, or local dir")
     dataset_id: str = Field(description="Must reference an ingested dataset")
     blueprint_node: BlueprintTrainingOrigin | None = None

@@ -61,6 +61,7 @@ class ExpectedSelection(BaseModel):
 
 class InferenceStatus(BaseModel):
     resource_guards: bool = True
+    training_guards: bool = True
     loaded_revision: str | None = None
     engine: Optional[EngineInfo]
     loaded_model: Optional[str] = None

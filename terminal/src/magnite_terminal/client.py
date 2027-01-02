@@ -81,13 +81,20 @@ class Client:
     def display(self, value):
         return sanitize(value, *self._tokens)
 
-    async def request(self, method: str, path: str, *, body: dict | None = None, exact=False) -> object:
+    async def request(
+        self, method: str, path: str, *, body: dict | None = None, exact=False, expected_status=None
+    ) -> object:
         if not path.startswith("/") or path.startswith("//") or "\\" in path or "#" in path:
             raise Failure(2, "usage", "Expected a local API path.")
         self._check()
         token = self._record["token"]
         read = method == "GET"
-        long_request = path in ("/inference/load", "/inference/unload", "/datasets/ingest", "/datasets/inspect")
+        long_request = path in (
+            "/inference/load",
+            "/inference/unload",
+            "/datasets/ingest",
+            "/datasets/inspect",
+        )
         timeout = 900 if long_request else 4 if path == "/inference/status" else 15
         try:
             response = await asyncio.wait_for(
@@ -109,6 +116,8 @@ class Client:
             ) from None
         if read:
             self._check()
+        if expected_status and response.is_success and response.status_code != expected_status:
+            raise Failure(4, "unknown_outcome", "Unexpected receipt status.")
         return response_data(response, *self._tokens, exact=exact)
 
 
