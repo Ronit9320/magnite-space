@@ -1,0 +1,18 @@
+version: 1
+base_model: "Qwen/Qwen3-0.6B"
+dataset_id: "replace-with-imported-id"
+options:
+  name: support-v1
+  rank: 8
+  alpha: 16
+  target_modules: all-linear
+  quantization: none
+  dropout: 0.05
+  validation_split: 0.1
+  epochs: 3
+  max_steps: 0
+  learning_rate: 0.0002
+  batch_size: 1
+  warmup_ratio: 0.03
+  max_length: 512
+  seed: 42
