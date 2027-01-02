@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 import sys
@@ -348,11 +349,15 @@ class InferenceSupervisor:
             return
         self._engine, self.model_ref, self.active_adapter, self._lora = engine, ref, adapter, lora
 
-    def activate_adapter(self, adapter_id: str, cancelled=None, model: str = "") -> AdapterRecord:
+    def activate_adapter(self, adapter_id: str, cancelled=None, model: str = "",
+                         expected: ExpectedSelection | None = None, expected_revision: str | None = None) -> AdapterRecord:
         with self.operation():
-            return self._activate_adapter(adapter_id, cancelled, model)
+            self._check_selection(expected)
+            if expected is not None and (not expected_revision or not model):
+                raise ValueError("Guarded activation requires an explicit target and revision")
+            return self._activate_adapter(adapter_id, cancelled, model, expected_revision)
 
-    def _activate_adapter(self, adapter_id: str, cancelled=None, model: str = "") -> AdapterRecord:
+    def _activate_adapter(self, adapter_id: str, cancelled=None, model: str = "", expected_revision=None) -> AdapterRecord:
         """Activate an adapter for inference, restarting the engine.
 
         A PEFT adapter is loaded on top of its base model via transformers + PEFT (the 'torch' engine), or, as a
@@ -371,9 +376,13 @@ class InferenceSupervisor:
             )
         wanted = model or str(rec.meta.get("model") or "")
         if is_gguf(rec) or wanted not in ("", ORIGINAL):
-            base, chosen, lora = self._gguf_adapter_base(rec, model)
+            record, weights, lora = self._gguf_adapter_base(rec, model, expected_revision)
+            base, chosen, revision = record.path, record.id, selection_revision(record)
         else:
             base, chosen, lora = self._peft_adapter_base(rec), ORIGINAL, ""
+            weights, revision = base, self._original_revision(base)
+            if expected_revision and (revision != expected_revision or not has_transformer_weights(Path(base))):
+                raise ModelChanged("The original adapter base changed.")
         if cancelled is not None and cancelled.is_set():   # converting may have taken a while
             raise RuntimeError("Adapter loading cancelled")
 
@@ -381,7 +390,10 @@ class InferenceSupervisor:
         self._unload()
         engine = None
         try:
-            engine = self._engine_for("", base, rec, lora)
+            engine = self._engine_for("", weights, rec, lora)
+            engine.loaded_revision = revision
+            if expected_revision:
+                engine.offline_only = True
             if cancelled is not None and cancelled.is_set():
                 raise RuntimeError("Adapter loading cancelled")
             engine.load()
@@ -390,7 +402,7 @@ class InferenceSupervisor:
         except Exception:
             if engine is not None:
                 engine.unload()
-            self._restore(previous)
+            self._restore(previous, offline=bool(expected_revision))
             raise
         self._engine = engine
         self.model_ref = base
@@ -406,14 +418,22 @@ class InferenceSupervisor:
             logger.warning("Could not remember the model for adapter %s: %s", rec.name, exc)
         return rec
 
+    @staticmethod
+    def _original_revision(base: str) -> str:
+        return hashlib.sha256(os.fsencode(base)).hexdigest()
+
+    def original_identity(self, rec: AdapterRecord):
+        try:
+            base = self._original_base(rec)
+            if os.path.isabs(base) and has_transformer_weights(Path(base)):
+                return ("ready" if self.torch_peft_ok else "no_pytorch", base, self._original_revision(base))
+        except (ValueError, OSError):
+            pass
+        return "no_weights", None, None
+
     def original_model_state(self, rec: AdapterRecord) -> str:
         """Whether a standard adapter can run on the model it was trained on: ready, no_pytorch or no_weights."""
-        try:
-            if not has_transformer_weights(Path(self._original_base(rec))):   # perhaps only its small files are here
-                return "no_weights"
-        except (ValueError, OSError):
-            return "no_weights"
-        return "ready" if self.torch_peft_ok else "no_pytorch"
+        return self.original_identity(rec)[0]
 
     def _peft_adapter_base(self, rec: AdapterRecord) -> str:
         if not self.torch_peft_ok:
@@ -431,8 +451,8 @@ class InferenceSupervisor:
             raise ValueError(f"Adapter base snapshot is unavailable: {base}")
         return base
 
-    def _gguf_adapter_base(self, rec: AdapterRecord, model: str) -> tuple[str, str, str]:
-        """(path, Library ID, adapter file) of the GGUF model to run an adapter on, checked to fit it.
+    def _gguf_adapter_base(self, rec: AdapterRecord, model: str, expected_revision=None):
+        """(Library record, exact weights, adapter file) of the GGUF model to run an adapter on, checked to fit it.
         A standard adapter is converted here, if that has not been done yet."""
         from backend.routes.models import _get_registry
 
@@ -441,6 +461,8 @@ class InferenceSupervisor:
         if is_gguf(rec) and not gguf_path(rec).is_file():
             raise ValueError(f"Adapter '{rec.name}' cannot be used (missing files on disk)")
         record = _get_registry().get_model(model or str(rec.meta.get("model") or ""))
+        if expected_revision and (not record or selection_revision(record) != expected_revision):
+            raise ModelChanged("The adapter target changed.")
         file = gguf_model_file(record) if record is not None else None
         if file is None:
             if not model:   # nothing remembered, or that model is gone
@@ -450,12 +472,12 @@ class InferenceSupervisor:
         if is_gguf(rec):
             if reason := misfit(gguf_path(rec), file, record.name):
                 raise ValueError(reason)
-            return record.path, record.id, str(gguf_path(rec))
+            return record, str(file), str(gguf_path(rec))
         tensors = standard_tensors(rec)
         if reason := standard_misfit(tensors, rec, base_repo(_get_registry().list_models(), rec.base_model), record, file):
             raise ValueError(reason)
         family = tensors.architecture or read_tensors(file).architecture
-        return record.path, record.id, str(converted_copy(self._adapter_store.copies, rec.id, Path(rec.path), family, file))
+        return record, str(file), str(converted_copy(self._adapter_store.copies, rec.id, Path(rec.path), family, file))
 
     @staticmethod
     def _hub_adapter_base(rec: AdapterRecord) -> str:
@@ -468,9 +490,9 @@ class InferenceSupervisor:
             raise ValueError(f"Adapter base model is not downloaded: {rec.base_model}")
         return base.path
 
-    def deactivate_adapter(self) -> None:
+    def deactivate_adapter(self, expected: ExpectedSelection | None = None) -> None:
         """Clear the active adapter and unload the adapter engine."""
-        self.unload()
+        self.unload(expected)
 
     def current_engine(self) -> BaseEngine:
         """The loaded engine, without taking the operation lock (read-only uses)."""

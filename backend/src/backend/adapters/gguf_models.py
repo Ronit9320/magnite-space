@@ -22,6 +22,13 @@ def gguf_model_file(record: ModelRecord) -> Path | None:
     if record.source == "ollama" or record.status != "ready" or not record.path:
         return None
     path = Path(record.path)
+    variant = record.meta.get("gguf_file")
+    if variant:
+        if Path(variant).is_absolute() or ".." in Path(variant).parts:
+            return None
+        path = path / variant
+        if not path.is_file():
+            return None
     if path.is_file():   # its header decides: imported through a link, the real file may have no .gguf extension
         header = read_gguf_header(path)
         return path if header is not None and header.type != "adapter" else None

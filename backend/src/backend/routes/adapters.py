@@ -351,7 +351,9 @@ def adapter_models(adapter_id: str):
     if is_gguf(rec):
         return models_for(_get_registry().list_models(), rec)
     sup = get_supervisor()
-    return models_for(_get_registry().list_models(), rec, sup.original_model_state(rec), sup.llamacpp_ok)
+    state, path, revision = sup.original_identity(rec)
+    return {**models_for(_get_registry().list_models(), rec, state, sup.llamacpp_ok),
+            "original_path": path, "original_revision": revision}
 
 
 def _remove_local(rec: AdapterRecord) -> None:
@@ -366,7 +368,7 @@ def _remove_local(rec: AdapterRecord) -> None:
 
 
 @router.delete("/{adapter_id}", status_code=204)
-def delete_adapter(adapter_id: str):
+def delete_adapter(adapter_id: str, require_inactive: bool = False):
     store = _get_store()
     rec = store.get(adapter_id)
     if rec is None:
@@ -375,6 +377,8 @@ def delete_adapter(adapter_id: str):
     try:
         with sup.operation():
             if sup.active_adapter is not None and sup.active_adapter.id == adapter_id:
+                if require_inactive:
+                    raise HTTPException(status_code=409, detail="Clear the active adapter before removal.")
                 sup._unload()
             if not rec.meta.get("linked"):   # a linked adapter's folder is the user's: only the link goes
                 _remove_local(rec)

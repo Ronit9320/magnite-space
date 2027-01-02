@@ -1,14 +1,13 @@
 """Offline versioned experiments and the flat training wire format."""
 
-import os
 import re
-import tempfile
-from contextlib import contextmanager
 from pathlib import Path
 from typing import Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from .files import exclusive_output
 
 LIMIT = 64 * 1024
 
@@ -94,20 +93,6 @@ def read_experiment(path: Path) -> TrainingConfig:
         return Experiment.model_validate(yaml.load(data.decode("utf-8"), Loader=Loader)).flatten()
     except (yaml.YAMLError, OverflowError) as exc:
         raise ValueError("Invalid experiment YAML") from exc
-
-
-@contextmanager
-def exclusive_output(path: Path):
-    """Publish a complete private sibling without a check/replace race."""
-    if os.path.lexists(path):
-        raise FileExistsError(str(path))
-    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as stream:
-        temp = Path(stream.name)
-    try:
-        yield temp
-        os.link(temp, path)
-    finally:
-        temp.unlink(missing_ok=True)
 
 
 def save_experiment(path: Path, cfg: TrainingConfig) -> None:
