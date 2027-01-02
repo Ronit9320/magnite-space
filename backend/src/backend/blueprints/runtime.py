@@ -258,12 +258,14 @@ def check_runtime(graph: Graph, bindings: Bindings) -> dict:
 
 
 class TorchBlueprintSession:
-    """Hold one checkpoint between graph steps, with selection and generation serialized."""
+    """Hold one checkpoint between graph steps, with selection and generation serialized. `schema` replaces the
+    shape the node's output ports would give, for callers that need more than ports can say."""
 
     def __init__(self):
         self._engine: TorchPeftEngine | None = None
 
-    def generate(self, node: GenerationNode, inputs: dict, bindings: Bindings, stop, feedback=()) -> dict:
+    def generate(self, node: GenerationNode, inputs: dict, bindings: Bindings, stop, feedback=(),
+                 schema: dict | None = None) -> dict:
         model = bindings.models[node.id]
         adapter = bindings.adapters.get(node.id)
         try:
@@ -277,7 +279,7 @@ class TorchBlueprintSession:
                 raw = self._engine.generate_blueprint(
                     model_messages(node, inputs, feedback), max_tokens=node.max_tokens,
                     adapter=adapter.path if adapter else "", reasoning=isinstance(node, ReasoningNode), stop=stop,
-                    schema=answer_schema(node),
+                    schema=schema or answer_schema(node),
                 )
         except Exception as exc:
             raise Problems([Issue(code="runtime_failed", node_id=node.id, message=str(exc))]) from exc
@@ -301,7 +303,8 @@ class LlamaBlueprintSession:
     def __init__(self):
         self._engine = None
 
-    def generate(self, node: GenerationNode, inputs: dict, bindings: Bindings, stop, feedback=()) -> dict:
+    def generate(self, node: GenerationNode, inputs: dict, bindings: Bindings, stop, feedback=(),
+                 schema: dict | None = None) -> dict:
         model = bindings.models[node.id]
         try:
             supervisor = get_supervisor()
@@ -313,7 +316,7 @@ class LlamaBlueprintSession:
                     self._engine.load()
                 raw = self._engine.generate_blueprint(model_messages(node, inputs, feedback), max_tokens=node.max_tokens,
                                                       reasoning=isinstance(node, ReasoningNode), stop=stop,
-                                                      schema=answer_schema(node))
+                                                      schema=schema or answer_schema(node))
         except Exception as exc:
             raise Problems([Issue(code="runtime_failed", node_id=node.id, message=str(exc))]) from exc
         if stop.is_set():
@@ -337,13 +340,14 @@ class BlueprintSession:
         self._format: str | None = None
         self._session = None
 
-    def generate(self, node: GenerationNode, inputs: dict, bindings: Bindings, stop, feedback=()) -> dict:
+    def generate(self, node: GenerationNode, inputs: dict, bindings: Bindings, stop, feedback=(),
+                 schema: dict | None = None) -> dict:
         model_format = bindings.models[node.id].format
         if self._session is None or self._format != model_format:
             self.close()
             self._session = LlamaBlueprintSession() if model_format == "gguf" else TorchBlueprintSession()
             self._format = model_format
-        return self._session.generate(node, inputs, bindings, stop, feedback)
+        return self._session.generate(node, inputs, bindings, stop, feedback, schema)
 
     def close(self) -> None:
         if self._session is not None:

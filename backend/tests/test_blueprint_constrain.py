@@ -47,6 +47,25 @@ class JsonPrefixTests(unittest.TestCase):
         self.assertTrue(JsonPrefix({}).complete('{"any": [1, null]}'))
 
 
+    def test_lists_of_allowed_values(self):
+        verb = JsonPrefix({"type": "object", "properties": {"use": {"type": "string", "enum": ["input", "in put"]}}})
+        for text in ('{"use": "', '{"use": "in', '{"use": "input"', '{"use": "input"}', '{"use": "in put"}'):
+            self.assertTrue(verb.accepts(text), text)
+        for text in ('{"use": "banana"}', '{"use": "b', '{"use": "inputs', '{"use": "in"', '{"use": 1'):
+            self.assertFalse(verb.accepts(text), text)
+        self.assertTrue(verb.complete('{"use": "input"}'))
+        self.assertFalse(verb.complete('{"use": "inp'))
+        steps = JsonPrefix({"type": "array", "items": {"type": "integer", "enum": [1, 12]}})
+        for text in ("[1", "[12", "[1,", "[1, 12]"):
+            self.assertTrue(steps.accepts(text), text)
+        for text in ("[2", "[13", "[1, 3", '["1"', "[121"):
+            self.assertFalse(steps.accepts(text), text)
+        self.assertTrue(JsonPrefix({"enum": ["a", None, True]}).complete("null"))
+        self.assertTrue(JsonPrefix({"enum": [1, 12]}).complete("1"))
+        self.assertTrue(JsonPrefix({"enum": [1, 12]}).accepts("12"))
+        self.assertFalse(JsonPrefix({"enum": ["a"]}).accepts("nul"))
+
+
 class AnswerSchemaTests(unittest.TestCase):
     def test_one_port_is_its_schema(self):
         self.assertEqual(answer_schema(model({"value": TRIAGE})), TRIAGE)
@@ -118,6 +137,19 @@ class ReviewFixTests(unittest.TestCase):
         processor, _ = self._processor(vocab, special=[2])
         chosen = processor(torch.tensor([[9, 0]]), torch.tensor([[0.0, 1.0, 9.0, 0.0]])).argmax().item()
         self.assertEqual(chosen, 1)
+
+    @needs_torch
+    def test_a_finished_answer_ends_when_the_model_wants_to_go_on(self):
+        import torch
+
+        # After a finished answer and a blank line, the 64 likeliest tokens may all be more writing.
+        vocab = ['{"queue": "a", "priority": 2}', "\n\n", *(f"word{i}" for i in range(80)), "<eos>"]
+        processor, _ = self._processor(vocab)
+        scores = torch.tensor([[-9.0, -9.0, *([5.0] * 80), -9.0]])
+        chosen = processor(torch.tensor([[9, 0, 1]]), scores.clone()).argmax().item()
+        self.assertEqual(vocab[chosen], "<eos>")
+        unfinished = processor(torch.tensor([[9]]), scores.clone())   # Nothing fits, and ending would be wrong too.
+        self.assertEqual(unfinished.argmax().item(), scores.argmax().item())
 
     @needs_torch
     def test_reasoning_decodes_only_the_answer_once_thinking_ends(self):

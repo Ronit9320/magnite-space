@@ -1,11 +1,12 @@
 """Constrained JSON: keep a model's answer a valid prefix of JSON that matches its output ports.
 
 Type and shape are enforced while generating (types, required keys, unknown keys when
-`additionalProperties` is false, array items). Value rules such as `minimum` and `minLength` are
-left to output validation, which retries like any other failure."""
+`additionalProperties` is false, array items), and so are lists of allowed values (`enum`). Value rules
+such as `minimum` and `minLength` are left to output validation, which retries like any other failure."""
 
 from __future__ import annotations
 
+import json
 import re
 
 _NUMBER = re.compile(r"-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?")
@@ -52,7 +53,9 @@ class _Parser:
     def value(self, schema: dict, top: bool = False) -> None:
         kind = schema.get("type")
         char = self.peek()
-        if char == '"':
+        if "enum" in schema:
+            self.allowed(schema["enum"])
+        elif char == '"':
             self.expect_type(kind, "string")
             self.string()
         elif char == "{":
@@ -73,6 +76,17 @@ class _Parser:
             self.literal("null")
         else:
             raise _Invalid
+
+    def allowed(self, values: list) -> None:
+        """One of the values exactly as JSON writes them. Callers refuse whatever follows a shorter match, such
+        as the 2 in 12 when only 1 is allowed."""
+        rest = self.text[self.at:]
+        options = [json.dumps(value, ensure_ascii=False) for value in values]
+        found = [option for option in options if rest.startswith(option)]
+        if found:
+            self.at += len(max(found, key=len))
+        else:
+            raise _Partial if any(option.startswith(rest) for option in options) else _Invalid
 
     @staticmethod
     def expect_type(kind, actual: str) -> None:
@@ -222,7 +236,8 @@ class JsonPrefix:
 
 class JsonConstraint:
     """A Torch LogitsProcessor: of the 64 highest-scoring tokens, keep the best one that leaves the answer a
-    valid prefix (end of text only once the answer is complete). With none, scores are left unchanged."""
+    valid prefix (end of text only once the answer is complete). With none, a complete answer ends and an
+    incomplete one keeps its scores unchanged."""
 
     CANDIDATES = 64
 
@@ -263,4 +278,9 @@ class JsonConstraint:
                 masked = torch.full_like(scores, float("-inf"))
                 masked[0, token] = scores[0, token]
                 return masked
+        if self.tokenizer.eos_token_id is not None and self.check.complete(current):
+            # The answer is finished but the model would rather write on, which would make it unreadable.
+            masked = torch.full_like(scores, float("-inf"))
+            masked[0, self.tokenizer.eos_token_id] = 0
+            return masked
         return scores

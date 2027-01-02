@@ -291,6 +291,45 @@ class GgufRuntimeTests(unittest.TestCase):
             self.generate(model_node("reasoning"))
         self.assertIn("did not finish its thinking", raised.exception.issues[0].message)
 
+    def test_a_call_can_bring_its_own_schema(self):
+        from types import SimpleNamespace
+
+        from backend.blueprints import runtime
+
+        seen = []
+
+        class Engine:
+            def __init__(self, model_ref, *_args, **_options):
+                self.model_ref = model_ref
+
+            def load(self):
+                pass
+
+            def unload(self):
+                pass
+
+            def generate_blueprint(self, _messages, *, schema, **_options):
+                seen.append(schema)
+                return '{"use": "input"}'
+
+        self.enterContext(patch.object(runtime, "TorchPeftEngine", Engine))
+        self.enterContext(patch.object(runtime, "device_memory", lambda: ("cpu", 0)))
+        self.enterContext(patch.object(runtime, "read_checkpoint",
+                                       lambda _model: SimpleNamespace(check=lambda *_args: 0)))
+        self.enterContext(patch.object(runtime, "gguf_info", lambda _path: None))
+        self.enterContext(patch.object(runtime, "gguf_context", lambda _info: 4096))
+        self.enterContext(patch.object(runtime.get_supervisor(), "llamacpp_engine", Engine))
+        node = model_node()
+        own = {"type": "object", "properties": {"use": {"type": "string", "enum": ["input"]}}}
+        torch = Bindings(models={"ask": ModelSnapshot(id="m", ref="m", path="/m")})
+        session = runtime.BlueprintSession()
+        for bindings in (torch, gguf_bindings(node)):
+            self.assertEqual(session.generate(node, {"prompt": "x"}, bindings, Event(), schema=own),
+                             {"value": {"use": "input"}})
+            session.generate(node, {"prompt": "x"}, bindings, Event())
+        session.close()
+        self.assertEqual(seen, [own, runtime.answer_schema(node)] * 2)
+
     def test_router_unloads_previous_engine(self):
         from backend.blueprints import runtime
 
@@ -298,7 +337,7 @@ class GgufRuntimeTests(unittest.TestCase):
 
         def fake(name):
             class Session:
-                def generate(self, node, inputs, bindings, stop, feedback=()):
+                def generate(self, node, inputs, bindings, stop, feedback=(), schema=None):
                     events.append(f"{name} generate")
                     return {"value": {}}
 
